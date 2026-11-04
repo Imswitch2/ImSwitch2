@@ -6,6 +6,7 @@ import threading
 import traceback
 
 from abc import abstractmethod
+from dataclasses import dataclass
 from contextlib import contextmanager
 
 from qtpy import QtCore
@@ -115,6 +116,21 @@ class SetupModeApplyPriority:
     BEAM_PATH = 410
     EXCITATION = 500
     DEFAULT = 1000
+
+
+@dataclass(frozen=True)
+class SetupModeStateItemSpec:
+    """Stable semantic setup-mode item exposed by a stateful component.
+
+    Setup Mode core treats ``id`` as an opaque, controller-owned identifier.
+    Components remain responsible for translating the identifier to/from their
+    native state payload and for enforcing application safety.
+    """
+
+    id: str
+    label: str
+    section: str | None = None
+    description: str | None = None
 
 
 class StatefulComponentMixin:
@@ -228,6 +244,51 @@ class StatefulComponentMixin:
             the current SetupModesController._getHighPowerLaserEntries logic.
         """
         raise NotImplementedError
+
+    def getSetupModeStateItems(self) -> list[SetupModeStateItemSpec]:
+        """Return semantic setup-mode items supported by this component.
+
+        Returning an empty list means the component is intentionally
+        indivisible and can only be controlled as ``All settings``.  This is
+        the backwards-compatible default for every existing controller.
+        """
+        return []
+
+    def selectSetupModeStateItems(
+        self,
+        state: dict,
+        *,
+        selectedItems: list[str],
+        previousState: dict | None = None,
+    ) -> dict:
+        """Project native setup-mode state onto selected semantic items.
+
+        Components that expose granular items must override this method.  The
+        returned payload remains component-native; Setup Mode core never
+        edits arbitrary JSON paths.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} exposes no granular setup-mode state projector'
+        )
+
+    def applySetupModeState(
+        self,
+        state: dict,
+        *,
+        applyMode: 'ComponentStateApplyMode',
+        selectedItems: list[str] | None = None,
+    ) -> list[str]:
+        """Apply setup-mode state, optionally restricted to semantic items.
+
+        Whole-component state delegates to :meth:`applyComponentState`,
+        preserving current behavior.  Components that expose granular items
+        override this method to implement safe partial application.
+        """
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        raise NotImplementedError(
+            f'{type(self).__name__} exposes no granular setup-mode state apply'
+        )
 
     def getSetupModeCaptureOptions(self, previousState: dict | None = None):
         """Return optional component-specific setup-mode capture metadata.

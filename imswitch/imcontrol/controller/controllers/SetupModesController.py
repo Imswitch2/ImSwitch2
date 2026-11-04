@@ -69,6 +69,8 @@ class SetupModesController(ImConWidgetController):
             self._widget.sigManagerMoveGroup.connect(self.moveGroup)
             self._widget.sigManagerSetGroupVisible.connect(self.setGroupVisible)
             self._widget.sigManagerDeleteGroup.connect(self.deleteGroup)
+            if hasattr(self._widget, 'sigManagerEditGroupControls'):
+                self._widget.sigManagerEditGroupControls.connect(self.editGroupControls)
         self._widget.sigUpdateMode.connect(self.updateCurrentMode)
         self._widget.sigSaveAsMode.connect(self.saveModeAs)
         self._widget.sigRenameMode.connect(self.renameMode)
@@ -390,7 +392,16 @@ class SetupModesController(ImConWidgetController):
             return
 
         savedState = savedMode.get("state") or {}
+        groupId = savedMode.get("groupId", "general")
+        stateScopes = self._setupModeController.getSetupModeGroupOwnership(groupId)
+        groupExplicit = self._setupModeController.isSetupModeGroupOwnershipExplicit(groupId)
         componentNames = self._includedComponentsForMode(savedMode)
+        if groupExplicit:
+            componentNames = [
+                name for name in componentNames if name in stateScopes
+            ]
+        else:
+            stateScopes = {name: {"kind": "all"} for name in componentNames}
         if not componentNames:
             self._widget.showWarnings(
                 "Update setup mode",
@@ -414,6 +425,7 @@ class SetupModesController(ImConWidgetController):
                 runtimeSnapshot,
                 captureOptions=captureOptions,
                 previousStateByComponent=savedState,
+                stateScopes=stateScopes,
             )
         except Exception as e:
             self._logger.error(f'Failed to snapshot setup mode update "{modeName}"')
@@ -443,6 +455,7 @@ class SetupModesController(ImConWidgetController):
                 runtimeSnapshot,
                 captureOptions=finalCaptureOptions,
                 previousStateByComponent=savedState,
+                stateScopes=stateScopes,
             )
             finalState = dict(savedState)
             candidateState = finalCandidate.get('state') or {}
@@ -456,7 +469,13 @@ class SetupModesController(ImConWidgetController):
                         componentName,
                         savedState.get(componentName),
                         candidateState[componentName],
-                        selectedParts.get(componentName),
+                        selectedParts.get(componentName)
+                        if componentName in selectedParts
+                        else (
+                            list(stateScopes.get(componentName, {}).get("items") or [])
+                            if stateScopes.get(componentName, {}).get("kind") == "items"
+                            else None
+                        ),
                     )
                 )
 
@@ -844,6 +863,40 @@ class SetupModesController(ImConWidgetController):
             self._logger.error(traceback.format_exc())
             self._widget.showError(
                 "Setup mode groups", f"Could not update group visibility: {e}"
+            )
+            return
+        self.refreshModes()
+        self._refreshModeManager()
+
+    def editGroupControls(self, groupId):
+        if not groupId or self._setupModeController is None:
+            return
+        try:
+            group = self._setupModeController.getSetupModeGroup(groupId)
+            options = self._setupModeController.getSetupModeGroupControlOptions(groupId)
+        except Exception as e:
+            self._logger.error("Failed to inspect setup mode group controls")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError(
+                "Setup mode group controls", f"Could not read group controls: {e}"
+            )
+            return
+
+        ownedState = self._widget.showGroupControlsDialog(
+            group.get("label", groupId), options.get("components") or []
+        )
+        if ownedState is None:
+            return
+        try:
+            self._setupModeController.setSetupModeGroupOwnership(
+                groupId, ownedState
+            )
+        except Exception as e:
+            self._logger.error("Failed to update setup mode group controls")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError(
+                "Setup mode group controls",
+                f"Could not update group controls: {e}",
             )
             return
         self.refreshModes()

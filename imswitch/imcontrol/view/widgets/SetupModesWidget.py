@@ -44,6 +44,7 @@ class SetupModesWidget(Widget):
     sigManagerMoveGroup = QtCore.Signal(str, int)
     sigManagerSetGroupVisible = QtCore.Signal(str, bool)
     sigManagerDeleteGroup = QtCore.Signal(str)
+    sigManagerEditGroupControls = QtCore.Signal(str)
     sigRenameMode = QtCore.Signal()
     sigDuplicateMode = QtCore.Signal()
     sigSetShortcut = QtCore.Signal()
@@ -403,6 +404,10 @@ class SetupModesWidget(Widget):
         groupCombo = QtWidgets.QComboBox()
         addGroupButton = BetterPushButton("+ Group")
         renameGroupButton = BetterPushButton("Rename")
+        controlsGroupButton = BetterPushButton("Controls…")
+        controlsGroupButton.setToolTip(
+            "Choose which component settings this group is allowed to control"
+        )
         showGroupCheck = QtWidgets.QCheckBox("Show")
         showGroupCheck.setToolTip("Show this group in the compact Setup widget")
         groupUpButton = QtWidgets.QToolButton()
@@ -415,6 +420,7 @@ class SetupModesWidget(Widget):
         groupRow.addWidget(groupCombo, 1)
         groupRow.addWidget(addGroupButton)
         groupRow.addWidget(renameGroupButton)
+        groupRow.addWidget(controlsGroupButton)
         groupRow.addWidget(showGroupCheck)
         groupRow.addWidget(groupUpButton)
         groupRow.addWidget(groupDownButton)
@@ -528,6 +534,7 @@ class SetupModesWidget(Widget):
             "groupCombo": groupCombo,
             "addGroupButton": addGroupButton,
             "renameGroupButton": renameGroupButton,
+            "controlsGroupButton": controlsGroupButton,
             "showGroupCheck": showGroupCheck,
             "groupUpButton": groupUpButton,
             "groupDownButton": groupDownButton,
@@ -582,6 +589,9 @@ class SetupModesWidget(Widget):
         addGroupButton.clicked.connect(self.sigManagerCreateGroup)
         renameGroupButton.clicked.connect(
             lambda: self._emitManagerGroupAction(self.sigManagerRenameGroup)
+        )
+        controlsGroupButton.clicked.connect(
+            lambda: self._emitManagerGroupAction(self.sigManagerEditGroupControls)
         )
         groupCombo.currentIndexChanged.connect(self._syncManagerGroupControls)
         showGroupCheck.toggled.connect(self._emitManagerGroupVisibility)
@@ -750,6 +760,9 @@ class SetupModesWidget(Widget):
         renameButton = widgets.get("renameGroupButton")
         if renameButton is not None:
             renameButton.setEnabled(bool(groupId))
+        controlsButton = widgets.get("controlsGroupButton")
+        if controlsButton is not None:
+            controlsButton.setEnabled(bool(groupId))
 
     def _updateSetupModeManagerDetails(self, row):
         widgets = self._setupModeManagerWidgets
@@ -808,6 +821,146 @@ class SetupModesWidget(Widget):
         widgets.get("stateSummary").setPlainText(
             "\n".join(details.get("stateSummary") or [])
         )
+
+    def showGroupControlsDialog(self, groupLabel, components):
+        """Edit advanced group-level state ownership.
+
+        The normal Setup Mode workflow stays whole-component based.  Users only
+        see per-item detail after explicitly opening this Manager dialog.
+        """
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Controls — {groupLabel}")
+        dialog.resize(560, 520)
+        layout = QtWidgets.QVBoxLayout(dialog)
+
+        explanation = QtWidgets.QLabel(
+            "Choose what this group controls. Keep ‘All settings’ for the "
+            "current simple behavior, or use Customize only where independent "
+            "state ownership is useful."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QtWidgets.QWidget()
+        contentLayout = QtWidgets.QVBoxLayout(content)
+        contentLayout.setContentsMargins(4, 4, 4, 4)
+        entries = {}
+
+        for component in components:
+            componentName = component.get("name")
+            if not componentName:
+                continue
+            scope = component.get("scope")
+            items = list(component.get("items") or [])
+
+            box = QtWidgets.QGroupBox(component.get("label") or componentName)
+            box.setCheckable(True)
+            box.setChecked(scope is not None)
+            boxLayout = QtWidgets.QVBoxLayout(box)
+
+            scopeCombo = None
+            itemChecks = {}
+            if items:
+                scopeRow = QtWidgets.QHBoxLayout()
+                scopeRow.addWidget(QtWidgets.QLabel("Scope:"))
+                scopeCombo = QtWidgets.QComboBox()
+                scopeCombo.addItem("All settings", "all")
+                scopeCombo.addItem("Customize…", "items")
+                scopeRow.addWidget(scopeCombo, 1)
+                boxLayout.addLayout(scopeRow)
+
+                itemsWidget = QtWidgets.QWidget()
+                itemsLayout = QtWidgets.QVBoxLayout(itemsWidget)
+                itemsLayout.setContentsMargins(18, 0, 0, 0)
+                selectedItems = set(
+                    ((scope or {}).get("items") or [])
+                    if (scope or {}).get("kind") == "items"
+                    else []
+                )
+                currentSection = object()
+                for item in items:
+                    section = item.get("section")
+                    if section and section != currentSection:
+                        sectionLabel = QtWidgets.QLabel(section)
+                        sectionFont = sectionLabel.font()
+                        sectionFont.setBold(True)
+                        sectionLabel.setFont(sectionFont)
+                        itemsLayout.addWidget(sectionLabel)
+                        currentSection = section
+                    check = QtWidgets.QCheckBox(item.get("label") or item.get("id"))
+                    check.setChecked(item.get("id") in selectedItems)
+                    if item.get("description"):
+                        check.setToolTip(item["description"])
+                    itemChecks[item.get("id")] = check
+                    itemsLayout.addWidget(check)
+                boxLayout.addWidget(itemsWidget)
+
+                kind = (scope or {}).get("kind", "all")
+                scopeCombo.setCurrentIndex(max(0, scopeCombo.findData(kind)))
+                itemsWidget.setVisible(kind == "items")
+                scopeCombo.currentIndexChanged.connect(
+                    lambda _index, combo=scopeCombo, widget=itemsWidget:
+                        widget.setVisible(combo.currentData() == "items")
+                )
+            else:
+                label = QtWidgets.QLabel("All settings")
+                label.setToolTip(
+                    "This component does not expose granular setup-mode controls yet."
+                )
+                boxLayout.addWidget(label)
+
+            entries[componentName] = {
+                "box": box,
+                "scopeCombo": scopeCombo,
+                "itemChecks": itemChecks,
+            }
+            contentLayout.addWidget(box)
+
+        contentLayout.addStretch(1)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+
+        buttonBox = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel
+        )
+        layout.addWidget(buttonBox)
+        result = {"ownedState": None}
+
+        def acceptIfValid():
+            ownedState = {}
+            for componentName, entry in entries.items():
+                if not entry["box"].isChecked():
+                    continue
+                combo = entry["scopeCombo"]
+                if combo is None or combo.currentData() == "all":
+                    ownedState[componentName] = {"kind": "all"}
+                    continue
+                selected = [
+                    itemId for itemId, check in entry["itemChecks"].items()
+                    if check.isChecked()
+                ]
+                if not selected:
+                    QtWidgets.QMessageBox.warning(
+                        dialog,
+                        "Setup mode group controls",
+                        f'Select at least one control for "{entry["box"].title()}" '
+                        "or disable that component.",
+                    )
+                    return
+                ownedState[componentName] = {
+                    "kind": "items",
+                    "items": selected,
+                }
+            result["ownedState"] = ownedState
+            dialog.accept()
+
+        buttonBox.accepted.connect(acceptIfValid)
+        buttonBox.rejected.connect(dialog.reject)
+        if self._execDialog(dialog) != QtWidgets.QDialog.Accepted:
+            return None
+        return result["ownedState"]
 
     def showDescriptionDialog(self, modeName, currentDescription):
         description, accepted = QtWidgets.QInputDialog.getMultiLineText(

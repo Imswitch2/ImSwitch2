@@ -229,6 +229,9 @@ class SetupModeController:
         groupId = self._validateExistingGroupId(groupId)
         mode = self._loadModeByName(modeName)
         oldGroupId = mode.get('groupId', self.defaultGroupId)
+        self._ownershipForComponents(
+            groupId, self._includedComponentsForMode(mode), allowImplicitExpansion=True
+        )
         mode['groupId'] = groupId
         mode['schemaVersion'] = self.schemaVersion
         mode['updatedAt'] = self._nowIso()
@@ -250,6 +253,144 @@ class SetupModeController:
         controller = self._getModeAwareControllers().get(componentName)
         label = getattr(controller, 'setupModeDisplayName', None)
         return label or componentName
+
+    @APIExport()
+    def getSetupModeStateItems(self, componentName):
+        """Return stable semantic setup-mode items declared by a component."""
+        controller = self._getModeAwareControllers().get(componentName)
+        if controller is None:
+            return []
+        try:
+            specs = controller.getSetupModeStateItems() or []
+        except Exception:
+            self._logger.error(
+                f'Failed to get setup-mode state items for "{componentName}"'
+            )
+            self._logger.error(traceback.format_exc())
+            return []
+
+        normalized = []
+        seen = set()
+        for spec in specs:
+            if isinstance(spec, dict):
+                itemId = spec.get('id')
+                label = spec.get('label')
+                section = spec.get('section')
+                description = spec.get('description')
+            else:
+                itemId = getattr(spec, 'id', None)
+                label = getattr(spec, 'label', None)
+                section = getattr(spec, 'section', None)
+                description = getattr(spec, 'description', None)
+            if not isinstance(itemId, str) or not itemId.strip():
+                raise ValueError(
+                    f'Setup-mode state item in "{componentName}" has no valid id'
+                )
+            itemId = itemId.strip()
+            if itemId in seen:
+                raise ValueError(
+                    f'Duplicate setup-mode state item "{itemId}" in "{componentName}"'
+                )
+            seen.add(itemId)
+            normalized.append({
+                'id': itemId,
+                'label': str(label or itemId),
+                'section': str(section) if section else None,
+                'description': str(description) if description else None,
+            })
+        return normalized
+
+    @APIExport()
+    def getSetupModeGroupOwnership(self, groupId):
+        """Return effective component/state ownership for one setup-mode group.
+
+        Groups created before granular ownership is configured infer whole-
+        component ownership from the union of their presets.  Once the Manager
+        saves an explicit ``ownedState`` map, that map becomes authoritative.
+        """
+        groupId = self._validateExistingGroupId(groupId)
+        group = self.getSetupModeGroup(groupId)
+        if 'ownedState' in group:
+            return deepcopy(group.get('ownedState') or {})
+        return self._inferGroupOwnership(groupId)
+
+    @APIExport()
+    def isSetupModeGroupOwnershipExplicit(self, groupId):
+        """Return whether a group has an explicitly configured ownership map."""
+        return 'ownedState' in self.getSetupModeGroup(groupId)
+
+    @APIExport()
+    def setSetupModeGroupOwnership(self, groupId, ownedState):
+        """Persist semantic state ownership for a group after validation.
+
+        Ownership is intentionally group-level: every preset in the group may
+        use only these controls.  A state item cannot be owned by two active
+        groups because independently applied presets would otherwise fight.
+        """
+        groupId = self._validateExistingGroupId(groupId)
+        normalized = self._normalizeOwnedState(ownedState)
+        conflicts = self._findOwnershipConflicts(groupId, normalized)
+        if conflicts:
+            raise ValueError(self._formatOwnershipConflicts(conflicts))
+
+        data = self._readGroups()
+        target = None
+        for group in data.get('groups') or []:
+            if group.get('id') == groupId:
+                target = group
+                break
+        if target is None:
+            raise KeyError(f'Setup mode group "{groupId}" does not exist')
+        target['ownedState'] = normalized
+        self._writeGroups(data)
+
+        # Ownership changes are explicit Manager operations.  Reconcile active
+        # component membership at that point while keeping dormant payloads
+        # intact, so later scope changes can re-enable them without recapture.
+        for modeName in self.listSetupModes():
+            mode = self._loadModeByName(modeName)
+            if mode.get('groupId', self.defaultGroupId) != groupId:
+                continue
+            included = [
+                name for name in self._includedComponentsForMode(mode)
+                if name in normalized
+            ]
+            if included != self._includedComponentsForMode(mode):
+                mode['includedComponents'] = included
+                mode['updatedAt'] = self._nowIso()
+                self._writeMode(mode)
+        return deepcopy(target)
+
+    @APIExport()
+    def clearSetupModeGroupOwnership(self, groupId):
+        """Return a group to legacy whole-component ownership inference."""
+        groupId = self._validateExistingGroupId(groupId)
+        data = self._readGroups()
+        for group in data.get('groups') or []:
+            if group.get('id') == groupId:
+                group.pop('ownedState', None)
+                self._writeGroups(data)
+                return deepcopy(group)
+        raise KeyError(f'Setup mode group "{groupId}" does not exist')
+
+    @APIExport()
+    def getSetupModeGroupControlOptions(self, groupId):
+        """Return Manager-facing component/item choices and current ownership."""
+        groupId = self._validateExistingGroupId(groupId)
+        ownership = self.getSetupModeGroupOwnership(groupId)
+        options = []
+        for componentName in self.getSetupModeComponents():
+            options.append({
+                'name': componentName,
+                'label': self.getSetupModeComponentLabel(componentName),
+                'scope': deepcopy(ownership.get(componentName)),
+                'items': self.getSetupModeStateItems(componentName),
+            })
+        return {
+            'groupId': groupId,
+            'explicit': self.isSetupModeGroupOwnershipExplicit(groupId),
+            'components': options,
+        }
 
     def getSmartMicroscopyWorkflowNames(self):
         """Return smart-microscopy workflow names declared by controllers."""
@@ -337,7 +478,8 @@ class SetupModeController:
 
     @APIExport()
     def prepareSetupModeStateSnapshot(
-        self, runtimeSnapshot, *, captureOptions=None, previousStateByComponent=None
+        self, runtimeSnapshot, *, captureOptions=None, previousStateByComponent=None,
+        stateScopes=None,
     ):
         """Adapt an already-captured runtime snapshot to setup-mode payloads."""
         modeAwareControllers = self._getModeAwareControllers()
@@ -346,11 +488,13 @@ class SetupModeController:
             modeAwareControllers,
             captureOptions=captureOptions,
             previousStateByComponent=previousStateByComponent,
+            stateScopes=stateScopes,
         )
 
     @APIExport()
     def snapshotSetupModeState(
-        self, componentNames=None, captureOptions=None, previousStateByComponent=None
+        self, componentNames=None, captureOptions=None, previousStateByComponent=None,
+        stateScopes=None,
     ):
         """Snapshot selected setup-mode components without saving them."""
         modeAwareControllers = self._getModeAwareControllers()
@@ -363,6 +507,7 @@ class SetupModeController:
             modeAwareControllers,
             captureOptions=captureOptions,
             previousStateByComponent=previousStateByComponent,
+            stateScopes=stateScopes,
         )
 
     @APIExport()
@@ -403,6 +548,9 @@ class SetupModeController:
         if groupId is None:
             groupId = (existingMode or {}).get('groupId', self.defaultGroupId)
         groupId = self._validateExistingGroupId(groupId)
+        stateScopes = self._ownershipForComponents(
+            groupId, componentNames, allowImplicitExpansion=True
+        )
 
         previousStateByComponent = (existingMode or {}).get('state') or {}
         snapshot = self._snapshotComponents(
@@ -410,6 +558,7 @@ class SetupModeController:
             modeAwareControllers,
             captureOptions=captureOptions,
             previousStateByComponent=previousStateByComponent,
+            stateScopes=stateScopes,
         )
 
         if description is None and existingMode is not None:
@@ -457,6 +606,14 @@ class SetupModeController:
         if groupId is None:
             groupId = (existingMode or {}).get('groupId', self.defaultGroupId)
         groupId = self._validateExistingGroupId(groupId)
+        effectiveIncluded = (
+            list(stateByComponent.keys())
+            if includedComponents is None else
+            ([includedComponents] if isinstance(includedComponents, str) else list(includedComponents))
+        )
+        self._ownershipForComponents(
+            groupId, effectiveIncluded, allowImplicitExpansion=True
+        )
 
         savedState = {}
         for componentName, componentState in stateByComponent.items():
@@ -604,8 +761,19 @@ class SetupModeController:
                 continue
 
             try:
-                # Apply via unified registry
-                if registry is not None and registry.isRegistered(componentName):
+                scope = self._scopeForModeComponent(mode, componentName)
+                if scope is None:
+                    # Explicit group ownership may deliberately leave an old
+                    # saved payload dormant.  Do not let it actuate hardware.
+                    continue
+                if scope.get('kind') == 'items':
+                    componentWarnings = controller.applySetupModeState(
+                        modeState[componentName],
+                        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+                        selectedItems=list(scope.get('items') or []),
+                    )
+                elif registry is not None and registry.isRegistered(componentName):
+                    # Preserve the existing unified whole-component path.
                     componentWarnings = registry.applyComponentState(
                         componentName,
                         modeState[componentName],
@@ -683,9 +851,15 @@ class SetupModeController:
         """
         mode = self._loadModeByName(modeName)
         state = mode.get('state') or {}
-        mode['includedComponents'] = self._normalizeStoredIncludedComponents(
+        normalizedComponents = self._normalizeStoredIncludedComponents(
             componentNames, state
         )
+        self._ownershipForComponents(
+            mode.get('groupId', self.defaultGroupId),
+            normalizedComponents,
+            allowImplicitExpansion=True,
+        )
+        mode['includedComponents'] = normalizedComponents
         mode['updatedAt'] = self._nowIso()
         self._writeMode(mode)
         return mode
@@ -913,10 +1087,11 @@ class SetupModeController:
 
     def _prepareRuntimeSnapshot(
         self, runtimeSnapshot, modeAwareControllers, *, captureOptions=None,
-        previousStateByComponent=None,
+        previousStateByComponent=None, stateScopes=None,
     ):
         captureOptions = captureOptions or {}
         previousStateByComponent = previousStateByComponent or {}
+        stateScopes = stateScopes or {}
         runtimeSnapshot = runtimeSnapshot or {}
         warnings = list(runtimeSnapshot.get('warnings') or [])
         state = {}
@@ -935,6 +1110,13 @@ class SetupModeController:
                     captureOptions=captureOptions.get(componentName),
                     previousState=previousStateByComponent.get(componentName),
                 )
+                scope = stateScopes.get(componentName)
+                if scope and scope.get('kind') == 'items':
+                    componentState = controller.selectSetupModeStateItems(
+                        componentState,
+                        selectedItems=list(scope.get('items') or []),
+                        previousState=previousStateByComponent.get(componentName),
+                    )
                 self._assertJSONSerializable(componentState, componentName)
             except Exception as e:
                 self._logger.error(
@@ -954,7 +1136,7 @@ class SetupModeController:
 
     def _snapshotComponents(
         self, componentNames, modeAwareControllers, *, captureOptions=None,
-        previousStateByComponent=None,
+        previousStateByComponent=None, stateScopes=None,
     ):
         runtimeSnapshot = self._snapshotRuntimeComponents(
             componentNames, modeAwareControllers
@@ -964,6 +1146,7 @@ class SetupModeController:
             modeAwareControllers,
             captureOptions=captureOptions,
             previousStateByComponent=previousStateByComponent,
+            stateScopes=stateScopes,
         )
 
     @staticmethod
@@ -1177,14 +1360,19 @@ class SetupModeController:
                 raise ValueError(f'Duplicate setup mode group label "{label}"')
             seenIds.add(groupId)
             seenLabels.add(label.casefold())
-            normalized.append({
+            group = {
                 'id': groupId,
                 'label': label,
                 'order': int(rawGroup.get('order', index)),
                 'showInCompactWidget': bool(
                     rawGroup.get('showInCompactWidget', True)
                 ),
-            })
+            }
+            if 'ownedState' in rawGroup:
+                group['ownedState'] = self._normalizeOwnedState(
+                    rawGroup.get('ownedState') or {}, validateComponents=False
+                )
+            normalized.append(group)
 
         return {'schemaVersion': self.groupSchemaVersion, 'groups': normalized}
 
@@ -1194,6 +1382,163 @@ class SetupModeController:
             json.dump(data, file, indent=2, sort_keys=True)
             file.write('\n')
         os.replace(tmpPath, self._groupsPath)
+
+    def _inferGroupOwnership(self, groupId):
+        ownership = {}
+        for modeName in self.listSetupModes():
+            try:
+                mode = self._loadModeByName(modeName)
+            except Exception:
+                continue
+            if mode.get('groupId', self.defaultGroupId) != groupId:
+                continue
+            for componentName in self._includedComponentsForMode(mode):
+                ownership[componentName] = {'kind': 'all'}
+        return ownership
+
+    def _normalizeOwnedState(self, ownedState, *, validateComponents=True):
+        if ownedState is None:
+            return {}
+        if not isinstance(ownedState, dict):
+            raise TypeError('Setup mode group ownedState must be a dict')
+
+        controllers = self._getModeAwareControllers()
+        normalized = {}
+        for componentName, rawScope in ownedState.items():
+            if componentName not in controllers and validateComponents:
+                raise ValueError(
+                    f'Setup mode component "{componentName}" is not available'
+                )
+            if rawScope is None:
+                continue
+            if isinstance(rawScope, str):
+                rawScope = {'kind': rawScope}
+            if not isinstance(rawScope, dict):
+                raise TypeError(
+                    f'Ownership scope for "{componentName}" must be an object'
+                )
+            kind = rawScope.get('kind', 'all')
+            if kind == 'all':
+                normalized[componentName] = {'kind': 'all'}
+                continue
+            if kind != 'items':
+                raise ValueError(
+                    f'Unsupported ownership kind "{kind}" for "{componentName}"'
+                )
+            rawItems = rawScope.get('items') or []
+            if isinstance(rawItems, str):
+                rawItems = [rawItems]
+            items = []
+            for itemId in rawItems:
+                if not isinstance(itemId, str) or not itemId.strip():
+                    raise ValueError(
+                        f'Invalid setup-mode item id for "{componentName}"'
+                    )
+                itemId = itemId.strip()
+                if itemId not in items:
+                    items.append(itemId)
+            if not items:
+                continue
+            if componentName in controllers:
+                availableIds = {
+                    item['id'] for item in self.getSetupModeStateItems(componentName)
+                }
+                unknown = [itemId for itemId in items if itemId not in availableIds]
+                if unknown and validateComponents:
+                    raise ValueError(
+                        f'Unknown setup-mode item(s) for "{componentName}": ' +
+                        ', '.join(unknown)
+                    )
+            normalized[componentName] = {'kind': 'items', 'items': items}
+        return normalized
+
+    def _findOwnershipConflicts(self, groupId, ownership):
+        conflicts = []
+        for group in self.listSetupModeGroups():
+            otherGroupId = group.get('id')
+            if otherGroupId == groupId:
+                continue
+            # Legacy/unconfigured groups keep Patch-1 behavior until the user
+            # explicitly opts them into ownership management.  This avoids a
+            # migration deadlock when old groups currently overlap.
+            if 'ownedState' not in group:
+                continue
+            other = self.getSetupModeGroupOwnership(otherGroupId)
+            for componentName in sorted(set(ownership) & set(other)):
+                scope = ownership[componentName]
+                otherScope = other[componentName]
+                if scope.get('kind') == 'all' or otherScope.get('kind') == 'all':
+                    conflicts.append({
+                        'component': componentName,
+                        'items': None,
+                        'groupId': otherGroupId,
+                        'groupLabel': group.get('label', otherGroupId),
+                    })
+                    continue
+                overlap = sorted(
+                    set(scope.get('items') or []) & set(otherScope.get('items') or [])
+                )
+                if overlap:
+                    conflicts.append({
+                        'component': componentName,
+                        'items': overlap,
+                        'groupId': otherGroupId,
+                        'groupLabel': group.get('label', otherGroupId),
+                    })
+        return conflicts
+
+    @staticmethod
+    def _formatOwnershipConflicts(conflicts):
+        entries = []
+        for conflict in conflicts:
+            component = conflict['component']
+            groupLabel = conflict['groupLabel']
+            items = conflict.get('items')
+            if items:
+                entries.append(
+                    f'{component} ({", ".join(items)}) is already controlled by "{groupLabel}"'
+                )
+            else:
+                entries.append(
+                    f'{component} overlaps whole-component control in "{groupLabel}"'
+                )
+        return 'Setup mode group ownership conflict: ' + '; '.join(entries)
+
+    def _ownershipForComponents(self, groupId, componentNames, *, allowImplicitExpansion):
+        group = self.getSetupModeGroup(groupId)
+        explicit = 'ownedState' in group
+        ownership = self.getSetupModeGroupOwnership(groupId)
+        componentNames = list(componentNames)
+
+        if explicit:
+            outside = [name for name in componentNames if name not in ownership]
+            if outside:
+                raise ValueError(
+                    f'Setup mode group "{group.get("label", groupId)}" does not control: ' +
+                    ', '.join(outside) + '. Edit the group controls first.'
+                )
+            return {name: deepcopy(ownership[name]) for name in componentNames}
+
+        prospective = deepcopy(ownership)
+        for componentName in componentNames:
+            prospective[componentName] = {'kind': 'all'}
+        if allowImplicitExpansion:
+            conflicts = self._findOwnershipConflicts(groupId, prospective)
+            if conflicts:
+                raise ValueError(self._formatOwnershipConflicts(conflicts))
+        return {name: deepcopy(prospective[name]) for name in componentNames}
+
+    def _scopeForModeComponent(self, mode, componentName):
+        groupId = mode.get('groupId', self.defaultGroupId)
+        ownership = self.getSetupModeGroupOwnership(groupId)
+        group = self.getSetupModeGroup(groupId)
+        if 'ownedState' in group:
+            return deepcopy(ownership.get(componentName))
+        # Legacy/inferred groups treat every component included by this preset
+        # as whole-component state.
+        if componentName in self._includedComponentsForMode(mode):
+            return {'kind': 'all'}
+        return None
 
     def _validateGroupLabel(self, label):
         if not isinstance(label, str):

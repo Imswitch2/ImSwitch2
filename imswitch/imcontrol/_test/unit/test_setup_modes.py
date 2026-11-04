@@ -64,6 +64,45 @@ class WarningSetupModeController(DummySetupModeController):
         return list(self.warnings)
 
 
+class GranularSetupModeController(DummySetupModeController):
+    """Dummy component exposing stable semantic setup-mode items."""
+
+    def __init__(self, name, state, calls, item_ids):
+        super().__init__(name, state, calls)
+        self.item_ids = list(item_ids)
+        self.partial_applies = []
+
+    def getSetupModeStateItems(self):
+        return [
+            {"id": item_id, "label": item_id.replace("_", " ").title()}
+            for item_id in self.item_ids
+        ]
+
+    def selectSetupModeStateItems(
+        self, state, *, selectedItems, previousState=None
+    ):
+        return {item_id: state[item_id] for item_id in selectedItems if item_id in state}
+
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        self.calls.append(self.componentName)
+        self.partial_applies.append(list(selectedItems))
+        for item_id in selectedItems:
+            if item_id in state:
+                self.state[item_id] = state[item_id]
+        return []
+
+    def mergeSetupModeState(
+        self, oldState, candidateState, *, selectedParts=None
+    ):
+        merged = dict(oldState or {})
+        for item_id in selectedParts or candidateState.keys():
+            if item_id in candidateState:
+                merged[item_id] = candidateState[item_id]
+        return merged
+
+
 class UnsupportedController:
     pass
 
@@ -141,7 +180,7 @@ def make_controller(tmp_path, monkeypatch, controllers, state_registry=None):
             baseClass = type(controller)
             controller.__class__ = type(
                 f"ModeAware{baseClass.__name__}",
-                (setup_mode_mixin, baseClass),
+                (baseClass, setup_mode_mixin),
                 {}
             )
 
@@ -181,6 +220,21 @@ def load_setup_mode_module(monkeypatch):
         SETUP_MODE_APPLY = "setup_mode_apply"
 
     class StatefulComponentMixin:
+        def getSetupModeStateItems(self):
+            return []
+
+        def selectSetupModeStateItems(
+            self, state, *, selectedItems, previousState=None
+        ):
+            raise NotImplementedError
+
+        def applySetupModeState(
+            self, state, *, applyMode, selectedItems=None
+        ):
+            if selectedItems is None:
+                return self.applyComponentState(state, applyMode=applyMode)
+            raise NotImplementedError
+
         def getSetupModeCaptureOptions(self, previousState=None):
             return None
 
@@ -1010,3 +1064,164 @@ def test_nonempty_setup_mode_group_cannot_be_deleted(tmp_path, monkeypatch):
     setup_modes.deleteSetupMode("Intermediate")
     setup_modes.deleteSetupModeGroup("observation_plane")
     assert [group["id"] for group in setup_modes.listSetupModeGroups()] == ["general"]
+
+
+def test_group_ownership_defaults_to_inferred_all_settings(tmp_path, monkeypatch):
+    calls = []
+    laser = DummySetupModeController("Laser", {"power": 10}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Laser": laser})
+
+    setup_modes.saveSetupMode("Imaging", componentNames=["Laser"])
+
+    assert setup_modes.isSetupModeGroupOwnershipExplicit("general") is False
+    assert setup_modes.getSetupModeGroupOwnership("general") == {
+        "Laser": {"kind": "all"}
+    }
+    controls = setup_modes.getSetupModeGroupControlOptions("general")
+    assert controls["components"][0]["scope"] == {"kind": "all"}
+    assert controls["components"][0]["items"] == []
+
+
+def test_granular_group_captures_and_applies_only_owned_items(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics",
+        {"plane_mirror": 0, "mode_mirror": 0, "focal_length": 100.0},
+        calls,
+        ["plane_mirror", "mode_mirror", "focal_length"],
+    )
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+    setup_modes.createSetupModeGroup("Observation plane")
+    setup_modes.setSetupModeGroupOwnership(
+        "observation_plane",
+        {
+            "Optics": {
+                "kind": "items",
+                "items": ["plane_mirror", "focal_length"],
+            }
+        },
+    )
+
+    setup_modes.saveSetupMode(
+        "Intermediate",
+        componentNames=["Optics"],
+        groupId="observation_plane",
+    )
+    saved = setup_modes.getSetupMode("Intermediate")
+    assert saved["state"]["Optics"] == {
+        "plane_mirror": 0,
+        "focal_length": 100.0,
+    }
+
+    optics.state = {
+        "plane_mirror": 1,
+        "mode_mirror": 9,
+        "focal_length": 250.0,
+    }
+    setup_modes.loadSetupMode("Intermediate")
+
+    assert optics.state == {
+        "plane_mirror": 0,
+        "mode_mirror": 9,
+        "focal_length": 100.0,
+    }
+    assert optics.partial_applies == [["plane_mirror", "focal_length"]]
+
+
+def test_explicit_group_ownership_rejects_overlap(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics",
+        {"plane_mirror": 0, "mode_mirror": 0},
+        calls,
+        ["plane_mirror", "mode_mirror"],
+    )
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+    setup_modes.createSetupModeGroup("Observation plane")
+    setup_modes.createSetupModeGroup("Imaging mode")
+
+    setup_modes.setSetupModeGroupOwnership(
+        "observation_plane",
+        {"Optics": {"kind": "items", "items": ["plane_mirror"]}},
+    )
+
+    with pytest.raises(ValueError, match="ownership conflict"):
+        setup_modes.setSetupModeGroupOwnership(
+            "imaging_mode",
+            {"Optics": {"kind": "items", "items": ["plane_mirror"]}},
+        )
+
+    setup_modes.setSetupModeGroupOwnership(
+        "imaging_mode",
+        {"Optics": {"kind": "items", "items": ["mode_mirror"]}},
+    )
+    assert setup_modes.getSetupModeGroupOwnership("imaging_mode") == {
+        "Optics": {"kind": "items", "items": ["mode_mirror"]}
+    }
+
+
+def test_legacy_unconfigured_groups_can_overlap_until_customized(tmp_path, monkeypatch):
+    calls = []
+    laser = DummySetupModeController("Laser", {"power": 10}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Laser": laser})
+    setup_modes.createSetupModeGroup("Observation plane")
+
+    setup_modes.saveSetupMode("Imaging", componentNames=["Laser"])
+    setup_modes.saveSetupMode(
+        "Intermediate", componentNames=["Laser"], groupId="observation_plane"
+    )
+
+    assert setup_modes.getSetupModeGroupOwnership("general") == {
+        "Laser": {"kind": "all"}
+    }
+    assert setup_modes.getSetupModeGroupOwnership("observation_plane") == {
+        "Laser": {"kind": "all"}
+    }
+    assert not setup_modes.isSetupModeGroupOwnershipExplicit("general")
+    assert not setup_modes.isSetupModeGroupOwnershipExplicit("observation_plane")
+
+
+def test_explicit_group_scope_deactivates_old_out_of_scope_payloads(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics", {"plane": 0}, calls, ["plane"]
+    )
+    laser = DummySetupModeController("Laser", {"power": 10}, calls)
+    setup_modes = make_controller(
+        tmp_path, monkeypatch, {"Optics": optics, "Laser": laser}
+    )
+    setup_modes.createSetupModeGroup("Observation plane")
+    setup_modes.saveSetupMode(
+        "Intermediate",
+        componentNames=["Optics", "Laser"],
+        groupId="observation_plane",
+    )
+
+    setup_modes.setSetupModeGroupOwnership(
+        "observation_plane",
+        {"Optics": {"kind": "items", "items": ["plane"]}},
+    )
+
+    mode = setup_modes.getSetupMode("Intermediate")
+    assert mode["includedComponents"] == ["Optics"]
+    assert "Laser" in mode["state"]  # payload remains dormant, not destroyed
+
+
+def test_granular_update_merge_preserves_unowned_saved_values(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics",
+        {"plane": 1, "mode": 2},
+        calls,
+        ["plane", "mode"],
+    )
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+
+    merged = setup_modes.mergeSetupModeComponentState(
+        "Optics",
+        {"plane": 1, "mode": 2, "legacy": 99},
+        {"plane": 7},
+        selectedParts=["plane"],
+    )
+
+    assert merged == {"plane": 7, "mode": 2, "legacy": 99}

@@ -19,6 +19,9 @@ def _make_controller(widget, backend):
     controller._refreshModeManager = Mock()
     controller._ensureShortcutAvailable = Mock(return_value=True)
     controller._modeExists = lambda name: name in backend.listSetupModes()
+    if isinstance(backend, Mock):
+        backend.getSetupModeGroupOwnership.return_value = {}
+        backend.isSetupModeGroupOwnershipExplicit.return_value = False
     return controller
 
 
@@ -271,3 +274,54 @@ def test_mode_summary_exposes_group_metadata():
 
     assert summary["groupId"] == "observation_plane"
     assert summary["groupLabel"] == "Observation plane"
+
+
+def test_group_controls_editor_persists_explicit_ownership():
+    widget = Mock()
+    widget.showGroupControlsDialog.return_value = {
+        "FlipMirror": {
+            "kind": "items",
+            "items": ["mirror/DetectionPath/state"],
+        }
+    }
+    backend = Mock()
+    backend.getSetupModeGroup.return_value = {
+        "id": "observation_plane",
+        "label": "Observation plane",
+    }
+    backend.getSetupModeGroupControlOptions.return_value = {
+        "groupId": "observation_plane",
+        "explicit": False,
+        "components": [
+            {
+                "name": "FlipMirror",
+                "label": "Flip mirrors",
+                "scope": {"kind": "all"},
+                "items": [
+                    {
+                        "id": "mirror/DetectionPath/state",
+                        "label": "Detection path",
+                    }
+                ],
+            }
+        ],
+    }
+
+    controller = _make_controller(widget, backend)
+    controller.editGroupControls("observation_plane")
+
+    widget.showGroupControlsDialog.assert_called_once_with(
+        "Observation plane",
+        backend.getSetupModeGroupControlOptions.return_value["components"],
+    )
+    backend.setSetupModeGroupOwnership.assert_called_once_with(
+        "observation_plane",
+        {
+            "FlipMirror": {
+                "kind": "items",
+                "items": ["mirror/DetectionPath/state"],
+            }
+        },
+    )
+    controller.refreshModes.assert_called_once_with()
+    controller._refreshModeManager.assert_called_once_with()
