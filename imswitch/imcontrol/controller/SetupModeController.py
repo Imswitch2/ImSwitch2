@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import traceback
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -48,7 +49,10 @@ class SetupModeController:
     its own serialization and restore behavior.
     """
 
-    schemaVersion = 1
+    schemaVersion = 2
+    legacySchemaVersions = (1,)
+    groupSchemaVersion = 1
+    defaultGroupId = "general"
     # Components declare their setup-mode application order through
     # ``setupModeApplyPriority``. This controller intentionally has no
     # component-name apply list, so adding an Olympus stand or another
@@ -61,23 +65,179 @@ class SetupModeController:
         self._setupInfo = setupInfo
         self._logger = initLogger(self)
 
-        # Single source of truth for the most recently cleanly applied setup
-        # mode. Both the interactive SetupModesController and the non-interactive
-        # SmartMicroscopyModeService apply through loadSetupMode, so both share
-        # this value and can de-dup redundant reapplication (Design Principle 4).
+        # Track one cleanly applied preset per independent setup-mode group.
+        # ``getLastAppliedModeName`` remains the compatibility view for the
+        # default/general group used by SmartMicroscopyModeService.
+        self._lastAppliedModeByGroup = {}
+        # Compatibility alias for code/tests that still inspect the original
+        # single-group marker directly.
         self._lastAppliedModeName = None
 
         self._modeDir = os.path.join(dirtools.UserFileDirs.Root, 'imcontrol_setup_modes')
+        self._groupsPath = os.path.join(
+            dirtools.UserFileDirs.Root, 'imcontrol_setup_mode_groups.json'
+        )
         os.makedirs(self._modeDir, exist_ok=True)
+        self._ensureDefaultGroup()
 
     def getLastAppliedModeName(self):
-        """Return the name of the most recently cleanly applied setup mode."""
-        return self._lastAppliedModeName
+        """Return the cleanly applied preset for the default/general group."""
+        mapping = getattr(self, '_lastAppliedModeByGroup', {})
+        if self.defaultGroupId in mapping:
+            return mapping[self.defaultGroupId]
+        return getattr(self, '_lastAppliedModeName', None)
+
+    @APIExport()
+    def getLastAppliedModeNames(self):
+        """Return cleanly applied preset names keyed by setup-mode group id."""
+        return dict(self._lastAppliedModeByGroup)
+
+    @APIExport()
+    def getLastAppliedModeNameForGroup(self, groupId):
+        """Return the cleanly applied preset for ``groupId``."""
+        return self._lastAppliedModeByGroup.get(self._validateGroupId(groupId))
 
     @APIExport()
     def getSetupModeStorageDir(self):
         """Return the directory where setup mode JSON files are stored."""
         return self._modeDir
+
+    @APIExport()
+    def listSetupModeGroups(self):
+        """Return configured setup-mode groups in display order."""
+        groups = self._readGroups().get('groups') or []
+        return deepcopy(sorted(groups, key=lambda group: group.get('order', 0)))
+
+    @APIExport()
+    def getSetupModeGroup(self, groupId):
+        """Return one setup-mode group definition."""
+        groupId = self._validateGroupId(groupId)
+        for group in self.listSetupModeGroups():
+            if group.get('id') == groupId:
+                return group
+        raise KeyError(f'Setup mode group "{groupId}" does not exist')
+
+    @APIExport()
+    def createSetupModeGroup(self, label, showInCompactWidget=True):
+        """Create and persist a new independent setup-mode group."""
+        label = self._validateGroupLabel(label)
+        data = self._readGroups()
+        groups = list(data.get('groups') or [])
+        existingLabels = {str(group.get('label', '')).strip().casefold() for group in groups}
+        if label.casefold() in existingLabels:
+            raise ValueError(f'Setup mode group "{label}" already exists')
+
+        baseId = self._groupIdFromLabel(label)
+        groupId = baseId
+        usedIds = {group.get('id') for group in groups}
+        suffix = 2
+        while groupId in usedIds:
+            groupId = f'{baseId}_{suffix}'
+            suffix += 1
+
+        group = {
+            'id': groupId,
+            'label': label,
+            'order': len(groups),
+            'showInCompactWidget': bool(showInCompactWidget),
+        }
+        groups.append(group)
+        self._writeGroups({'schemaVersion': self.groupSchemaVersion, 'groups': groups})
+        return deepcopy(group)
+
+    @APIExport()
+    def updateSetupModeGroup(
+        self, groupId, *, label=None, showInCompactWidget=None
+    ):
+        """Update user-editable metadata for a setup-mode group."""
+        groupId = self._validateGroupId(groupId)
+        data = self._readGroups()
+        groups = list(data.get('groups') or [])
+        target = None
+        for group in groups:
+            if group.get('id') == groupId:
+                target = group
+                break
+        if target is None:
+            raise KeyError(f'Setup mode group "{groupId}" does not exist')
+
+        if label is not None:
+            label = self._validateGroupLabel(label)
+            for group in groups:
+                if group is target:
+                    continue
+                if str(group.get('label', '')).strip().casefold() == label.casefold():
+                    raise ValueError(f'Setup mode group "{label}" already exists')
+            target['label'] = label
+        if showInCompactWidget is not None:
+            if groupId == self.defaultGroupId and not bool(showInCompactWidget):
+                raise ValueError('The default setup mode group must remain visible')
+            target['showInCompactWidget'] = bool(showInCompactWidget)
+
+        self._writeGroups({'schemaVersion': self.groupSchemaVersion, 'groups': groups})
+        return deepcopy(target)
+
+    @APIExport()
+    def moveSetupModeGroup(self, groupId, offset):
+        """Move a group by ``offset`` positions and return the updated registry."""
+        groupId = self._validateGroupId(groupId)
+        groups = self.listSetupModeGroups()
+        currentIndex = next(
+            (index for index, group in enumerate(groups) if group.get('id') == groupId),
+            None,
+        )
+        if currentIndex is None:
+            raise KeyError(f'Setup mode group "{groupId}" does not exist')
+        newIndex = max(0, min(len(groups) - 1, currentIndex + int(offset)))
+        if newIndex != currentIndex:
+            group = groups.pop(currentIndex)
+            groups.insert(newIndex, group)
+        for index, group in enumerate(groups):
+            group['order'] = index
+        self._writeGroups({'schemaVersion': self.groupSchemaVersion, 'groups': groups})
+        return deepcopy(groups)
+
+    @APIExport()
+    def deleteSetupModeGroup(self, groupId):
+        """Delete an empty non-default setup-mode group."""
+        groupId = self._validateGroupId(groupId)
+        if groupId == self.defaultGroupId:
+            raise ValueError('The default setup mode group cannot be deleted')
+
+        modesInGroup = [
+            name for name in self.listSetupModes()
+            if self._loadModeByName(name).get('groupId') == groupId
+        ]
+        if modesInGroup:
+            raise ValueError(
+                f'Setup mode group "{groupId}" still contains presets: ' +
+                ', '.join(modesInGroup)
+            )
+
+        groups = [
+            group for group in self.listSetupModeGroups()
+            if group.get('id') != groupId
+        ]
+        for index, group in enumerate(groups):
+            group['order'] = index
+        self._writeGroups({'schemaVersion': self.groupSchemaVersion, 'groups': groups})
+        self._lastAppliedModeByGroup.pop(groupId, None)
+
+    @APIExport()
+    def setSetupModeGroup(self, modeName, groupId):
+        """Move a saved preset to another configured group."""
+        groupId = self._validateExistingGroupId(groupId)
+        mode = self._loadModeByName(modeName)
+        oldGroupId = mode.get('groupId', self.defaultGroupId)
+        mode['groupId'] = groupId
+        mode['schemaVersion'] = self.schemaVersion
+        mode['updatedAt'] = self._nowIso()
+        self._writeMode(mode)
+        if self._lastAppliedModeByGroup.get(oldGroupId) == modeName:
+            self._lastAppliedModeByGroup.pop(oldGroupId, None)
+        if oldGroupId == self.defaultGroupId and self._lastAppliedModeName == modeName:
+            self._lastAppliedModeName = None
+        return mode
 
     @APIExport()
     def getSetupModeComponents(self):
@@ -208,7 +368,7 @@ class SetupModeController:
     @APIExport()
     def saveSetupMode(
         self, name, componentNames=None, description=None, shortcut=None,
-        captureOptions=None,
+        captureOptions=None, groupId=None,
     ):
         """Snapshot selected setup-mode components and save them as name.
 
@@ -240,6 +400,10 @@ class SetupModeController:
         except FileNotFoundError:
             pass
 
+        if groupId is None:
+            groupId = (existingMode or {}).get('groupId', self.defaultGroupId)
+        groupId = self._validateExistingGroupId(groupId)
+
         previousStateByComponent = (existingMode or {}).get('state') or {}
         snapshot = self._snapshotComponents(
             componentNames,
@@ -256,6 +420,7 @@ class SetupModeController:
         mode = {
             'schemaVersion': self.schemaVersion,
             'name': modeName,
+            'groupId': groupId,
             'description': description or '',
             'shortcut': self._normalizeShortcut(shortcut),
             'createdAt': createdAt,
@@ -270,7 +435,7 @@ class SetupModeController:
     @APIExport()
     def saveSetupModeFromState(
         self, name, stateByComponent, *, includedComponents=None,
-        description=None, shortcut=None,
+        description=None, shortcut=None, groupId=None,
     ):
         """Save an already-captured/merged setup-mode state without hardware I/O."""
         modeName = self._validateModeName(name)
@@ -289,6 +454,9 @@ class SetupModeController:
             description = existingMode.get('description', '')
         if shortcut is None and existingMode is not None:
             shortcut = existingMode.get('shortcut')
+        if groupId is None:
+            groupId = (existingMode or {}).get('groupId', self.defaultGroupId)
+        groupId = self._validateExistingGroupId(groupId)
 
         savedState = {}
         for componentName, componentState in stateByComponent.items():
@@ -303,6 +471,7 @@ class SetupModeController:
         mode = {
             'schemaVersion': self.schemaVersion,
             'name': modeName,
+            'groupId': groupId,
             'description': description or '',
             'shortcut': self._normalizeShortcut(shortcut),
             'createdAt': createdAt,
@@ -344,6 +513,12 @@ class SetupModeController:
 
         if os.path.exists(oldPath):
             os.remove(oldPath)
+
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == name:
+            self._lastAppliedModeByGroup[groupId] = newModeName
+        if groupId == self.defaultGroupId and self._lastAppliedModeName == name:
+            self._lastAppliedModeName = newModeName
 
         return mode
 
@@ -405,10 +580,13 @@ class SetupModeController:
         failedComponents = []
         warningComponents = []
 
-        # Any setup-mode apply attempt may leave hardware in an intermediate
-        # state if a later component fails. Clear the clean-mode marker before
-        # touching components; set it again only after a full clean apply.
-        self._lastAppliedModeName = None
+        # Any apply attempt may leave this group's hardware in an intermediate
+        # state if a later component fails. Other independent groups remain
+        # valid and must not be cleared.
+        groupId = mode.get('groupId', self.defaultGroupId)
+        self._lastAppliedModeByGroup.pop(groupId, None)
+        if groupId == self.defaultGroupId:
+            self._lastAppliedModeName = None
 
         # Use unified registry for apply
         registry = getWidgetStatePersistence()
@@ -447,7 +625,9 @@ class SetupModeController:
                 self._appendUnique(warningComponents, componentName)
 
         if isFullModeApply and not warnings:
-            self._lastAppliedModeName = mode['name']
+            self._lastAppliedModeByGroup[groupId] = mode['name']
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = mode['name']
 
         return ApplyOutcome(
             warnings=warnings,
@@ -531,7 +711,13 @@ class SetupModeController:
         if not os.path.exists(path):
             return False
 
+        mode = self._loadModeByName(name)
         os.remove(path)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == name:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+        if groupId == self.defaultGroupId and self._lastAppliedModeName == name:
+            self._lastAppliedModeName = None
         return True
 
     def describeModeComponent(self, componentName, state):
@@ -900,7 +1086,13 @@ class SetupModeController:
             mode = json.load(file)
 
         schemaVersion = mode.get('schemaVersion')
-        if schemaVersion != self.schemaVersion:
+        if schemaVersion == 1:
+            # v1 had one implicit setup-mode axis. Normalize in memory only;
+            # the file is upgraded when it is next explicitly written.
+            mode = deepcopy(mode)
+            mode['schemaVersion'] = self.schemaVersion
+            mode['groupId'] = self.defaultGroupId
+        elif schemaVersion != self.schemaVersion:
             raise ValueError(
                 f'Unsupported setup mode schema version "{schemaVersion}" in {path}'
             )
@@ -911,6 +1103,8 @@ class SetupModeController:
         if not isinstance(mode.get('state', {}), dict):
             raise ValueError(f'Setup mode state must be a dict: {path}')
 
+        mode.setdefault('groupId', self.defaultGroupId)
+        self._validateGroupId(mode['groupId'])
         return mode
 
     def _writeMode(self, mode):
@@ -922,6 +1116,113 @@ class SetupModeController:
             file.write('\n')
 
         os.replace(tmpPath, path)
+
+    def _ensureDefaultGroup(self):
+        if not os.path.exists(self._groupsPath):
+            self._writeGroups({
+                'schemaVersion': self.groupSchemaVersion,
+                'groups': [self._defaultGroupDefinition()],
+            })
+            return
+
+        data = self._readGroups()
+        groups = list(data.get('groups') or [])
+        if not any(group.get('id') == self.defaultGroupId for group in groups):
+            groups.insert(0, self._defaultGroupDefinition())
+            for index, group in enumerate(groups):
+                group['order'] = index
+            self._writeGroups({
+                'schemaVersion': self.groupSchemaVersion,
+                'groups': groups,
+            })
+
+    def _defaultGroupDefinition(self):
+        return {
+            'id': self.defaultGroupId,
+            'label': 'Mode',
+            'order': 0,
+            'showInCompactWidget': True,
+        }
+
+    def _readGroups(self):
+        if not os.path.exists(self._groupsPath):
+            return {
+                'schemaVersion': self.groupSchemaVersion,
+                'groups': [self._defaultGroupDefinition()],
+            }
+
+        with open(self._groupsPath, 'r', encoding='utf-8') as file:
+            data = json.load(file)
+
+        if data.get('schemaVersion') != self.groupSchemaVersion:
+            raise ValueError(
+                'Unsupported setup mode group schema version '
+                f'"{data.get("schemaVersion")}" in {self._groupsPath}'
+            )
+        groups = data.get('groups')
+        if not isinstance(groups, list):
+            raise ValueError('Setup mode group registry must contain a groups list')
+
+        seenIds = set()
+        seenLabels = set()
+        normalized = []
+        for index, rawGroup in enumerate(groups):
+            if not isinstance(rawGroup, dict):
+                raise ValueError('Setup mode group definitions must be objects')
+            groupId = self._validateGroupId(rawGroup.get('id'))
+            label = self._validateGroupLabel(rawGroup.get('label'))
+            if groupId in seenIds:
+                raise ValueError(f'Duplicate setup mode group id "{groupId}"')
+            if label.casefold() in seenLabels:
+                raise ValueError(f'Duplicate setup mode group label "{label}"')
+            seenIds.add(groupId)
+            seenLabels.add(label.casefold())
+            normalized.append({
+                'id': groupId,
+                'label': label,
+                'order': int(rawGroup.get('order', index)),
+                'showInCompactWidget': bool(
+                    rawGroup.get('showInCompactWidget', True)
+                ),
+            })
+
+        return {'schemaVersion': self.groupSchemaVersion, 'groups': normalized}
+
+    def _writeGroups(self, data):
+        tmpPath = self._groupsPath + '.tmp'
+        with open(tmpPath, 'w', encoding='utf-8') as file:
+            json.dump(data, file, indent=2, sort_keys=True)
+            file.write('\n')
+        os.replace(tmpPath, self._groupsPath)
+
+    def _validateGroupLabel(self, label):
+        if not isinstance(label, str):
+            raise TypeError('Setup mode group label must be a string')
+        label = label.strip()
+        if not label:
+            raise ValueError('Setup mode group label must not be empty')
+        return label
+
+    def _validateGroupId(self, groupId):
+        if not isinstance(groupId, str):
+            raise TypeError('Setup mode group id must be a string')
+        groupId = groupId.strip()
+        if not groupId:
+            raise ValueError('Setup mode group id must not be empty')
+        return groupId
+
+    def _validateExistingGroupId(self, groupId):
+        groupId = self._validateGroupId(groupId)
+        if not any(
+            group.get('id') == groupId for group in self.listSetupModeGroups()
+        ):
+            raise KeyError(f'Setup mode group "{groupId}" does not exist')
+        return groupId
+
+    @staticmethod
+    def _groupIdFromLabel(label):
+        groupId = re.sub(r'[^a-z0-9]+', '_', label.strip().lower()).strip('_')
+        return groupId or 'group'
 
     def _assertJSONSerializable(self, state, componentName):
         try:

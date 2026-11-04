@@ -13,6 +13,7 @@ def _make_controller(widget, backend):
     controller._widget = widget
     controller._setupModeController = backend
     controller._logger = Mock()
+    controller._activeModeNames = {}
     controller._activeModeName = None
     controller.refreshModes = Mock()
     controller._refreshModeManager = Mock()
@@ -232,3 +233,41 @@ def test_manager_details_label_inactive_state_and_show_its_summary():
         "Lasers (inactive):",
         "  {'power': 80}",
     ]
+
+
+def test_active_modes_are_independent_per_group():
+    widget = Mock()
+    backend = Mock()
+    controller = _make_controller(widget, backend)
+
+    controller._setActiveMode("3D", {"name": "3D", "groupId": "general"})
+    controller._setActiveMode(
+        "Intermediate", {"name": "Intermediate", "groupId": "observation_plane"}
+    )
+
+    assert controller._activeModeMapping() == {
+        "general": "3D",
+        "observation_plane": "Intermediate",
+    }
+    assert controller._activeModeName == "3D"
+
+
+def test_mode_summary_exposes_group_metadata():
+    widget = Mock()
+    backend = Mock()
+    backend.getSetupModeGroup.return_value = {
+        "id": "observation_plane",
+        "label": "Observation plane",
+    }
+    controller = _make_controller(widget, backend)
+    controller._summarizeSmartModeRoles = Mock(return_value=[])
+    controller._componentLabel = lambda name: name
+
+    summary = controller._makeModeSummary({
+        "name": "Intermediate",
+        "groupId": "observation_plane",
+        "state": {},
+    })
+
+    assert summary["groupId"] == "observation_plane"
+    assert summary["groupLabel"] == "Observation plane"

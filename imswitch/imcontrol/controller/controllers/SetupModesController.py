@@ -35,6 +35,8 @@ class SetupModesController(ImConWidgetController):
         self._mainWindow = None
         self._smartModeService = None
         self._registeredModeActionIds = set()
+        self._activeModeNames = {}
+        # Compatibility alias for the default/general group.
         self._activeModeName = None
         self._safetySettingsPath = os.path.join(
             dirtools.UserFileDirs.Root, "imcontrol_setup_mode_settings.json"
@@ -43,15 +45,30 @@ class SetupModesController(ImConWidgetController):
 
         self._widget.setBackendAvailable(False)
         self._widget.sigModeSelected.connect(self.modeSelected)
+        if hasattr(self._widget, 'sigGroupModeSelected'):
+            self._widget.sigGroupModeSelected.connect(self.groupModeSelected)
         self._widget.sigReloadMode.connect(self.reloadSelectedMode)
+        if hasattr(self._widget, 'sigGroupReloadMode'):
+            self._widget.sigGroupReloadMode.connect(self.reloadGroupMode)
+        if hasattr(self._widget, 'sigGroupUpdateMode'):
+            self._widget.sigGroupUpdateMode.connect(self.updateGroupMode)
         self._widget.sigInspectModes.connect(self.inspectModes)
         self._widget.sigManagerLoadMode.connect(self.loadModeFromManager)
+        self._widget.sigManagerUpdateMode.connect(self._updateModeByName)
         self._widget.sigManagerComponentsMode.connect(self.editModeComponents)
         self._widget.sigManagerEditDescription.connect(self.editDescriptionByName)
         self._widget.sigManagerRenameMode.connect(self.renameModeByName)
         self._widget.sigManagerDuplicateMode.connect(self.duplicateModeByName)
         self._widget.sigManagerSetShortcut.connect(self.setShortcutByName)
         self._widget.sigManagerDeleteMode.connect(self.deleteModeByName)
+        if hasattr(self._widget, 'sigManagerMoveModeGroup'):
+            self._widget.sigManagerMoveModeGroup.connect(self.moveModeToGroup)
+        if hasattr(self._widget, 'sigManagerCreateGroup'):
+            self._widget.sigManagerCreateGroup.connect(self.createGroup)
+            self._widget.sigManagerRenameGroup.connect(self.renameGroup)
+            self._widget.sigManagerMoveGroup.connect(self.moveGroup)
+            self._widget.sigManagerSetGroupVisible.connect(self.setGroupVisible)
+            self._widget.sigManagerDeleteGroup.connect(self.deleteGroup)
         self._widget.sigUpdateMode.connect(self.updateCurrentMode)
         self._widget.sigSaveAsMode.connect(self.saveModeAs)
         self._widget.sigRenameMode.connect(self.renameMode)
@@ -93,6 +110,7 @@ class SetupModesController(ImConWidgetController):
             return
 
         try:
+            groups = self._setupModeController.listSetupModeGroups()
             modeNames = self._setupModeController.listSetupModes()
             summaries = []
             for modeName in modeNames:
@@ -104,8 +122,20 @@ class SetupModesController(ImConWidgetController):
                     self._logger.error(f'Failed to read setup mode "{modeName}"')
                     self._logger.error(traceback.format_exc())
 
+            selectedNames = self._activeModeMapping()
+            if selectedName:
+                selectedMode = next(
+                    (summary for summary in summaries if summary.get("name") == selectedName),
+                    None,
+                )
+                if selectedMode:
+                    selectedNames[selectedMode.get("groupId", "general")] = selectedName
+
             self._widget.setBackendAvailable(True)
-            self._widget.setModes(summaries, selectedName)
+            if hasattr(self._widget, 'setModeGroups'):
+                self._widget.setModeGroups(groups, summaries, selectedNames)
+            else:
+                self._widget.setModes(summaries, selectedName)
             self._rebuildShortcuts(summaries)
         except Exception as e:
             self._logger.error("Failed to refresh setup modes")
@@ -117,7 +147,12 @@ class SetupModesController(ImConWidgetController):
             return
 
         if not self._applyMode(modeName, source="selection"):
-            self.refreshModes(self._activeModeName)
+            self.refreshModes()
+
+    def groupModeSelected(self, groupId, modeName):
+        # ``groupId`` is carried by the widget for clarity, but the saved mode
+        # remains authoritative about which group it belongs to.
+        self.modeSelected(modeName)
 
     def reloadSelectedMode(self):
         modeName = self._widget.getSelectedModeName()
@@ -125,7 +160,14 @@ class SetupModesController(ImConWidgetController):
             return
 
         if not self._applyMode(modeName, source="reload"):
-            self.refreshModes(self._activeModeName)
+            self.refreshModes()
+
+    def reloadGroupMode(self, groupId):
+        modeName = self._widget.getSelectedModeName(groupId)
+        if not modeName:
+            return
+        if not self._applyMode(modeName, source="reload"):
+            self.refreshModes()
 
     def inspectModes(self):
         if self._setupModeController is None:
@@ -137,8 +179,9 @@ class SetupModesController(ImConWidgetController):
 
         self._widget.showSetupModeManagerDialog(
             modeDetails,
+            groups=self._setupModeController.listSetupModeGroups(),
             selectedName=self._widget.getSelectedModeName(),
-            activeName=self._activeModeName,
+            activeNames=self._activeModeMapping(),
         )
 
     def _collectModeDetails(self):
@@ -165,7 +208,10 @@ class SetupModesController(ImConWidgetController):
         if modeDetails is None:
             return
         self._widget.updateSetupModeManager(
-            modeDetails, selectedName=selectedName, activeName=self._activeModeName
+            modeDetails,
+            groups=self._setupModeController.listSetupModeGroups(),
+            selectedName=selectedName,
+            activeNames=self._activeModeMapping(),
         )
 
     def loadModeFromManager(self, modeName):
@@ -286,6 +332,7 @@ class SetupModesController(ImConWidgetController):
             if options:
                 componentCaptureOptions[componentName] = options
 
+        groups = self._setupModeController.listSetupModeGroups()
         result = self._widget.showSaveModeDialog(
             selectedName or "",
             selectedMode.get("description", ""),
@@ -293,6 +340,8 @@ class SetupModesController(ImConWidgetController):
             components,
             selectedComponents,
             componentCaptureOptions=componentCaptureOptions,
+            groups=groups,
+            selectedGroupId=selectedMode.get("groupId", "general"),
         )
         if result is None:
             return
@@ -312,6 +361,7 @@ class SetupModesController(ImConWidgetController):
                 description=result.get("description", ""),
                 shortcut=shortcut or "",
                 captureOptions=result.get("captureOptions"),
+                groupId=result.get("groupId", "general"),
             )
         except Exception as e:
             self._logger.error(f'Failed to save setup mode "{modeName}"')
@@ -319,14 +369,19 @@ class SetupModesController(ImConWidgetController):
             self._widget.showError("Save setup mode", f"Could not save setup mode: {e}")
             return
 
-        self._activeModeName = modeName
+        self._setActiveMode(modeName, saveResult.get("mode"))
         self.refreshModes(modeName)
         warnings = saveResult.get("warnings") or []
         if warnings:
             self._showWarnings("Setup mode saved with warnings", warnings)
 
     def updateCurrentMode(self):
-        modeName = self._widget.getSelectedModeName()
+        self._updateModeByName(self._widget.getSelectedModeName())
+
+    def updateGroupMode(self, groupId):
+        self._updateModeByName(self._widget.getSelectedModeName(groupId))
+
+    def _updateModeByName(self, modeName):
         if not modeName or self._setupModeController is None:
             return
 
@@ -411,6 +466,7 @@ class SetupModesController(ImConWidgetController):
                 includedComponents=componentNames,
                 description=None,
                 shortcut=None,
+                groupId=savedMode.get("groupId", "general"),
             )
         except Exception as e:
             self._logger.error(f'Failed to update setup mode "{modeName}"')
@@ -420,7 +476,7 @@ class SetupModesController(ImConWidgetController):
             )
             return
 
-        self._activeModeName = modeName
+        self._setActiveMode(modeName, savedMode)
         self.refreshModes(modeName)
         saveWarnings = list(finalCandidate.get('warnings') or [])
         saveWarnings.extend(saveResult.get('warnings') or [])
@@ -457,8 +513,7 @@ class SetupModesController(ImConWidgetController):
             self._widget.showError("Rename setup mode", f"Could not rename setup mode: {e}")
             return
 
-        if self._activeModeName == modeName:
-            self._activeModeName = newName
+        self._renameActiveMode(modeName, newName)
         if mainSelection == modeName:
             mainSelection = newName
         self.refreshModes(mainSelection)
@@ -613,8 +668,7 @@ class SetupModesController(ImConWidgetController):
             self._widget.showError("Delete setup mode", f"Could not delete setup mode: {e}")
             return
 
-        if self._activeModeName == modeName:
-            self._activeModeName = None
+        self._clearActiveMode(modeName)
         if mainSelection == modeName:
             mainSelection = self._activeModeName
         self.refreshModes(mainSelection)
@@ -718,10 +772,185 @@ class SetupModesController(ImConWidgetController):
         if warnings:
             self._showWarnings("Setup mode applied with warnings", warnings)
 
-        self._activeModeName = modeName
+        self._setActiveMode(modeName, mode)
         self.refreshModes(modeName)
         self._refreshModeManager(modeName)
         return True
+
+    def createGroup(self):
+        if self._setupModeController is None:
+            return
+        label = self._widget.showNameDialog(
+            "New setup mode group", "Group name:", ""
+        )
+        if not label:
+            return
+        try:
+            group = self._setupModeController.createSetupModeGroup(label)
+        except Exception as e:
+            self._logger.error("Failed to create setup mode group")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode groups", f"Could not create group: {e}")
+            return
+        self.refreshModes()
+        self._refreshModeManager()
+        return group
+
+    def renameGroup(self, groupId):
+        if not groupId or self._setupModeController is None:
+            return
+        try:
+            group = self._setupModeController.getSetupModeGroup(groupId)
+        except Exception as e:
+            self._widget.showError("Setup mode groups", f"Could not read group: {e}")
+            return
+        label = self._widget.showNameDialog(
+            "Rename setup mode group", "Group name:", group.get("label", "")
+        )
+        if not label or label == group.get("label"):
+            return
+        try:
+            self._setupModeController.updateSetupModeGroup(groupId, label=label)
+        except Exception as e:
+            self._logger.error("Failed to rename setup mode group")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode groups", f"Could not rename group: {e}")
+            return
+        self.refreshModes()
+        self._refreshModeManager()
+
+    def moveGroup(self, groupId, offset):
+        if not groupId or self._setupModeController is None:
+            return
+        try:
+            self._setupModeController.moveSetupModeGroup(groupId, offset)
+        except Exception as e:
+            self._logger.error("Failed to reorder setup mode group")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode groups", f"Could not reorder group: {e}")
+            return
+        self.refreshModes()
+        self._refreshModeManager()
+
+    def setGroupVisible(self, groupId, visible):
+        if not groupId or self._setupModeController is None:
+            return
+        try:
+            self._setupModeController.updateSetupModeGroup(
+                groupId, showInCompactWidget=bool(visible)
+            )
+        except Exception as e:
+            self._logger.error("Failed to change setup mode group visibility")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError(
+                "Setup mode groups", f"Could not update group visibility: {e}"
+            )
+            return
+        self.refreshModes()
+        self._refreshModeManager()
+
+    def deleteGroup(self, groupId):
+        if not groupId or self._setupModeController is None:
+            return
+        try:
+            group = self._setupModeController.getSetupModeGroup(groupId)
+        except Exception as e:
+            self._widget.showError("Setup mode groups", f"Could not read group: {e}")
+            return
+        if not self._widget.askDeleteGroup(group.get("label", groupId)):
+            return
+        try:
+            self._setupModeController.deleteSetupModeGroup(groupId)
+        except Exception as e:
+            self._logger.error("Failed to delete setup mode group")
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode groups", f"Could not delete group: {e}")
+            return
+        self._activeModeNames.pop(groupId, None)
+        self.refreshModes()
+        self._refreshModeManager()
+
+    def moveModeToGroup(self, modeName):
+        if not modeName or self._setupModeController is None:
+            return
+        mode = self._getMode(modeName)
+        if not mode:
+            return
+        groups = self._setupModeController.listSetupModeGroups()
+        groupId = self._widget.showModeGroupDialog(
+            modeName, groups, mode.get("groupId", "general")
+        )
+        if not groupId or groupId == mode.get("groupId", "general"):
+            return
+        oldGroupId = mode.get("groupId", "general")
+        try:
+            self._setupModeController.setSetupModeGroup(modeName, groupId)
+        except Exception as e:
+            self._logger.error(f'Failed to move setup mode "{modeName}"')
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode group", f"Could not move mode: {e}")
+            return
+        if self._activeModeMapping().get(oldGroupId) == modeName:
+            self._activeModeNames.pop(oldGroupId, None)
+            if oldGroupId == 'general' and self._activeModeName == modeName:
+                self._activeModeName = None
+        self.refreshModes(modeName)
+        self._refreshModeManager(modeName)
+
+    def _activeModeMapping(self):
+        if not hasattr(self, '_activeModeNames'):
+            self._activeModeNames = {}
+        if not self._activeModeNames and getattr(self, '_activeModeName', None):
+            self._activeModeNames['general'] = self._activeModeName
+        return dict(self._activeModeNames)
+
+    def _setActiveMode(self, modeName, mode=None):
+        if not modeName:
+            return
+        if mode is None:
+            mode = self._getMode(modeName)
+        groupId = (mode or {}).get('groupId', 'general')
+        if not hasattr(self, '_activeModeNames'):
+            self._activeModeNames = {}
+        for oldGroupId, activeName in list(self._activeModeNames.items()):
+            if activeName == modeName and oldGroupId != groupId:
+                self._activeModeNames.pop(oldGroupId, None)
+                if oldGroupId == 'general' and self._activeModeName == modeName:
+                    self._activeModeName = None
+        self._activeModeNames[groupId] = modeName
+        if groupId == 'general':
+            self._activeModeName = modeName
+        elif self._activeModeName == modeName:
+            self._activeModeName = None
+
+    def _clearActiveMode(self, modeName):
+        if not hasattr(self, '_activeModeNames'):
+            self._activeModeNames = {}
+        for groupId, activeName in list(self._activeModeNames.items()):
+            if activeName == modeName:
+                self._activeModeNames.pop(groupId, None)
+                if groupId == 'general':
+                    self._activeModeName = None
+
+    def _renameActiveMode(self, oldName, newName):
+        if not hasattr(self, '_activeModeNames'):
+            self._activeModeNames = {}
+        for groupId, activeName in list(self._activeModeNames.items()):
+            if activeName == oldName:
+                self._activeModeNames[groupId] = newName
+                if groupId == 'general':
+                    self._activeModeName = newName
+        if getattr(self, '_activeModeName', None) == oldName:
+            self._activeModeName = newName
+            self._activeModeNames.setdefault('general', newName)
+
+    def _groupLabel(self, groupId):
+        if self._setupModeController is None:
+            return groupId
+        try:
+            return self._setupModeController.getSetupModeGroup(groupId).get('label', groupId)
+        except Exception:
+            return groupId
 
     def _getMode(self, modeName):
         if not modeName or self._setupModeController is None:
@@ -757,8 +986,11 @@ class SetupModesController(ImConWidgetController):
         displayName = f"{name} ({shortcut})" if shortcut else name
         includedComponents = self._includedComponentsForMode(mode)
 
+        groupId = mode.get("groupId", "general")
         return {
             "name": name,
+            "groupId": groupId,
+            "groupLabel": self._groupLabel(groupId),
             "displayName": displayName,
             "description": mode.get("description", ""),
             "shortcut": shortcut,

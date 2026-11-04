@@ -25,15 +25,25 @@ class SetupModesWidget(Widget):
     sigUpdateMode = QtCore.Signal()
     sigSaveAsMode = QtCore.Signal()
     sigModeSelected = QtCore.Signal(str)
+    sigGroupModeSelected = QtCore.Signal(str, str)
     sigReloadMode = QtCore.Signal()
+    sigGroupReloadMode = QtCore.Signal(str)
+    sigGroupUpdateMode = QtCore.Signal(str)
     sigInspectModes = QtCore.Signal()
     sigManagerLoadMode = QtCore.Signal(str)
+    sigManagerUpdateMode = QtCore.Signal(str)
     sigManagerComponentsMode = QtCore.Signal(str)
     sigManagerEditDescription = QtCore.Signal(str)
     sigManagerRenameMode = QtCore.Signal(str)
     sigManagerDuplicateMode = QtCore.Signal(str)
     sigManagerSetShortcut = QtCore.Signal(str)
     sigManagerDeleteMode = QtCore.Signal(str)
+    sigManagerMoveModeGroup = QtCore.Signal(str)
+    sigManagerCreateGroup = QtCore.Signal()
+    sigManagerRenameGroup = QtCore.Signal(str)
+    sigManagerMoveGroup = QtCore.Signal(str, int)
+    sigManagerSetGroupVisible = QtCore.Signal(str, bool)
+    sigManagerDeleteGroup = QtCore.Signal(str)
     sigRenameMode = QtCore.Signal()
     sigDuplicateMode = QtCore.Signal()
     sigSetShortcut = QtCore.Signal()
@@ -46,11 +56,14 @@ class SetupModesWidget(Widget):
         super().__init__(*args, **kwargs)
 
         self._modeSummaries = {}
+        self._groupSummaries = {}
+        self._groupRows = {}
         self._backendAvailable = False
         self._setupModeManagerDialog = None
         self._setupModeManagerWidgets = {}
         self._setupModeManagerDetails = {}
-        self._setupModeManagerActiveName = None
+        self._setupModeManagerGroups = []
+        self._setupModeManagerActiveNames = {}
 
         self.setMinimumWidth(260)
 
@@ -94,7 +107,7 @@ class SetupModesWidget(Widget):
         layout.setHorizontalSpacing(4)
         layout.setVerticalSpacing(0)
 
-        modeLabel = QtWidgets.QLabel("Mode:")
+        self.modeLabel = QtWidgets.QLabel("Mode:")
         self.modeCombo = QtWidgets.QComboBox()
         self.modeCombo.setSizePolicy(
             QtWidgets.QSizePolicy.Expanding,
@@ -140,7 +153,8 @@ class SetupModesWidget(Widget):
         self.deleteAction = self.moreMenu.addAction("Delete mode")
         self.moreButton.setMenu(self.moreMenu)
 
-        layout.addWidget(modeLabel, 0, 0)
+        self.controlsLayout = layout
+        layout.addWidget(self.modeLabel, 0, 0)
         layout.addWidget(self.modeCombo, 0, 1)
         layout.addWidget(self.infoButton, 0, 2)
         layout.addWidget(self.reloadButton, 0, 3)
@@ -152,6 +166,14 @@ class SetupModesWidget(Widget):
         mainLayout.addWidget(separator)
         mainLayout.addWidget(controlsWidget)
         mainLayout.addStretch(1)
+
+        self._groupRows["general"] = {
+            "label": self.modeLabel,
+            "combo": self.modeCombo,
+            "reloadButton": self.reloadButton,
+            "updateButton": self.updateButton,
+            "dynamic": False,
+        }
 
         self.modeCombo.currentIndexChanged.connect(self._onModeIndexChanged)
         self.modeCombo.activated.connect(self._onModeActivated)
@@ -180,41 +202,188 @@ class SetupModesWidget(Widget):
         self._updateModeControls()
 
     def setModes(self, modeSummaries, selectedName=None):
+        """Compatibility wrapper for the original single-group UI."""
+        self.setModeGroups(
+            [{
+                "id": "general",
+                "label": "Mode",
+                "order": 0,
+                "showInCompactWidget": True,
+            }],
+            [dict(summary, groupId=summary.get("groupId", "general"))
+             for summary in modeSummaries],
+            {"general": selectedName} if selectedName else {},
+        )
+
+    def setModeGroups(self, groups, modeSummaries, selectedNames=None):
+        selectedNames = selectedNames or {}
         self._modeSummaries = {
             summary["name"]: summary for summary in modeSummaries
             if summary.get("name")
         }
+        self._groupSummaries = {
+            group["id"]: dict(group) for group in groups if group.get("id")
+        }
 
-        self.modeCombo.blockSignals(True)
-        self.modeCombo.clear()
+        visibleGroups = [
+            group for group in sorted(groups, key=lambda item: item.get("order", 0))
+            if group.get("showInCompactWidget", True)
+        ]
+        if not any(group.get("id") == "general" for group in visibleGroups):
+            general = self._groupSummaries.get("general")
+            if general:
+                visibleGroups.insert(0, general)
 
-        if modeSummaries:
-            self.modeCombo.addItem("", None)
-            for summary in modeSummaries:
-                self.modeCombo.addItem(summary.get("displayName", summary["name"]), summary["name"])
-                self.modeCombo.setItemData(
-                    self.modeCombo.count() - 1,
-                    self._modeTooltipText(summary),
-                    QtCore.Qt.ToolTipRole
-                )
-        else:
-            self.modeCombo.addItem("No saved modes", None)
+        self._rebuildDynamicGroupRows(visibleGroups)
 
-        if selectedName:
-            index = self.modeCombo.findData(selectedName)
-            if index >= 0:
-                self.modeCombo.setCurrentIndex(index)
+        modesByGroup = {}
+        for summary in modeSummaries:
+            modesByGroup.setdefault(summary.get("groupId", "general"), []).append(summary)
 
-        self.modeCombo.blockSignals(False)
+        for group in visibleGroups:
+            groupId = group["id"]
+            row = self._groupRows[groupId]
+            label = row["label"]
+            combo = row["combo"]
+            label.setText(f'{group.get("label", groupId)}:')
+            combo.blockSignals(True)
+            combo.clear()
+            groupModes = modesByGroup.get(groupId, [])
+            if groupModes:
+                combo.addItem("", None)
+                for summary in groupModes:
+                    combo.addItem(
+                        summary.get("displayName", summary["name"]),
+                        summary["name"],
+                    )
+                    combo.setItemData(
+                        combo.count() - 1,
+                        self._modeTooltipText(summary),
+                        QtCore.Qt.ToolTipRole,
+                    )
+            else:
+                combo.addItem("No saved modes", None)
+
+            selectedName = selectedNames.get(groupId)
+            if selectedName:
+                index = combo.findData(selectedName)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            combo.blockSignals(False)
+
         self._updateInfoButton()
         self._updateModeControls()
+        self.setMaximumHeight(105 + max(0, len(visibleGroups) - 1) * 30)
 
-    def getSelectedModeName(self):
-        return self.modeCombo.currentData()
+    def _rebuildDynamicGroupRows(self, visibleGroups):
+        wantedIds = {group["id"] for group in visibleGroups}
+        for groupId, row in list(self._groupRows.items()):
+            if groupId == "general" or groupId in wantedIds:
+                continue
+            if row.get("dynamic"):
+                for widget in (
+                    row.get("label"), row.get("combo"),
+                    row.get("reloadButton"), row.get("updateButton"),
+                ):
+                    if widget is not None:
+                        self.controlsLayout.removeWidget(widget)
+                        widget.deleteLater()
+                self._groupRows.pop(groupId, None)
 
-    def showSetupModeManagerDialog(self, modeDetails, selectedName=None, activeName=None):
+        rowIndex = 0
+        for group in visibleGroups:
+            groupId = group["id"]
+            if groupId == "general":
+                row = self._groupRows["general"]
+                for widget in (row["label"], row["combo"], self.infoButton,
+                               row["reloadButton"], row["updateButton"], self.moreButton):
+                    self.controlsLayout.removeWidget(widget)
+                self.controlsLayout.addWidget(row["label"], rowIndex, 0)
+                self.controlsLayout.addWidget(row["combo"], rowIndex, 1)
+                self.controlsLayout.addWidget(self.infoButton, rowIndex, 2)
+                self.controlsLayout.addWidget(row["reloadButton"], rowIndex, 3)
+                self.controlsLayout.addWidget(row["updateButton"], rowIndex, 4)
+                self.controlsLayout.addWidget(self.moreButton, rowIndex, 5)
+            else:
+                row = self._groupRows.get(groupId)
+                if row is None:
+                    label = QtWidgets.QLabel()
+                    combo = QtWidgets.QComboBox()
+                    combo.setSizePolicy(
+                        QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
+                    )
+                    combo.view().setMouseTracking(True)
+                    combo.wheelEvent = lambda event: None
+                    reloadButton = QtWidgets.QToolButton()
+                    reloadButton.setIcon(
+                        self.style().standardIcon(
+                            getattr(
+                                QtWidgets.QStyle, "SP_BrowserReload",
+                                QtWidgets.QStyle.SP_ArrowRight,
+                            )
+                        )
+                    )
+                    reloadButton.setAutoRaise(True)
+                    reloadButton.setFixedSize(22, 22)
+                    reloadButton.setToolTip("Reload selected preset")
+                    reloadButton.setStyleSheet(self._transparentToolButtonStyle)
+                    updateButton = BetterPushButton("Update")
+                    row = {
+                        "label": label,
+                        "combo": combo,
+                        "reloadButton": reloadButton,
+                        "updateButton": updateButton,
+                        "dynamic": True,
+                    }
+                    self._groupRows[groupId] = row
+                    combo.currentIndexChanged.connect(
+                        lambda _index, gid=groupId: self._onGroupIndexChanged(gid)
+                    )
+                    combo.activated.connect(
+                        lambda _index, gid=groupId: self._onGroupActivated(gid)
+                    )
+                    reloadButton.clicked.connect(
+                        lambda _checked=False, gid=groupId: self.sigGroupReloadMode.emit(gid)
+                    )
+                    updateButton.clicked.connect(
+                        lambda _checked=False, gid=groupId: self.sigGroupUpdateMode.emit(gid)
+                    )
+                for widget in (
+                    row["label"], row["combo"],
+                    row["reloadButton"], row["updateButton"],
+                ):
+                    self.controlsLayout.removeWidget(widget)
+                self.controlsLayout.addWidget(row["label"], rowIndex, 0)
+                self.controlsLayout.addWidget(row["combo"], rowIndex, 1)
+                self.controlsLayout.addWidget(row["reloadButton"], rowIndex, 3)
+                self.controlsLayout.addWidget(row["updateButton"], rowIndex, 4)
+            rowIndex += 1
+
+    def getSelectedModeName(self, groupId="general"):
+        row = self._groupRows.get(groupId)
+        return row["combo"].currentData() if row else None
+
+    def getSelectedModeNames(self):
+        return {
+            groupId: row["combo"].currentData()
+            for groupId, row in self._groupRows.items()
+            if row["combo"].currentData()
+        }
+
+    def showSetupModeManagerDialog(
+        self, modeDetails, groups=None, selectedName=None, activeNames=None, activeName=None
+    ):
+        if activeNames is None:
+            activeNames = {"general": activeName} if activeName else {}
+        groups = groups or [{
+            "id": "general", "label": "Mode", "order": 0,
+            "showInCompactWidget": True,
+        }]
         if self._setupModeManagerDialog is not None:
-            self.updateSetupModeManager(modeDetails, selectedName, activeName)
+            self.updateSetupModeManager(
+                modeDetails, groups=groups, selectedName=selectedName,
+                activeNames=activeNames
+            )
             self._setupModeManagerDialog.raise_()
             self._setupModeManagerDialog.activateWindow()
             return
@@ -227,9 +396,35 @@ class SetupModesWidget(Widget):
 
         mainLayout = QtWidgets.QHBoxLayout(dialog)
 
+        leftWidget = QtWidgets.QWidget()
+        leftLayout = QtWidgets.QVBoxLayout(leftWidget)
+        leftLayout.setContentsMargins(0, 0, 0, 0)
+        groupRow = QtWidgets.QHBoxLayout()
+        groupCombo = QtWidgets.QComboBox()
+        addGroupButton = BetterPushButton("+ Group")
+        renameGroupButton = BetterPushButton("Rename")
+        showGroupCheck = QtWidgets.QCheckBox("Show")
+        showGroupCheck.setToolTip("Show this group in the compact Setup widget")
+        groupUpButton = QtWidgets.QToolButton()
+        groupUpButton.setText("↑")
+        groupDownButton = QtWidgets.QToolButton()
+        groupDownButton.setText("↓")
+        deleteGroupButton = QtWidgets.QToolButton()
+        deleteGroupButton.setText("×")
+        deleteGroupButton.setToolTip("Delete selected empty group")
+        groupRow.addWidget(groupCombo, 1)
+        groupRow.addWidget(addGroupButton)
+        groupRow.addWidget(renameGroupButton)
+        groupRow.addWidget(showGroupCheck)
+        groupRow.addWidget(groupUpButton)
+        groupRow.addWidget(groupDownButton)
+        groupRow.addWidget(deleteGroupButton)
+        leftLayout.addLayout(groupRow)
+
         modeList = QtWidgets.QListWidget()
-        modeList.setMinimumWidth(220)
-        mainLayout.addWidget(modeList, 0)
+        modeList.setMinimumWidth(260)
+        leftLayout.addWidget(modeList, 1)
+        mainLayout.addWidget(leftWidget, 0)
 
         detailWidget = QtWidgets.QWidget()
         detailLayout = QtWidgets.QVBoxLayout(detailWidget)
@@ -251,6 +446,7 @@ class SetupModesWidget(Widget):
         detailLayout.addLayout(headerRow)
 
         form = QtWidgets.QFormLayout()
+        groupLabel = QtWidgets.QLabel()
         shortcutLabel = QtWidgets.QLabel()
         updatedLabel = QtWidgets.QLabel()
         createdLabel = QtWidgets.QLabel()
@@ -258,6 +454,7 @@ class SetupModesWidget(Widget):
         componentsLabel.setWordWrap(True)
         inactiveLabel = QtWidgets.QLabel()
         inactiveLabel.setWordWrap(True)
+        form.addRow("Group:", groupLabel)
         form.addRow("Shortcut:", shortcutLabel)
         form.addRow("Updated:", updatedLabel)
         form.addRow("Created:", createdLabel)
@@ -306,14 +503,17 @@ class SetupModesWidget(Widget):
 
         actionRow = QtWidgets.QHBoxLayout()
         loadButton = BetterPushButton("Load")
+        updateModeButton = BetterPushButton("Update")
         componentsButton = BetterPushButton("Components…")
+        modeGroupButton = BetterPushButton("Group…")
         renameButton = BetterPushButton("Rename…")
         duplicateButton = BetterPushButton("Duplicate…")
         shortcutButton = BetterPushButton("Shortcut…")
         deleteButton = BetterPushButton("Delete")
         closeButton = BetterPushButton("Close")
         for button in (
-            loadButton, componentsButton, renameButton, duplicateButton,
+            loadButton, updateModeButton, componentsButton, modeGroupButton,
+            renameButton, duplicateButton,
             shortcutButton, deleteButton
         ):
             actionRow.addWidget(button)
@@ -325,6 +525,14 @@ class SetupModesWidget(Widget):
 
         self._setupModeManagerWidgets = {
             "modeList": modeList,
+            "groupCombo": groupCombo,
+            "addGroupButton": addGroupButton,
+            "renameGroupButton": renameGroupButton,
+            "showGroupCheck": showGroupCheck,
+            "groupUpButton": groupUpButton,
+            "groupDownButton": groupDownButton,
+            "deleteGroupButton": deleteGroupButton,
+            "groupLabel": groupLabel,
             "nameLabel": nameLabel,
             "activeLabel": activeLabel,
             "shortcutLabel": shortcutLabel,
@@ -337,7 +545,8 @@ class SetupModesWidget(Widget):
             "smartRolesEdit": smartRolesEdit,
             "stateSummary": stateSummary,
             "actionButtons": (
-                loadButton, componentsButton, renameButton, duplicateButton,
+                loadButton, updateModeButton, componentsButton, modeGroupButton,
+                renameButton, duplicateButton,
                 shortcutButton, deleteButton
             ),
         }
@@ -346,8 +555,14 @@ class SetupModesWidget(Widget):
         loadButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerLoadMode)
         )
+        updateModeButton.clicked.connect(
+            lambda: self._emitManagerAction(self.sigManagerUpdateMode)
+        )
         componentsButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerComponentsMode)
+        )
+        modeGroupButton.clicked.connect(
+            lambda: self._emitManagerAction(self.sigManagerMoveModeGroup)
         )
         editDescriptionButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerEditDescription)
@@ -364,18 +579,39 @@ class SetupModesWidget(Widget):
         deleteButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerDeleteMode)
         )
+        addGroupButton.clicked.connect(self.sigManagerCreateGroup)
+        renameGroupButton.clicked.connect(
+            lambda: self._emitManagerGroupAction(self.sigManagerRenameGroup)
+        )
+        groupCombo.currentIndexChanged.connect(self._syncManagerGroupControls)
+        showGroupCheck.toggled.connect(self._emitManagerGroupVisibility)
+        groupUpButton.clicked.connect(
+            lambda: self._emitManagerGroupMove(-1)
+        )
+        groupDownButton.clicked.connect(
+            lambda: self._emitManagerGroupMove(1)
+        )
+        deleteGroupButton.clicked.connect(
+            lambda: self._emitManagerGroupAction(self.sigManagerDeleteGroup)
+        )
         closeButton.clicked.connect(dialog.accept)
 
-        self.updateSetupModeManager(modeDetails, selectedName, activeName)
+        self.updateSetupModeManager(
+            modeDetails, groups=groups, selectedName=selectedName,
+            activeNames=activeNames
+        )
         try:
             self._execDialog(dialog)
         finally:
             self._setupModeManagerDialog = None
             self._setupModeManagerWidgets = {}
             self._setupModeManagerDetails = {}
-            self._setupModeManagerActiveName = None
+            self._setupModeManagerGroups = []
+            self._setupModeManagerActiveNames = {}
 
-    def updateSetupModeManager(self, modeDetails, selectedName=None, activeName=None):
+    def updateSetupModeManager(
+        self, modeDetails, groups=None, selectedName=None, activeNames=None, activeName=None
+    ):
         if self._setupModeManagerDialog is None:
             return
 
@@ -384,30 +620,80 @@ class SetupModesWidget(Widget):
         if modeList is None:
             return
 
+        if activeNames is None:
+            activeNames = {"general": activeName} if activeName else {}
+        groups = groups or [{
+            "id": "general", "label": "Mode", "order": 0,
+            "showInCompactWidget": True,
+        }]
+
         currentName = self.getSetupModeManagerSelectedName()
         targetName = selectedName if selectedName is not None else currentName
         self._setupModeManagerDetails = {
             details["name"]: details for details in modeDetails if details.get("name")
         }
-        self._setupModeManagerActiveName = activeName
+        self._setupModeManagerGroups = list(
+            sorted(groups, key=lambda group: group.get("order", 0))
+        )
+        self._setupModeManagerActiveNames = dict(activeNames or {})
+
+        groupCombo = widgets.get("groupCombo")
+        selectedGroupId = groupCombo.currentData() if groupCombo is not None else None
+        if targetName and targetName in self._setupModeManagerDetails:
+            selectedGroupId = self._setupModeManagerDetails[targetName].get(
+                "groupId", "general"
+            )
+        if groupCombo is not None:
+            groupCombo.blockSignals(True)
+            groupCombo.clear()
+            for group in self._setupModeManagerGroups:
+                groupCombo.addItem(group.get("label", group["id"]), group["id"])
+            if selectedGroupId:
+                index = groupCombo.findData(selectedGroupId)
+                if index >= 0:
+                    groupCombo.setCurrentIndex(index)
+            groupCombo.blockSignals(False)
+        self._syncManagerGroupControls()
+
+        detailsByGroup = {}
+        for details in modeDetails:
+            detailsByGroup.setdefault(details.get("groupId", "general"), []).append(details)
 
         modeList.blockSignals(True)
         modeList.clear()
         targetRow = -1
-        for row, details in enumerate(modeDetails):
-            item = QtWidgets.QListWidgetItem(details.get("displayName") or details["name"])
-            item.setData(QtCore.Qt.UserRole, details["name"])
-            if details["name"] == activeName:
-                font = item.font()
-                font.setBold(True)
-                item.setFont(font)
-                item.setToolTip("Currently active setup mode")
-            modeList.addItem(item)
-            if details["name"] == targetName:
-                targetRow = row
+        firstModeRow = -1
+        for group in self._setupModeManagerGroups:
+            groupId = group["id"]
+            header = QtWidgets.QListWidgetItem(group.get("label", groupId))
+            headerFont = header.font()
+            headerFont.setBold(True)
+            header.setFont(headerFont)
+            header.setFlags(QtCore.Qt.ItemIsEnabled)
+            header.setData(QtCore.Qt.UserRole, None)
+            header.setData(QtCore.Qt.UserRole + 1, groupId)
+            modeList.addItem(header)
 
-        if targetRow < 0 and modeList.count() > 0:
-            targetRow = 0
+            for details in detailsByGroup.get(groupId, []):
+                item = QtWidgets.QListWidgetItem(
+                    "  " + (details.get("displayName") or details["name"])
+                )
+                item.setData(QtCore.Qt.UserRole, details["name"])
+                item.setData(QtCore.Qt.UserRole + 1, groupId)
+                if details["name"] == self._setupModeManagerActiveNames.get(groupId):
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                    item.setToolTip("Currently active preset in this group")
+                modeList.addItem(item)
+                row = modeList.count() - 1
+                if firstModeRow < 0:
+                    firstModeRow = row
+                if details["name"] == targetName:
+                    targetRow = row
+
+        if targetRow < 0:
+            targetRow = firstModeRow
         modeList.setCurrentRow(targetRow)
         modeList.blockSignals(False)
         self._updateSetupModeManagerDetails(targetRow)
@@ -426,6 +712,45 @@ class SetupModesWidget(Widget):
         if modeName:
             signal.emit(modeName)
 
+    def _emitManagerGroupAction(self, signal):
+        combo = self._setupModeManagerWidgets.get("groupCombo")
+        groupId = combo.currentData() if combo is not None else None
+        if groupId:
+            signal.emit(groupId)
+
+    def _emitManagerGroupMove(self, offset):
+        combo = self._setupModeManagerWidgets.get("groupCombo")
+        groupId = combo.currentData() if combo is not None else None
+        if groupId:
+            self.sigManagerMoveGroup.emit(groupId, int(offset))
+
+    def _emitManagerGroupVisibility(self, visible):
+        combo = self._setupModeManagerWidgets.get("groupCombo")
+        groupId = combo.currentData() if combo is not None else None
+        if groupId:
+            self.sigManagerSetGroupVisible.emit(groupId, bool(visible))
+
+    def _syncManagerGroupControls(self, _index=None):
+        widgets = self._setupModeManagerWidgets
+        combo = widgets.get("groupCombo")
+        groupId = combo.currentData() if combo is not None else None
+        group = next(
+            (item for item in self._setupModeManagerGroups if item.get("id") == groupId),
+            {},
+        )
+        showCheck = widgets.get("showGroupCheck")
+        if showCheck is not None:
+            showCheck.blockSignals(True)
+            showCheck.setChecked(bool(group.get("showInCompactWidget", True)))
+            showCheck.setEnabled(bool(groupId and groupId != "general"))
+            showCheck.blockSignals(False)
+        deleteButton = widgets.get("deleteGroupButton")
+        if deleteButton is not None:
+            deleteButton.setEnabled(bool(groupId and groupId != "general"))
+        renameButton = widgets.get("renameGroupButton")
+        if renameButton is not None:
+            renameButton.setEnabled(bool(groupId))
+
     def _updateSetupModeManagerDetails(self, row):
         widgets = self._setupModeManagerWidgets
         modeList = widgets.get("modeList")
@@ -440,8 +765,21 @@ class SetupModesWidget(Widget):
         widgets.get("editDescriptionButton").setEnabled(hasMode)
 
         widgets.get("nameLabel").setText(details.get("name", "No setup modes"))
+        groupId = details.get("groupId", "general")
+        groupCombo = widgets.get("groupCombo")
+        if hasMode and groupCombo is not None:
+            groupIndex = groupCombo.findData(groupId)
+            if groupIndex >= 0 and groupCombo.currentIndex() != groupIndex:
+                groupCombo.blockSignals(True)
+                groupCombo.setCurrentIndex(groupIndex)
+                groupCombo.blockSignals(False)
+                self._syncManagerGroupControls()
         widgets.get("activeLabel").setVisible(
-            hasMode and details.get("name") == self._setupModeManagerActiveName
+            hasMode
+            and details.get("name") == self._setupModeManagerActiveNames.get(groupId)
+        )
+        widgets.get("groupLabel").setText(
+            (details.get("groupLabel") or groupId) if hasMode else "—"
         )
         widgets.get("shortcutLabel").setText(details.get("shortcut") or "None")
         widgets.get("updatedLabel").setText(details.get("updatedAt") or "Unknown")
@@ -573,7 +911,8 @@ class SetupModesWidget(Widget):
 
     def showSaveModeDialog(
             self, defaultName, defaultDescription, defaultShortcut,
-            components, selectedComponents, componentCaptureOptions=None):
+            components, selectedComponents, componentCaptureOptions=None,
+            groups=None, selectedGroupId="general"):
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle("Save setup mode")
 
@@ -581,6 +920,13 @@ class SetupModesWidget(Widget):
         form = QtWidgets.QFormLayout()
 
         nameEdit = QtWidgets.QLineEdit(defaultName or "")
+        groupCombo = QtWidgets.QComboBox()
+        groups = groups or [{"id": "general", "label": "Mode", "order": 0}]
+        for group in sorted(groups, key=lambda item: item.get("order", 0)):
+            groupCombo.addItem(group.get("label", group["id"]), group["id"])
+        groupIndex = groupCombo.findData(selectedGroupId or "general")
+        if groupIndex >= 0:
+            groupCombo.setCurrentIndex(groupIndex)
         descriptionEdit = QtWidgets.QPlainTextEdit(defaultDescription or "")
         descriptionEdit.setFixedHeight(70)
 
@@ -594,6 +940,7 @@ class SetupModesWidget(Widget):
         shortcutLayout.addWidget(clearShortcutButton)
 
         form.addRow("Name:", nameEdit)
+        form.addRow("Group:", groupCombo)
         form.addRow("Description:", descriptionEdit)
         form.addRow("Shortcut:", shortcutRow)
         layout.addLayout(form)
@@ -777,6 +1124,7 @@ class SetupModesWidget(Widget):
 
         return {
             "name": nameEdit.text().strip(),
+            "groupId": groupCombo.currentData() or "general",
             "description": descriptionEdit.toPlainText().strip(),
             "shortcut": self._shortcutEditorText(shortcutEdit),
             "components": [
@@ -1289,6 +1637,27 @@ class SetupModesWidget(Widget):
             'enabled': resultEnabled,
         }
 
+    def showModeGroupDialog(self, modeName, groups, currentGroupId):
+        labels = [group.get("label", group["id"]) for group in groups]
+        ids = [group["id"] for group in groups]
+        currentIndex = ids.index(currentGroupId) if currentGroupId in ids else 0
+        selectedLabel, accepted = QtWidgets.QInputDialog.getItem(
+            self, "Setup mode group", f'Group for "{modeName}":',
+            labels, currentIndex, False
+        )
+        if not accepted:
+            return None
+        try:
+            return ids[labels.index(selectedLabel)]
+        except (ValueError, IndexError):
+            return None
+
+    def askDeleteGroup(self, groupLabel):
+        return self._askQuestion(
+            "Delete setup mode group",
+            f'Delete empty group "{groupLabel}"?'
+        )
+
     def showNameDialog(self, title, label, suggested=""):
         result, okClicked = QtWidgets.QInputDialog.getText(
             self, title, label,
@@ -1384,23 +1753,37 @@ class SetupModesWidget(Widget):
         if modeName:
             self.sigModeSelected.emit(modeName)
 
+    def _onGroupIndexChanged(self, groupId):
+        self._updateModeControls()
+
+    def _onGroupActivated(self, groupId):
+        modeName = self.getSelectedModeName(groupId)
+        if modeName:
+            self.sigGroupModeSelected.emit(groupId, modeName)
+
     def _updateInfoButton(self):
         self.infoButton.setToolTip("Open setup mode manager")
         self.infoButton.setEnabled(self._backendAvailable and bool(self._modeSummaries))
 
     def _updateModeControls(self):
-        hasMode = self.getSelectedModeName() is not None
-        hasModes = bool(self._modeSummaries)
-        hasUsableMode = self._backendAvailable and hasMode
-        self.modeCombo.setEnabled(self._backendAvailable and hasModes)
-        self.reloadButton.setEnabled(hasUsableMode)
-        self.updateButton.setEnabled(hasUsableMode)
+        for groupId, row in self._groupRows.items():
+            hasModes = any(
+                summary.get("groupId", "general") == groupId
+                for summary in self._modeSummaries.values()
+            )
+            hasMode = row["combo"].currentData() is not None
+            row["combo"].setEnabled(self._backendAvailable and hasModes)
+            row["reloadButton"].setEnabled(self._backendAvailable and hasMode)
+            row["updateButton"].setEnabled(self._backendAvailable and hasMode)
+
+        hasGeneralMode = self.getSelectedModeName("general") is not None
+        hasUsableGeneralMode = self._backendAvailable and hasGeneralMode
         self.moreButton.setEnabled(self._backendAvailable)
-        self.renameAction.setEnabled(hasUsableMode)
-        self.duplicateAction.setEnabled(hasUsableMode)
-        self.shortcutAction.setEnabled(hasUsableMode)
+        self.renameAction.setEnabled(hasUsableGeneralMode)
+        self.duplicateAction.setEnabled(hasUsableGeneralMode)
+        self.shortcutAction.setEnabled(hasUsableGeneralMode)
         self.smartMicroscopyRolesAction.setEnabled(self._backendAvailable)
-        self.deleteAction.setEnabled(hasUsableMode)
+        self.deleteAction.setEnabled(hasUsableGeneralMode)
 
     def _makeShortcutEditor(self, shortcut):
         if hasattr(QtWidgets, "QKeySequenceEdit"):

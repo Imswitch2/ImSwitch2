@@ -1,6 +1,8 @@
 import importlib.util
 import sys
 import types
+
+import pytest
 from pathlib import Path
 
 
@@ -902,3 +904,109 @@ def test_duplicate_preserves_inactive_component_membership(tmp_path, monkeypatch
         "Scan": {"step": 1},
         "Laser": {"power": 80},
     }
+
+
+def test_setup_mode_groups_default_and_persistence(tmp_path, monkeypatch):
+    calls = []
+    setup_modes = make_controller(
+        tmp_path,
+        monkeypatch,
+        {"Laser": DummySetupModeController("Laser", {"power": 10}, calls)},
+    )
+
+    assert setup_modes.listSetupModeGroups() == [{
+        "id": "general",
+        "label": "Mode",
+        "order": 0,
+        "showInCompactWidget": True,
+    }]
+
+    plane_group = setup_modes.createSetupModeGroup("Observation plane")
+    assert plane_group["id"] == "observation_plane"
+    assert [group["label"] for group in setup_modes.listSetupModeGroups()] == [
+        "Mode", "Observation plane"
+    ]
+
+    setup_modes.updateSetupModeGroup(
+        "observation_plane", label="Plane", showInCompactWidget=False
+    )
+    groups = setup_modes.listSetupModeGroups()
+    assert groups[1]["label"] == "Plane"
+    assert groups[1]["showInCompactWidget"] is False
+
+
+def test_legacy_v1_mode_is_read_as_general_without_rewriting(tmp_path, monkeypatch):
+    import json
+
+    calls = []
+    setup_modes = make_controller(
+        tmp_path,
+        monkeypatch,
+        {"Laser": DummySetupModeController("Laser", {"power": 10}, calls)},
+    )
+    mode_path = Path(setup_modes.getSetupModeStorageDir()) / "legacy.json"
+    legacy_payload = {
+        "schemaVersion": 1,
+        "name": "legacy",
+        "state": {"Laser": {"power": 3}},
+    }
+    mode_path.write_text(json.dumps(legacy_payload), encoding="utf-8")
+
+    loaded = setup_modes.getSetupMode("legacy")
+    assert loaded["schemaVersion"] == 2
+    assert loaded["groupId"] == "general"
+    assert json.loads(mode_path.read_text(encoding="utf-8"))["schemaVersion"] == 1
+
+
+def test_grouped_setup_modes_keep_independent_active_markers(tmp_path, monkeypatch):
+    calls = []
+    laser = DummySetupModeController("Laser", {"power": 10}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Laser": laser})
+    setup_modes.createSetupModeGroup("Observation plane")
+
+    setup_modes.saveSetupMode("Imaging", componentNames=["Laser"])
+    laser.state = {"power": 20}
+    setup_modes.saveSetupMode(
+        "Intermediate",
+        componentNames=["Laser"],
+        groupId="observation_plane",
+    )
+
+    setup_modes.loadSetupMode("Imaging")
+    setup_modes.loadSetupMode("Intermediate")
+
+    assert setup_modes.getLastAppliedModeName() == "Imaging"
+    assert setup_modes.getLastAppliedModeNames() == {
+        "general": "Imaging",
+        "observation_plane": "Intermediate",
+    }
+
+    laser.state = {"power": 30}
+    setup_modes.saveSetupMode(
+        "Intermediate 2", componentNames=["Laser"], groupId="observation_plane"
+    )
+    setup_modes.loadSetupMode("Intermediate 2")
+    assert setup_modes.getLastAppliedModeNames() == {
+        "general": "Imaging",
+        "observation_plane": "Intermediate 2",
+    }
+
+
+def test_nonempty_setup_mode_group_cannot_be_deleted(tmp_path, monkeypatch):
+    calls = []
+    setup_modes = make_controller(
+        tmp_path,
+        monkeypatch,
+        {"Laser": DummySetupModeController("Laser", {"power": 10}, calls)},
+    )
+    setup_modes.createSetupModeGroup("Observation plane")
+    setup_modes.saveSetupMode(
+        "Intermediate", componentNames=["Laser"], groupId="observation_plane"
+    )
+
+    with pytest.raises(ValueError, match="still contains presets"):
+        setup_modes.deleteSetupModeGroup("observation_plane")
+
+    setup_modes.deleteSetupMode("Intermediate")
+    setup_modes.deleteSetupModeGroup("observation_plane")
+    assert [group["id"] for group in setup_modes.listSetupModeGroups()] == ["general"]
