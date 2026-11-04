@@ -461,7 +461,7 @@ class SetupModesController(ImConWidgetController):
             return
 
         summaries = self._buildUpdateSummaries(
-            savedMode, candidateSnapshot, captureOptions
+            savedMode, candidateSnapshot, captureOptions, stateScopes=stateScopes
         )
         warnings = candidateSnapshot.get("warnings") or []
         result = self._widget.showUpdateModeDialog(modeName, summaries, warnings)
@@ -1233,13 +1233,34 @@ class SetupModesController(ImConWidgetController):
             summaries.pop()
         return summaries
 
-    def _buildUpdateSummaries(self, savedMode, snapshot, captureOptions):
-        """Build structured per-component data for the selective Update dialog."""
+    def _buildUpdateSummaries(
+        self, savedMode, snapshot, captureOptions, *, stateScopes=None
+    ):
+        """Build previews of what Update would *actually* change.
+
+        For granular groups, first merge the projected runtime items with the
+        saved payload. Comparing a sparse projection directly against the full
+        old payload would incorrectly report unchanged, unowned fields as
+        removed.
+        """
         savedState = savedMode.get("state") or {}
         currentState = snapshot.get("state") or {}
         componentNames = self._includedComponentsForMode(savedMode)
+        comparisonState = dict(currentState)
+        for componentName in componentNames:
+            scope = (stateScopes or {}).get(componentName) or {}
+            if scope.get('kind') != 'items' or componentName not in currentState:
+                continue
+            comparisonState[componentName] = (
+                self._setupModeController.mergeSetupModeComponentState(
+                    componentName,
+                    savedState.get(componentName),
+                    currentState[componentName],
+                    list(scope.get('items') or []),
+                )
+            )
         structuredDiff = self._setupModeController.diffModeComponentsStructured(
-            savedState, currentState
+            savedState, comparisonState
         )
 
         summaries = []
@@ -1251,9 +1272,15 @@ class SetupModesController(ImConWidgetController):
                 'sections': [],
                 'notice': None,
             }
+            # Update is a change review, not a summary of every saved
+            # component. Unavailable items stay in the warnings below; they
+            # must not be selectable or silently re-snapshotted.
             if not available:
-                diff = dict(diff)
-                diff['notice'] = 'Unavailable in the current setup; saved state will be preserved.'
+                continue
+            if not (diff.get('changed') or any(
+                section.get('changed') for section in diff.get('sections') or []
+            )):
+                continue
             summaries.append({
                 'name': componentName,
                 'label': self._componentLabel(componentName),

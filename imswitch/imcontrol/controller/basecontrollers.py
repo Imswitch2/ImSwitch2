@@ -29,6 +29,7 @@ from imswitch.imcontrol.controller.WorkflowServices import (
     ScanRequestCompletion,
 )
 from imswitch.imcontrol.model.state_contracts import ComponentStateApplyMode
+from .setup_mode_diff import describe_state_changes
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 
 # ``ComponentStateApplyMode`` is re-exported above (defined in model.state_contracts)
@@ -367,6 +368,10 @@ class StatefulComponentMixin:
         removed = [line for line in oldLines if line not in newLines]
         added = [line for line in newLines if line not in oldLines]
         lines = [*(f"- {line}" for line in removed), *(f"+ {line}" for line in added)]
+        if oldState != candidateState and not lines:
+            # Some controllers summarize only the main user-facing settings;
+            # do not hide real changes in other saved fields.
+            lines = describe_state_changes(oldState, candidateState)
         return {
             'changed': oldState != candidateState,
             'lines': lines,

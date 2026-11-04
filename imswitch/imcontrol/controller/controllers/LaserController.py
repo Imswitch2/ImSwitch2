@@ -17,6 +17,7 @@ from imswitch.imcontrol.model import (
 )
 from copy import deepcopy
 from imswitch.imcontrol.view import guitools
+from ..setup_mode_diff import describe_state_changes
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -2820,15 +2821,28 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 newLines = self._describeSetupModeSection(
                     candidateNormalized, sectionId
                 )
+                sectionLines = self._orderedSetupModeLineDiff(oldLines, newLines)
+                oldSection = (oldNormalized or {}).get(sectionId)
+                newSection = (candidateNormalized or {}).get(sectionId)
+                if not sectionLines and oldSection != newSection:
+                    sectionLines = describe_state_changes(
+                        oldSection, newSection, prefix=label
+                    )
                 sections.append({
                     'id': sectionId,
                     'label': label,
-                    'changed': oldLines != newLines,
-                    'lines': self._orderedSetupModeLineDiff(oldLines, newLines),
+                    'changed': oldSection != newSection or oldLines != newLines,
+                    'lines': sectionLines,
                 })
+            anySectionChanged = any(section['changed'] for section in sections)
+            residualLines = []
+            if oldState != candidateState and not anySectionChanged:
+                residualLines = describe_state_changes(
+                    oldNormalized, candidateNormalized
+                ) or describe_state_changes(oldState, candidateState)
             return {
                 'changed': oldState != candidateState,
-                'lines': [],
+                'lines': residualLines,
                 'sections': sections,
                 'notice': notice,
             }
@@ -2838,9 +2852,14 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             self.describeComponentState(candidateNormalized or {})
             if candidateNormalized else []
         )
+        lines = self._orderedSetupModeLineDiff(oldLines, newLines)
+        if oldState != candidateState and not lines:
+            lines = describe_state_changes(
+                oldNormalized, candidateNormalized
+            ) or describe_state_changes(oldState, candidateState)
         return {
             'changed': oldState != candidateState,
-            'lines': self._orderedSetupModeLineDiff(oldLines, newLines),
+            'lines': lines,
             'sections': [],
             'notice': notice,
         }

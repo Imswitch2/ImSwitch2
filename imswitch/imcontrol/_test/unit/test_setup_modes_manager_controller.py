@@ -418,3 +418,61 @@ def test_rename_and_delete_manage_selected_preset_independently_of_clean_status(
     assert controller._selectedModeNames == {"general": "Interm"}
     controller._clearSelectedMode("Interm")
     assert controller._selectedModeNames == {}
+
+
+def test_update_preview_only_lists_changed_available_components():
+    widget = Mock()
+    backend = Mock()
+    controller = _make_controller(widget, backend)
+    saved = {
+        "includedComponents": ["Laser", "Scan", "Detector"],
+        "state": {
+            "Laser": {"power": 25},
+            "Scan": {"step": 1},
+            "Detector": {"roi": [0, 0, 512, 512]},
+        },
+    }
+    backend.diffModeComponentsStructured.return_value = {
+        "Laser": {"changed": True, "lines": ["power: 25 → 30"]},
+        "Scan": {"changed": False, "lines": []},
+        "Detector": {"changed": True, "lines": ["ROI changed"]},
+    }
+    preview = controller._buildUpdateSummaries(
+        saved,
+        {"state": {"Laser": {"power": 30}, "Scan": {"step": 1}}},
+        {},
+    )
+    assert [row["name"] for row in preview] == ["Laser"]
+    assert preview[0]["selected"] is True
+
+
+def test_granular_update_preview_compares_effective_merged_state():
+    widget = Mock()
+    backend = Mock()
+    controller = _make_controller(widget, backend)
+    saved = {
+        "includedComponents": ["FlipMirror"],
+        "state": {"FlipMirror": {"mirrors": {"Plane": 1, "Mode": 0}}},
+    }
+    # The current group owns only Plane; the sparse runtime snapshot omits
+    # the still-saved Mode mirror.  It must not appear as an update difference.
+    backend.mergeSetupModeComponentState.return_value = saved["state"]["FlipMirror"]
+
+    def diff(old, new):
+        return {"FlipMirror": {
+            "changed": old["FlipMirror"] != new["FlipMirror"],
+            "lines": [],
+        }}
+
+    backend.diffModeComponentsStructured.side_effect = diff
+    preview = controller._buildUpdateSummaries(
+        saved,
+        {"state": {"FlipMirror": {"mirrors": {"Plane": 1}}}},
+        {},
+        stateScopes={"FlipMirror": {"kind": "items", "items": ["mirror/Plane/state"]}},
+    )
+    assert preview == []
+    backend.mergeSetupModeComponentState.assert_called_once_with(
+        "FlipMirror", saved["state"]["FlipMirror"],
+        {"mirrors": {"Plane": 1}}, ["mirror/Plane/state"]
+    )

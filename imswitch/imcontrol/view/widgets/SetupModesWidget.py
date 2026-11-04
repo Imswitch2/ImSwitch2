@@ -1503,11 +1503,12 @@ class SetupModesWidget(Widget):
         """
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle("Update setup mode")
-        dialog.resize(680, 520)
+        dialog.resize(680, 520 if summaries else 250)
 
         layout = QtWidgets.QVBoxLayout(dialog)
         intro = QtWidgets.QLabel(
-            f'Choose what to update in "{modeName}". Unchecked state is kept unchanged.'
+            f'Changed settings in "{modeName}" are listed below. '
+            'Unchecked state is kept unchanged.'
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -1528,7 +1529,7 @@ class SetupModesWidget(Widget):
         def addDiffLines(parentLayout, lines, changed):
             if not lines:
                 text = (
-                    "(state changed; no detailed difference available)"
+                    "(difference detected, but this component does not describe it)"
                     if changed else "(no changes)"
                 )
                 label = QtWidgets.QLabel(text)
@@ -1541,6 +1542,13 @@ class SetupModesWidget(Widget):
                 if not changed:
                     label.setEnabled(False)
                 parentLayout.addWidget(label)
+
+        if not summaries:
+            emptyLabel = QtWidgets.QLabel(
+                'No changes detected in the available saved settings.'
+            )
+            emptyLabel.setWordWrap(True)
+            contentLayout.addWidget(emptyLabel)
 
         for summary in summaries:
             componentName = summary.get('name')
@@ -1588,11 +1596,17 @@ class SetupModesWidget(Widget):
                 sectionControls = {}
                 partChecks[componentName] = {}
 
+                visibleSectionIds = {
+                    sectionId for sectionId, sectionDiff in sectionDiffs.items()
+                    if sectionDiff.get('changed')
+                }
                 for section in options.get('sections') or []:
                     sectionId = section.get('id')
                     if not sectionId:
                         continue
                     separated = powerMode == 'separated'
+                    if separated and sectionId not in visibleSectionIds:
+                        continue
                     sectionCheck = None
                     sectionContainer = QtWidgets.QWidget()
                     sectionLayout = QtWidgets.QVBoxLayout(sectionContainer)
@@ -1670,6 +1684,10 @@ class SetupModesWidget(Widget):
                     'metadata': options,
                     'sections': sectionControls,
                 }
+                # A changed internal field may not belong to Live or Scan.
+                # Still show the actual difference in that case.
+                if not sectionControls and diff.get('changed'):
+                    addDiffLines(bodyLayout, diff.get('lines') or [], True)
             else:
                 addDiffLines(
                     bodyLayout, diff.get('lines') or [], bool(diff.get('changed'))
@@ -1693,6 +1711,7 @@ class SetupModesWidget(Widget):
         saveButton = buttonBox.button(QtWidgets.QDialogButtonBox.Save)
         if saveButton is not None:
             saveButton.setText("Update selected")
+            saveButton.setEnabled(bool(componentChecks))
         layout.addWidget(buttonBox)
 
         def collectResult(validate=False):
@@ -1717,6 +1736,16 @@ class SetupModesWidget(Widget):
                     sectionId = sectionMeta.get('id')
                     control = controls['sections'].get(sectionId)
                     if control is None:
+                        # Keep the original capture policy for unchanged
+                        # sections; mergeSetupModeState will retain their
+                        # saved values when only changed sections are selected.
+                        sections.append({
+                            'id': sectionId,
+                            'included': True,
+                            'bindingKind': sectionMeta.get('bindingKind', 'snapshot'),
+                            'presetName': sectionMeta.get('presetName'),
+                            'fallbackPowers': sectionMeta.get('fallbackPowers') or {},
+                        })
                         continue
                     selected = control['check'] is None or control['check'].isChecked()
                     if selected:
@@ -1743,7 +1772,7 @@ class SetupModesWidget(Widget):
                     })
 
                 if metadata.get('powerMode') == 'separated':
-                    if validate and not selectedSectionIds:
+                    if validate and controls['sections'] and not selectedSectionIds:
                         QtWidgets.QMessageBox.warning(
                             dialog, "Update setup mode",
                             f'Select Live, Scan, or both for {componentName}, '
