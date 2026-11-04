@@ -125,12 +125,17 @@ class SetupModeStateItemSpec:
     Setup Mode core treats ``id`` as an opaque, controller-owned identifier.
     Components remain responsible for translating the identifier to/from their
     native state payload and for enforcing application safety.
+
+    ``editor`` is optional Manager metadata.  It deliberately describes only
+    simple, safe value editors (``bool``, ``int``, ``float``, ``string`` or
+    ``enum``).  Compound state stays read-only rather than exposing raw JSON.
     """
 
     id: str
     label: str
     section: str | None = None
     description: str | None = None
+    editor: dict | None = None
 
 
 class StatefulComponentMixin:
@@ -288,6 +293,26 @@ class StatefulComponentMixin:
             return self.applyComponentState(state, applyMode=applyMode)
         raise NotImplementedError(
             f'{type(self).__name__} exposes no granular setup-mode state apply'
+        )
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        """Return Manager-facing values for semantic setup-mode items.
+
+        Controllers should return only values they can represent meaningfully.
+        Missing items remain visible but display as unavailable/read-only.
+        """
+        return {}
+
+    def patchSetupModeStateItemValues(
+        self, state: dict, values: dict[str, object]
+    ) -> dict:
+        """Patch saved semantic item values without touching live hardware.
+
+        The default rejects direct editing.  Controllers opt in only for
+        values whose validation and native-state mapping are well defined.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} does not support direct setup-mode value editing'
         )
 
     def getSetupModeCaptureOptions(self, previousState: dict | None = None):
@@ -2269,22 +2294,26 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             SetupModeStateItemSpec(
                 id='mode/repeat', label='Repeat', section='Mode',
                 description='Repeat-scan enable state.',
+                editor={'kind': 'bool'},
             ),
         ]
         if hasattr(self._widget, 'isScanMode'):
             items.append(SetupModeStateItemSpec(
                 id='mode/scan', label='Scan mode', section='Mode',
                 description='Use scan mode rather than continuous-laser mode.',
+                editor={'kind': 'bool'},
             ))
         if hasattr(self._widget, 'isContLaserMode'):
             items.append(SetupModeStateItemSpec(
                 id='mode/continuous_laser', label='Continuous laser mode', section='Mode',
                 description='Continuous-laser mode state.',
+                editor={'kind': 'bool'},
             ))
         if hasattr(self._widget, 'progressEnabled'):
             items.append(SetupModeStateItemSpec(
                 id='mode/progress', label='Progress', section='Mode',
                 description='Progress-mode enable state.',
+                editor={'kind': 'bool'},
             ))
 
         for device in sorted(getattr(self, 'positioners', {}).keys()):
@@ -2300,6 +2329,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
                     label=label,
                     section=section,
                     description=f'{label} for scan axis "{device}".',
+                    editor={'kind': 'float'},
                 ))
 
         for device in sorted(getattr(self, 'TTLDevices', {}).keys()):
@@ -2339,6 +2369,62 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         values[index] = copy.deepcopy(value)
         mapping[key] = values
         return True
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        source = state or {}
+        analog = source.get('analogParameterDict') or {}
+        digital = source.get('digitalParameterDict') or {}
+        values = {}
+        if 'positionersScan' in source:
+            values['scan/dimensions'] = copy.deepcopy(source.get('positionersScan') or [])
+        mode = source.get('mode') or {}
+        for item_id, key in (
+            ('mode/repeat', 'repeatEnabled'),
+            ('mode/scan', 'scanMode'),
+            ('mode/continuous_laser', 'contLaserMode'),
+            ('mode/progress', 'progressEnabled'),
+        ):
+            if key in mode:
+                values[item_id] = bool(mode[key])
+        for device in list(analog.get('target_device') or []):
+            for key in ('axis_length', 'axis_step_size', 'axis_centerpos', 'axis_startpos'):
+                value, found = self._scanSetupIndexedValue(analog, device, key)
+                if found:
+                    values[f'axis/{device}/{key}'] = value
+        for device in list(digital.get('target_device') or []):
+            for key in ('TTL_start', 'TTL_end'):
+                value, found = self._scanSetupIndexedValue(digital, device, key)
+                if found:
+                    values[f'ttl/{device}/{key}'] = value
+        return values
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        patched = copy.deepcopy(state or {})
+        patched.setdefault('analogParameterDict', {})
+        patched.setdefault('digitalParameterDict', {})
+        patched.setdefault('mode', {})
+        mode_keys = {
+            'mode/repeat': 'repeatEnabled',
+            'mode/scan': 'scanMode',
+            'mode/continuous_laser': 'contLaserMode',
+            'mode/progress': 'progressEnabled',
+        }
+        for item_id, value in values.items():
+            if item_id in mode_keys:
+                patched['mode'][mode_keys[item_id]] = bool(value)
+                continue
+            parts = item_id.split('/')
+            if len(parts) == 3 and parts[0] == 'axis':
+                device, key = parts[1], parts[2]
+                if key not in ('axis_length', 'axis_step_size', 'axis_centerpos', 'axis_startpos'):
+                    raise ValueError(f'Unsupported scan item "{item_id}"')
+                if not self._setScanSetupIndexedValue(
+                    patched['analogParameterDict'], device, key, float(value)
+                ):
+                    raise ValueError(f'Scan axis "{device}" is not present in the saved state')
+                continue
+            raise ValueError(f'Direct editing is not supported for scan item "{item_id}"')
+        return patched
 
     def selectSetupModeStateItems(
         self, state: dict, *, selectedItems: list[str], previousState: dict | None = None

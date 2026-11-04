@@ -229,6 +229,17 @@ class SetupModeController:
         groupId = self._validateExistingGroupId(groupId)
         mode = self._loadModeByName(modeName)
         oldGroupId = mode.get('groupId', self.defaultGroupId)
+        if groupId != oldGroupId:
+            dependents = self._findDependentModes(modeName)
+            if dependents:
+                raise ValueError(
+                    f'Setup mode "{modeName}" is required by {", ".join(dependents)}; '
+                    'remove those requirements before moving it to another group'
+                )
+            if groupId in (mode.get('requires') or {}):
+                raise ValueError(
+                    'A setup mode cannot be moved into a group from which it requires a preset'
+                )
         self._ownershipForComponents(
             groupId, self._includedComponentsForMode(mode), allowImplicitExpansion=True
         )
@@ -277,11 +288,13 @@ class SetupModeController:
                 label = spec.get('label')
                 section = spec.get('section')
                 description = spec.get('description')
+                editor = spec.get('editor')
             else:
                 itemId = getattr(spec, 'id', None)
                 label = getattr(spec, 'label', None)
                 section = getattr(spec, 'section', None)
                 description = getattr(spec, 'description', None)
+                editor = getattr(spec, 'editor', None)
             if not isinstance(itemId, str) or not itemId.strip():
                 raise ValueError(
                     f'Setup-mode state item in "{componentName}" has no valid id'
@@ -297,6 +310,7 @@ class SetupModeController:
                 'label': str(label or itemId),
                 'section': str(section) if section else None,
                 'description': str(description) if description else None,
+                'editor': deepcopy(editor) if isinstance(editor, dict) else None,
             })
         return normalized
 
@@ -359,6 +373,12 @@ class SetupModeController:
                 mode['includedComponents'] = included
                 mode['updatedAt'] = self._nowIso()
                 self._writeMode(mode)
+
+        # Changing what a group owns changes the meaning of every preset in it;
+        # no preset can still be claimed to match live hardware exactly.
+        self._lastAppliedModeByGroup.pop(groupId, None)
+        if groupId == self.defaultGroupId:
+            self._lastAppliedModeName = None
         return deepcopy(target)
 
     @APIExport()
@@ -370,6 +390,9 @@ class SetupModeController:
             if group.get('id') == groupId:
                 group.pop('ownedState', None)
                 self._writeGroups(data)
+                self._lastAppliedModeByGroup.pop(groupId, None)
+                if groupId == self.defaultGroupId:
+                    self._lastAppliedModeName = None
                 return deepcopy(group)
         raise KeyError(f'Setup mode group "{groupId}" does not exist')
 
@@ -391,6 +414,139 @@ class SetupModeController:
             'explicit': self.isSetupModeGroupOwnershipExplicit(groupId),
             'components': options,
         }
+
+    @APIExport()
+    def getSetupModePresetControls(self, modeName):
+        """Return structured Manager rows for the controls owned by a preset."""
+        mode = self._loadModeByName(modeName)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        ownership = self.getSetupModeGroupOwnership(groupId)
+        state = mode.get('state') or {}
+        included = set(self._includedComponentsForMode(mode))
+        controllers = self._getModeAwareControllers()
+        rows = []
+
+        for componentName, scope in ownership.items():
+            if componentName not in included:
+                continue
+            controller = controllers.get(componentName)
+            componentState = state.get(componentName)
+            label = self.getSetupModeComponentLabel(componentName)
+            if scope.get('kind') == 'all':
+                rows.append({
+                    'componentName': componentName,
+                    'componentLabel': label,
+                    'itemId': None,
+                    'itemLabel': 'All settings',
+                    'section': None,
+                    'value': None,
+                    'valueText': 'Saved' if componentState is not None else 'No saved state',
+                    'editable': False,
+                    'editor': None,
+                })
+                continue
+
+            specs = {
+                item['id']: item for item in self.getSetupModeStateItems(componentName)
+            }
+            values = {}
+            if controller is not None and componentState is not None:
+                try:
+                    values = controller.getSetupModeStateItemValues(componentState) or {}
+                except Exception:
+                    self._logger.error(
+                        f'Failed to read setup-mode item values for "{componentName}"'
+                    )
+                    self._logger.error(traceback.format_exc())
+            for itemId in scope.get('items') or []:
+                spec = specs.get(itemId, {'id': itemId, 'label': itemId})
+                value = deepcopy(values.get(itemId)) if itemId in values else None
+                editor = deepcopy(spec.get('editor')) if spec.get('editor') else None
+                rows.append({
+                    'componentName': componentName,
+                    'componentLabel': label,
+                    'itemId': itemId,
+                    'itemLabel': spec.get('label') or itemId,
+                    'section': spec.get('section'),
+                    'description': spec.get('description'),
+                    'value': value,
+                    'valueText': self._formatSetupModeItemValue(value),
+                    'editable': bool(editor and itemId in values and controller is not None),
+                    'editor': editor,
+                })
+        return rows
+
+    @APIExport()
+    def setSetupModeStateItemValue(self, modeName, componentName, itemId, value):
+        """Edit one saved semantic item without applying anything to hardware."""
+        mode = self._loadModeByName(modeName)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        scope = self.getSetupModeGroupOwnership(groupId).get(componentName)
+        if not scope or scope.get('kind') != 'items' or itemId not in (scope.get('items') or []):
+            raise ValueError(
+                f'Setup-mode item "{componentName}:{itemId}" is not owned by group "{groupId}"'
+            )
+        state = mode.get('state') or {}
+        if componentName not in state:
+            raise ValueError(f'Setup mode "{modeName}" has no saved state for "{componentName}"')
+        controller = self._getModeAwareControllers().get(componentName)
+        if controller is None:
+            raise ValueError(f'Setup-mode component "{componentName}" is not available')
+
+        patched = controller.patchSetupModeStateItemValues(
+            deepcopy(state[componentName]), {itemId: deepcopy(value)}
+        )
+        self._assertJSONSerializable(patched, componentName)
+        mode['state'][componentName] = patched
+        mode['updatedAt'] = self._nowIso()
+        self._writeMode(mode)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
+        return mode
+
+    @APIExport()
+    def getSetupModeDependencies(self, modeName):
+        """Return ``group id -> preset name`` requirements for a preset."""
+        mode = self._loadModeByName(modeName)
+        return deepcopy(self._normalizeDependencies(mode.get('requires') or {}, modeName=modeName))
+
+    @APIExport()
+    def setSetupModeDependencies(self, modeName, dependencies):
+        """Set cross-group requirements and reject invalid/cyclic graphs."""
+        mode = self._loadModeByName(modeName)
+        normalized = self._normalizeDependencies(dependencies or {}, modeName=modeName)
+        mode['requires'] = normalized
+        mode['updatedAt'] = self._nowIso()
+        # Validate the prospective graph before writing it.
+        overrides = {modeName: normalized}
+        self._resolveSetupModeApplySequence(modeName, dependencyOverrides=overrides)
+        self._writeMode(mode)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
+        return mode
+
+    @APIExport()
+    def getSetupModeApplySequence(self, modeName):
+        """Return dependency-first preset names that would be applied."""
+        return self._resolveSetupModeApplySequence(modeName)
+
+    @staticmethod
+    def _formatSetupModeItemValue(value):
+        if value is None:
+            return '—'
+        if isinstance(value, bool):
+            return 'On' if value else 'Off'
+        if isinstance(value, (list, tuple)):
+            return ', '.join(str(item) for item in value)
+        if isinstance(value, dict):
+            return ', '.join(f'{key}={val}' for key, val in value.items())
+        return str(value)
 
     def getSmartMicroscopyWorkflowNames(self):
         """Return smart-microscopy workflow names declared by controllers."""
@@ -576,6 +732,7 @@ class SetupModeController:
             'updatedAt': now,
             'includedComponents': snapshot['includedComponents'],
             'state': snapshot['state'],
+            'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
 
         self._writeMode(mode)
@@ -635,6 +792,7 @@ class SetupModeController:
             'updatedAt': now,
             'includedComponents': includedComponents,
             'state': savedState,
+            'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
         self._writeMode(mode)
         return {'mode': mode, 'warnings': []}
@@ -670,6 +828,22 @@ class SetupModeController:
 
         if os.path.exists(oldPath):
             os.remove(oldPath)
+
+        # Keep cross-group requirements valid when a referenced preset is renamed.
+        for otherName in self.listSetupModes():
+            if otherName == newModeName:
+                continue
+            otherMode = self._loadModeByName(otherName)
+            requires = dict(otherMode.get('requires') or {})
+            changed = False
+            for requiredGroup, requiredMode in list(requires.items()):
+                if requiredMode == name:
+                    requires[requiredGroup] = newModeName
+                    changed = True
+            if changed:
+                otherMode['requires'] = requires
+                otherMode['updatedAt'] = self._nowIso()
+                self._writeMode(otherMode)
 
         groupId = mode.get('groupId', self.defaultGroupId)
         if self._lastAppliedModeByGroup.get(groupId) == name:
@@ -810,21 +984,33 @@ class SetupModeController:
 
     @APIExport(runOnUIThread=True)
     def loadSetupMode(self, name, componentNames=None):
-        """Apply a saved setup mode.
+        """Apply a saved setup mode, establishing cross-group requirements first.
 
-        Thin wrapper over :meth:`applySetupMode` preserving the legacy return
-        value so the interactive ``SetupModesController`` and existing tests are
-        unchanged.
-
-        Args:
-            name: Saved mode name.
-            componentNames: Optional iterable of widget/component keys. If
-                omitted, the mode's saved component list is applied.
-
-        Returns:
-            list of warning strings.
+        Partial/component-only applies intentionally bypass dependencies.  A
+        normal preset apply resolves its dependency graph, applies requirements
+        dependency-first, and stops if a requirement cannot be established
+        cleanly.
         """
-        return self.applySetupMode(name, componentNames).warnings
+        if componentNames is not None:
+            return self.applySetupMode(name, componentNames).warnings
+
+        warnings = []
+        sequence = self._resolveSetupModeApplySequence(name)
+        for presetName in sequence:
+            outcome = self.applySetupMode(presetName)
+            if outcome.warnings:
+                prefix = (
+                    f'Required setup mode "{presetName}": '
+                    if presetName != name else ''
+                )
+                warnings.extend([prefix + warning for warning in outcome.warnings])
+                if presetName != name:
+                    warnings.append(
+                        f'Setup mode "{name}" was not applied because required preset '
+                        f'"{presetName}" did not apply cleanly.'
+                    )
+                    break
+        return warnings
 
     @APIExport()
     def getSetupModeComponentStates(self, componentName):
@@ -862,6 +1048,11 @@ class SetupModeController:
         mode['includedComponents'] = normalizedComponents
         mode['updatedAt'] = self._nowIso()
         self._writeMode(mode)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
         return mode
 
     @APIExport()
@@ -876,6 +1067,11 @@ class SetupModeController:
         mode['updatedAt'] = self._nowIso()
         self._assertJSONSerializable(componentState, componentName)
         self._writeMode(mode)
+        groupId = mode.get('groupId', self.defaultGroupId)
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
         return mode
 
     @APIExport()
@@ -886,6 +1082,11 @@ class SetupModeController:
             return False
 
         mode = self._loadModeByName(name)
+        dependents = self._findDependentModes(name)
+        if dependents:
+            raise ValueError(
+                f'Setup mode "{name}" is required by: ' + ', '.join(dependents)
+            )
         os.remove(path)
         groupId = mode.get('groupId', self.defaultGroupId)
         if self._lastAppliedModeByGroup.get(groupId) == name:
@@ -919,15 +1120,21 @@ class SetupModeController:
 
     @APIExport()
     def getSetupModeHazards(self, name, applyMode, context=None):
-        """Return hazards only for component states active in a saved mode."""
-        mode = self._loadModeByName(name)
-        state = mode.get('state') or {}
-        activeState = {
-            componentName: state[componentName]
-            for componentName in self._includedComponentsForMode(mode)
-            if componentName in state
-        }
-        return self.getModeHazards(activeState, applyMode, context)
+        """Return hazards for a preset and any presets it requires."""
+        hazards = []
+        for presetName in self._resolveSetupModeApplySequence(name):
+            mode = self._loadModeByName(presetName)
+            state = mode.get('state') or {}
+            activeState = {
+                componentName: state[componentName]
+                for componentName in self._includedComponentsForMode(mode)
+                if componentName in state
+            }
+            for hazard in self.getModeHazards(activeState, applyMode, context):
+                hazard = dict(hazard)
+                hazard.setdefault('setupModeName', presetName)
+                hazards.append(hazard)
+        return hazards
 
     def getModeHazards(self, stateByComponent, applyMode, context=None):
         """Identify potential hazards in a mode state before applying it.
@@ -1288,7 +1495,88 @@ class SetupModeController:
 
         mode.setdefault('groupId', self.defaultGroupId)
         self._validateGroupId(mode['groupId'])
+        mode['requires'] = self._normalizeDependencies(
+            mode.get('requires') or {}, modeName=mode.get('name'), validateTargets=False
+        )
         return mode
+
+    def _normalizeDependencies(
+        self, dependencies, *, modeName=None, validateTargets=True
+    ):
+        if dependencies is None:
+            return {}
+        if not isinstance(dependencies, dict):
+            raise TypeError('Setup mode requirements must be a group-to-preset mapping')
+        normalized = {}
+        ownGroup = None
+        if modeName and validateTargets:
+            try:
+                ownGroup = self._loadModeByName(modeName).get('groupId', self.defaultGroupId)
+            except FileNotFoundError:
+                ownGroup = None
+        for rawGroupId, rawModeName in dependencies.items():
+            groupId = self._validateGroupId(rawGroupId)
+            requiredName = self._validateModeName(rawModeName)
+            if ownGroup is not None and groupId == ownGroup:
+                raise ValueError('A setup mode cannot require another preset from its own group')
+            if validateTargets:
+                self._validateExistingGroupId(groupId)
+                requiredMode = self._loadModeByName(requiredName)
+                actualGroup = requiredMode.get('groupId', self.defaultGroupId)
+                if actualGroup != groupId:
+                    raise ValueError(
+                        f'Setup mode "{requiredName}" belongs to group "{actualGroup}", not "{groupId}"'
+                    )
+                if requiredName == modeName:
+                    raise ValueError('A setup mode cannot require itself')
+            normalized[groupId] = requiredName
+        return normalized
+
+    def _resolveSetupModeApplySequence(self, modeName, dependencyOverrides=None):
+        dependencyOverrides = dependencyOverrides or {}
+        ordered = []
+        visiting = []
+        visited = set()
+        requiredByGroup = {}
+
+        def visit(name):
+            if name in visiting:
+                cycle = visiting[visiting.index(name):] + [name]
+                raise ValueError('Setup mode dependency cycle: ' + ' -> '.join(cycle))
+            if name in visited:
+                return
+            mode = self._loadModeByName(name)
+            visiting.append(name)
+            requires = dependencyOverrides.get(name, mode.get('requires') or {})
+            requires = self._normalizeDependencies(requires, modeName=name)
+            for groupId, requiredName in requires.items():
+                previous = requiredByGroup.get(groupId)
+                if previous is not None and previous != requiredName:
+                    raise ValueError(
+                        f'Conflicting setup mode requirements for group "{groupId}": '
+                        f'"{previous}" and "{requiredName}"'
+                    )
+                requiredByGroup[groupId] = requiredName
+                visit(requiredName)
+            visiting.pop()
+            visited.add(name)
+            ordered.append(name)
+
+        visit(modeName)
+        return ordered
+
+    def _findDependentModes(self, requiredModeName):
+        dependents = []
+        for modeName in self.listSetupModes():
+            if modeName == requiredModeName:
+                continue
+            try:
+                mode = self._loadModeByName(modeName)
+            except Exception:
+                continue
+            if requiredModeName in (mode.get('requires') or {}).values():
+                dependents.append(modeName)
+        return sorted(dependents)
 
     def _writeMode(self, mode):
         path = self._modePathForName(mode['name'])

@@ -1201,6 +1201,15 @@ class SLMsController(StatefulComponentMixin, ImConWidgetController):
             for slmKey, slmName in self._slmNames.items()
         ]
 
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        values = {}
+        for slmKey, slmState in ((state or {}).get('slms') or {}).items():
+            if not isinstance(slmState, dict):
+                continue
+            value = slmState.get('configName') or slmState.get('configPath')
+            values[f'slm/{slmKey}/config'] = value
+        return values
+
     def selectSetupModeStateItems(
         self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
     ) -> dict:

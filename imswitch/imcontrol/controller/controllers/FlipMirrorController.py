@@ -131,6 +131,13 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                 label=name,
                 section="Mirror positions",
                 description=f'Position of flip mirror "{name}".',
+                editor={
+                    "kind": "enum",
+                    "choices": [
+                        {"label": "Position 0", "value": 0},
+                        {"label": "Position 1", "value": 1},
+                    ],
+                },
             ))
         for follower in self._names:
             items.append(SetupModeStateItemSpec(
@@ -138,6 +145,13 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                 label=f"{follower} follows",
                 section="Mirror links",
                 description=f'Optional master link for flip mirror "{follower}".',
+                editor={
+                    "kind": "enum",
+                    "choices": ([{"label": "None", "value": None}] + [
+                        {"label": master, "value": master}
+                        for master in self._names if master != follower
+                    ]),
+                },
             ))
         return items
 
@@ -159,6 +173,54 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                     # ``None`` is meaningful: the selected follower should be unlinked.
                     projected["links"][follower] = links.get(follower)
         return projected
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        mirrors = (state or {}).get("mirrors") or {}
+        links = (state or {}).get("links") or {}
+        values = {}
+        for name, mirror_state in mirrors.items():
+            saved = mirror_state.get("state") if isinstance(mirror_state, dict) else mirror_state
+            values[f"mirror/{name}/state"] = saved
+        for follower in self._names:
+            # ``None`` is a meaningful, directly editable value.
+            values[f"link/{follower}"] = links.get(follower)
+        return values
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        patched = dict(state or {})
+        patched["mirrors"] = {
+            name: (dict(value) if isinstance(value, dict) else value)
+            for name, value in ((state or {}).get("mirrors") or {}).items()
+        }
+        patched["links"] = dict((state or {}).get("links") or {})
+        for item_id, value in values.items():
+            if item_id.startswith("mirror/") and item_id.endswith("/state"):
+                name = item_id[len("mirror/"):-len("/state")]
+                if name not in self._names:
+                    raise ValueError(f'Unknown flip mirror "{name}"')
+                value = int(value)
+                if value not in (0, 1):
+                    raise ValueError("Flip mirror position must be 0 or 1")
+                current = patched["mirrors"].get(name)
+                if isinstance(current, dict):
+                    current = dict(current)
+                    current["state"] = value
+                    patched["mirrors"][name] = current
+                else:
+                    patched["mirrors"][name] = {"state": value}
+            elif item_id.startswith("link/"):
+                follower = item_id[len("link/"):]
+                if follower not in self._names:
+                    raise ValueError(f'Unknown flip mirror "{follower}"')
+                if value in ("", None):
+                    patched["links"].pop(follower, None)
+                else:
+                    if value not in self._names or value == follower:
+                        raise ValueError(f'Invalid master flip mirror "{value}"')
+                    patched["links"][follower] = value
+            else:
+                raise ValueError(f'Unknown flip-mirror setup item "{item_id}"')
+        return patched
 
     def applySetupModeState(
         self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None

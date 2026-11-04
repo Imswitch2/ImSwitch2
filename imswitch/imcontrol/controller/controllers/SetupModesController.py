@@ -71,6 +71,10 @@ class SetupModesController(ImConWidgetController):
             self._widget.sigManagerDeleteGroup.connect(self.deleteGroup)
             if hasattr(self._widget, 'sigManagerEditGroupControls'):
                 self._widget.sigManagerEditGroupControls.connect(self.editGroupControls)
+        if hasattr(self._widget, 'sigManagerEditRequirements'):
+            self._widget.sigManagerEditRequirements.connect(self.editModeRequirements)
+        if hasattr(self._widget, 'sigManagerEditControlValue'):
+            self._widget.sigManagerEditControlValue.connect(self.editModeControlValue)
         self._widget.sigUpdateMode.connect(self.updateCurrentMode)
         self._widget.sigSaveAsMode.connect(self.saveModeAs)
         self._widget.sigRenameMode.connect(self.renameMode)
@@ -791,8 +795,20 @@ class SetupModesController(ImConWidgetController):
         if warnings:
             self._showWarnings("Setup mode applied with warnings", warnings)
 
-        self._setActiveMode(modeName, mode)
-        self.refreshModes(modeName)
+        # Dependencies may have activated presets in other groups.  Mirror the
+        # backend's authoritative clean-apply map rather than marking only the
+        # explicitly selected preset.
+        try:
+            self._activeModeNames = self._setupModeController.getLastAppliedModeNames()
+            self._activeModeName = self._activeModeNames.get('general')
+        except Exception:
+            self._setActiveMode(modeName, mode)
+        groupId = mode.get('groupId', 'general')
+        selectedAfterApply = (
+            modeName if self._activeModeNames.get(groupId) == modeName
+            else self._activeModeNames.get(groupId)
+        )
+        self.refreshModes(selectedAfterApply)
         self._refreshModeManager(modeName)
         return True
 
@@ -899,6 +915,11 @@ class SetupModesController(ImConWidgetController):
                 f"Could not update group controls: {e}",
             )
             return
+        try:
+            self._activeModeNames = self._setupModeController.getLastAppliedModeNames()
+            self._activeModeName = self._activeModeNames.get('general')
+        except Exception:
+            pass
         self.refreshModes()
         self._refreshModeManager()
 
@@ -947,6 +968,58 @@ class SetupModesController(ImConWidgetController):
             self._activeModeNames.pop(oldGroupId, None)
             if oldGroupId == 'general' and self._activeModeName == modeName:
                 self._activeModeName = None
+        self.refreshModes(modeName)
+        self._refreshModeManager(modeName)
+
+    def editModeRequirements(self, modeName):
+        if not modeName or self._setupModeController is None:
+            return
+        mode = self._getMode(modeName)
+        if not mode:
+            return
+        try:
+            groups = self._setupModeController.listSetupModeGroups()
+            summaries = [
+                self._makeModeSummary(self._setupModeController.getSetupMode(name))
+                for name in self._setupModeController.listSetupModes()
+            ]
+            current = self._setupModeController.getSetupModeDependencies(modeName)
+        except Exception as e:
+            self._widget.showError("Setup mode requirements", f"Could not read requirements: {e}")
+            return
+        dependencies = self._widget.showModeRequirementsDialog(
+            modeName, mode.get('groupId', 'general'), groups, summaries, current
+        )
+        if dependencies is None:
+            return
+        try:
+            self._setupModeController.setSetupModeDependencies(modeName, dependencies)
+        except Exception as e:
+            self._logger.error(f'Failed to update requirements for setup mode "{modeName}"')
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Setup mode requirements", f"Could not update requirements: {e}")
+            return
+        self._clearActiveMode(modeName)
+        self.refreshModes(modeName)
+        self._refreshModeManager(modeName)
+
+    def editModeControlValue(self, modeName, componentName, itemId, value):
+        if not modeName or not componentName or not itemId or self._setupModeController is None:
+            return
+        try:
+            self._setupModeController.setSetupModeStateItemValue(
+                modeName, componentName, itemId, value
+            )
+        except Exception as e:
+            self._logger.error(
+                f'Failed to edit setup-mode control {componentName}:{itemId} in "{modeName}"'
+            )
+            self._logger.error(traceback.format_exc())
+            self._widget.showError("Edit saved setup value", f"Could not edit saved value: {e}")
+            return
+        # Editing the stored preset does not actuate hardware.  It therefore
+        # invalidates the clean-active marker for that preset until reloaded.
+        self._clearActiveMode(modeName)
         self.refreshModes(modeName)
         self._refreshModeManager(modeName)
 
@@ -1066,6 +1139,14 @@ class SetupModesController(ImConWidgetController):
             for componentName in savedComponents
             if componentName not in includedSet
         ]
+        requires = dict(mode.get('requires') or {})
+        requirementLabels = []
+        for groupId, requiredMode in requires.items():
+            requirementLabels.append(f"{self._groupLabel(groupId)} → {requiredMode}")
+        try:
+            controls = self._setupModeController.getSetupModePresetControls(mode['name'])
+        except Exception:
+            controls = []
         details.update({
             "createdAt": mode.get("createdAt"),
             "updatedAt": mode.get("updatedAt"),
@@ -1075,6 +1156,9 @@ class SetupModesController(ImConWidgetController):
                 self._componentLabel(componentName)
                 for componentName in inactiveComponents
             ],
+            "requirements": requires,
+            "requirementLabels": requirementLabels,
+            "controls": controls,
             "stateSummary": self._summarizeSavedState(mode),
         })
 

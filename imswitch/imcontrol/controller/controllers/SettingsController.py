@@ -981,11 +981,16 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         return state
 
     def getSetupModeStateItems(self):
+        detector_choices = [
+            {"label": str(name), "value": str(name)}
+            for name in self._master.detectorsManager.getAllDeviceNames()
+        ]
         items = [SetupModeStateItemSpec(
             id='current_detector',
             label='Current detector',
             section='Detector selection',
             description='Detector selected as the current ImSwitch detector.',
+            editor={"kind": "enum", "choices": detector_choices},
         )]
         for detectorName in self._master.detectorsManager.getAllDeviceNames():
             detector = self._master.detectorsManager[detectorName]
@@ -1020,6 +1025,39 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                     description=f'Detector parameter "{parameterName}".',
                 ))
         return items
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        source = state or {}
+        values = {}
+        if 'currentDetector' in source:
+            values['current_detector'] = source.get('currentDetector')
+        for detectorName, detectorState in (source.get('detectors') or {}).items():
+            if not isinstance(detectorState, dict):
+                continue
+            values[f'detector/{detectorName}/roi'] = {
+                key: detectorState.get(key) for key in ('x0', 'y0', 'width', 'height')
+                if key in detectorState
+            }
+            if 'binning' in detectorState:
+                values[f'detector/{detectorName}/binning'] = detectorState.get('binning')
+            if 'frame_mode' in detectorState:
+                values[f'detector/{detectorName}/frame_mode'] = detectorState.get('frame_mode')
+            for parameterName, value in (detectorState.get('parameters') or {}).items():
+                values[f'detector/{detectorName}/parameter/{parameterName}'] = copy.deepcopy(value)
+        return values
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        patched = copy.deepcopy(state or {})
+        available = set(self._master.detectorsManager.getAllDeviceNames())
+        for item_id, value in values.items():
+            if item_id != 'current_detector':
+                raise ValueError(
+                    f'Direct editing is not supported for detector setup item "{item_id}"'
+                )
+            if value not in available:
+                raise ValueError(f'Unknown detector "{value}"')
+            patched['currentDetector'] = value
+        return patched
 
     @staticmethod
     def _parseDetectorSetupItem(item_id):

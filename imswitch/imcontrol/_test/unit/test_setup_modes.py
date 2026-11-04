@@ -74,7 +74,11 @@ class GranularSetupModeController(DummySetupModeController):
 
     def getSetupModeStateItems(self):
         return [
-            {"id": item_id, "label": item_id.replace("_", " ").title()}
+            {
+                "id": item_id,
+                "label": item_id.replace("_", " ").title(),
+                "editor": {"kind": "float"},
+            }
             for item_id in self.item_ids
         ]
 
@@ -101,6 +105,17 @@ class GranularSetupModeController(DummySetupModeController):
             if item_id in candidateState:
                 merged[item_id] = candidateState[item_id]
         return merged
+
+    def getSetupModeStateItemValues(self, state):
+        return {item_id: state[item_id] for item_id in self.item_ids if item_id in state}
+
+    def patchSetupModeStateItemValues(self, state, values):
+        patched = dict(state or {})
+        for item_id, value in values.items():
+            if item_id not in self.item_ids:
+                raise ValueError(f"unknown item {item_id}")
+            patched[item_id] = value
+        return patched
 
 
 class UnsupportedController:
@@ -233,6 +248,12 @@ def load_setup_mode_module(monkeypatch):
         ):
             if selectedItems is None:
                 return self.applyComponentState(state, applyMode=applyMode)
+            raise NotImplementedError
+
+        def getSetupModeStateItemValues(self, state):
+            return {}
+
+        def patchSetupModeStateItemValues(self, state, values):
             raise NotImplementedError
 
         def getSetupModeCaptureOptions(self, previousState=None):
@@ -1225,3 +1246,97 @@ def test_granular_update_merge_preserves_unowned_saved_values(tmp_path, monkeypa
     )
 
     assert merged == {"plane": 7, "mode": 2, "legacy": 99}
+
+
+
+def test_manager_can_edit_owned_semantic_item_without_hardware_apply(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics", {"plane": 1, "mode": 2}, calls, ["plane", "mode"]
+    )
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+    setup_modes.setSetupModeGroupOwnership(
+        "general", {"Optics": {"kind": "items", "items": ["plane"]}}
+    )
+    setup_modes.saveSetupMode("Imaging", componentNames=["Optics"])
+
+    controls = setup_modes.getSetupModePresetControls("Imaging")
+    plane_control = next(row for row in controls if row["itemId"] == "plane")
+    assert plane_control["value"] == 1
+    assert plane_control["editable"] is True
+
+    setup_modes.setSetupModeStateItemValue("Imaging", "Optics", "plane", 7)
+
+    assert calls == []
+    assert setup_modes.getSetupMode("Imaging")["state"]["Optics"]["plane"] == 7
+    assert optics.state == {"plane": 1, "mode": 2}
+
+
+def test_setup_mode_dependencies_apply_required_groups_first(tmp_path, monkeypatch):
+    calls = []
+    path = DummySetupModeController("Path", {"value": "A"}, calls)
+    mode = DummySetupModeController("Mode", {"value": "3D"}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Path": path, "Mode": mode})
+    setup_modes.createSetupModeGroup("Imaging path")
+    setup_modes.setSetupModeGroupOwnership(
+        "imaging_path", {"Path": {"kind": "all"}}
+    )
+    setup_modes.setSetupModeGroupOwnership(
+        "general", {"Mode": {"kind": "all"}}
+    )
+    setup_modes.saveSetupMode(
+        "Camera A", componentNames=["Path"], groupId="imaging_path"
+    )
+    setup_modes.saveSetupMode("3D", componentNames=["Mode"])
+    setup_modes.setSetupModeDependencies("3D", {"imaging_path": "Camera A"})
+
+    calls.clear()
+    setup_modes.loadSetupMode("3D")
+
+    assert calls == ["Path", "Mode"]
+    assert setup_modes.getLastAppliedModeNames() == {
+        "imaging_path": "Camera A",
+        "general": "3D",
+    }
+    assert setup_modes.getSetupModeApplySequence("3D") == ["Camera A", "3D"]
+
+
+def test_setup_mode_dependency_cycle_is_rejected(tmp_path, monkeypatch):
+    calls = []
+    a = DummySetupModeController("A", {"value": 1}, calls)
+    b = DummySetupModeController("B", {"value": 2}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"A": a, "B": b})
+    setup_modes.createSetupModeGroup("Other")
+    setup_modes.setSetupModeGroupOwnership("general", {"A": {"kind": "all"}})
+    setup_modes.setSetupModeGroupOwnership("other", {"B": {"kind": "all"}})
+    setup_modes.saveSetupMode("Mode A", componentNames=["A"])
+    setup_modes.saveSetupMode("Mode B", componentNames=["B"], groupId="other")
+    setup_modes.setSetupModeDependencies("Mode A", {"other": "Mode B"})
+
+    with pytest.raises(ValueError, match="dependency cycle"):
+        setup_modes.setSetupModeDependencies("Mode B", {"general": "Mode A"})
+
+
+def test_renaming_required_mode_updates_references_and_delete_is_guarded(tmp_path, monkeypatch):
+    calls = []
+    path = DummySetupModeController("Path", {"value": "A"}, calls)
+    mode = DummySetupModeController("Mode", {"value": "3D"}, calls)
+    setup_modes = make_controller(tmp_path, monkeypatch, {"Path": path, "Mode": mode})
+    setup_modes.createSetupModeGroup("Imaging path")
+    setup_modes.setSetupModeGroupOwnership(
+        "imaging_path", {"Path": {"kind": "all"}}
+    )
+    setup_modes.setSetupModeGroupOwnership("general", {"Mode": {"kind": "all"}})
+    setup_modes.saveSetupMode(
+        "Camera A", componentNames=["Path"], groupId="imaging_path"
+    )
+    setup_modes.saveSetupMode("3D", componentNames=["Mode"])
+    setup_modes.setSetupModeDependencies("3D", {"imaging_path": "Camera A"})
+
+    with pytest.raises(ValueError, match="required by"):
+        setup_modes.deleteSetupMode("Camera A")
+
+    setup_modes.renameSetupMode("Camera A", "Camera Primary")
+    assert setup_modes.getSetupModeDependencies("3D") == {
+        "imaging_path": "Camera Primary"
+    }

@@ -582,6 +582,13 @@ class TriggerScopeScanController(
         items = [SetupModeStateItemSpec(
             id='scan/active_mode', label='Active scan mode', section='Mode',
             description='Visible TriggerScope scan mode.',
+            editor={
+                'kind': 'enum',
+                'choices': [
+                    {'label': str(modeName), 'value': modeName}
+                    for modeName in self._adapters.keys()
+                ],
+            },
         )]
         for modeName, adapter in self._adapters.items():
             section = f'Scan mode: {modeName}'
@@ -598,6 +605,31 @@ class TriggerScopeScanController(
                     description=f'Device binding "{key}" for mode "{modeName}".',
                 ))
         return items
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        source = state or {}
+        values = {}
+        if 'activeMode' in source:
+            values['scan/active_mode'] = source.get('activeMode')
+        for modeName, adapterState in (source.get('adapters') or {}).items():
+            for key, value in (adapterState.get('scanParameterDict') or {}).items():
+                values[f'adapter/{modeName}/scan/{key}'] = value
+            for key, value in (adapterState.get('deviceParameterDict') or {}).items():
+                values[f'adapter/{modeName}/device/{key}'] = value
+        return values
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        import copy
+        patched = copy.deepcopy(state or {})
+        for item_id, value in values.items():
+            if item_id != 'scan/active_mode':
+                raise ValueError(
+                    f'Direct editing is not supported for TriggerScope item "{item_id}"'
+                )
+            if value not in self._adapters:
+                raise ValueError(f'Unknown TriggerScope scan mode "{value}"')
+            patched['activeMode'] = value
+        return patched
 
     @staticmethod
     def _parseTriggerScopeSetupItem(item_id):

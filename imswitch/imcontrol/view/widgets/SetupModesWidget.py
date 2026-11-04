@@ -4,6 +4,9 @@ from imswitch.imcontrol.view.guitools import BetterPushButton
 from .basewidgets import Widget
 
 
+_CANCELLED_SETUP_VALUE = object()
+
+
 class SetupModesWidget(Widget):
     """Compact widget for saving and applying named setup modes."""
 
@@ -45,6 +48,8 @@ class SetupModesWidget(Widget):
     sigManagerSetGroupVisible = QtCore.Signal(str, bool)
     sigManagerDeleteGroup = QtCore.Signal(str)
     sigManagerEditGroupControls = QtCore.Signal(str)
+    sigManagerEditRequirements = QtCore.Signal(str)
+    sigManagerEditControlValue = QtCore.Signal(str, str, str, object)
     sigRenameMode = QtCore.Signal()
     sigDuplicateMode = QtCore.Signal()
     sigSetShortcut = QtCore.Signal()
@@ -460,12 +465,15 @@ class SetupModesWidget(Widget):
         componentsLabel.setWordWrap(True)
         inactiveLabel = QtWidgets.QLabel()
         inactiveLabel.setWordWrap(True)
+        requirementsLabel = QtWidgets.QLabel()
+        requirementsLabel.setWordWrap(True)
         form.addRow("Group:", groupLabel)
         form.addRow("Shortcut:", shortcutLabel)
         form.addRow("Updated:", updatedLabel)
         form.addRow("Created:", createdLabel)
         form.addRow("Uses:", componentsLabel)
         form.addRow("Saved but inactive:", inactiveLabel)
+        form.addRow("Requires:", requirementsLabel)
         detailLayout.addLayout(form)
 
         descriptionHeader = QtWidgets.QHBoxLayout()
@@ -497,20 +505,44 @@ class SetupModesWidget(Widget):
         detailLayout.addWidget(smartRolesLabel)
         detailLayout.addWidget(smartRolesEdit)
 
-        savedStateLabel = QtWidgets.QLabel("Saved state summary")
-        savedStateFont = QtGui.QFont(dialogFont)
-        savedStateFont.setBold(True)
-        savedStateLabel.setFont(savedStateFont)
+        controlsHeader = QtWidgets.QHBoxLayout()
+        controlsLabel = QtWidgets.QLabel("Controlled settings")
+        controlsFont = QtGui.QFont(dialogFont)
+        controlsFont.setBold(True)
+        controlsLabel.setFont(controlsFont)
+        editValueButton = BetterPushButton("Edit value…")
+        editValueButton.setEnabled(False)
+        editValueButton.setToolTip(
+            "Edit this saved value only. Hardware is not changed until the preset is loaded."
+        )
+        detailsButton = BetterPushButton("Details…")
+        detailsButton.setToolTip("Show the full component-provided saved-state summary")
+        controlsHeader.addWidget(controlsLabel)
+        controlsHeader.addStretch(1)
+        controlsHeader.addWidget(editValueButton)
+        controlsHeader.addWidget(detailsButton)
+        detailLayout.addLayout(controlsHeader)
+
+        controlsTree = QtWidgets.QTreeWidget()
+        controlsTree.setColumnCount(3)
+        controlsTree.setHeaderLabels(["Component", "Setting", "Saved value"])
+        controlsTree.setRootIsDecorated(False)
+        controlsTree.setAlternatingRowColors(True)
+        controlsTree.header().setStretchLastSection(True)
+        controlsTree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        controlsTree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        detailLayout.addWidget(controlsTree, 1)
+
+        # Kept off-layout so the existing summary generation remains available
+        # through Details… without making raw payload text the primary UI.
         stateSummary = QtWidgets.QPlainTextEdit()
         stateSummary.setReadOnly(True)
-        self._applyPlainTextEditFont(stateSummary, dialogFont)
-        detailLayout.addWidget(savedStateLabel)
-        detailLayout.addWidget(stateSummary, 1)
 
         actionRow = QtWidgets.QHBoxLayout()
         loadButton = BetterPushButton("Load")
         updateModeButton = BetterPushButton("Update")
         componentsButton = BetterPushButton("Components…")
+        requirementsButton = BetterPushButton("Requirements…")
         modeGroupButton = BetterPushButton("Group…")
         renameButton = BetterPushButton("Rename…")
         duplicateButton = BetterPushButton("Duplicate…")
@@ -518,7 +550,7 @@ class SetupModesWidget(Widget):
         deleteButton = BetterPushButton("Delete")
         closeButton = BetterPushButton("Close")
         for button in (
-            loadButton, updateModeButton, componentsButton, modeGroupButton,
+            loadButton, updateModeButton, componentsButton, requirementsButton, modeGroupButton,
             renameButton, duplicateButton,
             shortcutButton, deleteButton
         ):
@@ -547,12 +579,16 @@ class SetupModesWidget(Widget):
             "createdLabel": createdLabel,
             "componentsLabel": componentsLabel,
             "inactiveLabel": inactiveLabel,
+            "requirementsLabel": requirementsLabel,
+            "controlsTree": controlsTree,
+            "editValueButton": editValueButton,
+            "detailsButton": detailsButton,
             "descriptionEdit": descriptionEdit,
             "editDescriptionButton": editDescriptionButton,
             "smartRolesEdit": smartRolesEdit,
             "stateSummary": stateSummary,
             "actionButtons": (
-                loadButton, updateModeButton, componentsButton, modeGroupButton,
+                loadButton, updateModeButton, componentsButton, requirementsButton, modeGroupButton,
                 renameButton, duplicateButton,
                 shortcutButton, deleteButton
             ),
@@ -568,6 +604,17 @@ class SetupModesWidget(Widget):
         componentsButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerComponentsMode)
         )
+        requirementsButton.clicked.connect(
+            lambda: self._emitManagerAction(self.sigManagerEditRequirements)
+        )
+        editValueButton.clicked.connect(self._editSelectedManagerControl)
+        controlsTree.itemDoubleClicked.connect(
+            lambda _item, _column: self._editSelectedManagerControl()
+        )
+        controlsTree.currentItemChanged.connect(
+            lambda _current, _previous: self._syncManagerControlEditButton()
+        )
+        detailsButton.clicked.connect(self._showManagerStateDetails)
         modeGroupButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerMoveModeGroup)
         )
@@ -685,12 +732,14 @@ class SetupModesWidget(Widget):
             modeList.addItem(header)
 
             for details in detailsByGroup.get(groupId, []):
+                isActive = details["name"] == self._setupModeManagerActiveNames.get(groupId)
+                prefix = "  ● " if isActive else "    "
                 item = QtWidgets.QListWidgetItem(
-                    "  " + (details.get("displayName") or details["name"])
+                    prefix + (details.get("displayName") or details["name"])
                 )
                 item.setData(QtCore.Qt.UserRole, details["name"])
                 item.setData(QtCore.Qt.UserRole + 1, groupId)
-                if details["name"] == self._setupModeManagerActiveNames.get(groupId):
+                if isActive:
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -818,9 +867,168 @@ class SetupModesWidget(Widget):
         widgets.get("smartRolesEdit").setPlainText(
             "\n".join(details.get("smartModeRoles") or [])
         )
+        requirements = details.get("requirementLabels") or []
+        widgets.get("requirementsLabel").setText(
+            ", ".join(requirements) if requirements else "None"
+        )
         widgets.get("stateSummary").setPlainText(
             "\n".join(details.get("stateSummary") or [])
         )
+        self._populateManagerControls(details.get("controls") or [])
+
+    def _populateManagerControls(self, controls):
+        tree = self._setupModeManagerWidgets.get("controlsTree")
+        if tree is None:
+            return
+        tree.clear()
+        for row in controls:
+            item = QtWidgets.QTreeWidgetItem([
+                row.get("componentLabel") or row.get("componentName") or "",
+                row.get("itemLabel") or "",
+                row.get("valueText") or "—",
+            ])
+            item.setData(0, QtCore.Qt.UserRole, row)
+            if row.get("description"):
+                item.setToolTip(1, row["description"])
+            if row.get("editable"):
+                item.setToolTip(2, "Double-click to edit the saved value (hardware is not changed).")
+            tree.addTopLevelItem(item)
+        self._syncManagerControlEditButton()
+
+    def _selectedManagerControl(self):
+        tree = self._setupModeManagerWidgets.get("controlsTree")
+        if tree is None or tree.currentItem() is None:
+            return None
+        return tree.currentItem().data(0, QtCore.Qt.UserRole)
+
+    def _syncManagerControlEditButton(self):
+        button = self._setupModeManagerWidgets.get("editValueButton")
+        if button is not None:
+            row = self._selectedManagerControl() or {}
+            button.setEnabled(bool(row.get("editable")))
+
+    def _editSelectedManagerControl(self):
+        row = self._selectedManagerControl() or {}
+        if not row.get("editable"):
+            return
+        modeName = self.getSetupModeManagerSelectedName()
+        if not modeName:
+            return
+        value = self.showSetupModeValueDialog(row)
+        if value is _CANCELLED_SETUP_VALUE:
+            return
+        self.sigManagerEditControlValue.emit(
+            modeName, row.get("componentName"), row.get("itemId"), value
+        )
+
+    def _showManagerStateDetails(self):
+        modeName = self.getSetupModeManagerSelectedName()
+        details = self._setupModeManagerDetails.get(modeName, {}) if modeName else {}
+        lines = details.get("stateSummary") or []
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Saved-state details — {modeName or 'Setup mode'}")
+        dialog.resize(650, 500)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        text = QtWidgets.QPlainTextEdit()
+        text.setReadOnly(True)
+        text.setPlainText("\n".join(lines) if lines else "No saved state details.")
+        layout.addWidget(text)
+        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
+        buttons.rejected.connect(dialog.reject)
+        buttons.clicked.connect(dialog.accept)
+        layout.addWidget(buttons)
+        self._execDialog(dialog)
+
+    def showSetupModeValueDialog(self, row):
+        editor = row.get("editor") or {}
+        kind = editor.get("kind")
+        current = row.get("value")
+        title = f"Edit saved value — {row.get('itemLabel') or row.get('itemId')}"
+        if kind == "bool":
+            labels = ["On", "Off"]
+            currentIndex = 0 if bool(current) else 1
+            text, accepted = QtWidgets.QInputDialog.getItem(
+                self, title, "Saved value:", labels, currentIndex, False
+            )
+            return (text == "On") if accepted else _CANCELLED_SETUP_VALUE
+        if kind == "enum":
+            choices = list(editor.get("choices") or [])
+            labels = [str(choice.get("label", choice.get("value"))) for choice in choices]
+            currentIndex = next(
+                (i for i, choice in enumerate(choices) if choice.get("value") == current), 0
+            )
+            text, accepted = QtWidgets.QInputDialog.getItem(
+                self, title, "Saved value:", labels, currentIndex, False
+            )
+            if not accepted:
+                return _CANCELLED_SETUP_VALUE
+            return choices[labels.index(text)].get("value")
+        if kind == "int":
+            value, accepted = QtWidgets.QInputDialog.getInt(
+                self, title, "Saved value:", int(current or 0),
+                int(editor.get("minimum", -2147483647)),
+                int(editor.get("maximum", 2147483647)),
+            )
+            return value if accepted else _CANCELLED_SETUP_VALUE
+        if kind == "float":
+            value, accepted = QtWidgets.QInputDialog.getDouble(
+                self, title, "Saved value:", float(current or 0.0),
+                float(editor.get("minimum", -1e12)),
+                float(editor.get("maximum", 1e12)),
+                int(editor.get("decimals", 6)),
+            )
+            return value if accepted else _CANCELLED_SETUP_VALUE
+        if kind == "string":
+            value, accepted = QtWidgets.QInputDialog.getText(
+                self, title, "Saved value:", text=str(current or "")
+            )
+            return value if accepted else _CANCELLED_SETUP_VALUE
+        return _CANCELLED_SETUP_VALUE
+
+    def showModeRequirementsDialog(self, modeName, ownGroupId, groups, modeSummaries, current):
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(f"Requirements — {modeName}")
+        layout = QtWidgets.QVBoxLayout(dialog)
+        label = QtWidgets.QLabel(
+            "Optionally require a preset from another group. Required presets are "
+            "applied first; their state is not copied into this preset."
+        )
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        form = QtWidgets.QFormLayout()
+        combos = {}
+        modesByGroup = {}
+        for summary in modeSummaries:
+            modesByGroup.setdefault(summary.get("groupId", "general"), []).append(summary)
+        for group in sorted(groups, key=lambda item: item.get("order", 0)):
+            groupId = group.get("id")
+            if not groupId or groupId == ownGroupId:
+                continue
+            combo = QtWidgets.QComboBox()
+            combo.addItem("No requirement", None)
+            for summary in modesByGroup.get(groupId, []):
+                combo.addItem(summary.get("name"), summary.get("name"))
+            requiredName = (current or {}).get(groupId)
+            if requiredName:
+                index = combo.findData(requiredName)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+            combos[groupId] = combo
+            form.addRow(f"{group.get('label', groupId)}:", combo)
+        layout.addLayout(form)
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if self._execDialog(dialog) != QtWidgets.QDialog.Accepted:
+            return None
+        return {
+            groupId: combo.currentData()
+            for groupId, combo in combos.items()
+            if combo.currentData()
+        }
 
     def showGroupControlsDialog(self, groupLabel, components):
         """Edit advanced group-level state ownership.
