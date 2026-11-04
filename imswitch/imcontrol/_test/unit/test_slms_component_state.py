@@ -497,3 +497,34 @@ class TestSLMsComponentState:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+def test_granular_slm_config_apply_loads_only_selected_slm(slms_controller):
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(suffix='.hdf5') as left, tempfile.NamedTemporaryFile(suffix='.hdf5') as right:
+        state = {
+            'slms': {
+                'slm_SLM_Left': {
+                    'slmName': 'SLM_Left', 'configPath': left.name,
+                    'configName': 'left.hdf5', 'date': None, 'info': None,
+                },
+                'slm_SLM_Right': {
+                    'slmName': 'SLM_Right', 'configPath': right.name,
+                    'configName': 'right.hdf5', 'date': None, 'info': None,
+                },
+            }
+        }
+        slms_controller.on_load_config.reset_mock()
+
+        warnings = SLMsController.applySetupModeState(
+            slms_controller,
+            state,
+            applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+            selectedItems=['slm/slm_SLM_Left/config'],
+        )
+
+        assert warnings == []
+        slms_controller.on_load_config.assert_called_once_with(
+            'slm_SLM_Left', path=left.name
+        )

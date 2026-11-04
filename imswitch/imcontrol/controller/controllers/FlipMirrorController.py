@@ -5,6 +5,7 @@ from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
 
@@ -120,6 +121,123 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
             "mirrors": mirrors,
             "links": dict(self._master_by_follower),
         }
+
+    def getSetupModeStateItems(self):
+        """Expose individual mirror states and follower links for granular modes."""
+        items = []
+        for name in self._names:
+            items.append(SetupModeStateItemSpec(
+                id=f"mirror/{name}/state",
+                label=name,
+                section="Mirror positions",
+                description=f'Position of flip mirror "{name}".',
+            ))
+        for follower in self._names:
+            items.append(SetupModeStateItemSpec(
+                id=f"link/{follower}",
+                label=f"{follower} follows",
+                section="Mirror links",
+                description=f'Optional master link for flip mirror "{follower}".',
+            ))
+        return items
+
+    def selectSetupModeStateItems(
+        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
+    ) -> dict:
+        """Project flip-mirror state without losing explicit unlinked values."""
+        mirrors = (state or {}).get("mirrors") or {}
+        links = (state or {}).get("links") or {}
+        projected = {"mirrors": {}, "links": {}}
+        for item_id in selectedItems:
+            if item_id.startswith("mirror/") and item_id.endswith("/state"):
+                name = item_id[len("mirror/"):-len("/state")]
+                if name in mirrors:
+                    projected["mirrors"][name] = dict(mirrors[name]) if isinstance(mirrors[name], dict) else mirrors[name]
+            elif item_id.startswith("link/"):
+                follower = item_id[len("link/"):]
+                if follower in self._names:
+                    # ``None`` is meaningful: the selected follower should be unlinked.
+                    projected["links"][follower] = links.get(follower)
+        return projected
+
+    def applySetupModeState(
+        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+    ) -> list[str]:
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY:
+            # Reuse the passive startup semantics on the projected payload.
+            projected = self.selectSetupModeStateItems(state, selectedItems=list(selectedItems))
+            return self.applyComponentState(projected, applyMode=applyMode)
+
+        warnings = []
+        mirrors = (state or {}).get("mirrors") or {}
+        links = (state or {}).get("links") or {}
+
+        # Apply selected physical positions first, without clearing unrelated links.
+        for item_id in selectedItems:
+            if not (item_id.startswith("mirror/") and item_id.endswith("/state")):
+                continue
+            name = item_id[len("mirror/"):-len("/state")]
+            if name not in self._names:
+                warnings.append(f'Flip mirror "{name}" is not available.')
+                continue
+            if not self._is_connected(name):
+                warnings.append(f'Flip mirror "{name}" is not connected.')
+                continue
+            mirror_state = mirrors.get(name)
+            saved_state = mirror_state.get("state") if isinstance(mirror_state, dict) else mirror_state
+            if saved_state is None:
+                warnings.append(f'Flip mirror "{name}" has no saved state.')
+                continue
+            if not self._safe_move_one(name, int(saved_state)):
+                warnings.append(f'Failed to move flip mirror "{name}" to state {saved_state}.')
+
+        # A selected link owns exactly that follower. Unselected links remain untouched.
+        for item_id in selectedItems:
+            if not item_id.startswith("link/"):
+                continue
+            follower = item_id[len("link/"):]
+            if follower not in self._names:
+                warnings.append(f'Flip mirror follower "{follower}" is not available.')
+                continue
+            master = links.get(follower)
+            if master is not None and master not in self._names:
+                warnings.append(f'Flip mirror master "{master}" is not available.')
+                continue
+            if not self.set_link(follower, master):
+                if master is None:
+                    warnings.append(f'Failed to clear flip mirror link for {follower}.')
+                else:
+                    warnings.append(f'Failed to restore flip mirror link {follower} -> {master}.')
+
+        self._refresh_link_ui()
+        return warnings
+
+    def mergeSetupModeState(
+        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
+    ) -> dict:
+        """Merge selected mirror/link items while preserving dormant payloads."""
+        import copy
+        merged = copy.deepcopy(oldState or {"mirrors": {}, "links": {}})
+        merged.setdefault("mirrors", {})
+        merged.setdefault("links", {})
+        candidate_mirrors = (candidateState or {}).get("mirrors") or {}
+        candidate_links = (candidateState or {}).get("links") or {}
+        for item_id in selectedParts or []:
+            if item_id.startswith("mirror/") and item_id.endswith("/state"):
+                name = item_id[len("mirror/"):-len("/state")]
+                if name in candidate_mirrors:
+                    merged["mirrors"][name] = copy.deepcopy(candidate_mirrors[name])
+            elif item_id.startswith("link/"):
+                follower = item_id[len("link/"):]
+                if follower in candidate_links:
+                    master = candidate_links[follower]
+                    if master is None:
+                        merged["links"].pop(follower, None)
+                    else:
+                        merged["links"][follower] = master
+        return merged
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Restore flip mirror state from a snapshot.

@@ -740,3 +740,53 @@ def test_component_name_and_schema_version():
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+def test_setup_mode_items_include_current_detector_and_individual_trigger(cameras):
+    controller, _, _ = cameras
+    item_ids = {item.id for item in controller.getSetupModeStateItems()}
+
+    assert 'current_detector' in item_ids
+    assert 'detector/Camera1/roi' in item_ids
+    assert 'detector/Camera1/binning' in item_ids
+    assert 'detector/Camera1/parameter/Trigger source' in item_ids
+    assert f'detector/Camera1/parameter/{CAMERA_PIXEL_SIZE_PARAM}' not in item_ids
+
+
+def test_granular_detector_current_selection_does_not_restore_other_settings(cameras):
+    controller, camera1, camera2 = cameras
+    controller._master.detectorsManager.setCurrentDetector('Camera2')
+    saved = controller.prepareSetupModeState(controller.getComponentState())
+    controller._master.detectorsManager.setCurrentDetector('Camera1')
+    camera1.calls.clear()
+    camera2.calls.clear()
+
+    warnings = controller.applySetupModeState(
+        saved,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['current_detector'],
+    )
+
+    assert warnings == []
+    assert controller._master.detectorsManager.getCurrentDetectorName() == 'Camera2'
+    assert camera1.calls == []
+    assert camera2.calls == []
+
+
+def test_granular_detector_parameter_apply_leaves_roi_and_other_camera_untouched(cameras):
+    controller, camera1, camera2 = cameras
+    saved = controller.prepareSetupModeState(controller.getComponentState())
+    saved['detectors']['Camera1']['parameters']['Trigger source'] = 'External "frame-trigger"'
+    camera1.calls.clear()
+    camera2.calls.clear()
+
+    warnings = controller.applySetupModeState(
+        saved,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/parameter/Trigger source'],
+    )
+
+    assert warnings == []
+    assert ('setParameter', 'Trigger source', 'External "frame-trigger"') in camera1.calls
+    assert camera1.cropCalls() == []
+    assert camera2.calls == []

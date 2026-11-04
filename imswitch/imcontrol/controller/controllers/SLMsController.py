@@ -12,6 +12,7 @@ from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
 from imswitch.imcommon.model import initLogger
@@ -1188,6 +1189,55 @@ class SLMsController(StatefulComponentMixin, ImConWidgetController):
                 'info': config_dict.get('info')
             }
         return {'slms': slms_state}
+
+    def getSetupModeStateItems(self):
+        return [
+            SetupModeStateItemSpec(
+                id=f"slm/{slmKey}/config",
+                label=f"{slmName} config",
+                section="SLM configurations",
+                description=f'Loaded configuration for SLM "{slmName}".',
+            )
+            for slmKey, slmName in self._slmNames.items()
+        ]
+
+    def selectSetupModeStateItems(
+        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
+    ) -> dict:
+        source = (state or {}).get('slms') or {}
+        projected = {'slms': {}}
+        for item_id in selectedItems:
+            parts = item_id.split('/')
+            if len(parts) != 3 or parts[0] != 'slm' or parts[2] != 'config':
+                continue
+            slmKey = parts[1]
+            if slmKey in source:
+                projected['slms'][slmKey] = dict(source[slmKey])
+        return projected
+
+    def applySetupModeState(
+        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+    ) -> list[str]:
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        projected = self.selectSetupModeStateItems(state, selectedItems=list(selectedItems))
+        return self.applyComponentState(projected, applyMode=applyMode)
+
+    def mergeSetupModeState(
+        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
+    ) -> dict:
+        import copy
+        merged = copy.deepcopy(oldState or {'slms': {}})
+        merged.setdefault('slms', {})
+        candidateSlms = (candidateState or {}).get('slms') or {}
+        for item_id in selectedParts or []:
+            parts = item_id.split('/')
+            if len(parts) != 3 or parts[0] != 'slm' or parts[2] != 'config':
+                continue
+            slmKey = parts[1]
+            if slmKey in candidateSlms:
+                merged['slms'][slmKey] = copy.deepcopy(candidateSlms[slmKey])
+        return merged
 
     def applyComponentState(
         self,

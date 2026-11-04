@@ -2257,6 +2257,204 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             'mode': mode,
         }
 
+    def getSetupModeStateItems(self):
+        """Expose stable scan geometry/mode items without leaking raw JSON paths."""
+        items = [
+            SetupModeStateItemSpec(
+                id='scan/dimensions',
+                label='Scan dimensions',
+                section='Geometry',
+                description='Selected scan axes (for example XY, YZ or XYZ).',
+            ),
+            SetupModeStateItemSpec(
+                id='mode/repeat', label='Repeat', section='Mode',
+                description='Repeat-scan enable state.',
+            ),
+        ]
+        if hasattr(self._widget, 'isScanMode'):
+            items.append(SetupModeStateItemSpec(
+                id='mode/scan', label='Scan mode', section='Mode',
+                description='Use scan mode rather than continuous-laser mode.',
+            ))
+        if hasattr(self._widget, 'isContLaserMode'):
+            items.append(SetupModeStateItemSpec(
+                id='mode/continuous_laser', label='Continuous laser mode', section='Mode',
+                description='Continuous-laser mode state.',
+            ))
+        if hasattr(self._widget, 'progressEnabled'):
+            items.append(SetupModeStateItemSpec(
+                id='mode/progress', label='Progress', section='Mode',
+                description='Progress-mode enable state.',
+            ))
+
+        for device in sorted(getattr(self, 'positioners', {}).keys()):
+            section = f'Axis {device}'
+            for key, label in (
+                ('axis_length', 'Extent'),
+                ('axis_step_size', 'Step size'),
+                ('axis_centerpos', 'Center'),
+                ('axis_startpos', 'Start position'),
+            ):
+                items.append(SetupModeStateItemSpec(
+                    id=f'axis/{device}/{key}',
+                    label=label,
+                    section=section,
+                    description=f'{label} for scan axis "{device}".',
+                ))
+
+        for device in sorted(getattr(self, 'TTLDevices', {}).keys()):
+            section = f'TTL {device}'
+            items.extend([
+                SetupModeStateItemSpec(
+                    id=f'ttl/{device}/TTL_start', label='Start', section=section,
+                    description=f'TTL start timing for "{device}".',
+                ),
+                SetupModeStateItemSpec(
+                    id=f'ttl/{device}/TTL_end', label='End', section=section,
+                    description=f'TTL end timing for "{device}".',
+                ),
+            ])
+        return items
+
+    @staticmethod
+    def _scanSetupIndexedValue(mapping, device, key):
+        devices = list((mapping or {}).get('target_device') or [])
+        values = list((mapping or {}).get(key) or [])
+        if device not in devices:
+            return None, False
+        index = devices.index(device)
+        if index >= len(values):
+            return None, False
+        return copy.deepcopy(values[index]), True
+
+    @staticmethod
+    def _setScanSetupIndexedValue(mapping, device, key, value):
+        devices = list((mapping or {}).get('target_device') or [])
+        if device not in devices:
+            return False
+        index = devices.index(device)
+        values = list((mapping or {}).get(key) or [])
+        if index >= len(values):
+            return False
+        values[index] = copy.deepcopy(value)
+        mapping[key] = values
+        return True
+
+    def selectSetupModeStateItems(
+        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
+    ) -> dict:
+        source = state or {}
+        analog = source.get('analogParameterDict') or {}
+        digital = source.get('digitalParameterDict') or {}
+        projected = {
+            'controller': source.get('controller'),
+            'scanWidgetType': source.get('scanWidgetType'),
+            'analogParameterDict': {},
+            'digitalParameterDict': {},
+            'mode': {},
+        }
+
+        for item_id in selectedItems:
+            if item_id == 'scan/dimensions':
+                projected['positionersScan'] = copy.deepcopy(source.get('positionersScan') or [])
+                if 'scan_dim_target_device' in analog:
+                    projected['analogParameterDict']['scan_dim_target_device'] = copy.deepcopy(
+                        analog.get('scan_dim_target_device')
+                    )
+                continue
+            if item_id.startswith('mode/'):
+                key = {
+                    'mode/repeat': 'repeatEnabled',
+                    'mode/scan': 'scanMode',
+                    'mode/continuous_laser': 'contLaserMode',
+                    'mode/progress': 'progressEnabled',
+                }.get(item_id)
+                if key and key in (source.get('mode') or {}):
+                    projected['mode'][key] = copy.deepcopy(source['mode'][key])
+                continue
+            parts = item_id.split('/')
+            if len(parts) == 3 and parts[0] == 'axis':
+                device, key = parts[1], parts[2]
+                value, found = self._scanSetupIndexedValue(analog, device, key)
+                if found:
+                    target = projected['analogParameterDict']
+                    target.setdefault('target_device', copy.deepcopy(analog.get('target_device') or []))
+                    target[key] = copy.deepcopy(analog.get(key) or [])
+                continue
+            if len(parts) == 3 and parts[0] == 'ttl':
+                device, key = parts[1], parts[2]
+                value, found = self._scanSetupIndexedValue(digital, device, key)
+                if found:
+                    target = projected['digitalParameterDict']
+                    target.setdefault('target_device', copy.deepcopy(digital.get('target_device') or []))
+                    target[key] = copy.deepcopy(digital.get(key) or [])
+        return projected
+
+    def _mergeSelectedScanSetupItems(self, baseState, sourceState, selectedItems, warnings=None):
+        base = copy.deepcopy(baseState or {})
+        source = sourceState or {}
+        warnings = warnings if warnings is not None else []
+        base.setdefault('analogParameterDict', {})
+        base.setdefault('digitalParameterDict', {})
+        base.setdefault('mode', {})
+        sourceAnalog = source.get('analogParameterDict') or {}
+        sourceDigital = source.get('digitalParameterDict') or {}
+
+        for item_id in selectedItems or []:
+            if item_id == 'scan/dimensions':
+                if 'positionersScan' in source:
+                    base['positionersScan'] = copy.deepcopy(source.get('positionersScan') or [])
+                if 'scan_dim_target_device' in sourceAnalog:
+                    base['analogParameterDict']['scan_dim_target_device'] = copy.deepcopy(
+                        sourceAnalog.get('scan_dim_target_device') or []
+                    )
+                continue
+            if item_id.startswith('mode/'):
+                key = {
+                    'mode/repeat': 'repeatEnabled',
+                    'mode/scan': 'scanMode',
+                    'mode/continuous_laser': 'contLaserMode',
+                    'mode/progress': 'progressEnabled',
+                }.get(item_id)
+                if key and key in (source.get('mode') or {}):
+                    base['mode'][key] = copy.deepcopy(source['mode'][key])
+                continue
+            parts = item_id.split('/')
+            if len(parts) == 3 and parts[0] in ('axis', 'ttl'):
+                device, key = parts[1], parts[2]
+                sourceMap = sourceAnalog if parts[0] == 'axis' else sourceDigital
+                baseMap = base['analogParameterDict'] if parts[0] == 'axis' else base['digitalParameterDict']
+                value, found = self._scanSetupIndexedValue(sourceMap, device, key)
+                if not found:
+                    continue
+                if not self._setScanSetupIndexedValue(baseMap, device, key, value):
+                    warnings.append(
+                        f'Scan setup item "{item_id}" does not match the current device layout; skipped.'
+                    )
+        return base
+
+    def applySetupModeState(
+        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+    ) -> list[str]:
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        if self.isRunning:
+            return ['Scan is currently running; scan parameters were not changed.']
+        warnings = []
+        current = self.getComponentState()
+        merged = self._mergeSelectedScanSetupItems(
+            current, state, list(selectedItems), warnings=warnings
+        )
+        warnings.extend(self.applyComponentState(merged, applyMode=applyMode))
+        return warnings
+
+    def mergeSetupModeState(
+        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
+    ) -> dict:
+        return self._mergeSelectedScanSetupItems(
+            oldState or {}, candidateState or {}, list(selectedParts or [])
+        )
+
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Apply scan parameter dictionaries from component state.
         

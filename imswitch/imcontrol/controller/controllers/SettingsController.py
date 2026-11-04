@@ -1,4 +1,5 @@
 import contextlib
+import copy
 from dataclasses import dataclass
 from typing import Any, List, Tuple, Dict
 
@@ -11,6 +12,7 @@ from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
 
@@ -967,6 +969,143 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         
         return state
     
+    def prepareSetupModeState(
+        self, fullState: dict, *, captureOptions=None, previousState=None
+    ) -> dict:
+        """Enrich named setup modes with the semantic current detector."""
+        state = copy.deepcopy(fullState or {})
+        try:
+            state['currentDetector'] = self._master.detectorsManager.getCurrentDetectorName()
+        except Exception:
+            pass
+        return state
+
+    def getSetupModeStateItems(self):
+        items = [SetupModeStateItemSpec(
+            id='current_detector',
+            label='Current detector',
+            section='Detector selection',
+            description='Detector selected as the current ImSwitch detector.',
+        )]
+        for detectorName in self._master.detectorsManager.getAllDeviceNames():
+            detector = self._master.detectorsManager[detectorName]
+            if not getattr(detector, 'forAcquisition', False):
+                continue
+            section = str(detectorName)
+            items.extend([
+                SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/roi',
+                    label='ROI', section=section,
+                    description=f'ROI of detector "{detectorName}".',
+                ),
+                SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/binning',
+                    label='Binning', section=section,
+                    description=f'Binning of detector "{detectorName}".',
+                ),
+                SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/frame_mode',
+                    label='Frame mode', section=section,
+                    description=f'Frame mode shown for detector "{detectorName}".',
+                ),
+            ])
+            configOwned = getattr(detector, 'configOwnedParameters', frozenset())
+            for parameterName, parameter in getattr(detector, 'parameters', {}).items():
+                if not getattr(parameter, 'editable', True) or parameterName in configOwned:
+                    continue
+                items.append(SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/parameter/{parameterName}',
+                    label=str(parameterName),
+                    section=section,
+                    description=f'Detector parameter "{parameterName}".',
+                ))
+        return items
+
+    @staticmethod
+    def _parseDetectorSetupItem(item_id):
+        parts = item_id.split('/')
+        if len(parts) < 3 or parts[0] != 'detector':
+            return None
+        detectorName = parts[1]
+        kind = parts[2]
+        parameterName = '/'.join(parts[3:]) if kind == 'parameter' and len(parts) > 3 else None
+        return detectorName, kind, parameterName
+
+    def selectSetupModeStateItems(
+        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
+    ) -> dict:
+        projected = {'detectors': {}}
+        source = state or {}
+        if 'current_detector' in selectedItems and 'currentDetector' in source:
+            projected['currentDetector'] = source.get('currentDetector')
+
+        detectors = source.get('detectors') or {}
+        for item_id in selectedItems:
+            parsed = self._parseDetectorSetupItem(item_id)
+            if parsed is None:
+                continue
+            detectorName, kind, parameterName = parsed
+            detectorState = detectors.get(detectorName)
+            if not isinstance(detectorState, dict):
+                continue
+            target = projected['detectors'].setdefault(detectorName, {})
+            if kind == 'roi':
+                for key in ('x0', 'y0', 'width', 'height'):
+                    if key in detectorState:
+                        target[key] = copy.deepcopy(detectorState[key])
+            elif kind in ('binning', 'frame_mode') and kind in detectorState:
+                target[kind] = copy.deepcopy(detectorState[kind])
+            elif kind == 'parameter':
+                parameters = detectorState.get('parameters') or {}
+                if parameterName in parameters:
+                    target.setdefault('parameters', {})[parameterName] = copy.deepcopy(
+                        parameters[parameterName]
+                    )
+        return projected
+
+    def applySetupModeState(
+        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+    ) -> list[str]:
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        projected = self.selectSetupModeStateItems(
+            state, selectedItems=list(selectedItems)
+        )
+        return self.applyComponentState(projected, applyMode=applyMode)
+
+    def mergeSetupModeState(
+        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
+    ) -> dict:
+        merged = copy.deepcopy(oldState or {'detectors': {}})
+        merged.setdefault('detectors', {})
+        candidate = candidateState or {}
+        if 'current_detector' in (selectedParts or []) and 'currentDetector' in candidate:
+            merged['currentDetector'] = candidate.get('currentDetector')
+
+        candidateDetectors = candidate.get('detectors') or {}
+        for item_id in selectedParts or []:
+            parsed = self._parseDetectorSetupItem(item_id)
+            if parsed is None:
+                continue
+            detectorName, kind, parameterName = parsed
+            source = candidateDetectors.get(detectorName)
+            if not isinstance(source, dict):
+                continue
+            target = merged['detectors'].setdefault(detectorName, {})
+            if kind == 'roi':
+                for key in ('x0', 'y0', 'width', 'height'):
+                    if key in source:
+                        target[key] = copy.deepcopy(source[key])
+            elif kind in ('binning', 'frame_mode') and kind in source:
+                target[kind] = copy.deepcopy(source[kind])
+            elif kind == 'parameter':
+                parameters = source.get('parameters') or {}
+                if parameterName in parameters:
+                    target.setdefault('parameters', {})[parameterName] = copy.deepcopy(
+                        parameters[parameterName]
+                    )
+        return merged
+
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Restore detector settings from a snapshot.
         
@@ -1119,17 +1258,38 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                 except Exception as e:
                     warnings.append(f'Failed to restore state for detector {detectorName}: {e}')
 
-            # 5. One shared-attribute sync once every detector is settled.
+            # 5. Named setup modes may also own the authoritative current detector.
+            # Startup restore deliberately leaves the user's current selection alone.
+            requestedCurrent = state.get('currentDetector')
+            if (
+                requestedCurrent is not None
+                and applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+            ):
+                if requestedCurrent not in known_detectors:
+                    warnings.append(skipped(
+                        f'Current detector "{requestedCurrent}" not present in current setup; skipped.'
+                    ))
+                else:
+                    try:
+                        self._master.detectorsManager.setCurrentDetector(requestedCurrent)
+                    except Exception as e:
+                        warnings.append(
+                            f'Could not switch current detector to {requestedCurrent}: {e}'
+                        )
+
+            # 6. One shared-attribute sync once detector settings are settled.
             if restoredDetectors:
                 self.updateSharedAttrs()
 
-                # The viewer still shows the pre-restore frame geometry.
-                currentDetectorName = self._master.detectorsManager.getCurrentDetectorName()
-                if currentDetectorName in restoredDetectors:
-                    self._widget.hideROI()
-                    self._commChannel.sigAdjustFrame.emit(
-                        self._master.detectorsManager[currentDetectorName].shape
-                    )
+            # The viewer still shows the pre-restore frame geometry. Current-detector
+            # switching emits the normal detector signal; this explicit frame update
+            # also covers partial ROI-only restores.
+            currentDetectorName = self._master.detectorsManager.getCurrentDetectorName()
+            if currentDetectorName in restoredDetectors:
+                self._widget.hideROI()
+                self._commChannel.sigAdjustFrame.emit(
+                    self._master.detectorsManager[currentDetectorName].shape
+                )
 
         except Exception as e:
             warnings.append(f'Failed to restore detector settings state: {e}')
