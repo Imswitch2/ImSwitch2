@@ -325,3 +325,96 @@ def test_group_controls_editor_persists_explicit_ownership():
     )
     controller.refreshModes.assert_called_once_with()
     controller._refreshModeManager.assert_called_once_with()
+
+
+def _make_selection_controller(widget, backend, modes, groups):
+    """Exercise the real selector refresh/apply path with an in-memory backend."""
+    controller = _make_controller(widget, backend)
+    controller._selectedModeNames = {}
+    controller._safetySettings = {}
+    controller._showWarnings = Mock()
+    controller._rebuildShortcuts = Mock()
+    controller._makeModeSummary = lambda mode: {
+        "name": mode["name"], "groupId": mode.get("groupId", "general")
+    }
+    controller.refreshModes = SetupModesController.refreshModes.__get__(controller)
+    backend.listSetupModeGroups.return_value = groups
+    backend.listSetupModes.return_value = list(modes)
+    backend.getSetupMode.side_effect = lambda name: modes[name]
+    backend.getSetupModeHazards.return_value = []
+    return controller
+
+
+def test_warning_apply_retains_selection_without_claiming_clean_hardware_state():
+    widget = Mock()
+    backend = Mock()
+    mode = {"name": "3D 600", "groupId": "general"}
+    groups = [{"id": "general", "label": "Mode"}]
+    controller = _make_selection_controller(widget, backend, {"3D 600": mode}, groups)
+    backend.loadSetupMode.return_value = ["SLM: device not connected"]
+    backend.getLastAppliedModeNames.return_value = {}
+
+    assert controller._applyMode("3D 600", source="selection") is True
+    assert controller._activeModeMapping() == {}
+    assert controller._selectedModeNames == {"general": "3D 600"}
+    assert widget.setModeGroups.call_args.args[2] == {"general": "3D 600"}
+    controller._showWarnings.assert_called_once()
+
+    # A subsequent refresh (e.g. opening/closing the Manager) must not erase it.
+    controller.refreshModes()
+    assert widget.setModeGroups.call_args.args[2] == {"general": "3D 600"}
+
+
+def test_warning_apply_preserves_clean_dependency_selection_in_other_group():
+    widget = Mock()
+    backend = Mock()
+    modes = {
+        "Align": {"name": "Align", "groupId": "general"},
+        "Camera A": {"name": "Camera A", "groupId": "imaging_path"},
+    }
+    groups = [
+        {"id": "general", "label": "Mode"},
+        {"id": "imaging_path", "label": "Imaging path"},
+    ]
+    controller = _make_selection_controller(widget, backend, modes, groups)
+    backend.loadSetupMode.return_value = ["Laser: mock fallback"]
+    backend.getLastAppliedModeNames.return_value = {"imaging_path": "Camera A"}
+
+    assert controller._applyMode("Align", source="selection") is True
+    assert controller._activeModeMapping() == {"imaging_path": "Camera A"}
+    assert widget.setModeGroups.call_args.args[2] == {
+        "imaging_path": "Camera A", "general": "Align",
+    }
+
+
+def test_failed_apply_restores_prior_selected_preset():
+    widget = Mock()
+    backend = Mock()
+    modes = {
+        "Old": {"name": "Old", "groupId": "general"},
+        "New": {"name": "New", "groupId": "general"},
+    }
+    controller = _make_selection_controller(
+        widget, backend, modes, [{"id": "general", "label": "Mode"}]
+    )
+    controller._selectedModeNames = {"general": "Old"}
+    backend.loadSetupMode.side_effect = RuntimeError("device failed")
+    backend.getLastAppliedModeNames.return_value = {}
+
+    controller.modeSelected("New")
+    widget.showError.assert_called_once()
+    assert widget.setModeGroups.call_args.args[2] == {"general": "Old"}
+
+
+def test_rename_and_delete_manage_selected_preset_independently_of_clean_status():
+    widget = Mock()
+    backend = Mock()
+    controller = _make_controller(widget, backend)
+    controller._selectedModeNames = {"general": "Intermediate"}
+
+    controller._renameActiveMode("Intermediate", "Interm")
+    assert controller._selectedModeNames == {"general": "Interm"}
+    controller._clearActiveMode("Interm")
+    assert controller._selectedModeNames == {"general": "Interm"}
+    controller._clearSelectedMode("Interm")
+    assert controller._selectedModeNames == {}

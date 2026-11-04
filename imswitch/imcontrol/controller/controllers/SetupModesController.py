@@ -36,6 +36,10 @@ class SetupModesController(ImConWidgetController):
         self._smartModeService = None
         self._registeredModeActionIds = set()
         self._activeModeNames = {}
+        # UI selection is distinct from clean hardware application: an apply
+        # with warnings must remain selectable/updatable without being marked
+        # as cleanly applied in the backend.
+        self._selectedModeNames = {}
         # Compatibility alias for the default/general group.
         self._activeModeName = None
         self._safetySettingsPath = os.path.join(
@@ -128,7 +132,14 @@ class SetupModesController(ImConWidgetController):
                     self._logger.error(f'Failed to read setup mode "{modeName}"')
                     self._logger.error(traceback.format_exc())
 
-            selectedNames = self._activeModeMapping()
+            # Preserve the user's selection independently of the backend's
+            # clean-apply markers.  A preset can have applied partially (for
+            # example with disconnected hardware) and should still be shown
+            # and available to Update.  Cleanly applied presets remain the
+            # fallback for groups without an explicit UI selection.
+            selectedNames = dict(getattr(self, '_selectedModeNames', {}))
+            for groupId, modeName in self._activeModeMapping().items():
+                selectedNames.setdefault(groupId, modeName)
             if selectedName:
                 selectedMode = next(
                     (summary for summary in summaries if summary.get("name") == selectedName),
@@ -136,6 +147,16 @@ class SetupModesController(ImConWidgetController):
                 )
                 if selectedMode:
                     selectedNames[selectedMode.get("groupId", "general")] = selectedName
+
+            namesByGroup = {
+                (summary.get('groupId', 'general'), summary['name'])
+                for summary in summaries
+            }
+            selectedNames = {
+                groupId: name for groupId, name in selectedNames.items()
+                if (groupId, name) in namesByGroup
+            }
+            self._selectedModeNames = dict(selectedNames)
 
             self._widget.setBackendAvailable(True)
             if hasattr(self._widget, 'setModeGroups'):
@@ -692,6 +713,7 @@ class SetupModesController(ImConWidgetController):
             return
 
         self._clearActiveMode(modeName)
+        self._clearSelectedMode(modeName)
         if mainSelection == modeName:
             mainSelection = self._activeModeName
         self.refreshModes(mainSelection)
@@ -795,20 +817,23 @@ class SetupModesController(ImConWidgetController):
         if warnings:
             self._showWarnings("Setup mode applied with warnings", warnings)
 
-        # Dependencies may have activated presets in other groups.  Mirror the
-        # backend's authoritative clean-apply map rather than marking only the
-        # explicitly selected preset.
+        # The backend map intentionally contains *only cleanly applied* modes.
+        # Do not turn a warning-producing apply into a clean active marker just
+        # to keep the combo box selected.  UI selection is a separate concern.
         try:
             self._activeModeNames = self._setupModeController.getLastAppliedModeNames()
             self._activeModeName = self._activeModeNames.get('general')
         except Exception:
-            self._setActiveMode(modeName, mode)
+            # Legacy backends do not expose group-aware clean status.  Avoid
+            # claiming a warning-producing apply was fully successful.
+            if not warnings:
+                self._setActiveMode(modeName, mode)
+        if not hasattr(self, '_selectedModeNames'):
+            self._selectedModeNames = {}
+        self._selectedModeNames.update(self._activeModeMapping())
         groupId = mode.get('groupId', 'general')
-        selectedAfterApply = (
-            modeName if self._activeModeNames.get(groupId) == modeName
-            else self._activeModeNames.get(groupId)
-        )
-        self.refreshModes(selectedAfterApply)
+        self._selectedModeNames[groupId] = modeName
+        self.refreshModes(modeName)
         self._refreshModeManager(modeName)
         return True
 
@@ -941,6 +966,7 @@ class SetupModesController(ImConWidgetController):
             self._widget.showError("Setup mode groups", f"Could not delete group: {e}")
             return
         self._activeModeNames.pop(groupId, None)
+        getattr(self, '_selectedModeNames', {}).pop(groupId, None)
         self.refreshModes()
         self._refreshModeManager()
 
@@ -964,6 +990,8 @@ class SetupModesController(ImConWidgetController):
             self._logger.error(traceback.format_exc())
             self._widget.showError("Setup mode group", f"Could not move mode: {e}")
             return
+        if getattr(self, '_selectedModeNames', {}).get(oldGroupId) == modeName:
+            self._selectedModeNames.pop(oldGroupId, None)
         if self._activeModeMapping().get(oldGroupId) == modeName:
             self._activeModeNames.pop(oldGroupId, None)
             if oldGroupId == 'general' and self._activeModeName == modeName:
@@ -1038,12 +1066,15 @@ class SetupModesController(ImConWidgetController):
         groupId = (mode or {}).get('groupId', 'general')
         if not hasattr(self, '_activeModeNames'):
             self._activeModeNames = {}
+        if not hasattr(self, '_selectedModeNames'):
+            self._selectedModeNames = {}
         for oldGroupId, activeName in list(self._activeModeNames.items()):
             if activeName == modeName and oldGroupId != groupId:
                 self._activeModeNames.pop(oldGroupId, None)
                 if oldGroupId == 'general' and self._activeModeName == modeName:
                     self._activeModeName = None
         self._activeModeNames[groupId] = modeName
+        self._selectedModeNames[groupId] = modeName
         if groupId == 'general':
             self._activeModeName = modeName
         elif self._activeModeName == modeName:
@@ -1058,7 +1089,17 @@ class SetupModesController(ImConWidgetController):
                 if groupId == 'general':
                     self._activeModeName = None
 
+    def _clearSelectedMode(self, modeName):
+        for groupId, selectedName in list(getattr(self, '_selectedModeNames', {}).items()):
+            if selectedName == modeName:
+                self._selectedModeNames.pop(groupId, None)
+
     def _renameActiveMode(self, oldName, newName):
+        if not hasattr(self, '_selectedModeNames'):
+            self._selectedModeNames = {}
+        for groupId, selectedName in list(self._selectedModeNames.items()):
+            if selectedName == oldName:
+                self._selectedModeNames[groupId] = newName
         if not hasattr(self, '_activeModeNames'):
             self._activeModeNames = {}
         for groupId, activeName in list(self._activeModeNames.items()):
