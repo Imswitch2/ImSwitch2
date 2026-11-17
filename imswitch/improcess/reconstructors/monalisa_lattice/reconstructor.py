@@ -589,11 +589,15 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 frame_groups=groups,
             )
 
+        # With fixed orientation and resolved calibration, every stack shares
+        # the same geometry.  Modulation ranking is only useful to select a
+        # representative stack when orientation still needs detection.
         order = (
             _fast_contiguous_stack_order(
                 fast_extracted, scan.num_stacks, per_stack
             )
-            if fast_extracted is not None and fast_calibration_resolved
+            if (fast_extracted is not None and fast_calibration_resolved
+                and orientation is None)
             else list(range(scan.num_stacks))
         )
 
@@ -818,7 +822,10 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 frame_groups=groups,
             )
             notes["fast execution"] = "batched amplitude-only extraction"
-            if fast_calibration_resolved:
+            # Only Auto orientation needs the best-modulated stack first.
+            # Locked/manual orientation uses acquisition order and avoids the
+            # unnecessary per-stack nanvar pass (and empty-slice warnings).
+            if fast_calibration_resolved and orientation is None:
                 order = _fast_stack_order(fast_extracted, scan)
                 if scan.num_stacks > 1:
                     notes["orientation stack"] = (

@@ -166,7 +166,7 @@ def test_sort_column_survives_reordering_and_drops_when_removed(qapp):
 def test_same_schema_append_only_creates_new_rows(qapp, monkeypatch):
     w = ResultsTableWidget(show_plot=False)
     try:
-        w.set_records(["result", "value"], [{"result": "scan0", "value": 1}])
+        w.set_records(["result", "value"], [{"result": "scan0", "value": 0}])
         original_item = w.table.item(0, 0)
         monkeypatch.setattr(
             w, "_repaint_table",
