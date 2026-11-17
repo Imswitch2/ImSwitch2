@@ -71,6 +71,10 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self._records: list[dict] = []
         self._current_filter = ""
         self._show_plot = show_plot
+        # Only a header click may request sorting. Enabling QTableWidget's
+        # automatic sorting during publication can block the GUI in Qt.
+        self._sort_column_name: str | None = None
+        self._sort_order = QtCore.Qt.AscendingOrder
 
         layout = QtWidgets.QVBoxLayout()
         self.setLayout(layout)
@@ -82,6 +86,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
             layout.addWidget(self.filterEdit)
 
         self.table = self._make_result_table()
+        self.table.horizontalHeader().sectionClicked.connect(self._sort_on_header_clicked)
         layout.addWidget(self.table)
 
         if show_plot:
@@ -104,8 +109,41 @@ class ResultsTableWidget(QtWidgets.QWidget):
         table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         table.setAlternatingRowColors(True)
-        table.setSortingEnabled(True)
+        # Keep Qt's automatic sorting disabled, including while rows are
+        # published. Header clicks still sort explicitly via sortItems().
+        table.setSortingEnabled(False)
+        table.horizontalHeader().setSortIndicatorShown(False)
         return table
+
+    def _sort_on_header_clicked(self, column: int) -> None:
+        """Honor explicit user sorting without enabling automatic sorting."""
+        if not 0 <= column < len(self._columns):
+            return
+        name = self._columns[column]
+        if self._sort_column_name == name and self._sort_order == QtCore.Qt.AscendingOrder:
+            self._sort_order = QtCore.Qt.DescendingOrder
+        else:
+            self._sort_order = QtCore.Qt.AscendingOrder
+        self._sort_column_name = name
+        self._apply_requested_sort()
+        # Row visibility may be tied to indices rather than table items.
+        if self._current_filter:
+            self.apply_filter(self._current_filter)
+
+    def _apply_requested_sort(self) -> None:
+        """Restore a manually selected sort after refreshing table contents."""
+        name = self._sort_column_name
+        if name is None:
+            return
+        if name not in self._columns:
+            self._sort_column_name = None
+            self.table.horizontalHeader().setSortIndicatorShown(False)
+            return
+        column = self._columns.index(name)
+        self.table.sortItems(column, self._sort_order)
+        header = self.table.horizontalHeader()
+        header.setSortIndicator(column, self._sort_order)
+        header.setSortIndicatorShown(True)
     
     def get_columns(self) -> list[str]:
         """Current column names (copy)."""
@@ -138,6 +176,8 @@ class ResultsTableWidget(QtWidgets.QWidget):
         """Empty state + repaint."""
         self._columns = []
         self._records = []
+        self._sort_column_name = None
+        self.table.horizontalHeader().setSortIndicatorShown(False)
         self._repaint_table()
     
     def apply_filter(self, query: str):
@@ -171,7 +211,6 @@ class ResultsTableWidget(QtWidgets.QWidget):
     
     def _repaint_table(self):
         """Repaint helper mirrors _set_table_records."""
-        self.table.setSortingEnabled(False)
         self.table.clear()
         self.table.setColumnCount(len(self._columns))
         self.table.setRowCount(len(self._records))
@@ -185,7 +224,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
                 self.table.setItem(row_index, column_index, item)
         
         self.table.resizeColumnsToContents()
-        self.table.setSortingEnabled(True)
+        self._apply_requested_sort()
 
         if self._show_plot:
             self._refresh_plot_controls()

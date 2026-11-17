@@ -103,3 +103,61 @@ def test_plot_button_disabled_without_numeric_columns(qapp):
     w = ResultsTableWidget(show_plot=True)
     w.set_records(["label"], [{"label": "a"}, {"label": "b"}])
     assert not w.plotButton.isEnabled()
+
+
+def _visible_column(widget, column):
+    return [
+        widget.table.item(row, column).text()
+        for row in range(widget.table.rowCount())
+    ]
+
+
+def test_result_publication_never_enables_automatic_sorting(qapp):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        assert not w.table.isSortingEnabled()
+        w.set_records(["result", "quantity"], [
+            {"result": "z", "quantity": "period"},
+            {"result": "a", "quantity": "sigma"},
+        ])
+        w.append_records(["result", "quantity"], [
+            {"result": "b", "quantity": "orientation"},
+        ])
+        assert not w.table.isSortingEnabled()
+        assert _visible_column(w, 0) == ["z", "a", "b"]
+    finally:
+        w.close()
+
+
+def test_explicit_header_sort_and_reverse_are_preserved_on_repaint(qapp):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["value"], [{"value": "b"}, {"value": "a"}])
+        w.table.horizontalHeader().sectionClicked.emit(0)
+        assert _visible_column(w, 0) == ["a", "b"]
+        assert not w.table.isSortingEnabled()
+        w.table.horizontalHeader().sectionClicked.emit(0)
+        assert _visible_column(w, 0) == ["b", "a"]
+
+        w.append_records(["value"], [{"value": "c"}])
+        assert _visible_column(w, 0) == ["c", "b", "a"]
+        assert w.get_records() == [
+            {"value": "b"}, {"value": "a"}, {"value": "c"},
+        ]
+    finally:
+        w.close()
+
+
+def test_sort_column_survives_reordering_and_drops_when_removed(qapp):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["x", "y"], [{"x": "a", "y": "z"}, {"x": "b", "y": "a"}])
+        w.table.horizontalHeader().sectionClicked.emit(1)
+        assert _visible_column(w, 0) == ["b", "a"]
+        w.set_records(["y", "x"], [{"x": "a", "y": "z"}, {"x": "b", "y": "a"}])
+        assert _visible_column(w, 1) == ["b", "a"]
+        w.set_records(["x"], [{"x": "a"}, {"x": "b"}])
+        assert w._sort_column_name is None
+        assert not w.table.horizontalHeader().isSortIndicatorShown()
+    finally:
+        w.close()
