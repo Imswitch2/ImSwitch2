@@ -161,3 +161,87 @@ def test_sort_column_survives_reordering_and_drops_when_removed(qapp):
         assert not w.table.horizontalHeader().isSortIndicatorShown()
     finally:
         w.close()
+
+
+def test_same_schema_append_only_creates_new_rows(qapp, monkeypatch):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["result", "value"], [{"result": "scan0", "value": 1}])
+        original_item = w.table.item(0, 0)
+        monkeypatch.setattr(
+            w, "_repaint_table",
+            lambda: pytest.fail("append with stable columns must not rebuild the table"),
+        )
+        for index in range(1, 6):
+            w.append_records(["result", "value"], [
+                {"result": f"scan{index}", "value": index},
+            ])
+        assert w.table.rowCount() == 6
+        assert w.table.item(0, 0) is original_item
+        assert _visible_column(w, 0) == [f"scan{i}" for i in range(6)]
+        assert not w.table.isSortingEnabled()
+        assert [row["value"] for row in w.get_records()] == list(range(6))
+    finally:
+        w.close()
+
+
+def test_new_columns_fall_back_to_repaint_without_losing_old_rows(qapp):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["result", "value"], [{"result": "old", "value": 1}])
+        w.append_records(["result", "extra"], [{"result": "new", "extra": 9}])
+        assert w.get_columns() == ["result", "value", "extra"]
+        assert w.table.rowCount() == 2
+        assert [w.table.item(0, i).text() for i in range(3)] == ["old", "1", ""]
+        assert [w.table.item(1, i).text() for i in range(3)] == ["new", "", "9"]
+    finally:
+        w.close()
+
+
+def test_incremental_append_respects_active_filter_and_csv(qapp, tmp_path):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["source", "value"], [{"source": "a", "value": 1}])
+        w.apply_filter("match")
+        w.append_records(["source", "value"], [
+            {"source": "matching", "value": 2},
+            {"source": "other", "value": 3},
+        ])
+        assert [w.table.isRowHidden(i) for i in range(3)] == [True, False, True]
+        path = tmp_path / "results.csv"
+        w.to_csv(path)
+        from ResultsTableWidget import records_from_csv
+        cols, rows = records_from_csv(path.read_text(encoding="utf-8"))
+        assert cols == ["source", "value"]
+        assert rows == w.get_records()
+    finally:
+        w.close()
+
+
+def test_incremental_append_updates_plot_columns(qapp):
+    w = ResultsTableWidget(show_plot=True)
+    try:
+        w.set_records(["signal"], [{"signal": "absent"}])
+        assert not w.plotButton.isEnabled()
+        w.append_records(["signal"], [{"signal": 2.5}])
+        assert w.numeric_columns() == ["signal"]
+        assert w.plotButton.isEnabled()
+        assert w.plotXCombo.currentText() == "signal"
+    finally:
+        w.close()
+
+
+def test_incremental_append_after_manual_sort_keeps_order_and_filter(qapp):
+    w = ResultsTableWidget(show_plot=False)
+    try:
+        w.set_records(["value"], [{"value": "b"}, {"value": "a"}])
+        w.table.horizontalHeader().sectionClicked.emit(0)
+        w.apply_filter("a")
+        w.append_records(["value"], [{"value": "c"}, {"value": "aa"}])
+        assert _visible_column(w, 0) == ["a", "aa", "b", "c"]
+        assert [w.table.isRowHidden(i) for i in range(4)] == [False, False, True, True]
+        assert w.get_records() == [
+            {"value": "b"}, {"value": "a"}, {"value": "c"}, {"value": "aa"},
+        ]
+    finally:
+        w.close()

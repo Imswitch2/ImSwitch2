@@ -166,11 +166,43 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self.apply_filter(self._current_filter)
     
     def append_records(self, columns, records):
-        """Merge columns, extend records, repaint, re-apply filter."""
-        self._columns = merge_columns(self._columns, columns)
-        self._records.extend(records)
-        self._repaint_table()
-        self.apply_filter(self._current_filter)
+        """Append only new rows when the existing table schema is unchanged.
+
+        Changing the column schema is uncommon (e.g. mixing processor types)
+        and still uses the safe full repaint path so historical rows receive
+        blank cells in new columns. The normal batch-results path never clears
+        and recreates previously displayed items.
+        """
+        incoming = list(records)
+        merged = merge_columns(self._columns, columns)
+        if merged != self._columns:
+            self._columns = merged
+            self._records.extend(incoming)
+            self._repaint_table()
+            self.apply_filter(self._current_filter)
+            return
+        if not incoming:
+            return
+
+        first_row = self.table.rowCount()
+        self._records.extend(incoming)
+        self.table.setRowCount(first_row + len(incoming))
+        for offset, record in enumerate(incoming):
+            for column_index, column in enumerate(self._columns):
+                self.table.setItem(
+                    first_row + offset, column_index,
+                    QtWidgets.QTableWidgetItem(format_table_value(record.get(column, ""))),
+                )
+
+        self.table.resizeColumnsToContents()
+        if self._sort_column_name is not None:
+            self._apply_requested_sort()
+            # Sorting moves rows; recalculate any hidden-row state afterwards.
+            self.apply_filter(self._current_filter)
+        elif self._current_filter:
+            self._filter_rows(first_row, self.table.rowCount())
+        if self._show_plot:
+            self._refresh_plot_controls()
     
     def clear_records(self):
         """Empty state + repaint."""
@@ -183,9 +215,12 @@ class ResultsTableWidget(QtWidgets.QWidget):
     def apply_filter(self, query: str):
         """Public; hides non-matching rows (case-insensitive substring across all columns)."""
         self._current_filter = query
-        query_lower = str(query).strip().lower()
-        
-        for row in range(self.table.rowCount()):
+        self._filter_rows(0, self.table.rowCount())
+
+    def _filter_rows(self, start: int, stop: int) -> None:
+        """Apply the active filter to a row range (new rows on append)."""
+        query_lower = str(self._current_filter).strip().lower()
+        for row in range(start, stop):
             if not query_lower:
                 self.table.setRowHidden(row, False)
                 continue
