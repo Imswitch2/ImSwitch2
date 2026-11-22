@@ -187,7 +187,7 @@ class MonalisaLatticeResult(ProcessingResult):
     def _planes(self) -> list[tuple[str, np.ndarray, bool]]:
         planes = [("reconstruction", self.data, True)]
         if self.sharpened is not None:
-            planes.append(("sharpened", self.sharpened, False))
+            planes.append(("sharpened", self.sharpened, True))
         if self.background is not None:
             planes.append(("background", self.background, False))
         return planes

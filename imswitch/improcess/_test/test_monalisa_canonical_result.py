@@ -89,6 +89,26 @@ def test_flexible_keeps_named_axes_layers_metrics_and_scales():
     assert result.params == {'corrections': 'on'}
 
 
+def test_sharpened_layer_visible_by_default_and_overrideable():
+    result = flexible()
+    layers = {layer.component: layer for layer in result.display_layers()}
+    assert layers["reconstruction"].visible is True
+    assert layers["sharpened"].visible is True
+    assert layers["background"].visible is False
+
+    # Result-level viewer preferences can still hide the sharpened image.
+    result.setDisplayLayerVisible("sharpened", False)
+    adjusted = {layer.component: layer for layer in
+                result.applyDisplayLayerSettings(result.display_layers())}
+    assert adjusted["sharpened"].visible is False
+
+    # If sharpening was not requested, only the reconstruction is visible.
+    plain = flexible(sharpened=None)
+    assert {layer.component: layer.visible for layer in plain.display_layers()} == {
+        "reconstruction": True, "background": False,
+    }
+
+
 def test_flexible_pinhole_layer_keeps_its_pinhole_axis():
     result = flexible(pinholes=np.ones((1, 2, 7, 3, 4), np.float32),
                       pinhole_offsets=(np.arange(7), np.zeros(7, int)))
