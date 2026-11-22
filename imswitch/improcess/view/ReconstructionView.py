@@ -73,6 +73,7 @@ class ReconstructionView(QtWidgets.QFrame):
     sigAxisStepChanged = QtCore.Signal(tuple)
     sigUserDimsInteracted = QtCore.Signal()
     sigViewChanged = QtCore.Signal()
+    sigApplyViewToSelected = QtCore.Signal()
     sigLockSlicePerResultChanged = QtCore.Signal(bool)
     sigLockZoomPerResultChanged = QtCore.Signal(bool)
     #: (layer metadata, (min, max)) -- a rendered layer's contrast changed,
@@ -156,6 +157,12 @@ class ReconstructionView(QtWidgets.QFrame):
             'When disabled, compatible views share the most recently selected slice '
             'to make comparisons across reconstructions easier.'
         )
+        self.applyViewToSelected = QtWidgets.QPushButton('Apply view to selected')
+        self.applyViewToSelected.setToolTip(
+            'Use the current named view for all selected reconstructions. '
+            'Results without that XY, XZ or YZ plane are skipped.'
+        )
+        self.applyViewToSelected.setEnabled(False)
         self.lockZoomPerResult = QtWidgets.QCheckBox('Lock zoom per result')
         self.lockZoomPerResult.setToolTip(
             'When enabled, each reconstruction/view remembers its own zoom and center. '
@@ -164,10 +171,12 @@ class ReconstructionView(QtWidgets.QFrame):
         )
 
         self.viewLayout.addWidget(self.lockSlicePerResult)
+        self.viewLayout.addWidget(self.applyViewToSelected)
         self.viewLayout.addWidget(self.lockZoomPerResult)
 
         self.chooseViewBox.setLayout(self.viewLayout)
         self.chooseViewGroup.buttonClicked.connect(self.sigViewChanged)
+        self.applyViewToSelected.clicked.connect(self.sigApplyViewToSelected)
         self.lockSlicePerResult.toggled.connect(self.sigLockSlicePerResultChanged)
         self.lockZoomPerResult.toggled.connect(self.sigLockZoomPerResultChanged)
 
@@ -178,6 +187,7 @@ class ReconstructionView(QtWidgets.QFrame):
         # Ctrl-click deselect), and multi-input toolbar actions gate on the
         # selection — so it needs its own signal.
         self.reconList.itemSelectionChanged.connect(self.sigSelectionChanged)
+        self.reconList.itemSelectionChanged.connect(self._updateApplyViewEnabled)
         self.reconList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         removeReconBtn = guitools.BetterPushButton('Remove current')
         removeReconBtn.clicked.connect(self.removeRecon)
@@ -399,6 +409,9 @@ class ReconstructionView(QtWidgets.QFrame):
         for i in range(self.reconList.count()):
             item = self.reconList.item(i)
             yield item.text(), item.data(1)
+
+    def _updateApplyViewEnabled(self):
+        self.applyViewToSelected.setEnabled(bool(self.reconList.selectedItems()))
 
     def getSelectedItemDatas(self):
         for item in self.reconList.selectedItems():

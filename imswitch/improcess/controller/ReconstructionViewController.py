@@ -123,6 +123,7 @@ class ReconstructionViewController(ImProcessWidgetController):
         if hasattr(self._widget, "sigImageLevelsChanged"):
             self._widget.sigImageLevelsChanged.connect(self.imageLevelsChanged)
         self._widget.sigViewChanged.connect(self._viewChanged)
+        self._widget.sigApplyViewToSelected.connect(self._applyViewToSelected)
         if hasattr(self._widget, 'sigLockSlicePerResultChanged'):
             self._widget.sigLockSlicePerResultChanged.connect(self._sliceLockChanged)
         if hasattr(self._widget, 'sigLockZoomPerResultChanged'):
@@ -709,6 +710,24 @@ class ReconstructionViewController(ImProcessWidgetController):
             ]
         return modes
 
+    @staticmethod
+    def _modePlaneKey(result, mode):
+        """Identify a view by physical XY/XZ/YZ axes, not its display name.
+
+        Different reconstructors name the same view "Left" or "YZ".  Do not
+        assign a mode by its name alone, which could silently swap axes.
+        """
+        labels = tuple(str(axis) for axis in (getattr(result, "axis_labels", ()) or ()))
+        try:
+            order = tuple(int(axis) for axis in mode.transpose)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        if len(order) != len(labels) or len(order) < 2 or sorted(order) != list(range(len(labels))):
+            return None
+        return ReconstructionViewController._slicePlaneKey(
+            (labels[order[-2]], labels[order[-1]])
+        )
+
     def _processingViewMode(self, result):
         modes = self._viewModesForResult(result)
         view_name = self._widget.getViewName()
@@ -1010,6 +1029,68 @@ class ReconstructionViewController(ImProcessWidgetController):
             state["view_mode"] = self._widget.getViewName()
         else:
             self._widget.setViewModes(None)
+
+    def _applyViewToSelected(self):
+        """Apply the displayed XY/XZ/YZ view to selected results, once.
+
+        Only compatible results are changed; no list navigation, reconstruction,
+        contrast, camera or slice state is modified for the other results.
+        The active result is redrawn only if a custom napari axis roll must be
+        cleared so the named view actually takes effect.
+        """
+        current = self._widget.getCurrentItemData()
+        selected = self.getSelectedResults()
+        if current is None or not selected:
+            return
+        selected_name = self._widget.getViewName()
+        current_mode = next(
+            (mode for mode in self._viewModesForResult(current)
+             if mode.name == selected_name), None
+        )
+        target_plane = self._modePlaneKey(current, current_mode) if current_mode else None
+        if target_plane is None:
+            self._commChannel.sigStatusMessage.emit(
+                "Choose a spatial XY, XZ or YZ view before applying it to selected results."
+            )
+            return
+
+        applied = skipped = 0
+        redraw_current = False
+        seen = set()
+        for _name, result in selected:
+            if result is None or id(result) in seen:
+                continue
+            seen.add(id(result))
+            matching = [
+                mode for mode in self._viewModesForResult(result)
+                if self._modePlaneKey(result, mode) == target_plane
+            ]
+            if not matching:
+                skipped += 1
+                continue
+            # Prefer the identical named mode when present. Otherwise map
+            # between conventions such as MoNaLISA Left and Snouty YZ.
+            mode = next((item for item in matching if item.name == selected_name), matching[0])
+            state = self._viewerState(result)
+            if result is current and (
+                state.get("view_mode") != mode.name
+                or state.get("dimension_order") is not None
+            ):
+                redraw_current = True
+            state["view_mode"] = mode.name
+            state.pop("dimension_order", None)
+            applied += 1
+
+        if redraw_current:
+            # Keep the current list selection and stored camera/slice state.
+            # A named view must take precedence over any raw napari axis roll.
+            self.fullUpdate(levels=None, dimensionOrder=None)
+
+        plane = "".join(target_plane)
+        message = f"Applied {plane} view to {applied} selected result(s)."
+        if skipped:
+            message += f" Skipped {skipped} incompatible result(s)."
+        self._commChannel.sigStatusMessage.emit(message)
 
     def _viewChanged(self):
         """Remember a named view choice and restore that plane's camera policy.
