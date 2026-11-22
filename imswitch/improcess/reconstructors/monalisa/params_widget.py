@@ -194,6 +194,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "placement_mode": str(values["placement_mode"]),
             "commensurate_tolerance": float(values["commensurate_tolerance"]),
             "variance_weighting": bool(values["variance_weighting"]),
+            "output_signal": str(values["output_signal"]),
             "performance_amplitude_only": str(values["performance_amplitude_only"]),
             "performance_batch_extraction": str(values["performance_batch_extraction"]),
             "performance_placement_reuse": str(values["performance_placement_reuse"]),
@@ -1106,7 +1107,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self._update_ui()
         self._timingLabel.setVisible(bool(self._advanced_values["show_reconstruction_timings"])
                                      and bool(self._timingLabel.text()))
-        controlled = ("device", "placement_mode", "variance_weighting")
+        controlled = ("device", "placement_mode", "variance_weighting", "output_signal")
         if any(self._advanced_values[key] != before[key] for key in controlled):
             self._controlled_changed()
 
@@ -2422,6 +2423,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "placement_mode": str(self._advanced_values["placement_mode"]),
             "commensurate_tolerance": float(self._advanced_values["commensurate_tolerance"]),
             "variance_weighting": bool(self._advanced_values["variance_weighting"]),
+            "output_signal": str(self._advanced_values["output_signal"]),
             "performance_amplitude_only": str(self._advanced_values["performance_amplitude_only"]),
             "performance_batch_extraction": str(self._advanced_values["performance_batch_extraction"]),
             "performance_placement_reuse": str(self._advanced_values["performance_placement_reuse"]),

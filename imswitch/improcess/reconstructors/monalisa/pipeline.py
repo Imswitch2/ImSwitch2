@@ -593,8 +593,9 @@ def prepare_geometry(
         "num_foci": int(operator.valid.sum()),
         "estimator": estimator,
         "dll_equivalent_model": (
-            "independent DLL unit cells; integrated Gaussian (2πσ²); "
-            "9999 nm background; CPU extraction" if estimator == "dll_python" else None
+            "independent DLL unit cells; peak amplitude (DLL integrated "
+            "reference normalized by 2πσ²); 9999 nm background; CPU extraction"
+            if estimator == "dll_python" else None
         ),
         "footprint_shape": fit.shape,
         "footprint_mode": fit.mode,

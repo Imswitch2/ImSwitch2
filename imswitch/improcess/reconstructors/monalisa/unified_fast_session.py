@@ -456,10 +456,17 @@ class UnifiedFastStreamingSession(StreamingSession):
         if not self._buffered or self._incremental is None:
             return None
         from .canonical_result import MonalisaResult
+        from .signal_normalization import scaled_preview_image
         calibrated = self._incremental.calibrated
         pixels = self._incremental.image()
         if pixels is None:
             return None
+        # IncrementalFastMultiAccumulator.image() can return a REUSED volume.
+        # Never multiply that buffer in place: each preview must be detached.
+        pixels = scaled_preview_image(
+            pixels, self._original_params.get("output_signal", "integrated"),
+            calibrated.geometry.spot_model.shared_sigma,
+        )
         image = MonalisaResult(
             name=f"{self._name}_monalisa_preview",
             image=pixels, output_pixel_nm=calibrated.output_pixel_nm,

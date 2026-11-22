@@ -96,6 +96,21 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
         gaussianForm.addRow("Background", self.background)
         gaussianForm.addRow("Local sampling", self.sampling)
 
+        # Output normalization is independent of the estimator. Keep it OUT
+        # of the Gaussian-numerics group, which DLL-equivalent disables.
+        output = QtWidgets.QGroupBox("Output")
+        outputForm = QtWidgets.QFormLayout(output)
+        self.outputSignal = QtWidgets.QComboBox()
+        self.outputSignal.addItem("Integrated intensity", "integrated")
+        self.outputSignal.addItem("Peak amplitude", "amplitude")
+        mode = str(values.get("output_signal", "integrated"))
+        self.outputSignal.setCurrentIndex(max(0, self.outputSignal.findData(mode)))
+        self.outputSignal.setToolTip(
+            "Integrated intensity = peak Gaussian amplitude × 2πσ², using the "
+            "resolved camera-space spot width. Shared across all MoNaLISA modes."
+        )
+        outputForm.addRow("Signal", self.outputSignal)
+
         if dll_equivalent:
             # The DLL-equivalent mode fixes the Gaussian numerical model and
             # does not perform amplitude-variance fitting or sharpening.
@@ -151,6 +166,7 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
         contentLayout = QtWidgets.QVBoxLayout(content)
         contentLayout.addWidget(self.localizationEditor)
         contentLayout.addWidget(gaussian)
+        contentLayout.addWidget(output)
         contentLayout.addWidget(execution)
         contentLayout.addWidget(placement)
         contentLayout.addWidget(performance)
@@ -164,6 +180,7 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
 
     def values(self) -> dict:
         return {
+            "output_signal": str(self.outputSignal.currentData()),
             "background": self.background.currentText(),
             "local_sampling": self.sampling.currentText(),
             "device": self.device.currentText(),

@@ -35,6 +35,7 @@ from .params import (
 )
 from .pipeline import PipelineParams, find_localization, needs_modulation_frame
 from .spot_settings import fwhm_to_sigma_px, sigma_px_to_fwhm
+from .signal_normalization import apply_result_output_signal
 from .orientation import auto_detect_scan_orientation
 from .scan_frame import ORIENTATIONS
 from .params_widget import MonalisaParamsWidget
@@ -85,9 +86,10 @@ class MonalisaReconstructor(StreamingReconstructor):
     # The fixed unified Gaussian parameter contract replaces the former
     # internal Fast/Legacy method selector. Old v1 dictionaries remain
     # accepted by process() during the migration window.
-    # Version 6 changes the defaults for new reconstructions: both corrections
-    # now start enabled. Historical sparse jobs must keep the old Off defaults.
-    params_version = 6
+    # v6 enabled corrections by default. v7 makes integrated Gaussian signal
+    # the default for ALL modes, including jobs without an output_signal key.
+    # The pre-v6 correction migration remains independent of this choice.
+    params_version = 7
     # Detector-specific setup values are loaded in the GUI at startup. The
     # headless application defaults are intentionally detector-independent;
     # these two widget fields therefore vary with the active hardware setup.
@@ -144,6 +146,8 @@ class MonalisaReconstructor(StreamingReconstructor):
             ParamField('spot_fwhm', 'float', defaults['spot_fwhm'], label='FWHM', min=0.001, max=100000.0, decimals=3, group='Spot model'),
             ParamField('spot_fwhm_unit', 'select', defaults['spot_fwhm_unit'], label='FWHM unit', options=('nm', 'px'), group='Spot model'),
             ParamField('estimator', 'select', defaults['estimator'], label='Gaussian estimator', options=ESTIMATORS, group='Advanced', advanced=True),
+            ParamField('output_signal', 'select', defaults['output_signal'], label='Output signal',
+                       options=('integrated', 'amplitude'), group='Advanced', advanced=True),
             ParamField('footprint_shape', 'select', defaults['footprint_shape'], label='Fit footprint', options=('square', 'circle', 'lattice'), group='Advanced', advanced=True),
             ParamField('footprint_mode', 'select', defaults['footprint_mode'], label='Footprint size mode', options=('from_lattice', 'fixed', 'fwhm'), group='Advanced', advanced=True),
             ParamField('footprint_size_px', 'float', defaults['footprint_size_px'], label='Side / diameter', suffix='px', min=0.1, max=255.0, decimals=2, group='Advanced', advanced=True),
@@ -624,6 +628,13 @@ class MonalisaReconstructor(StreamingReconstructor):
         )
         updated.name = result.name
         updated.params = dict(merged)
+        # Placement update works from retained *peak* coefficients, not the
+        # previously displayed (possibly integrated) image.
+        signal_mode = str(merged.get("output_signal", "integrated"))
+        signal_factor = apply_result_output_signal(
+            updated, signal_mode, updated.diagnostics.get("resolved_spot_sigma_px")
+        )
+        updated.diagnostics.update(output_signal=signal_mode, output_signal_factor=signal_factor)
         updated._monalisa_fast_update_signature = copy.deepcopy(
             result._monalisa_fast_update_signature
         )
@@ -636,10 +647,13 @@ class MonalisaReconstructor(StreamingReconstructor):
             resolved_orientation=str(orientation),
             placement_mode_used=str(updated.diagnostics.get("placement_method") or ""),
             placement_residual_px=updated.diagnostics.get("placement_residual_px"),
+            output_signal=signal_mode,
+            output_signal_factor=signal_factor,
         )
         updated.params["calibration_snapshot"] = copy.deepcopy(snapshot)
         metadata = dict(getattr(result, "metadata", {}) or {})
         metadata["monalisa_calibration"] = copy.deepcopy(snapshot)
+        metadata["monalisa_output_signal"] = {"mode": signal_mode, "factor": signal_factor}
         updated.metadata = metadata
         return updated
 
@@ -919,6 +933,12 @@ class MonalisaReconstructor(StreamingReconstructor):
             sigma_px_to_fwhm(effective_sigma_px, "nm", pixel_nm)
             if effective_sigma_px is not None and pixel_nm > 0 else None
         )
+        # All estimators now deliver peak coefficients to placement/corrections.
+        # Convert only the completed scientific image (and sharpened image),
+        # never the raw pinholes, background, or retained Fast coefficients.
+        signal_mode = str(merged.get("output_signal", "integrated"))
+        signal_factor = apply_result_output_signal(result, signal_mode, effective_sigma_px)
+        result.diagnostics.update(output_signal=signal_mode, output_signal_factor=signal_factor)
 
         calibration_snapshot = {
             "detector": detector,
@@ -938,6 +958,8 @@ class MonalisaReconstructor(StreamingReconstructor):
             "resolved_spot_fwhm_px": resolved_fwhm_px,
             "resolved_spot_fwhm_nm": resolved_fwhm_nm,
             "effective_sigma_px": effective_sigma_px,
+            "output_signal": signal_mode,
+            "output_signal_factor": signal_factor,
             "resolved_shift_factor": diagnostics.get("resolved_shift_factor"),
             "resolved_shift_factor_xy": diagnostics.get("resolved_shift_factor_xy"),
             "preset": str(merged.get("preset", "")),
@@ -979,6 +1001,7 @@ class MonalisaReconstructor(StreamingReconstructor):
         result.params["calibration_snapshot"] = copy.deepcopy(calibration_snapshot)
         metadata = dict(getattr(result, "metadata", {}) or {})
         metadata["monalisa_calibration"] = copy.deepcopy(calibration_snapshot)
+        metadata["monalisa_output_signal"] = {"mode": signal_mode, "factor": signal_factor}
         result.metadata = metadata
         if bool(merged["show_reconstruction_timings"]) and started_worker is not None:
             elapsed = time.perf_counter() - started_worker
