@@ -1507,6 +1507,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'result-processor': lambda: self._makeResultProcessorWidget(
                 spec.processor_id or spec.id
             ),
+            'analysis-tool': lambda: self._makeUserAnalysisToolWidget(spec.id),
             'graph': lambda: GraphWidget(),
             'console': lambda: PythonConsoleWidget(),
             'profile': lambda: ProfileWidget(viewer),
@@ -1533,6 +1534,17 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             raise KeyError(
                 f"Unknown runtime analysis widget kind: {spec.widget_kind!r}"
             ) from exc
+
+    def _makeUserAnalysisToolWidget(self, tool_id: str):
+        # Build standalone plugin widget on the GUI thread.
+        from imswitch.improcess.model.analysis_tools import get_user_analysis_tool
+        from qtpy import QtWidgets
+
+        tool = get_user_analysis_tool(tool_id)()
+        widget = tool.make_widget(self)
+        if not isinstance(widget, QtWidgets.QWidget):
+            raise TypeError(f"AnalysisTool {tool_id!r} must return a QWidget")
+        return widget
 
     def _makeResultProcessorWidget(self, processor_id: str):
         from imswitch.improcess.reconstructors.registry import get_registry

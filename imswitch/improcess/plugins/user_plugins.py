@@ -1,12 +1,12 @@
 """Discovery and tolerant loading of user drop-in analysis plugins.
 
 A plugin is a single ``.py`` file in the user plugins directory
-(:func:`user_plugins_directory`) that defines one or more ``Processor`` or
-``Reconstructor`` subclasses. Discovery imports each file in isolation,
+(:func:`user_plugins_directory`) that defines one or more ``Processor``,
+``Reconstructor`` or ``AnalysisTool`` subclasses. Discovery imports each file in isolation,
 collects the plugin classes it defines (and honours an optional module-level
 ``NAPARI_ENDPOINTS`` list), and hands them to the caller.
 :func:`load_user_plugins` is the one entry point that runs a scan and installs
-what it found into the processor *and* reconstructor enumerations, so a single
+what it found into the processor, reconstructor and analysis-tool registries, so a single
 scan keeps both in step with the folder.
 
 Loading is deliberately tolerant, mirroring Picasso: a plugin that fails to
@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 from imswitch.imcommon.model import dirtools, initLogger
 from imswitch.improcess.processors.base import Processor
+from imswitch.improcess.model.analysis_tools import AnalysisTool
 
 #: Subdirectory of the user files root that holds drop-in analysis plugins.
 _PLUGINS_SUBDIR = "improcess_plugins"
@@ -44,8 +45,9 @@ Every ``.py`` file in this folder that is NOT underscore-prefixed is scanned at
 ImProcess startup and on Plugins -> Reload plugins. Each ``Processor`` subclass
 it defines becomes a fully integrated analysis tool (parameter panel,
 result-kind gating, results table / graph) and each ``Reconstructor`` subclass
-appears in the reconstructor picker of the Parameters dock -- with no extra UI
-code either way.
+appears in the reconstructor picker of the Parameters dock. Standalone
+``AnalysisTool`` subclasses open their own dock through Load plugin, without
+Input, Apply to, a generic Run button, or an apply() method.
 
 Files are executed as arbitrary Python at startup — only keep code you trust.
 """
@@ -54,6 +56,7 @@ import numpy as np
 
 from imswitch.improcess.processors.base import Processor
 from imswitch.improcess.reconstructors.base import Reconstructor
+from imswitch.improcess.model.analysis_tools import AnalysisTool
 from imswitch.improcess.model.array_result import ArrayProcessingResult
 
 
@@ -125,6 +128,22 @@ class MeanFramesReconstructor(Reconstructor):
             data=frames.mean(axis=0),
             axis_labels=["Y", "X"],
         )
+
+
+class NotesTool(AnalysisTool):
+    """An independent panel: no result input or generic Run button."""
+
+    id = "user.notes-example"
+    name = "Notes (example)"
+    category = "User"
+
+    def make_widget(self, parent):
+        from qtpy import QtWidgets
+
+        widget = QtWidgets.QWidget(parent)
+        layout = QtWidgets.QVBoxLayout(widget)
+        layout.addWidget(QtWidgets.QLabel("My analysis tool", widget))
+        return widget
 '''
 
 
@@ -142,6 +161,7 @@ class DiscoveredPlugins:
 
     processors: dict[str, type] = field(default_factory=dict)
     reconstructors: dict[str, type] = field(default_factory=dict)
+    analysis_tools: dict[str, type] = field(default_factory=dict)
     errors: list[PluginLoadError] = field(default_factory=list)
 
 
@@ -151,12 +171,13 @@ class LoadedPlugins:
 
     processors: list[str] = field(default_factory=list)
     reconstructors: list[str] = field(default_factory=list)
+    analysis_tools: list[str] = field(default_factory=list)
     errors: list[PluginLoadError] = field(default_factory=list)
 
     @property
     def ids(self) -> list[str]:
         """Every installed id, processors first."""
-        return [*self.processors, *self.reconstructors]
+        return [*self.processors, *self.reconstructors, *self.analysis_tools]
 
 
 def user_plugins_directory(*, create: bool = True) -> str:
@@ -238,6 +259,11 @@ def _reconstructor_classes_in(module) -> list[type]:
     return _classes_in(module, Reconstructor)
 
 
+def _analysis_tool_classes_in(module) -> list[type]:
+    """Find standalone AnalysisTools declared in this plugin file."""
+    return _classes_in(module, AnalysisTool)
+
+
 def _napari_endpoints_in(module, path: str, errors: list) -> int:
     """Register a plugin file's ``NAPARI_ENDPOINTS`` adapters; returns how many.
 
@@ -299,7 +325,7 @@ def discover_plugins(directory: str | None = None) -> DiscoveredPlugins:
 
     Scans ``directory`` (default: :func:`user_plugins_directory`) for
     non-underscore ``.py`` files, imports each in isolation and collects the
-    ``Processor`` and ``Reconstructor`` subclasses it defines. Registration is
+    ``Processor``, ``Reconstructor`` and ``AnalysisTool`` subclasses it defines. Registration is
     the caller's concern (see :func:`load_user_plugins`).
 
     Never raises: an import failure, a plugin with a duplicate/blank id, a
@@ -312,6 +338,7 @@ def discover_plugins(directory: str | None = None) -> DiscoveredPlugins:
 
     processors: dict[str, type] = {}
     reconstructors: dict[str, type] = {}
+    analysis_tools: dict[str, type] = {}
     errors: list[PluginLoadError] = []
 
     for path in _plugin_files(directory):
@@ -325,14 +352,15 @@ def discover_plugins(directory: str | None = None) -> DiscoveredPlugins:
 
         found_processors = _processor_classes_in(module)
         found_reconstructors = _reconstructor_classes_in(module)
+        found_tools = _analysis_tool_classes_in(module)
         endpoints = _napari_endpoints_in(module, path, errors)
-        if not found_processors and not found_reconstructors and not endpoints:
+        if not found_processors and not found_reconstructors and not found_tools and not endpoints:
             errors.append(
                 PluginLoadError(
                     path=path,
                     message=(
-                        "No Processor subclass, Reconstructor subclass or "
-                        "NAPARI_ENDPOINTS list defined in this file."
+                        "No Processor subclass, Reconstructor subclass, "
+                        "AnalysisTool subclass or NAPARI_ENDPOINTS list defined in this file."
                     ),
                 )
             )
@@ -342,9 +370,11 @@ def discover_plugins(directory: str | None = None) -> DiscoveredPlugins:
         _collect(
             found_reconstructors, reconstructors, "reconstructor", path, errors, logger
         )
+        _collect(found_tools, analysis_tools, "analysis tool", path, errors, logger)
 
     return DiscoveredPlugins(
-        processors=processors, reconstructors=reconstructors, errors=errors
+        processors=processors, reconstructors=reconstructors,
+        analysis_tools=analysis_tools, errors=errors,
     )
 
 
@@ -365,7 +395,7 @@ def discover_processor_plugins(
 def load_user_plugins(directory: str | None = None) -> LoadedPlugins:
     """Scan the plugins folder once and install everything it defines.
 
-    Populates the processor and reconstructor user-plugin tables (so the
+    Populates the processor, reconstructor and analysis-tool user-plugin tables (so the
     discovered plugins show up in every enumeration and can be instantiated
     by id like a built-in) and re-collects the napari endpoint adapters that
     plugin files contribute. Built-in ids always win a collision: a plugin
@@ -377,6 +407,9 @@ def load_user_plugins(directory: str | None = None) -> LoadedPlugins:
     from imswitch.improcess import processors as processors_pkg
     from imswitch.improcess import reconstructors as reconstructors_pkg
     from imswitch.improcess.model.napari_endpoints import clear_user_endpoints
+    from imswitch.improcess.model.analysis_tools import replace_user_analysis_tools
+    from imswitch.improcess.model.runtime_tools import builtin_analysis_tool_ids
+    from imswitch.improcess.processors import available_processor_specs
 
     # Endpoint adapters contributed by plugin files are re-collected on
     # every scan, so a removed file's adapters disappear with it.
@@ -389,9 +422,24 @@ def load_user_plugins(directory: str | None = None) -> LoadedPlugins:
     reconstructor_ids, reconstructor_errors = (
         reconstructors_pkg._install_user_reconstructor_classes(found.reconstructors)
     )
+    # Reserve both built-in panel ids and every (built-in or user) processor
+    # id. A standalone panel must never shadow a processor or built-in tool.
+    reserved = builtin_analysis_tool_ids() | {
+        item[0] for item in available_processor_specs(origin="all")
+    }
+    accepted = {}
+    for tool_id, tool_cls in found.analysis_tools.items():
+        if tool_id in reserved:
+            errors.append(PluginLoadError(
+                path=inspect.getfile(tool_cls),
+                message=f"AnalysisTool id {tool_id!r} conflicts with an existing tool or processor.",
+            ))
+        else:
+            accepted[tool_id] = tool_cls
+    replace_user_analysis_tools(accepted)
     return LoadedPlugins(
         processors=processor_ids,
-        reconstructors=reconstructor_ids,
+        reconstructors=reconstructor_ids, analysis_tools=list(accepted),
         errors=errors + processor_errors + reconstructor_errors,
     )
 
@@ -416,6 +464,8 @@ def clear_user_plugins() -> None:
 
     processors_pkg.clear_user_plugins()
     reconstructors_pkg.clear_user_reconstructors()
+    from imswitch.improcess.model.analysis_tools import clear_user_analysis_tools
+    clear_user_analysis_tools()
     clear_user_endpoints()
 
 

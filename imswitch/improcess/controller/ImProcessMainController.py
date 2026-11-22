@@ -204,7 +204,8 @@ class ImProcessMainController(MainController):
             self.__logger.info(
                 f"Discovered {len(loaded.ids)} user analysis plugin(s): "
                 f"processors={loaded.processors}, "
-                f"reconstructors={loaded.reconstructors}"
+                f"reconstructors={loaded.reconstructors}, "
+                f"analysis_tools={loaded.analysis_tools}"
             )
         for error in loaded.errors:
             self.__logger.warning(
@@ -478,7 +479,8 @@ class ImProcessMainController(MainController):
         loaded = load_user_plugins()
         self.__logger.info(
             f"Reloaded drop-in analysis plugins: processors={loaded.processors}, "
-            f"reconstructors={loaded.reconstructors}"
+            f"reconstructors={loaded.reconstructors}, "
+            f"analysis_tools={loaded.analysis_tools}"
         )
         for error in loaded.errors:
             self.__logger.warning(
@@ -658,6 +660,15 @@ class ImProcessMainController(MainController):
     def _wire_runtime_result_processor(self, processor_id: str) -> None:
         widget = self.__mainView.getRuntimeAnalysisWidget(processor_id)
         if widget is None:
+            return
+        # A standalone AnalysisTool may expose arbitrary custom signals,
+        # including one called sigRunRequested. Never interpret that as the
+        # result-processor contract: only provide optional result following.
+        from imswitch.improcess.model.runtime_tools import runtime_analysis_tool_specs
+
+        spec = runtime_analysis_tool_specs().get(processor_id)
+        if spec is not None and spec.widget_kind == "analysis-tool":
+            self._wire_result_follower(widget)
             return
         if processor_id == "roi-manager":
             # The panel exists now; hand it the state that was restored before
