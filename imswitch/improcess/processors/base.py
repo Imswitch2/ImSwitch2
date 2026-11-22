@@ -199,6 +199,11 @@ class Processor(ABC):
         return super().__new__(cls)
     
     # Class attributes (override in subclasses)
+    #: Report structured work progress in the generic panel (optional).
+    reports_progress: bool = False
+    #: Never inject a forced exception into a running native/CUDA operation.
+    #: Such processors must call imcommon.model.checkpoint() cooperatively.
+    cooperative_cancel_only: bool = False
     name: str = "Unnamed Processor"  # Human-readable
     id: str = "unnamed"  # Stable identifier for config + registry; every concrete subclass sets it
     category: str = "Other"  # Human-readable grouping for runtime tools/docs
