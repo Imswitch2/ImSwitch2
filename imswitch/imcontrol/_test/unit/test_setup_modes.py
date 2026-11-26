@@ -1340,3 +1340,97 @@ def test_renaming_required_mode_updates_references_and_delete_is_guarded(tmp_pat
     assert setup_modes.getSetupModeDependencies("3D") == {
         "imaging_path": "Camera Primary"
     }
+
+
+def test_new_empty_preset_and_capture_missing_component_without_overwrite(tmp_path, monkeypatch):
+    calls = []
+    laser = DummySetupModeController('Laser', {'power': 10}, calls)
+    scan = DummySetupModeController('Scan', {'step': 50}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Laser': laser, 'Scan': scan})
+    modes.createSetupModeGroup('Observation plane')
+    modes.saveSetupMode('Sample', componentNames=[], groupId='observation_plane')
+    assert modes.getSetupMode('Sample')['includedComponents'] == []
+
+    result = modes.setSetupModePresetComponents('Sample', ['Laser'])
+    assert result['warnings'] == []
+    assert modes.getSetupMode('Sample')['state']['Laser'] == {'power': 10}
+    laser.state = {'power': 999}
+    scan.state = {'step': 75}
+    result = modes.setSetupModePresetComponents('Sample', ['Laser', 'Scan'])
+    assert result['warnings'] == []
+    saved = modes.getSetupMode('Sample')
+    assert saved['includedComponents'] == ['Laser', 'Scan']
+    assert saved['state']['Laser'] == {'power': 10}  # no recapture
+    assert saved['state']['Scan'] == {'step': 75}
+    assert calls == []  # no hardware actuation
+
+    modes.setSetupModePresetComponents('Sample', ['Scan'])
+    saved = modes.getSetupMode('Sample')
+    assert saved['includedComponents'] == ['Scan']
+    assert saved['state']['Laser'] == {'power': 10}  # dormant, not deleted
+
+
+def test_group_capture_choices_explain_scope_before_save(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        'Optics', {'path': 0, 'mode': 1}, calls, ['path', 'mode']
+    )
+    laser = DummySetupModeController('Laser', {'power': 10}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Optics': optics, 'Laser': laser})
+    modes.createSetupModeGroup('Observation plane')
+    modes.setSetupModeGroupOwnership(
+        'observation_plane', {'Optics': {'kind': 'items', 'items': ['path']}}
+    )
+    choices = modes.getSetupModeGroupCaptureChoices('observation_plane')
+    assert choices['Optics']['allowed'] is True
+    assert 'Path' in choices['Optics']['summary']
+    assert choices['Laser']['allowed'] is False
+    assert 'Controls' in choices['Laser']['reason']
+
+    modes.saveSetupMode('Intermediate', componentNames=[], groupId='observation_plane')
+    modes.setSetupModePresetComponents('Intermediate', ['Optics'])
+    assert modes.getSetupMode('Intermediate')['state']['Optics'] == {'path': 0}
+    with pytest.raises(ValueError, match='does not control'):
+        modes.setSetupModePresetComponents('Intermediate', ['Laser'])
+
+
+def test_manager_whole_component_summary_is_saved_only(tmp_path, monkeypatch):
+    calls = []
+    slm = DummySetupModeController('SLMs', {'config': 'SLM_600.h5'}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'SLMs': slm})
+    modes.saveSetupMode('3D 600', componentNames=['SLMs'])
+    slm.state = {'config': 'SLM_750.h5'}
+    rows = modes.getSetupModePresetControls('3D 600')
+    assert rows[0]['componentName'] == 'SLMs'
+    assert 'SLM_600.h5' in rows[0]['valueText']
+    assert 'SLM_750.h5' not in rows[0]['valueText']
+
+
+def test_new_component_capture_failure_keeps_preset_valid(tmp_path, monkeypatch):
+    class Unavailable(DummySetupModeController):
+        def getComponentState(self):
+            return None
+
+    calls = []
+    laser = DummySetupModeController('Laser', {'power': 10}, calls)
+    camera = Unavailable('Detector', {}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Laser': laser, 'Detector': camera})
+    modes.saveSetupMode('Align', componentNames=['Laser'])
+    result = modes.setSetupModePresetComponents('Align', ['Laser', 'Detector'])
+    assert result['warnings']
+    mode = modes.getSetupMode('Align')
+    assert mode['includedComponents'] == ['Laser']
+    assert mode['state'] == {'Laser': {'power': 10}}
+
+
+def test_implicit_capture_scope_warns_before_hard_ownership_conflict(tmp_path, monkeypatch):
+    calls = []
+    mirror = DummySetupModeController('FlipMirror', {'state': 1}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'FlipMirror': mirror})
+    modes.createSetupModeGroup('Observation plane')
+    modes.setSetupModeGroupOwnership(
+        'observation_plane', {'FlipMirror': {'kind': 'all'}}
+    )
+    choices = modes.getSetupModeGroupCaptureChoices('general')
+    assert choices['FlipMirror']['allowed'] is False
+    assert 'ownership conflict' in choices['FlipMirror']['reason']

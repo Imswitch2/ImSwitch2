@@ -3112,6 +3112,34 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
 
         return warnings
 
+    def getSetupModeCompactSummary(self, state: dict) -> str:
+        """Scanner-agnostic, saved-only overview for the Setup Mode Manager.
+
+        Scanner-specific controllers can override this hook. Avoid assuming
+        units or the XY/YZ mapping of a particular scanner implementation.
+        """
+        state = state or {}
+        analog = state.get('analogParameterDict') or {}
+        title = state.get('scanWidgetType') or state.get('controller') or 'Scan'
+        parts = [str(title)]
+        axes = state.get('positionersScan') or analog.get('scan_dim_target_device')
+        if axes:
+            if isinstance(axes, (list, tuple)):
+                parts.append('axes: ' + ', '.join(map(str, axes)))
+            else:
+                parts.append('axes: ' + str(axes))
+        steps = analog.get('axis_step_size')
+        if steps is not None and steps != []:
+            if isinstance(steps, (list, tuple)):
+                parts.append('steps: ' + ', '.join(map(str, steps)))
+            else:
+                parts.append('step: ' + str(steps))
+        if not axes and not steps and isinstance(state.get('mode'), dict):
+            scanMode = state['mode'].get('scanMode')
+            if scanMode is not None:
+                parts.append('mode: ' + str(scanMode))
+        return ' · '.join(parts[:3])
+
     def describeComponentState(self, state: dict) -> list[str]:
         """Generate a human-readable summary of a saved scan state.
         

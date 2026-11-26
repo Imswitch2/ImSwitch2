@@ -27,6 +27,8 @@ class SetupModesWidget(Widget):
 
     sigUpdateMode = QtCore.Signal()
     sigSaveAsMode = QtCore.Signal()
+    sigNewMode = QtCore.Signal()
+    sigManagerNewMode = QtCore.Signal(str)
     sigModeSelected = QtCore.Signal(str)
     sigGroupModeSelected = QtCore.Signal(str, str)
     sigReloadMode = QtCore.Signal()
@@ -77,7 +79,7 @@ class SetupModesWidget(Widget):
         mainLayout.setContentsMargins(6, 6, 6, 6)
         mainLayout.setSpacing(6)
 
-        title = QtWidgets.QLabel("General Setup Mode")
+        title = QtWidgets.QLabel("Setup Modes")
         title.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         font = title.font()
         font.setBold(True)
@@ -140,32 +142,36 @@ class SetupModesWidget(Widget):
         self.reloadButton.setFixedSize(22, 22)
         self.reloadButton.setToolTip("Reload selected mode")
         self.reloadButton.setStyleSheet(self._transparentToolButtonStyle)
-        self.updateButton = BetterPushButton("Update Mode")
+        self.updateButton = BetterPushButton("Update")
         self.moreButton = QtWidgets.QToolButton()
         self.moreButton.setText("More")
         self.moreButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
 
         self.moreMenu = QtWidgets.QMenu(self.moreButton)
-        self.saveAsAction = self.moreMenu.addAction("Save as...")
+        self.newModeAction = self.moreMenu.addAction("New preset…")
+        self.saveAsAction = self.moreMenu.addAction("Save current settings as preset…")
+        self.manageModesAction = self.moreMenu.addAction("Manage presets…")
         self.moreMenu.addSeparator()
-        self.renameAction = self.moreMenu.addAction("Rename mode...")
-        self.duplicateAction = self.moreMenu.addAction("Duplicate mode...")
-        self.shortcutAction = self.moreMenu.addAction("Set shortcut...")
+        self.selectedModeHeader = self.moreMenu.addAction("Selected Mode preset")
+        self.selectedModeHeader.setEnabled(False)
+        self.renameAction = self.moreMenu.addAction("Rename selected Mode preset…")
+        self.duplicateAction = self.moreMenu.addAction("Duplicate selected Mode preset…")
+        self.shortcutAction = self.moreMenu.addAction("Shortcut for selected Mode preset…")
         self.moreMenu.addSeparator()
         self.smartMicroscopyRolesAction = self.moreMenu.addAction("Smart microscopy roles...")
         self.safetySettingsAction = self.moreMenu.addAction("Safety settings...")
         self.revealFolderAction = self.moreMenu.addAction("Open modes folder")
         self.moreMenu.addSeparator()
-        self.deleteAction = self.moreMenu.addAction("Delete mode")
+        self.deleteAction = self.moreMenu.addAction("Delete selected Mode preset")
         self.moreButton.setMenu(self.moreMenu)
 
         self.controlsLayout = layout
         layout.addWidget(self.modeLabel, 0, 0)
         layout.addWidget(self.modeCombo, 0, 1)
-        layout.addWidget(self.infoButton, 0, 2)
         layout.addWidget(self.reloadButton, 0, 3)
         layout.addWidget(self.updateButton, 0, 4)
-        layout.addWidget(self.moreButton, 0, 5)
+        titleLayout.addWidget(self.infoButton)
+        titleLayout.addWidget(self.moreButton)
         layout.setColumnStretch(1, 1)
 
         mainLayout.addLayout(titleLayout)
@@ -186,7 +192,9 @@ class SetupModesWidget(Widget):
         self.infoButton.clicked.connect(self.sigInspectModes)
         self.reloadButton.clicked.connect(self.sigReloadMode)
         self.updateButton.clicked.connect(self.sigUpdateMode)
+        self.newModeAction.triggered.connect(self.sigNewMode)
         self.saveAsAction.triggered.connect(self.sigSaveAsMode)
+        self.manageModesAction.triggered.connect(self.sigInspectModes)
         self.renameAction.triggered.connect(self.sigRenameMode)
         self.duplicateAction.triggered.connect(self.sigDuplicateMode)
         self.shortcutAction.triggered.connect(self.sigSetShortcut)
@@ -276,6 +284,15 @@ class SetupModesWidget(Widget):
                 if index >= 0:
                     combo.setCurrentIndex(index)
             combo.blockSignals(False)
+            current = combo.currentData()
+            groupLabel = group.get('label', groupId)
+            row['reloadButton'].setToolTip(
+                f'Reapply {current} ({groupLabel})' if current else f'No {groupLabel} preset selected'
+            )
+            row['updateButton'].setToolTip(
+                f'Update {current} from current settings (only controls of {groupLabel})'
+                if current else f'No {groupLabel} preset selected'
+            )
 
         self._updateInfoButton()
         self._updateModeControls()
@@ -301,15 +318,13 @@ class SetupModesWidget(Widget):
             groupId = group["id"]
             if groupId == "general":
                 row = self._groupRows["general"]
-                for widget in (row["label"], row["combo"], self.infoButton,
-                               row["reloadButton"], row["updateButton"], self.moreButton):
+                for widget in (row["label"], row["combo"],
+                               row["reloadButton"], row["updateButton"]):
                     self.controlsLayout.removeWidget(widget)
                 self.controlsLayout.addWidget(row["label"], rowIndex, 0)
                 self.controlsLayout.addWidget(row["combo"], rowIndex, 1)
-                self.controlsLayout.addWidget(self.infoButton, rowIndex, 2)
                 self.controlsLayout.addWidget(row["reloadButton"], rowIndex, 3)
                 self.controlsLayout.addWidget(row["updateButton"], rowIndex, 4)
-                self.controlsLayout.addWidget(self.moreButton, rowIndex, 5)
             else:
                 row = self._groupRows.get(groupId)
                 if row is None:
@@ -396,7 +411,7 @@ class SetupModesWidget(Widget):
 
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle("Setup Modes")
-        dialog.resize(820, 470)
+        dialog.resize(980, 620)
         dialogFont = self._applyInspectDialogFont(dialog)
         self._setupModeManagerDialog = dialog
 
@@ -411,7 +426,8 @@ class SetupModesWidget(Widget):
         renameGroupButton = BetterPushButton("Rename")
         controlsGroupButton = BetterPushButton("Controls…")
         controlsGroupButton.setToolTip(
-            "Choose which component settings this group is allowed to control"
+            "Define the settings allowed for every preset in this group. "
+            "Change group controls here; choose active preset contents with Edit preset controls…"
         )
         showGroupCheck = QtWidgets.QCheckBox("Show")
         showGroupCheck.setToolTip("Show this group in the compact Setup widget")
@@ -435,6 +451,11 @@ class SetupModesWidget(Widget):
         modeList = QtWidgets.QListWidget()
         modeList.setMinimumWidth(260)
         leftLayout.addWidget(modeList, 1)
+        newModeButton = BetterPushButton("+ New preset…")
+        newModeButton.setToolTip(
+            "Create a preset in the selected group, optionally capturing current settings"
+        )
+        leftLayout.addWidget(newModeButton)
         mainLayout.addWidget(leftWidget, 0)
 
         detailWidget = QtWidgets.QWidget()
@@ -541,7 +562,11 @@ class SetupModesWidget(Widget):
         actionRow = QtWidgets.QHBoxLayout()
         loadButton = BetterPushButton("Load")
         updateModeButton = BetterPushButton("Update")
-        componentsButton = BetterPushButton("Components…")
+        componentsButton = BetterPushButton("Edit preset controls…")
+        componentsButton.setToolTip(
+            "Select which of the group's permitted controls this preset saves. "
+            "Newly added components capture their current values; existing ones are not overwritten."
+        )
         requirementsButton = BetterPushButton("Requirements…")
         modeGroupButton = BetterPushButton("Group…")
         renameButton = BetterPushButton("Rename…")
@@ -550,19 +575,23 @@ class SetupModesWidget(Widget):
         deleteButton = BetterPushButton("Delete")
         closeButton = BetterPushButton("Close")
         for button in (
-            loadButton, updateModeButton, componentsButton, requirementsButton, modeGroupButton,
-            renameButton, duplicateButton,
-            shortcutButton, deleteButton
+            loadButton, updateModeButton, componentsButton, requirementsButton, modeGroupButton
         ):
             actionRow.addWidget(button)
         actionRow.addStretch(1)
-        actionRow.addWidget(closeButton)
         detailLayout.addLayout(actionRow)
+        secondaryActions = QtWidgets.QHBoxLayout()
+        for button in (renameButton, duplicateButton, shortcutButton, deleteButton):
+            secondaryActions.addWidget(button)
+        secondaryActions.addStretch(1)
+        secondaryActions.addWidget(closeButton)
+        detailLayout.addLayout(secondaryActions)
 
         mainLayout.addWidget(detailWidget, 1)
 
         self._setupModeManagerWidgets = {
             "modeList": modeList,
+            "newModeButton": newModeButton,
             "groupCombo": groupCombo,
             "addGroupButton": addGroupButton,
             "renameGroupButton": renameGroupButton,
@@ -595,6 +624,7 @@ class SetupModesWidget(Widget):
         }
 
         modeList.currentRowChanged.connect(self._updateSetupModeManagerDetails)
+        newModeButton.clicked.connect(self._newManagerPreset)
         loadButton.clicked.connect(
             lambda: self._emitManagerAction(self.sigManagerLoadMode)
         )
@@ -726,7 +756,7 @@ class SetupModesWidget(Widget):
             headerFont = header.font()
             headerFont.setBold(True)
             header.setFont(headerFont)
-            header.setFlags(QtCore.Qt.ItemIsEnabled)
+            header.setFlags(QtCore.Qt.ItemIsEnabled | QtCore.Qt.ItemIsSelectable)
             header.setData(QtCore.Qt.UserRole, None)
             header.setData(QtCore.Qt.UserRole + 1, groupId)
             modeList.addItem(header)
@@ -765,6 +795,11 @@ class SetupModesWidget(Widget):
         if item is None:
             return None
         return item.data(QtCore.Qt.UserRole)
+
+    def _newManagerPreset(self):
+        combo = self._setupModeManagerWidgets.get("groupCombo")
+        groupId = combo.currentData() if combo is not None else "general"
+        self.sigManagerNewMode.emit(groupId or "general")
 
     def _emitManagerAction(self, signal):
         modeName = self.getSetupModeManagerSelectedName()
@@ -826,10 +861,13 @@ class SetupModesWidget(Widget):
             button.setEnabled(hasMode)
         widgets.get("editDescriptionButton").setEnabled(hasMode)
 
-        widgets.get("nameLabel").setText(details.get("name", "No setup modes"))
-        groupId = details.get("groupId", "general")
+        widgets.get("nameLabel").setText(
+            details.get("name", "Select a preset or create a new one")
+        )
+        groupId = (details.get("groupId", "general") if hasMode else
+                   (item.data(QtCore.Qt.UserRole + 1) if item is not None else None))
         groupCombo = widgets.get("groupCombo")
-        if hasMode and groupCombo is not None:
+        if groupId and groupCombo is not None:
             groupIndex = groupCombo.findData(groupId)
             if groupIndex >= 0 and groupCombo.currentIndex() != groupIndex:
                 groupCombo.blockSignals(True)
@@ -1182,59 +1220,62 @@ class SetupModesWidget(Widget):
         return description.strip()
 
     def showModeComponentsDialog(self, modeName, components, includedComponents):
+        """Enable saved controls and optionally capture new ones (without applying)."""
         dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle(f'Components — {modeName}')
+        dialog.setWindowTitle(f"Edit preset controls — {modeName}")
+        dialog.resize(490, 430)
         layout = QtWidgets.QVBoxLayout(dialog)
-
         explanation = QtWidgets.QLabel(
-            "Choose which saved component states are used when this mode is loaded. "
-            "Unchecked components remain saved and can be re-enabled later."
+            "Choose which component settings this preset uses. Enabling a setting "
+            "not yet saved captures its <b>current hardware value</b>; existing saved "
+            "values are preserved. The group determines which settings are available."
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
-
-        group = QtWidgets.QGroupBox("Use when loading this mode")
-        groupLayout = QtWidgets.QVBoxLayout(group)
+        scroller = QtWidgets.QScrollArea()
+        scroller.setWidgetResizable(True)
+        inner = QtWidgets.QWidget()
+        choicesLayout = QtWidgets.QVBoxLayout(inner)
         includedSet = set(includedComponents or [])
         checks = {}
         for component in components:
-            componentName = component.get("name")
-            if not componentName:
+            name = component.get('name')
+            if not name:
                 continue
-            check = QtWidgets.QCheckBox(component.get("label") or componentName)
-            check.setChecked(componentName in includedSet)
-            checks[componentName] = check
-            groupLayout.addWidget(check)
-        layout.addWidget(group)
-
-        buttonBox = QtWidgets.QDialogButtonBox(
+            row = QtWidgets.QWidget()
+            rowLayout = QtWidgets.QVBoxLayout(row)
+            rowLayout.setContentsMargins(0, 0, 0, 5)
+            rowLayout.setSpacing(1)
+            check = QtWidgets.QCheckBox(component.get('label') or name)
+            allowed = bool(component.get('allowed', True))
+            check.setChecked(allowed and name in includedSet)
+            check.setEnabled(allowed)
+            rowLayout.addWidget(check)
+            scope = component.get('summary') or ''
+            detail = ('Already saved — no recapture' if component.get('saved')
+                      else 'New — capture current settings when enabled')
+            if not allowed:
+                detail = component.get('reason') or 'Outside group controls'
+            elif scope:
+                detail = scope + '  ·  ' + detail
+            description = QtWidgets.QLabel(detail)
+            description.setWordWrap(True)
+            description.setStyleSheet('color: palette(mid); margin-left: 20px;')
+            rowLayout.addWidget(description)
+            choicesLayout.addWidget(row)
+            checks[name] = check
+        choicesLayout.addStretch(1)
+        scroller.setWidget(inner)
+        layout.addWidget(scroller, 1)
+        buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel
         )
-        layout.addWidget(buttonBox)
-
-        result = {"components": None}
-
-        def acceptIfValid():
-            selected = [
-                componentName
-                for componentName, check in checks.items()
-                if check.isChecked()
-            ]
-            if not selected:
-                QtWidgets.QMessageBox.warning(
-                    dialog,
-                    "Setup mode components",
-                    "Select at least one component to use when loading this mode.",
-                )
-                return
-            result["components"] = selected
-            dialog.accept()
-
-        buttonBox.accepted.connect(acceptIfValid)
-        buttonBox.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
         if self._execDialog(dialog) != QtWidgets.QDialog.Accepted:
             return None
-        return result["components"]
+        return [name for name, check in checks.items() if check.isChecked()]
 
     def _modeTooltipText(self, summary):
         lines = []
@@ -1273,9 +1314,11 @@ class SetupModesWidget(Widget):
     def showSaveModeDialog(
             self, defaultName, defaultDescription, defaultShortcut,
             components, selectedComponents, componentCaptureOptions=None,
-            groups=None, selectedGroupId="general"):
+            groups=None, selectedGroupId="general", groupChoices=None,
+            creation=False):
         dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle("Save setup mode")
+        dialog.setWindowTitle("New preset" if creation else "Save setup mode")
+        dialog.resize(610, 610)
 
         layout = QtWidgets.QVBoxLayout(dialog)
         form = QtWidgets.QFormLayout()
@@ -1313,7 +1356,9 @@ class SetupModesWidget(Widget):
 
         selectedComponents = set(selectedComponents or [])
         componentCaptureOptions = componentCaptureOptions or {}
+        groupChoices = groupChoices or {}
         componentChecks = {}
+        componentScopeLabels = {}
         captureControls = {}
 
         for component in components:
@@ -1326,6 +1371,11 @@ class SetupModesWidget(Widget):
             check.setChecked(component in selectedComponents)
             componentChecks[component] = check
             componentLayout.addWidget(check)
+            scopeLabel = QtWidgets.QLabel()
+            scopeLabel.setWordWrap(True)
+            scopeLabel.setStyleSheet('color: palette(mid); margin-left: 20px;')
+            componentLayout.addWidget(scopeLabel)
+            componentScopeLabels[component] = scopeLabel
 
             options = componentCaptureOptions.get(component) or {}
             if options.get('kind') == 'power_bindings':
@@ -1401,11 +1451,51 @@ class SetupModesWidget(Widget):
                 captureControls[component] = {
                     'metadata': options,
                     'sections': sectionControls,
+                    'widget': optionsWidget,
                 }
 
             includeLayout.addWidget(componentWidget)
 
-        layout.addWidget(includeGroup)
+        scopeScroll = QtWidgets.QScrollArea()
+        scopeScroll.setWidgetResizable(True)
+        scopeScroll.setWidget(includeGroup)
+        layout.addWidget(scopeScroll, 1)
+        groupHint = QtWidgets.QLabel(
+            "Group Controls… in the Manager defines the allowed settings. "
+            "Unchecked components are not captured."
+        )
+        groupHint.setWordWrap(True)
+        layout.addWidget(groupHint)
+
+        def updateGroupScope(_index=None):
+            groupId = groupCombo.currentData() or 'general'
+            choices = groupChoices.get(groupId, {})
+            anyAllowed = False
+            for component, check in componentChecks.items():
+                choice = choices.get(component, {})
+                allowed = bool(choice.get('allowed', True))
+                anyAllowed = anyAllowed or allowed
+                check.setEnabled(allowed)
+                if not allowed:
+                    check.setChecked(False)
+                label = componentScopeLabels[component]
+                label.setText((choice.get('summary') or 'All settings') if allowed
+                              else 'Unavailable in this group — see tooltip / group Controls…')
+                label.setToolTip(choice.get('reason') or choice.get('summary') or '')
+                if component in captureControls:
+                    optionWidget = captureControls[component].get('widget')
+                    if optionWidget is not None:
+                        optionWidget.setEnabled(allowed and check.isChecked())
+            groupHint.setText(
+                "Only group-permitted settings will be saved. "
+                "Configure group controls in the Manager to change this scope."
+                if anyAllowed else
+                "No available components in this group. You may create an empty preset, "
+                "then configure its group controls in the Manager."
+            )
+
+        groupCombo.currentIndexChanged.connect(updateGroupScope)
+        updateGroupScope()
 
         buttonBox = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel
@@ -1469,10 +1559,15 @@ class SetupModesWidget(Widget):
                 if check.isChecked()
             ]
             if not included:
-                QtWidgets.QMessageBox.warning(
-                    dialog, "Save setup mode", "Select at least one component."
+                confirmation = QtWidgets.QMessageBox.question(
+                    dialog, "Create empty preset?",
+                    "No components selected. Create a preset without saved settings? "
+                    "You can add settings later in the Manager.",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                    QtWidgets.QMessageBox.No,
                 )
-                return
+                if confirmation != QtWidgets.QMessageBox.Yes:
+                    return
             if collectCaptureOptions(validate=True) is None:
                 return
             dialog.accept()
@@ -2153,7 +2248,7 @@ class SetupModesWidget(Widget):
 
     def _updateInfoButton(self):
         self.infoButton.setToolTip("Open setup mode manager")
-        self.infoButton.setEnabled(self._backendAvailable and bool(self._modeSummaries))
+        self.infoButton.setEnabled(self._backendAvailable)
 
     def _updateModeControls(self):
         for groupId, row in self._groupRows.items():
@@ -2169,6 +2264,12 @@ class SetupModesWidget(Widget):
         hasGeneralMode = self.getSelectedModeName("general") is not None
         hasUsableGeneralMode = self._backendAvailable and hasGeneralMode
         self.moreButton.setEnabled(self._backendAvailable)
+        self.newModeAction.setEnabled(self._backendAvailable)
+        self.manageModesAction.setEnabled(self._backendAvailable)
+        self.selectedModeHeader.setText(
+            f"Selected Mode preset: {self.getSelectedModeName('general')}"
+            if hasGeneralMode else "No Mode preset selected"
+        )
         self.renameAction.setEnabled(hasUsableGeneralMode)
         self.duplicateAction.setEnabled(hasUsableGeneralMode)
         self.shortcutAction.setEnabled(hasUsableGeneralMode)

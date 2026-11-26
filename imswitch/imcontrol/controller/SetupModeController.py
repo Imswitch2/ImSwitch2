@@ -416,6 +416,48 @@ class SetupModeController:
         }
 
     @APIExport()
+    def getSetupModeGroupCaptureChoices(self, groupId):
+        """Describe which components can be captured by a group's presets.
+
+        This is an advisory UX view of the *current* ownership rules, not a
+        substitute for the validation performed again during a save.
+        """
+        group = self.getSetupModeGroup(groupId)
+        explicit = 'ownedState' in group
+        ownership = self.getSetupModeGroupOwnership(groupId)
+        result = {}
+        for componentName in self.getSetupModeComponents():
+            scope = ownership.get(componentName)
+            reason = ''
+            if explicit and scope is None:
+                reason = 'Not permitted by this group. Edit group Controls… first.'
+            elif not explicit:
+                conflicts = self._findOwnershipConflicts(
+                    groupId, {componentName: {'kind': 'all'}}
+                )
+                if conflicts:
+                    reason = self._formatOwnershipConflicts(conflicts)
+                scope = {'kind': 'all'}
+            summary = ''
+            if scope is not None:
+                if scope.get('kind') == 'all':
+                    summary = 'All settings'
+                else:
+                    specs = {item['id']: item for item in self.getSetupModeStateItems(componentName)}
+                    names = [specs.get(itemId, {}).get('label', itemId)
+                             for itemId in scope.get('items') or []]
+                    summary = 'Only: ' + ', '.join(names)
+            result[componentName] = {
+                'name': componentName,
+                'label': self.getSetupModeComponentLabel(componentName),
+                'allowed': not bool(reason),
+                'scope': deepcopy(scope),
+                'summary': summary,
+                'reason': reason,
+            }
+        return result
+
+    @APIExport()
     def getSetupModePresetControls(self, modeName):
         """Return structured Manager rows for the controls owned by a preset."""
         mode = self._loadModeByName(modeName)
@@ -440,7 +482,8 @@ class SetupModeController:
                     'itemLabel': 'All settings',
                     'section': None,
                     'value': None,
-                    'valueText': 'Saved' if componentState is not None else 'No saved state',
+                    'valueText': (self._compactSetupModeStateSummary(componentName, componentState)
+                                  if componentState is not None else 'No saved state'),
                     'editable': False,
                     'editor': None,
                 })
@@ -470,11 +513,39 @@ class SetupModeController:
                     'section': spec.get('section'),
                     'description': spec.get('description'),
                     'value': value,
-                    'valueText': self._formatSetupModeItemValue(value),
+                    'valueText': self._formatSetupModeItemValue(value, editor=editor),
                     'editable': bool(editor and itemId in values and controller is not None),
                     'editor': editor,
                 })
         return rows
+
+    def _compactSetupModeStateSummary(self, componentName, state):
+        """Read a saved payload; never consult live hardware for its value."""
+        controller = self._getModeAwareControllers().get(componentName)
+        compact = getattr(controller, 'getSetupModeCompactSummary', None)
+        if callable(compact):
+            try:
+                value = compact(state)
+                if value:
+                    return str(value).strip()
+            except Exception:
+                self._logger.warning('Cannot summarize saved %s state', componentName,
+                                     exc_info=True)
+        try:
+            lines = self.describeModeComponent(componentName, state) or []
+        except Exception:
+            lines = []
+        informative = []
+        for line in lines:
+            text = str(line).strip()
+            if text and not text.endswith(':') and not text.lower().startswith('no '):
+                informative.append(text)
+        if not informative:
+            return 'Saved (see Details…)'
+        text = ' · '.join(informative[:2])
+        if len(informative) > 2:
+            text += ' · …'
+        return text[:180] + ('…' if len(text) > 180 else '')
 
     @APIExport()
     def setSetupModeStateItemValue(self, modeName, componentName, itemId, value):
@@ -537,7 +608,11 @@ class SetupModeController:
         return self._resolveSetupModeApplySequence(modeName)
 
     @staticmethod
-    def _formatSetupModeItemValue(value):
+    def _formatSetupModeItemValue(value, editor=None):
+        if editor and editor.get('kind') == 'enum':
+            for choice in editor.get('choices') or []:
+                if choice.get('value') == value:
+                    return str(choice.get('label', value))
         if value is None:
             return '—'
         if isinstance(value, bool):
@@ -1054,6 +1129,45 @@ class SetupModeController:
             if groupId == self.defaultGroupId:
                 self._lastAppliedModeName = None
         return mode
+
+    @APIExport()
+    def setSetupModePresetComponents(self, modeName, componentNames):
+        """Edit active membership, capturing only newly added payloads.
+
+        Existing saved component payloads (including inactive ones) are never
+        recaptured. New payloads are read from the current microscope state and
+        projected through the group's declared control scope. No hardware is
+        actuated. Failed captures remain excluded and are reported as warnings.
+        """
+        mode = self._loadModeByName(modeName)
+        controllers = self._getModeAwareControllers()
+        requested = list(dict.fromkeys(componentNames or []))
+        groupId = mode.get('groupId', self.defaultGroupId)
+        scopes = self._ownershipForComponents(
+            groupId, requested, allowImplicitExpansion=True
+        )
+        oldState = deepcopy(mode.get('state') or {})
+        missing = [name for name in requested if name not in oldState]
+        snapshot = self._snapshotComponents(
+            missing, controllers, previousStateByComponent=oldState,
+            stateScopes={name: scopes[name] for name in missing},
+        ) if missing else {'state': {}, 'warnings': []}
+        oldState.update(snapshot['state'])
+        included = [name for name in requested if name in oldState]
+        warnings = list(snapshot.get('warnings') or [])
+        for name in missing:
+            if name not in oldState and not any(f'"{name}"' in warning for warning in warnings):
+                warnings.append(f'Could not capture "{name}"; it was not enabled.')
+        mode['state'] = oldState
+        mode['includedComponents'] = included
+        mode['schemaVersion'] = self.schemaVersion
+        mode['updatedAt'] = self._nowIso()
+        self._writeMode(mode)
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
+        return {'mode': mode, 'warnings': warnings}
 
     @APIExport()
     def replaceSetupModeComponentState(self, modeName, componentName, componentState):

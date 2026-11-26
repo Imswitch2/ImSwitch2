@@ -58,39 +58,36 @@ def test_manager_duplicate_targets_manager_mode_and_selects_copy_in_manager():
     controller._refreshModeManager.assert_called_once_with("Other copy")
 
 
-def test_components_editor_only_changes_membership_without_snapshotting():
+def test_manager_components_can_add_new_without_recapturing_existing():
     widget = Mock()
-    widget.getSelectedModeName.return_value = "Main active"
-    widget.showModeComponentsDialog.return_value = ["Scan"]
+    widget.getSelectedModeName.return_value = 'Main active'
+    widget.showModeComponentsDialog.return_value = ['Scan', 'Laser']
     backend = Mock()
     backend.getSetupMode.return_value = {
-        "name": "Other",
-        "includedComponents": ["Scan", "Laser"],
-        "state": {
-            "Scan": {"step": 1},
-            "Laser": {"power": 20},
-        },
+        'name': 'Other', 'groupId': 'general',
+        'includedComponents': ['Scan'], 'state': {'Scan': {'step': 1}},
     }
-
+    backend.getSetupModeGroupCaptureChoices.return_value = {
+        'Scan': {'allowed': True, 'summary': 'All settings'},
+        'Laser': {'allowed': True, 'summary': 'All settings'},
+    }
+    backend.setSetupModePresetComponents.return_value = {'warnings': []}
     controller = _make_controller(widget, backend)
     controller._componentLabel = lambda name: name
-    controller.editModeComponents("Other")
-
+    controller.editModeComponents('Other')
+    backend.setSetupModePresetComponents.assert_called_once_with(
+        'Other', ['Scan', 'Laser']
+    )
     widget.showModeComponentsDialog.assert_called_once_with(
-        "Other",
-        [
-            {"name": "Scan", "label": "Scan"},
-            {"name": "Laser", "label": "Laser"},
-        ],
-        ["Scan", "Laser"],
+        'Other', [
+            {'name': 'Scan', 'label': 'Scan', 'allowed': True,
+             'summary': 'All settings', 'saved': True},
+            {'name': 'Laser', 'label': 'Laser', 'allowed': True,
+             'summary': 'All settings', 'saved': False},
+        ], ['Scan']
     )
-    backend.setSetupModeIncludedComponents.assert_called_once_with(
-        "Other", ["Scan"]
-    )
-    assert not backend.snapshotSetupModeState.called
-    assert not backend.snapshotSetupModeRuntimeState.called
-    controller.refreshModes.assert_called_once_with("Main active")
-    controller._refreshModeManager.assert_called_once_with("Other")
+    controller.refreshModes.assert_called_once_with('Main active')
+    controller._refreshModeManager.assert_called_once_with('Other')
 
 
 def test_manager_load_uses_normal_apply_path():
@@ -476,3 +473,38 @@ def test_granular_update_preview_compares_effective_merged_state():
         "FlipMirror", saved["state"]["FlipMirror"],
         {"mirrors": {"Plane": 1}}, ["mirror/Plane/state"]
     )
+
+
+def test_manager_new_preset_defaults_to_selected_group_and_no_payload():
+    widget = Mock()
+    widget.getSelectedModeName.return_value = '3D 600'
+    widget.showSaveModeDialog.return_value = {
+        'name': 'Sample', 'groupId': 'observation_plane',
+        'components': [], 'description': '', 'shortcut': '',
+        'captureOptions': {},
+    }
+    backend = Mock()
+    backend.listSetupModes.return_value = ['3D 600']
+    backend.listSetupModeGroups.return_value = [
+        {'id': 'general', 'label': 'Mode'},
+        {'id': 'observation_plane', 'label': 'Observation plane'},
+    ]
+    backend.getSetupModeComponents.return_value = ['FlipMirror']
+    backend.getSetupModeGroupCaptureChoices.return_value = {
+        'FlipMirror': {'allowed': True, 'summary': 'All settings'},
+    }
+    backend.getSetupModeCaptureOptions.return_value = None
+    backend.saveSetupMode.return_value = {
+        'mode': {'name': 'Sample', 'groupId': 'observation_plane'},
+        'warnings': [],
+    }
+    controller = _make_controller(widget, backend)
+    controller._selectedModeNames = {}
+    controller.newPreset('observation_plane')
+    assert widget.showSaveModeDialog.call_args.kwargs['creation'] is True
+    assert widget.showSaveModeDialog.call_args.kwargs['selectedGroupId'] == 'observation_plane'
+    backend.saveSetupMode.assert_called_once_with(
+        'Sample', componentNames=[], description='', shortcut='',
+        captureOptions={}, groupId='observation_plane',
+    )
+    controller._refreshModeManager.assert_called_once_with('Sample')

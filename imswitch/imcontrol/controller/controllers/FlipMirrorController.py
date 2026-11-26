@@ -122,10 +122,20 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
             "links": dict(self._master_by_follower),
         }
 
+    def _setupModePositionNames(self, name):
+        try:
+            manager = self._manager[name]
+            names = manager.get_state_names() if hasattr(manager, 'get_state_names') else {}
+            return {pos: str(names.get(pos, names.get(str(pos), f'Position {pos}')))
+                    for pos in (0, 1)}
+        except Exception:
+            return {0: 'Position 0', 1: 'Position 1'}
+
     def getSetupModeStateItems(self):
         """Expose individual mirror states and follower links for granular modes."""
         items = []
         for name in self._names:
+            names = self._setupModePositionNames(name)
             items.append(SetupModeStateItemSpec(
                 id=f"mirror/{name}/state",
                 label=name,
@@ -134,8 +144,8 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                 editor={
                     "kind": "enum",
                     "choices": [
-                        {"label": "Position 0", "value": 0},
-                        {"label": "Position 1", "value": 1},
+                        {"label": names[0], "value": 0},
+                        {"label": names[1], "value": 1},
                     ],
                 },
             ))
@@ -437,7 +447,11 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                     connected = True
                 
                 conn_str = "connected" if connected else "disconnected"
-                state_str = str(savedState) if savedState is not None else "N/A"
+                positions = self._setupModePositionNames(name)
+                try:
+                    state_str = positions.get(int(savedState), str(savedState))
+                except (TypeError, ValueError):
+                    state_str = str(savedState) if savedState is not None else 'N/A'
                 summaries.append(f"    {name}: state={state_str}, {conn_str}")
         
         if links:

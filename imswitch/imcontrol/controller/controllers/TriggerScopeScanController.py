@@ -835,6 +835,13 @@ class TriggerScopeScanController(
 
         return warnings
 
+    def getSetupModeCompactSummary(self, state: dict) -> str:
+        """Compact saved TriggerScope mode without reading live scan state."""
+        state = state or {}
+        name = state.get('scanWidgetType') or state.get('controller') or 'TriggerScope'
+        active = state.get('activeMode')
+        return f'{name} · {active}' if active else str(name)
+
     def describeComponentState(self, state: dict) -> list[str]:
         """Generate a human-readable summary of a saved TriggerScope Scan state."""
         if not isinstance(state, dict) or not state:

@@ -81,6 +81,8 @@ class SetupModesController(ImConWidgetController):
             self._widget.sigManagerEditControlValue.connect(self.editModeControlValue)
         self._widget.sigUpdateMode.connect(self.updateCurrentMode)
         self._widget.sigSaveAsMode.connect(self.saveModeAs)
+        self._widget.sigNewMode.connect(self.newPreset)
+        self._widget.sigManagerNewMode.connect(self.newPreset)
         self._widget.sigRenameMode.connect(self.renameMode)
         self._widget.sigDuplicateMode.connect(self.duplicateMode)
         self._widget.sigSetShortcut.connect(self.setShortcut)
@@ -249,48 +251,49 @@ class SetupModesController(ImConWidgetController):
     def editModeComponents(self, modeName):
         if not modeName or self._setupModeController is None:
             return
-
         mode = self._getMode(modeName)
         if not mode:
             return
-
-        state = mode.get("state") or {}
-        components = [
-            {"name": componentName, "label": self._componentLabel(componentName)}
-            for componentName in state.keys()
-        ]
-        if not components:
-            self._widget.showWarnings(
-                "Setup mode components",
-                [f'Setup mode "{modeName}" has no saved component state.'],
-            )
+        state = mode.get('state') or {}
+        groupId = mode.get('groupId', 'general')
+        try:
+            choices = self._setupModeController.getSetupModeGroupCaptureChoices(groupId)
+        except Exception as exc:
+            self._widget.showError('Edit preset controls', str(exc))
             return
-
-        included = self._includedComponentsForMode(mode)
+        allNames = list(dict.fromkeys(list(choices) + list(state)))
+        owned = self._setupModeController.getSetupModeGroupOwnership(groupId)
+        explicit = self._setupModeController.isSetupModeGroupOwnershipExplicit(groupId)
+        components = []
+        for name in allNames:
+            entry = dict(choices.get(name) or {})
+            entry.update(name=name, label=self._componentLabel(name), saved=name in state)
+            if name not in choices:
+                allowed = name in state and (not explicit or name in owned)
+                entry.update(
+                    allowed=allowed,
+                    summary='Saved but unavailable',
+                    reason='' if allowed else 'Outside group controls or unavailable',
+                )
+            components.append(entry)
         selected = self._widget.showModeComponentsDialog(
-            modeName, components, included
+            modeName, components, self._includedComponentsForMode(mode)
         )
         if selected is None:
             return
-
         try:
-            self._setupModeController.setSetupModeIncludedComponents(
+            result = self._setupModeController.setSetupModePresetComponents(
                 modeName, selected
             )
-        except Exception as e:
-            self._logger.error(
-                f'Failed to update included components for setup mode "{modeName}"'
-            )
+        except Exception as exc:
+            self._logger.error('Failed to edit preset controls for %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError(
-                "Setup mode components",
-                f"Could not update setup mode components: {e}",
-            )
+            self._widget.showError('Edit preset controls', str(exc))
             return
-
-        mainSelection = self._widget.getSelectedModeName()
-        self.refreshModes(mainSelection)
+        self.refreshModes(self._widget.getSelectedModeName())
         self._refreshModeManager(modeName)
+        if result.get('warnings'):
+            self._showWarnings('Some settings could not be captured', result['warnings'])
 
     def editDescriptionByName(self, modeName):
         if not modeName or self._setupModeController is None:
@@ -324,83 +327,81 @@ class SetupModesController(ImConWidgetController):
         self.refreshModes(mainSelection)
         self._refreshModeManager(modeName)
 
-    def saveModeAs(self):
+    def newPreset(self, groupId='general'):
+        """Create from current values (or empty), never copy another preset."""
+        return self.saveModeAs(groupId=groupId, creation=True)
+
+    def saveModeAs(self, *, groupId=None, creation=False):
         if self._setupModeController is None:
             return
-
         try:
             components = self._setupModeController.getSetupModeComponents()
-        except Exception as e:
-            self._logger.error("Failed to list setup mode components")
+            groups = self._setupModeController.listSetupModeGroups()
+            groupChoices = {
+                group['id']: self._setupModeController.getSetupModeGroupCaptureChoices(group['id'])
+                for group in groups
+            }
+        except Exception as exc:
+            self._logger.error('Failed to prepare preset creation')
             self._logger.error(traceback.format_exc())
-            self._widget.showError("Setup modes", f"Could not list setup mode components: {e}")
+            self._widget.showError('Setup modes', str(exc))
             return
 
-        if not components:
-            self._widget.showWarnings(
-                "Setup modes",
-                ["No setup-mode aware widgets are available in this setup."]
-            )
-            return
-
-        selectedName = self._widget.getSelectedModeName()
+        selectedName = None if creation else self._widget.getSelectedModeName()
         selectedMode = self._getMode(selectedName) if selectedName else {}
+        selectedGroupId = groupId or selectedMode.get('groupId', 'general')
         selectedComponents = (
-            self._includedComponentsForMode(selectedMode)
-            if selectedMode
-            else components
+            [] if creation else
+            (self._includedComponentsForMode(selectedMode) if selectedMode else components)
         )
-        selectedState = selectedMode.get("state") or {}
-        componentCaptureOptions = {}
-        for componentName in components:
+        previousState = selectedMode.get('state') or {}
+        captureOptions = {}
+        for name in components:
             options = self._setupModeController.getSetupModeCaptureOptions(
-                componentName, selectedState.get(componentName)
+                name, previousState.get(name)
             )
             if options:
-                componentCaptureOptions[componentName] = options
-
-        groups = self._setupModeController.listSetupModeGroups()
+                captureOptions[name] = options
         result = self._widget.showSaveModeDialog(
-            selectedName or "",
-            selectedMode.get("description", ""),
-            selectedMode.get("shortcut", ""),
-            components,
-            selectedComponents,
-            componentCaptureOptions=componentCaptureOptions,
-            groups=groups,
-            selectedGroupId=selectedMode.get("groupId", "general"),
+            '' if creation else (self._uniqueCopyName(selectedName) if selectedName else ''),
+            '' if creation else selectedMode.get('description', ''),
+            '' if creation else selectedMode.get('shortcut', ''),
+            components, selectedComponents,
+            componentCaptureOptions=captureOptions, groups=groups,
+            selectedGroupId=selectedGroupId, groupChoices=groupChoices,
+            creation=creation,
         )
         if result is None:
             return
-
-        modeName = result["name"]
-        if self._modeExists(modeName) and not self._widget.askOverwriteMode(modeName):
-            return
-
-        shortcut = self._normalizeShortcut(result.get("shortcut"))
+        modeName = result['name']
+        if self._modeExists(modeName):
+            if creation:
+                self._widget.showError(
+                    'New preset', f'A preset named "{modeName}" already exists. Choose a new name.'
+                )
+                return
+            if not self._widget.askOverwriteMode(modeName):
+                return
+        shortcut = self._normalizeShortcut(result.get('shortcut'))
         if not self._ensureShortcutAvailable(shortcut, modeName):
             return
-
         try:
-            saveResult = self._setupModeController.saveSetupMode(
-                modeName,
-                componentNames=result["components"],
-                description=result.get("description", ""),
-                shortcut=shortcut or "",
-                captureOptions=result.get("captureOptions"),
-                groupId=result.get("groupId", "general"),
+            saved = self._setupModeController.saveSetupMode(
+                modeName, componentNames=result['components'],
+                description=result.get('description', ''), shortcut=shortcut or '',
+                captureOptions=result.get('captureOptions'),
+                groupId=result.get('groupId', 'general'),
             )
-        except Exception as e:
-            self._logger.error(f'Failed to save setup mode "{modeName}"')
+        except Exception as exc:
+            self._logger.error('Failed to save setup mode %s', modeName)
             self._logger.error(traceback.format_exc())
-            self._widget.showError("Save setup mode", f"Could not save setup mode: {e}")
+            self._widget.showError('Save setup mode', str(exc))
             return
-
-        self._setActiveMode(modeName, saveResult.get("mode"))
+        self._setActiveMode(modeName, saved.get('mode'))
         self.refreshModes(modeName)
-        warnings = saveResult.get("warnings") or []
-        if warnings:
-            self._showWarnings("Setup mode saved with warnings", warnings)
+        self._refreshModeManager(modeName)
+        if saved.get('warnings'):
+            self._showWarnings('Setup mode saved with warnings', saved['warnings'])
 
     def updateCurrentMode(self):
         self._updateModeByName(self._widget.getSelectedModeName())
