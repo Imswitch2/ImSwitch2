@@ -257,70 +257,33 @@ class LeicaStandWidget(Widget):
         self.settleStatus.setStyleSheet('color: #dc8348;' if error else '')
 
     def editSettlingPreferences(self, current):
-        """Return validated preferences, or None if the dialog is cancelled."""
+        """Edit the fixed settling delay used by Leica stand movements."""
         from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
 
         dialog = QtWidgets.QDialog(self)
         dialog.setWindowTitle('Leica stand — movement settling')
         form = QtWidgets.QFormLayout(dialog)
-        method = QtWidgets.QComboBox(dialog)
-        method.addItem('Fixed settling delay', 'delay')
-        method.addItem('Wait for cube readback (experimental)', 'readback')
-        method.setCurrentIndex(0 if current.method == 'delay' else 1)
-        form.addRow('Strategy:', method)
 
-        def spin(value, low, high):
-            control = QtWidgets.QSpinBox(dialog)
-            control.setRange(low, high)
-            control.setSuffix(' ms')
-            control.setValue(value)
-            return control
-
-        delay = spin(current.delay_ms, 0, 10000)
-        timeout = spin(current.readback_timeout_ms, 100, 30000)
-        interval = spin(current.poll_interval_ms, 20, 1000)
-        margin = spin(current.stable_ms, 0, 5000)
-        form.addRow('Fixed delay:', delay)
-        form.addRow('Readback timeout:', timeout)
-        form.addRow('Polling interval:', interval)
-        form.addRow('Stable / extra settling time:', margin)
+        delay = QtWidgets.QSpinBox(dialog)
+        delay.setRange(0, 10000)
+        delay.setSuffix(' ms')
+        delay.setValue(current.delay_ms)
+        form.addRow('Settling delay:', delay)
 
         explanation = QtWidgets.QLabel(
-            'Readback checks the reported fluorescence cube position; it does not prove '
-            'that every stand motor has physically stopped. If readback times out, '
-            'illumination will not be reopened. Use a settling margin for safety.', dialog)
+            'Wait this long after a Leica cube, port or mode change before '
+            'restoring fluorescence illumination. Changes take effect on the next movement.',
+            dialog,
+        )
         explanation.setWordWrap(True)
         form.addRow(explanation)
 
-        def update_fields():
-            fixed = method.currentData() == 'delay'
-            delay.setEnabled(fixed)
-            for control in (timeout, interval, margin):
-                control.setEnabled(not fixed)
-
-        method.currentIndexChanged.connect(update_fields)
-        update_fields()
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel, dialog)
-        def chosen():
-            return LeicaSettlingPreferences(
-                method=str(method.currentData()), delay_ms=delay.value(),
-                readback_timeout_ms=timeout.value(), poll_interval_ms=interval.value(),
-                stable_ms=margin.value(),
-            ).validated()
-
-        def accept_valid_settings():
-            try:
-                chosen()
-            except ValueError as error:
-                QtWidgets.QMessageBox.warning(dialog, 'Invalid settling settings', str(error))
-                return
-            dialog.accept()
-
-        buttons.accepted.connect(accept_valid_settings)
+        buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         execute = getattr(dialog, 'exec', None) or dialog.exec_
         if execute() != QtWidgets.QDialog.Accepted:
             return None
-        return chosen()
+        return LeicaSettlingPreferences(delay_ms=delay.value()).validated()

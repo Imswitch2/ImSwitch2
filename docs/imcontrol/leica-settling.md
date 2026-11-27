@@ -5,14 +5,11 @@ for the next move, without restarting ImSwitch. These settings are stored per
 hardware setup in the user's `leica_stand_settling.json` and are **not** part of
 Setup Mode snapshots.
 
-- **Fixed delay** (default 800 ms): restores the illumination shutter only after
-  the configured delay. This retains the established behavior by default.
-- **Cube readback** (experimental): polls the Leica driver's reported cube slot
-  until it matches the target for the configured stable/settling interval.
-  A timeout or unsupported readback is reported as an error and **does not**
-  reopen illumination. The cube position is **not** a motor-motion-complete
-  indication; the port and other stand motions have no verified completion
-  readback in the current adapter. Keep a safety margin.
+- **Fixed delay only** (default 800 ms, runtime configurable): restores
+  fluorescence illumination after the configured delay. Earlier experimental
+  cube-readback settling has been removed following hardware timeouts and
+  interference with shared Leica replies. Stored readback preferences are
+  migrated on load to their previous fixed-delay value.
 
 Rapid cube/mode/port changes cancel prior pending shutter reopen operations.
 If the driver can report current shutter state, a manually closed shutter is
@@ -37,7 +34,6 @@ snapshot in both groups.
 
 ## Hardware validation
 
-Test the fixed-delay and cube-readback methods on the actual microscope.
-In particular verify the raw return value/timing of `getCube()` for motion,
-rapid cube switching, manual shutter-off behavior, reconnects, and CS/FLUO
-transitions. The readback option is experimental until validated on hardware.
+Verify the configurable fixed delay for cube switches, manual shutter-off
+behavior, reconnects, and CS/FLUO transitions on physical hardware. Choose a
+longer delay if the shutter still closes after a movement.

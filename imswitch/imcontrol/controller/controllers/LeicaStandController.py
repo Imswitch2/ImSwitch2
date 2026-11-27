@@ -1,5 +1,3 @@
-import time
-
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
     LeicaSettlingPreferences, load_preferences, save_preferences,
@@ -459,7 +457,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             self._setSettlingStatus(f'Cannot save Leica settling settings: {error}', error=True)
             return
         self._settling = selected
-        self._setSettlingStatus(f'Settling: {selected.method} (applies to next movement)')
+        self._setSettlingStatus(f'Leica settling delay: {selected.delay_ms} ms (next movement)')
 
     def _settlingPolicy(self):
         return getattr(self, '_settling', LeicaSettlingPreferences())
@@ -475,61 +473,6 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         self._settle_token = getattr(self, '_settle_token', 0) + 1
         return self._settle_token
 
-    def _cubeMatches(self, expected_slot):
-        """Only cube readback is understood here; never guess motor status."""
-        getter = getattr(self._manager, 'getCube', None)
-        if not callable(getter):
-            raise RuntimeError('Leica cube readback is unavailable; use fixed-delay settling')
-        actual = getter()
-        if actual is None:
-            raise RuntimeError('Leica cube readback returned no position')
-        # Drivers can return slot numbers, or configured cube names.
-        name = getattr(self, '_cube_slot_to_name', {}).get(expected_slot)
-        return str(actual) == str(expected_slot) or (name is not None and str(actual) == str(name))
-
-    def _settleReadback(self, token, expected_slot, *, blocking, restore_shutter):
-        policy = self._settlingPolicy()
-        if expected_slot is None:
-            raise RuntimeError('Cannot verify Leica movement: no target cube position')
-        started = time.monotonic()
-        stable_since = None
-
-        def inspect():
-            nonlocal stable_since
-            if token != self._settle_token:
-                raise RuntimeError('Leica movement superseded by a newer command')
-            if self._manager is None or not self._manager.isConnected():
-                raise RuntimeError('Leica disconnected while waiting for movement')
-            now = time.monotonic()
-            if self._cubeMatches(expected_slot):
-                if stable_since is None:
-                    stable_since = now
-                if (now - stable_since) * 1000 >= policy.stable_ms:
-                    return True
-            else:
-                stable_since = None
-            if (now - started) * 1000 >= policy.readback_timeout_ms:
-                raise TimeoutError('Leica cube did not confirm the requested position before timeout')
-            return False
-
-        if blocking:
-            while not inspect():
-                self._sleepPumpingEvents(policy.poll_interval_ms / 1000.0)
-            self._finishSettling(token, restore_shutter)
-        else:
-            def poll():
-                if token != self._settle_token:
-                    return
-                try:
-                    if inspect():
-                        self._finishSettling(token, restore_shutter)
-                        return
-                except Exception as error:
-                    self._setSettlingStatus(f'Leica settling failed: {error}', error=True)
-                    return
-                QtCore.QTimer.singleShot(policy.poll_interval_ms, poll)
-            QtCore.QTimer.singleShot(policy.poll_interval_ms, poll)
-
     def _finishSettling(self, token, restore_shutter):
         if token != self._settle_token:
             return
@@ -539,13 +482,9 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             self._finishSetFluoMode(raiseOnError=True)
         self._setSettlingStatus('')
 
-    def _settleMovement(self, expected_slot, *, blocking=False, restore_shutter=False):
+    def _settleMovement(self, *, blocking=False, restore_shutter=False):
         token = self._cancelPendingSettling()
         policy = self._settlingPolicy()
-        if policy.method == 'readback':
-            self._settleReadback(token, expected_slot, blocking=blocking,
-                                 restore_shutter=restore_shutter)
-            return
         if blocking:
             self._sleepPumpingEvents(policy.delay_ms / 1000.0)
             if token != self._settle_token:
@@ -600,7 +539,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             self._safe_call(self._manager.setCameraPort, raiseOnError=True)
             if portSide is not None:
                 self.setPortSideByName(portSide, raiseOnError=True)
-            self._settleMovement(slot, blocking=waitForShutter, restore_shutter=True)
+            self._settleMovement( blocking=waitForShutter, restore_shutter=True)
         except Exception as error:
             self._setSettlingStatus(f'Leica FLUO transition failed: {error}', error=True)
             if raiseOnError:
@@ -640,7 +579,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             self._current_port_side = 'Left'
             if portSide is not None:
                 self.setPortSideByName(portSide, raiseOnError=True)
-            self._settleMovement(slot, blocking=waitForCompletion, restore_shutter=False)
+            self._settleMovement( blocking=waitForCompletion, restore_shutter=False)
         except Exception as error:
             self._setSettlingStatus(f'Leica CS transition failed: {error}', error=True)
             if raiseOnError:
@@ -664,7 +603,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             self.setPortSideByName(port, raiseOnError=True)
         self._last_selected_fluo_cube_name = cube_name
         self._widget.setCurrentCube(cube_name)
-        self._settleMovement(slot, blocking=wait, restore_shutter=shutter_was_on)
+        self._settleMovement( blocking=wait, restore_shutter=shutter_was_on)
 
     def setCubeByName(self, cube_name):
         if cube_name not in self._cube_name_to_slot or cube_name == 'EMP_BF':
@@ -690,7 +629,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             slot = self._cube_name_to_slot.get(self._get_selected_fluo_cube_name())
             if self._current_mode == 'CS':
                 slot = self._cube_name_to_slot.get('EMP_BF')
-            self._settleMovement(slot, blocking=False, restore_shutter=should_restore)
+            self._settleMovement( blocking=False, restore_shutter=should_restore)
         except Exception as error:
             self._setSettlingStatus(f'Leica port change failed: {error}', error=True)
 

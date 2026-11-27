@@ -73,7 +73,7 @@ def controller(mock_manager, mock_widget):
         "getSetupModeStateItemValues", "patchSetupModeStateItemValues",
         "applySetupModeState", "_restoreRememberedFluorescence",
         "_settlingPolicy", "_setSettlingStatus", "_cancelPendingSettling",
-        "_cubeMatches", "_settleReadback", "_finishSettling",
+        "_finishSettling",
         "_settleMovement", "_shutterWasOn", "_applyFluoConfiguration",
         "_onPortSideChanged",
         "applyComponentState",
@@ -592,58 +592,61 @@ def test_intentionally_closed_shutter_is_not_reopened_by_cube_change(controller,
     mock_manager.setILshutter.assert_not_called()
 
 
-def test_readback_waits_for_stable_cube_and_reopens(controller, mock_manager, monkeypatch):
-    import importlib
+def test_configured_fixed_delay_restores_shutter_without_cube_readback(
+    controller, mock_manager, monkeypatch,
+):
+    from qtpy import QtCore
     from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
-    module = importlib.import_module('imswitch.imcontrol.controller.controllers.LeicaStandController')
-    clock = [0.]
-    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    controller._sleepPumpingEvents = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
-    controller._settling = LeicaSettlingPreferences(
-        method='readback', readback_timeout_ms=500, poll_interval_ms=50, stable_ms=100,
-    )
-    mock_manager.getCube.return_value = 1
-    # Exercise the blocking Setup Mode path without a Qt event loop.
+
+    controller._settling = LeicaSettlingPreferences(delay_ms=1250)
+    callbacks = []
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda ms, cb: callbacks.append((ms, cb)))
+    controller.setCubeByName('DAPI')
+    assert callbacks[0][0] == 1250
+    mock_manager.getCube.assert_not_called()
+    mock_manager.setILshutter.assert_not_called()
+    callbacks[0][1]()
+    mock_manager.setILshutter.assert_called_once_with(1)
+
+
+def test_fixed_delay_setup_mode_wait_does_not_poll_cube(controller, mock_manager):
+    from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+
+    controller._settling = LeicaSettlingPreferences(delay_ms=1400)
+    seconds = []
+    controller._sleepPumpingEvents = lambda value: seconds.append(value)
     result = controller.applySetupModeState(
         {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Left'},
         applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
         selectedItems=['stand/fluorescence_configuration'],
     )
     assert result == []
-    assert clock[0] >= 0.1
+    assert seconds == [1.4]
+    mock_manager.getCube.assert_not_called()
     mock_manager.setILshutter.assert_called_once_with(1)
 
 
-def test_readback_timeout_never_reopens_shutter(controller, mock_manager, monkeypatch):
-    import importlib
-    from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
-    module = importlib.import_module('imswitch.imcontrol.controller.controllers.LeicaStandController')
-    clock = [0.]
-    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    controller._sleepPumpingEvents = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
-    controller._settling = LeicaSettlingPreferences(
-        method='readback', readback_timeout_ms=200, poll_interval_ms=50, stable_ms=100,
-    )
-    mock_manager.getCube.return_value = 6  # never arrives at requested DAPI=1
-    result = controller.applySetupModeState(
-        {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Left'},
-        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
-        selectedItems=['stand/fluorescence_configuration'],
-    )
-    assert result.failed
-    assert 'timeout' in result.failureReason.lower()
-    mock_manager.setILshutter.assert_not_called()
-
-
 def test_leica_settling_preferences_persist_per_setup(tmp_path):
+    import json
     from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
         LeicaSettlingPreferences, load_preferences, save_preferences,
     )
     path = tmp_path / 'leica.json'
-    custom = LeicaSettlingPreferences(method='readback', stable_ms=250)
+    custom = LeicaSettlingPreferences(delay_ms=1500)
     save_preferences('Monalisa2', custom, path=path)
     assert load_preferences('Monalisa2', path=path) == custom
     assert load_preferences('Other', path=path) == LeicaSettlingPreferences()
     with pytest.raises(ValueError):
-        save_preferences('Other', LeicaSettlingPreferences(method='unsupported'), path=path)
+        save_preferences('Other', LeicaSettlingPreferences(delay_ms=-1), path=path)
     assert load_preferences('Monalisa2', path=path) == custom
+
+    # Older saved experimental readback settings must not bring polling back.
+    content = json.loads(path.read_text(encoding='utf-8'))
+    content['setups']['Monalisa2'] = {
+        'method': 'readback', 'delay_ms': 1200,
+        'readback_timeout_ms': 3000, 'poll_interval_ms': 50, 'stable_ms': 150,
+    }
+    path.write_text(json.dumps(content), encoding='utf-8')
+    assert load_preferences('Monalisa2', path=path) == LeicaSettlingPreferences(delay_ms=1200)
+    save_preferences('Monalisa2', LeicaSettlingPreferences(delay_ms=1300), path=path)
+    assert json.loads(path.read_text(encoding='utf-8'))['setups']['Monalisa2'] == {'delay_ms': 1300}

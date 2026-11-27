@@ -15,26 +15,11 @@ from imswitch.imcommon.model import dirtools
 
 @dataclass(frozen=True)
 class LeicaSettlingPreferences:
-    method: str = 'delay'                 # delay | readback
     delay_ms: int = 800
-    readback_timeout_ms: int = 3000
-    poll_interval_ms: int = 50
-    stable_ms: int = 150
 
     def validated(self) -> 'LeicaSettlingPreferences':
-        if self.method not in ('delay', 'readback'):
-            raise ValueError('Unknown Leica settling method')
-        for field, low, high in (
-            ('delay_ms', 0, 10000),
-            ('readback_timeout_ms', 100, 30000),
-            ('poll_interval_ms', 20, 1000),
-            ('stable_ms', 0, 5000),
-        ):
-            value = getattr(self, field)
-            if type(value) is not int or not low <= value <= high:
-                raise ValueError(f'Invalid Leica {field} ({low}–{high} ms)')
-        if self.poll_interval_ms > self.readback_timeout_ms:
-            raise ValueError('Leica polling interval exceeds timeout')
+        if type(self.delay_ms) is not int or not 0 <= self.delay_ms <= 10000:
+            raise ValueError('Invalid Leica delay_ms (0–10000 ms)')
         return self
 
 
@@ -56,10 +41,15 @@ def load_preferences(setup_name: str, *, path: Path | None = None) -> LeicaSettl
     data = setups.get(setup_name, {})
     if not isinstance(data, dict):
         raise ValueError('Invalid Leica settling preferences for setup')
-    allowed = set(LeicaSettlingPreferences.__dataclass_fields__)
+    # Backward-compatible migration of the earlier experimental readback policy:
+    # always use the saved fixed delay, never attempt readback polling.
+    legacy_fields = {'method', 'readback_timeout_ms', 'poll_interval_ms', 'stable_ms'}
+    allowed = {'delay_ms'} | legacy_fields
     if set(data) - allowed:
         raise ValueError('Unknown Leica settling preference')
-    return LeicaSettlingPreferences(**data).validated()
+    if data.get('method', 'delay') not in ('delay', 'readback'):
+        raise ValueError('Unknown Leica settling method')
+    return LeicaSettlingPreferences(delay_ms=data.get('delay_ms', 800)).validated()
 
 
 def save_preferences(setup_name: str, preferences: LeicaSettlingPreferences,
