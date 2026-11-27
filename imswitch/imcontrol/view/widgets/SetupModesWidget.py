@@ -456,7 +456,7 @@ class SetupModesWidget(Widget):
         groupRow = QtWidgets.QHBoxLayout()
         groupCombo = QtWidgets.QComboBox()
         groupMenuButton = QtWidgets.QToolButton()
-        groupMenuButton.setText('Group ▾')
+        groupMenuButton.setText('Group…')
         groupMenuButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         groupMenu = QtWidgets.QMenu(groupMenuButton)
         addGroupButton = groupMenu.addAction('New group…')
@@ -477,58 +477,73 @@ class SetupModesWidget(Widget):
         modeList = QtWidgets.QListWidget()
         modeList.setMinimumWidth(265)
         leftLayout.addWidget(modeList, 1)
-        newModeButton = BetterPushButton("+ New preset…")
+        newModeButton = BetterPushButton("New preset…")
         leftLayout.addWidget(newModeButton)
         mainLayout.addWidget(leftWidget, 0)
 
-        # Single inspector, with a shared edit session for metadata, required
-        # presets, component membership and direct-editable saved values.
+        # The right pane is one inspector.  A vertical splitter lets the user
+        # allocate space between compact preset information and the saved-state
+        # table without making the entire dialog taller.
         detailWidget = QtWidgets.QWidget()
         detailLayout = QtWidgets.QVBoxLayout(detailWidget)
         detailLayout.setContentsMargins(8, 0, 0, 0)
-        detailLayout.setSpacing(8)
+        detailLayout.setSpacing(5)
+        detailSplitter = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        detailSplitter.setChildrenCollapsible(False)
+        detailSplitter.setHandleWidth(6)
 
+        infoWidget = QtWidgets.QWidget()
+        infoLayout = QtWidgets.QVBoxLayout(infoWidget)
+        infoLayout.setContentsMargins(4, 3, 6, 3)
+        infoLayout.setSpacing(5)
+        infoScroll = QtWidgets.QScrollArea()
+        infoScroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        infoScroll.setWidgetResizable(True)
+        infoScroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        infoScroll.setMinimumHeight(115)
+        infoScroll.setWidget(infoWidget)
+        detailSplitter.addWidget(infoScroll)
+
+        # One compact row for the name, shortcut, update date and editing flow.
+        # Save and Discard sit next to Edit, never in an unrelated footer.
         header = QtWidgets.QHBoxLayout()
-        headingColumn = QtWidgets.QVBoxLayout()
+        header.setSpacing(7)
         nameLabel = QtWidgets.QLabel("Select a preset")
         nameFont = QtGui.QFont(dialogFont)
         nameFont.setBold(True)
         nameFont.setPointSize(nameFont.pointSize() + 3)
         nameLabel.setFont(nameFont)
-        headingColumn.addWidget(nameLabel)
         nameEditor = QtWidgets.QLineEdit()
         nameEditor.setPlaceholderText("Preset name")
+        nameEditor.setMinimumWidth(110)
         nameEditor.hide()
-        headingColumn.addWidget(nameEditor)
-        contextRow = QtWidgets.QHBoxLayout()
-        groupLabel = QtWidgets.QLabel()
-        activeLabel = QtWidgets.QLabel()
-        activeLabel.setStyleSheet('font-weight: bold; color: palette(mid);')
-        contextRow.addWidget(groupLabel)
-        contextRow.addWidget(activeLabel)
-        contextRow.addStretch(1)
-        headingColumn.addLayout(contextRow)
-        header.addLayout(headingColumn, 1)
-        editPresetButton = BetterPushButton("Edit preset")
-        editPresetButton.setToolTip("Edit saved values without changing hardware")
-        header.addWidget(editPresetButton, 0, QtCore.Qt.AlignTop)
-        detailLayout.addLayout(header)
-
-        shortcutRow = QtWidgets.QHBoxLayout()
+        header.addWidget(nameLabel)
+        header.addWidget(nameEditor, 1)
         shortcutCaption = QtWidgets.QLabel("Shortcut:")
         shortcutLabel = QtWidgets.QLabel("None")
         shortcutEditor = self._makeShortcutEditor('')
+        shortcutEditor.setMaximumWidth(130)
         shortcutEditor.hide()
-        shortcutRow.addWidget(shortcutCaption)
-        shortcutRow.addWidget(shortcutLabel)
-        shortcutRow.addWidget(shortcutEditor)
-        shortcutRow.addStretch(1)
-        datesButton = QtWidgets.QToolButton()
-        datesButton.setText("ⓘ")
-        datesButton.setToolTip("Created and last updated timestamps")
-        datesButton.setAutoRaise(True)
-        shortcutRow.addWidget(datesButton)
-        detailLayout.addLayout(shortcutRow)
+        header.addWidget(shortcutCaption)
+        header.addWidget(shortcutLabel)
+        header.addWidget(shortcutEditor)
+        updatedLabel = QtWidgets.QLabel("Updated: —")
+        updatedLabel.setStyleSheet('color: palette(mid);')
+        header.addWidget(updatedLabel)
+        activeLabel = QtWidgets.QLabel()
+        activeLabel.setStyleSheet('font-weight: bold; color: palette(mid);')
+        header.addWidget(activeLabel)
+        header.addStretch(1)
+        editPresetButton = BetterPushButton("Edit preset")
+        editPresetButton.setToolTip("Edit saved values without changing hardware")
+        saveDraftButton = BetterPushButton("Save changes")
+        discardDraftButton = BetterPushButton("Discard changes")
+        saveDraftButton.hide()
+        discardDraftButton.hide()
+        header.addWidget(editPresetButton)
+        header.addWidget(saveDraftButton)
+        header.addWidget(discardDraftButton)
+        infoLayout.addLayout(header)
 
         def sectionTitle(text):
             label = QtWidgets.QLabel(text)
@@ -537,62 +552,69 @@ class SetupModesWidget(Widget):
             label.setFont(font)
             return label
 
-        descriptionHeader = QtWidgets.QHBoxLayout()
-        descriptionHeader.addWidget(sectionTitle("Description"))
-        descriptionHeader.addStretch(1)
-        editDescriptionButton = QtWidgets.QToolButton()
-        editDescriptionButton.setText("✎")
-        editDescriptionButton.setToolTip("Edit preset description")
-        descriptionHeader.addWidget(editDescriptionButton)
-        detailLayout.addLayout(descriptionHeader)
-        descriptionLabel = QtWidgets.QLabel("No description")
-        descriptionLabel.setWordWrap(True)
-        descriptionLabel.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        descriptionEditor = QtWidgets.QPlainTextEdit()
-        descriptionEditor.setMaximumHeight(85)
-        descriptionEditor.hide()
-        self._applyPlainTextEditFont(descriptionEditor, dialogFont)
-        detailLayout.addWidget(descriptionLabel)
-        detailLayout.addWidget(descriptionEditor)
+        # Group and requirements each have a labelled row.  Editing stays
+        # inline with "Requires:" instead of growing into a vertical form.
+        groupRow = QtWidgets.QHBoxLayout()
+        groupRow.setSpacing(7)
+        groupRow.addWidget(sectionTitle("Group:"))
+        groupLabel = QtWidgets.QLabel("—")
+        groupRow.addWidget(groupLabel)
+        groupRow.addStretch(1)
+        infoLayout.addLayout(groupRow)
+
+        requiresRow = QtWidgets.QHBoxLayout()
+        requiresRow.setSpacing(7)
+        requiresRow.addWidget(sectionTitle("Requires:"))
+        requirementsLabel = QtWidgets.QLabel("None")
+        requirementsLabel.setWordWrap(True)
+        requiresRow.addWidget(requirementsLabel, 1)
+        requirementsEditor = QtWidgets.QWidget()
+        requirementsEditorLayout = QtWidgets.QHBoxLayout(requirementsEditor)
+        requirementsEditorLayout.setContentsMargins(0, 0, 0, 0)
+        requirementsEditorLayout.setSpacing(5)
+        requirementsEditor.hide()
+        requiresRow.addWidget(requirementsEditor, 1)
+        infoLayout.addLayout(requiresRow)
 
         smartRow = QtWidgets.QHBoxLayout()
-        smartRow.addWidget(sectionTitle("Smart microscopy"))
+        smartRow.setSpacing(7)
+        smartRow.addWidget(sectionTitle("Smart microscopy:"))
         smartRolesLabel = QtWidgets.QLabel("Not assigned")
         smartRolesLabel.setWordWrap(True)
         smartRow.addWidget(smartRolesLabel, 1)
         smartRolesButton = QtWidgets.QToolButton()
-        smartRolesButton.setText("✎")
+        smartRolesButton.setText("Manage…")
+        smartRolesButton.setAutoRaise(True)
         smartRolesButton.setToolTip(
             "Edit global smart-microscopy workflow mappings (saved separately from this preset)."
         )
         smartRow.addWidget(smartRolesButton)
-        detailLayout.addLayout(smartRow)
+        infoLayout.addLayout(smartRow)
 
-        requiresHeader = QtWidgets.QHBoxLayout()
-        requiresHeader.addWidget(sectionTitle("Requires"))
-        requiresHeader.addStretch(1)
-        editRequirementsButton = QtWidgets.QToolButton()
-        editRequirementsButton.setText("✎")
-        editRequirementsButton.setToolTip("Edit prerequisite presets")
-        requiresHeader.addWidget(editRequirementsButton)
-        detailLayout.addLayout(requiresHeader)
-        requirementsLabel = QtWidgets.QLabel("None")
-        requirementsLabel.setWordWrap(True)
-        detailLayout.addWidget(requirementsLabel)
-        requirementsEditor = QtWidgets.QWidget()
-        requirementsEditorLayout = QtWidgets.QFormLayout(requirementsEditor)
-        requirementsEditorLayout.setContentsMargins(0, 0, 0, 0)
-        requirementsEditor.hide()
-        detailLayout.addWidget(requirementsEditor)
+        descriptionRow = QtWidgets.QHBoxLayout()
+        descriptionRow.setSpacing(7)
+        descriptionRow.addWidget(sectionTitle("Description:"), 0, QtCore.Qt.AlignTop)
+        descriptionLabel = QtWidgets.QLabel("No description")
+        descriptionLabel.setWordWrap(True)
+        descriptionLabel.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        descriptionRow.addWidget(descriptionLabel, 1)
+        descriptionEditor = QtWidgets.QPlainTextEdit()
+        descriptionEditor.setPlaceholderText("Preset description")
+        descriptionEditor.setMaximumHeight(85)
+        descriptionEditor.hide()
+        self._applyPlainTextEditFont(descriptionEditor, dialogFont)
+        descriptionRow.addWidget(descriptionEditor, 1)
+        infoLayout.addLayout(descriptionRow)
+        infoLayout.addStretch(1)
 
-        separator = QtWidgets.QFrame()
-        separator.setFrameShape(QtWidgets.QFrame.HLine)
-        detailLayout.addWidget(separator)
-
+        settingsWidget = QtWidgets.QWidget()
+        settingsLayout = QtWidgets.QVBoxLayout(settingsWidget)
+        settingsLayout.setContentsMargins(4, 3, 4, 3)
+        settingsLayout.setSpacing(5)
         settingsHeader = QtWidgets.QHBoxLayout()
         settingsHeader.addWidget(sectionTitle("Controlled settings"))
         settingsHeader.addStretch(1)
-        addSettingsButton = BetterPushButton("+ Add settings")
+        addSettingsButton = BetterPushButton("Add settings…")
         addSettingsButton.setToolTip(
             "Add a permitted component; its current values will be captured when saving."
         )
@@ -602,7 +624,7 @@ class SetupModesWidget(Widget):
         detailsButton.setText("Details…")
         detailsButton.setToolTip("Show the full saved-state summary")
         settingsHeader.addWidget(detailsButton)
-        detailLayout.addLayout(settingsHeader)
+        settingsLayout.addLayout(settingsHeader)
 
         controlsTree = QtWidgets.QTreeWidget()
         controlsTree.setColumnCount(4)
@@ -613,9 +635,15 @@ class SetupModesWidget(Widget):
         controlsTree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
         controlsTree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
         controlsTree.header().setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        controlsTree.header().setStretchLastSection(False)
         controlsTree.header().setSectionResizeMode(3, QtWidgets.QHeaderView.Fixed)
-        controlsTree.header().resizeSection(3, 32)
-        detailLayout.addWidget(controlsTree, 1)
+        controlsTree.header().resizeSection(3, 24)
+        settingsLayout.addWidget(controlsTree, 1)
+        detailSplitter.addWidget(settingsWidget)
+        detailSplitter.setStretchFactor(0, 0)
+        detailSplitter.setStretchFactor(1, 1)
+        detailSplitter.setSizes([190, 390])
+        detailLayout.addWidget(detailSplitter, 1)
 
         # Details are read from saved payloads; the default view remains compact.
         stateSummary = QtWidgets.QPlainTextEdit()
@@ -624,17 +652,11 @@ class SetupModesWidget(Widget):
         footer = QtWidgets.QHBoxLayout()
         loadButton = BetterPushButton("Load preset")
         updateModeButton = BetterPushButton("Update from microscope…")
-        saveDraftButton = BetterPushButton("Save changes")
-        discardDraftButton = BetterPushButton("Discard")
-        saveDraftButton.hide()
-        discardDraftButton.hide()
         footer.addWidget(loadButton)
         footer.addWidget(updateModeButton)
-        footer.addWidget(saveDraftButton)
-        footer.addWidget(discardDraftButton)
         footer.addStretch(1)
         presetMoreButton = QtWidgets.QToolButton()
-        presetMoreButton.setText("More ▾")
+        presetMoreButton.setText("More…")
         presetMoreButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         presetMenu = QtWidgets.QMenu(presetMoreButton)
         duplicateAction = presetMenu.addAction("Duplicate preset…")
@@ -660,14 +682,13 @@ class SetupModesWidget(Widget):
             'groupLabel': groupLabel, 'nameLabel': nameLabel,
             'nameEditor': nameEditor, 'editPresetButton': editPresetButton,
             'activeLabel': activeLabel, 'shortcutLabel': shortcutLabel,
-            'shortcutEditor': shortcutEditor, 'datesButton': datesButton,
+            'shortcutEditor': shortcutEditor, 'updatedLabel': updatedLabel,
             'descriptionLabel': descriptionLabel, 'descriptionEditor': descriptionEditor,
-            'editDescriptionButton': editDescriptionButton,
             'smartRolesLabel': smartRolesLabel, 'smartRolesButton': smartRolesButton,
             'requirementsLabel': requirementsLabel,
             'requirementsEditor': requirementsEditor,
             'requirementsEditorLayout': requirementsEditorLayout,
-            'editRequirementsButton': editRequirementsButton,
+            'detailSplitter': detailSplitter,
             'controlsTree': controlsTree, 'addSettingsButton': addSettingsButton,
             'detailsButton': detailsButton, 'stateSummary': stateSummary,
             'loadButton': loadButton, 'updateModeButton': updateModeButton,
@@ -681,8 +702,6 @@ class SetupModesWidget(Widget):
         loadButton.clicked.connect(lambda: self._emitManagerAction(self.sigManagerLoadMode))
         updateModeButton.clicked.connect(lambda: self._emitManagerAction(self.sigManagerUpdateMode))
         editPresetButton.clicked.connect(lambda: self._beginManagerEdit())
-        editDescriptionButton.clicked.connect(lambda: self._beginManagerEdit('descriptionEditor'))
-        editRequirementsButton.clicked.connect(lambda: self._beginManagerEdit('requirementsEditor'))
         smartRolesButton.clicked.connect(self.sigSmartMicroscopyRoles)
         addSettingsButton.clicked.connect(self._showManagerAddSettings)
         saveDraftButton.clicked.connect(self._saveManagerDraft)
@@ -803,11 +822,15 @@ class SetupModesWidget(Widget):
                 status = (self._setupModeManagerStatuses.get(groupId)
                           if details["name"] == self._setupModeManagerSelectedNames.get(groupId)
                           else None)
-                prefix = ({'applied': '  ● ', 'modified': '  * ',
-                           'unverified': '  ? ', 'selected': '  · '}.get(status,
-                           '  ● ' if isActive else '    '))
+                # Text status instead of glyphs that render inconsistently
+                # across Qt platforms and fonts.
+                statusText = {
+                    'applied': 'Applied', 'modified': 'Modified',
+                    'unverified': 'Unverified', 'selected': 'Selected',
+                }.get(status, 'Applied' if isActive else '')
+                label = details.get("displayName") or details["name"]
                 item = QtWidgets.QListWidgetItem(
-                    prefix + (details.get("displayName") or details["name"])
+                    f'  {label} ({statusText})' if statusText else f'  {label}'
                 )
                 item.setData(QtCore.Qt.UserRole, details["name"])
                 item.setData(QtCore.Qt.UserRole + 1, groupId)
@@ -985,9 +1008,10 @@ class SetupModesWidget(Widget):
         widgets['descriptionEditor'].show()
         widgets['requirementsLabel'].hide()
         widgets['requirementsEditor'].show()
-        widgets['editPresetButton'].hide()
-        widgets['editDescriptionButton'].hide()
-        widgets['editRequirementsButton'].hide()
+        widgets['editPresetButton'].setText('Editing preset')
+        widgets['editPresetButton'].setEnabled(False)
+        widgets['updatedLabel'].hide()  # Give the inline editors more width.
+        widgets['activeLabel'].hide()
         widgets['addSettingsButton'].show()
         widgets['saveDraftButton'].show()
         widgets['discardDraftButton'].show()
@@ -1024,9 +1048,15 @@ class SetupModesWidget(Widget):
             index = combo.findData(required.get(groupId))
             if index >= 0:
                 combo.setCurrentIndex(index)
-            layout.addRow(group.get('label', groupId), combo)
+            label = QtWidgets.QLabel(f"{group.get('label', groupId)}:")
+            combo.setMinimumContentsLength(8)
+            combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMaximumWidth(165)
+            layout.addWidget(label)
+            layout.addWidget(combo, 1)
             combo.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
             self._managerRequirementCombos[groupId] = combo
+        layout.addStretch(1)
 
     def _managerValueEditor(self, row):
         spec = row.get('editor') or {}
@@ -1176,8 +1206,7 @@ class SetupModesWidget(Widget):
         if not widgets:
             return
         for key in ('nameLabel', 'shortcutLabel', 'descriptionLabel',
-                    'requirementsLabel', 'editPresetButton',
-                    'editDescriptionButton', 'editRequirementsButton',
+                    'requirementsLabel', 'editPresetButton', 'updatedLabel',
                     'loadButton', 'updateModeButton', 'presetMoreButton',
                     'smartRolesButton'):
             widgets[key].show()
@@ -1185,6 +1214,7 @@ class SetupModesWidget(Widget):
                     'requirementsEditor', 'addSettingsButton',
                     'saveDraftButton', 'discardDraftButton'):
             widgets[key].hide()
+        widgets['editPresetButton'].setText('Edit preset')
         for key in ('loadButton', 'updateModeButton', 'presetMoreButton',
                     'smartRolesButton', 'groupCombo', 'groupMenuButton',
                     'addGroupButton', 'newModeButton'):
@@ -1205,10 +1235,10 @@ class SetupModesWidget(Widget):
             self._setManagerViewMode()
         for button in widgets.get('actionButtons', ()):
             button.setEnabled(hasMode)
-        for key in ('editDescriptionButton', 'editRequirementsButton',
-                    'smartRolesButton', 'detailsButton'):
+        for key in ('smartRolesButton', 'detailsButton'):
             widgets[key].setEnabled(hasMode)
         widgets['nameLabel'].setText(details.get('name', 'Select a preset or create one'))
+        widgets['nameLabel'].setToolTip(details.get('name') or '')
         groupId = (details.get('groupId', 'general') if hasMode else
                    item.data(QtCore.Qt.UserRole + 1) if item is not None else None)
         groupCombo = widgets.get('groupCombo')
@@ -1235,9 +1265,13 @@ class SetupModesWidget(Widget):
             }.get(status, ''))
         widgets['groupLabel'].setText(details.get('groupLabel') or groupId or '—')
         widgets['shortcutLabel'].setText(details.get('shortcut') or 'None')
-        widgets['datesButton'].setToolTip(
+        updatedAt = str(details.get('updatedAt') or '')
+        widgets['updatedLabel'].setText(
+            f"Updated: {updatedAt.split('T', 1)[0]}" if updatedAt else "Updated: —"
+        )
+        widgets['updatedLabel'].setToolTip(
             f"Created: {details.get('createdAt') or 'Unknown'}\n"
-            f"Updated: {details.get('updatedAt') or 'Unknown'}"
+            f"Last updated: {updatedAt or 'Unknown'}"
         )
         description = details.get('description') or ''
         widgets['descriptionLabel'].setText(description or 'No description')
@@ -1306,7 +1340,16 @@ class SetupModesWidget(Widget):
                 if component not in removeShown:
                     removeShown.add(component)
                     remove = QtWidgets.QToolButton()
-                    remove.setText('×')
+                    # ASCII text, not an icon-font glyph.  A narrow borderless
+                    # column leaves the value editor the available width.
+                    remove.setText('x')
+                    remove.setAutoRaise(True)
+                    remove.setFixedSize(18, 18)
+                    remove.setStyleSheet('''
+                        QToolButton { border: 0; background: transparent;
+                                      padding: 0; margin: 0; }
+                        QToolButton:hover { color: palette(highlight); }
+                    ''')
                     remove.setToolTip(f'Stop controlling {component} in this preset')
                     remove.clicked.connect(lambda _checked=False, name=component:
                                            self._removeManagerComponent(name))
@@ -1315,6 +1358,7 @@ class SetupModesWidget(Widget):
             tree.setColumnHidden(3, True)
         else:
             tree.setColumnHidden(3, False)
+            tree.header().resizeSection(3, 24)
 
     def _showManagerStateDetails(self):
         modeName = self.getSetupModeManagerSelectedName()
