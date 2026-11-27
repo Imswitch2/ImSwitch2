@@ -1,5 +1,10 @@
 import time
 
+from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
+    LeicaSettlingPreferences, load_preferences, save_preferences,
+)
+
 from qtpy import QtCore
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
@@ -7,6 +12,8 @@ from imswitch.imcontrol.controller.basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
+    SetupModeComponentApplyResult,
     StatefulComponentMixin,
 )
 
@@ -28,7 +35,9 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
     setupModeApplyPriority = SetupModeApplyPriority.MICROSCOPE_STAND
     setupModeHardwareCritical = True
 
-    FLUO_SHUTTER_DELAY_MS = 800
+    FLUO_SHUTTER_DELAY_MS = 800  # default; configurable at runtime
+    STAND_MODE_ITEM = 'stand/mode'
+    FLUO_CONFIG_ITEM = 'stand/fluorescence_configuration'
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -39,6 +48,16 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         self._current_mode = "FLUO"
         self._deviceLifecycleListener = None
         self._current_port_side = "Left"
+        self._settle_token = 0
+        self._illumination_intended_on = True
+        try:
+            self._setup_name = str(configfiletools.loadOptions()[0] or 'default')
+            self._settling = load_preferences(self._setup_name)
+        except (ValueError, OSError, TypeError) as error:
+            self.__logger.warning(f'Using default Leica settling settings: {error}')
+            self._setup_name = getattr(self, '_setup_name', 'default')
+            self._settling = LeicaSettlingPreferences()
+        self._widget.sigSettlingSettingsRequested.connect(self.configureSettling)
 
         stand_manager = getattr(self._master, "standManager", None)
 
@@ -73,6 +92,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         getWidgetStatePersistence().register('LeicaStand', self)
 
     def closeEvent(self):
+        self._cancelPendingSettling()
         lifecycleService = getattr(self._master, "deviceLifecycleService", None)
         listener = getattr(self, "_deviceLifecycleListener", None)
         if lifecycleService is not None and listener is not None:
@@ -91,6 +111,8 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         self._invokeOnControllerThreadIfNeeded(self._refreshLifecycleConnectionState)
 
     def _refreshLifecycleConnectionState(self):
+        if self._manager is None or not self._manager.isConnected():
+            self._cancelPendingSettling()
         if self._manager is None:
             self._widget.setConnected(False)
             return
@@ -105,6 +127,124 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             "lastSelectedFluoCubeName": self._last_selected_fluo_cube_name,
             "portSide": self._current_port_side,
         }
+
+    # Two *semantic* items, not independent cube/port controls. Selecting the
+    # fluorescence pair never implicitly switches the stand to FLUO.
+    def getSetupModeStateItems(self):
+        return [
+            SetupModeStateItemSpec(
+                id=self.STAND_MODE_ITEM, label='Stand mode (FLUO / CS)',
+                section='Leica stand',
+                description='Mode switching also selects an optical cube; CS resets the port to Left.',
+                editor={'kind': 'enum', 'choices': [
+                    {'label': 'FLUO', 'value': 'FLUO'},
+                    {'label': 'CS', 'value': 'CS'},
+                ]},
+            ),
+            SetupModeStateItemSpec(
+                id=self.FLUO_CONFIG_ITEM, label='Fluorescence cube + port',
+                section='Leica stand',
+                description='Requires stand mode FLUO; cube and port are controlled together.',
+            ),
+        ]
+
+    def selectSetupModeStateItems(self, state: dict, *, selectedItems: list[str],
+                                  previousState: dict | None = None) -> dict:
+        source = state or {}
+        result = {}
+        if self.STAND_MODE_ITEM in selectedItems and 'mode' in source:
+            result['mode'] = source['mode']
+        if self.FLUO_CONFIG_ITEM in selectedItems:
+            for key in ('lastSelectedFluoCubeName', 'portSide'):
+                if key in source:
+                    result[key] = source[key]
+        return result
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        state = state or {}
+        result = {}
+        if 'mode' in state:
+            result[self.STAND_MODE_ITEM] = state['mode']
+        if 'lastSelectedFluoCubeName' in state or 'portSide' in state:
+            cube = state.get('lastSelectedFluoCubeName') or '—'
+            port = state.get('portSide') or '—'
+            result[self.FLUO_CONFIG_ITEM] = f'{cube} · {port}'
+        return result
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        updated = dict(state or {})
+        for name, value in values.items():
+            if name != self.STAND_MODE_ITEM:
+                raise ValueError('Fluorescence cube/port is edited by capturing the stand state')
+            if value not in ('FLUO', 'CS'):
+                raise ValueError('Invalid Leica stand mode')
+            updated['mode'] = value
+        return updated
+
+    def applySetupModeState(self, state: dict, *, applyMode: ComponentStateApplyMode,
+                            selectedItems=None):
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        selected = set(selectedItems)
+        unknown = selected - {self.STAND_MODE_ITEM, self.FLUO_CONFIG_ITEM}
+        if unknown:
+            return SetupModeComponentApplyResult(
+                failed=True, failureReason=f'Unknown Leica controls: {sorted(unknown)}')
+        if applyMode == ComponentStateApplyMode.STARTUP_RESTORE:
+            # Restore remembered fluorescence configuration passively; never
+            # move physical hardware from startup persistence.
+            if self.FLUO_CONFIG_ITEM in selected:
+                self._restoreRememberedFluorescence(state)
+            return []
+        if self._manager is None or not self._manager.isConnected():
+            return SetupModeComponentApplyResult(
+                failed=True, failureReason='Leica stand is disconnected')
+        try:
+            mode_selected = self.STAND_MODE_ITEM in selected
+            fluo_selected = self.FLUO_CONFIG_ITEM in selected
+            name = port = None
+            if fluo_selected:
+                name = state.get('lastSelectedFluoCubeName')
+                port = state.get('portSide')
+                if name not in self._cube_name_to_slot or name == 'EMP_BF':
+                    raise ValueError(f'Unknown fluorescence cube {name!r}')
+                if port not in ('Left', 'Right'):
+                    raise ValueError(f'Invalid fluorescence port {port!r}')
+            mode = state.get('mode') if mode_selected else self._current_mode
+            if fluo_selected and mode != 'FLUO':
+                raise ValueError('Fluorescence cube/port requires FLUO; '
+                                 'add a Requires dependency establishing FLUO')
+            if mode_selected:
+                if mode == 'FLUO':
+                    if fluo_selected:
+                        self._last_selected_fluo_cube_name = name
+                        self._widget.setCurrentCube(name)
+                    self._performFluoModeTransition(
+                        raiseOnError=True, waitForShutter=True,
+                        portSide=port if fluo_selected else None,
+                    )
+                elif mode == 'CS':
+                    self._performCSModeTransition(
+                        raiseOnError=True, waitForCompletion=True,
+                    )
+                else:
+                    raise ValueError(f'Invalid Leica stand mode: {mode!r}')
+            elif fluo_selected:
+                self._applyFluoConfiguration(name, port, wait=True)
+        except Exception as error:
+            return SetupModeComponentApplyResult(
+                failed=True, failureReason=f'Leica stand control failed: {error}')
+        return []
+
+    def _restoreRememberedFluorescence(self, state):
+        cube = (state or {}).get('lastSelectedFluoCubeName')
+        if cube in getattr(self, '_cube_name_to_slot', {}):
+            self._last_selected_fluo_cube_name = cube
+            self._widget.setCurrentCube(cube)
+        port = (state or {}).get('portSide')
+        if port in ('Left', 'Right'):
+            self._current_port_side = port
+            self._widget.setCurrentPortSide(port)
 
     def applyComponentState(
         self,
@@ -193,16 +333,12 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         try:
             if mode == "FLUO":
                 self._performFluoModeTransition(
-                    raiseOnError=True,
-                    waitForShutter=True,
+                    raiseOnError=True, waitForShutter=True, portSide=valid_port,
                 )
             else:  # mode == "CS"
-                self._performCSModeTransition(raiseOnError=True)
-
-            # Port side is an independent saved selection.  Apply it after the
-            # mode transition because CS mode itself normalizes the port to Left.
-            if valid_port is not None:
-                self.setPortSideByName(valid_port, raiseOnError=True)
+                self._performCSModeTransition(
+                    raiseOnError=True, waitForCompletion=True, portSide=valid_port,
+                )
         except Exception as e:
             self.__logger.error(f"Failed to switch Leica stand to {mode}: {e}")
             self._widget.setConnected(self._manager.isConnected())
@@ -265,7 +401,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
     def _connect_widget_signals(self):
         self._widget.sigModeChanged.connect(self.setMode)
         self._widget.sigCubeChanged.connect(self.setCubeByName)
-        self._widget.sigPortSideChanged.connect(self.setPortSideByName)
+        self._widget.sigPortSideChanged.connect(self._onPortSideChanged)
 
     def _init_widget(self):
         fluo_cubes = [
@@ -312,131 +448,265 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
 
         return None
 
-    def _performFluoModeTransition(
-        self,
-        *,
-        raiseOnError=False,
-        waitForShutter=False,
-    ):
-        """Run the normal widget FLUO transition.
+    def configureSettling(self):
+        """Change the settling policy immediately; persist outside Setup Modes."""
+        selected = self._widget.editSettlingPreferences(self._settlingPolicy())
+        if selected is None:
+            return
+        try:
+            save_preferences(self._setup_name, selected)
+        except (OSError, ValueError) as error:
+            self._setSettlingStatus(f'Cannot save Leica settling settings: {error}', error=True)
+            return
+        self._settling = selected
+        self._setSettlingStatus(f'Settling: {selected.method} (applies to next movement)')
 
-        ``waitForShutter`` is used by setup-mode application so the delayed
-        shutter operation completes before the apply is reported successful.
-        Interactive use keeps the existing non-blocking QTimer behavior.
+    def _settlingPolicy(self):
+        return getattr(self, '_settling', LeicaSettlingPreferences())
+
+    def _setSettlingStatus(self, message='', *, error=False):
+        setter = getattr(self._widget, 'setSettlingStatus', None)
+        if callable(setter):
+            setter(message, error=error)
+        if error:
+            self.__logger.warning(message)
+
+    def _cancelPendingSettling(self):
+        self._settle_token = getattr(self, '_settle_token', 0) + 1
+        return self._settle_token
+
+    def _cubeMatches(self, expected_slot):
+        """Only cube readback is understood here; never guess motor status."""
+        getter = getattr(self._manager, 'getCube', None)
+        if not callable(getter):
+            raise RuntimeError('Leica cube readback is unavailable; use fixed-delay settling')
+        actual = getter()
+        if actual is None:
+            raise RuntimeError('Leica cube readback returned no position')
+        # Drivers can return slot numbers, or configured cube names.
+        name = getattr(self, '_cube_slot_to_name', {}).get(expected_slot)
+        return str(actual) == str(expected_slot) or (name is not None and str(actual) == str(name))
+
+    def _settleReadback(self, token, expected_slot, *, blocking, restore_shutter):
+        policy = self._settlingPolicy()
+        if expected_slot is None:
+            raise RuntimeError('Cannot verify Leica movement: no target cube position')
+        started = time.monotonic()
+        stable_since = None
+
+        def inspect():
+            nonlocal stable_since
+            if token != self._settle_token:
+                raise RuntimeError('Leica movement superseded by a newer command')
+            if self._manager is None or not self._manager.isConnected():
+                raise RuntimeError('Leica disconnected while waiting for movement')
+            now = time.monotonic()
+            if self._cubeMatches(expected_slot):
+                if stable_since is None:
+                    stable_since = now
+                if (now - stable_since) * 1000 >= policy.stable_ms:
+                    return True
+            else:
+                stable_since = None
+            if (now - started) * 1000 >= policy.readback_timeout_ms:
+                raise TimeoutError('Leica cube did not confirm the requested position before timeout')
+            return False
+
+        if blocking:
+            while not inspect():
+                self._sleepPumpingEvents(policy.poll_interval_ms / 1000.0)
+            self._finishSettling(token, restore_shutter)
+        else:
+            def poll():
+                if token != self._settle_token:
+                    return
+                try:
+                    if inspect():
+                        self._finishSettling(token, restore_shutter)
+                        return
+                except Exception as error:
+                    self._setSettlingStatus(f'Leica settling failed: {error}', error=True)
+                    return
+                QtCore.QTimer.singleShot(policy.poll_interval_ms, poll)
+            QtCore.QTimer.singleShot(policy.poll_interval_ms, poll)
+
+    def _finishSettling(self, token, restore_shutter):
+        if token != self._settle_token:
+            return
+        if self._manager is None or not self._manager.isConnected():
+            raise RuntimeError('Leica disconnected during settling')
+        if restore_shutter:
+            self._finishSetFluoMode(raiseOnError=True)
+        self._setSettlingStatus('')
+
+    def _settleMovement(self, expected_slot, *, blocking=False, restore_shutter=False):
+        token = self._cancelPendingSettling()
+        policy = self._settlingPolicy()
+        if policy.method == 'readback':
+            self._settleReadback(token, expected_slot, blocking=blocking,
+                                 restore_shutter=restore_shutter)
+            return
+        if blocking:
+            self._sleepPumpingEvents(policy.delay_ms / 1000.0)
+            if token != self._settle_token:
+                raise RuntimeError('Leica settling was superseded by another command')
+            self._finishSettling(token, restore_shutter)
+        else:
+            def finish():
+                if token != self._settle_token:
+                    return
+                try:
+                    self._finishSettling(token, restore_shutter)
+                except Exception as error:
+                    self._setSettlingStatus(f'Leica illumination restore failed: {error}', error=True)
+            QtCore.QTimer.singleShot(policy.delay_ms, finish)
+
+    def _shutterWasOn(self):
+        """Preserve an intentionally closed shutter when the driver can tell us.
+
+        With older drivers lacking shutter readback, the best available hint is
+        the controller's last commanded intent. External shutter control cannot
+        be identified until the driver exposes its readback.
         """
-        if not self._manager.isConnected():
+        getter = getattr(self._manager, 'getILshutter', None)
+        if callable(getter):
+            try:
+                observed = getter()
+                if observed in (0, 1, False, True):
+                    return bool(observed)
+                if isinstance(observed, str) and observed.strip() in ('0', '1'):
+                    return observed.strip() == '1'
+            except Exception as error:
+                self.__logger.warning(f'Leica shutter readback unavailable: {error}')
+        return getattr(self, '_illumination_intended_on', True)
+
+    def _performFluoModeTransition(self, *, raiseOnError=False,
+                                   waitForShutter=False, portSide=None):
+        """Establish FLUO path and reopen illumination only after settling."""
+        if self._manager is None or not self._manager.isConnected():
             self._widget.setConnected(False)
             if raiseOnError:
-                raise RuntimeError("Leica stand is not connected")
+                raise RuntimeError('Leica stand is not connected')
             return
-
-        self._safe_call(self._manager.setCS, raiseOnError=raiseOnError)
-
-        cube_name = self._get_selected_fluo_cube_name()
-        if cube_name:
-            slot = self._cube_name_to_slot.get(cube_name)
-            if slot:
-                self._safe_call(
-                    self._manager.setCube,
-                    slot,
-                    raiseOnError=raiseOnError,
-                )
-
-        self._safe_call(
-            self._manager.setILFieldDiaphragm,
-            12,
-            raiseOnError=raiseOnError,
-        )
-        self._safe_call(self._manager.setCameraPort, raiseOnError=raiseOnError)
-
-        if waitForShutter:
-            self._sleepPumpingEvents(self.FLUO_SHUTTER_DELAY_MS / 1000.0)
-            self._finishSetFluoMode(raiseOnError=raiseOnError)
-        else:
-            QtCore.QTimer.singleShot(
-                self.FLUO_SHUTTER_DELAY_MS,
-                self._finishSetFluoMode,
-            )
-
-        self._current_mode = "FLUO"
-        self._widget.setMode(self._current_mode)
+        self._cancelPendingSettling()
+        try:
+            # Keep the existing, hardware-tested FLUO transition commands.
+            self._safe_call(self._manager.setCS, raiseOnError=True)
+            name = self._get_selected_fluo_cube_name()
+            slot = self._cube_name_to_slot.get(name) if name else None
+            if slot is not None:
+                self._safe_call(self._manager.setCube, slot, raiseOnError=True)
+            self._safe_call(self._manager.setILFieldDiaphragm, 12, raiseOnError=True)
+            self._safe_call(self._manager.setCameraPort, raiseOnError=True)
+            if portSide is not None:
+                self.setPortSideByName(portSide, raiseOnError=True)
+            self._settleMovement(slot, blocking=waitForShutter, restore_shutter=True)
+        except Exception as error:
+            self._setSettlingStatus(f'Leica FLUO transition failed: {error}', error=True)
+            if raiseOnError:
+                raise
+            return
+        self._current_mode = 'FLUO'
+        self._illumination_intended_on = True
+        self._widget.setMode('FLUO')
 
     def setFluoMode(self):
         return self._performFluoModeTransition()
 
     def _finishSetFluoMode(self, *, raiseOnError=False):
-        if not self._manager.isConnected():
+        if self._manager is None or not self._manager.isConnected():
             self._widget.setConnected(False)
             if raiseOnError:
-                raise RuntimeError(
-                    "Leica stand disconnected before opening illumination shutter"
-                )
+                raise RuntimeError('Leica disconnected before illumination restoration')
             return
+        self._safe_call(self._manager.setILshutter, 1, raiseOnError=raiseOnError)
 
-        self._safe_call(
-            self._manager.setILshutter,
-            1,
-            raiseOnError=raiseOnError,
-        )
-
-    def _performCSModeTransition(self, *, raiseOnError=False):
-        """Run the normal widget CS transition."""
-        if not self._manager.isConnected():
+    def _performCSModeTransition(self, *, raiseOnError=False,
+                                 waitForCompletion=False, portSide=None):
+        if self._manager is None or not self._manager.isConnected():
             self._widget.setConnected(False)
             if raiseOnError:
-                raise RuntimeError("Leica stand is not connected")
+                raise RuntimeError('Leica stand is not connected')
             return
-
-        self._safe_call(self._manager.setCS, raiseOnError=raiseOnError)
-
-        if "EMP_BF" in self._cube_name_to_slot:
-            self._safe_call(
-                self._manager.setCube,
-                self._cube_name_to_slot["EMP_BF"],
-                raiseOnError=raiseOnError,
-            )
-
-        self._safe_call(self._manager.setCameraPort, raiseOnError=raiseOnError)
-        self._safe_call(self._manager.setMagnScan, raiseOnError=raiseOnError)
-
-        self._widget.setCurrentPortSide("Left")
-        self._current_port_side = "Left"
-
-        self._current_mode = "CS"
-        self._widget.setMode(self._current_mode)
+        self._cancelPendingSettling()
+        try:
+            self._safe_call(self._manager.setCS, raiseOnError=True)
+            slot = self._cube_name_to_slot.get('EMP_BF')
+            if slot is not None:
+                self._safe_call(self._manager.setCube, slot, raiseOnError=True)
+            self._safe_call(self._manager.setCameraPort, raiseOnError=True)
+            self._safe_call(self._manager.setMagnScan, raiseOnError=True)
+            self._widget.setCurrentPortSide('Left')
+            self._current_port_side = 'Left'
+            if portSide is not None:
+                self.setPortSideByName(portSide, raiseOnError=True)
+            self._settleMovement(slot, blocking=waitForCompletion, restore_shutter=False)
+        except Exception as error:
+            self._setSettlingStatus(f'Leica CS transition failed: {error}', error=True)
+            if raiseOnError:
+                raise
+            return
+        self._current_mode = 'CS'
+        self._illumination_intended_on = False
+        self._widget.setMode('CS')
 
     def setCSMode(self):
         return self._performCSModeTransition()
 
-    def setCubeByName(self, cube_name):
-        if cube_name not in self._cube_name_to_slot:
-            return
-
+    def _applyFluoConfiguration(self, cube_name, port, *, wait=False, setPort=True):
+        if self._current_mode != 'FLUO':
+            raise RuntimeError('Fluorescence configuration requires FLUO mode')
+        slot = self._cube_name_to_slot[cube_name]
+        shutter_was_on = self._shutterWasOn()
+        self._cancelPendingSettling()
+        self._safe_call(self._manager.setCube, slot, raiseOnError=True)
+        if setPort:
+            self.setPortSideByName(port, raiseOnError=True)
         self._last_selected_fluo_cube_name = cube_name
+        self._widget.setCurrentCube(cube_name)
+        self._settleMovement(slot, blocking=wait, restore_shutter=shutter_was_on)
 
-        if self._current_mode == "FLUO" and self._manager.isConnected():
-            slot = self._cube_name_to_slot[cube_name]
-            self._safe_call(self._manager.setCube, slot)
+    def setCubeByName(self, cube_name):
+        if cube_name not in self._cube_name_to_slot or cube_name == 'EMP_BF':
+            return
+        if self._manager is None or not self._manager.isConnected():
+            self._last_selected_fluo_cube_name = cube_name
+            return
+        if self._current_mode != 'FLUO':
+            self._last_selected_fluo_cube_name = cube_name
+            return
+        try:
+            self._applyFluoConfiguration(cube_name, self._current_port_side, wait=False, setPort=False)
+        except Exception as error:
+            self._setSettlingStatus(f'Leica cube change failed: {error}', error=True)
+
+    def _onPortSideChanged(self, value):
+        if self._manager is None or not self._manager.isConnected():
+            return
+        try:
+            should_restore = self._current_mode == 'FLUO' and self._shutterWasOn()
+            self._cancelPendingSettling()
+            self.setPortSideByName(value, raiseOnError=True)
+            slot = self._cube_name_to_slot.get(self._get_selected_fluo_cube_name())
+            if self._current_mode == 'CS':
+                slot = self._cube_name_to_slot.get('EMP_BF')
+            self._settleMovement(slot, blocking=False, restore_shutter=should_restore)
+        except Exception as error:
+            self._setSettlingStatus(f'Leica port change failed: {error}', error=True)
 
     def setPortSideByName(self, value, *, raiseOnError=False):
-        if not self._manager.isConnected():
+        if self._manager is None or not self._manager.isConnected():
             self._widget.setConnected(False)
             if raiseOnError:
-                raise RuntimeError("Leica stand is not connected")
+                raise RuntimeError('Leica stand is not connected')
             return
-
-        if value == "Left":
-            self._safe_call(
-                self._manager.setMagnScan,
-                raiseOnError=raiseOnError,
-            )
-        elif value == "Right":
-            self._safe_call(
-                self._manager.setMagn1,
-                raiseOnError=raiseOnError,
-            )
+        if value == 'Left':
+            self._safe_call(self._manager.setMagnScan, raiseOnError=raiseOnError)
+        elif value == 'Right':
+            self._safe_call(self._manager.setMagn1, raiseOnError=raiseOnError)
         else:
+            if raiseOnError:
+                raise ValueError(f'Invalid Leica port: {value!r}')
             return
-
         self._current_port_side = value
         self._widget.setCurrentPortSide(value)

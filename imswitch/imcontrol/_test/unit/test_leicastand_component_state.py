@@ -61,10 +61,21 @@ def controller(mock_manager, mock_widget):
         _cube_name_to_slot={"DAPI": 1, "FITC": 2, "EMP_BF": 6},
         _LeicaStandController__logger=Mock(),
         FLUO_SHUTTER_DELAY_MS=LeicaStandController.FLUO_SHUTTER_DELAY_MS,
+        STAND_MODE_ITEM=LeicaStandController.STAND_MODE_ITEM,
+        FLUO_CONFIG_ITEM=LeicaStandController.FLUO_CONFIG_ITEM,
+        _settle_token=0,
+        _illumination_intended_on=True,
     )
 
     method_names = (
         "getComponentState",
+        "getSetupModeStateItems", "selectSetupModeStateItems",
+        "getSetupModeStateItemValues", "patchSetupModeStateItemValues",
+        "applySetupModeState", "_restoreRememberedFluorescence",
+        "_settlingPolicy", "_setSettlingStatus", "_cancelPendingSettling",
+        "_cubeMatches", "_settleReadback", "_finishSettling",
+        "_settleMovement", "_shutterWasOn", "_applyFluoConfiguration",
+        "_onPortSideChanged",
         "applyComponentState",
         "describeComponentState",
         "getComponentStateHazards",
@@ -485,3 +496,154 @@ def test_leicastand_apply_ordering_and_hardware_components():
         == SetupModeApplyPriority.MICROSCOPE_STAND
     )
     assert LeicaStandController.setupModeHardwareCritical is True
+
+# Setup Mode v2: two semantic controls with a FLUO compatibility boundary.
+
+def test_leica_granular_items_are_mode_and_atomic_fluorescence_pair(controller):
+    items = LeicaStandController.getSetupModeStateItems(controller)
+    assert [item.id for item in items] == [
+        'stand/mode', 'stand/fluorescence_configuration',
+    ]
+    saved = controller.getComponentState()
+    assert controller.selectSetupModeStateItems(
+        saved, selectedItems=['stand/mode'],
+    ) == {'mode': 'FLUO'}
+    assert controller.selectSetupModeStateItems(
+        saved, selectedItems=['stand/fluorescence_configuration'],
+    ) == {'lastSelectedFluoCubeName': 'FITC', 'portSide': 'Left'}
+    assert controller.getSetupModeStateItemValues(saved)[
+        'stand/fluorescence_configuration'
+    ] == 'FITC · Left'
+
+
+def test_fluorescence_pair_rejects_cs_without_switching(controller, mock_manager):
+    from imswitch.imcontrol.controller.basecontrollers import SetupModeComponentApplyResult
+    controller._current_mode = 'CS'
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_configuration'],
+    )
+    assert isinstance(result, SetupModeComponentApplyResult)
+    assert result.failed
+    assert 'requires FLUO' in result.failureReason
+    mock_manager.setCube.assert_not_called()
+    mock_manager.setCS.assert_not_called()
+
+
+def test_fluorescence_pair_applies_without_reapplying_mode(controller, mock_manager):
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_configuration'],
+    )
+    assert result == []
+    mock_manager.setCS.assert_not_called()
+    mock_manager.setCube.assert_called_once_with(1)
+    mock_manager.setMagn1.assert_called_once_with()
+    mock_manager.setILshutter.assert_called_once_with(1)
+    assert controller._current_mode == 'FLUO'
+
+
+def test_two_items_apply_one_fluo_transition(controller, mock_manager):
+    controller._current_mode = 'CS'
+    result = controller.applySetupModeState(
+        {'mode': 'FLUO', 'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/mode', 'stand/fluorescence_configuration'],
+    )
+    assert result == []
+    mock_manager.setCS.assert_called_once_with()
+    mock_manager.setCube.assert_called_once_with(1)
+    mock_manager.setMagn1.assert_called_once_with()
+    mock_manager.setILshutter.assert_called_once_with(1)
+
+
+def test_cube_change_restores_shutter_after_delay(controller, mock_manager, monkeypatch):
+    from qtpy import QtCore
+    callbacks = []
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda delay, callback: callbacks.append((delay, callback)))
+    controller.setCubeByName('DAPI')
+    mock_manager.setILshutter.assert_not_called()
+    assert callbacks and callbacks[-1][0] == 800
+    callbacks[-1][1]()
+    mock_manager.setILshutter.assert_called_once_with(1)
+
+
+def test_rapid_cube_or_mode_switch_cancels_old_shutter_reopen(controller, mock_manager, monkeypatch):
+    from qtpy import QtCore
+    callbacks = []
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda delay, callback: callbacks.append(callback))
+    controller.setCubeByName('DAPI')
+    earlier = callbacks[-1]
+    controller.setCSMode()
+    earlier()
+    assert controller._current_mode == 'CS'
+    mock_manager.setILshutter.assert_not_called()
+
+
+def test_intentionally_closed_shutter_is_not_reopened_by_cube_change(controller, mock_manager, monkeypatch):
+    from qtpy import QtCore
+    mock_manager.getILshutter.return_value = 0
+    callbacks = []
+    monkeypatch.setattr(QtCore.QTimer, 'singleShot', lambda delay, callback: callbacks.append(callback))
+    controller.setCubeByName('DAPI')
+    callbacks[-1]()
+    mock_manager.setILshutter.assert_not_called()
+
+
+def test_readback_waits_for_stable_cube_and_reopens(controller, mock_manager, monkeypatch):
+    import importlib
+    from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+    module = importlib.import_module('imswitch.imcontrol.controller.controllers.LeicaStandController')
+    clock = [0.]
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    controller._sleepPumpingEvents = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+    controller._settling = LeicaSettlingPreferences(
+        method='readback', readback_timeout_ms=500, poll_interval_ms=50, stable_ms=100,
+    )
+    mock_manager.getCube.return_value = 1
+    # Exercise the blocking Setup Mode path without a Qt event loop.
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Left'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_configuration'],
+    )
+    assert result == []
+    assert clock[0] >= 0.1
+    mock_manager.setILshutter.assert_called_once_with(1)
+
+
+def test_readback_timeout_never_reopens_shutter(controller, mock_manager, monkeypatch):
+    import importlib
+    from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+    module = importlib.import_module('imswitch.imcontrol.controller.controllers.LeicaStandController')
+    clock = [0.]
+    monkeypatch.setattr(module, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
+    controller._sleepPumpingEvents = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+    controller._settling = LeicaSettlingPreferences(
+        method='readback', readback_timeout_ms=200, poll_interval_ms=50, stable_ms=100,
+    )
+    mock_manager.getCube.return_value = 6  # never arrives at requested DAPI=1
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Left'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_configuration'],
+    )
+    assert result.failed
+    assert 'timeout' in result.failureReason.lower()
+    mock_manager.setILshutter.assert_not_called()
+
+
+def test_leica_settling_preferences_persist_per_setup(tmp_path):
+    from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
+        LeicaSettlingPreferences, load_preferences, save_preferences,
+    )
+    path = tmp_path / 'leica.json'
+    custom = LeicaSettlingPreferences(method='readback', stable_ms=250)
+    save_preferences('Monalisa2', custom, path=path)
+    assert load_preferences('Monalisa2', path=path) == custom
+    assert load_preferences('Other', path=path) == LeicaSettlingPreferences()
+    with pytest.raises(ValueError):
+        save_preferences('Other', LeicaSettlingPreferences(method='unsupported'), path=path)
+    assert load_preferences('Monalisa2', path=path) == custom

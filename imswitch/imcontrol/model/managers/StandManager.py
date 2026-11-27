@@ -152,6 +152,20 @@ class StandManager(ABC):
         getter = getattr(self._subManager, "getAvailableCubes", None)
         return getter() if callable(getter) else {}
 
+    def getCube(self):
+        """Reported cube slot, if the driver supports reading it."""
+        getter = getattr(self._subManager, 'getCube', None)
+        if not callable(getter):
+            return None
+        return getter()
+
+    def getILshutter(self):
+        """Read the shutter if supported; None means the state is unknown."""
+        getter = getattr(self._subManager, 'getILshutter', None)
+        if not callable(getter):
+            return None
+        return getter()
+
     def setCube(self, slot):
         if self._subManager is not None:
             return self._subManager.setCube(slot)

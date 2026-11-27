@@ -9,6 +9,7 @@ class LeicaStandWidget(Widget):
     sigModeChanged = QtCore.Signal(str)
     sigCubeChanged = QtCore.Signal(str)
     sigPortSideChanged = QtCore.Signal(str)
+    sigSettlingSettingsRequested = QtCore.Signal()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -26,6 +27,16 @@ class LeicaStandWidget(Widget):
         font.setPointSize(font.pointSize() + 4)
         title.setFont(font)
         title.setContentsMargins(0, 6, 0, 2)
+
+        self.settingsButton = QtWidgets.QToolButton()
+        self.settingsButton.setText('⚙')
+        self.settingsButton.setToolTip('Leica movement settling settings…')
+        self.settingsButton.setAutoRaise(True)
+        titleRow = QtWidgets.QHBoxLayout()
+        titleRow.setContentsMargins(0, 0, 0, 0)
+        titleRow.addWidget(title)
+        titleRow.addStretch(1)
+        titleRow.addWidget(self.settingsButton)
 
         # Thin separator
         separator = QtWidgets.QFrame()
@@ -154,22 +165,27 @@ class LeicaStandWidget(Widget):
 
         controlsWidget = QtWidgets.QWidget()
         controlsWidget.setLayout(controlsLayout)
+        self._standControls = controlsWidget
 
         # Root layout
         mainLayout = QtWidgets.QVBoxLayout()
         mainLayout.setContentsMargins(6, 6, 6, 6)
         mainLayout.setSpacing(6)
 
-        mainLayout.addWidget(title)
+        mainLayout.addLayout(titleRow)
         mainLayout.addWidget(separator)
         mainLayout.addWidget(controlsWidget)
+        self.settleStatus = QtWidgets.QLabel('')
+        self.settleStatus.setWordWrap(True)
+        self.settleStatus.hide()
+        mainLayout.addWidget(self.settleStatus)
         mainLayout.addStretch(1)
 
         self.setLayout(mainLayout)
 
         # Important: wide but compact vertically
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Maximum)
-        self.setMaximumHeight(95)
+        self.setMaximumHeight(125)
 
         self.setConnected(False)
 
@@ -179,9 +195,11 @@ class LeicaStandWidget(Widget):
 
         self.cubeCombo.currentTextChanged.connect(self.sigCubeChanged)
         self.portCombo.currentTextChanged.connect(self.sigPortSideChanged)
+        self.settingsButton.clicked.connect(lambda *_: self.sigSettlingSettingsRequested.emit())
 
     def setConnected(self, connected):
-        self.setEnabled(bool(connected))
+        # Settling preferences remain accessible even while the stand is disconnected.
+        self._standControls.setEnabled(bool(connected))
 
     # def setMode(self, mode):
     #     self.modeCombo.blockSignals(True)
@@ -232,3 +250,77 @@ class LeicaStandWidget(Widget):
         if idx >= 0:
             self.portCombo.setCurrentIndex(idx)
         self.portCombo.blockSignals(False)
+    def setSettlingStatus(self, message: str = '', *, error: bool = False):
+        self.settleStatus.setText(message)
+        self.settleStatus.setVisible(bool(message))
+        self.settleStatus.setToolTip(message)
+        self.settleStatus.setStyleSheet('color: #dc8348;' if error else '')
+
+    def editSettlingPreferences(self, current):
+        """Return validated preferences, or None if the dialog is cancelled."""
+        from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle('Leica stand — movement settling')
+        form = QtWidgets.QFormLayout(dialog)
+        method = QtWidgets.QComboBox(dialog)
+        method.addItem('Fixed settling delay', 'delay')
+        method.addItem('Wait for cube readback (experimental)', 'readback')
+        method.setCurrentIndex(0 if current.method == 'delay' else 1)
+        form.addRow('Strategy:', method)
+
+        def spin(value, low, high):
+            control = QtWidgets.QSpinBox(dialog)
+            control.setRange(low, high)
+            control.setSuffix(' ms')
+            control.setValue(value)
+            return control
+
+        delay = spin(current.delay_ms, 0, 10000)
+        timeout = spin(current.readback_timeout_ms, 100, 30000)
+        interval = spin(current.poll_interval_ms, 20, 1000)
+        margin = spin(current.stable_ms, 0, 5000)
+        form.addRow('Fixed delay:', delay)
+        form.addRow('Readback timeout:', timeout)
+        form.addRow('Polling interval:', interval)
+        form.addRow('Stable / extra settling time:', margin)
+
+        explanation = QtWidgets.QLabel(
+            'Readback checks the reported fluorescence cube position; it does not prove '
+            'that every stand motor has physically stopped. If readback times out, '
+            'illumination will not be reopened. Use a settling margin for safety.', dialog)
+        explanation.setWordWrap(True)
+        form.addRow(explanation)
+
+        def update_fields():
+            fixed = method.currentData() == 'delay'
+            delay.setEnabled(fixed)
+            for control in (timeout, interval, margin):
+                control.setEnabled(not fixed)
+
+        method.currentIndexChanged.connect(update_fields)
+        update_fields()
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel, dialog)
+        def chosen():
+            return LeicaSettlingPreferences(
+                method=str(method.currentData()), delay_ms=delay.value(),
+                readback_timeout_ms=timeout.value(), poll_interval_ms=interval.value(),
+                stable_ms=margin.value(),
+            ).validated()
+
+        def accept_valid_settings():
+            try:
+                chosen()
+            except ValueError as error:
+                QtWidgets.QMessageBox.warning(dialog, 'Invalid settling settings', str(error))
+                return
+            dialog.accept()
+
+        buttons.accepted.connect(accept_valid_settings)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        execute = getattr(dialog, 'exec', None) or dialog.exec_
+        if execute() != QtWidgets.QDialog.Accepted:
+            return None
+        return chosen()
