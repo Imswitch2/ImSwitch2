@@ -58,6 +58,7 @@ class SetupModesController(ImConWidgetController):
             self._widget.sigGroupUpdateMode.connect(self.updateGroupMode)
         self._widget.sigInspectModes.connect(self.inspectModes)
         self._widget.sigManagerLoadMode.connect(self.loadModeFromManager)
+        self._widget.sigManagerSaveDraft.connect(self.saveManagerPresetDraft)
         self._widget.sigManagerUpdateMode.connect(self._updateModeByName)
         self._widget.sigManagerComponentsMode.connect(self.editModeComponents)
         self._widget.sigManagerEditDescription.connect(self.editDescriptionByName)
@@ -253,6 +254,50 @@ class SetupModesController(ImConWidgetController):
         if not modeName:
             return
         self._applyMode(modeName, source="manager")
+
+    def saveManagerPresetDraft(self, modeName, draft):
+        """Commit all local edits through one backend validation/write path."""
+        if not self._setupModeController or not modeName:
+            return
+        newName = str(draft.get('name') or '').strip()
+        shortcut = self._normalizeShortcut(draft.get('shortcut'))
+        if not newName:
+            self._widget.showError('Save preset', 'Preset name cannot be empty.')
+            return
+        if not self._ensureShortcutAvailable(shortcut, modeName):
+            return
+        if (newName != modeName and getattr(self, '_setupInfo', None) is not None
+                and self._summarizeSmartModeRoles(modeName)):
+            self._widget.showError(
+                'Rename preset',
+                'This preset is used by Smart Microscopy workflows. Remove or reassign '
+                'those global roles first, then rename the preset. The role mappings '
+                'are stored separately and are not part of this draft.',
+            )
+            return
+        try:
+            saved = self._setupModeController.saveSetupModePresetEdits(
+                modeName,
+                name=newName,
+                description=draft.get('description', ''),
+                shortcut=shortcut,
+                requires=draft.get('requires') or {},
+                includedComponents=draft.get('includedComponents') or [],
+                itemValues=draft.get('itemValues') or [],
+                expectedUpdatedAt=draft.get('expectedUpdatedAt'),
+                expectedRevision=draft.get('expectedRevision'),
+            )
+        except Exception as exc:
+            self._logger.error('Could not save manager draft for %s', modeName)
+            self._logger.error(traceback.format_exc())
+            self._widget.showError('Save preset changes', str(exc))
+            return
+        self._clearActiveMode(modeName)
+        if newName != modeName:
+            self._renameActiveMode(modeName, newName)
+        self._widget.finishManagerDraft()
+        self.refreshModes(newName)
+        self._refreshModeManager(newName)
 
     def editModeComponents(self, modeName):
         if not modeName or self._setupModeController is None:
@@ -699,6 +744,7 @@ class SetupModesController(ImConWidgetController):
             "Smart microscopy role configuration saved successfully."
         )
         self.refreshModes(self._widget.getSelectedModeName())
+        self._refreshModeManager(self._widget.getSetupModeManagerSelectedName())
 
     def deleteMode(self):
         self.deleteModeByName(self._widget.getSelectedModeName())
@@ -1263,10 +1309,27 @@ class SetupModesController(ImConWidgetController):
         for groupId, requiredMode in requires.items():
             requirementLabels.append(f"{self._groupLabel(groupId)} → {requiredMode}")
         try:
-            controls = self._setupModeController.getSetupModePresetControls(mode['name'])
+            controls = self._setupModeController.getSetupModePresetControls(mode['name'], includeInactive=True)
         except Exception:
             controls = []
+        groupId = mode.get('groupId', 'general')
+        try:
+            availableComponents = self._setupModeController.getSetupModeGroupCaptureChoices(groupId)
+        except Exception:
+            availableComponents = {}
+        candidateRequirements = {}
+        try:
+            for name in self._setupModeController.listSetupModes():
+                candidate = self._setupModeController.getSetupMode(name)
+                targetGroup = candidate.get('groupId', 'general')
+                if targetGroup != groupId and name != mode['name']:
+                    candidateRequirements.setdefault(targetGroup, []).append(name)
+        except Exception:
+            pass
         details.update({
+            'availableComponents': availableComponents,
+            'requirementCandidates': candidateRequirements,
+            'revision': self._setupModeController.getSetupModeRevision(mode['name']),
             "createdAt": mode.get("createdAt"),
             "updatedAt": mode.get("updatedAt"),
             "savedComponents": savedComponents,

@@ -1578,3 +1578,102 @@ def test_status_readback_uses_named_setup_mode_semantic_fields(tmp_path, monkeyp
     assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
     detector.state['current_detector'] = 'IntermCam'
     assert modes.getSetupModeSelectionStatuses()['general'] == 'modified'
+
+
+def test_manager_draft_commits_metadata_and_granular_values_once(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController('Optics', {'focal_length': 100.0}, calls, ['focal_length'])
+    backend = make_controller(tmp_path, monkeypatch, {'Optics': optics})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Optics': {'kind': 'items', 'items': ['focal_length']},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Optics'], groupId='observation_plane')
+    backend.saveSetupMode('Align', componentNames=[], groupId='general')
+    previous = backend.getSetupMode('Sample')
+
+    result = backend.saveSetupModePresetEdits(
+        'Sample', name='Sample', description='Alignment on sample plane',
+        shortcut='Ctrl+7', requires={'general': 'Align'},
+        includedComponents=['Optics'],
+        itemValues=[{'componentName': 'Optics', 'itemId': 'focal_length', 'value': 175.0}],
+        expectedUpdatedAt=previous['updatedAt'],
+    )
+    assert result['description'] == 'Alignment on sample plane'
+    assert result['shortcut'] == 'Ctrl+7'
+    assert result['requires'] == {'general': 'Align'}
+    assert result['state']['Optics']['focal_length'] == 175.0
+    assert optics.state['focal_length'] == 100.0  # editor never actuates hardware
+    assert not calls
+
+
+def test_manager_draft_rejects_bad_edit_without_partial_save(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController('Optics', {'focal_length': 100.0}, calls, ['focal_length'])
+    backend = make_controller(tmp_path, monkeypatch, {'Optics': optics})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Optics': {'kind': 'items', 'items': ['focal_length']},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Optics'], groupId='observation_plane')
+    previous = backend.getSetupMode('Sample')
+    with pytest.raises(ValueError, match='outside group controls'):
+        backend.saveSetupModePresetEdits(
+            'Sample', name='Sample renamed', description='Should not persist',
+            shortcut='', requires={}, includedComponents=['Optics'],
+            itemValues=[{'componentName': 'Optics', 'itemId': 'wrong', 'value': 5}],
+            expectedUpdatedAt=previous['updatedAt'],
+        )
+    assert backend.getSetupMode('Sample') == previous
+    assert 'Sample renamed' not in backend.listSetupModes()
+
+
+def test_manager_draft_new_component_capture_failure_is_atomic(tmp_path, monkeypatch):
+    class Unavailable(DummySetupModeController):
+        def getComponentState(self):
+            return None
+
+    calls = []
+    laser = DummySetupModeController('Laser', {'power': 10}, calls)
+    detector = Unavailable('Detector', {}, calls)
+    backend = make_controller(tmp_path, monkeypatch, {'Laser': laser, 'Detector': detector})
+    backend.saveSetupMode('ML', componentNames=['Laser'])
+    previous = backend.getSetupMode('ML')
+    with pytest.raises(ValueError, match='Cannot safely capture'):
+        backend.saveSetupModePresetEdits(
+            'ML', name='ML', description='Do not save', shortcut='',
+            requires={}, includedComponents=['Laser', 'Detector'],
+            expectedUpdatedAt=previous['updatedAt'],
+        )
+    assert backend.getSetupMode('ML') == previous
+
+
+def test_manager_draft_rename_updates_dependents(tmp_path, monkeypatch):
+    backend = make_controller(tmp_path, monkeypatch, {})
+    backend.createSetupModeGroup('Imaging path')
+    backend.saveSetupMode('ML', componentNames=[], groupId='imaging_path')
+    backend.saveSetupMode('3D', componentNames=[])
+    backend.setSetupModeDependencies('3D', {'imaging_path': 'ML'})
+    previous = backend.getSetupMode('ML')
+    backend.saveSetupModePresetEdits(
+        'ML', name='Multifoci', description='Renamed', shortcut='',
+        requires={}, includedComponents=[], expectedUpdatedAt=previous['updatedAt'],
+    )
+    assert 'ML' not in backend.listSetupModes()
+    assert backend.getSetupMode('Multifoci')['description'] == 'Renamed'
+    assert backend.getSetupModeDependencies('3D') == {'imaging_path': 'Multifoci'}
+
+
+def test_manager_draft_refuses_outdated_editor(tmp_path, monkeypatch):
+    backend = make_controller(tmp_path, monkeypatch, {})
+    backend.saveSetupMode('Align', componentNames=[])
+    old = backend.getSetupMode('Align')
+    oldRevision = backend.getSetupModeRevision('Align')
+    backend.updateSetupModeMetadata('Align', description='Updated elsewhere')
+    with pytest.raises(ValueError, match='changed elsewhere'):
+        backend.saveSetupModePresetEdits(
+            'Align', name='Align', description='Stale', shortcut='',
+            requires={}, includedComponents=[],
+            expectedRevision=oldRevision,
+        )
+    assert backend.getSetupMode('Align')['description'] == 'Updated elsewhere'

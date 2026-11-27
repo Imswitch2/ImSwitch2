@@ -508,3 +508,48 @@ def test_manager_new_preset_defaults_to_selected_group_and_no_payload():
         captureOptions={}, groupId='observation_plane',
     )
     controller._refreshModeManager.assert_called_once_with('Sample')
+
+
+def test_unified_manager_save_commits_one_draft_without_hardware_apply():
+    widget = Mock()
+    backend = Mock()
+    controller = _make_controller(widget, backend)
+    controller._clearActiveMode = Mock()
+    controller._renameActiveMode = Mock()
+    controller._normalizeShortcut = lambda value: value
+    draft = {
+        'name': 'ML Renamed', 'description': 'New description',
+        'shortcut': 'Ctrl+8', 'requires': {'observation_plane': 'Sample'},
+        'includedComponents': ['Laser'],
+        'itemValues': [{'componentName': 'Laser', 'itemId': 'power', 'value': 4.5}],
+        'expectedUpdatedAt': '2026-11-26T10:30:00+01:00',
+        'expectedRevision': '012345',
+    }
+    controller.saveManagerPresetDraft('ML', draft)
+    backend.saveSetupModePresetEdits.assert_called_once_with(
+        'ML', name='ML Renamed', description='New description',
+        shortcut='Ctrl+8', requires={'observation_plane': 'Sample'},
+        includedComponents=['Laser'], itemValues=draft['itemValues'],
+        expectedUpdatedAt=draft['expectedUpdatedAt'],
+        expectedRevision=draft['expectedRevision'],
+    )
+    widget.finishManagerDraft.assert_called_once_with()
+    controller._clearActiveMode.assert_called_once_with('ML')
+    controller._renameActiveMode.assert_called_once_with('ML', 'ML Renamed')
+    controller._refreshModeManager.assert_called_once_with('ML Renamed')
+
+
+def test_unified_manager_save_error_preserves_draft_for_retry():
+    widget = Mock()
+    backend = Mock()
+    backend.saveSetupModePresetEdits.side_effect = ValueError('Invalid required mode')
+    controller = _make_controller(widget, backend)
+    controller._normalizeShortcut = lambda value: value
+    controller.saveManagerPresetDraft('Align', {
+        'name': 'Align', 'description': 'Changed', 'shortcut': '',
+        'requires': {'observation_plane': 'Missing'},
+        'includedComponents': [],
+    })
+    widget.showError.assert_called_once()
+    widget.finishManagerDraft.assert_not_called()
+    controller._refreshModeManager.assert_not_called()

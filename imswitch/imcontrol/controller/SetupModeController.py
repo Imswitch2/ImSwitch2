@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -456,7 +457,7 @@ class SetupModeController:
         return result
 
     @APIExport()
-    def getSetupModePresetControls(self, modeName):
+    def getSetupModePresetControls(self, modeName, *, includeInactive=False):
         """Return structured Manager rows for the controls owned by a preset."""
         mode = self._loadModeByName(modeName)
         groupId = mode.get('groupId', self.defaultGroupId)
@@ -467,7 +468,7 @@ class SetupModeController:
         rows = []
 
         for componentName, scope in ownership.items():
-            if componentName not in included:
+            if componentName not in included and not (includeInactive and componentName in state):
                 continue
             controller = controllers.get(componentName)
             componentState = state.get(componentName)
@@ -476,6 +477,7 @@ class SetupModeController:
                 rows.append({
                     'componentName': componentName,
                     'componentLabel': label,
+                    'included': componentName in included,
                     'itemId': None,
                     'itemLabel': 'All settings',
                     'section': None,
@@ -506,6 +508,7 @@ class SetupModeController:
                 rows.append({
                     'componentName': componentName,
                     'componentLabel': label,
+                    'included': componentName in included,
                     'itemId': itemId,
                     'itemLabel': spec.get('label') or itemId,
                     'section': spec.get('section'),
@@ -575,6 +578,152 @@ class SetupModeController:
             if groupId == self.defaultGroupId:
                 self._lastAppliedModeName = None
         return mode
+
+    @APIExport()
+    def saveSetupModePresetEdits(
+        self, modeName, *, name, description, shortcut, requires,
+        includedComponents, itemValues=None, expectedUpdatedAt=None,
+        expectedRevision=None,
+    ):
+        """Validate and commit one Manager draft without applying hardware.
+
+        Newly included components are captured once; existing stored payloads,
+        including dormant ones, are not recaptured. Every requested change is
+        validated against a copy before the first preset file is replaced.
+        """
+        original = self._loadModeByName(modeName)
+        if (expectedRevision is not None and
+                self.getSetupModeRevision(modeName) != expectedRevision):
+            raise ValueError('This preset was changed elsewhere. Reopen it before saving.')
+        if (expectedRevision is None and expectedUpdatedAt is not None and
+                original.get('updatedAt') != expectedUpdatedAt):
+            raise ValueError('This preset was changed elsewhere. Reopen it before saving.')
+        newName = self._validateModeName(name)
+        if newName != modeName and os.path.exists(self._modePathForName(newName)):
+            raise FileExistsError(f'Setup mode "{newName}" already exists')
+        shortcut = self._normalizeShortcut(shortcut)
+        for otherName in self.listSetupModes():
+            if otherName == modeName or not shortcut:
+                continue
+            other = self._loadModeByName(otherName)
+            if self._normalizeShortcut(other.get('shortcut')) == shortcut:
+                raise ValueError(f'Shortcut {shortcut} is already used by "{otherName}"')
+
+        draft = deepcopy(original)
+        groupId = draft.get('groupId', self.defaultGroupId)
+        requested = list(dict.fromkeys(includedComponents or []))
+        scopes = self._ownershipForComponents(
+            groupId, requested, allowImplicitExpansion=True,
+        )
+        controllers = self._getModeAwareControllers()
+        state = deepcopy(original.get('state') or {})
+        missing = [component for component in requested if component not in state]
+        if missing:
+            result = self._snapshotComponents(
+                missing, controllers, previousStateByComponent=state,
+                stateScopes={component: scopes[component] for component in missing},
+            )
+            # An editor Save is a transaction, unlike the older permissive
+            # component-enable action: never store an uncertain partial capture.
+            if result.get('warnings'):
+                raise ValueError('Cannot safely capture new settings: ' +
+                                 '; '.join(str(w) for w in result['warnings']))
+            state.update(result.get('state') or {})
+            uncaptured = [component for component in missing if component not in state]
+            if uncaptured:
+                extra = '; '.join(result.get('warnings') or [])
+                raise ValueError('Could not capture: ' + ', '.join(uncaptured) +
+                                 ('. ' + extra if extra else ''))
+
+        # The Manager can only edit explicit, controller-declared safe items.
+        for edit in itemValues or []:
+            componentName = edit.get('componentName')
+            itemId = edit.get('itemId')
+            if componentName not in requested:
+                raise ValueError(f'"{componentName}" is not included in this preset')
+            scope = scopes.get(componentName) or {}
+            if (scope.get('kind') != 'items' or
+                    itemId not in (scope.get('items') or [])):
+                raise ValueError(f'Saved value {componentName}:{itemId} is outside group controls')
+            controller = controllers.get(componentName)
+            if controller is None:
+                raise ValueError(f'Controller for {componentName} is unavailable')
+            descriptor = next((spec for spec in self.getSetupModeStateItems(componentName)
+                               if spec.get('id') == itemId), None)
+            if not descriptor or not descriptor.get('editor'):
+                raise ValueError(f'{componentName}:{itemId} does not support direct editing')
+            values = controller.getSetupModeStateItemValues(state[componentName]) or {}
+            if itemId not in values:
+                raise ValueError(f'{componentName}:{itemId} has no editable saved value')
+            state[componentName] = controller.patchSetupModeStateItemValues(
+                deepcopy(state[componentName]), {itemId: deepcopy(edit.get('value'))},
+            )
+
+        for componentName, componentState in state.items():
+            self._assertJSONSerializable(componentState, componentName)
+        dependencies = self._normalizeDependencies(requires or {}, modeName=modeName)
+        self._resolveSetupModeApplySequence(
+            modeName, dependencyOverrides={modeName: dependencies},
+        )
+        draft.update({
+            'name': newName,
+            'description': str(description or ''),
+            'shortcut': shortcut,
+            'requires': dependencies,
+            'includedComponents': self._normalizeStoredIncludedComponents(requested, state),
+            'state': state,
+            'schemaVersion': self.schemaVersion,
+            'updatedAt': self._nowIso(),
+        })
+
+        # A rename may affect dependent preset files. Prepare their new contents
+        # before writing; restore originals if a filesystem operation fails.
+        dependents = {}
+        if newName != modeName:
+            for otherName in self._findDependentModes(modeName):
+                other = self._loadModeByName(otherName)
+                changed = deepcopy(other)
+                changed['requires'] = {
+                    group: (newName if value == modeName else value)
+                    for group, value in (other.get('requires') or {}).items()
+                }
+                changed['updatedAt'] = self._nowIso()
+                dependents[otherName] = (other, changed)
+
+        written = []
+        try:
+            self._writeMode(draft)
+            written.append(newName)
+            for otherName, (_old, changed) in dependents.items():
+                self._writeMode(changed)
+                written.append(otherName)
+            if newName != modeName:
+                os.remove(self._modePathForName(modeName))
+        except Exception:
+            # Roll back already written files without losing the original preset.
+            for otherName, (old, _changed) in dependents.items():
+                if otherName in written:
+                    self._writeMode(old)
+            if newName != modeName:
+                if os.path.exists(self._modePathForName(newName)):
+                    os.remove(self._modePathForName(newName))
+                if not os.path.exists(self._modePathForName(modeName)):
+                    self._writeMode(original)
+            elif modeName in written:
+                self._writeMode(original)
+            raise
+
+        if self._lastAppliedModeByGroup.get(groupId) == modeName:
+            self._lastAppliedModeByGroup.pop(groupId, None)
+            if groupId == self.defaultGroupId:
+                self._lastAppliedModeName = None
+        return draft
+
+    def getSetupModeRevision(self, modeName):
+        """Content revision for detecting edits even within the same second."""
+        mode = self._loadModeByName(modeName)
+        canonical = json.dumps(mode, sort_keys=True, separators=(',', ':'))
+        return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
     @APIExport()
     def getSetupModeDependencies(self, modeName):
