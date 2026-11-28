@@ -1,0 +1,12 @@
+{
+  "section": true,
+  "key": "viewer",
+  "group": "system",
+  "display": "Image viewer",
+  "summary": "Optional: how the image viewer keeps its live layers. Without this section a detector gets a Live layer once it delivers a frame, and a detector left out of a scan is dimmed (stale) until removed by hand.",
+  "fields": [
+    {"key": "layerPerDetector",  "label": "A layer per detector from startup", "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "The behaviour before: every acquisition detector has a Live layer from startup and it is never dimmed or removed. A compatibility setting, kept for one release.", "opts": []},
+    {"key": "removeStaleLayers", "label": "Remove stale layers automatically",  "type": "bool", "default": false, "req": false, "grp": "Basic", "tip": "Remove a detector's Live layer when a scan leaves it out, instead of keeping it dimmed until removed by hand. Ignored with a layer per detector.", "opts": []},
+    {"key": "snapshotWarnMB",    "label": "Warn above locked images (MiB)",    "type": "int",  "default": 1024,  "req": false, "grp": "Basic", "tip": "Lock image warns once the locked images together hold more than this. Nothing is refused.", "opts": []}
+  ]
+}
