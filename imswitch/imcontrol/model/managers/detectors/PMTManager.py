@@ -21,6 +21,7 @@ from .DetectorManager import (
     ChunkPayload, DetectorManager, _EMPTY_CHUNK, scanPixelSizesToZYX,
 )
 from ._live_display import LiveDisplayThrottle, display_from_raw
+from imswitch.imcontrol.model.scan_frame import with_live_plane
 from ._read_ahead import ReadAhead, raster_samples_consumed, read_ahead_samples
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._visit_order import VisitOrder
@@ -868,7 +869,6 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
             # leading singleton axis and raise IndexError for y >= 1.
             self._image[..., y, :n] = pixels[:n]
             self.__currSlice = (y_expanded,)
-            self.livePlaneIndex = None
             # Time-throttled live preview: bound the redraw rate deterministically
             # instead of gating on image size with a random draw per line.
             if self._liveThrottle.due():
@@ -916,12 +916,6 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
             return raw[idx]
         return np.nansum(raw, axis=0)
 
-    #: Where the scan writes in the published display frame: the index of
-    #: the plane being filled in the frame's leading axes (z, t, line steps),
-    #: or None (a 2-D scan, or no scan). Read by the image viewer, which
-    #: follows it, on the thread this manager publishes on.
-    livePlaneIndex = None
-
     def _publishLivePreview(self, writeIndex=None, *, force=False):
         """Publish the scan's display frame while its planes fill.
 
@@ -929,9 +923,10 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
         series, line steps) used to be published only at the end of each
         plane -- a 2-D scan with line steps only once, at its end. The frame is
         now published as lines arrive, at the rate the plain 2-D path uses
-        (``liveUpdateIntervalMs``, 50 ms by default), with the plane being
-        written in :attr:`livePlaneIndex`. ``force`` publishes regardless of
-        the rate (the empty frame at build). Runs on this manager's thread and
+        (``liveUpdateIntervalMs``, 50 ms by default). The frame carries the
+        index of the plane being written (``scan_frame.with_live_plane``).
+        ``force`` publishes regardless of the rate (the empty frame at
+        build). Runs on this manager's thread and
         only emits: the viewer is touched by its own slot.
         """
         if not force and not self._liveThrottle.due():
@@ -946,9 +941,8 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
             self._image_display.ndim,
             writeIndex,
         )
-        self.livePlaneIndex = plane
         self.sigImageUpdated.emit(
-            display_frame(self, im, current_frame_geometry(self)),
+            with_live_plane(display_frame(self, im, current_frame_geometry(self)), plane),
             True,
             self.scale,
         )

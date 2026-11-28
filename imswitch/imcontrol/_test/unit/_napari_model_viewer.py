@@ -21,6 +21,7 @@ from napari.components import ViewerModel
 from qtpy import QtWidgets
 
 from imswitch.imcommon.view.guitools import naparitools
+from imswitch.imcontrol.model.scan_frame import with_live_plane
 from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
 from imswitch.imcontrol.view.widgets._live_layer_controls import NapariLiveLayerControls
 
@@ -91,7 +92,7 @@ class FakeDetectors:
 
 def fakeDetector(scanDriven):
     return SimpleNamespace(forAcquisition=True, isScanDriven=scanDriven,
-                           livePlaneIndex=None, displayAxisNames=None)
+                           displayAxisNames=None)
 
 
 def imageControllerRig(viewer=None):
@@ -115,9 +116,8 @@ def imageControllerRig(viewer=None):
                           master=master, viewer=widget.napariViewer)
 
     def publish(name, frame, plane=None, scale=(0.5, 0.1, 0.1)):
-        detectors[name].livePlaneIndex = plane
-        controller.update(name, frame, True, list(scale[-np.ndim(frame):]),
-                          name == 'APDred')
+        controller.update(name, with_live_plane(frame, plane), True,
+                          list(scale[-np.ndim(frame):]), name == 'APDred')
 
     rig.publish = publish
     return rig

@@ -6,9 +6,12 @@ from ..basecontrollers import (
     StatefulComponentMixin,
 )
 from ..display_transform import (
-    apply_display_transform, display_transform_from_properties, sum_axes_for_display,
+    TransformedVolume, display_transform_from_properties,
+    sum_axes_for_display,
 )
-from imswitch.imcontrol.model.scan_frame import DisplayedScanGeometry, frame_geometry_of
+from imswitch.imcontrol.model.scan_frame import (
+    DisplayedScanGeometry, frame_geometry_of, live_plane_of,
+)
 from imswitch.imcontrol.model.live_layers import DEFAULT_SNAPSHOT_WARN_MB, LiveLayerModel
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.managers._scan_execution import (
@@ -140,6 +143,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             # geometry (scan_frame.ScanFrame), and the geometry describes the
             # untransformed pixels anyway.
             geometry = frame_geometry_of(im)
+            published = im
             published_shape = tuple(np.shape(im))
             # The view's sum over extra dimensions, before the transform (the
             # transform acts on the image axes) and before the levels, so
@@ -147,11 +151,14 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             im, scale = sum_axes_for_display(
                 im, scale, self._summedAxesOf(detectorName, im, scale, isCurrentDetector))
             transform = self._getDisplayTransform(detectorName)
-            display_im, display_scale = apply_display_transform(
-                im,
-                scale,
-                transform,
-            )
+            plane = self._livePlaneOf(detectorName, published, published_shape, im)
+            # A stack being filled transforms only the planes written since
+            # the last frame (TransformedVolume); anything else as before.
+            volumes = self.__dict__.setdefault('_transformedVolumes', {})
+            volume = volumes.get(detectorName)
+            if volume is None:
+                volume = volumes[detectorName] = TransformedVolume()
+            display_im, display_scale = volume.apply(im, scale, transform, plane)
 
             if not init:
                 self.autoLevels([detectorName], display_im)
@@ -160,7 +167,6 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 DisplayedScanGeometry(geometry, transform, published_shape)
                 if geometry is not None else None
             )
-            plane = self._livePlaneOf(detectorName, published_shape, display_im)
             model = self.__dict__.get('_liveLayers')
             if model is not None:
                 actions = model.frame(detectorName, shape=np.shape(display_im),
@@ -193,15 +199,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
 
     # -- scans: the plane being written, the first frame's levels --------------
 
-    def _livePlaneOf(self, detectorName, publishedShape, shownImage):
+    def _livePlaneOf(self, detectorName, published, publishedShape, shownImage):
         """Where the scan writes in the shown image's leading axes (the index
-        a scan-driven detector files as ``livePlaneIndex`` for the frame it
-        just published), with the summed axes taken out; None when there is
-        nothing to follow."""
-        try:
-            plane = getattr(self._master.detectorsManager[detectorName], 'livePlaneIndex', None)
-        except Exception:
-            return None
+        the frame was published with, ``scan_frame.live_plane_of``), with the
+        summed axes taken out; None when there is nothing to follow."""
+        plane = live_plane_of(published)
         if plane is None:
             return None
         try:
