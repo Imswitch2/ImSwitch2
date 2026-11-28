@@ -111,7 +111,11 @@ def test_the_coverage_the_plan_is_built_on(report):
     # Hamamatsu's mockSample (the APD's was here already).
     # MoNaLISA reconstruction defaults belong to processing, not detector
     # hardware schemas (main's PR #69 adds none here).
-    assert report.keys == 276
+    # 289 with main's device-failure policy (#96): its 13 new properties,
+    # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
+    # the legacy Cobolt 06-01, the managers sharing its base and the further
+    # devices that PR moved from an automatic mock to an opt-in one.
+    assert report.keys == 289
     assert report.alias_spellings == 9
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -132,7 +136,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # frame_role, live_fit_period_s, and the three channels, now optional;
     # 212 with main: the instrument managers' optional keys, the seven
     # useMockOnFailure flags and the Hamamatsu's mockSample.
-    assert report.optional == 212
+    # 225 with main's #96: its 13 new properties, all optional.
+    assert report.optional == 225
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -170,7 +175,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # frame_role and live_fit_period_s have their own rows. 196 with main:
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
-    assert (report.docs_agree, report.docs_documented) == (196, 196)
+    # 208 with main's #96: the device cards' rows for 12 of its properties.
+    assert (report.docs_agree, report.docs_documented) == (208, 208)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -184,7 +190,8 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # are coerced in code. 103 with Lifetime 2.0's typed Swabian reads. 126
     # with main: the 16 instrument keys read through float()/int()/str() and
     # the seven useMockOnFailure reads through bool().
-    assert report.typed_by_code == 126
+    # 139 with main's #96: its 13 new properties are read through bool().
+    assert report.typed_by_code == 139
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys

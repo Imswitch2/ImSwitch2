@@ -11,7 +11,6 @@ import logging
 
 import numpy as np
 import pytest
-from qtpy import QtTest
 
 from imswitch.imcontrol.model.devices.status import DeviceRuntimeMode
 from imswitch.imcontrol.model.managers.detectors._mock_sample import MockSample
@@ -59,16 +58,21 @@ def rig(qtbot):
     rig.close()
 
 
-def test_camera_live_view_runs_beside_the_apd_without_errors(rig, caplog):
+def test_camera_live_view_runs_beside_the_apd_without_errors(rig, qtbot, caplog):
     """Live view asks every acquisition detector for its latest frame; the
-    APD used to fail there until its first scan."""
+    APD used to fail there until its first scan.
+
+    It runs until a few frames have arrived, not for a fixed time: how many
+    frames fit in 800 ms depends on the machine (none, on a loaded 4-core
+    runner), and what is checked is what each of those frames did.
+    """
     detectors = rig.master.detectorsManager
     frames = []
     detectors['Camera'].sigImageUpdated.connect(lambda im, init, scale: frames.append(im))
     with caplog.at_level(logging.WARNING):
         handle = detectors.startAcquisition(liveView=True)
         try:
-            QtTest.QTest.qWait(800)
+            qtbot.waitUntil(lambda: len(frames) >= 3, timeout=30000)
         finally:
             detectors.stopAcquisition(handle, liveView=True)
     assert frames and frames[-1].ndim == 2 and frames[-1].size > 1

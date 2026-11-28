@@ -458,7 +458,14 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
     @property
     def model(self) -> str:
-        """ Detector model name. """
+        """ Detector model name. A mock that stands in for a camera that
+        failed says so in the name, wherever the model is shown or recorded. """
+        from imswitch.imcontrol.model.devices.status import (
+            DeviceConnectionState, DeviceRuntimeMode,
+        )
+        if (getattr(self, 'runtimeMode', None) is DeviceRuntimeMode.MOCK
+                and getattr(self, 'connectionState', None) is DeviceConnectionState.ERROR):
+            return f'MOCK (real camera not connected) - {self.__model}'
         return self.__model
 
     def _setModel(self, model: str) -> None:
@@ -1000,13 +1007,30 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
             self._oversizedWarned().discard(consumerKey)
             self._chunkConsumerBytes().pop(consumerKey, None)
 
-            self._distributeChunkLocked(self.drainChunk())
+            payload = self.drainChunk()
+            self._distributeChunkLocked(payload)
+            # Diagnostic: how many frames were already in the detector at this
+            # boundary, i.e. are excluded from the new consumer. A scan whose
+            # first trigger fired before its consumer's boundary shows >0.
+            try:
+                excluded = payload.of(ChunkKind.DISPLAY)
+                if excluded is None:
+                    excluded = payload.of(ChunkKind.RAW)
+                excludedCount = 0 if excluded is None else len(excluded)
+            except Exception:
+                excludedCount = None
+            self.__dict__.setdefault('_chunkBoundaryExcluded', {})[consumerKey] = excludedCount
 
             self._chunkConsumers[consumerKey] = []
             self._chunkConsumerBytes()[consumerKey] = 0
             kinds = self._chunkKinds()
             if kinds is not None:
                 kinds[consumerKey] = kind
+
+    def chunkBoundaryExcluded(self, consumerKey: str):
+        """ Frames the last ``startChunkConsumer(consumerKey)`` drained and did
+        NOT hand to that consumer (None when unknown / never started). """
+        return self.__dict__.get('_chunkBoundaryExcluded', {}).get(consumerKey)
 
     @abstractmethod
     def startAcquisition(self) -> None:
