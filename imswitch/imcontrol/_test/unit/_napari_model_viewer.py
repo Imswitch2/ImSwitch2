@@ -22,6 +22,7 @@ from qtpy import QtWidgets
 
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
+from imswitch.imcontrol.view.widgets._live_layer_controls import NapariLiveLayerControls
 
 
 class ModelViewer(naparitools.ProtectedLayersMixin, ViewerModel):
@@ -46,6 +47,7 @@ class HeadlessImageWidget(ImageWidget):
         # Undocked: there is no window to dock it in. Its dock-visibility
         # handling is a no-op without one; its boxes and signals are real.
         self.sumAxesWidget = naparitools.NapariSumAxesWidget(self.napariViewer)
+        self.liveLayerControls = NapariLiveLayerControls(self.napariViewer)
         self._initViewerModel()
 
     def close(self):
@@ -92,10 +94,11 @@ def fakeDetector(scanDriven):
                            livePlaneIndex=None, displayAxisNames=None)
 
 
-def imageControllerRig():
+def imageControllerRig(viewer=None):
     """A real ImageController on a HeadlessImageWidget, with two scan-driven
     detectors (APDred, APDgreen) and a camera. ``publish`` delivers a frame
-    as a detector does, with the plane it is writing."""
+    as a detector does, with the plane it is writing. ``viewer``: the setup's
+    viewer section (a ``ViewerInfo``), default none."""
     from imswitch.imcontrol.controller.controllers.ImageController import ImageController
 
     widget = HeadlessImageWidget()
@@ -105,9 +108,9 @@ def imageControllerRig():
                              nidaqManager=Mock(), scanExecutionCoordinator=None)
     with patch('imswitch.imcontrol.controller.controllers.ImageController.'
                'getWidgetStatePersistence', return_value=Mock()):
-        controller = ImageController(Mock(), Mock(), master, widget=widget,
+        controller = ImageController(SimpleNamespace(detectors={}, viewer=viewer),
+                                     Mock(), master, widget=widget,
                                      factory=Mock(), moduleCommChannel=Mock())
-    controller._setupInfo = SimpleNamespace(detectors={})
     rig = SimpleNamespace(widget=widget, controller=controller, detectors=detectors,
                           master=master, viewer=widget.napariViewer)
 

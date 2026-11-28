@@ -1,6 +1,3 @@
-import contextlib
-import re
-import time
 import weakref
 
 import napari
@@ -15,10 +12,22 @@ from imswitch.imcontrol.model.scan_frame import (
     ScanFrame,
 )
 from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
+from ._live_layer_controls import NapariLiveLayerControls
+from ._napari_live_layers import NapariLiveLayers, selection_kept
 
 
 class ImageWidget(QtWidgets.QWidget):
     sigTransformRegistrationTargetsChanged = QtCore.Signal()
+    #: The user ticked or unticked Follow acquisition.
+    sigFollowToggled = QtCore.Signal(bool)
+    #: The user moved a slider the view was following.
+    sigUserMovedSlider = QtCore.Signal()
+    #: Lock image / Remove stale were pressed.
+    sigLockRequested = QtCore.Signal()
+    sigRemoveStaleRequested = QtCore.Signal()
+    #: A locked image was made (dict) / left the viewer (its name).
+    sigSnapshotAdded = QtCore.Signal(object)
+    sigSnapshotRemoved = QtCore.Signal(str)
 
     """ Widget containing viewbox that displays the new detector frames. """
 
@@ -33,6 +42,8 @@ class ImageWidget(QtWidgets.QWidget):
         # Under the levels tool: a Sum checkbox per dimension the live frames
         # have beyond their image (line steps, z, t), shown only then.
         self.sumAxesWidget = naparitools.NapariSumAxesWidget.addToViewer(self.napariViewer)
+        # Lock image and Remove stale.
+        self.liveLayerControls = NapariLiveLayerControls.addToViewer(self.napariViewer)
         #LR: The next to widgets are etSTED specific and i.m.o. not needed --> at least for now commented
         #self.NapariResetViewWidget = naparitools.NapariResetViewWidget.addToViewer(self.napariViewer, 'right')
         #self.NapariSumImageWidget = naparitools.NapariSumImageWidget.addToViewer(self.napariViewer, 'right')
@@ -104,368 +115,107 @@ class ImageWidget(QtWidgets.QWidget):
         except AttributeError:
             pass
 
-        # Follow acquisition: during a scan the sliders follow the plane the
-        # scan writes (followLivePlane). Moving a slider yourself turns it off
-        # until the next run starts; unticking the box keeps it off.
-        self._followAcquisition = True
-        self._followOffByUser = False
-        self._scanActive = False
-        self._followingDims = 0
-        self._followedAxes = set()
-        self._lastDims = None
-        try:
-            self.napariViewer.dims.events.current_step.connect(self._onDimsStepChanged)
-        except AttributeError:
-            pass
+        # The live layers: created, rebuilt, collapsed, dimmed, removed and
+        # locked only by the adapter (which detectors have one is decided by
+        # the image controller's LiveLayerModel).
+        self._currentLiveName = None
+        self._knownDetectors = []
+        self._followChecked = True
+        self.liveLayers = NapariLiveLayers(self)
+        self.liveLayers.sigUserMovedSlider.connect(self.sigUserMovedSlider)
+        self.liveLayers.sigSnapshotAdded.connect(self.sigSnapshotAdded)
+        self.liveLayers.sigSnapshotRemoved.connect(self.sigSnapshotRemoved)
         followToggled = getattr(self.sumAxesWidget, 'sigFollowToggled', None)
         if followToggled is not None:
             followToggled.connect(self._onFollowToggled)
+        controls = self.__dict__.get('liveLayerControls')
+        if controls is not None:
+            controls.sigLockRequested.connect(self.sigLockRequested)
+            controls.sigRemoveStaleRequested.connect(self.sigRemoveStaleRequested)
 
-        # Layers napari's own buttons add (new points / new shapes) are fitted
-        # to the image they are drawn on; see _onLayerInserted.
-        self._currentLiveName = None
-        self._adoptingMarkers = 0
-        self._markerSizes = naparitools.ScreenSizedPoints(self.napariViewer)
-        try:
-            self.napariViewer.layers.events.inserted.connect(self._onLayerInserted)
-        except AttributeError:
-            pass
-
-    # -- following the scan; stale stacks ------------------------------------
+    # -- live layers: thin delegations to the adapter --------------------------
 
     @property
     def followAcquisition(self):
-        return self._followAcquisition
+        """Whether *Follow acquisition* is ticked (the controller decides)."""
+        return self._followChecked
 
-    def setFollowAcquisition(self, on, *, byUser=True):
-        """Follow the plane being written, or not. ``byUser`` False is the
-        automatic switch-off (a slider moved during a scan), which the next
-        run undoes; an untick by the user is kept across runs."""
-        self._followAcquisition = bool(on)
-        if byUser:
-            self._followOffByUser = not on
+    def setFollowChecked(self, on):
+        """Show the follow state; not reported back as the user's choice."""
+        self._followChecked = bool(on)
         setter = getattr(self.sumAxesWidget, 'setFollowChecked', None)
         if setter is not None:
             setter(on)
+        if on:
+            self.liveLayers.resetFollowedAxes()
 
     def _onFollowToggled(self, on):
-        self.setFollowAcquisition(on, byUser=True)
-
-    def setScanActive(self, active):
-        """A scan run starts (True) or ends (False). At the start, following
-        comes back on unless the user unticked it."""
-        self._scanActive = bool(active)
-        self._followedAxes = set()
-        if active and not self._followOffByUser:
-            self.setFollowAcquisition(True, byUser=False)
-
-    def _dimsState(self):
-        dims = self.napariViewer.dims
-        return tuple(dims.nsteps), tuple(dims.current_step)
-
-    def _onDimsStepChanged(self, event=None):
-        """A slider the user moves during a scan turns following off.
-
-        Only a move counts: a change that comes with a change of the axes'
-        ranges (a layer added, rebuilt or reshaped) is napari placing the
-        sliders, and a change this widget makes is following."""
-        state = self._dimsState()
-        previous, self._lastDims = self._lastDims, state
-        if self._followingDims or previous is None:
-            return
-        if not (self._scanActive and self._followAcquisition):
-            return
-        if previous[0] != state[0]:
-            return
-        moved = {axis for axis, (a, b) in enumerate(zip(previous[1], state[1])) if a != b}
-        if moved & self._followedAxes:
-            self.setFollowAcquisition(False, byUser=False)
+        self._followChecked = bool(on)
+        self.sigFollowToggled.emit(bool(on))
 
     def followLivePlane(self, name, index):
         """Put the sliders of live layer ``name``'s leading axes on ``index``
-        (the plane the scan is writing), while following is on."""
-        if index is None or not self._followAcquisition:
-            return
-        layer = self.imgLayers.get(name)
-        if layer is None or not any(item is layer for item in self.napariViewer.layers):
-            return
-        lead = int(layer.ndim) - 2
-        index = tuple(int(i) for i in index)
-        if len(index) > lead:
-            return
-        index = (0,) * (lead - len(index)) + index          # padded for 3D display
-        dims = self.napariViewer.dims
-        offset = int(dims.ndim) - int(layer.ndim)
-        scale = tuple(float(v) for v in layer.scale)
-        translate = tuple(float(v) for v in layer.translate)
-        displayed = set(dims.displayed)
-        self._followingDims += 1
-        try:
-            for k, i in enumerate(index):
-                axis = offset + k
-                if axis < 0 or axis in displayed:
-                    continue
-                self._followedAxes.add(axis)
-                world = translate[k] + i * scale[k]
-                if not np.isclose(dims.point[axis], world):
-                    dims.set_point(axis, world)
-        finally:
-            self._followingDims -= 1
-            self._lastDims = self._dimsState()
+        (the plane the scan is writing)."""
+        self.liveLayers.showPlane(name, index)
 
     def collapseLiveLayerToShownPlane(self, name):
-        """Reduce live layer ``name`` to the 2-D plane it shows now.
+        """Reduce live layer ``name`` to the 2-D plane it shows now; returns
+        ``(old shape, plane index)`` or None (see NapariLiveLayers.collapse)."""
+        return self.liveLayers.collapse(name)
 
-        For a detector that does not take part in a scan: its stack from an
-        earlier scan otherwise stays, and keeps the viewer's slider. The
-        plane's pixels are copied (the detector may reuse its buffer), the
-        layer is rebuilt at 2-D with its display settings, and its scan
-        geometry is cleared. Returns ``(old shape, plane index)``, or None
-        when the layer has no stack to reduce.
-        """
+    def setKnownDetectors(self, names):
+        """The acquisition detectors, layer or not: transform registration
+        offers each as a live source, and visibility asked for one without a
+        layer is kept for it."""
+        self._knownDetectors = [str(name) for name in names]
+        self._registrationTargetsChanged()
+
+    def applyLayerActions(self, actions):
+        """Apply a LiveLayerModel's actions; returns ``[(action, result)]``
+        for the collapses (their ``(old shape, index)`` or None)."""
+        results = []
+        for action in actions or ():
+            kind, name = action.kind, action.detector
+            if kind == 'create':
+                self.liveLayers.ensure(name)
+            elif kind == 'collapse':
+                results.append((action, self.liveLayers.collapse(name)))
+            elif kind == 'mark_stale':
+                self.liveLayers.markStale(name, True)
+            elif kind == 'unmark_stale':
+                self.liveLayers.markStale(name, False)
+            elif kind == 'remove':
+                self.liveLayers.remove(name)
+        return results
+
+    def setStaleCount(self, count):
+        controls = self.__dict__.get('liveLayerControls')
+        if controls is not None:
+            controls.setStaleCount(count)
+
+    def hasLiveLayer(self, name):
         layer = self.imgLayers.get(name)
-        if layer is None or not any(item is layer for item in self.napariViewer.layers):
-            return None
-        data = layer.data
-        shape = tuple(np.shape(data))
-        lead = len(shape) - 2
-        if lead <= 0 or all(size == 1 for size in shape[:lead]):
-            return None
-        dims = self.napariViewer.dims
-        offset = int(dims.ndim) - len(shape)
-        scale = tuple(float(v) for v in layer.scale)
-        translate = tuple(float(v) for v in layer.translate)
-        index = []
-        for k in range(lead):
-            axis = offset + k
-            try:
-                position = (float(dims.point[axis]) - translate[k]) / (scale[k] or 1.0)
-            except (IndexError, TypeError):
-                position = 0.0
-            index.append(int(min(max(round(position), 0), shape[k] - 1)))
-        plane = np.array(np.asarray(data)[tuple(index)], copy=True)
-        self.setImage(name, plane, scale[-2:], scanGeometry=None)
-        return shape, tuple(index)
+        return layer is not None and any(item is layer for item in self.napariViewer.layers)
 
-    # -- layers napari's own buttons add ---------------------------------
-
-    #: Names napari gives the layers of its "new points" / "new shapes"
-    #: buttons (``Points``, ``Shapes [1]``, ...).
-    _NAPARI_NEW_LAYER_NAME = re.compile(r'(Points|Shapes)( \[\d+\])?')
-
-    def _onLayerInserted(self, event):
-        layer = getattr(event, 'value', None)
-        if layer is None or self._adoptingMarkers:
-            return
-        if self._isNewMarkersLayer(layer):
-            self._fitMarkersLayer(layer)
-            return
-        liveName = self._duplicatedLiveName(layer)
-        if liveName is not None:
-            self._freezeLiveCopy(layer, liveName)
-
-    # -- napari's Duplicate Layer on a live layer ------------------------
-
-    def _duplicatedLiveName(self, layer):
-        """The detector whose live layer ``layer`` is napari's duplicate of,
-        else None. napari's Duplicate Layer records the original as the new
-        layer's ``source.parent`` and names it ``<name> copy``."""
-        if not isinstance(layer, napari.layers.Image):
-            return None
-        parent = getattr(getattr(layer, 'source', None), 'parent', None)
-        if callable(parent):
-            parent = parent()
-        if parent is None:
-            return None
-        for name, live in self.imgLayers.items():
-            if live is parent:
-                if str(layer.name).startswith(f'{live.name} copy'):
-                    return name
-                return None
+    def selectedLiveDetector(self):
+        """The detector whose live layer is napari's active layer, or None."""
+        active = getattr(self.napariViewer.layers.selection, 'active', None)
+        for name, layer in self.imgLayers.items():
+            if layer is active:
+                return name
         return None
 
-    def _freezeLiveCopy(self, layer, liveName):
-        """Make napari's duplicate of a live layer a frozen copy.
+    def lockImage(self, name, *, partial=False):
+        """Lock ``name``'s current image (see NapariLiveLayers.lock); returns
+        the locked layer's name, or None without a live image."""
+        layer = self.liveLayers.lock(name, partial=partial)
+        return None if layer is None else layer.name
 
-        As napari makes it, the copy sits on top of the live layer with the
-        live layer's additive blending -- the frozen image is added onto the
-        live one -- is selected, so the levels button and the Line Profile's
-        *Active* layer move to it, and is named ``Live: <det> copy``. It is
-        renamed ``<det> (copy HH:MM:SS)``, drawn translucent, hidden, and put
-        just under its live layer, and the selection goes back to what it
-        was. Show it with its eye to compare (hide the live layer, or the live
-        image is added over it). It is an ordinary layer: not protected, not a
-        live source, kept until deleted.
-        """
-        selection = self.napariViewer.layers.selection
-        before = [item for item in selection if item is not layer]
-        active = selection.active if selection.active is not layer else None
-        try:
-            layer.name = f'{liveName} (copy {time.strftime("%H:%M:%S")})'
-            layer.protected = False
-            layer.blending = 'translucent'
-            layer.visible = False
-        except Exception:
-            pass
-        ref = weakref.ref(layer)
-        QtCore.QTimer.singleShot(
-            0, lambda: self._placeFrozenCopy(ref, liveName, before, active)
-        )
+    def lockedImages(self):
+        return self.liveLayers.snapshots()
 
-    def _placeFrozenCopy(self, ref, liveName, before, active):
-        layer = ref()
-        layers = self.napariViewer.layers
-        live = self.imgLayers.get(liveName)
-        if layer is None or not any(item is layer for item in layers):
-            return
-        try:
-            if live is not None and any(item is live for item in layers):
-                index, liveIndex = layers.index(layer), layers.index(live)
-                if index > liveIndex:
-                    layers.move(index, liveIndex)
-            selection = layers.selection
-            if active is not None and any(item is active for item in layers):
-                selection.active = active
-            elif before:
-                selection.clear()
-                selection.update(item for item in before
-                                 if any(other is item for other in layers))
-        except Exception:
-            pass
-
-    def _isNewMarkersLayer(self, layer):
-        """An empty Points or Shapes layer under napari's default name, made
-        from nothing (a duplicate or a conversion has a source parent)."""
-        if not isinstance(layer, (napari.layers.Points, napari.layers.Shapes)):
-            return False
-        if not self._NAPARI_NEW_LAYER_NAME.fullmatch(str(getattr(layer, 'name', ''))):
-            return False
-        try:
-            if len(layer.data):
-                return False
-        except TypeError:
-            return False
-        parent = getattr(getattr(layer, 'source', None), 'parent', None)
-        return parent is None
-
-    def _markersReference(self):
-        """The image a new markers layer is drawn on: the image layer that was
-        active when it was added (what napari's button took its scale from),
-        else the current detector's live layer, else the first visible live
-        layer with an image in it."""
-        layers = self.napariViewer.layers
-
-        def present(layer):
-            return layer is not None and any(item is layer for item in layers)
-
-        def hasImage(layer):
-            return int(np.prod(np.shape(getattr(layer, 'data', ())))) > 1
-
-        active = getattr(layers.selection, 'active', None)
-        if isinstance(active, napari.layers.Image) and present(active):
-            return active
-        current = self.imgLayers.get(self._currentLiveName)
-        if present(current) and hasImage(current):
-            return current
-        for layer in self.imgLayers.values():
-            if present(layer) and getattr(layer, 'visible', True) and hasImage(layer):
-                return layer
-        return None
-
-    def _markersPlacement(self):
-        """``(ndim, scale, translate)`` for a new markers layer: the displayed
-        plane's dimensionality (2, or 3 in 3D display), at the reference
-        image's scale and offset on those axes."""
-        ndim = max(2, self._ndisplay())
-        reference = self._markersReference()
-        scale, translate = [1.0] * ndim, [0.0] * ndim
-        if reference is not None:
-            refScale = [float(v) for v in tuple(reference.scale)]
-            refTranslate = [float(v) for v in tuple(reference.translate)]
-            for k in range(1, min(ndim, len(refScale)) + 1):
-                scale[-k] = refScale[-k]
-                translate[-k] = refTranslate[-k]
-        return ndim, tuple(scale), tuple(translate)
-
-    def _fitMarkersLayer(self, layer):
-        """Fit an empty layer from napari's new points/shapes button to the
-        image it is drawn on.
-
-        napari makes it as many-dimensional as the selected layer (a z-stack
-        gives a 3-D markers layer that keeps the viewer 3-D, with a slider,
-        after the scan returns to 2-D), at scale 1 when nothing is selected
-        (napari's default point size 10 is then 10 µm). Here it
-        gets the displayed plane's dimensionality -- a 2-D marker is shown on
-        every plane -- the image's scale, and points a few screen pixels
-        across (kept so on zoom).
-
-        Scale and size are set in place. A layer of the wrong dimensionality
-        cannot be changed in place (napari fixes ``ndim`` at creation), so it
-        is replaced by an equal empty layer under the same name at the same
-        place, once napari has finished adding it (next event-loop turn).
-        Nothing has been drawn in it by then; a script holding the original
-        object (``viewer.add_points()`` with no data and napari's default
-        name) would be left with a removed layer -- name the layer to opt out.
-        """
-        ndim, scale, translate = self._markersPlacement()
-        if int(layer.ndim) == ndim:
-            self._styleMarkersLayer(layer, scale, translate)
-            return
-        ref = weakref.ref(layer)
-        placement = (ndim, scale, translate)
-        QtCore.QTimer.singleShot(0, lambda: self._replaceMarkersLayer(ref, placement))
-
-    def _styleMarkersLayer(self, layer, scale, translate):
-        try:
-            layer.scale = scale
-            layer.translate = translate
-        except Exception:
-            pass
-        if isinstance(layer, napari.layers.Points):
-            self._markerSizes.add(layer)
-        else:
-            try:
-                layer.current_edge_width = naparitools.screenPointSize(
-                    self.napariViewer, layer, 2
-                )
-            except Exception:
-                pass
-
-    def _replaceMarkersLayer(self, ref, placement):
-        layer = ref()
-        layers = self.napariViewer.layers
-        if layer is None or not any(item is layer for item in layers):
-            return
-        try:
-            if len(layer.data):
-                return             # something was drawn already: leave it
-        except TypeError:
-            return
-        ndim, scale, translate = placement
-        selection = layers.selection
-        wasActive = selection.active is layer
-        index = layers.index(layer)
-        mode = getattr(layer, 'mode', None)
-        add = (self.napariViewer.add_points
-               if isinstance(layer, napari.layers.Points)
-               else self.napariViewer.add_shapes)
-        self._adoptingMarkers += 1
-        try:
-            layers.remove(layer)
-            new = add(ndim=ndim, scale=scale, translate=translate, name=layer.name)
-            newIndex = layers.index(new)
-            if newIndex != index:
-                layers.move(newIndex, index)
-        finally:
-            self._adoptingMarkers -= 1
-        self._styleMarkersLayer(new, scale, translate)
-        if mode is not None:
-            try:
-                new.mode = mode
-            except Exception:
-                pass
-        if wasActive:
-            selection.active = new
+    def removeLockedImage(self, name):
+        return self.liveLayers.removeSnapshot(name)
 
     #: The smallest viewer worth showing. Napari's embedded window adds up the
     #: minimums of its own docks, which on a populated viewer is larger than
@@ -503,30 +253,14 @@ class ImageWidget(QtWidgets.QWidget):
             pass
 
     def setLiveViewLayers(self, names):
+        """Exactly these detectors have live layers: missing ones are created
+        (empty), others removed."""
         names = tuple(names)
-        self._suspendRegistrationTargetSignals += 1
-        try:
-            for name, layer in self.imgLayers.items():
-                if name not in names:
-                    self._removeProtectedLayer(layer)
-
-            def addImage(name, colormap=None):
-                self.imgLayers[name] = self.napariViewer.add_image(
-                    np.zeros((1, 1)), rgb=False, name=f'Live: {name}',
-                    blending='additive', colormap=colormap, protected=True
-                )
-
-            for name in names:
-                if (name not in self.imgLayers
-                        or self.imgLayers[name] not in self.napariViewer.layers):
-                    try:
-                        addImage(name, name.lower())
-                    except KeyError:
-                        addImage(name, 'grayclip')
-                    self._applyLiveSourceRegistration(name)
-        finally:
-            self._suspendRegistrationTargetSignals -= 1
-        self._registrationTargetsChanged()
+        for name in list(self.imgLayers):
+            if name not in names:
+                self.liveLayers.remove(name)
+        for name in names:
+            self.liveLayers.ensure(name)
 
     def _registrationTargetsChanged(self, event=None):
         if self._suspendRegistrationTargetSignals:
@@ -575,112 +309,13 @@ class ImageWidget(QtWidgets.QWidget):
         return data, scale
 
     def _recreateLiveLayer(self, name, im, scale):
-        """Replace a live-view layer in place, preserving display properties.
+        """Replace a live layer by one of ``im``'s dimensionality, keeping
+        its display properties and the selection (NapariLiveLayers.rebuild)."""
+        self.liveLayers.rebuild(name, im, scale)
 
-        Mandatory when the layer's ndim has to change.  napari has no API to
-        atomically grow/shrink a layer's ndim:
-
-          * ``layer.scale = (longer_tuple)`` raises ValueError inside
-            transform_utils.py — the scale setter materialises into
-            ``np.ones(layer.ndim)`` and broadcasts the new tuple into it,
-            so any scale longer than the current ndim fails immediately.
-          * ``layer.data = different_ndim_array`` triggers ``_update_dims``,
-            which fires ``events.set_data`` synchronously; downstream
-            handlers index the still-mismatched affine and raise
-            IndexError on ``_world_to_layer_units_scale[displayed_axes]``.
-
-        Recreating preserves contrast limits, colormap, blending, gamma,
-        opacity, visibility, list position and the layer selection (napari
-        selects every layer it adds, so a rebuild used to take the selection
-        from whatever the user was working on -- a markers layer in add mode
-        stopped receiving clicks). The cost is a brief flicker.
-        """
-        old = self.imgLayers[name]
-        layers = self.napariViewer.layers
-        try:
-            index = layers.index(old)
-        except ValueError:
-            index = None
-
-        properties = dict(
-            name=old.name,
-            blending=old.blending,
-            colormap=old.colormap.name,
-            contrast_limits=tuple(old.contrast_limits),
-            rgb=False,
-            scale=scale,
-            protected=True,
-        )
-        for key in ('gamma', 'opacity'):
-            value = getattr(old, key, None)
-            if value is not None:
-                properties[key] = value
-
-        self._suspendRegistrationTargetSignals += 1
-        replaced = {}
-        try:
-            with self._selectionKept(replaced):
-                self._removeProtectedLayer(old)
-                new = self.napariViewer.add_image(im, **properties)
-                replaced[id(old)] = new
-                try:
-                    new.visible = old.visible
-                except AttributeError:
-                    pass
-                if index is not None:
-                    try:
-                        new_index = layers.index(new)
-                        if new_index != index:
-                            layers.move(new_index, index)
-                    except (ValueError, IndexError):
-                        pass
-                self.imgLayers[name] = new
-                self._applyLiveSourceRegistration(name)
-        finally:
-            self._suspendRegistrationTargetSignals -= 1
-        self._registrationTargetsChanged()
-
-    @contextlib.contextmanager
     def _selectionKept(self, replaced):
-        """Give the layer selection back after layers are rebuilt in the block.
-
-        napari makes every layer it adds the selected, active one. A rebuild
-        is not the user choosing a layer, so whatever was selected and active
-        before stays so afterwards; a rebuilt layer is followed to its
-        replacement through ``replaced`` (``id(old) -> new``, filled by the
-        block). A layer in an add mode keeps its mode and, being active
-        again, keeps receiving the clicks.
-        """
-        selection = getattr(getattr(self.napariViewer, 'layers', None), 'selection', None)
-        if selection is None:
-            yield
-            return
-        before = list(selection)
-        active = selection.active
-        current = getattr(selection, '_current', None)
-        try:
-            yield
-        finally:
-            layers = self.napariViewer.layers
-
-            def follow(layer):
-                if layer is None:
-                    return None
-                layer = replaced.get(id(layer), layer)
-                return layer if any(item is layer for item in layers) else None
-
-            try:
-                if active is not None and follow(active) is not None:
-                    selection.active = follow(active)
-                else:
-                    selection.clear()
-                    selection.update(
-                        layer for layer in map(follow, before) if layer is not None
-                    )
-                    if follow(current) is not None:
-                        selection._current = follow(current)
-            except Exception:
-                pass      # a selection napari refuses is not worth a frame
+        """Give the layer selection back after the block (selection_kept)."""
+        return selection_kept(self.napariViewer, replaced)
 
     def addStaticLayer(self, name, im, scale=None):
         """Add one more image layer; every call adds a new one (a snap)."""
@@ -798,7 +433,7 @@ class ImageWidget(QtWidgets.QWidget):
     def getLiveLayerSnapshot(self, detectorName):
         layer = self.imgLayers.get(detectorName)
         if layer is None or layer not in self.napariViewer.layers:
-            raise KeyError(f"live detector layer {detectorName!r} is unavailable")
+            raise KeyError(f"detector {detectorName!r} has no live image yet")
         image = np.asarray(layer.data)
         if image.ndim != 2:
             raise ValueError(
@@ -809,12 +444,17 @@ class ImageWidget(QtWidgets.QWidget):
 
     def getTransformRegistrationTargets(self):
         targets = []
-        for detectorName, layer in self.imgLayers.items():
-            if layer in self.napariViewer.layers:
-                targets.append((
-                    f"Live source: {detectorName}",
-                    {"kind": "live_source", "name": str(detectorName)},
-                ))
+        names = [name for name, layer in self.imgLayers.items()
+                 if layer in self.napariViewer.layers]
+        # A detector without a layer yet is offered too: its registration is
+        # kept and applied when its layer is created.
+        names += [name for name in self.__dict__.get('_knownDetectors', ())
+                  if name not in names]
+        for detectorName in names:
+            targets.append((
+                f"Live source: {detectorName}",
+                {"kind": "live_source", "name": str(detectorName)},
+            ))
 
         live_layer_ids = {id(layer) for layer in self.imgLayers.values()}
         for layer in self.napariViewer.layers:
@@ -1271,7 +911,9 @@ class ImageWidget(QtWidgets.QWidget):
         self.sumAxesWidget.setAxes(name, labels, summed)
 
     def getImage(self, name):
-        return self.imgLayers[name].data
+        """The data of ``name``'s live layer, or None when it has none."""
+        layer = self.imgLayers.get(name)
+        return None if layer is None else layer.data
 
     def getScanGeometry(self, name):
         """Geometry of the scan pixels the live layer ``name`` shows, if any
@@ -1292,15 +934,17 @@ class ImageWidget(QtWidgets.QWidget):
             metadata[SCAN_GEOMETRY_METADATA_KEY] = scanGeometry
 
     def setImage(self, name, im, scale, scanGeometry=None):
-        # napari moving the sliders while it takes a new frame (a rebuild, a
-        # new range) is not the user moving them; see _onDimsStepChanged.
-        self.__dict__['_followingDims'] = self.__dict__.get('_followingDims', 0) + 1
-        try:
+        """Show ``im`` in ``name``'s live layer, created if it has none yet.
+        napari moving the sliders while it takes the frame (a rebuild, a new
+        range) is not the user moving them."""
+        liveLayers = self.__dict__.get('liveLayers')
+        if liveLayers is None:            # a bare widget (tests): no adapter
             self._setImage(name, im, scale, scanGeometry)
-        finally:
-            self._followingDims -= 1
-        if '_lastDims' in self.__dict__:
-            self._lastDims = self._dimsState()
+            return
+        if name not in self.imgLayers:
+            liveLayers.ensure(name)
+        with liveLayers.programmatic():
+            self._setImage(name, im, scale, scanGeometry)
 
     def _setImage(self, name, im, scale, scanGeometry=None):
         layer = self.imgLayers[name]
@@ -1357,10 +1001,13 @@ class ImageWidget(QtWidgets.QWidget):
         self.setImage(name, np.zeros((1, 1)))
 
     def getImageDisplayLevels(self, name):
-        return self.imgLayers[name].contrast_limits
+        layer = self.imgLayers.get(name)
+        return None if layer is None else layer.contrast_limits
 
     def setImageDisplayLevels(self, name, minimum, maximum):
-        self.imgLayers[name].contrast_limits = (minimum, maximum)
+        layer = self.imgLayers.get(name)
+        if layer is not None:
+            layer.contrast_limits = (minimum, maximum)
 
     def getCenterViewbox(self):
         """ Returns the center point of the viewbox in DATA-PIXEL coordinates,
@@ -1438,6 +1085,11 @@ class ImageWidget(QtWidgets.QWidget):
                 layers[name] = bool(getattr(layer, 'visible', True))
 
         liveLayers = {}
+        # A detector without a layer yet keeps what was asked for it, so a
+        # state saved before its first frame does not forget it.
+        pending = getattr(self.__dict__.get('liveLayers'), 'pendingVisibility', {})
+        for detectorName, visible in pending.items():
+            liveLayers[detectorName] = bool(visible)
         for detectorName, layer in self.imgLayers.items():
             liveLayers[detectorName] = bool(getattr(layer, 'visible', True))
 
@@ -1458,6 +1110,8 @@ class ImageWidget(QtWidgets.QWidget):
                 layer = self.imgLayers.get(detectorName)
                 if layer is not None:
                     self._setLayerVisible(layer, visible)
+                else:
+                    self._setPendingVisibility(detectorName, visible)
         else:
             warnings.append('Saved live layer visibility is not a mapping; skipped.')
 
@@ -1467,16 +1121,28 @@ class ImageWidget(QtWidgets.QWidget):
                 layer = self._findLayerByName(layerName)
                 if layer is not None:
                     self._setLayerVisible(layer, visible)
+                elif str(layerName).startswith('Live: '):
+                    self._setPendingVisibility(str(layerName)[len('Live: '):], visible)
         else:
             warnings.append('Saved layer visibility is not a mapping; skipped.')
 
         return warnings
 
     def setVisibleLayers(self, detectorNames):
-        """Show only the named live detector layers."""
+        """Show only the named live detector layers; a known detector without
+        a layer yet gets that visibility when its layer is created."""
         visibleDetectorNames = set(detectorNames or ())
         for detectorName, layer in self.imgLayers.items():
             self._setLayerVisible(layer, detectorName in visibleDetectorNames)
+        for detectorName in self.__dict__.get('_knownDetectors', ()):
+            if detectorName not in self.imgLayers:
+                self._setPendingVisibility(detectorName,
+                                           detectorName in visibleDetectorNames)
+
+    def _setPendingVisibility(self, detectorName, visible):
+        liveLayers = self.__dict__.get('liveLayers')
+        if liveLayers is not None:
+            liveLayers.pendingVisibility[str(detectorName)] = bool(visible)
 
     def _findLayerByName(self, layerName):
         for layer in self.napariViewer.layers:
