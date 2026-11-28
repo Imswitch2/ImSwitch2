@@ -32,7 +32,12 @@ def main():
                              'exactly one subfolder holds. Anything outside the '
                              'setup folder is refused. '
                              f'"{_CHOOSE_SETUP}" asks for it in the setup dialog.')
+    parser.add_argument('--demo', default=None, metavar='NAME',
+                        help='Start on a simulated microscope that ships with ImSwitch, '
+                             'for this run only. "python -m imswitch.demo" lists them.')
     args, _unused = parser.parse_known_args()
+    if args.demo is not None and args.setup is not None:
+        parser.error('--demo brings its own setup; leave --setup out.')
     if args.debug:
         setLogLevel('DEBUG')
 
@@ -46,6 +51,17 @@ def main():
     logger.info(f'Starting ImSwitch {imswitch.__version__}')
 
     app = prepareApp(scale=args.scale)
+
+    if args.demo is not None:
+        # After prepareApp, like --setup below, and turned into it: a restart
+        # then comes back on the same setup without placing it again.
+        from imswitch import demo
+        try:
+            args.setup = demo.placeSetup(args.demo)
+        except ValueError as e:
+            logger.error(f'--demo: {e}')
+            parser.error(f'--demo: {e}')
+        sys.argv[1:] = demo.withSetupInsteadOfDemo(sys.argv[1:], args.setup)
 
     if args.setup is not None:
         # After prepareApp: importing imcontrol pulls in the Qt bindings it picks.
