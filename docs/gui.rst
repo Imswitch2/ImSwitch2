@@ -826,56 +826,70 @@ Hold, lost and relock
 
 Every focus-camera frame is checked before it may correct Z.  At **Lock** the
 lock stores a reference of the spot (its row profile, intensity and width);
-each frame is then tested independently, and the panel's **Hold and relock**
-box shows the live *Confidence* (normalised correlation with the reference,
-1 = identical) and the name of any test that failed:
+each frame is then tested independently, and the panel shows the live
+*Confidence* (how close the frame is to its nearest limit, 1 = far from every
+limit) and the name of any test that failed.  The tests come in two groups.
+**Blocking** tests say the position cannot be measured or believed; a frame
+that fails one is untrusted.  **Advisory** tests say the spot looks different
+from the reference; they are shown as a warning (``image changed:
+correlation``) and lower the confidence, but do not hold the lock unless
+*Also hold when the image changes* is ticked:
 
 .. list-table::
    :widths: 18 82
    :header-rows: 1
 
    * - Test
-     - Fails when
+     - Group, fails when
    * - ``signal``
-     - the spot peak is less than *k* × the background noise above background
+     - *blocking*: the spot peak is less than *k* × the background noise above background
    * - ``intensity``
-     - the integrated spot signal leaves a band around the reference's
+     - *advisory*: the integrated spot signal leaves a band around the reference's
    * - ``correlation``
-     - the normalised correlation with the reference falls below a threshold
+     - *advisory*: the normalised correlation with the reference falls below a threshold
    * - ``width``
-     - the spot width leaves a band around the reference's
+     - *advisory*: the spot width leaves a band around the reference's
    * - ``second-peak``
-     - a second maximum outside the spot window is too strong (not in *Two foci*)
+     - *advisory*: a second maximum outside the spot window is too strong (not in *Two foci*)
    * - ``saturation``
-     - too many spot pixels are at the camera's maximum
+     - *blocking*: too many spot pixels are at the camera's maximum
    * - ``clipped``
-     - the spot touches the edge of the focus-camera frame
+     - *blocking*: the spot touches the edge of the focus-camera frame
    * - ``jump``
-     - the spot moved further than the last correction can explain
-       (calibration × last applied move, plus the normal jitter)
+     - *blocking*: the spot moved between two frames by more than *Max jump*
+       beyond what the last correction explains (calibration × last applied
+       move)
    * - ``agreement``
-     - the centroid disagrees with the correlation position or with the
+     - *advisory*: the centroid disagrees with the correlation position or with the
        profile maximum (an asymmetric, e.g. partly occluded, spot)
    * - ``stale``
-     - the same frame came back more than three times in a row
+     - *blocking*: the same frame came back more than three times in a row
    * - ``safety``
      - the PI step would exceed 3 µm (the old safety unlock)
 
-For the first 3 s after **Lock** the thresholds are fixed defaults; from then
-on they come from the spread seen in those seconds (never looser than fixed
-floors), so a clean rig gets tighter checks and a noisy one is not held for
-its normal noise.  The centroid stays the control signal: in simulation the
-correlation position was about 30 % noisier.
+All limits are fixed (earlier versions learned the image-change limits in
+the first seconds after locking; that is gone, and an old saved state with
+such entries still loads).  *Max jump* is the movement limit: in µm of Z with
+a calibration (50 nm per pixel makes 1 µm = 20 px), converted to camera rows
+with the calibration slope; without a calibration the box shows and takes
+pixels (5 px by default) and switches to µm when **Calib** has run.  The
+centroid stays the control signal: in simulation the correlation position was
+about 30 % noisier.
 
-A frame that fails puts the lock in **Holding Z**: no correction, no
-integration, the setpoint is kept.  It resumes by itself after *Good frames*
-consecutive frames that pass slightly stricter thresholds (hysteresis), with a
-fresh PI so nothing winds up.  Holding longer than *Hold* seconds gives
+An untrusted frame is not applied (one skipped correction), but the lock only
+goes to **Holding Z** after *Bad frames* untrusted frames in a row (2 by
+default); a single glitch changes nothing else.  A real step of the spot (it
+jumps once and stays) costs that one frame: the next frame is judged against
+the new position and the lock continues.  Holding means no correction, no
+integration, the setpoint kept.  It resumes by itself after *Good frames*
+consecutive frames that pass slightly stricter measurement limits (the jump
+limit is not tightened: the spot moves while the stage settles; advisory
+tests do not count unless *Also hold when the image changes* is ticked), with
+a fresh PI so nothing winds up.  Holding longer than *Hold* seconds gives
 **Lost — setpoint kept**: nothing moves, and the reason is shown and logged.
-A real defocus step that is fast enough is indistinguishable from a bad frame
-(it also moves or changes the spot): the lock then holds, and resumes after
-the good-frame count if the spot is steady at its new place, or goes lost,
-from where **Re-lock** brings it back.
+A real defocus step larger than the PI safety limit (3 µm) still holds, and
+resumes after the good-frame count if the spot is steady at its new place, or
+goes lost, from where **Re-lock** brings it back.
 
 **Re-lock** (enabled when holding, lost or paused) steps Z back toward the
 kept setpoint using the correlation offset and the calibration (**Calib**

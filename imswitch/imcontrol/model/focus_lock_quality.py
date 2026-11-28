@@ -10,8 +10,6 @@ actuator; this module only answers questions:
   cross-correlation (NCC) value and the sub-pixel shift it implies.
 * :func:`assess_frame` -- is this frame trustworthy?  A verdict built from
   independent tests, each with its own threshold and each reported by name.
-* :class:`TrustLearner` -- thresholds derived from the spread seen in the
-  first seconds after locking, with fixed fallbacks.
 * :class:`LockSupervisor` -- locked / holding / lost with hysteresis and N
   consecutive good frames; paused for orchestrators.
 * :func:`plan_relock_step` -- one clamped Z step toward the setpoint.
@@ -262,11 +260,20 @@ def make_reference(features: FrameFeatures, createdAt: Optional[float] = None) -
 TESTS = ('stale', 'signal', 'intensity', 'correlation', 'width', 'second-peak',
          'saturation', 'clipped', 'jump', 'agreement')
 
+#: Tests that decide whether the position can be measured or believed. A
+#: frame failing one of these is untrusted: it is not applied, and enough of
+#: them in a row put the lock in holding.
+BLOCKING_TESTS = ('signal', 'clipped', 'saturation', 'stale', 'jump')
+#: Tests that say the spot looks different from the reference (dirt, a new
+#: sample, a changed focus-camera exposure). They are reported as warnings
+#: and lower the confidence, but only hold the lock when the setting
+#: ``holdOnImageChange`` is on.
+ADVISORY_TESTS = ('intensity', 'correlation', 'width', 'second-peak', 'agreement')
+
 
 @dataclass(frozen=True)
 class TrustThresholds:
-    """One threshold per test. Fixed defaults are the fallbacks used before
-    (or without) learning; :class:`TrustLearner` replaces them per lock."""
+    """One fixed threshold per test."""
     minSnr: float = 8.0                 # peak above background, x noise
     intensityBand: tuple = (0.5, 2.0)   # x reference intensity
     minCorrelation: float = 0.85        # NCC with the reference
@@ -276,10 +283,10 @@ class TrustThresholds:
     maxJumpPx: float = 5.0              # innovation: |jump - expected|
     maxDisagreementPx: float = 2.0      # |centroid - correlation position - baseline|
     staleFramesAllowed: int = 3         # duplicate frames skipped before failing
-    learned: bool = False
 
     def strict(self) -> 'TrustThresholds':
-        """Thresholds to *leave* holding: stricter than to enter it."""
+        """Thresholds to *leave* holding: stricter than to enter it. The jump
+        limit is left alone: the spot moves while the stage settles."""
         def narrow(band, f=0.75):
             return (1 - (1 - band[0]) * f, 1 + (band[1] - 1) * f)
         return dataclasses.replace(
@@ -288,7 +295,7 @@ class TrustThresholds:
             widthBand=narrow(self.widthBand),
             maxSecondPeakRatio=self.maxSecondPeakRatio * 0.8,
             maxSaturatedFraction=self.maxSaturatedFraction * 0.5,
-            maxJumpPx=self.maxJumpPx * 0.6, maxDisagreementPx=self.maxDisagreementPx * 0.6)
+            maxDisagreementPx=self.maxDisagreementPx * 0.6)   # maxJumpPx: movement while the stage settles is normal
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
@@ -300,14 +307,19 @@ class TrustThresholds:
 @dataclass(frozen=True)
 class FrameVerdict:
     trusted: bool
-    reasons: tuple                   # names of the failed tests
+    reasons: tuple                   # blocking tests that failed: what made it untrusted
     metrics: dict                    # value per test
     confidence: float                # 0..1, for display (NCC when known)
     skip: bool = False               # stale but within allowance: no update, no state change
+    warnings: tuple = ()             # advisory tests that failed without making it untrusted
 
     @property
     def reasonText(self) -> str:
         return ', '.join(self.reasons) if self.reasons else 'ok'
+
+    @property
+    def warningText(self) -> str:
+        return 'image changed: ' + ', '.join(self.warnings) if self.warnings else ''
 
 
 @dataclass
@@ -317,6 +329,18 @@ class FrameContext:
     expectedShiftPx: float = 0.0       # calibration x last applied correction
     staleCount: int = 0                # consecutive duplicates including this one
     disagreementBaseline: float = 0.0
+
+
+def has_calibration(pxPerUm: Optional[float]) -> bool:
+    return pxPerUm is not None and math.isfinite(pxPerUm) and abs(pxPerUm) >= 1e-6
+
+
+def jump_limit_px(maxJumpUm: float, pxPerUm: Optional[float], fallbackPx: float = 5.0) -> float:
+    """The jump limit in camera rows: ``maxJumpUm`` x the calibration slope
+    (px per µm); ``fallbackPx`` without a usable calibration."""
+    if has_calibration(pxPerUm):
+        return float(maxJumpUm) * abs(float(pxPerUm))
+    return float(fallbackPx)
 
 
 def disagreement(features: FrameFeatures, reference: Optional[SpotReference],
@@ -376,8 +400,15 @@ def limit_usage(metrics: dict, t: 'TrustThresholds') -> dict:
 
 def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
                  thresholds: TrustThresholds, context: FrameContext,
-                 *, strict: bool = False) -> FrameVerdict:
+                 *, strict: bool = False, holdOnImageChange: bool = False) -> FrameVerdict:
+    """Run every test; ``reasons`` are the failed blocking tests (plus the
+    advisory ones when ``holdOnImageChange``), ``warnings`` the advisory
+    failures that do not block. ``strict`` is the exit-from-holding set:
+    stricter measurement limits, the normal jump limit, and advisory limits
+    only when they block."""
+    normal = thresholds
     t = thresholds.strict() if strict else thresholds
+    a = t if holdOnImageChange else normal
     failed, metrics = [], {}
 
     def check(name, value, ok):
@@ -392,14 +423,14 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
     check('signal', features.snr, features.snr >= t.minSnr)
     if reference is not None:
         ratio = features.intensity / max(reference.intensity, 1e-9)
-        check('intensity', ratio, t.intensityBand[0] <= ratio <= t.intensityBand[1])
+        check('intensity', ratio, a.intensityBand[0] <= ratio <= a.intensityBand[1])
         ncc = features.correlation
-        check('correlation', ncc, math.isfinite(ncc) and ncc >= t.minCorrelation)
+        check('correlation', ncc, math.isfinite(ncc) and ncc >= a.minCorrelation)
         wratio = features.width / max(reference.width, 1e-9)
-        check('width', wratio, t.widthBand[0] <= wratio <= t.widthBand[1])
+        check('width', wratio, a.widthBand[0] <= wratio <= a.widthBand[1])
     if math.isfinite(features.secondPeakRatio):
         check('second-peak', features.secondPeakRatio,
-              features.secondPeakRatio <= t.maxSecondPeakRatio)
+              features.secondPeakRatio <= a.maxSecondPeakRatio)
     if math.isfinite(features.saturatedFraction):
         check('saturation', features.saturatedFraction,
               features.saturatedFraction <= t.maxSaturatedFraction)
@@ -409,99 +440,22 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
         check('jump', innovation, innovation <= t.maxJumpPx)
     gap = disagreement(features, reference, context.disagreementBaseline)
     if math.isfinite(gap):
-        check('agreement', gap, gap <= t.maxDisagreementPx)
+        check('agreement', gap, gap <= a.maxDisagreementPx)
     order = {name: i for i, name in enumerate(TESTS)}
-    reasons = tuple(sorted(failed, key=lambda n: order.get(n, 99)))
-    usage = limit_usage(metrics, t)
+    failed = sorted(failed, key=lambda n: order.get(n, 99))
+    reasons = tuple(n for n in failed if holdOnImageChange or n in BLOCKING_TESTS)
+    warnings = tuple(n for n in failed if n not in reasons)
+    usage = limit_usage(metrics, a if not strict or holdOnImageChange else normal)
     limiting = max(usage, key=usage.get) if usage else ''
     worst = usage.get(limiting, 0.0)
     # 1 far from every limit, 0.5 exactly at one, towards 0 beyond it.
     confidence = 1.0 - 0.5 * worst if worst <= 1.0 else 0.5 / worst
-    if reasons:
+    if reasons or warnings:
         confidence = min(confidence, 0.5)
     metrics['limiting'] = limiting
     return FrameVerdict(trusted=not reasons, reasons=reasons, metrics=metrics,
-                        confidence=confidence,
-                        skip=stale and not reasons)
-
-
-class TrustLearner:
-    """Collect the normal spread in the first seconds after locking and turn
-    it into per-lock thresholds; never looser than the floors below, so a
-    lock taken on a bad spot cannot learn that bad is normal."""
-
-    K = 8.0  # sigmas
-
-    def __init__(self, windowS: float = 3.0, minSamples: int = 20):
-        self.windowS = float(windowS)
-        self.minSamples = int(minSamples)
-        self._startedAt = None
-        self._samples = []
-        self.result: Optional[TrustThresholds] = None
-
-    def start(self, now: float):
-        self._startedAt = now
-        self._samples = []
-        self.result = None
-
-    @property
-    def active(self) -> bool:
-        return self._startedAt is not None and self.result is None
-
-    def add(self, features: FrameFeatures, reference: SpotReference, innovation: Optional[float],
-            now: float, base: TrustThresholds) -> Optional[TrustThresholds]:
-        if not self.active:
-            return self.result
-        self._samples.append((
-            features.intensity / max(reference.intensity, 1e-9),
-            features.width / max(reference.width, 1e-9),
-            features.correlation, features.secondPeakRatio, features.snr,
-            np.nan if innovation is None else innovation,
-            disagreement(features, reference),
-        ))
-        if now - self._startedAt >= self.windowS and len(self._samples) >= self.minSamples:
-            self.result = self.derive(np.asarray(self._samples, dtype=np.float64), base)
-        return self.result
-
-    @classmethod
-    def derive(cls, samples: np.ndarray, base: TrustThresholds) -> TrustThresholds:
-        k = cls.K
-
-        def stat(col):
-            values = samples[:, col]
-            values = values[np.isfinite(values)]
-            if values.size < 3:
-                return None, None
-            return float(np.mean(values)), float(np.std(values))
-
-        updates = {'learned': True}
-        m, s = stat(0)
-        if m is not None:
-            # Never stricter than the fixed band: the reflected intensity may
-            # legitimately change from tile to tile with the sample.
-            updates['intensityBand'] = (max(0.2, min(base.intensityBand[0], 1 - k * s)),
-                                        min(5.0, max(base.intensityBand[1], 1 + k * s)))
-        m, s = stat(1)
-        if m is not None:
-            updates['widthBand'] = (max(0.4, 1 - max(k * s, 0.2)), min(2.5, 1 + max(k * s, 0.3)))
-        m, s = stat(2)
-        if m is not None:
-            updates['minCorrelation'] = float(np.clip(m - max(k * s, 0.01), 0.6, 0.995))
-        m, s = stat(3)
-        if m is not None:
-            updates['maxSecondPeakRatio'] = float(np.clip(m + max(k * s, 0.15),
-                                                          base.maxSecondPeakRatio, 0.9))
-        m, s = stat(4)
-        if m is not None:
-            updates['minSnr'] = float(max(5.0, min(base.minSnr, 0.3 * m)))
-        m, s = stat(5)
-        if m is not None:
-            updates['maxJumpPx'] = float(max(2.0, min(base.maxJumpPx * 3, m + k * s)))
-        m, s = stat(6)
-        if m is not None:
-            updates['maxDisagreementPx'] = float(max(0.3, min(base.maxDisagreementPx * 3,
-                                                          m + k * s)))
-        return dataclasses.replace(base, **updates)
+                        confidence=confidence, skip=stale and not reasons,
+                        warnings=warnings)
 
 
 # ---------------------------------------------------------------------------
@@ -519,6 +473,10 @@ RELOCKING = 'relocking'
 class SupervisorSettings:
     goodFramesToResume: int = 5     # consecutive trustworthy frames to leave holding
     holdTimeoutS: float = 5.0       # holding longer than this -> lost
+    badFramesToHold: int = 2        # consecutive untrusted frames to enter holding
+    maxJumpUm: float = 1.0          # spot movement (as Z) beyond what the last correction explains
+    maxJumpPx: float = 5.0          # the same limit in rows, used while there is no calibration
+    holdOnImageChange: bool = False  # advisory (image-change) tests also hold
 
 
 class LockSupervisor:
@@ -530,12 +488,14 @@ class LockSupervisor:
         self.state = LOCKED
         self.holdSince = None
         self.goodCount = 0
+        self.badCount = 0
         self.lastReasons = ()
 
     def reset(self):
         self.state = LOCKED
         self.holdSince = None
         self.goodCount = 0
+        self.badCount = 0
         self.lastReasons = ()
 
     def frame(self, enterVerdict: FrameVerdict, exitVerdict: FrameVerdict, now: float) -> str:
@@ -545,8 +505,14 @@ class LockSupervisor:
             if enterVerdict.skip:
                 return 'hold'
             if enterVerdict.trusted:
+                self.badCount = 0
                 return 'apply'
-            self.enterHolding(now, enterVerdict.reasons)
+            # An untrusted frame is not applied, but one alone changes nothing
+            # else: holding needs badFramesToHold of them in a row.
+            self.badCount += 1
+            self.lastReasons = tuple(enterVerdict.reasons)
+            if self.badCount >= max(1, int(self.settings.badFramesToHold)):
+                self.enterHolding(now, enterVerdict.reasons)
             return 'hold'
         if self.state == HOLDING:
             if exitVerdict.skip:
@@ -571,6 +537,7 @@ class LockSupervisor:
         self.state = HOLDING
         self.holdSince = now
         self.goodCount = 0
+        self.badCount = 0
         self.lastReasons = tuple(reasons)
 
 
@@ -747,9 +714,6 @@ class FocusLockEngine:
     def __init__(self):
         self.supervisorSettings = SupervisorSettings()
         self.supervisor = LockSupervisor(self.supervisorSettings)
-        self.baseThresholds = TrustThresholds()
-        self.thresholds = self.baseThresholds
-        self.learner = TrustLearner()
         self.limits = RelockLimits()
         self.reference: Optional[SpotReference] = None
         self.pxPerUm: Optional[float] = None       # calibration slope, signal px per Z µm
@@ -771,9 +735,22 @@ class FocusLockEngine:
         self.lastRelockResult = ''
         self._snapshot = {}
 
+    # -- thresholds ----------------------------------------------------------
+    def configuredJumpPx(self) -> float:
+        """The Max jump setting (µm of Z) in camera rows, with the lock's
+        calibration (px per µm, as relock uses it); the px setting when
+        there is none."""
+        return jump_limit_px(self.supervisorSettings.maxJumpUm, self.pxPerUm,
+                             self.supervisorSettings.maxJumpPx)
+
+    @property
+    def thresholds(self) -> TrustThresholds:
+        """The fixed thresholds, with the jump limit from the Max jump setting."""
+        return dataclasses.replace(TrustThresholds(), maxJumpPx=self.configuredJumpPx())
+
     # -- lifecycle ---------------------------------------------------------
     def engage(self, setPoint: float, now: float):
-        """A new lock: reference from the newest frame, learning restarts."""
+        """A new lock: reference from the newest frame."""
         self.setPoint = float(setPoint)
         features = self.lastFeatures
         self.reference = None
@@ -782,8 +759,6 @@ class FocusLockEngine:
                 self.reference = make_reference(features)
             except ValueError:
                 self.reference = None
-        self.thresholds = self.baseThresholds
-        self.learner.start(now)
         self._resetLoop()
 
     def reengage(self, setPoint: float):
@@ -838,15 +813,20 @@ class FocusLockEngine:
             trusted = FrameVerdict(True, (), {}, float('nan'))
             return trusted, trusted
         context = self._context(signal, withJump=withJump)
-        enter = assess_frame(features, self.reference, self.thresholds, context)
-        exitV = assess_frame(features, self.reference, self.thresholds, context, strict=True)
+        thresholds = self.thresholds
+        hold = bool(self.supervisorSettings.holdOnImageChange)
+        enter = assess_frame(features, self.reference, thresholds, context,
+                             holdOnImageChange=hold)
+        exitV = assess_frame(features, self.reference, thresholds, context, strict=True,
+                             holdOnImageChange=hold)
         # A frame taken before the last correction landed shows no shift; one
         # taken after shows the expected shift. Accept either (innovation is
         # min over both hypotheses), never a third.
         if context.expectedShiftPx and 'jump' in enter.reasons and context.previousSignal is not None:
             plain = dataclasses.replace(context, expectedShiftPx=0.0)
-            e2 = assess_frame(features, self.reference, self.thresholds, plain)
-            x2 = assess_frame(features, self.reference, self.thresholds, plain, strict=True)
+            e2 = assess_frame(features, self.reference, thresholds, plain, holdOnImageChange=hold)
+            x2 = assess_frame(features, self.reference, thresholds, plain, strict=True,
+                              holdOnImageChange=hold)
             if 'jump' not in e2.reasons:
                 enter = e2
             if 'jump' not in x2.reasons:
@@ -856,18 +836,15 @@ class FocusLockEngine:
     def lockedFrame(self, features, signal, now) -> str:
         """LOCKED/HOLDING frame: ``'apply'``, ``'hold'``, ``'resume'`` or ``'lost'``."""
         enter, exitV = self._verdicts(features, signal)
-        if not enter.skip:
+        # The reference for the next jump test is the newest position that was
+        # measured: a frame that only failed the jump test is a real step of
+        # the spot (judge the next one against the new place); one that failed
+        # a measurement test (signal, clipped, ...) is not a position.
+        if not enter.skip and (enter.trusted or set(enter.reasons) <= {'jump'}):
             self.prevSignal = signal if features is None else features.centroid
         self.lastAppliedUm = 0.0
         action = self.supervisor.frame(enter, exitV, now)
         self.lastVerdict = enter if self.supervisor.state == LOCKED or action == 'resume' else exitV
-        if action == 'apply' and features is not None and self.reference is not None \
-                and self.learner.active:
-            innovation = (enter.metrics.get('jump') if 'jump' in enter.metrics else None)
-            learned = self.learner.add(features, self.reference, innovation, now,
-                                       self.baseThresholds)
-            if learned is not None:
-                self.thresholds = learned
         self.mode = HOLDING if self.supervisor.state == HOLDING else LOCKED
         if action == 'lost':
             self.markLost('held longer than %.1f s (%s)' % (
@@ -1020,6 +997,7 @@ class FocusLockEngine:
             'state': state,
             'confidence': None if v is None or not math.isfinite(v.confidence) else round(v.confidence, 4),
             'reasons': list(v.reasons) if v is not None else [],
+            'warnings': list(v.warnings) if v is not None else [],
             'metrics': {k: (float(x) if isinstance(x, (int, float, np.floating)) else x)
                         for k, x in (v.metrics.items() if v is not None else ())},
             'heldFor': list(self.supervisor.lastReasons),
@@ -1028,8 +1006,8 @@ class FocusLockEngine:
             'lostReason': self.lostReason,
             'hasReference': self.reference is not None,
             'calibrated': self.pxPerUm is not None,
-            'thresholdsLearned': bool(self.thresholds.learned),
             'thresholds': self.thresholds.to_dict(),
+            'maxJumpUm': float(self.supervisorSettings.maxJumpUm),
             'lastRelockResult': self.lastRelockResult,
             'relockExcursionUm': self.relockExcursion(),
             'time': time.time() if now is None else now,
@@ -1056,9 +1034,14 @@ class FocusLockEngine:
         """Limits and hold settings from a stored state (validated)."""
         self.limits = limits_from_dict(state.get('limits'), self.limits)
         hold = state.get('hold') or {}
-        n = int(hold.get('goodFramesToResume', self.supervisorSettings.goodFramesToResume))
-        t = float(hold.get('holdTimeoutS', self.supervisorSettings.holdTimeoutS))
-        self.setHoldSettings(n, t)
+        cur = self.supervisorSettings
+        self.setHoldSettings(
+            int(hold.get('goodFramesToResume', cur.goodFramesToResume)),
+            float(hold.get('holdTimeoutS', cur.holdTimeoutS)),
+            badFramesToHold=int(hold.get('badFramesToHold', cur.badFramesToHold)),
+            maxJumpUm=float(hold.get('maxJumpUm', cur.maxJumpUm)),
+            holdOnImageChange=bool(hold.get('holdOnImageChange', cur.holdOnImageChange)),
+            maxJumpPx=float(hold.get('maxJumpPx', cur.maxJumpPx)))
 
     def applyStoredLock(self, state: dict):
         """Setpoint, reference and calibration for an explicit re-engage."""
@@ -1073,11 +1056,28 @@ class FocusLockEngine:
         self.pxPerUm = float(px)
         self.setPoint = float(sp)
 
-    def setHoldSettings(self, goodFrames: int, timeoutS: float):
+    def setHoldSettings(self, goodFrames: int, timeoutS: float, *, badFramesToHold=None,
+                        maxJumpUm=None, holdOnImageChange=None, maxJumpPx=None):
+        """Validate everything, then apply; ``None`` keeps the current value."""
+        cur = self.supervisorSettings
         goodFrames, timeoutS = int(goodFrames), float(timeoutS)
+        bad = cur.badFramesToHold if badFramesToHold is None else int(badFramesToHold)
+        jump = cur.maxJumpUm if maxJumpUm is None else float(maxJumpUm)
+        jumpPx = cur.maxJumpPx if maxJumpPx is None else float(maxJumpPx)
         if goodFrames < 1 or goodFrames > 1000:
             raise ValueError('good frames to resume must be 1..1000')
         if not math.isfinite(timeoutS) or timeoutS <= 0 or timeoutS > 600:
             raise ValueError('hold timeout must be in (0, 600] s')
-        self.supervisorSettings.goodFramesToResume = goodFrames
-        self.supervisorSettings.holdTimeoutS = timeoutS
+        if bad < 1 or bad > 1000:
+            raise ValueError('bad frames to hold must be 1..1000')
+        if not math.isfinite(jump) or jump <= 0 or jump > 100:
+            raise ValueError('max jump must be in (0, 100] µm')
+        if not math.isfinite(jumpPx) or jumpPx <= 0 or jumpPx > 1000:
+            raise ValueError('max jump must be in (0, 1000] px')
+        cur.goodFramesToResume = goodFrames
+        cur.holdTimeoutS = timeoutS
+        cur.badFramesToHold = bad
+        cur.maxJumpUm = jump
+        cur.maxJumpPx = jumpPx
+        if holdOnImageChange is not None:
+            cur.holdOnImageChange = bool(holdOnImageChange)

@@ -4,6 +4,7 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.framework import Signal
 
+from imswitch.imcontrol.model.focus_lock_quality import ADVISORY_TESTS as _ADVISORY_TESTS
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 from .DetectorSettingsTree import DetectorSettingsTree
@@ -371,6 +372,20 @@ class FocusLockWidget(Widget):
         self.goodFramesEdit.setKeyboardTracking(False)
         self.holdTimeoutEdit = spin(0.1, 600, 0.5, 1, ' s', 'Hold this long, then give up '
                                     '(lost; setpoint kept)')
+        self.badFramesEdit = QtWidgets.QSpinBox()
+        self.badFramesEdit.setRange(1, 1000)
+        self.badFramesEdit.setToolTip(
+            'Consecutive untrusted frames before the lock holds. Until then an '
+            'untrusted frame is skipped (not applied) and nothing else changes.')
+        self.badFramesEdit.setKeyboardTracking(False)
+        self.maxJumpEdit = spin(0.1, 20, 0.1, 2, ' µm', '')
+        self.maxJumpEdit.setDecimals(1)
+        self._maxJumpUm, self._maxJumpPx, self._calibrated = 1.0, 5.0, True
+        self.holdOnImageBox = QtWidgets.QCheckBox('Also hold when the image changes')
+        self.holdOnImageBox.setToolTip(
+            'Off: intensity, correlation, width, second-peak and agreement only warn '
+            '(shown, and lower the confidence). On: they hold the lock like a lost '
+            'signal does.')
         self.relockStepEdit = spin(0.01, 10, 0.1, 2, ' µm', 'Largest single relock Z step')
         self.relockExcursionEdit = spin(0.01, 50, 0.5, 2, ' µm',
                                         'Largest total Z distance from the last good Z')
@@ -383,9 +398,11 @@ class FocusLockWidget(Widget):
                                   'limit). Off by default.')
         self.searchRangeEdit = spin(0.01, 50, 0.5, 2, ' µm', 'Search range ±')
         grid.addWidget(self.reengageButton, 0, 0, 1, 4)
+        # The long labels sit in the first column so the pairs stay narrow.
         cells = (
             ('Good frames', self.goodFramesEdit), ('Hold', self.holdTimeoutEdit),
-            ('Step', self.relockStepEdit), ('Max ΔZ', self.relockExcursionEdit),
+            ('Bad frames', self.badFramesEdit), ('Step', self.relockStepEdit),
+            ('Max jump', self.maxJumpEdit), ('Max ΔZ', self.relockExcursionEdit),
             ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit))
         for index, (label, edit) in enumerate(cells):
             row, col = divmod(index, 2)
@@ -393,22 +410,30 @@ class FocusLockWidget(Widget):
             text.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             grid.addWidget(text, 1 + row, 2 * col)
             grid.addWidget(edit, 1 + row, 2 * col + 1)
-        grid.addWidget(self.searchBox, 4, 0, 1, 2)
-        grid.addWidget(self.searchRangeEdit, 4, 2, 1, 2)
+        grid.addWidget(self.searchBox, 5, 0, 1, 2)
+        grid.addWidget(self.searchRangeEdit, 5, 2, 1, 2)
+        grid.addWidget(self.holdOnImageBox, 6, 0, 1, 4)
         for column in (1, 3):
             grid.setColumnStretch(column, 1)
-        self._robustnessEdits = (self.goodFramesEdit, self.holdTimeoutEdit, self.relockStepEdit,
+        self._robustnessEdits = (self.goodFramesEdit, self.holdTimeoutEdit, self.badFramesEdit,
+                                 self.maxJumpEdit, self.relockStepEdit,
                                  self.relockExcursionEdit, self.relockTolEdit,
                                  self.relockTimeoutEdit, self.searchRangeEdit)
+        self._showMaxJump()
         for edit in self._robustnessEdits:
             edit.valueChanged.connect(self._emitRobustnessSettings)
-        self.searchBox.toggled.connect(self._emitRobustnessSettings)
+        for check in (self.searchBox, self.holdOnImageBox):
+            check.toggled.connect(self._emitRobustnessSettings)
         return box
 
     def robustnessSettings(self):
         return {
             'goodFramesToResume': int(self.goodFramesEdit.value()),
             'holdTimeoutS': float(self.holdTimeoutEdit.value()),
+            'badFramesToHold': int(self.badFramesEdit.value()),
+            'maxJumpUm': float(self.maxJumpEdit.value()) if self._calibrated else self._maxJumpUm,
+            'maxJumpPx': self._maxJumpPx if self._calibrated else float(self.maxJumpEdit.value()),
+            'holdOnImageChange': bool(self.holdOnImageBox.isChecked()),
             'maxStepUm': float(self.relockStepEdit.value()),
             'maxExcursionUm': float(self.relockExcursionEdit.value()),
             'tolerancePx': float(self.relockTolEdit.value()),
@@ -421,12 +446,37 @@ class FocusLockWidget(Widget):
         if not self.__dict__.get('_syncingRobustness', False):
             self.sigRobustnessSettingsChanged.emit(self.robustnessSettings())
 
-    def setRobustnessSettings(self, hold, limits, *, storedAvailable=False):
+    def _showMaxJump(self):
+        """Max jump in µm with a calibration, in px without one."""
+        if self._calibrated:
+            self.maxJumpEdit.setRange(0.1, 20)
+            self.maxJumpEdit.setSuffix(' µm')
+            self.maxJumpEdit.setValue(self._maxJumpUm)
+            tip = ('A frame-to-frame spot movement larger than this (as Z, using the '
+                   'calibration), beyond what the last correction explains, is not '
+                   'followed: that frame is not applied.')
+        else:
+            self.maxJumpEdit.setRange(0.1, 200)
+            self.maxJumpEdit.setSuffix(' px')
+            self.maxJumpEdit.setValue(self._maxJumpPx)
+            tip = ('A frame-to-frame spot movement larger than this many camera rows, '
+                   'beyond what the last correction explains, is not followed: that '
+                   'frame is not applied. In px because there is no calibration; run '
+                   'Calib to set it in µm.')
+        self.maxJumpEdit.setToolTip(tip)
+
+    def setRobustnessSettings(self, hold, limits, *, storedAvailable=False, calibrated=True):
         """Show the controller's values without echoing them back."""
         self._syncingRobustness = True
         try:
+            self._maxJumpUm = float(hold['maxJumpUm'])
+            self._maxJumpPx = float(hold['maxJumpPx'])
+            self._calibrated = bool(calibrated)
+            self._showMaxJump()
             self.goodFramesEdit.setValue(int(hold['goodFramesToResume']))
             self.holdTimeoutEdit.setValue(float(hold['holdTimeoutS']))
+            self.badFramesEdit.setValue(int(hold['badFramesToHold']))
+            self.holdOnImageBox.setChecked(bool(hold['holdOnImageChange']))
             self.relockStepEdit.setValue(float(limits['maxStepUm']))
             self.relockExcursionEdit.setValue(float(limits['maxExcursionUm']))
             self.relockTolEdit.setValue(float(limits['tolerancePx']))
@@ -448,10 +498,15 @@ class FocusLockWidget(Widget):
         elif state == 'holding':
             text = 'held: ' + (', '.join(status.get('heldFor') or status.get('reasons') or [])
                                or 'untrusted frame')
+            if status.get('warnings'):
+                text += '; image changed: ' + ', '.join(status['warnings'])
         elif status.get('reasons'):
             text = 'last frame: ' + ', '.join(status['reasons'])
+        elif status.get('warnings'):
+            text = 'image changed: ' + ', '.join(status['warnings']) + ' (warning)'
         elif confidence is not None and confidence < 0.9 and (status.get('metrics') or {}).get('limiting'):
-            text = 'nearest limit: ' + str(status['metrics']['limiting'])
+            limiting = str(status['metrics']['limiting'])
+            text = ('image changing: ' if limiting in _ADVISORY_TESTS else 'nearest limit: ') + limiting
         else:
             text = ''
         if self.reasonLabel.text() != text:

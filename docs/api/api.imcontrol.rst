@@ -253,9 +253,10 @@ api.imcontrol
    .. method:: getFocusLockStatus() -> dict
 
       Focus-lock state with the live frame confidence (0..1), the names
-      of the trust tests the last frame failed (``reasons``), why it is
-      holding (``heldFor``) or lost (``lostReason``), the thresholds in use
-      and whether they were learned, and the last relock result.
+      of the blocking trust tests the last frame failed (``reasons``), the
+      image-change warnings it raised (``warnings``), why it is
+      holding (``heldFor``) or lost (``lostReason``), the fixed thresholds in
+      use, and the last relock result.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -1088,10 +1089,15 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
-   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 5.0) -> None
+   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 5.0, badFramesToHold: int = 2, maxJumpUm: float = 1.0, holdOnImageChange: bool = False, maxJumpPx: float = 5.0) -> None
 
-      Consecutive trustworthy frames needed to leave 'holding', and how
-      long to hold before giving up to 'lost'.
+      Consecutive trustworthy frames needed to leave 'holding', how
+      long to hold before giving up to 'lost', how many untrusted frames in
+      a row start a hold, the largest spot movement between frames (as µm
+      of Z, beyond what the last correction explains) that is still
+      followed (``maxJumpPx``: the same in camera rows, used while there is
+      no calibration), and whether image-change warnings (intensity,
+      correlation, width, second peak, agreement) also hold.
 
       Needs *FocusLock* in ``availableWidgets``.
 
