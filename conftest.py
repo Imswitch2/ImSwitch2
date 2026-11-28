@@ -16,6 +16,34 @@ import os
 import sys
 from unittest.mock import MagicMock
 
+
+def _give_this_process_its_own_home():
+    """Point ``HOME`` at a folder of this process's own, before anything imports imswitch.
+
+    ImSwitch writes to the user folder when it is *imported* (the shipped
+    defaults are copied there, ``modules.json`` and the options are written),
+    and reads those files back at the same moment. With one ``HOME`` shared by
+    the workers of a parallel run -- which is every run, on CI -- a worker that
+    imports while another is writing reads half a file (a ``JSONDecodeError``
+    during collection, for one). It also kept the tests writing to the
+    developer's real ``~/ImSwitchConfig``. ``IMSWITCH_TEST_KEEP_HOME=1`` leaves
+    ``HOME`` alone.
+    """
+    if os.environ.get("IMSWITCH_TEST_KEEP_HOME"):
+        return
+    import atexit
+    import shutil
+    import tempfile
+
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    home = tempfile.mkdtemp(prefix=f"imswitch-test-home-{worker}-")
+    os.environ["HOME"] = home
+    os.environ["USERPROFILE"] = home
+    atexit.register(shutil.rmtree, home, ignore_errors=True)
+
+
+_give_this_process_its_own_home()
+
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
@@ -74,3 +102,42 @@ def _memory_limits_start_from_the_literals():
     memory_limits.reset()
     yield
     memory_limits.reset()
+
+
+# ---------------------------------------------------------------------------
+# One QApplication for the whole process
+# ---------------------------------------------------------------------------
+#
+# Dozens of modules make their own module-scoped ``qapp`` that creates the
+# ``QApplication`` and does not keep it, so when such a module ends the
+# application is garbage-collected and destroyed -- while widgets of its tests
+# (pyqtgraph plots above all, built without ``qtbot.addWidget`` and without a
+# parent, so they sit in reference cycles until the collector gets to them) are
+# still alive -- and the next module makes another one. The leftovers are then
+# destroyed whenever the collector next runs, in the middle of an unrelated
+# test, against an application they were not made under, piece by piece in
+# whatever order it finds them (a pyqtgraph ``LabelItem`` whose
+# ``QGraphicsTextItem`` was already gone) while that test's event loop delivers
+# the survivor a resize. The result is a segfault in pytest-qt's
+# ``processEvents`` after a test, in one worker of a parallel run, with a
+# different victim each time.
+#
+# So the process holds one ``QApplication`` for its whole life; a module's own
+# ``QApplication.instance() or QApplication([])`` finds it.
+
+_QT_APPLICATION = None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _one_qapplication_for_the_whole_session():
+    """Create the ``QApplication`` once and keep it until the interpreter exits."""
+    global _QT_APPLICATION
+    try:
+        from qtpy import QtWidgets
+    except Exception:  # no Qt in this environment: nothing to hold
+        yield
+        return
+    _QT_APPLICATION = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    yield
+    # not released here: dropping the last reference would delete it under
+    # every widget that is still alive
