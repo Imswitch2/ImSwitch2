@@ -2032,19 +2032,40 @@ class FocusLockController(ImConWidgetController):
         if self.locked:
             self.unlockFocus()
 
+    def _removeLockLine(self):
+        """Take the setpoint line off the plot, if there is one."""
+        widget = self.__dict__.get('_widget')
+        graph = getattr(widget, 'focusLockGraph', None)
+        line = getattr(graph, 'lineLock', None)
+        if line is None:
+            return
+        try:
+            widget.focusPlot.removeItem(line)
+        except Exception:
+            pass
+        graph.lineLock = None
+
+    def _ensureLockLine(self, setPoint):
+        """Show the setpoint line when a lock comes back without one (a
+        lock re-engaged from the stored state after a restart)."""
+        widget = self.__dict__.get('_widget')
+        graph = getattr(widget, 'focusLockGraph', None)
+        if graph is None or setPoint is None or getattr(graph, 'lineLock', None) is not None:
+            return
+        try:
+            graph.lineLock = widget.focusPlot.addLine(y=float(setPoint), pen='r')
+        except Exception:
+            pass
+
     def unlockFocus(self):
         if self.locked:
             self.locked = False
             self._lastPIUpdate = None
             self._clearPendingCorrection()
             self._setLockButton(checked=False)
-            lineLock = getattr(
-                self._widget.focusLockGraph, 'lineLock', None
-            )
-            if lineLock is not None:
-                # Only ever added by lockFocus; a lock re-engaged after a scan
-                # reuses the existing line rather than adding a second one.
-                self._widget.focusPlot.removeItem(lineLock)
+        # The setpoint line goes whenever the lock is given up by hand, also
+        # from lost / holding (where ``locked`` is already False).
+        self._removeLockLine()
         # An explicit unlock also abandons a reacquisition in flight, and stops
         # the scan handler from re-engaging a lock the user has since dropped.
         # It also ends holding / lost / paused / relocking (setpoint and
@@ -2366,6 +2387,7 @@ class FocusLockController(ImConWidgetController):
         if success:
             self.locked = True
             self._setLockButton(checked=True)
+            self._ensureLockLine(engine.setPoint)
             self._logger.info(f'Focus lock re-engaged at its setpoint ({reason}).')
         else:
             self._enterLost(f'relock failed: {reason}')
@@ -2525,6 +2547,10 @@ class FocusLockController(ImConWidgetController):
             self.lockPosition = zpos
             self.locked = True
             self._lockEngine().engage(self.setPointSignal, perf_counter())
+            # One line at most: a lock that was lost keeps its line (the
+            # setpoint is kept), and locking again used to add a second one
+            # that nothing ever removed.
+            self._removeLockLine()
             self._widget.focusLockGraph.lineLock = self._widget.focusPlot.addLine(
                 y=self.setPointSignal, pen='r'
             )

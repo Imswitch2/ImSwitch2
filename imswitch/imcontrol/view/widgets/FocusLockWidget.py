@@ -164,8 +164,9 @@ class FocusLockWidget(Widget):
         grid.setContentsMargins(6, 4, 6, 4)
         self.confidenceLabel = QtWidgets.QLabel('Confidence: –')
         self.confidenceLabel.setToolTip(
-            'Normalised correlation of the spot with the reference taken at lock '
-            'time (1 = identical). Frames failing any trust test hold Z.')
+            'How far the current frame is from the nearest trust limit: 1 = far '
+            'from all of them, 0.5 = exactly at one, lower = a test failed (Z is '
+            'held). The test nearest its limit is named beside it.')
         self.reasonLabel = QtWidgets.QLabel('')
         self.reasonLabel.setToolTip('Trust test(s) the last frame failed, or why the '
                                     'lock is held / lost.')
@@ -280,6 +281,8 @@ class FocusLockWidget(Widget):
                                or 'untrusted frame')
         elif status.get('reasons'):
             text = 'last frame: ' + ', '.join(status['reasons'])
+        elif confidence is not None and confidence < 0.9 and (status.get('metrics') or {}).get('limiting'):
+            text = 'nearest limit: ' + str(status['metrics']['limiting'])
         else:
             text = ''
         if self.reasonLabel.text() != text:
