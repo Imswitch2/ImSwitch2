@@ -7,6 +7,14 @@ Unreleased
 
 **Changes**
 
+- **Focus Lock panel layout.** The camera image of the focus-lock spot now
+  sits below the trace in a vertical splitter (drag the handle; both use the
+  full width and the image keeps its aspect ratio) instead of a narrow strip
+  beside it. The hold / relock settings and *Re-engage previous lock* are
+  collapsed behind a **Hold and relock** toggle; the lock state, confidence,
+  the reason and **Re-lock** stay in one line under **Lock**, so Re-lock is
+  visible when the lock is holding or lost. The panel's minimum width drops
+  from about 950 px to about 340 px. See :doc:`gui`.
 - **The image viewer during scans and with napari's own tools.** A z
   stack, a time series and a scan with line steps are drawn line by line
   like a 2-D scan (APD, PMT), and the layer takes the new scan's shape
