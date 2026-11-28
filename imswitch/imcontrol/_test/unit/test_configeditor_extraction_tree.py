@@ -110,13 +110,20 @@ def test_the_coverage_the_plan_is_built_on(report):
     # Photometrics, Allied Vision and PiCam (reconnect 2.0 R-3), and the
     # Hamamatsu's mockSample (the APD's was here already).
     # MoNaLISA reconstruction defaults belong to processing, not detector
+    # hardware schemas (main's PR #69 adds none here). 277: the Swabian
+    # detector's measurement (flim / counting); its photon_input takes over
+    # click_role's key, click_role becoming photon_input's older spelling.
+    # 270: the Swabian detector's seven card properties (click/start/line_channel,
+    # *_trigger, trigger_levels) are retired -- the timeTagger block describes
+    # the card.
     # hardware schemas (main's PR #69 adds none here).
     # 289 with main's device-failure policy (#96): its 13 new properties,
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
-    assert report.keys == 289
-    assert report.alias_spellings == 9
+    # On the Time Tagger usability branch (#100) the Swabian detector reads six fewer properties.
+    assert report.keys == 283
+    assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
     # device-reconnection rebase: CoolLED and MPB read rs232device unguarded
@@ -135,9 +142,12 @@ def test_the_coverage_the_plan_is_built_on(report):
     # +9 Lifetime 2.0: the three Swabian role properties, background_rate_hz,
     # frame_role, live_fit_period_s, and the three channels, now optional;
     # 212 with main: the instrument managers' optional keys, the seven
+    # useMockOnFailure flags and the Hamamatsu's mockSample. 213: the Swabian
+    # detector's optional measurement.
+    # 206: the seven retired Swabian card properties.
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    assert report.optional == 225
+    assert report.optional == 219
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -153,8 +163,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 53: the three Swabian legacy channels are read with a None default.
     # 58 with main: PM100 and PAX1000 read wavelengthNm with .get() (None =
     # keep the instrument's own), MockPAX plate1Rotator / plate2Rotator, and
-    # the Hamamatsu's mockSample block (None = no synthetic sample).
-    assert report.none_default_only == 58
+    # the Hamamatsu's mockSample block (None = no synthetic sample). 55: the
+    # three Swabian legacy channels are retired.
+    assert report.none_default_only == 55
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -175,8 +186,11 @@ def test_the_coverage_the_plan_is_built_on(report):
     # frame_role and live_fit_period_s have their own rows. 196 with main:
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
+    # 197: the Swabian detector's measurement row (photon_input has
+    # click_role's row, click_role being its older spelling).
+    # 190: the seven retired Swabian card-property rows are gone.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
-    assert (report.docs_agree, report.docs_documented) == (208, 208)
+    assert (report.docs_agree, report.docs_documented) == (202, 202)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -189,9 +203,12 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # device-reconnection rebase: Elliptec's address (int()) and port (str())
     # are coerced in code. 103 with Lifetime 2.0's typed Swabian reads. 126
     # with main: the 16 instrument keys read through float()/int()/str() and
+    # the seven useMockOnFailure reads through bool(). 127: the Swabian
+    # detector's measurement, read through str().
+    # 123: the retired Swabian card properties' float() and mapping reads.
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 139
+    assert report.typed_by_code == 136
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys
@@ -211,8 +228,8 @@ def test_the_tree_has_no_unresolved_reads_today(report):
     """SwabianTimeTagger used to index trigger_levels by a channel number
     computed at runtime in __init__, the three reads the extractor reported
     as unresolved rather than guessed. The card's channels now live on the
-    setup's timeTagger block; the legacy trigger_levels fallback moved into
-    a helper the extractor follows for its literal keys only, so nothing is
+    setup's timeTagger block and the detector's card properties are retired
+    (read only, by iteration, to print the block to add), so nothing is
     reported. Not a rule -- a fact about the tree, so a future one is
     noticed."""
     assert report.unresolved == []
