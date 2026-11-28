@@ -105,25 +105,31 @@ def _memory_limits_start_from_the_literals():
 
 
 # ---------------------------------------------------------------------------
-# One QApplication for the whole process
+# Qt hygiene shared by every GUI test
 # ---------------------------------------------------------------------------
 #
-# Dozens of modules make their own module-scoped ``qapp`` that creates the
-# ``QApplication`` and does not keep it, so when such a module ends the
-# application is garbage-collected and destroyed -- while widgets of its tests
-# (pyqtgraph plots above all, built without ``qtbot.addWidget`` and without a
-# parent, so they sit in reference cycles until the collector gets to them) are
-# still alive -- and the next module makes another one. The leftovers are then
-# destroyed whenever the collector next runs, in the middle of an unrelated
-# test, against an application they were not made under, piece by piece in
-# whatever order it finds them (a pyqtgraph ``LabelItem`` whose
+# Many tests build widgets (pyqtgraph plots above all) without ``qtbot.addWidget``
+# and without a parent, so they sit in reference cycles until the garbage
+# collector gets to them, and dozens of modules make their own module-scoped
+# ``qapp`` that creates the ``QApplication`` and does not keep it, so it is
+# destroyed when its module ends and the next module makes another one. The
+# leftovers are then destroyed whenever the collector next runs -- in the middle
+# of an unrelated test, against an application they were not made under, piece
+# by piece in whatever order it finds them (a pyqtgraph ``LabelItem`` whose
 # ``QGraphicsTextItem`` was already gone) while that test's event loop delivers
 # the survivor a resize. The result is a segfault in pytest-qt's
 # ``processEvents`` after a test, in one worker of a parallel run, with a
-# different victim each time.
+# different victim each time -- and it depends on how many objects every earlier
+# test allocated (that is when the collector runs), so whether it happens
+# changes with the order and with unrelated fixtures.
 #
-# So the process holds one ``QApplication`` for its whole life; a module's own
-# ``QApplication.instance() or QApplication([])`` finds it.
+# So: the process holds one ``QApplication`` for its whole life (a module's own
+# ``QApplication.instance() or QApplication([])`` finds it), and a test that
+# leaves new top-level widgets behind has them collected, and the events they
+# queued delivered, before the next test starts -- at a point of our choosing
+# instead of the collector's. Everything imported by the time the first test
+# runs is frozen first (``gc.freeze``), which is what keeps that collection
+# from costing the 60-130 ms a full pass over a GUI process's heap takes.
 
 _QT_APPLICATION = None
 
@@ -132,6 +138,9 @@ _QT_APPLICATION = None
 def _one_qapplication_for_the_whole_session():
     """Create the ``QApplication`` once and keep it until the interpreter exits."""
     global _QT_APPLICATION
+    import gc
+    gc.collect()
+    gc.freeze()         # the imported world is not what the per-test collections look for
     try:
         from qtpy import QtWidgets
     except Exception:  # no Qt in this environment: nothing to hold
@@ -141,3 +150,24 @@ def _one_qapplication_for_the_whole_session():
     yield
     # not released here: dropping the last reference would delete it under
     # every widget that is still alive
+
+
+@pytest.fixture(autouse=True)
+def _collect_what_a_gui_test_leaves_behind():
+    try:
+        from qtpy import QtWidgets
+    except Exception:
+        yield
+        return
+    app = QtWidgets.QApplication.instance()
+    before = list(QtWidgets.QApplication.topLevelWidgets()) if app is not None else []
+    yield
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    after = QtWidgets.QApplication.topLevelWidgets()
+    if len(after) == len(before) and all(a is b for a, b in zip(after, before)):
+        return              # nothing new: nothing to collect
+    import gc
+    gc.collect()
+    app.processEvents()
