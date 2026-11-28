@@ -105,3 +105,16 @@ def test_mock_transport_gets_nothing():
     dev.runtimeMode = DeviceRuntimeMode.MOCK
     stage(dev, velocity=3)
     assert dev.writes == []
+
+
+def test_the_value_the_controller_had_is_logged_before_it_is_changed(caplog):
+    """So the operator can put it back: asked on the rig, 'what was used before?'."""
+    dev = FakeTango()
+    with caplog.at_level('INFO'):
+        manager = stage(dev, acceleration=0.2)
+    assert manager._previousMotionProfile == {'accel': {'X': 1.0, 'Y': 1.0}}
+    assert 'accel X was 1 before this setting (0.2) is applied' in caplog.text
+    assert dev.commands.index('?accel x') < len(dev.commands)     # read before the write
+    assert dev.accel == {'x': 0.2, 'y': 0.2}
+    manager._lifecycle.reconnect()                                 # the first values stay the record
+    assert manager._previousMotionProfile == {'accel': {'X': 1.0, 'Y': 1.0}}
