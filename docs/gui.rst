@@ -799,7 +799,15 @@ pressed; **kp** and **ki** are the PI gains, **Two foci** handles a double
 reflection, and **Pause during scans** (on by default) suspends the lock while
 a scan drives the focus axis.  **From (µm)** / **To (µm)** and **Calib** run a
 calibration of spot position against Z, **See calib** shows the curve, and
-**Camera Dialog** opens the focus camera's settings.
+the **Camera** tab holds the focus camera's settings.
+
+The trace sits above the camera image of the spot, both across the full width
+of the panel; drag the handle between them to give either more room (the
+image keeps its aspect ratio).  The row under **Lock** is always visible: the
+lock state, the confidence, the reason when the lock is holding or lost, and
+**Re-lock**.  The **Hold and relock** toggle beside it (collapsed by default)
+reveals the settings and **Re-engage previous lock** described in
+:ref:`focuslock-hold-relock`.
 
 A status label shows the lock state: *Locked*, *Suspended (scan)*
 while a scan owns the focus axis, *Reacquiring…* while it waits for the focus

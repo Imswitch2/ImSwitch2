@@ -9,6 +9,19 @@ from .basewidgets import Widget
 from .DetectorSettingsTree import DetectorSettingsTree
 
 
+# Layout constants (px). The panel works in a tall narrow dock and a wide short one.
+_MARGIN = 4
+_SPACING = 3
+_MIN_GRAPH_WIDTH = 120
+_MIN_GRAPH_HEIGHT = 110
+_MIN_IMAGE_WIDTH = 100
+_MIN_IMAGE_HEIGHT = 80
+_MIN_EDIT_WIDTH = 40
+#: From this width the calibration and gain controls use two rows, not four.
+_WIDE_WIDTH = 640
+_IMAGE_SHARE = 0.5  # of the height left once the controls have theirs
+
+
 class FocusLockWidget(Widget):
     """Widget containing focus lock interface."""
 
@@ -26,8 +39,8 @@ class FocusLockWidget(Widget):
 
         self.lockButton = guitools.BetterPushButton('Lock')
         self.lockButton.setCheckable(True)
-        self.lockButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                      QtWidgets.QSizePolicy.Expanding)
+        self.lockButton.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                      QtWidgets.QSizePolicy.Fixed)
 
         # Checked by default: this is an opt-*out*. It used to be an unchecked,
         # unpersisted opt-in, so every fresh session silently allowed an active
@@ -56,8 +69,8 @@ class FocusLockWidget(Widget):
         self.cameraAcqButton = guitools.BetterPushButton('Stop Cam')
         self.cameraAcqButton.setCheckable(True)
         self.cameraAcqButton.setChecked(True)
-        self.cameraAcqButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                           QtWidgets.QSizePolicy.Expanding)
+        self.cameraAcqButton.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                           QtWidgets.QSizePolicy.Fixed)
         self.cameraAcqButton.setToolTip(
             'Start/stop camera live acquisition.'
         )
@@ -68,8 +81,8 @@ class FocusLockWidget(Widget):
         self.calibToLabel = QtWidgets.QLabel('To (µm)')
         self.calibToEdit = QtWidgets.QLineEdit('1')
         self.focusCalibButton = guitools.BetterPushButton('Calib')
-        self.focusCalibButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
-                                            QtWidgets.QSizePolicy.Expanding)
+        self.focusCalibButton.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                            QtWidgets.QSizePolicy.Fixed)
         self.calibCurveButton = guitools.BetterPushButton('See calib')
         self.focusActuatorButton = QtWidgets.QToolButton()
         self.focusActuatorButton.setText('⚙')
@@ -88,17 +101,29 @@ class FocusLockWidget(Widget):
         # Focus lock graph
         self.focusLockGraph = pg.GraphicsLayoutWidget()
         self.focusLockGraph.setAntialiasing(True)
+        # Readable down to a short dock: the splitter never squeezes it below
+        # this, and the tab (hence the whole panel) reports it as its floor.
+        self.focusLockGraph.setMinimumSize(_MIN_GRAPH_WIDTH, _MIN_GRAPH_HEIGHT)
+        self.focusLockGraph.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                          QtWidgets.QSizePolicy.Expanding)
         self.focusPlot = self.focusLockGraph.addPlot(row=1, col=0)
-        self.focusPlot.setLabels(bottom=('Time', 's'), left=('Laser position', 'px'))
+        self.focusPlot.setLabels(bottom=('Time', 's'), left=('Position', 'px'))
         self.focusPlot.showGrid(x=True, y=True)
         self.focusPlotCurve = self.focusPlot.plot(pen='y')  # updated by controller
 
-        # Focus-camera image stays permanently visible to the right of both tabs.
+        # Focus-camera image stays permanently visible, below both tabs.
         self.webcamGraph = pg.GraphicsLayoutWidget()
+        self.webcamGraph.setMinimumSize(_MIN_IMAGE_WIDTH, _MIN_IMAGE_HEIGHT)
+        self.webcamGraph.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
+                                       QtWidgets.QSizePolicy.Expanding)
+        # No frame or padding around the image: it fills whatever the splitter
+        # gives it, limited only by its aspect ratio.
+        self.webcamGraph.ci.layout.setContentsMargins(0, 0, 0, 0)
         self.camImg = pg.ImageItem(border='w')
         self.camImg.setImage(np.zeros((100, 100)))
         self.vb = self.webcamGraph.addViewBox(invertY=True, invertX=False)
         self.vb.setAspectLocked(True)
+        self.vb.setDefaultPadding(0.0)
         self.vb.addItem(self.camImg)
         self.center = pg.InfiniteLine()
         self.vb.addItem(self.center)
@@ -115,31 +140,43 @@ class FocusLockWidget(Widget):
         self.tabs.addTab(self.focusLockTab, 'Focus lock')
         self.tabs.addTab(self.cameraTab, 'Camera')
 
-        focusGrid = QtWidgets.QGridLayout()
-        self.focusLockTab.setLayout(focusGrid)
-        focusGrid.addWidget(self.focusLockGraph, 0, 0, 1, 7)
-        focusGrid.addWidget(self.calibFromLabel, 1, 0)
-        focusGrid.addWidget(self.calibFromEdit, 1, 1)
-        focusGrid.addWidget(self.calibToLabel, 2, 0)
-        focusGrid.addWidget(self.calibToEdit, 2, 1)
-        focusGrid.addWidget(self.focusCalibButton, 1, 2, 2, 1)
-        focusGrid.addWidget(self.calibrationDisplay, 3, 0, 1, 2)
-        calibRow = QtWidgets.QHBoxLayout()
-        calibRow.setContentsMargins(0, 0, 0, 0)
-        calibRow.addWidget(self.calibCurveButton)
-        calibRow.addWidget(self.focusActuatorButton)
-        focusGrid.addLayout(calibRow, 3, 2)
-        focusGrid.addWidget(self.kpLabel, 1, 3)
-        focusGrid.addWidget(self.kpEdit, 1, 4)
-        focusGrid.addWidget(self.kiLabel, 2, 3)
-        focusGrid.addWidget(self.kiEdit, 2, 4)
-        focusGrid.addWidget(self.lockButton, 1, 5, 2, 1)
-        focusGrid.addWidget(self.ScanBlock, 3, 3, 1, 2)
-        focusGrid.addWidget(self.twoFociBox, 3, 5)
-        focusGrid.addWidget(self.cameraAcqButton, 1, 6, 2, 1)
-        focusGrid.addWidget(self.lockStateLabel, 3, 6)
+        focusLayout = QtWidgets.QVBoxLayout(self.focusLockTab)
+        focusLayout.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
+        focusLayout.setSpacing(_SPACING)
 
-        focusGrid.addWidget(self._buildRobustnessBox(), 4, 0, 1, 7)
+        # Row 1: the two things the operator presses most.
+        buttonRow = QtWidgets.QHBoxLayout()
+        buttonRow.setSpacing(_SPACING)
+        buttonRow.addWidget(self.lockButton, 1)
+        buttonRow.addWidget(self.cameraAcqButton, 1)
+        buttonRow.addWidget(self.focusActuatorButton)
+        focusLayout.addLayout(buttonRow)
+
+        # Rows 2-3: state, why, Re-lock, and the toggle for the rarely needed
+        # settings. Always visible, so Re-lock is there exactly when needed.
+        focusLayout.addLayout(self._buildStatusLine())
+
+        # Collapsed by default; see :meth:`setRobustnessExpanded`.
+        self.robustnessBox = self._buildRobustnessBox()
+        self.robustnessBox.setVisible(False)
+        focusLayout.addWidget(self.robustnessBox)
+
+        # Calibration and gains: one grid so the columns line up.
+        controls = QtWidgets.QGridLayout()
+        controls.setHorizontalSpacing(_SPACING)
+        controls.setVerticalSpacing(_SPACING)
+        right = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
+        for label in (self.calibFromLabel, self.calibToLabel, self.kpLabel, self.kiLabel):
+            label.setAlignment(right)
+        for edit in (self.calibFromEdit, self.calibToEdit, self.kpEdit, self.kiEdit):
+            edit.setMinimumWidth(_MIN_EDIT_WIDTH)
+        self._controlsGrid = controls
+        self._controlsWide = None
+        self._layoutControls(False)
+        focusLayout.addLayout(controls)
+
+        # What is left is the graph: it takes the tab's remaining height.
+        focusLayout.addWidget(self.focusLockGraph, 1)
 
         self._cameraTabLayout = QtWidgets.QVBoxLayout()
         self.cameraTab.setLayout(self._cameraTabLayout)
@@ -151,17 +188,60 @@ class FocusLockWidget(Widget):
         self._cameraTabLayout.addWidget(self._cameraSettingsPlaceholder)
         self._cameraTabLayout.addStretch(1)
 
-        layout = QtWidgets.QHBoxLayout()
-        self.setLayout(layout)
-        layout.addWidget(self.tabs, 3)
-        layout.addWidget(self.webcamGraph, 2)
+        # Graph (inside the Focus lock tab) above, camera image below, in one
+        # vertical splitter the user can drag. The image sits outside the tabs
+        # so it stays visible on the Camera tab, where the ROI is drawn on it.
+        self.plotSplitter = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        self.plotSplitter.setChildrenCollapsible(False)
+        self.plotSplitter.setHandleWidth(6)
+        self.plotSplitter.addWidget(self.tabs)
+        self.plotSplitter.addWidget(self.webcamGraph)
+        self.plotSplitter.setStretchFactor(0, 3)
+        self.plotSplitter.setStretchFactor(1, 2)
+        # Until the user drags the handle, the image gets the height its
+        # frame needs at the full width (bounded); then their choice stands.
+        self._splitterUserSized = False
+        self.plotSplitter.splitterMoved.connect(self._onSplitterMoved)
 
-    def _buildRobustnessBox(self):
-        """Hold / relock: live confidence, the failed trust test, the limits."""
-        box = QtWidgets.QGroupBox('Hold and relock')
-        box.setCheckable(False)
-        grid = QtWidgets.QGridLayout(box)
-        grid.setContentsMargins(6, 4, 6, 4)
+        layout = QtWidgets.QVBoxLayout()
+        layout.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
+        self.setLayout(layout)
+        layout.addWidget(self.plotSplitter)
+
+    def _onSplitterMoved(self, *_):
+        self._splitterUserSized = True
+
+    def _autoSizeSplitter(self):
+        """Initial proportions: image as tall as its frame needs, within bounds."""
+        total = self.plotSplitter.height()
+        if total <= 0:
+            return
+        image = self.camImg.image
+        aspect = 0.75
+        if image is not None and getattr(image, 'ndim', 0) >= 2 and image.shape[0] > 0:
+            aspect = image.shape[1] / image.shape[0]
+        wanted = int(self.plotSplitter.width() * aspect)
+        # Height left for graph + image once the controls have what they need.
+        spare = total - (self.tabs.minimumSizeHint().height() - _MIN_GRAPH_HEIGHT)
+        imageHeight = max(_MIN_IMAGE_HEIGHT, min(wanted, int(spare * _IMAGE_SHARE)))
+        self.plotSplitter.setSizes([total - imageHeight, imageHeight])
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layoutControls(self.width() >= _WIDE_WIDTH)
+        if not self._splitterUserSized:
+            self._autoSizeSplitter()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._splitterUserSized:
+            QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
+
+    def _buildStatusLine(self):
+        """State, confidence, the reason and Re-lock, plus the settings toggle."""
+        self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                          QtWidgets.QSizePolicy.Preferred)
+        self.lockStateLabel.setWordWrap(True)
         self.confidenceLabel = QtWidgets.QLabel('Confidence: –')
         self.confidenceLabel.setToolTip(
             'How far the current frame is from the nearest trust limit: 1 = far '
@@ -171,11 +251,103 @@ class FocusLockWidget(Widget):
         self.reasonLabel.setToolTip('Trust test(s) the last frame failed, or why the '
                                     'lock is held / lost.')
         self.reasonLabel.setWordWrap(True)
+        self.reasonLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                       QtWidgets.QSizePolicy.Preferred)
         self.relockButton = guitools.BetterPushButton('Re-lock')
         self.relockButton.setToolTip(
             'Step Z back toward the kept setpoint in bounded steps (needs a '
             'calibration), then lock again.')
         self.relockButton.setEnabled(False)
+        self.robustnessToggle = QtWidgets.QToolButton()
+        self.robustnessToggle.setText('Hold and relock')
+        self.robustnessToggle.setToolTip(
+            'Show the hold / relock settings and Re-engage previous lock.')
+        self.robustnessToggle.setCheckable(True)
+        self.robustnessToggle.setChecked(False)
+        self.robustnessToggle.setAutoRaise(True)
+        self.robustnessToggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.robustnessToggle.setArrowType(QtCore.Qt.RightArrow)
+        self.robustnessToggle.toggled.connect(self._onRobustnessToggled)
+
+        line = QtWidgets.QHBoxLayout()
+        line.setSpacing(_SPACING)
+        line.addWidget(self.lockStateLabel, 1)
+        line.addWidget(self.relockButton)
+        line.addWidget(self.robustnessToggle)
+        detail = QtWidgets.QHBoxLayout()
+        detail.setSpacing(_SPACING)
+        detail.addWidget(self.confidenceLabel)
+        detail.addWidget(self.reasonLabel, 1)
+        column = QtWidgets.QVBoxLayout()
+        column.setSpacing(_SPACING)
+        column.addLayout(line)
+        column.addLayout(detail)
+        return column
+
+    def _layoutControls(self, wide):
+        """Calibration and gains: four short rows narrow, two rows in a wide dock."""
+        if wide == self._controlsWide:
+            return
+        self._controlsWide = wide
+        grid = self._controlsGrid
+        widgets = (self.calibFromLabel, self.calibFromEdit, self.calibToLabel,
+                   self.calibToEdit, self.kpLabel, self.kpEdit, self.kiLabel,
+                   self.kiEdit, self.focusCalibButton, self.calibCurveButton,
+                   self.calibrationDisplay, self.ScanBlock, self.twoFociBox)
+        for widget in widgets:
+            grid.removeWidget(widget)
+        for column in range(9):
+            grid.setColumnStretch(column, 0)
+        if wide:
+            cells = {
+                self.calibFromLabel: (0, 0, 1), self.calibFromEdit: (0, 1, 1),
+                self.calibToLabel: (0, 2, 1), self.calibToEdit: (0, 3, 1),
+                self.kpLabel: (0, 4, 1), self.kpEdit: (0, 5, 1),
+                self.kiLabel: (0, 6, 1), self.kiEdit: (0, 7, 1),
+                self.focusCalibButton: (0, 8, 1),
+                self.calibrationDisplay: (1, 0, 4), self.ScanBlock: (1, 4, 3),
+                self.twoFociBox: (1, 7, 1), self.calibCurveButton: (1, 8, 1),
+            }
+            stretch = (1, 3, 5, 7)
+        else:
+            cells = {
+                self.calibFromLabel: (0, 0, 1), self.calibFromEdit: (0, 1, 1),
+                self.calibToLabel: (0, 2, 1), self.calibToEdit: (0, 3, 1),
+                self.focusCalibButton: (0, 4, 1),
+                self.kpLabel: (1, 0, 1), self.kpEdit: (1, 1, 1),
+                self.kiLabel: (1, 2, 1), self.kiEdit: (1, 3, 1),
+                self.calibCurveButton: (1, 4, 1),
+                self.calibrationDisplay: (2, 0, 5), self.ScanBlock: (3, 0, 3),
+                self.twoFociBox: (3, 3, 2),
+            }
+            stretch = (1, 3)
+        for widget, (row, column, span) in cells.items():
+            grid.addWidget(widget, row, column, 1, span)
+        for column in stretch:
+            grid.setColumnStretch(column, 1)
+
+    def _onRobustnessToggled(self, checked):
+        self.robustnessToggle.setArrowType(
+            QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow)
+        self.robustnessBox.setVisible(bool(checked))
+        if not self._splitterUserSized:
+            QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
+
+    def setRobustnessExpanded(self, expanded):
+        """Show or hide the hold / relock settings (collapsed by default)."""
+        self.robustnessToggle.setChecked(bool(expanded))
+
+    def robustnessExpanded(self):
+        return self.robustnessToggle.isChecked()
+
+    def _buildRobustnessBox(self):
+        """Hold / relock settings and Re-engage; shown on demand."""
+        box = QtWidgets.QFrame()
+        box.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        grid = QtWidgets.QGridLayout(box)
+        grid.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
+        grid.setHorizontalSpacing(_SPACING)
+        grid.setVerticalSpacing(_SPACING)
         self.reengageButton = guitools.BetterPushButton('Re-engage previous lock')
         self.reengageButton.setToolTip(
             'Load the setpoint, reference and calibration saved for this setup and '
@@ -210,24 +382,21 @@ class FocusLockWidget(Widget):
                                   'around the last good Z (bounded by the excursion '
                                   'limit). Off by default.')
         self.searchRangeEdit = spin(0.01, 50, 0.5, 2, ' µm', 'Search range ±')
-        row = 0
-        grid.addWidget(self.confidenceLabel, row, 0, 1, 2)
-        grid.addWidget(self.reasonLabel, row, 2, 1, 3)
-        grid.addWidget(self.relockButton, row, 5)
-        grid.addWidget(self.reengageButton, row, 6, 1, 2)
-        row += 1
-        for col, (label, edit) in enumerate((
-                ('Good frames', self.goodFramesEdit), ('Hold', self.holdTimeoutEdit),
-                ('Step', self.relockStepEdit), ('Max ΔZ', self.relockExcursionEdit))):
-            grid.addWidget(QtWidgets.QLabel(label), row, 2 * col)
-            grid.addWidget(edit, row, 2 * col + 1)
-        row += 1
-        for col, (label, edit) in enumerate((
-                ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit))):
-            grid.addWidget(QtWidgets.QLabel(label), row, 2 * col)
-            grid.addWidget(edit, row, 2 * col + 1)
-        grid.addWidget(self.searchBox, row, 4)
-        grid.addWidget(self.searchRangeEdit, row, 5)
+        grid.addWidget(self.reengageButton, 0, 0, 1, 4)
+        cells = (
+            ('Good frames', self.goodFramesEdit), ('Hold', self.holdTimeoutEdit),
+            ('Step', self.relockStepEdit), ('Max ΔZ', self.relockExcursionEdit),
+            ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit))
+        for index, (label, edit) in enumerate(cells):
+            row, col = divmod(index, 2)
+            text = QtWidgets.QLabel(label)
+            text.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            grid.addWidget(text, 1 + row, 2 * col)
+            grid.addWidget(edit, 1 + row, 2 * col + 1)
+        grid.addWidget(self.searchBox, 4, 0, 1, 2)
+        grid.addWidget(self.searchRangeEdit, 4, 2, 1, 2)
+        for column in (1, 3):
+            grid.setColumnStretch(column, 1)
         self._robustnessEdits = (self.goodFramesEdit, self.holdTimeoutEdit, self.relockStepEdit,
                                  self.relockExcursionEdit, self.relockTolEdit,
                                  self.relockTimeoutEdit, self.searchRangeEdit)
