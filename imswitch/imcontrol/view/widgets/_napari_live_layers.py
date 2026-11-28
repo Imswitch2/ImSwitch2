@@ -52,8 +52,8 @@ def selection_kept(viewer, replaced):
     an add mode keeps its mode and, being active again, keeps the clicks.
     """
     selection = getattr(getattr(viewer, 'layers', None), 'selection', None)
-    if selection is None:
-        yield
+    if selection is None or not hasattr(selection, 'active'):
+        yield               # no napari selection to keep (a stand-in viewer)
         return
     before = list(selection)
     active = selection.active
@@ -93,7 +93,7 @@ def display_of(layer) -> dict:
         elif key == 'contrast_limits':
             value = tuple(float(v) for v in value)
         props[key] = value
-    stale = getattr(layer, 'metadata', {}).get(STALE_METADATA_KEY)
+    stale = (getattr(layer, 'metadata', None) or {}).get(STALE_METADATA_KEY)
     if stale is not None:
         props['opacity'] = stale          # its own opacity, not the dimmed one
     return props
@@ -177,7 +177,10 @@ class NapariLiveLayers(QtCore.QObject):
                     except KeyError:
                         continue
                 if visible is not None:
-                    layer.visible = bool(visible)
+                    try:
+                        layer.visible = bool(visible)
+                    except AttributeError:
+                        pass
                 self.layers[name] = layer
                 host._applyLiveSourceRegistration(name)
         finally:
@@ -207,8 +210,9 @@ class NapariLiveLayers(QtCore.QObject):
         for key in ('gamma',):
             if key in props:
                 kwargs[key] = props[key]
-        kwargs['opacity'] = getattr(old, 'opacity', props.get('opacity', 1.0))
-        stale = getattr(old, 'metadata', {}).get(STALE_METADATA_KEY)
+        if getattr(old, 'opacity', None) is not None:
+            kwargs['opacity'] = old.opacity
+        stale = (getattr(old, 'metadata', None) or {}).get(STALE_METADATA_KEY)
         host = self._host
         host._suspendRegistrationTargetSignals += 1
         replaced = {}
@@ -264,7 +268,7 @@ class NapariLiveLayers(QtCore.QObject):
         dims = self.viewer.dims
         offset = int(dims.ndim) - len(shape)
         scale = tuple(float(v) for v in layer.scale)
-        translate = tuple(float(v) for v in layer.translate)
+        translate = tuple(float(v) for v in getattr(layer, 'translate', (0.0,) * len(shape)))
         index = []
         for k in range(max(0, lead)):
             axis = offset + k
@@ -280,7 +284,7 @@ class NapariLiveLayers(QtCore.QObject):
         (stale), or give it its opacity back. The name stays ``Live: <det>``:
         everything that finds the layer does so by that name."""
         layer = self.layers.get(name)
-        if not _present(self.viewer, layer):
+        if not _present(self.viewer, layer) or getattr(layer, 'metadata', None) is None:
             return
         own = layer.metadata.get(STALE_METADATA_KEY)
         if stale and own is None:
@@ -292,7 +296,7 @@ class NapariLiveLayers(QtCore.QObject):
 
     def isStale(self, name):
         layer = self.layers.get(name)
-        return layer is not None and STALE_METADATA_KEY in getattr(layer, 'metadata', {})
+        return layer is not None and STALE_METADATA_KEY in (getattr(layer, 'metadata', None) or {})
 
     def remove(self, name):
         """Delete ``name``'s live layer; its display properties are
@@ -335,7 +339,10 @@ class NapariLiveLayers(QtCore.QObject):
 
     def _dimsState(self):
         dims = self.viewer.dims
-        return tuple(dims.nsteps), tuple(dims.current_step)
+        try:
+            return tuple(dims.nsteps), tuple(dims.current_step)
+        except (AttributeError, TypeError):
+            return None
 
     def resetFollowedAxes(self):
         self._followedAxes = set()
@@ -348,7 +355,7 @@ class NapariLiveLayers(QtCore.QObject):
         in :meth:`programmatic` is ours."""
         state = self._dimsState()
         previous, self._lastDims = self._lastDims, state
-        if self._programmaticDims or previous is None:
+        if self._programmaticDims or previous is None or state is None:
             return
         if previous[0] != state[0]:
             return
@@ -363,15 +370,18 @@ class NapariLiveLayers(QtCore.QObject):
         layer = self.layers.get(name)
         if not _present(self.viewer, layer):
             return
-        lead = int(layer.ndim) - 2
+        ndim = int(np.ndim(layer.data))
+        lead = ndim - 2
         index = tuple(int(i) for i in index)
         if len(index) > lead:
             return
         index = (0,) * (lead - len(index)) + index          # padded for 3D display
         dims = self.viewer.dims
-        offset = int(dims.ndim) - int(layer.ndim)
+        if not hasattr(dims, 'set_point'):
+            return                    # a stand-in viewer without sliders
+        offset = int(dims.ndim) - ndim
         scale = tuple(float(v) for v in layer.scale)
-        translate = tuple(float(v) for v in layer.translate)
+        translate = tuple(float(v) for v in getattr(layer, 'translate', (0.0,) * ndim))
         displayed = set(dims.displayed)
         with self.programmatic():
             for k, i in enumerate(index):
@@ -410,7 +420,7 @@ class NapariLiveLayers(QtCore.QObject):
                 'partial': bool(partial), 'shape': tuple(data.shape),
             },
         }
-        geometry = live.metadata.get(SCAN_GEOMETRY_METADATA_KEY)
+        geometry = (getattr(live, 'metadata', None) or {}).get(SCAN_GEOMETRY_METADATA_KEY)
         if geometry is not None:
             metadata[SCAN_GEOMETRY_METADATA_KEY] = geometry
         replaced = {}
