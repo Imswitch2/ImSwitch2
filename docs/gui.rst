@@ -722,7 +722,8 @@ image keeps its aspect ratio).  The row under **Lock** is always visible: the
 lock state, the confidence, the reason when the lock is holding or lost, and
 **Re-lock**.  The **Hold and relock** toggle beside it (collapsed by default)
 reveals the settings and **Re-engage previous lock** described in
-:ref:`focuslock-hold-relock`.
+:ref:`focuslock-hold-relock`; :ref:`focuslock-rules` says in a few lines when
+the lock corrects, holds, gives up and relocks.
 
 A status label shows the lock state: *Locked*, *Suspended (scan)*
 while a scan owns the focus axis, *Reacquiring…* while it waits for the focus
@@ -733,6 +734,100 @@ How a scan decides whether it conflicts with the lock is described in
 .. image:: ./images/auto/FocusLockWidget.png
    :align: center
    :width: 600px
+
+.. _focuslock-rules:
+
+The rules in short
+~~~~~~~~~~~~~~~~~~
+
+Every focus-camera frame is judged the same way.  The settings named here are
+in the **Hold and relock** box; the default is in brackets, and limits marked
+*fixed* are not settings.
+
+**While locked**
+
+- If the frame is usable, Z is corrected.
+- If the frame is not usable, this one correction is skipped and Z stays.
+- If *Bad frames* [2] frames in a row are not usable, the lock goes to
+  **Holding**.
+- If the correction the loop asks for is larger than 3 µm (*fixed*), it is not
+  applied and the lock goes to **Holding**.
+- If the spot only looks different from the reference (shape, brightness,
+  width, a second peak), the lock keeps correcting; the confidence drops and
+  the panel shows ``image changed: …``.  With *Also hold when the image
+  changes* ticked, such a frame counts as not usable.
+
+A frame is not usable when any of these holds:
+
+.. list-table::
+   :widths: 22 78
+   :header-rows: 1
+
+   * - Check
+     - Not usable when
+   * - No spot
+     - the spot peak is less than 8 × the background noise (*fixed*)
+   * - Clipped
+     - the spot touches the edge of the focus-camera frame
+   * - Saturated
+     - more than 2 % of the spot pixels are at the camera's maximum (*fixed*)
+   * - Stale
+     - the same frame came back more than 3 times in a row (*fixed*)
+   * - Jump
+     - the spot moved since the last frame by more than *Max jump* [1 µm with
+       a calibration, 5 px without one], beyond what the last correction
+       explains
+
+A spot that jumps once and stays is followed from its new position on the
+next frame, so a single jump does not hold the lock.
+
+**While holding**  (Z does not move, the setpoint is kept)
+
+- If *Good frames* [5] frames in a row are usable, the lock is **Locked**
+  again.  Here *No spot* and *Saturated* are judged slightly stricter (10 ×
+  the noise, 1 %); the jump limit is unchanged.
+- If that has not happened within *Hold* [5 s], the lock is **Lost**.
+
+**While lost**  (Z does not move; setpoint and reference are kept)
+
+- If **Re-lock** is pressed, or a script or the tiling asks for it
+  (``resumeFocusLock``), the lock is **Relocking**.
+
+**While relocking**  (needs the calibration)
+
+- Z is stepped toward the setpoint, at most *Step* [0.5 µm] at a time.
+- If the spot is within *Tolerance* [1 px] of the setpoint, the lock is
+  **Locked**.
+- If Z would have to move more than *Max ΔZ* [3 µm] from the last good
+  position, or *Timeout* [10 s] passes, Z goes back to the last good position
+  and the lock is **Lost** again.
+- If the spot is not on the camera and *Z search* [off] is ticked, Z is first
+  searched within ± its range [2 µm] around the last good position.
+
+**While paused**  (*Pause during scans*, or the tiling during a stage move)
+
+- No correction is made until the lock is resumed; a resume relocks as above.
+
+*Tolerance* therefore only decides when a relock is finished.  When the lock
+drops is decided by *Max jump* and *Bad frames*.  The sections below give the
+detail behind each rule.
+
+**Further reading.**  The optical principle -- an infrared beam totally
+internally reflected at the cover slip, whose lateral position on a detector
+follows the defocus, closed into a feedback loop -- is described with a
+buildable layout in M. Bathe-Peters, P. Annibale and M. J. Lohse, "All-optical
+microscope autofocus based on an electrically tunable lens and a totally
+internally reflected IR laser", *Optics Express* 26, 2359-2368 (2018),
+`doi:10.1364/OE.26.002359 <https://doi.org/10.1364/OE.26.002359>`_ (there
+with a quadrant photodiode and a tunable lens where this widget uses a camera
+and a Z positioner).  A step-by-step build of a microscope with a focus
+lock, with parts list and alignment, is S. Coelho, J. Baek, J. J. Gooding and
+K. Gaus, "Building a Total Internal Reflection Microscope (TIRF) with Active
+Stabilization (Feedback SMLM)", *Bio-protocol* 11(13), e4074 (2021),
+`doi:10.21769/BioProtoc.4074 <https://doi.org/10.21769/BioProtoc.4074>`_.
+`pgFocus <https://github.com/kbellve/pgFocus>`_ is an open-hardware
+reflection-based focus stabiliser.  The hold, lost and relock rules above are
+this widget's own and are not taken from these sources.
 
 .. _focuslock-hold-relock:
 
