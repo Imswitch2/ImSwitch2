@@ -161,7 +161,10 @@ class ImageWidget(QtWidgets.QWidget):
 
     def _dimsState(self):
         dims = self.napariViewer.dims
-        return tuple(dims.nsteps), tuple(dims.current_step)
+        try:
+            return tuple(dims.nsteps), tuple(dims.current_step)
+        except (AttributeError, TypeError):
+            return None             # a stand-in viewer without sliders
 
     def _onDimsStepChanged(self, event=None):
         """A slider the user moves during a scan turns following off.
@@ -171,7 +174,7 @@ class ImageWidget(QtWidgets.QWidget):
         sliders, and a change this widget makes is following."""
         state = self._dimsState()
         previous, self._lastDims = self._lastDims, state
-        if self._followingDims or previous is None:
+        if self._followingDims or previous is None or state is None:
             return
         if not (self._scanActive and self._followAcquisition):
             return
@@ -189,13 +192,15 @@ class ImageWidget(QtWidgets.QWidget):
         layer = self.imgLayers.get(name)
         if layer is None or not any(item is layer for item in self.napariViewer.layers):
             return
-        lead = int(layer.ndim) - 2
+        if not hasattr(self.napariViewer.dims, 'set_point'):
+            return                  # a stand-in viewer without sliders
+        lead = int(np.ndim(layer.data)) - 2
         index = tuple(int(i) for i in index)
         if len(index) > lead:
             return
         index = (0,) * (lead - len(index)) + index          # padded for 3D display
         dims = self.napariViewer.dims
-        offset = int(dims.ndim) - int(layer.ndim)
+        offset = int(dims.ndim) - (lead + 2)
         scale = tuple(float(v) for v in layer.scale)
         translate = tuple(float(v) for v in layer.translate)
         displayed = set(dims.displayed)
@@ -652,8 +657,8 @@ class ImageWidget(QtWidgets.QWidget):
         again, keeps receiving the clicks.
         """
         selection = getattr(getattr(self.napariViewer, 'layers', None), 'selection', None)
-        if selection is None:
-            yield
+        if selection is None or not hasattr(selection, 'active'):
+            yield               # no napari selection to keep (a stand-in viewer)
             return
         before = list(selection)
         active = selection.active
