@@ -10,13 +10,20 @@ detector drained a clean frame.
 
 Every measurement must exist before the NI-DAQ starts the clocks, so the
 first start costs one build per detector -- that scales with N and is
-reported (``MEASURED``, printed with ``-s``), bounded per detector. A
-repeat start reuses every measurement and the shared pixel markers, so it
-stays below the GUI bound whatever N.
+reported (``MEASURED``, printed with ``-s``). A repeat start reuses every
+measurement and the shared pixel markers, so it costs the GUI thread nothing.
+
+What is asserted is how many slow vendor calls (a build, a read) ran *on the
+GUI thread* during the start -- counted, not timed: the property is "one build
+per detector at the first start, none at all on a repeat", and a wall-clock
+bound on it (a first version used 0.15 s) fails on a loaded 4-core runner
+for reasons that have nothing to do with the code. The durations are still
+measured and printed.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from types import SimpleNamespace
 
@@ -32,24 +39,48 @@ from imswitch.imcontrol._test.unit import test_swabian_gui_responsiveness as bas
 pytestmark = pytest.mark.nohardware
 
 SLOW = base.SLOW
-GUI_BOUND_S = base.GUI_BOUND_S
 CHANNELS = (-1, -4, -5, -6)
 
 #: (measurement, N) -> {"first": s, "repeat": s}, for the report.
 MEASURED = {}
 
+#: ``(kind, thread ident)`` of every slow vendor call, in order: what the
+#: test counts to know which of them the GUI thread made.
+SLOW_CALLS = []
+
+
+def _slow_calls_on(thread_ident, since=0):
+    return [kind for kind, ident in SLOW_CALLS[since:] if ident == thread_ident]
+
+
+class _SlowFlim(base._SlowFlim):
+    def __init__(self, *args, **kwargs):
+        SLOW_CALLS.append(("build", threading.get_ident()))
+        super().__init__(*args, **kwargs)
+
+    def getCurrentFrame(self):
+        SLOW_CALLS.append(("read", threading.get_ident()))
+        return super().getCurrentFrame()
+
+    def getReadyFrameEx(self):
+        SLOW_CALLS.append(("read", threading.get_ident()))
+        return super().getReadyFrameEx()
+
 
 class _SlowCounter(tm.CountBetweenMarkers):
     def __init__(self, *args, **kwargs):
+        SLOW_CALLS.append(("build", threading.get_ident()))
         time.sleep(SLOW["flim_build"])
         super().__init__(*args, **kwargs)
 
     def getData(self):
+        SLOW_CALLS.append(("read", threading.get_ident()))
         time.sleep(SLOW["read"])
         return super().getData()
 
 
 class _SlowApi(base._SlowApi):
+    Flim = _SlowFlim
     CountBetweenMarkers = _SlowCounter
 
 
@@ -88,8 +119,11 @@ def test_gui_thread_time_at_first_and_repeat_start(qapp, n, measurement):
     the session sets at scan start through the card's I/O thread."""
     nidaq, card, dets = _rig(n, measurement)
     card.waitForFilter()   # the registrations' write, at startup
+    gui = threading.get_ident()
     try:
+        SLOW_CALLS.clear()
         first = base._timed(lambda: _arm(nidaq, dets))
+        first_on_gui = _slow_calls_on(gui)
         # Drain a clean frame on every detector, release the leases.
         nidaq.sigScanDone.emit()
         acks = []
@@ -101,7 +135,9 @@ def test_gui_thread_time_at_first_and_repeat_start(qapp, n, measurement):
             det.stopAcquisition()
         assert card.scanSession.leftClean()
 
+        mark = len(SLOW_CALLS)
         repeat = base._timed(lambda: _arm(nidaq, dets))
+        repeat_on_gui = _slow_calls_on(gui, since=mark)
         assert all(det._scan["flim_reused"] for det in dets)
         assert all(det._scan["pixel_markers_reused"] for det in dets)
         MEASURED[(measurement, n)] = {"first": round(first, 3), "repeat": round(repeat, 3)}
@@ -109,10 +145,10 @@ def test_gui_thread_time_at_first_and_repeat_start(qapp, n, measurement):
               f"repeat start {repeat:.4f} s")
 
         # One build per detector at the first start, nothing else that
-        # scales; nothing at all on a repeat.
-        # Per detector: its build, and starting its worker thread.
-        assert first < n * (SLOW["flim_build"] + 0.05) + GUI_BOUND_S, first
-        assert repeat < GUI_BOUND_S, repeat
+        # scales (no read: a frame is read by the worker thread); nothing
+        # at all on a repeat.
+        assert first_on_gui == ["build"] * n, first_on_gui
+        assert repeat_on_gui == [], repeat_on_gui
         for det in dets:
             det.stopAcquisition()
     finally:

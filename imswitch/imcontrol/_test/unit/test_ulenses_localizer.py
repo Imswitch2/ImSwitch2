@@ -711,3 +711,19 @@ def test_napari_layer_change_discards_old_grid():
     assert controller._napariImageShape is None
     assert 'Active Napari layer changed' in events['status']
     assert len(events['points']['x']) == 0
+
+
+def test_transposed_candidate_wins_only_by_a_real_margin_not_by_rounding_noise():
+    """A row-staggered lattice is also a column-staggered one with its axes swapped:
+    both fit equally well, and which is returned must not depend on 1e-13 px noise."""
+    from imswitch.imcommon.algorithms.grid_localization.finite import ulenses
+
+    def candidate(matched, rms):
+        return SimpleNamespace(matched_count=matched, diagnostics={"fit_rms_px": rms})
+
+    primary = candidate(30, 0.0237)
+    assert not ulenses._secondary_is_better(candidate(30, 0.0237 - 1e-13), primary)
+    assert not ulenses._secondary_is_better(candidate(30, 0.0237 + 1e-13), primary)
+    assert ulenses._secondary_is_better(candidate(30, 0.0237 - 0.01), primary)
+    assert ulenses._secondary_is_better(candidate(31, 0.5), primary)
+    assert not ulenses._secondary_is_better(candidate(29, 0.0), primary)

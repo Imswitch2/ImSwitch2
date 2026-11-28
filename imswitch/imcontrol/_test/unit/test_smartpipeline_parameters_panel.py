@@ -9,7 +9,7 @@ from imswitch.imcommon.model.smartpipeline import Gate, Live, Sink, SmartPipelin
 from imswitch.imcommon.model.workflow.steps import Control, Process, Workflow
 from imswitch.imcontrol.model.smartpipeline.run import RUNNING, STOPPED
 from imswitch.imcontrol._test.unit.test_smartpipeline_panel import (  # noqa: F401 - fixtures
-    CAMERA, STAGE, _frame, _waitFor, controllerModule, folders, panel, qapp, registry,
+    CAMERA, STAGE, _frame, _waitFor, _waitForTicks, controllerModule, folders, panel, qapp, registry,
 )
 
 
@@ -112,7 +112,7 @@ def test_the_panels_values_arm_and_an_edit_while_armed_applies_to_the_running_pi
     event = run.log.events('parameter')[-1]
     assert event.step == 'thr' and event.detail['value'] == 80.0 and event.detail['was'] == 50.0
     panel.commChannel.sigUpdateImage.emit('Camera', _frame(20, 20), False, [0.1, 0.1], True)
-    _waitFor(lambda: run.engine.summary.ticks >= 1)
+    _waitForTicks(run, 1)
     controller.stop()
     _waitFor(lambda: run.state == STOPPED)
     # the file is untouched: the next arm uses the panel's values again

@@ -38,10 +38,14 @@ def _run(module):
     assert done.returncode == 0, f'{module} failed:\n{tail}'
 
 
-# Each child takes ~2 minutes alone and more beside other subprocess tests: the
+# Each child takes ~2 minutes alone and several beside other processes: the
 # lane's 180 s default would kill the parent while the child is still healthy.
+# They are marked ``whole_app``: deselected from the parallel lanes (a child
+# competing with three other workers for four cores is what made them miss
+# their timeouts and fail) and run, one at a time, by the CI lane that follows.
 @pytest.mark.timeout(900)
 @pytest.mark.ui
+@pytest.mark.whole_app
 def test_etsted_advanced_panel_whole_application():
     _run('etsted_e2e_advanced.py')
 
@@ -49,5 +53,6 @@ def test_etsted_advanced_panel_whole_application():
 @pytest.mark.timeout(900)
 @pytest.mark.ui
 @pytest.mark.redzone
+@pytest.mark.whole_app
 def test_etsted_base_panel_whole_application():
     _run('etsted_e2e_base.py')

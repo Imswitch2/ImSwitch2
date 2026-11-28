@@ -61,6 +61,12 @@ class SimulatedStepBoard:
         self._thread = None
         self._executor = None
         self._lock = threading.Lock()
+        #: Whether a run has not yet reported its end. It is cleared before the
+        #: end (DONE, STOPPED, FAILED) is replied, so a host that sends its next
+        #: command the moment it reads the reply never meets a board that still
+        #: calls itself running; the run's thread, which only returns from its
+        #: last reply, may be seconds from ending on a loaded machine.
+        self._busy = False
 
     # -- the line interface -----------------------------------------------------
 
@@ -105,7 +111,7 @@ class SimulatedStepBoard:
 
     @property
     def running(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        return self._busy
 
     def join(self, timeout=None):
         if self._thread is not None:
@@ -193,6 +199,7 @@ class SimulatedStepBoard:
             return
         self._stop.clear()
         self.log = RunLog()
+        self._busy = True
         self._reply('OK,RUN')
         self._thread = threading.Thread(target=self._execute, daemon=True,
                                         name='SimulatedStepBoard run')
@@ -211,7 +218,14 @@ class SimulatedStepBoard:
                                       listener=_Wire(self), log=self.log,
                                       release=self._release, settable=self._settable,
                                       heartbeat_s=heartbeat)
-        self._executor.run(self.arrivals, self.fail_at_step)
+        try:
+            self._executor.run(self.arrivals, self.fail_at_step)
+        finally:
+            # A run that ended without a word is over too; but not the next
+            # run, which a host may already have started on the strength of the
+            # end this one reported.
+            if self._thread is threading.current_thread():
+                self._busy = False
 
     def _settable(self, name, value):
         """What an output really takes: a DAC its nearest code."""
@@ -249,14 +263,17 @@ class _Wire(Listener):
 
     def done(self, wall):
         self.board._settle()
+        self.board._busy = False
         self.board._reply(f'DONE,{wall}')
 
     def stopped(self, step):
         self.board._settle()
+        self.board._busy = False
         self.board._reply(f'STOPPED,{step},{self.board._executor._wall}')
 
     def failed(self, message):
         self.board._settle()
+        self.board._busy = False
         self.board._reply(f'FAILED,{self.board._executor._step},{text(message)}')
 
 

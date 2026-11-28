@@ -54,6 +54,20 @@ def _waitFor(predicate, timeout=8.0):
         time.sleep(0.01)
 
 
+def _waitForTicks(run, count, timeout=30.0):
+    """Wait until the engine has *finished* ``count`` ticks.
+
+    ``summary.ticks`` goes up on the first line of a tick; what a tick does
+    (the steps' states, their records) is done by its last, on the engine's
+    thread, and a test that reads either as soon as the counter moved reads
+    half a tick whenever that thread is preempted in between. A tick holds the
+    engine's lock for its whole length, so taking the lock waits it out.
+    """
+    _waitFor(lambda: run.engine.summary.ticks >= count, timeout)
+    with run.engine._lock:
+        pass
+
+
 class _CommChannel(QtCore.QObject):
     sigUpdateImage = QtCore.Signal(str, object, bool, object, bool)
     sigAddItemToVb = QtCore.Signal(object)
@@ -178,7 +192,7 @@ def test_validate_mode_logs_would_move_to_and_stop_releases_everything(panel, fo
 
     for index, image in enumerate([_frame(20, 20), _frame(None, None), _frame(40, 10)]):
         panel.commChannel.sigUpdateImage.emit('Camera', image, False, [0.1, 0.1], True)
-        _waitFor(lambda: run.engine.summary.ticks >= index + 1)
+        _waitForTicks(run, index + 1)
     _waitFor(lambda: len(run.log.events('would', step='mv')) == 2)
     _waitFor(lambda: 'would move-to' in widget.logView.toPlainText())
     assert panel.positioners['Mock X'].calls == []

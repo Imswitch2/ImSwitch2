@@ -377,6 +377,27 @@ def _candidate_score(result: GridLocalizationResult) -> tuple[int, float]:
     return (int(result.matched_count), -float(result.diagnostics.get("fit_rms_px", np.inf)))
 
 
+#: Fit residuals closer than this (px) are the same fit: a staggered lattice has
+#: an exact description with the roles of its two axes swapped, and the two
+#: candidates then differ only by floating-point noise (~1e-13 px), which must
+#: not decide which one is returned.
+_FIT_TIE_PX = 1e-3
+
+
+def _secondary_is_better(secondary: GridLocalizationResult, primary: GridLocalizationResult) -> bool:
+    """Whether the transposed candidate beats the canonical (alternating-rows) one.
+
+    More matched sites wins; with equal counts the lower residual wins only if it
+    is lower by more than :data:`_FIT_TIE_PX`. A tie keeps the canonical candidate,
+    so the answer does not depend on the rounding of the platform's BLAS.
+    """
+    if int(secondary.matched_count) != int(primary.matched_count):
+        return int(secondary.matched_count) > int(primary.matched_count)
+    rms_secondary = float(secondary.diagnostics.get("fit_rms_px", np.inf))
+    rms_primary = float(primary.diagnostics.get("fit_rms_px", np.inf))
+    return rms_secondary < rms_primary - _FIT_TIE_PX
+
+
 def localize_grid(
     img_data: np.ndarray,
     *,
@@ -508,7 +529,7 @@ def localize_grid(
             secondary = None
         if primary is None and secondary is not None:
             return secondary
-        if primary is not None and secondary is not None and _candidate_score(secondary) > _candidate_score(primary):
+        if primary is not None and secondary is not None and _secondary_is_better(secondary, primary):
             return secondary
 
     if primary is not None:
