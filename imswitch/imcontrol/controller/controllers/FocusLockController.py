@@ -1864,9 +1864,10 @@ class FocusLockController(ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def getFocusLockStatus(self) -> dict:
         """ Focus-lock state with the live frame confidence (0..1), the names
-        of the trust tests the last frame failed (``reasons``), why it is
-        holding (``heldFor``) or lost (``lostReason``), the thresholds in use
-        and whether they were learned, and the last relock result. """
+        of the blocking trust tests the last frame failed (``reasons``), the
+        image-change warnings it raised (``warnings``), why it is
+        holding (``heldFor``) or lost (``lostReason``), the fixed thresholds in
+        use, and the last relock result. """
         snap = self._lockEngine().publish(self.focusLockState())
         snap['relockLimits'] = dataclasses.asdict(self._lockEngine().limits)
         snap['hold'] = dataclasses.asdict(self._lockEngine().supervisorSettings)
@@ -1881,10 +1882,20 @@ class FocusLockController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def setFocusLockHoldSettings(self, goodFramesToResume: int = 5,
-                                 holdTimeoutS: float = 5.0) -> None:
-        """ Consecutive trustworthy frames needed to leave 'holding', and how
-        long to hold before giving up to 'lost'. """
-        self._lockEngine().setHoldSettings(goodFramesToResume, holdTimeoutS)
+                                 holdTimeoutS: float = 5.0, badFramesToHold: int = 2,
+                                 maxJumpUm: float = 1.0, holdOnImageChange: bool = False,
+                                 maxJumpPx: float = 5.0) -> None:
+        """ Consecutive trustworthy frames needed to leave 'holding', how
+        long to hold before giving up to 'lost', how many untrusted frames in
+        a row start a hold, the largest spot movement between frames (as µm
+        of Z, beyond what the last correction explains) that is still
+        followed (``maxJumpPx``: the same in camera rows, used while there is
+        no calibration), and whether image-change warnings (intensity,
+        correlation, width, second peak, agreement) also hold. """
+        self._lockEngine().setHoldSettings(
+            goodFramesToResume, holdTimeoutS, badFramesToHold=badFramesToHold,
+            maxJumpUm=maxJumpUm, holdOnImageChange=holdOnImageChange,
+            maxJumpPx=maxJumpPx)
         self._syncRobustnessControls()
         self._saveLockState()
 
@@ -1931,6 +1942,7 @@ class FocusLockController(ImConWidgetController):
             raise RuntimeError(f'Stored focus lock not usable: {error}') from error
         engine.lost = True
         engine.lostReason = 're-engaging the stored lock'
+        self._syncRobustnessControls()
         self._beginResume(0.0, engine.limits.timeoutS, None)
         return self.focusLockState()
 
@@ -1983,11 +1995,14 @@ class FocusLockController(ImConWidgetController):
             return
         engine = self._lockEngine()
         setter(dataclasses.asdict(engine.supervisorSettings), dataclasses.asdict(engine.limits),
-               storedAvailable=bool(self.__dict__.get('_storedLockAvailable', False)))
+               storedAvailable=bool(self.__dict__.get('_storedLockAvailable', False)),
+               calibrated=flq.has_calibration(engine.pxPerUm))
 
     def _onRobustnessSettingsEdited(self, values):
         try:
-            self.setFocusLockHoldSettings(values['goodFramesToResume'], values['holdTimeoutS'])
+            self.setFocusLockHoldSettings(
+                values['goodFramesToResume'], values['holdTimeoutS'], values['badFramesToHold'],
+                values['maxJumpUm'], values['holdOnImageChange'], values['maxJumpPx'])
             self.setFocusLockRelockLimits(
                 values['maxStepUm'], values['maxExcursionUm'], values['tolerancePx'],
                 values['timeoutS'], values['searchEnabled'], values['searchRangeUm'])
@@ -2177,6 +2192,7 @@ class FocusLockController(ImConWidgetController):
             slope = 1000.0 / float(cal_nm) if cal_nm else float('nan')
         engine = self._lockEngine()
         engine.pxPerUm = slope if np.isfinite(slope) and abs(slope) > 1e-6 else None
+        self._syncRobustnessControls()       # Max jump switches between µm and px
         self._saveLockState()
 
     def _onFocusCalibrationThreadFinished(self):
@@ -2291,7 +2307,7 @@ class FocusLockController(ImConWidgetController):
         else:
             if before == flq.LOCKED and engine.supervisor.state == flq.HOLDING:
                 self._onEnterHolding(engine.supervisor.lastReasons)
-            else:
+            elif engine.supervisor.state == flq.HOLDING:
                 self._logHoldReason(engine.supervisor.lastReasons)
         self._publishFocusLockState()
 

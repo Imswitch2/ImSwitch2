@@ -7,6 +7,25 @@ Unreleased
 
 **Changes**
 
+- **Focus lock: hold on movement, not on the image; no threshold learning.**
+  The trust tests are split into *blocking* (``signal``, ``clipped``,
+  ``saturation``, ``stale``, ``jump``) and *advisory* (``intensity``,
+  ``correlation``, ``width``, ``second-peak``, ``agreement``).  Only blocking
+  tests make a frame untrusted; advisory failures show as ``image changed: ...``
+  and lower the confidence.  The panel option *Also hold when the image
+  changes* (``holdOnImageChange``) restores the old behaviour.  The jump test
+  is the movement criterion, set as *Max jump* in µm of Z (``maxJumpUm``,
+  1.0 µm, converted with the calibration; in px, ``maxJumpPx`` 5 px, without
+  one).  The lock holds after *Bad frames* untrusted frames in a row
+  (``badFramesToHold``, 2); until then an untrusted frame is only skipped, so
+  a single glitch or one step of the spot does not hold.  Leaving holding no
+  longer tightens the jump limit.  The learning of limits in the first 3 s
+  after locking is removed: all limits are fixed (a saved state with learned
+  entries still loads).  ``setFocusLockHoldSettings`` gains
+  ``badFramesToHold``, ``maxJumpUm``, ``holdOnImageChange`` and ``maxJumpPx``;
+  ``getFocusLockStatus`` gains ``warnings`` and loses ``thresholdsLearned``.
+  Simulated only; not yet tried on a rig.
+
 - **Focus Lock panel layout.** The camera image of the focus-lock spot now
   sits below the trace in a vertical splitter (drag the handle; both use the
   full width and the image keeps its aspect ratio) instead of a narrow strip
@@ -15,6 +34,7 @@ Unreleased
   the reason and **Re-lock** stay in one line under **Lock**, so Re-lock is
   visible when the lock is holding or lost. The panel's minimum width drops
   from about 950 px to about 340 px. See :doc:`gui`.
+
 **Fixes**
 
 - **Tilt compensation: limits that always apply, fit gates, a safe return.**
@@ -94,8 +114,7 @@ Unreleased
 - **Focus lock: hold instead of unlock, lost, relock, saved lock.**  Every
   focus-camera frame is checked against a reference taken at lock time by
   independent tests (signal, intensity, correlation, width, second peak,
-  saturation, clipping, jump, estimator agreement, stale frame); thresholds
-  are learned from the first 3 s after locking with fixed fallbacks.  A frame
+  saturation, clipping, jump, estimator agreement, stale frame); a frame
   that fails, or a PI step above 3 µm, holds Z (no correction, no integration,
   setpoint kept) instead of dropping the lock; *N* stricter good frames resume
   it, a hold timeout makes it *lost* (setpoint and reference kept).  The panel

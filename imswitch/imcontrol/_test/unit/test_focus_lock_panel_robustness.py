@@ -48,7 +48,8 @@ def _shown(qtbot, width=560, height=700):
 
 
 def _settingsWidgets(widget):
-    return (widget.goodFramesEdit, widget.holdTimeoutEdit, widget.relockStepEdit,
+    return (widget.goodFramesEdit, widget.holdTimeoutEdit, widget.badFramesEdit,
+            widget.maxJumpEdit, widget.holdOnImageBox, widget.relockStepEdit,
             widget.relockExcursionEdit, widget.relockTolEdit, widget.relockTimeoutEdit,
             widget.searchBox, widget.searchRangeEdit, widget.reengageButton)
 
@@ -137,3 +138,79 @@ def test_image_keeps_aspect_and_fills_its_area(qtbot):
     assert abs(rect.width() / rect.height() - area.width() / area.height()) < 0.05
     # No large empty margin: the frame covers most of the view along its limiting axis.
     assert rect.width() <= 640 * 1.1 or rect.height() <= 480 * 1.1
+
+
+def test_new_hold_controls_are_in_the_collapsed_box_with_their_defaults(qtbot):
+    widget = _shown(qtbot, 420, 900)
+    for control in (widget.badFramesEdit, widget.maxJumpEdit, widget.holdOnImageBox):
+        assert not control.isVisible()
+        assert widget.robustnessBox.isAncestorOf(control)
+    assert widget.holdOnImageBox.text() == 'Also hold when the image changes'
+    widget.setRobustnessSettings(dataclasses.asdict(flq.SupervisorSettings()),
+                                 dataclasses.asdict(flq.RelockLimits()), calibrated=True)
+    assert widget.badFramesEdit.value() == 2
+    assert widget.maxJumpEdit.value() == 1.0 and widget.maxJumpEdit.suffix() == ' µm'
+    assert not widget.holdOnImageBox.isChecked()
+    assert 'larger than this' in widget.maxJumpEdit.toolTip()
+    assert not hasattr(widget, 'learnBox')
+    widget.robustnessToggle.click()
+    for control in (widget.badFramesEdit, widget.maxJumpEdit, widget.holdOnImageBox):
+        assert control.isVisible()
+    assert widget.minimumSizeHint().width() <= 420
+
+
+def test_max_jump_is_in_px_without_a_calibration_and_switches(qtbot):
+    widget = _shown(qtbot)
+    emitted = []
+    widget.sigRobustnessSettingsChanged.connect(emitted.append)
+    hold = dataclasses.asdict(flq.SupervisorSettings())
+    limits = dataclasses.asdict(flq.RelockLimits())
+    widget.setRobustnessSettings(hold, limits, calibrated=False)
+    assert widget.maxJumpEdit.suffix() == ' px' and widget.maxJumpEdit.value() == 5.0
+    assert 'no calibration' in widget.maxJumpEdit.toolTip()
+    widget.maxJumpEdit.setValue(8.0)
+    assert emitted[-1]['maxJumpPx'] == 8.0 and emitted[-1]['maxJumpUm'] == 1.0
+    widget.setRobustnessSettings(dict(hold, maxJumpPx=8.0), limits, calibrated=True)
+    assert widget.maxJumpEdit.suffix() == ' µm' and widget.maxJumpEdit.value() == 1.0
+    widget.maxJumpEdit.setValue(0.5)
+    assert emitted[-1]['maxJumpUm'] == 0.5 and emitted[-1]['maxJumpPx'] == 8.0
+
+
+def test_new_hold_settings_round_trip_to_the_controller(qtbot, monkeypatch):
+    from .focus_lock_sim import Rig
+    rig = Rig(monkeypatch)                              # calibrated: 10 px per µm
+    ctrl = rig.ctrl
+    widget = _shown(qtbot)
+    ctrl._widget = widget
+    # (the controller double has no QObject base: connect through a plain function)
+    relay = lambda values: ctrl._onRobustnessSettingsEdited(values)    # noqa: E731
+    widget.sigRobustnessSettingsChanged.connect(relay)
+    try:
+        _roundTrip(ctrl, widget)
+    finally:                      # no reference cycle between the double and the panel
+        widget.sigRobustnessSettingsChanged.disconnect(relay)
+        ctrl.__dict__.pop('_widget', None)
+
+
+def _roundTrip(ctrl, widget):
+    ctrl._syncRobustnessControls()
+    assert widget.maxJumpEdit.suffix() == ' µm'
+    widget.badFramesEdit.setValue(4)
+    widget.maxJumpEdit.setValue(0.4)
+    widget.holdOnImageBox.setChecked(True)
+    settings = ctrl._lockEngine().supervisorSettings
+    assert (settings.badFramesToHold, settings.maxJumpUm, settings.holdOnImageChange) == (4, 0.4, True)
+    assert ctrl._lockEngine().thresholds.maxJumpPx == 4.0       # 0.4 µm x 10 px/µm
+    # the controller's values come back to the panel unchanged
+    ctrl._syncRobustnessControls()
+    assert widget.badFramesEdit.value() == 4 and widget.holdOnImageBox.isChecked()
+    # removing the calibration switches the panel to px
+    ctrl._lockEngine().pxPerUm = None
+    ctrl._syncRobustnessControls()
+    assert widget.maxJumpEdit.suffix() == ' px'
+    widget.maxJumpEdit.setValue(7.0)
+    assert ctrl._lockEngine().thresholds.maxJumpPx == 7.0
+    assert settings.maxJumpUm == 0.4
+    # the scripting call carries the same settings
+    ctrl.setFocusLockHoldSettings(5, 5.0, 3, 2.0, False, 9.0)
+    assert (settings.badFramesToHold, settings.maxJumpUm, settings.maxJumpPx) == (3, 2.0, 9.0)

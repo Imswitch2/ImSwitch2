@@ -1,8 +1,9 @@
-"""Qt-free focus-lock trust module: features, verdict, learning, state
+"""Qt-free focus-lock trust module: features, verdict, state
 machine, relock planning, persistence; plus the simulation that decided
 centroid-vs-correlation and the disturbance confusion table (smaller sample
 sizes than the report's run, same conclusions).
 """
+import dataclasses
 import json
 import math
 import time
@@ -106,16 +107,8 @@ def test_trust_features_are_cheap(rng, reference):
 # ------------------------------------------------------- confusion table
 
 def _learned(rng, reference):
-    learner = flq.TrustLearner(windowS=0.0, minSamples=30)
-    learner.start(0.0)
-    prev, result = None, None
-    for _ in range(35):
-        f = features(raw(spot(150.0 + rng.normal(0, 0.05)), rng), reference)
-        innov = None if prev is None else abs(f.centroid - prev)
-        result = learner.add(f, reference, innov, 1.0, flq.TrustThresholds())
-        prev = f.centroid
-    assert result is not None and result.learned
-    return result
+    """The fixed thresholds (there is no learning any more)."""
+    return flq.TrustThresholds()
 
 
 def _occluded(cut, factor, row=150.0):
@@ -125,13 +118,14 @@ def _occluded(cut, factor, row=150.0):
 
 
 CASES = [
-    # name, image, expected flagged (learned thresholds)
+    # name, image, expected flagged (fixed thresholds, image tests blocking)
     ('noise x3', lambda: spot(150.0), 30, False),
     ('intensity drop to 30%', lambda: spot(150.0, amp=300), 10, True),
     ('intensity drop to 60%', lambda: spot(150.0, amp=600), 10, False),
     ('occlusion half x0.2', lambda: _occluded(150, 0.2), 10, True),
-    ('occlusion half x0.5', lambda: _occluded(150, 0.5), 10, True),
-    ('occlusion quarter x0.2', lambda: _occluded(142, 0.2), 10, True),
+    # mild occlusions move the centroid less than the fixed agreement limit (2 px)
+    ('occlusion half x0.5', lambda: _occluded(150, 0.5), 10, False),
+    ('occlusion quarter x0.2', lambda: _occluded(142, 0.2), 10, False),
     ('shape change sigma 18', lambda: spot(150.0, sigma=18), 10, True),
     ('second spot outside window', lambda: spot(150.0) + spot(260.0, amp=800), 10, True),
     ('second spot inside window', lambda: spot(150.0) + spot(185.0, amp=600), 10, True),
@@ -147,7 +141,9 @@ def test_confusion_case(rng, reference, name, make, noise, expected):
     flagged = 0
     for _ in range(4):
         f = features(raw(make(), rng, noise), reference)
-        v = flq.assess_frame(f, reference, thresholds, flq.FrameContext(previousSignal=150.0))
+        # the confusion table is about the image tests, so let them block
+        v = flq.assess_frame(f, reference, thresholds, flq.FrameContext(previousSignal=150.0),
+                             holdOnImageChange=True)
         flagged += not v.trusted
     assert flagged == (4 if expected else 0), name
 
@@ -158,13 +154,13 @@ def test_persistent_occlusion_stays_flagged_after_the_jump(rng, reference):
     thresholds = _learned(rng, reference)
     prev = 150.0
     for i in range(5):
-        f = features(raw(_occluded(150, 0.5), rng), reference)
+        f = features(raw(_occluded(150, 0.2), rng), reference)
         v = flq.assess_frame(f, reference, thresholds, flq.FrameContext(previousSignal=prev),
-                             strict=True)
+                             strict=True, holdOnImageChange=True)
         prev = f.centroid
         assert not v.trusted
         if i:
-            assert 'agreement' in v.reasons
+            assert set(v.reasons) & {'agreement', 'intensity', 'width', 'correlation'}
 
 
 def test_clean_false_flag_rate_is_zero(rng, reference):
@@ -205,10 +201,42 @@ REF = flq.SpotReference(profile=np.ones(10, np.float32), start=145, colLo=0, col
     (dict(correlationPosition=153.0), 'agreement'),
 ])
 def test_each_test_reports_its_own_reason(kw, reason):
+    # holdOnImageChange: every test blocks, as before the blocking/advisory split
     v = flq.assess_frame(_f(**kw), REF, flq.TrustThresholds(),
-                         flq.FrameContext(previousSignal=150.0))
+                         flq.FrameContext(previousSignal=150.0), holdOnImageChange=True)
     assert not v.trusted and reason in v.reasons
     assert v.confidence <= 0.5
+    # by default only the blocking tests make a frame untrusted; the others warn
+    d = flq.assess_frame(_f(**kw), REF, flq.TrustThresholds(),
+                         flq.FrameContext(previousSignal=150.0))
+    if reason in flq.BLOCKING_TESTS:
+        assert not d.trusted and reason in d.reasons and not d.warnings
+    else:
+        assert d.trusted and reason in d.warnings and reason not in d.reasons
+        assert d.confidence <= 0.5, 'the warning lowers the confidence'
+        assert d.warningText == 'image changed: ' + ', '.join(d.warnings)
+
+
+def test_tests_are_split_into_blocking_and_advisory():
+    assert set(flq.BLOCKING_TESTS) == {'signal', 'clipped', 'saturation', 'stale', 'jump'}
+    assert set(flq.ADVISORY_TESTS) == {'intensity', 'correlation', 'width', 'second-peak',
+                                       'agreement'}
+    assert set(flq.BLOCKING_TESTS) | set(flq.ADVISORY_TESTS) == set(flq.TESTS)
+
+
+def test_an_advisory_failure_alone_does_not_hold_by_default_but_does_with_the_option():
+    f = _f(correlation=0.5, intensity=300.0, width=20.0)
+    v = flq.assess_frame(f, REF, flq.TrustThresholds(), flq.FrameContext())
+    assert v.trusted and v.reasons == () and set(v.warnings) == {'intensity', 'correlation', 'width'}
+    assert {'intensity', 'correlation', 'width'} <= set(v.metrics)
+    assert v.confidence < 0.5
+    v = flq.assess_frame(f, REF, flq.TrustThresholds(), flq.FrameContext(),
+                         holdOnImageChange=True)
+    assert not v.trusted and v.warnings == () and 'correlation' in v.reasons
+    # a blocking failure next to an advisory one: only the blocking one is the reason
+    v = flq.assess_frame(_f(correlation=0.5, clipped=True), REF, flq.TrustThresholds(),
+                         flq.FrameContext())
+    assert v.reasons == ('clipped',) and v.warnings == ('correlation',)
 
 
 def test_expected_shift_from_the_last_correction_is_not_a_jump():
@@ -228,11 +256,22 @@ def test_stale_frames_are_skipped_then_fail():
 def test_strict_thresholds_are_stricter():
     t = flq.TrustThresholds()
     s = t.strict()
-    assert s.minCorrelation > t.minCorrelation and s.maxJumpPx < t.maxJumpPx
+    assert s.minCorrelation > t.minCorrelation and s.minSnr > t.minSnr
+    assert s.maxJumpPx == t.maxJumpPx, 'movement while the stage settles is normal'
     assert s.intensityBand[0] > t.intensityBand[0] and s.intensityBand[1] < t.intensityBand[1]
-    f = _f(correlation=0.86)
+    # a blocking measurement test is stricter to leave holding ...
+    f = _f(peakAboveBackground=45.0)            # snr 9: above 8, below 10
     assert flq.assess_frame(f, REF, t, flq.FrameContext()).trusted
     assert not flq.assess_frame(f, REF, t, flq.FrameContext(), strict=True).trusted
+    # ... an advisory one only when advisory tests block
+    f = _f(correlation=0.86)
+    assert flq.assess_frame(f, REF, t, flq.FrameContext(), strict=True).trusted
+    assert not flq.assess_frame(f, REF, t, flq.FrameContext(), strict=True,
+                                holdOnImageChange=True).trusted
+    # the jump test is not tightened on exit
+    f = _f(centroid=154.0, correlationPosition=154.0, peakPosition=154.0)
+    assert flq.assess_frame(f, REF, t, flq.FrameContext(previousSignal=150.0),
+                            strict=True).trusted
 
 
 # ----------------------------------------------------------- supervisor
@@ -242,7 +281,8 @@ def _v(ok, skip=False):
 
 
 def test_supervisor_hysteresis_and_timeout():
-    sup = flq.LockSupervisor(flq.SupervisorSettings(goodFramesToResume=3, holdTimeoutS=1.0))
+    sup = flq.LockSupervisor(flq.SupervisorSettings(goodFramesToResume=3, holdTimeoutS=1.0,
+                                                    badFramesToHold=1))
     assert sup.frame(_v(True), _v(True), 0.0) == 'apply'
     assert sup.frame(_v(False), _v(False), 0.1) == 'hold'
     # trusted by the entry thresholds but not the exit ones: still holding
@@ -377,3 +417,147 @@ def test_the_setpoint_line_is_one_line_and_goes_with_an_unlock():
     assert plot.lines == []
     controller._ensureLockLine(None)                   # no setpoint: no line
     assert plot.lines == []
+
+
+# ------------------------------------------------------------ debounce, jump limit
+
+def test_untrusted_frames_need_badFramesToHold_in_a_row():
+    sup = flq.LockSupervisor(flq.SupervisorSettings(badFramesToHold=2))
+    assert sup.frame(_v(False), _v(False), 0.0) == 'hold'
+    assert sup.state == flq.LOCKED, 'one bad frame: skipped, not holding'
+    assert sup.frame(_v(True), _v(True), 0.1) == 'apply'
+    assert sup.frame(_v(False), _v(False), 0.2) == 'hold'
+    assert sup.frame(_v(True), _v(True), 0.3) == 'apply', 'a good frame resets the count'
+    assert sup.frame(_v(False), _v(False), 0.4) == 'hold'
+    assert sup.frame(_v(False), _v(False), 0.5) == 'hold'
+    assert sup.state == flq.HOLDING and sup.lastReasons == ('x',)
+
+
+def test_max_jump_um_converts_with_the_calibration_and_falls_back_to_px():
+    assert flq.jump_limit_px(1.0, 20.0) == pytest.approx(20.0)      # 50 nm per px
+    assert flq.jump_limit_px(0.5, -20.0) == pytest.approx(10.0)     # sign of the slope is irrelevant
+    for none in (None, float('nan'), 0.0):
+        assert flq.jump_limit_px(1.0, none) == flq.TrustThresholds().maxJumpPx
+    engine = flq.FocusLockEngine()
+    assert engine.thresholds.maxJumpPx == flq.TrustThresholds().maxJumpPx
+    engine.pxPerUm = 20.0
+    assert engine.thresholds.maxJumpPx == pytest.approx(20.0)
+    engine.setHoldSettings(5, 5.0, maxJumpUm=0.25)
+    assert engine.thresholds.maxJumpPx == pytest.approx(5.0)
+    assert flq.SupervisorSettings().maxJumpUm == 1.0 and flq.SupervisorSettings().badFramesToHold == 2
+    assert not flq.SupervisorSettings().holdOnImageChange
+    assert flq.SupervisorSettings().maxJumpPx == 5.0
+
+
+def test_the_jump_limit_is_in_px_without_a_calibration_and_never_below_the_setting():
+    engine = flq.FocusLockEngine()
+    engine.setHoldSettings(5, 5.0, maxJumpUm=2.0, maxJumpPx=8.0)
+    assert engine.thresholds.maxJumpPx == 8.0 and not flq.has_calibration(engine.pxPerUm)
+    engine.pxPerUm = 25.0
+    assert engine.thresholds.maxJumpPx == pytest.approx(50.0)
+    engine.pxPerUm = None
+    assert engine.thresholds.maxJumpPx == 8.0, 'removing the calibration switches back to px'
+    assert not hasattr(flq, 'TrustLearner') and not hasattr(flq.TrustThresholds(), 'learned')
+
+
+def test_hold_settings_are_validated_and_persisted():
+    engine = flq.FocusLockEngine()
+    for bad in (dict(badFramesToHold=0), dict(maxJumpUm=0.0), dict(maxJumpUm=float('nan'))):
+        with pytest.raises(ValueError):
+            engine.setHoldSettings(5, 5.0, **bad)
+    assert engine.supervisorSettings.badFramesToHold == 2, 'a refused set changes nothing'
+    engine.setHoldSettings(4, 3.0, badFramesToHold=3, maxJumpUm=0.4, holdOnImageChange=True,
+                           maxJumpPx=7.0)
+    other = flq.FocusLockEngine()
+    other.applyStoredSettings(engine.toState())
+    assert dataclasses.asdict(other.supervisorSettings) == dataclasses.asdict(engine.supervisorSettings)
+    # a state saved before these settings existed keeps the defaults
+    legacy = flq.FocusLockEngine()
+    legacy.applyStoredSettings({'hold': {'goodFramesToResume': 7, 'holdTimeoutS': 2.0,
+                                         'learnThresholds': True, 'learned': True}})
+    assert legacy.supervisorSettings.goodFramesToResume == 7
+    assert legacy.supervisorSettings.badFramesToHold == 2
+    assert not hasattr(legacy.supervisorSettings, 'learnThresholds'), 'old learned fields are ignored'
+
+
+def _engine_with_reference(**settings):
+    engine = flq.FocusLockEngine()
+    engine.pxPerUm = 20.0                     # 50 nm per px: 1 µm = 20 px
+    engine.setHoldSettings(5, 5.0, **settings)
+    engine.reference = REF
+    engine.setPoint = 150.0
+    return engine
+
+
+def test_a_single_step_of_the_spot_is_followed_without_holding():
+    engine = _engine_with_reference()
+    assert engine.thresholds.maxJumpPx == pytest.approx(20.0)
+    t = 0.0
+
+    def feed(row):
+        nonlocal t
+        t += 0.1
+        f = _f(centroid=row, correlationPosition=row, peakPosition=row, signature=int(t * 100))
+        engine.observe(f, row)
+        return engine.lockedFrame(f, row, t), engine.supervisor.state
+
+    assert feed(150.0)[0] == 'apply'
+    action, state = feed(180.0)                # 30 px = 1.5 µm in one frame
+    assert (action, state) == ('hold', flq.LOCKED), 'skipped, not holding'
+    assert engine.lastVerdict.reasons == ('jump',)
+    for _ in range(6):                         # it stays at the new place
+        action, state = feed(180.0)
+        assert (action, state) == ('apply', flq.LOCKED)
+    assert engine.supervisor.state == flq.LOCKED and not engine.lost
+
+
+def test_a_measurement_failure_does_not_become_the_reference_for_the_jump_test():
+    engine = _engine_with_reference()
+    t = 0.0
+
+    def feed(row, **kw):
+        nonlocal t
+        t += 0.1
+        f = _f(centroid=row, correlationPosition=row, peakPosition=row, signature=int(t * 100),
+               **kw)
+        engine.observe(f, row)
+        return engine.lockedFrame(f, row, t)
+
+    assert feed(150.0) == 'apply'
+    assert feed(40.0, peakAboveBackground=10.0) == 'hold'      # no signal: garbage centroid
+    assert feed(150.5) == 'apply', 'back at the old place: not a jump from the garbage'
+    assert engine.supervisor.state == flq.LOCKED
+
+
+def test_two_consecutive_blocking_frames_hold_and_advisory_frames_do_not():
+    engine = _engine_with_reference()
+    t = 0.0
+
+    def feed(**kw):
+        nonlocal t
+        t += 0.1
+        f = _f(signature=int(t * 100), **kw)
+        engine.observe(f, f.centroid)
+        return engine.lockedFrame(f, f.centroid, t)
+
+    for _ in range(5):                                          # image changed: warns only
+        assert feed(correlation=0.3, width=25.0) == 'apply'
+    assert engine.lastVerdict.warnings and engine.supervisor.state == flq.LOCKED
+    assert feed(clipped=True) == 'hold' and engine.supervisor.state == flq.LOCKED
+    assert feed(clipped=True) == 'hold' and engine.supervisor.state == flq.HOLDING
+    assert engine.supervisor.lastReasons == ('clipped',)
+    # advisory tests off: they do not block the way out either
+    for _ in range(4):
+        assert feed(correlation=0.3) == 'hold'
+    assert feed(correlation=0.3) == 'resume'
+
+
+def test_with_the_option_an_advisory_failure_holds_after_two_frames():
+    engine = _engine_with_reference(holdOnImageChange=True)
+    f = _f(correlation=0.3)
+    engine.observe(f, 150.0)
+    assert engine.lockedFrame(f, 150.0, 0.1) == 'hold' and engine.supervisor.state == flq.LOCKED
+    f = _f(correlation=0.3, signature=2)
+    engine.observe(f, 150.0)
+    assert engine.lockedFrame(f, 150.0, 0.2) == 'hold' and engine.supervisor.state == flq.HOLDING
+    assert engine.supervisor.lastReasons == ('correlation',)

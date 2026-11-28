@@ -26,7 +26,7 @@ def rig(monkeypatch):
 def test_clean_frames_stay_locked_and_follow_drift(rig):
     engine = rig.lock()
     assert engine.reference is not None
-    assert engine.thresholds.learned, 'thresholds are learned in the first seconds'
+    assert not hasattr(engine.thresholds, 'learned'), 'limits are fixed, nothing is learned'
     states = []
     for _ in range(60):
         rig.zFocus += 0.005                       # slow drift
@@ -35,14 +35,23 @@ def test_clean_frames_stay_locked_and_follow_drift(rig):
     assert abs(rig.spotRow() - rig.row0) < 0.5, 'the loop followed the drift'
 
 
+def test_image_change_alone_only_warns_by_default(rig):
+    engine = rig.lock()
+    states = rig.frames(8, amp=300)               # the spot is much dimmer
+    assert set(states) == {'locked'}
+    assert engine.lastVerdict.warnings and not engine.lastVerdict.reasons
+    assert any(q.get('warnings') for q in rig.ctrl._widget.quality)
+
+
 def test_bad_frames_hold_then_good_frames_resume(rig):
     engine = rig.lock()
+    engine.setHoldSettings(5, 5.0, holdOnImageChange=True)
     zBefore = rig.z
-    states = rig.frames(6, occlude=(-4, 0.2))     # dirt over part of the spot
-    assert states[0] == 'holding'
-    assert set(states) == {'holding'}, 'persistent occlusion keeps holding'
+    states = rig.frames(6, amp=300)               # much dimmer spot, option on
+    assert states[0] == 'locked', 'one untrusted frame is skipped, not a hold'
+    assert set(states[1:]) == {'holding'}, 'it keeps holding'
     assert rig.z == zBefore, 'Z frozen while holding'
-    assert 'agreement' in engine.lastVerdict.reasons or 'jump' in engine.lastVerdict.reasons
+    assert 'intensity' in engine.lastVerdict.reasons
     states = rig.frames(engine.supervisorSettings.goodFramesToResume + 1)
     assert states[-1] == 'locked'
     assert 'holding' in rig.ctrl._widget.states
@@ -65,7 +74,7 @@ def test_bad_frames_past_timeout_go_lost_and_keep_the_setpoint(rig):
     setPoint = rig.ctrl.pi.setPoint
     zBefore = rig.z
     states = rig.frames(15, amp=0)
-    assert states[0] == 'holding' and states[-1] == 'lost'
+    assert states[0] == 'locked' and states[1] == 'holding' and states[-1] == 'lost'
     assert rig.z == zBefore
     assert engine.setPoint == pytest.approx(setPoint)
     assert engine.reference is not None
@@ -82,8 +91,9 @@ def test_oversized_correction_holds_and_is_never_applied(rig):
     zBefore = rig.z
     # a genuine 12 µm jump: the PI step would be 6 µm > the 3 µm limit
     rig.zFocus -= 12.0
-    state = rig.frame()
-    assert state == 'holding'
+    assert rig.frame() == 'locked', 'the first frame is a 120 px jump: skipped, not applied'
+    assert rig.z == zBefore
+    assert rig.frame() == 'holding', 'then the 6 µm step is refused by the safety limit'
     assert rig.z == zBefore
 
 
@@ -287,3 +297,20 @@ def test_reengage_without_stored_calibration_is_refused(rig, monkeypatch):
     FocusLockController.unlockFocus(rig.ctrl)
     with pytest.raises(RuntimeError, match='calibration'):
         FocusLockController.reengagePreviousFocusLock(rig.ctrl)
+
+
+def test_a_step_of_the_spot_is_followed_and_the_lock_continues(rig):
+    """One frame 30 px away (3 µm at 10 px/µm, over the 1 µm = 10 px jump
+    limit), then the spot stays there: one skipped correction, never holding,
+    and the loop then corrects towards the setpoint."""
+    rig.lock()
+    rig.ctrl._widget.kpEdit.value = '2'
+    engine = rig.ctrl._lockEngine()
+    zBefore = rig.z
+    states = rig.frames(1, row=rig.row0 + 30)
+    assert states == ['locked'] and rig.z == zBefore, 'skipped: no move on the jump frame'
+    assert engine.lastVerdict.reasons == ('jump',)
+    states = rig.frames(6, row=rig.row0 + 30)
+    assert set(states) == {'locked'}, 'never holding'
+    assert rig.z != zBefore, 'the lock continues correcting at the new position'
+    assert not engine.lost and engine.supervisor.badCount == 0
