@@ -812,34 +812,10 @@ next frame, so a single jump does not hold the lock.
 drops is decided by *Max jump* and *Bad frames*.  The sections below give the
 detail behind each rule.
 
-**Further reading.**  This focus lock descends from the one of the Testa lab's
-STED microscopes, described in J. Alvelid and I. Testa, "Stable stimulated
-emission depletion imaging of extended sample regions", *Journal of Physics
-D: Applied Physics* (2020),
-`doi:10.1088/1361-6463/ab4c13 <https://doi.org/10.1088/1361-6463/ab4c13>`_:
-an infrared beam enters the objective near the edge of its back aperture, is
-totally internally reflected at the cover slip and read on a camera, and a
-feedback loop moves the z-piezo to keep the spot in place.  That paper also
-describes re-locking after the stage moved to the next tile.  J. Alvelid,
-M. Damenti, C. Sgattoni and I. Testa, "Event-triggered STED imaging", *Nature
-Methods* 19, 1268-1275 (2022),
-`doi:10.1038/s41592-022-01588-y <https://doi.org/10.1038/s41592-022-01588-y>`_,
-names the parts of the ImSwitch-controlled version (a 980 nm laser diode
-module, a CMOS camera and the z-piezo stage).
-
-The same optical principle with a quadrant photodiode and a tunable lens is
-in M. Bathe-Peters, P. Annibale and M. J. Lohse, "All-optical microscope
-autofocus based on an electrically tunable lens and a totally internally
-reflected IR laser", *Optics Express* 26, 2359-2368 (2018),
-`doi:10.1364/OE.26.002359 <https://doi.org/10.1364/OE.26.002359>`_.  A
-step-by-step build of a microscope with a focus lock, with parts list and
-alignment, is S. Coelho, J. Baek, J. J. Gooding and K. Gaus, "Building a
-Total Internal Reflection Microscope (TIRF) with Active Stabilization
-(Feedback SMLM)", *Bio-protocol* 11(13), e4074 (2021),
-`doi:10.21769/BioProtoc.4074 <https://doi.org/10.21769/BioProtoc.4074>`_, and
-`pgFocus <https://github.com/kbellve/pgFocus>`_ is an open-hardware
-reflection-based focus stabiliser.  The hold, lost and relock rules above are
-this widget's own and are not taken from these sources.
+**Further reading.**  How such a focus lock is built is described in
+J. Alvelid and I. Testa, "Stable stimulated emission depletion imaging of
+extended sample regions", *Journal of Physics D: Applied Physics* (2020),
+`doi:10.1088/1361-6463/ab4c13 <https://doi.org/10.1088/1361-6463/ab4c13>`_.
 
 .. _focuslock-hold-relock:
 
