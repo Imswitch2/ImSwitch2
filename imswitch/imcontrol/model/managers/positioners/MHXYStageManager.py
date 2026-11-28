@@ -306,6 +306,7 @@ class MHXYStageManager(PositionerManager):
         """
         profile = self.__dict__.get('_motionProfile') or {}
         result = {}
+        previous = {}
         for cmd, values in profile.items():
             if not values:
                 continue
@@ -313,6 +314,15 @@ class MHXYStageManager(PositionerManager):
             for axis, value in values.items():
                 letter = axis.lower()
                 readback = None
+                try:   # what the controller ran at until now, so it can be put back
+                    before = self._parseSingle(self._rs232Manager.query(f'?{cmd} {letter}'))
+                except Exception:
+                    before = None
+                previous.setdefault(cmd, {})[axis] = before
+                self.__logger.info(
+                    f'Marzhauser: {cmd} {axis} was '
+                    + ('unreadable' if before is None else f'{before:g}')
+                    + f' before this setting ({value:g}) is applied.')
                 try:
                     self._sendSetting(f'!{cmd} {letter} {value:g}')
                 except Exception as exc:
@@ -334,6 +344,9 @@ class MHXYStageManager(PositionerManager):
                 else:
                     self.__logger.info(f'Marzhauser: {cmd} {axis} = {readback:g}')
         self._appliedMotionProfile = result
+        if previous and not self.__dict__.get('_previousMotionProfile'):
+            # the first values seen in this session: the controller's own
+            self._previousMotionProfile = previous
         return result
 
     def _sendSetting(self, command):
