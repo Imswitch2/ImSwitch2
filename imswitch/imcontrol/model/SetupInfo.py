@@ -504,6 +504,28 @@ class TilingInfo:
 
 
 @dataclass(frozen=True)
+class ViewerInfo:
+    """ How the image viewer manages its live layers. The section is optional;
+    the defaults are the current behaviour. """
+
+    layerPerDetector: bool = False
+    """ Give every acquisition detector a ``Live:`` layer from startup, as
+    before the viewer kept layers only for detectors that delivered a frame,
+    and never dim or remove a detector's layer (a detector left out of a scan
+    still drops to the plane it shows). A compatibility setting, kept for one
+    release. """
+
+    removeStaleLayers: bool = False
+    """ Remove a detector's live layer as soon as a scan leaves the detector
+    out, instead of keeping it dimmed (stale) until it is removed by hand.
+    Ignored with ``layerPerDetector``. """
+
+    snapshotWarnMB: int = 1024
+    """ Locked images (Lock image) together above this many MiB: each further
+    lock warns that they hold that much memory. Nothing is refused. """
+
+
+@dataclass(frozen=True)
 class TimelapseInfo:
     """ Timelapse widget defaults. These are UI starting values only: every run
     uses what the operator entered, never these. """
@@ -1233,6 +1255,9 @@ class SetupInfo:
 
     timelapse: Optional[TimelapseInfo] = field(default_factory=lambda: None)
     """ Timelapse widget defaults. None = built-in defaults; the widget works without it. """
+
+    viewer: ViewerInfo = field(default_factory=ViewerInfo)
+    """ Image viewer: which detectors have a live layer (see :class:`ViewerInfo`). """
 
     scan: Optional[ScanInfo] = field(default_factory=lambda: None)
     """ Scan settings. Required to be defined to use scan functionality. """

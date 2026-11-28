@@ -353,10 +353,49 @@ so the view stays where you put it; it is ticked again when the next scan run
 starts.  Untick it by hand to keep it off across runs.  A summed dimension has
 no slider and is not followed.
 
-A detector that does not take part in a scan keeps showing its last image,
-but only the plane it showed: when the scan is built, a stack it holds from an
-earlier scan is reduced to that 2-D plane (its colours and levels kept, a line
-in the log), so a 2-D scan after a 3-D one has no z slider left over.
+Which detectors have a live layer
+---------------------------------
+
+* A detector gets its ``Live: <detector>`` layer with its first frame -- live
+  view, or a scan it takes part in.  A detector that has delivered nothing in
+  this session has no layer.
+* When a scan iteration is armed, its participants get their layers at once
+  (point detectors also get the new scan's shape before the first pixel, so
+  the slider for a new z stack is there from the start).
+* A detector the scan leaves out becomes **stale**: its layer keeps only the
+  plane it showed (no slider left over from an earlier stack), keeps its name,
+  colours and levels, and is drawn at half its opacity.  A line in the log says
+  what was dropped.  A free-running camera streaming its own live view is not
+  made stale by a scan it is not in.
+* A stale layer comes back to full strength with the detector's next frame.
+  **Remove stale** (next to **Lock image**) deletes stale layers; a removed
+  layer comes back, with its colours and levels, at the detector's next frame.
+  With ``"viewer": {"removeStaleLayers": true}`` in the setup they are removed
+  at once.
+* ``"viewer": {"layerPerDetector": true}`` restores the earlier behaviour for
+  one release: a layer for every acquisition detector from startup, a detector
+  left out of a scan reduced to its plane but neither dimmed nor removed.
+
+Visibility saved in a setup mode, and the layers EtSTED or the setup status
+show or hide, apply to a detector's layer when it appears.  Transform
+calibration offers every detector as a live source, layer or not.
+
+Locked images
+-------------
+
+**Lock image** keeps a copy of a live image as a layer of its own, named
+``<detector> (locked HH:MM:SS)``: of the selected live layer, or with none
+selected, of every detector of the running scan (else every detector with an
+image).  It has the live layer's pixel size, scan geometry, colours and levels,
+sits hidden under its live layer and drawn translucent -- shown together with
+the live layer, the live image is added over it -- and the selection stays
+where it was.  A lock taken while a scan fills the image keeps what is filled
+so far and says so (``partial`` in its metadata).  Locks are ordinary layers:
+listed with the others, deleted like any layer, untouched when the live layer
+later changes shape.  Once locks together hold more than
+``viewer.snapshotWarnMB`` (1024 MiB by default), each further lock warns in
+the log; nothing is refused.  Scripts: ``api.imcontrol.lockImage(detector)``,
+``getLockedImages()``, ``removeLockedImage(name)`` and ``removeStaleLayers()``.
 
 Markers and copies of the live image
 ------------------------------------
@@ -369,12 +408,8 @@ scan is 2-D again -- and points about 8 screen pixels across, whatever the
 zoom.  Name such a layer before napari's default name is replaced if a script
 needs to keep hold of it.
 
-napari's **Duplicate Layer** on a ``Live:`` layer makes a frozen copy named
-``<detector> (copy HH:MM:SS)``.  It is placed under its live layer, hidden and
-drawn translucent -- shown together with the live layer, the live image is
-added over it -- and the live layer stays selected, so the tools and **Auto
-levels** stay on the live image.  Show the copy with its eye (and hide the live
-layer) to compare; delete it like any layer.
+napari's **Duplicate Layer** on a ``Live:`` layer makes a locked image, exactly
+as **Lock image** does.
 
 A live layer is rebuilt when its number of dimensions changes (a z stack after
 a 2-D scan, napari's 3D view, a Sum box).  It keeps its colours, levels,

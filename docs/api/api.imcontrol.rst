@@ -396,6 +396,13 @@ api.imcontrol
 
       Needs *View* in ``availableWidgets``.
 
+   .. method:: getLockedImages() -> list
+
+      The locked images in the viewer: one dict each (``name``,
+      ``detector``, ``taken``, ``partial``, ``shape``), oldest first.
+
+      Needs *Image* in ``availableWidgets``.
+
    .. method:: getPositionerAxes(positionerName: str) -> List[str]
 
       Returns the axes of a positioner (``'X'``, ``'Y'``, ``'Z'``,
@@ -681,6 +688,19 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
+   .. method:: lockImage(detectorName: Optional[str] = None) -> list
+
+      Keep a copy of a live image as a layer of its own (Lock image).
+
+      ``detectorName`` names the detector; without it, every detector of the
+      running scan, or else every detector with a live image. Each lock is a
+      hidden, unprotected layer named ``<detector> (locked HH:MM:SS)`` under
+      the live layer, with the live layer's scale, scan geometry, colormap and
+      levels; one taken while a scan fills the image is marked partial in
+      its metadata. Returns the names of the locked layers.
+
+      Needs *Image* in ``availableWidgets``.
+
    .. method:: measureLaserPowerLut(laser: 'str', meter: 'str', drive_values: 'Sequence[float]', confirm_dark: 'Optional[Callable[[], bool]]' = None, folder: 'Optional[str]' = None, samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, allow_unverified_timing: 'bool' = False, notes: 'str' = '', progress: 'Optional[Callable]' = None) -> 'LaserLutReport'
 
       Measure a laser's power against its raw drive and write the
@@ -843,6 +863,19 @@ api.imcontrol
       usable is stored or the focus camera is off.
 
       Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: removeLockedImage(name: str) -> bool
+
+      Delete the locked image layer ``name``; False when there is none.
+
+      Needs *Image* in ``availableWidgets``.
+
+   .. method:: removeStaleLayers() -> list
+
+      Delete the dimmed live layers of detectors the last scan left out;
+      returns their detector names. They come back with their next frame.
+
+      Needs *Image* in ``availableWidgets``.
 
    .. method:: removeTarget(targetId: int) -> bool
 

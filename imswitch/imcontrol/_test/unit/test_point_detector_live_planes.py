@@ -4,7 +4,8 @@ Before: only a buffer that squeezed to 2-D was published line by line. A z
 stack was first shown after its first plane, a 2-D scan with line steps only
 once, at its end -- and napari then put the new slider on the middle plane,
 still empty. Now every throttled line publishes, with the index of the plane
-being written (``livePlaneIndex``), and the scan's empty frame is published
+being written (carried by the frame: ``scan_frame.live_plane_of``), and the
+scan's empty frame is published
 at build so the layer has the new shape at once.
 
 The managers are driven without hardware: built with ``__new__`` and fed the
@@ -19,6 +20,7 @@ from qtpy import QtCore
 
 from imswitch.imcontrol.model.managers.detectors.APDManager import APDManager
 from imswitch.imcontrol.model.managers.detectors.PMTManager import PMTManager
+from imswitch.imcontrol.model.scan_frame import live_plane_of
 from imswitch.imcontrol.model.managers.detectors._live_display import (
     LiveDisplayThrottle, display_from_raw,
 )
@@ -48,11 +50,12 @@ def _make(cls, qapp):
     published = []
     manager.sigImageUpdated.connect(
         lambda im, init, scale: published.append(
-            (np.array(im, copy=True), manager.livePlaneIndex))
+            (np.array(im, copy=True), live_plane_of(im)))
     )
     # A boundary goes through the latest-frame broker; record it the same way.
     manager.updateLatestFrame = lambda init: published.append(
-        (np.array(manager.getLatestFrame(False), copy=True), manager.livePlaneIndex))
+        (np.array(manager.getLatestFrame(False), copy=True),
+         live_plane_of(manager.getLatestFrame(False))))
     return manager, published
 
 

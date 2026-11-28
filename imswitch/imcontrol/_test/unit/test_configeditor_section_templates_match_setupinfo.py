@@ -49,6 +49,7 @@ SECTION_CLASSES = {
     "autofocus": setup_info.AutofocusInfo,
     "tiling": setup_info.TilingInfo,
     "timelapse": setup_info.TimelapseInfo,
+    "viewer": setup_info.ViewerInfo,
     "scan": setup_info.ScanInfo,
     "microscopeStand": setup_info.MicroscopeStandInfo,
     "etSTED": setup_info.EtSTEDInfo,
