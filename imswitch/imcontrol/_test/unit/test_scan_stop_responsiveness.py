@@ -35,7 +35,10 @@ LONG = dict(lengths=[20.0, 20.0, 0.0], steps=[1.0, 1.0, 1.0], dwell=10e-3)
 def rig(qtbot):
     rig = _ao.AdvancedRig()
     yield rig
-    rig.close()
+    try:
+        getattr(rig.master.nidaqManager, '_fakeDaqRelease', lambda: None)()
+    finally:
+        rig.close()
 
 
 def _start(rig, daq=None, rest=None, log=None, **program):
