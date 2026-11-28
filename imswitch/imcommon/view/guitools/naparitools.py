@@ -679,6 +679,8 @@ class NapariSumImageWidget(NapariBaseWidget):
         self.__plot_num = 0
 
     def _plot_sum(self):
+        if self.detector.text() not in self.viewer.layers:
+            return                 # no such layer (yet): a live layer appears with its first frame
         self.ydata = np.sum(self.viewer.layers[self.detector.text()].data[0],(-1,-2))
         if self.ydata.ndim > 1:
             self.ydata = np.swapaxes(self.ydata, 0, 1)
