@@ -326,3 +326,54 @@ def test_corrupt_or_foreign_state_is_refused(tmp_path):
     with pytest.raises(ValueError, match='calibration'):
         engine.applyStoredLock({'setPoint': 1.0, 'pxPerUm': None})
     assert math.isfinite(flq.TrustThresholds().minSnr)
+
+
+def test_confidence_says_how_close_a_frame_is_to_a_limit():
+    """Seen on the rig: it read 1 / 0.999 or exactly 0.5 and nothing between,
+    because it was the spot correlation, capped when a test failed."""
+    from imswitch.imcontrol.model.focus_lock_quality import TrustThresholds, limit_usage
+
+    t = TrustThresholds()
+    clean = {'signal': 80.0, 'intensity': 1.0, 'correlation': 0.999, 'width': 1.0, 'jump': 0.2,
+             'agreement': 0.1}
+    usage = limit_usage(clean, t)
+    assert max(usage.values()) < 0.15
+    near = dict(clean, jump=0.8 * t.maxJumpPx)
+    assert max(limit_usage(near, t), key=limit_usage(near, t).get) == 'jump'
+    assert limit_usage(near, t)['jump'] == pytest.approx(0.8)
+    assert limit_usage(dict(clean, jump=t.maxJumpPx), t)['jump'] == pytest.approx(1.0)
+    assert limit_usage(dict(clean, jump=2 * t.maxJumpPx), t)['jump'] == pytest.approx(2.0)
+    assert limit_usage(dict(clean, intensity=t.intensityBand[0]), t)['intensity'] == pytest.approx(1.0)
+    assert limit_usage(dict(clean, correlation=t.minCorrelation), t)['correlation'] == pytest.approx(1.0)
+    assert limit_usage(dict(clean, clipped=True), t)['clipped'] > 1
+
+
+def test_the_setpoint_line_is_one_line_and_goes_with_an_unlock():
+    """Seen on the rig: every lost lock left its red line on the plot."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.FocusLockController import FocusLockController
+
+    class Plot:
+        def __init__(self):
+            self.lines = []
+
+        def addLine(self, **kw):
+            line = object()
+            self.lines.append(line)
+            return line
+
+        def removeItem(self, line):
+            self.lines.remove(line)
+
+    plot = Plot()
+    controller = FocusLockController.__new__(FocusLockController)
+    controller.__dict__['_widget'] = SimpleNamespace(focusPlot=plot, focusLockGraph=SimpleNamespace())
+    controller._ensureLockLine(3.0)
+    controller._ensureLockLine(4.0)                    # already shown: not a second one
+    assert len(plot.lines) == 1
+    controller._removeLockLine()
+    controller._removeLockLine()                       # nothing left to remove: no error
+    assert plot.lines == []
+    controller._ensureLockLine(None)                   # no setpoint: no line
+    assert plot.lines == []

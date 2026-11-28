@@ -332,6 +332,48 @@ def disagreement(features: FrameFeatures, reference: Optional[SpotReference],
     return max(values) if values else float('nan')
 
 
+def limit_usage(metrics: dict, t: 'TrustThresholds') -> dict:
+    """How much of each test's allowance a frame uses: 0 at the ideal value,
+    1 exactly at the threshold, above 1 when the test fails. This is what the
+    displayed confidence is made of, so it moves as a frame approaches a limit
+    instead of sitting at the spot correlation until a test trips."""
+    def band(ratio, low, high):
+        if not math.isfinite(ratio):
+            return 2.0
+        if ratio >= 1.0:
+            return (ratio - 1.0) / max(high - 1.0, 1e-9)
+        return (1.0 - ratio) / max(1.0 - low, 1e-9)
+
+    def upper(value, limit):
+        return 2.0 if not math.isfinite(value) else max(0.0, value) / max(limit, 1e-9)
+
+    usage = {}
+    if 'signal' in metrics:
+        snr = metrics['signal']
+        usage['signal'] = 2.0 if not (math.isfinite(snr) and snr > 0) else t.minSnr / snr
+    if 'intensity' in metrics:
+        usage['intensity'] = band(metrics['intensity'], *t.intensityBand)
+    if 'correlation' in metrics:
+        ncc = metrics['correlation']
+        usage['correlation'] = (2.0 if not math.isfinite(ncc)
+                                else max(0.0, 1.0 - ncc) / max(1.0 - t.minCorrelation, 1e-9))
+    if 'width' in metrics:
+        usage['width'] = band(metrics['width'], *t.widthBand)
+    if 'second-peak' in metrics:
+        usage['second-peak'] = upper(metrics['second-peak'], t.maxSecondPeakRatio)
+    if 'saturation' in metrics:
+        usage['saturation'] = upper(metrics['saturation'], t.maxSaturatedFraction)
+    if metrics.get('clipped'):
+        usage['clipped'] = 2.0
+    if 'jump' in metrics:
+        usage['jump'] = upper(metrics['jump'], t.maxJumpPx)
+    if 'agreement' in metrics:
+        usage['agreement'] = upper(metrics['agreement'], t.maxDisagreementPx)
+    if metrics.get('stale', 0):
+        usage['stale'] = metrics['stale'] / (t.staleFramesAllowed + 1.0)
+    return usage
+
+
 def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
                  thresholds: TrustThresholds, context: FrameContext,
                  *, strict: bool = False) -> FrameVerdict:
@@ -370,13 +412,14 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
         check('agreement', gap, gap <= t.maxDisagreementPx)
     order = {name: i for i, name in enumerate(TESTS)}
     reasons = tuple(sorted(failed, key=lambda n: order.get(n, 99)))
-    ncc = features.correlation
-    if math.isfinite(ncc):
-        confidence = max(0.0, min(1.0, float(ncc)))
-    else:
-        confidence = max(0.0, min(1.0, features.snr / (2 * t.minSnr)))
+    usage = limit_usage(metrics, t)
+    limiting = max(usage, key=usage.get) if usage else ''
+    worst = usage.get(limiting, 0.0)
+    # 1 far from every limit, 0.5 exactly at one, towards 0 beyond it.
+    confidence = 1.0 - 0.5 * worst if worst <= 1.0 else 0.5 / worst
     if reasons:
         confidence = min(confidence, 0.5)
+    metrics['limiting'] = limiting
     return FrameVerdict(trusted=not reasons, reasons=reasons, metrics=metrics,
                         confidence=confidence,
                         skip=stale and not reasons)
