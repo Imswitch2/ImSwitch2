@@ -100,6 +100,12 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         nidaqBuilt = getattr(getattr(self._master, 'nidaqManager', None), 'sigScanBuilt', None)
         if nidaqBuilt is not None:
             nidaqBuilt.connect(self._onNidaqScanBuilt)
+        # Every engine arms its iterations through the scan coordinator: its
+        # participants are known there, before the backend starts. The call
+        # comes on the arming thread; the viewer is touched on ours.
+        coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
+        if isinstance(coordinator, ScanExecutionCoordinator):
+            coordinator.addArmListener(self._onIterationArmed)
         for signalName, slot in (('sigScanStarting', self._onScanRunStarting),
                                  ('sigScanStarted', self._onScanIterationStarted),
                                  ('sigScanEnded', self._onScanRunEnded)):
@@ -276,12 +282,23 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             known = set(model.records) if model is not None else set()
             self._iterationParticipants(known - set(map(str, excluded)))
 
+    def closeEvent(self):
+        coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
+        if isinstance(coordinator, ScanExecutionCoordinator):
+            coordinator.removeArmListener(self._onIterationArmed)
+        super().closeEvent()
+
+    def _onIterationArmed(self, participants):
+        participants = set(map(str, participants))
+        self._invokeOnControllerThreadIfNeeded(
+            lambda: self._iterationParticipants(participants))
+
     def _onScanIterationStarted(self):
         """Any scan backend: the coordinator's active iteration knows its
-        participants by now. TriggerScope publishes ``sigScanBuilt`` before
-        it arms the coordinator (and without a scanInfoDict), so for it this
-        is the first moment they are known; for NI-DAQ it repeats the build's
-        answer and changes nothing."""
+        participants by now. A fallback: the coordinator reports them at arm
+        already (_onIterationArmed), which for TriggerScope is the first
+        moment they are known -- it publishes ``sigScanBuilt`` before it arms,
+        without a scanInfoDict. The same set again changes nothing."""
         coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
         if not isinstance(coordinator, ScanExecutionCoordinator):
             return
