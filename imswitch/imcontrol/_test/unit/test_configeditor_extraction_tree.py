@@ -116,7 +116,13 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 270: the Swabian detector's seven card properties (click/start/line_channel,
     # *_trigger, trigger_levels) are retired -- the timeTagger block describes
     # the card.
-    assert report.keys == 270
+    # hardware schemas (main's PR #69 adds none here).
+    # 289 with main's device-failure policy (#96): its 13 new properties,
+    # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
+    # the legacy Cobolt 06-01, the managers sharing its base and the further
+    # devices that PR moved from an automatic mock to an opt-in one.
+    # On the Time Tagger usability branch (#100) the Swabian detector reads six fewer properties.
+    assert report.keys == 283
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -139,7 +145,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure flags and the Hamamatsu's mockSample. 213: the Swabian
     # detector's optional measurement.
     # 206: the seven retired Swabian card properties.
-    assert report.optional == 206
+    # useMockOnFailure flags and the Hamamatsu's mockSample.
+    # 225 with main's #96: its 13 new properties, all optional.
+    assert report.optional == 219
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -181,7 +189,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 197: the Swabian detector's measurement row (photon_input has
     # click_role's row, click_role being its older spelling).
     # 190: the seven retired Swabian card-property rows are gone.
-    assert (report.docs_agree, report.docs_documented) == (190, 190)
+    # 208 with main's #96: the device cards' rows for 12 of its properties.
+    assert (report.docs_agree, report.docs_documented) == (202, 202)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -197,7 +206,9 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # the seven useMockOnFailure reads through bool(). 127: the Swabian
     # detector's measurement, read through str().
     # 123: the retired Swabian card properties' float() and mapping reads.
-    assert report.typed_by_code == 123
+    # the seven useMockOnFailure reads through bool().
+    # 139 with main's #96: its 13 new properties are read through bool().
+    assert report.typed_by_code == 136
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys

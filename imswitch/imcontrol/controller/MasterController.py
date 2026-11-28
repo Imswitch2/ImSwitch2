@@ -37,6 +37,9 @@ class MasterController:
         # Retain the objects themselves (rather than integer ids) so a manager
         # replaced between shutdown retries is never skipped due to id reuse.
         self._shutdownFinalizedManagerObjects = []
+        # Single devices that failed to start (manager attribute -> status
+        # stand-in); the attribute itself stays None. See _startDevice.
+        self.startupFailures = {}
 
         # Init managers
         self.nidaqManager = NidaqManager(self.__setupInfo)
@@ -53,16 +56,25 @@ class MasterController:
             from imswitch.imcontrol.model.managers.pulsegen import (
                 TeensyPulseManager,
             )
-            self.pulseGeneratorManager = TeensyPulseManager(
+            self.pulseGeneratorManager = self._startDevice(
+                'pulseGeneratorManager', TeensyPulseManager,
                 self.__setupInfo.teensyPulse
             )
 
         # Any further generators by name, each through the registry (a
         # plugin's too); a scan engine or laser names the one it drives.
         from imswitch.imcontrol.model.managers.pulsegen.loader import build_pulse_generators
-        self.pulseGenerators = build_pulse_generators(
+        # One that cannot be built is left out and reported (the application
+        # still starts); a consumer that names it is refused by name.
+        from imswitch.imcontrol.model.managers.pulsegen.loader import PulseGenerators
+        self.pulseGenerators = self._startDevice(
+            'pulseGenerators', build_pulse_generators,
             self.__setupInfo, lowLevelManagers={'nidaqManager': self.nidaqManager,
                                                 'rs232sManager': self.rs232sManager})
+        if self.pulseGenerators is None:
+            self.pulseGenerators = PulseGenerators()
+        for name, reason in self.pulseGenerators.failures.items():
+            self._recordStartupFailure(f'pulseGenerators:{name}', reason, 'pulse generator')
 
         # Swabian Time Tagger: one card shared by every time-resolved
         # detector and by scripts. Built only when the setup declares it;
@@ -73,7 +85,8 @@ class MasterController:
             from imswitch.imcontrol.model.managers.TimeTaggerManager import (
                 TimeTaggerManager,
             )
-            self.timeTaggerManager = TimeTaggerManager(
+            self.timeTaggerManager = self._startDevice(
+                'timeTaggerManager', TimeTaggerManager,
                 self.__setupInfo.timeTagger, self.__setupInfo, self.nidaqManager
             )
 
@@ -89,9 +102,13 @@ class MasterController:
             'timeTaggerManager': self.timeTaggerManager,
         }
 
+        self.triggerScopeManager = None
         if self.__setupInfo.triggerScope:
-            self.triggerScopeManager = TriggerScopeManager(self.__setupInfo, self.rs232sManager)
-            lowLevelManagers['triggerScopeManager'] = self.triggerScopeManager
+            self.triggerScopeManager = self._startDevice(
+                'triggerScopeManager', TriggerScopeManager,
+                self.__setupInfo, self.rs232sManager)
+            if self.triggerScopeManager is not None:
+                lowLevelManagers['triggerScopeManager'] = self.triggerScopeManager
 
         self.detectorsManager = DetectorsManager(self.__setupInfo.detectors, updatePeriod=300,
                                                  **lowLevelManagers)
@@ -128,17 +145,37 @@ class MasterController:
         self.slmsManager = SLMsManager(self.__setupInfo.slms)
 
         if self.__setupInfo.microscopeStand:
-            self.standManager = StandManager(self.__setupInfo.microscopeStand,
-                                             **lowLevelManagers)
+            self.standManager = self._startDevice(
+                'standManager', StandManager, self.__setupInfo.microscopeStand,
+                **lowLevelManagers)
+            if self.standManager is None:
+                # Consumers (stand controllers) get a stand that does nothing,
+                # not None; the supervisor reports the failure.
+                self.standManager = StandManager(None)
 
         # What runs a scan: the NI-DAQ and any scanEngines of the setup
         # (docs/design/plans/scan-engines-and-expert-scan.md). A channel two
         # engines claim fails the setup here, by name.
-        from imswitch.imcontrol.model.managers.scan_engines.loader import build_scan_engines
-        self.scanEngines = build_scan_engines(
+        # An engine that cannot be built stays as one that refuses its scans;
+        # a section that cannot be read at all leaves the NI-DAQ alone. Either
+        # way the application starts and the failure is reported.
+        from imswitch.imcontrol.model.managers.scan_engines.loader import (
+            build_scan_engines, nidaq_only_scan_engines,
+        )
+        self.scanEngines = self._startDevice(
+            'scanEngines', build_scan_engines,
             self.__setupInfo, nidaqManager=self.nidaqManager,
             lowLevelManagers=lowLevelManagers,
         )
+        if self.scanEngines is None:
+            self.scanEngines = nidaq_only_scan_engines(
+                self.__setupInfo, nidaqManager=self.nidaqManager,
+                lowLevelManagers=lowLevelManagers,
+                reason=str(self.startupFailures['scanEngines'].connectionStatusDetails
+                           or 'the scanEngines section could not be built'))
+        for name, reason in self.scanEngines.failures.items():
+            if name != 'scanEngines':
+                self._recordStartupFailure(f'scanEngines:{name}', reason, 'scan engine')
         self.scanEngine = self.scanEngines.engine
 
         # Generate scanManager type according to setupInfo
@@ -184,6 +221,9 @@ class MasterController:
             self, self.deviceSupervisor
         )
 
+        # One place that says what did not start, in the log too.
+        self._logStartupIssues()
+
         # Connect signals
         cc = self.__commChannel
 
@@ -200,6 +240,44 @@ class MasterController:
         self.recordingManager.sigRecordingTimeUpdated.connect(cc.sigUpdateRecTime)
         self.recordingManager.sigMemorySnapAvailable.connect(cc.sigMemorySnapAvailable)
         self.recordingManager.sigMemoryRecordingAvailable.connect(self.memoryRecordingAvailable)
+
+    def _logStartupIssues(self):
+        from imswitch.imcontrol.model.devices import formatStartupReport, startupIssues
+        try:
+            issues = startupIssues(self.deviceSupervisor.getHardwareStatuses())
+        except Exception:
+            self.__logger.warning('Could not read the hardware status at startup', exc_info=True)
+            return
+        if issues:
+            self.__logger.warning(
+                f'{len(issues)} device(s) did not start as configured; reconnect from '
+                f'Hardware -> Hardware status:\n{formatStartupReport(issues)}')
+
+    def _startDevice(self, attrName, factory, *args, **kwargs):
+        """Build one single-instance device manager; on failure log it and
+        return ``None`` so startup continues without it. The failure is kept in
+        ``startupFailures`` for the device supervisor to report as an error."""
+        try:
+            return factory(*args, **kwargs)
+        except (KeyboardInterrupt, SystemExit, GeneratorExit):
+            raise
+        except BaseException as error:
+            from imswitch.imcontrol.model.devices.status import FailedDeviceManager
+            label = getattr(factory, '__name__', attrName)
+            self.__logger.error(
+                f'{attrName} ({label}) failed to start and is left out: '
+                f'{type(error).__name__}: {error}', exc_info=error)
+            self.startupFailures[attrName] = FailedDeviceManager(
+                attrName, error, managerName=label)
+            return None
+
+    def _recordStartupFailure(self, key, reason, label):
+        """Report a part that was built but is left unavailable (one pulse
+        generator or scan engine of several): the supervisor lists it as an
+        error and the startup report names it."""
+        from imswitch.imcontrol.model.devices.status import FailedDeviceManager
+        self.startupFailures[key] = FailedDeviceManager(
+            key.partition(':')[2] or key, str(reason), managerName=label)
 
     def _cleanupAfterInitializationFailure(self):
         """Best-effort cleanup without masking the startup exception."""
