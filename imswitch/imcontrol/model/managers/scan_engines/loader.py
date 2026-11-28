@@ -143,10 +143,7 @@ def nidaq_only_scan_engines(setupInfo, *, nidaqManager, lowLevelManagers: Mappin
                             reason: str = '') -> 'ScanEngines':
     """The engines of a setup whose engine section could not be built at all:
     the NI-DAQ alone, with the reason kept in ``failures`` under ``scanEngines``."""
-    lowLevel = dict(lowLevelManagers or {})
-    engine = NidaqScanEngine(
-        None, NIDAQ, nidaqManager=nidaqManager, setupInfo=setupInfo,
-        laserPowerCalibration=lowLevel.get('laserPowerCalibration'))
+    engine = NidaqScanEngine(None, NIDAQ, nidaqManager=nidaqManager, setupInfo=setupInfo)
     return ScanEngines({NIDAQ: engine}, NIDAQ, {}, None, {'scanEngines': reason})
 
 
