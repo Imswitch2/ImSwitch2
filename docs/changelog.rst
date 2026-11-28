@@ -7,6 +7,20 @@ Unreleased
 
 **Changes**
 
+- **The image viewer keeps live layers only for detectors that delivered a
+  frame, and Lock image.** A detector gets its ``Live:`` layer with its
+  first frame or when a scan it takes part in is armed (every engine, now
+  TriggerScope too); one a scan leaves out is reduced to the plane it shows
+  and dimmed until its next frame, and **Remove stale** (or
+  ``viewer.removeStaleLayers``) deletes it. ``viewer.layerPerDetector``
+  keeps the earlier layer per detector for one release. **Lock image** (and
+  ``api.imcontrol.lockImage`` / ``getLockedImages`` / ``removeLockedImage``
+  / ``removeStaleLayers``) keeps a copy of a live image as a layer, marked
+  partial when taken mid-scan; napari's Duplicate Layer on a live layer
+  does the same. Saved visibility, EtSTED/setup-status visibility and
+  transform registrations wait for a layer that does not exist yet. A
+  stack published with a display rotation or flip is transformed plane by
+  plane instead of whole on every line. See :doc:`gui`.
 - **The image viewer during scans and with napari's own tools.** A z
   stack, a time series and a scan with line steps are drawn line by line
   like a 2-D scan (APD, PMT), and the layer takes the new scan's shape
