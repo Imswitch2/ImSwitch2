@@ -254,6 +254,53 @@ def test_a_board_that_answers_later_is_asked_again_at_compile():
     assert engine.compile(_raster(), CHANNELS).report.runnable
 
 
+class _SlowToLeave(SimulatedStepBoard):
+    """A board whose run thread outlives its last report: it has said DONE and
+    is, as far as the operating system is concerned, still running (which is
+    what a loaded machine does to a thread that has just posted its last reply)."""
+
+    leave = None
+
+    def _execute(self):
+        super()._execute()
+        self.leave.wait(30)
+
+
+def test_a_board_takes_the_next_program_the_moment_it_has_reported_the_end_of_a_run():
+    """The conformance runner uploads the next program as soon as it reads DONE.
+    A board that decides it is running from its thread being alive refuses that
+    upload ("a program cannot be uploaded while one runs") for as long as the
+    thread takes to return, and then treats the program's lines as commands."""
+    engine, compiled = _compiled(_wire(_SlowToLeave))
+    board = engine.board
+    board.leave = threading.Event()
+    try:
+        for line in compiled.lines:
+            board.write(line)
+        board.write('RUN')
+        replies = []
+        while not replies or not replies[-1].startswith('DONE'):
+            reply = board.read(10)
+            assert reply is not None, replies
+            replies.append(reply)
+        assert board._thread.is_alive()                  # its thread has not returned yet
+        assert board.running is False                    # ... but the run is over
+        board.write('PROGRAM,BEGIN')
+        for line in compiled.lines[1:]:
+            board.write(line)
+        tail = []
+        while True:
+            reply = board.read(0)
+            if reply is None:
+                break
+            tail.append(reply)
+        assert tail and all(not line.startswith('ERR') for line in tail), tail
+        assert tail[-1].startswith('OK,PROGRAM')
+    finally:
+        board.leave.set()
+        board.join(10)
+
+
 # ---------------------------------------------------------------------------
 # The host: what it refuses before uploading
 # ---------------------------------------------------------------------------

@@ -101,6 +101,24 @@ jobs:
             --timeout=180 \
             -v
 
+      # The tests that boot the whole application in a sub-pytest run here, one
+      # at a time, once the parallel lane is done: beside three other workers
+      # they take several times as long and miss their timeouts, which says
+      # nothing about the application. (-m on the command line replaces the
+      # one in addopts, so the marker is all that is selected.)
+      - name: Whole-application tests (serial)
+        if: matrix.lane == 'unit'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLBACKEND: Agg
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: |
+          pytest -p pytestqt.plugin -p pytest_timeout \
+            imswitch/imcontrol/_test/unit/test_etsted_whole_app.py \
+            -m whole_app \
+            --timeout=900 \
+            -v
+
   micromanager-plugin:
     # The first plugin lane in this file, and the first lane that installs
     # imswitch2 itself on Python >= 3.11 (every other job is 3.10). The plugin

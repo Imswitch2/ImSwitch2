@@ -89,6 +89,9 @@ class EventArchive:
         self._queue: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        #: Notified whenever an event ends (its scan finished or failed), so
+        #: that ``close`` can wait for the events still in flight.
+        self._settled = threading.Condition(self._lock)
         self.header: dict = {}
         self._last_snapshot: dict | None = None
 
@@ -131,12 +134,23 @@ class EventArchive:
                 pass
 
     def close(self, timeout_s: float = 30.0) -> bool:
-        """Write the region file, drain the queue and stop; whether it finished in time."""
+        """Write the region file, drain the queue and stop; whether it finished in time.
+
+        An event whose scan is still running when the run ends (a stop does not
+        cut a scan short) is waited for first, within ``timeout_s``: it ends a
+        moment later, and its context would otherwise be queued behind the end
+        of the queue and never written, leaving a saved scan with no record of
+        why it was taken.
+        """
         if self._thread is None:
             return True
+        deadline = time.monotonic() + timeout_s
+        with self._settled:
+            while self._pending and time.monotonic() < deadline:
+                self._settled.wait(min(0.1, max(0.0, deadline - time.monotonic())))
         self._queue.put(("region", self._take_snapshot()))
         self._queue.put(None)
-        self._thread.join(timeout_s)
+        self._thread.join(max(0.0, deadline - time.monotonic()))
         return not self._thread.is_alive()
 
     def stage_position(self) -> dict:
@@ -184,8 +198,9 @@ class EventArchive:
     def event_finished(self, event: int, end: dict, paths: list, ok: bool = True, reason: str = "") -> None:
         """After the scan: the rest is written by the worker (it waits for
         the frames after the scan there, not here)."""
-        with self._lock:
+        with self._settled:
             pending = self._pending.pop(event, None)
+            self._settled.notify_all()
         if pending is None:
             return
         pending.update(end=dict(end), paths=list(paths), ok=bool(ok), reason=reason)

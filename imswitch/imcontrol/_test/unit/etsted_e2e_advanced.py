@@ -58,6 +58,17 @@ def new_session(rig):
         session.close()
 
 
+def _is_the_spot(coords):
+    """The detected event is the spot the mock camera shows (302, 202 px as reported,
+    sigma 6 px), to within the spot: which of the frames after the switch-on the
+    pipeline decides on, and so the blob it measures, depends on how the frames
+    fell in time (a loaded machine moved the centre by 4 px); the scan must be
+    centred on whatever was reported, which the callers check."""
+    coords = np.asarray(coords, dtype=float)
+    assert np.all(np.abs(coords - [302.0, 202.0]) <= 6.0), coords
+    return coords
+
+
 def test_the_triggered_scan_has_the_signals_the_advanced_panel_would_play(rig, new_session, monkeypatch):
     session = new_session()
     session.start_detecting()
@@ -247,9 +258,9 @@ def test_recording_widget_initiation_records_the_triggered_advanced_scan(rig, ne
             assert handle['APD/data'][...].max() > 0
             event = dict(handle['APD/metadata/EtSTED'].attrs)
             assert int(event['event_index']) == 1 and event['pipeline_name'] == 'dff_event'
-            np.testing.assert_allclose(event['event_coords_px'], [302.0, 202.0])
+            coords = _is_the_spot(event['event_coords_px'])
         analog = rig.etsted._analogParameterDict
-        assert analog['axis_centerpos'][0] == pytest.approx(0.05 * (302 - 256), abs=1e-6)
+        assert analog['axis_centerpos'][0] == pytest.approx(0.05 * (coords[0] - 256), abs=1e-6)
     finally:
         rig.channel.sigScanEnded.disconnect(on_end)
         rig.select(rig.widget.scanInitiationPar, rig.widget.scanInitiation, 'ScanWidget')
@@ -300,10 +311,10 @@ def test_a_triggered_scan_is_saved_as_its_own_apd_frame_with_the_event(rig, new_
         stage = dict(handle['APD/metadata/ScanStage'].attrs)
         rec = dict(handle['APD/metadata/Rec'].attrs)
     assert int(event['event_index']) == 1 and event['route'] == 'etsted'
-    np.testing.assert_allclose(event['event_coords_px'], [302.0, 202.0])
-    np.testing.assert_allclose(event['scan_center_um'], [0.05 * 46, -0.05 * 54], atol=1e-9)
-    np.testing.assert_allclose(np.asarray(stage['axis_centerpos'])[:2],
-                               [0.05 * 46, -0.05 * 54], atol=1e-9)
+    coords = _is_the_spot(event['event_coords_px'])
+    centre = [0.05 * (coords[0] - 256), 0.05 * (coords[1] - 256)]
+    np.testing.assert_allclose(event['scan_center_um'], centre, atol=1e-9)
+    np.testing.assert_allclose(np.asarray(stage['axis_centerpos'])[:2], centre, atol=1e-9)
     assert event['pipeline_name'] == 'dff_event' and 'dff_threshold' in event['pipeline_params']
     assert event['transform_coefficients_name'] == 'mock_rehearsal_only'
     assert len(event['transform_coefficients']) == 20
@@ -342,7 +353,13 @@ def test_a_failed_save_stops_the_triggering(rig, new_session):
     assert rig.wait_for(lambda: len(session.apd_frames) >= 1, 40)
     assert rig.wait_for(lambda: rig.etsted._eventSaver.failure, 20)
     # the next event is refused: no second scan, and the run is stopped with the reason
-    rig.wait_for(lambda: rig.etsted._state.running, 40) or None
+    # Either the run has already stopped itself on the failure, or it is detecting
+    # again and the next event is refused. That event goes up on a settled
+    # baseline, as in pulse(): the baseline is rebuilt from scratch after the scan,
+    # and an event raised while it is rebuilt just becomes the baseline (no trigger,
+    # so nothing to be refused).
+    assert rig.wait_for(lambda: baseline_settled(rig) or not rig.etsted._experimentActive, 90), \
+        session.statuses
     session.event.on = True
     assert rig.wait_for(lambda: not rig.etsted._experimentActive, 60), session.statuses
     assert len(session.armed) == 1

@@ -18,7 +18,7 @@ from imswitch.imcontrol.model.smartpipeline.roi_set import RoiSet, polygon_mask
 from imswitch.imcontrol.model.smartpipeline.run import RUNNING
 from imswitch.imcontrol.view.widgets.SmartPipelineWidget import SmartPipelineWidget
 from imswitch.imcontrol._test.unit.test_smartpipeline_live import FakeDetector, FakeDetectorsManager
-from imswitch.imcontrol._test.unit.test_smartpipeline_panel import _CommChannel, _waitFor  # noqa: F401
+from imswitch.imcontrol._test.unit.test_smartpipeline_panel import _CommChannel, _waitFor, _waitForTicks  # noqa: F401
 
 improcess_runtime = pytest.importorskip("imswitch.improcess.workflows.runtime")
 controllerModule = importlib.import_module('imswitch.imcontrol.controller.controllers.SmartPipelineController')
@@ -235,7 +235,7 @@ def test_armed_with_the_rois_roi_dff_measures_exactly_them_and_an_edit_starts_ov
     assert controller._document.workflow.steps[1].params['mask_source'] == 'segment'   # the file is untouched
     for index in range(3):       # frames differ: the source drops a frame that repeats the last one
         comm.sigUpdateImage.emit('Camera', _cells() + index, False, [0.1, 0.1], True)
-        _waitFor(lambda: run.engine.summary.ticks >= index + 1)
+        _waitForTicks(run, index + 1)
     state = run.engine._state['dff']
     assert sorted(state['rois']['label'].tolist()) == [2, 3]
     # delete ROI 3 while armed: the next frame measures only ROI 2, from a new generation
@@ -243,7 +243,7 @@ def test_armed_with_the_rois_roi_dff_measures_exactly_them_and_an_edit_starts_ov
     controller.deleteSelectedRois()
     assert step.params['generation'] == 6
     comm.sigUpdateImage.emit('Camera', _cells(1.01), False, [0.1, 0.1], True)
-    _waitFor(lambda: run.engine.summary.ticks >= 4)
+    _waitForTicks(run, 4)
     _waitFor(lambda: 'rois' in run.engine._state['dff'])
     assert run.engine._state['dff']['rois']['label'].tolist() == [2]
     assert run.log.events('rois-changed')
@@ -277,13 +277,13 @@ def test_the_state_indicator_counters_and_the_frames_watchdog(panel, monkeypatch
     run = controller._run
     assert run is not None, widget.issuesLabel.text()
     comm.sigUpdateImage.emit('Camera', _cells(), False, [0.1, 0.1], True)
-    _waitFor(lambda: run.engine.summary.ticks >= 1)
+    _waitForTicks(run, 1)
     controller._refreshStatus()
     state, counters = widget.getRunState()
     assert state.startswith('Warming up') and 'frames 1' in counters and 'triggers 0' in counters
     for index in range(1, 4):
         comm.sigUpdateImage.emit('Camera', _cells() + index, False, [0.1, 0.1], True)
-        _waitFor(lambda: run.engine.summary.ticks >= index + 1)
+        _waitForTicks(run, index + 1)
     controller._refreshStatus()
     assert widget.getRunState()[0] == 'Armed — dry run (nothing scans)'
     # no frames: the watchdog disarms, with the reason shown

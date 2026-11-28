@@ -154,6 +154,8 @@ def install_daq(nidaq, *, ao=None, do=None, timer=None, rest=None, log=None):
     from imswitch.imcontrol.model.managers.NidaqManager import WaitThread
 
     made = {}
+    waiters = []
+    nidaq._fakeDaqRelease = lambda: release_fake_tasks(made, waiters)
 
     def logged(task):
         if log is None:
@@ -187,9 +189,27 @@ def install_daq(nidaq, *, ao=None, do=None, timer=None, rest=None, log=None):
                 nidaq.tasks[key] = task
                 nidaq._taskGenerations[key] = generation
                 nidaq._taskWaiters[key] = waiter
+            waiters.append(waiter)
             waiter.start()
     nidaq.sigScanStarted.connect(onStarted)
     return made
+
+
+def release_fake_tasks(made, waiters, timeoutMs=10000):
+    """End every fake task's wait and join the waiter threads.
+
+    A waiter is a QThread blocked in its task's ``wait_until_done`` (an hour, by
+    default). Normally the stop ends it, but a scan stopped before its tasks were
+    registered leaves it blocked, and Qt aborts the process when such a thread is
+    garbage-collected while running ("QThread: Destroyed while thread is still
+    running"). The test's own teardown ends it, so the outcome never depends on
+    which side of the registration the stop landed.
+    """
+    for task in list(made.values()):
+        task._ended.set()
+    for waiter in list(waiters):
+        if waiter.isRunning() and not waiter.wait(timeoutMs):
+            raise AssertionError('a fake task waiter did not end')
 
 
 @contextlib.contextmanager

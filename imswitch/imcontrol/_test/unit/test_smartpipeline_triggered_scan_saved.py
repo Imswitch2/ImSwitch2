@@ -218,6 +218,34 @@ def test_the_archive_writes_rows_and_reports_a_failed_write(tmp_path):
     assert (tmp_path / 'run' / 'pipeline.json').exists() and (tmp_path / 'run' / 'region_R0.h5').exists()
 
 
+def test_an_event_still_scanning_when_the_run_closes_its_archive_gets_its_context(tmp_path):
+    """A stop does not cut a scan short: the event ends after the run asked the
+    archive to close, and its context must still be written (the saved scan is
+    otherwise left without a record of why it was taken)."""
+    import threading
+
+    from imswitch.imcontrol.model.smartpipeline.event_archive import EventArchive
+
+    archive = EventArchive(str(tmp_path / 'run'), pre_frames=0, post_frames=0)
+    archive.start({'pipeline': 'p'})
+    archive.event_started(1, 'event0001_R0_roi1', {'roi_label': 1})
+    closing = threading.Event()
+    result = []
+
+    def close():
+        closing.set()
+        result.append(archive.close(20))
+    closer = threading.Thread(target=close)
+    closer.start()
+    assert closing.wait(5)
+    # the scan ends only now: strictly after close() was called, however slow the machine
+    archive.event_finished(1, {}, ['event0001_R0_roi1_rec_APD.hdf5'])
+    closer.join(20)
+    assert result == [True]
+    assert (tmp_path / 'run' / 'event0001_R0_roi1_context.h5').exists()
+    assert (tmp_path / 'run' / 'region_R0.h5').exists()
+
+
 def test_a_trigger_while_the_panel_is_scanning_is_skipped_with_the_reason(report):
     busy = report['adapter']['busy']
     assert busy['running_during'], busy          # the long scan was still running when the trigger gave up
