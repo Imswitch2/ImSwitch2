@@ -1,4 +1,5 @@
-"""napari's Duplicate Layer on a live layer makes a frozen copy.
+"""napari's Duplicate Layer on a live layer makes a locked image (a frozen
+copy), exactly as Lock image does -- named ``<det> (locked HH:MM:SS)``.
 
 Before: the copy, ``Live: Camera copy``, sat on top of the live layer with its
 additive blending (the frozen image was added onto the live one), and became
@@ -36,19 +37,21 @@ def _duplicate(widget, name='Camera'):
     _duplicate_layer(viewer.layers)
     for _ in range(3):
         QtWidgets.QApplication.processEvents()
-    copies = [layer for layer in viewer.layers if '(copy ' in layer.name]
+    copies = [layer for layer in viewer.layers if '(locked ' in layer.name]
     return live, copies[-1]
 
 
 def test_the_copy_is_named_hidden_translucent_and_under_its_live_layer(widget):
     viewer = widget.napariViewer
     live, copy = _duplicate(widget)
-    assert re.fullmatch(r'Camera \(copy \d\d:\d\d:\d\d\)', copy.name)
+    assert re.fullmatch(r'Camera \(locked \d\d:\d\d:\d\d\)', copy.name)
     assert copy.visible is False
     assert copy.blending == 'translucent'
     assert not getattr(copy, 'protected', False)
     assert viewer.layers.index(copy) < viewer.layers.index(live)
     np.testing.assert_array_equal(copy.data, live.data)
+    assert copy.metadata['imswitch_lock']['detector'] == 'Camera'
+    assert widget.lockedImages()[0]['name'] == copy.name
 
 
 def test_the_live_layer_stays_selected_and_the_live_source(widget):
