@@ -18,6 +18,13 @@ def test_every_offered_demo_names_a_shipped_setup_that_parses():
             assert isinstance(json.load(f), dict)
 
 
+def test_the_point_scanning_and_monalisa_demos_scan_a_virtual_sample():
+    for name in ('sted', 'monalisa'):
+        _relName, path = demo.shippedSetupOf(demo.findDemo(name))
+        with open(path, encoding='utf-8') as f:
+            assert 'mockSample' in f.read(), name
+
+
 def test_a_demo_whose_setup_is_not_shipped_is_not_offered(monkeypatch):
     ghost = demo.Demo('ghost', 'not there', ('no_such_setup_file.json',))
     monkeypatch.setattr(demo, 'DEMOS', demo.DEMOS + (ghost,))

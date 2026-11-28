@@ -25,11 +25,11 @@ class Demo:
 DEMOS = (
     Demo('widefield', 'Camera, stage and lasers: live view, snap, recording.',
          ('example_mock.json',)),
-    Demo('monalisa', 'MoNaLISA: camera detection with a scanned pattern and '
-                     'live reconstruction.',
-         ('mock_scan_monalisa_live.json', 'mock_scan_setup.json')),
-    Demo('sted', 'Point scanning with galvos and APDs on a simulated NI-DAQ.',
-         ('galvo_apd_mock_scan_setup.json',)),
+    # The two setups with a virtual sample: what is scanned shows structure.
+    Demo('monalisa', 'MoNaLISA: a camera and a scanned pattern on a virtual sample.',
+         ('simple_monalisa_mock_scan_setup.json', 'mock_scan_monalisa_live.json')),
+    Demo('sted', 'Point scanning with galvos and APDs on a virtual sample.',
+         ('simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
     Demo('etsted', 'Event-triggered STED: a widefield camera triggers scans.',
          ('etsted_advanced_mock_setup.json',)),
     Demo('flim', 'Point scanning with a simulated time tagger: lifetime imaging.',
