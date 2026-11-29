@@ -214,10 +214,11 @@ def test_settings_refresh_reconnected_detectors_on_the_ui_thread():
     from imswitch.imcontrol.model.devices.graph import DeviceId
 
     calls = []
-    detector = SimpleNamespace(name='Orca', shape=(2304, 2304))
+    detector = SimpleNamespace(name='Orca', model='C13440', shape=(2304, 2304))
     controller = SettingsController.__new__(SettingsController)
     controller.__dict__.update(
         allParams={'Orca': object()},
+        _widget=SimpleNamespace(updateDetectorLabel=lambda *args: calls.append(('label', *args))),
         _master=SimpleNamespace(detectorsManager=SimpleNamespace(
             getCurrentDetectorName=lambda: 'Orca')),
         _commChannel=SimpleNamespace(sigAdjustFrame=SimpleNamespace(
@@ -237,7 +238,57 @@ def test_settings_refresh_reconnected_detectors_on_the_ui_thread():
     controller._deviceLifecycleChanged(result)
     assert calls == [] and len(queued) == 1        # nothing on the worker thread
     queued[0]()
-    assert calls == [('params', 'Orca', True), ('adjust', (2304, 2304)), ('shared',)]
+    assert calls == [('label', 'Orca', 'C13440'), ('params', 'Orca', True),
+                     ('adjust', (2304, 2304)), ('shared',)]
+
+
+def test_recording_refreshes_all_affected_detector_labels_even_on_partial_failure():
+    from imswitch.imcontrol.controller.controllers.RecordingController import RecordingController
+    from imswitch.imcontrol.model.devices.graph import DeviceId
+
+    class _Detectors(dict):
+        def getAllDeviceNames(self):
+            return list(self)
+
+    detectors = _Detectors(
+        A=SimpleNamespace(forAcquisition=True, model='C13440'),
+        B=SimpleNamespace(forAcquisition=True, model='MOCK (real camera not connected)'),
+        Focus=SimpleNamespace(forAcquisition=False, model='Focus'),
+    )
+    calls, queued = [], []
+    controller = RecordingController.__new__(RecordingController)
+    controller.__dict__.update(
+        _master=SimpleNamespace(detectorsManager=detectors),
+        _widget=SimpleNamespace(updateDetectorLabel=lambda *args: calls.append(args)),
+        _invokeOnControllerThreadIfNeeded=queued.append,
+    )
+    result = SimpleNamespace(success=False, affected_device_ids=(
+        DeviceId('detector', 'A'), DeviceId('detector', 'B'),
+        DeviceId('detector', 'Focus'), DeviceId('detector', 'Unknown'),
+        DeviceId('laser', '488'),
+    ))
+    controller._deviceLifecycleChanged(result)
+    assert calls == [] and len(queued) == 1
+    queued.pop()()
+    assert calls == [('A', 'C13440'), ('B', 'MOCK (real camera not connected)')]
+
+    # A later recovery reads the new model, not a label captured on the worker.
+    controller._deviceLifecycleChanged(result)
+    detectors['B'].model = 'C15440'
+    queued.pop()()
+    assert calls[-1] == ('B', 'C15440')
+
+    # Non-detector operations do not queue UI work.
+    controller._deviceLifecycleChanged(SimpleNamespace(affected_device_ids=(
+        DeviceId('laser', '488'),)))
+    assert not queued
+
+    # A callback already queued at shutdown must not touch the widget.
+    controller._deviceLifecycleChanged(result)
+    controller._shutdownRequested = True
+    calls.clear()
+    queued.pop()()
+    assert not calls
 
 
 def test_positioner_panel_refreshes_reconnected_stages_on_the_ui_thread():
