@@ -50,7 +50,14 @@ class StandaRotatorManager(RotatorManager):
         with self._continuousLock:
             if self.isContinuouslyRotating:
                 return None
-            self.get_pos()
+            read_if_idle = getattr(self._motor, 'get_pos_if_idle', None)
+            if callable(read_if_idle):
+                angle = read_if_idle()
+                if angle is None:
+                    return None
+                self._position = angle
+            else:
+                self.get_pos()
             return self._position
 
     #: The driver, read from the backend holder: a reconnect replaces it.
@@ -90,6 +97,8 @@ class StandaRotatorManager(RotatorManager):
         self.get_pos()
 
     def set_zero_pos(self):
+        if self.getNamedPositions():
+            self.__logger.warning('Redefining zero may invalidate named position calibration; recalibrate as needed.')
         self._motor.set_zero_pos()
         self.get_pos()
 

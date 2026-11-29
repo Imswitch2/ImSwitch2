@@ -1,4 +1,5 @@
 import platform
+import time
 import numpy as np
 import os
 import sys
@@ -113,7 +114,17 @@ class StandaMotor():
         wait_for_stop) until the motor has stopped; without it the position
         is read as it is now, which never blocks. """
         if wait:
-            self.wait_for_stop(interval=10, timeout_s=timeout_s)
+            if not self.wait_for_stop(interval=10, timeout_s=timeout_s):
+                raise TimeoutError("Standa motion did not stop or status could not be verified")
+        return self._read_pos()
+
+    def get_pos_if_idle(self):
+        if self.is_moving() is not False:
+            return None
+        angle = self._read_pos()
+        return angle if self.is_moving() is False else None
+
+    def _read_pos(self):
         x_pos = pyximc.get_position_t()
         result = pyximc.lib.get_position(self._device_id, byref(x_pos))
         if result != pyximc.Result.Ok:
@@ -124,12 +135,16 @@ class StandaMotor():
     def moverel(self, d_move_deg):
         d_move, d_move_u = self.dist_translate(d_move_deg)
         #self.__logger.debug(f'Move relative {d_move_deg} deg / {d_move} st, {d_move_u} ust')
-        pyximc.lib.command_movr(self._device_id, d_move, d_move_u)
+        result = pyximc.lib.command_movr(self._device_id, d_move, d_move_u)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa relative movement failed: {result}")
 
     def moveabs(self, pos_move):
         d_move, d_move_u = self.dist_translate(pos_move)
         #self.__logger.debug(f'Position absolute {pos_move} deg / {d_move} st, {d_move_u} ust')
-        pyximc.lib.command_move(self._device_id, d_move, d_move_u)
+        result = pyximc.lib.command_move(self._device_id, d_move, d_move_u)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa absolute movement failed: {result}")
 
     #: Longest wait for a move to end, seconds. libximc's own
     #: ``command_wait_for_stop`` has no limit: a motor left rotating, waiting
@@ -176,7 +191,9 @@ class StandaMotor():
             time.sleep(pause)
 
     def set_zero_pos(self):
-        pyximc.lib.command_zero(self._device_id)
+        result = pyximc.lib.command_zero(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa zero command failed: {result}")
 
     def dist_translate(self, d_deg):
         d = d_deg/360 * self._steps_per_turn
@@ -225,7 +242,8 @@ class StandaMotor():
         result = pyximc.lib.command_sstp(self._device_id)
         if result != pyximc.Result.Ok:
             raise RuntimeError(f"Standa continuous stop failed: {result}")
-        self.wait_for_stop(interval=10)
+        if not self.wait_for_stop(interval=10):
+            raise TimeoutError("Standa stop could not be verified")
 
     def __initiate_library(self, lib_loc):
         """ Initiate ximc library, necessary for communicating with motor controller. 

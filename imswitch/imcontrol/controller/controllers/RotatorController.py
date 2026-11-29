@@ -1,4 +1,9 @@
 import math
+from dataclasses import replace
+from uuid import uuid4
+from qtpy import QtWidgets
+from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.SetupInfo import RotatorNamedPositionInfo
 from typing import List
 
 from imswitch.imcommon.model import APIExport, initLogger
@@ -27,14 +32,21 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
 
         self.__logger = initLogger(self, tryInheritParent=True)
 
+        self._calibrationSetupFile = configfiletools.loadOptions()[0].setupFileName
+
         # Set up rotator in widget
         for name, manager in self._master.rotatorsManager:
             self._widget.addRotator(name, _capabilities(manager))
+            if hasattr(manager, 'getNamedPositions'):
+                self._widget.setNamedPositions(name, manager.getNamedPositions())
+
+        self._widget.sigNamedPositionClicked.connect(self._moveNamedFromWidget)
+        self._widget.sigNamedPositionEdit.connect(self._editNamedPosition)
 
         # Connect RotatorWidget signals
         self._widget.sigMoveRelClicked.connect(lambda name, dir: self._manualAction(name, self.moveRel, dir))
         self._widget.sigMoveAbsClicked.connect(lambda name: self._manualAction(name, self._moveAbsFromWidget))
-        self._widget.sigSetZeroClicked.connect(lambda name: self._manualAction(name, self.setZeroPos))
+        self._widget.sigSetZeroClicked.connect(lambda name: self._manualAction(name, self._zeroFromWidget))
         self._widget.sigSetSpeedClicked.connect(lambda name: self._manualAction(name, self.setSpeed))
         self._widget.sigStartContMovClicked.connect(lambda name: self._manualAction(name, self.startContMov))
         self._widget.sigStopContMovClicked.connect(lambda name: self._manualAction(name, self.stopContMov))
@@ -103,6 +115,97 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             self.updatePosition(name)
             self._refreshRotatorUsability((name,))
 
+    def _moveNamedFromWidget(self, name, positionId):
+        try:
+            self.setRotatorNamedPosition(name, positionId)
+        except Exception as exc:
+            self.__logger.warning(f'Rotator {name}: {exc}')
+            QtWidgets.QMessageBox.warning(self._widget, 'Rotator movement failed', str(exc))
+
+    @APIExport(runOnUIThread=True)
+    def getRotatorNamedPositions(self, name: str) -> dict:
+        """List stable IDs, labels and calibrated angles of a rotator."""
+        return {key: {'label': pos.label, 'angleDeg': pos.angleDeg}
+                for key, pos in self._master.rotatorsManager[name].getNamedPositions().items()}
+
+    @APIExport(runOnUIThread=True)
+    def getCurrentRotatorNamedPosition(self, name: str) -> str | None:
+        """Return the uniquely matched physical named position, if any."""
+        return self._master.rotatorsManager[name].getCurrentNamedPosition()
+
+    @APIExport(runOnUIThread=True)
+    def setRotatorNamedPosition(self, name: str, positionId: str) -> None:
+        """Move to a calibrated position and verify real hardware readback."""
+        try:
+            self._master.rotatorsManager[name].moveToNamedPosition(positionId)
+        finally:
+            self.updatePosition(name)
+            self._refreshRotatorUsability((name,))
+
+    def _saveNamedPositions(self, name, manager, positions):
+        options = configfiletools.loadOptions()[0]
+        if options.setupFileName != self._calibrationSetupFile:
+            raise RuntimeError('Active hardware setup changed; restart before editing calibration')
+        candidate = manager.namedPositionInfo(positions)
+        staged = replace(self._setupInfo, rotators={**self._setupInfo.rotators, name: candidate})
+        configfiletools.saveSetupInfo(options, staged)
+        # Publish only after successful atomic replacement. Caller holds reservation.
+        self._setupInfo.rotators[name] = candidate
+        manager._rotatorInfo = candidate
+        self._widget.setNamedPositions(name, manager.getNamedPositions())
+        self.updatePosition(name)
+
+    def _editNamedPosition(self, name, action, key):
+        manager = self._master.rotatorsManager[name]
+        try:
+            with manager.namedPositionTransaction():
+                positions = manager.getNamedPositions()
+                current = positions.get(key)
+                if action != 'save' and current is None:
+                    raise ValueError('Selected position no longer exists')
+                if action in ('save', 'rename'):
+                    label, ok = QtWidgets.QInputDialog.getText(
+                        self._widget, 'Named position', 'Position name:',
+                        text=current.label if action == 'rename' else '')
+                    if not ok:
+                        return
+                    if action == 'save':
+                        positions[uuid4().hex] = RotatorNamedPositionInfo(
+                            label=label.strip(), angleDeg=manager.readCalibrationAngle())
+                    else:
+                        positions[key] = replace(current, label=label.strip())
+                elif action == 'update':
+                    angle = manager.readCalibrationAngle()
+                    if not self._confirm('Update named position',
+                                         f'{current.label}: {current.angleDeg:g}° → {angle:g}°?'):
+                        return
+                    positions[key] = replace(current, angleDeg=angle)
+                elif action == 'delete':
+                    if not self._confirm('Delete named position',
+                                         f'Delete {current.label}? Setup modes or workflows referring to this ID may no longer work.'):
+                        return
+                    del positions[key]
+                else:
+                    raise ValueError(f'Unknown calibration action: {action}')
+                self._saveNamedPositions(name, manager, positions)
+        except Exception as exc:
+            self.__logger.warning(f'Rotator {name}: {exc}')
+            QtWidgets.QMessageBox.warning(self._widget, 'Calibration edit failed', str(exc))
+
+    def _confirm(self, title, message):
+        return QtWidgets.QMessageBox.question(
+            self._widget, title, message,
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes
+
+    def _zeroFromWidget(self, name):
+        manager = self._managerFor(name, 'setZero')
+        if manager.getNamedPositions() and not self._confirm(
+                'Redefine zero?', 'Redefining zero may invalidate the calibrated angles of this rotator’s named positions. '
+                'These positions may need to be recalibrated. Continue?'):
+            return
+        self.setZeroPos(name)
+
     def _moveAbsFromWidget(self, name):
         self.moveAbs(name, self._widget.getAbsPos(name))
 
@@ -169,8 +272,11 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         return manager
 
     def setZeroPos(self, name):
-        self._managerFor(name, 'setZero').set_zero_pos()
-        self.updatePosition(name)
+        self._widget.setReachedPosition(name, None, physical=False)
+        try:
+            self._managerFor(name, 'setZero').set_zero_pos()
+        finally:
+            self.updatePosition(name)
 
     def setSpeed(self, name):
         manager = self._managerFor(name, 'setSpeed')
@@ -202,6 +308,11 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             simulated = device_usable(manager) and bool(getattr(manager, 'isSimulated', False))
         self._widget.updatePosition(name, pos, verified=caps.positionReadback and not simulated,
                                     simulated=simulated, moving=moving)
+        if hasattr(manager, 'matchNamedPosition'):
+            physical = (pos is not None and caps.positionReadback and not simulated
+                        and not moving and device_usable(manager))
+            self._widget.setReachedPosition(name, manager.matchNamedPosition(pos) if physical else None,
+                                            physical=physical)
         return pos
 
     def setSyncInMovement(self, name, pos, rel_shift, enabled):

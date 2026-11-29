@@ -1,0 +1,319 @@
+"""Named rotator calibration and verified movement, independent of setup modes."""
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from imswitch.imcontrol.model.SetupInfo import RotatorInfo, RotatorNamedPositionInfo, SetupInfo
+from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities, RotatorManager
+from imswitch.imcontrol.model.resources import ResourceRegistry, ResourceReservedError, rotator_key, set_resource_registry
+from imswitch.imcontrol.model.workflows.facade import RotatorFacade, RotatorPresets
+
+
+def position(label, angle):
+    return RotatorNamedPositionInfo(label=label, angleDeg=angle)
+
+
+class FakeMount(RotatorManager):
+    capabilities = RotatorCapabilities(positionReadback=True, setZero=True)
+
+    def __init__(self, info=None):
+        super().__init__(info or RotatorInfo(managerName='Fake'), 'HWP')
+        self.measured = 0.0
+        self.simulated = False
+        self.fallback = False
+        self.moves = []
+
+    @property
+    def isSimulated(self):
+        return self.simulated
+
+    def readPosition(self):
+        return self.measured
+
+    def move_abs(self, angle):
+        self.moves.append(angle)
+        self.measured = angle
+        if self.fallback:
+            self.simulated = True
+
+    def move_rel(self, delta):
+        self.move_abs(self.measured + delta)
+
+
+@pytest.fixture
+def registry():
+    current = ResourceRegistry()
+    previous = set_resource_registry(current)
+    try:
+        yield current
+    finally:
+        set_resource_registry(previous)
+
+
+def test_typed_config_round_trip_and_order():
+    setup = SetupInfo.from_dict({'rotators': {'HWP': {'managerName': 'Fake',
+        'namedPositions': {'a': {'label': 'A', 'angleDeg': -20.0},
+                           'b': {'label': 'B', 'angleDeg': 450.0}}}}}, infer_missing=True)
+    info = setup.rotators['HWP']
+    assert isinstance(info, RotatorInfo)
+    assert list(info.namedPositions) == ['a', 'b']
+    assert info.namedPositions['b'] == position('B', 450)
+    assert info.positionToleranceDeg == 0.1
+    assert SetupInfo.from_json(setup.to_json(), infer_missing=True).rotators == setup.rotators
+
+
+@pytest.mark.parametrize('angle', [float('nan'), float('inf'), -float('inf')])
+def test_invalid_angles(angle):
+    with pytest.raises(ValueError):
+        position('A', angle)
+
+
+def test_invalid_tolerance_and_overlaps():
+    with pytest.raises(ValueError):
+        RotatorInfo(managerName='Fake', positionToleranceDeg=0)
+    with pytest.raises(ValueError, match='overlap'):
+        RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 0), 'b': position('B', 0.15)})
+    with pytest.raises(ValueError, match='unique'):
+        RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 0), 'b': position('a', 20)})
+
+
+def test_unique_match_fresh_angle_and_copy(registry):
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 370)}))
+    mount.getNamedPositions().clear()
+    mount.measured = 370.1
+    assert mount.getCurrentNamedPosition() == 'a'
+    mount.measured = 10
+    assert mount.getCurrentNamedPosition() is None  # no modulo 360
+    mount.measured = 370.11
+    assert mount.getCurrentNamedPosition() is None
+    mount.simulated = True
+    mount.measured = 370
+    assert mount.getCurrentNamedPosition() is None
+
+
+def test_named_move_reservations_and_mid_move_fallback(registry):
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 42)}))
+    reservation = registry.reserve([rotator_key('HWP')], 'measurement')
+    with pytest.raises(ResourceReservedError):
+        mount.moveToNamedPosition('a')
+    with pytest.raises(ResourceReservedError):
+        mount.setNamedPositions({})
+    assert mount.moves == []
+    assert mount.moveToNamedPosition('a', owner=reservation.token) == 42
+    assert registry.is_active(reservation.token)
+    registry.release(reservation.token)
+    mount.fallback = True
+    with pytest.raises(RuntimeError, match='real hardware unavailable'):
+        mount.moveToNamedPosition('a')
+    assert registry.holder(rotator_key('HWP')) is None
+    with pytest.raises(RuntimeError, match='real hardware unavailable'):
+        mount.readCalibrationAngle()
+
+
+def test_legacy_partial_map_dynamic_aliases_and_override(registry):
+    mount = FakeMount(RotatorInfo(managerName='Fake', managerProperties={'workflow_presets': {'h': 12.5}}))
+    facade = RotatorFacade(mount)
+    assert mount.getNamedPositions() == {}
+    assert facade.presets == RotatorPresets(12.5, 90)
+    facade.move_to_h()
+    facade.move_to_v()
+    assert mount.moves == [12.5, 90]
+    # Creating arbitrary widget positions must not disable legacy workflows.
+    mount.setNamedPositions({'a': position('A', 40)})
+    assert facade.presets == RotatorPresets(12.5, 90)
+    mount.setNamedPositions({'h': position('Renamed', 13)})
+    facade.move_to_h()
+    assert mount.moves[-1] == 13
+    facade.move_to_v()
+    assert mount.moves[-1] == 90
+    mount.setNamedPositions({})
+    assert mount.getNamedPositions() == {}
+    # A generic named-ID move never falls back to legacy workflow angles.
+    with pytest.raises(KeyError):
+        facade.move_to_position('h')
+    facade.move_to_h()
+    assert mount.moves[-1] == 12.5
+    override = RotatorFacade(mount, RotatorPresets(15, 105))
+    override.move_to_h()
+    assert mount.moves[-1] == 15
+
+
+def test_legacy_presets_never_create_named_positions(registry):
+    mount = FakeMount(RotatorInfo(managerName='Fake', managerProperties={'workflowPresets': {'h_deg': 0, 'v_deg': 90}}))
+    mount.measured = 0.0
+    assert mount.getNamedPositions() == {}
+    assert mount.getCurrentNamedPosition() is None
+    assert mount.matchNamedPosition(90) is None
+    assert RotatorFacade(mount).presets == RotatorPresets(0, 90)
+    assert FakeMount().getNamedPositions() == {}
+
+
+def test_explicit_named_map_without_legacy_does_not_guess_missing_alias(registry):
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'h': position('H', 13)}))
+    facade = RotatorFacade(mount)
+    facade.move_to_h()
+    with pytest.raises(ValueError, match='no named position'):
+        facade.move_to_v()
+    mount.setNamedPositions({})
+    with pytest.raises(ValueError, match='no named position'):
+        facade.move_to_h()
+
+
+def test_failed_setup_save_leaves_runtime_and_disk_unchanged(tmp_path, monkeypatch, registry):
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+
+    info = RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 10)})
+    setup = SetupInfo(rotators={'HWP': info})
+    mount = FakeMount(info)
+    controller = RotatorController.__new__(RotatorController)
+    controller._setupInfo = setup
+    controller._widget = Mock()
+    controller._calibrationSetupFile = 'test.json'
+    options = SimpleNamespace(setupFileName='test.json')
+    monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (options, False))
+    monkeypatch.setattr(configfiletools, 'getSetupFilesDir', lambda options=None: str(tmp_path))
+    target = tmp_path / 'test.json'
+    configfiletools.saveSetupInfo(options, setup)
+    old_bytes = target.read_bytes()
+    monkeypatch.setattr(configfiletools.os, 'replace', Mock(side_effect=OSError('disk error')))
+    with mount.namedPositionTransaction():
+        with pytest.raises(OSError, match='disk error'):
+            controller._saveNamedPositions('HWP', mount, {'a': position('New', 12)})
+    assert mount._rotatorInfo is setup.rotators['HWP'] is info
+    assert target.read_bytes() == old_bytes
+    assert list(tmp_path.iterdir()) == [target]
+    controller._widget.setNamedPositions.assert_not_called()
+    assert mount.moves == []
+
+
+def test_selected_and_reached_are_independent(qtbot):
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('HWP', FakeMount.capabilities)
+    widget.setNamedPositions('HWP', {'a': position('A', 1), 'b': position('B', 10)})
+    widget.setReachedPosition('HWP', 'b', physical=True)
+    row = widget.rows['HWP']
+    with qtbot.waitSignal(widget.sigNamedPositionClicked) as signal:
+        row._buttons['a'].click()
+    assert signal.args == ['HWP', 'a']
+    assert row._selected == 'a' and row._reached == 'b'
+    widget.setReachedPosition('HWP', None, physical=True)
+    assert row._selected == 'a' and row._reached is None
+    widget.setNamedPositions('HWP', {'b': position('B', 10)})
+    assert row._selected is None
+    widget.setNamedPositions('HWP', {})
+    assert row.positionPanel.isHidden()
+
+
+def test_zero_confirmation_is_cancelable_and_never_changes_calibration(registry):
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 1)}))
+    controller = RotatorController.__new__(RotatorController)
+    controller._master = SimpleNamespace(rotatorsManager={'HWP': mount})
+    controller._confirm = Mock(return_value=False)
+    controller.setZeroPos = Mock()
+    controller._zeroFromWidget('HWP')
+    controller.setZeroPos.assert_not_called()
+    controller._confirm.return_value = True
+    controller._zeroFromWidget('HWP')
+    controller.setZeroPos.assert_called_once_with('HWP')
+    assert mount.getNamedPositions() == {'a': position('A', 1)}
+
+
+def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
+    from qtpy import QtCore
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('HWP', FakeMount.capabilities)
+    widget.addRotator('Manual', FakeMount.capabilities)
+    row, manual = widget.rows['HWP'], widget.rows['Manual']
+    widget.setRelStepSize('HWP', 0.25)
+    widget.setAbsPos('HWP', 17.5)
+    assert widget.viewButton.text() == 'Full View'
+    assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
+    widget.setNamedPositions('HWP', {'a': position('A', 1), 'b': position('B', 10)})
+    widget.setReachedPosition('HWP', 'a', physical=True)
+    row._selected = 'b'
+    row._refreshPositions()
+    buttons = dict(row._buttons)
+    assert row.manualPanel.isHidden() and row.menuButton.isHidden()
+    assert not row.positionPanel.isHidden()
+    assert buttons['a'].contextMenuPolicy() == QtCore.Qt.NoContextMenu
+    assert not manual.manualPanel.isHidden() and not manual.menuButton.isHidden()
+    commands = Mock()
+    for signal in (widget.sigMoveAbsClicked, widget.sigMoveRelClicked,
+                   widget.sigNamedPositionClicked, widget.sigNamedPositionEdit,
+                   widget.sigSetZeroClicked, widget.sigSetSpeedClicked,
+                   widget.sigStartContMovClicked, widget.sigStopContMovClicked):
+        signal.connect(commands)
+    widget.viewButton.click()
+    assert widget.viewButton.text() == 'Focused View'
+    assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
+    assert buttons['a'].contextMenuPolicy() == QtCore.Qt.CustomContextMenu
+    widget.viewButton.click()
+    assert row.manualPanel.isHidden() and row.menuButton.isHidden()
+    assert row._buttons == buttons
+    assert row._selected == 'b' and row._reached == 'a'
+    assert widget.getRelStepSize('HWP') == 0.25
+    assert widget.getAbsPos('HWP') == 17.5
+    commands.assert_not_called()
+    # Removing the last position restores controls immediately in Focused View.
+    widget.setNamedPositions('HWP', {})
+    assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
+    assert row.positionPanel.isHidden()
+
+
+def test_continuous_rotation_keeps_stop_accessible_in_focused_view(qtbot):
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', RotatorCapabilities(positionReadback=True, continuousRotation=True))
+    widget.setNamedPositions('R', {'a': position('A', 1)})
+    row = widget.rows['R']
+    assert row.manualPanel.isHidden()
+    widget.updatePosition('R', None, moving=True)
+    assert not row.manualPanel.isHidden()
+    assert row.controls['StopMoveButton'].isEnabled()
+    assert not row.controls['StartMoveButton'].isEnabled()
+    widget.updatePosition('R', 1, moving=False)
+    assert row.manualPanel.isHidden()
+
+
+def test_named_position_rows_fill_width_and_wrap(qtbot):
+    from qtpy import QtCore
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', FakeMount.capabilities)
+    widget.setNamedPositions('R', {str(i): position('Position ' + str(i), 10 * i) for i in range(5)})
+    widget.show()
+    layout = widget.rows['R'].positionLayout
+    # Exercise layout geometry independently of the outer dock's minimum size.
+    hint = max(layout.itemAt(i).sizeHint().width() for i in range(layout.count()))
+    width = 2 * hint + layout.spacing() + 7
+    height = layout.heightForWidth(width)
+    layout.setGeometry(QtCore.QRect(0, 0, width, height))
+    rows = {}
+    for i in range(layout.count()):
+        rect = layout.itemAt(i).geometry()
+        rows.setdefault(rect.y(), []).append(rect)
+    assert [len(items) for items in rows.values()] == [2, 2, 1]
+    for items in rows.values():
+        assert items[0].x() == 0 and items[-1].right() == width - 1
+        assert max(r.width() for r in items) - min(r.width() for r in items) <= 1
+        assert all(r.height() >= 32 for r in items)
+        for left, right in zip(items, items[1:]):
+            assert right.x() - left.right() - 1 == layout.spacing()
+    width = 5 * hint + 4 * layout.spacing() + 13
+    layout.setGeometry(QtCore.QRect(0, 0, width, layout.heightForWidth(width)))
+    assert len({layout.itemAt(i).geometry().y() for i in range(5)}) == 1
+    assert layout.itemAt(4).geometry().right() == width - 1

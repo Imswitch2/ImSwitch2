@@ -54,8 +54,8 @@
       "required": 1
     },
     "rotator": {
-      "class": "DeviceInfo",
-      "fields": 8,
+      "class": "RotatorInfo",
+      "fields": 10,
       "required": 1
     },
     "rs232": {

@@ -30,7 +30,7 @@ KIND_INFO_CLASSES: dict[str, str] = {
     "detector": "DetectorInfo",
     "laser": "LaserInfo",
     "positioner": "PositionerInfo",
-    "rotator": "DeviceInfo",
+    "rotator": "RotatorInfo",
     "rs232": "RS232Info",
     "slm": "SLMsInfo",
     "flip_mirror": "FlipMirrorInfo",

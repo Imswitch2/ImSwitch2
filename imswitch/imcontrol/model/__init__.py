@@ -5,6 +5,8 @@ from .SetupInfo import (
     FlipMirrorInfo,
     LaserInfo,
     PositionerInfo,
+    RotatorInfo,
+    RotatorNamedPositionInfo,
     ScanInfo,
     SetupInfo,
 )

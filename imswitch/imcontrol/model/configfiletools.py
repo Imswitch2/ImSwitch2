@@ -2,6 +2,9 @@ import dataclasses
 import json
 import os
 import sys
+import stat
+import tempfile
+from pathlib import Path
 
 from imswitch.imcommon.model import dirtools, initLogger
 from . import setupfolder
@@ -112,8 +115,22 @@ def pruneDefaultSetupInfoFields(setupInfo) -> dict:
 
 
 def saveSetupInfo(options, setupInfo):
-    with open(getSetupFilePath(options.setupFileName, options), 'w') as setupFile:
-        json.dump(pruneDefaultSetupInfoFields(setupInfo), setupFile, indent=4)
+    target = Path(getSetupFilePath(options.setupFileName, options))
+    data = pruneDefaultSetupInfoFields(setupInfo)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=target.parent, prefix=f'.{target.name}.',
+                                         suffix='.tmp', delete=False) as setupFile:
+            temporary = Path(setupFile.name)
+            json.dump(data, setupFile, indent=4)
+            setupFile.flush()
+            os.fsync(setupFile.fileno())
+        if target.exists():
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+        os.replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def loadOptions():

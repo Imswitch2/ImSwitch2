@@ -1294,11 +1294,42 @@ class RotatorFacade:
 
     def __init__(self, rotator, presets: Optional[RotatorPresets] = None) -> None:
         self._rotator = rotator
-        self._presets = presets or RotatorPresets(h_deg=0.0, v_deg=90.0)
+        self._presets = presets
 
     @property
     def presets(self) -> RotatorPresets:
-        return self._presets
+        if self._presets is not None:
+            return self._presets
+        return RotatorPresets(h_deg=self._angle_for_alias('h'), v_deg=self._angle_for_alias('v'))
+
+    def _angle_for_alias(self, key):
+        if self._presets is not None:
+            return getattr(self._presets, key + '_deg')
+        info = getattr(self._rotator, '_rotatorInfo', None)
+        get_positions = getattr(self._rotator, 'getNamedPositions', None)
+        if callable(get_positions):
+            positions = get_positions()
+            if key in positions:
+                return positions[key].angleDeg
+        # Legacy workflow settings are independent of the widget calibration.
+        # Saving unrelated named positions must not disable existing H/V workflows.
+        legacy = _rotator_presets_from_manager(self._rotator)
+        if legacy is None:
+            if getattr(info, 'namedPositions', None) is not None:
+                raise ValueError(f'Rotator has no named position {key!r}')
+            legacy = RotatorPresets(0.0, 90.0)
+        return getattr(legacy, key + '_deg')
+
+    def move_to_position(self, position_id: str) -> None:
+        """Resolve the current named calibration and verify physical movement."""
+        self._rotator.moveToNamedPosition(position_id)
+
+    def _move_to_alias(self, key):
+        get_positions = getattr(self._rotator, 'getNamedPositions', None)
+        if self._presets is None and callable(get_positions) and key in get_positions():
+            self.move_to_position(key)
+        else:
+            self.move_abs(self._angle_for_alias(key))
 
     def move_abs(self, deg: float) -> None:
         self._rotator.move_abs(float(deg))
@@ -1310,10 +1341,10 @@ class RotatorFacade:
         return float(self._rotator.position)
 
     def move_to_h(self) -> None:
-        self.move_abs(self._presets.h_deg)
+        self._move_to_alias("h")
 
     def move_to_v(self) -> None:
-        self.move_abs(self._presets.v_deg)
+        self._move_to_alias("v")
 
     def chained_move_to_h(self, follow_up_callable) -> None:
         """Move this rotator to H, then call ``follow_up_callable`` (the
@@ -1475,7 +1506,7 @@ def build_facade_from_master(
                 hwp = rotators_manager[hwp_name]
                 facade.rotator_hwp = RotatorFacade(
                     hwp,
-                    hwp_presets or _rotator_presets_from_manager(hwp),
+                    hwp_presets,
                 )
             except Exception as exc:
                 # Either the rotator is not in the config, or the manager
@@ -1490,7 +1521,7 @@ def build_facade_from_master(
                 qwp = rotators_manager[qwp_name]
                 facade.rotator_qwp = RotatorFacade(
                     qwp,
-                    qwp_presets or _rotator_presets_from_manager(qwp),
+                    qwp_presets,
                 )
             except Exception as exc:
                 import logging
