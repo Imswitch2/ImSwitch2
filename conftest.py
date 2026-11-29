@@ -171,3 +171,47 @@ def _collect_what_a_gui_test_leaves_behind():
     import gc
     gc.collect()
     app.processEvents()
+
+
+# ---------------------------------------------------------------------------
+# The acquisition gate must be empty when a test ends
+# ---------------------------------------------------------------------------
+#
+# ``get_acquisition_gate()`` is one object per process, and every scan run,
+# run-less scan iteration and recording holds a ticket in it until it has
+# ended. A test that arms a scan or starts a recording and never ends it leaves
+# the ticket behind for every later test in the same worker, and the one that
+# then asks for maintenance (a device reconnect) fails with
+# ``MaintenanceBlockedError: ... blocked while acquisitions run`` -- in a
+# parallel run, depending on which tests share a worker. So the leaking test is
+# the one that fails, naming what it left, and the gate is cleared so nobody
+# else is blamed. A recording releases its ticket from its worker thread a
+# moment after the signal a test waits for, hence the short grace period.
+
+_GATE_DRAIN_GRACE_S = 3.0
+
+
+@pytest.fixture(autouse=True)
+def _a_test_leaves_no_acquisition_ticket_behind():
+    yield
+    try:
+        from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+    except Exception:  # imcontrol not importable here: nothing can hold a ticket
+        return
+    import time
+    gate = get_acquisition_gate()
+    deadline = time.monotonic() + _GATE_DRAIN_GRACE_S
+    while gate.active() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    left = gate.active()
+    if not left:
+        return
+    with gate._lock:
+        gate._tickets.clear()
+    pytest.fail(
+        "this test left acquisition tickets in the process-wide gate: "
+        + ", ".join(left)
+        + " (end the scan it armed / stop the recording it started, or release "
+        "the tickets in its teardown)",
+        pytrace=False,
+    )

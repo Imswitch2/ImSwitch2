@@ -565,6 +565,10 @@ def test_recording_normalizes_selection_without_global_buffer_flush():
     assert manager._RecordingManager__recordingWorker.detectorNames == ('A', 'B')
     assert events == ['start']
     manager.endRecording = lambda *args, **kwargs: None
+    # the worker never runs here, so nothing else hands its ticket back
+    from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+    get_acquisition_gate().release(
+        manager._RecordingManager__recordingWorker.acquisitionTicket)
 
 
 def test_recording_rejects_invalid_selection_before_state_changes():
