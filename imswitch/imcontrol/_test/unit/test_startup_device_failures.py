@@ -389,8 +389,10 @@ def test_squid_stage_on_the_mock_path_can_move():
 # -------------------------------------------------- vendor library guards
 @pytest.mark.parametrize("module, vendor, flag", [
     ("imswitch.imcontrol.model.managers.NidaqManager", "nidaqmx", "_NIDAQMX_AVAILABLE"),
-    ("imswitch.imcontrol.model.managers.detectors.SwabianTimeTaggerManager", "TimeTagger",
-     "_TIMETAGGER_AVAILABLE"),
+    # The vendor import lives in the card manager (one card per setup,
+    # Lifetime 2.0); the vendor module itself is the "available" flag there.
+    ("imswitch.imcontrol.model.managers.TimeTaggerManager", "TimeTagger",
+     "_VendorTimeTagger"),
 ])
 def test_vendor_library_failing_to_load_marks_it_unavailable(module, vendor, flag):
     code = textwrap.dedent(f"""
@@ -410,7 +412,7 @@ def test_vendor_library_failing_to_load_marks_it_unavailable(module, vendor, fla
         sys.meta_path.insert(0, Finder())
         import {module}
         m = sys.modules["{module}"]  # the package re-exports a class of the same name
-        print("FLAG", m.{flag})
+        print("FLAG", bool(m.{flag}))
     """)
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                          timeout=300, cwd=_repo_root(), env=_env())
