@@ -124,22 +124,37 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
         except Exception:
             return None
 
+    def readVerifiedAngle(self, *, owner=None):
+        """Fresh physical observation under the same admission rules as calibration."""
+        with self.namedPositionTransaction(owner):
+            return self.readCalibrationAngle()
+
+    def moveToVerifiedAngle(self, angle, *, owner=None):
+        """Absolute movement with physical verification, also for unnamed targets."""
+        with self.namedPositionTransaction(owner) as token:
+            return self._moveVerifiedAngle(angle, token)
+
     def moveToNamedPosition(self, positionId, *, owner=None):
         with self.namedPositionTransaction(owner) as token:
             target = self.getNamedPositions()[positionId].angleDeg
+            return self._moveVerifiedAngle(target, token)
+
+    def _moveVerifiedAngle(self, target, token):
+        if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
+            raise ValueError('Angle must be a finite number')
+        self._requirePhysicalPosition()
+        self.move_abs(target, owner=token)
+        # Drivers normally complete synchronously. Bounded retry for delayed readback.
+        deadline = time.monotonic() + 2.0
+        while True:
             self._requirePhysicalPosition()
-            self.move_abs(target, owner=token)
-            # Drivers normally complete synchronously. Bounded retry for delayed readback.
-            deadline = time.monotonic() + 2.0
-            while True:
-                self._requirePhysicalPosition()
-                angle = self.readPosition()
-                self._requirePhysicalPosition()
-                if angle is not None and math.isfinite(angle) and self._withinTolerance(angle, target):
-                    return float(angle)
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(f'Rotator {self.name}: expected {target}°, measured {angle}°')
-                time.sleep(0.05)
+            angle = self.readPosition()
+            self._requirePhysicalPosition()
+            if angle is not None and math.isfinite(angle) and self._withinTolerance(angle, target):
+                return float(angle)
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'Rotator {self.name}: expected {target}°, measured {angle}°')
+            time.sleep(0.05)
 
     def namedPositionInfo(self, positions):
         """Build a validated candidate without changing the active calibration."""

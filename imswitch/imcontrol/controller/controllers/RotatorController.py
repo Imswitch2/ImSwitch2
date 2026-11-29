@@ -1,4 +1,5 @@
 import math
+from copy import deepcopy
 from dataclasses import replace
 from uuid import uuid4
 from qtpy import QtWidgets
@@ -11,7 +12,8 @@ from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.model.devices.status import (
     DeviceNotConnectedError, device_usable, not_connected_reason,
 )
-from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode
+from ..basecontrollers import (ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode,
+                               SetupModeApplyPriority, SetupModeStateItemSpec)
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
 
 
@@ -26,6 +28,9 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
     componentName = 'Rotator'
     stateSchemaVersion = 1
     legacyStateNames = ()
+    setupModeCategory = 'beam_path'
+    setupModeApplyPriority = SetupModeApplyPriority.BEAM_PATH
+    setupModeHardwareCritical = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -328,114 +333,293 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
     def setSyncInMovement(self, name, pos, rel_shift, enabled):
         self._managerFor(name, 'syncInMovement').set_sync_in_set(pos, rel_shift, enabled)
 
-    # Unified State Persistence Interface (StatefulComponentMixin)
-    
-    def getComponentState(self) -> dict:
-        """Snapshot current rotator speed and step size settings.
-        
-        Returns speed and step size per rotator.
-        Does NOT include continuous rotation state or current position — those
-        are hardware state, not UI settings.
-        
-        Returns:
-            {
-                'rotators': {
-                    name: {
-                        'speed': int,
-                        'step': float
-                    },
-                    ...
-                }
-            }
-        """
-        state = {'rotators': {}}
-        
+    # Unified State Persistence / Setup Modes. Raw observations are never commands.
+    _ITEM_FIELDS = {'position': 'position_source', 'step': 'step', 'speed': 'speed'}
+
+    @staticmethod
+    def _itemId(name, kind):
+        return f'rotator/{name}/{kind}'
+
+    @classmethod
+    def _parseItem(cls, item):
+        if isinstance(item, str) and item.startswith('rotator/'):
+            name, _, kind = item[len('rotator/'):].rpartition('/')
+            if name and kind in cls._ITEM_FIELDS:
+                return name, kind
+        raise ValueError(f'Unknown rotator setup item {item!r}')
+
+    def getSetupModeStateItems(self):
+        items = []
         for name, manager in self._master.rotatorsManager:
-            state['rotators'][name] = {}
+            caps = _capabilities(manager)
+            if caps.positionReadback:
+                items.append(SetupModeStateItemSpec(
+                    id=self._itemId(name, 'position'), label=f'{name} — Position',
+                    section='Positions', description='Fixed angle or follow the current calibration.',
+                    editor={'kind': 'scalar_binding', 'unit': '°', 'decimals': 9,
+                            'minimum': -1e9, 'maximum': 1e9,
+                            'choices': [{'label': p.label, 'value': key}
+                                        for key, p in manager.getNamedPositions().items()]},
+                ))
+            items.append(SetupModeStateItemSpec(
+                id=self._itemId(name, 'step'), label=f'{name} — Step', section='Manual settings',
+                editor={'kind': 'float', 'minimum': 0, 'maximum': 1e9, 'decimals': 9, 'unit': '°'},
+            ))
+            if caps.setSpeed:
+                items.append(SetupModeStateItemSpec(
+                    id=self._itemId(name, 'speed'), label=f'{name} — Speed', section='Manual settings',
+                    description='Manual speed entry only; does not issue Set Speed.',
+                    editor={'kind': 'int', 'minimum': 0, 'maximum': 2147483647, 'unit': ' mrpm'},
+                ))
+        return items
+
+    def getComponentState(self) -> dict:
+        state = {'rotators': {}}
+        for name, manager in self._master.rotatorsManager:
+            row = state['rotators'][name] = {}
             if _capabilities(manager).setSpeed:
                 try:
-                    state['rotators'][name]['speed'] = self._widget.getSpeed(name)
+                    row['speed'] = self._widget.getSpeed(name)
                 except Exception as e:
                     self.__logger.debug(f'Could not save speed for rotator {name}: {e}')
-            
             try:
-                state['rotators'][name]['step'] = self._widget.getRelStepSize(name)
+                row['step'] = self._widget.getRelStepSize(name)
             except Exception as e:
                 self.__logger.debug(f'Could not save step size for rotator {name}: {e}')
-        
+            if _capabilities(manager).positionReadback:
+                try:
+                    angle = manager.readVerifiedAngle()
+                    if isinstance(angle, (int, float)) and not isinstance(angle, bool) and math.isfinite(angle):
+                        row['angleDeg'] = float(angle)
+                except Exception as e:
+                    self.__logger.debug(f'Could not observe rotator {name}: {e}')
         return state
-    
-    def applyComponentState(
-        self,
-        state: dict,
-        *,
-        applyMode: ComponentStateApplyMode
-    ) -> list[str]:
-        """Restore rotator speed and step size settings from a snapshot.
-        
-        IDENTICAL behavior in both STARTUP_RESTORE and SETUP_MODE_APPLY:
-        - Restore speed setting per rotator
-        - Restore step size per rotator
-        
-        NEVER (in either mode):
-        - Rotate to a saved position
-        - Start continuous rotation
-        - Activate hardware
-        
-        Per spec Section 0 D2: settings only, never activation.
-        
-        Args:
-            state: Dict returned by getComponentState()
-            applyMode: STARTUP_RESTORE or SETUP_MODE_APPLY (no behavioral difference)
-        
-        Returns:
-            List of warning strings (empty if fully successful)
+
+    @staticmethod
+    def _resolvePositionSource(manager, source):
+        if not _capabilities(manager).positionReadback:
+            raise ValueError('Position readback is unsupported')
+        if not isinstance(source, dict):
+            raise ValueError('Invalid position binding')
+        if source.get('kind') == 'follow':
+            key = source.get('positionId')
+            if not isinstance(key, str) or key not in manager.getNamedPositions():
+                raise ValueError(f'Named position {key!r} is unavailable')
+            return manager.getNamedPositions()[key].angleDeg
+        if source.get('kind') == 'fixed':
+            angle = source.get('angleDeg')
+            if isinstance(angle, bool) or not isinstance(angle, (int, float)) or not math.isfinite(angle):
+                raise ValueError('Fixed angle must be a finite number')
+            return float(angle)
+        raise ValueError(f'Unknown position binding {source.get("kind")!r}')
+
+    def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None):
+        # Read-only semantic view used by the existing comparison machinery.
+        state, _ = self.prepareScopedSetupModeState(
+            fullState, previousState=previousState, selectedItems=None,
+            captureOptions=captureOptions)
+        return state
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        """Convert fresh observations to intent; report omissions separately.
+
+        No hardware access here. Only the effective capture scope can generate
+        position warnings. Existing Follow bindings are never recaptured.
         """
+        old = (previousState or {}).get('rotators') or {}
+        raw = (fullState or {}).get('rotators') or {}
+        result = {'rotators': {}}
         warnings = []
-        rotators_state = state.get('rotators', {})
-        known_rotators = {name for name, _ in self._master.rotatorsManager}
-        
-        for name, rotator_state in rotators_state.items():
-            if name not in known_rotators:
+        selected = None if selectedItems is None else set(selectedItems)
+        known = dict(self._master.rotatorsManager)
+        for name, manager in known.items():
+            row = raw.get(name, {})
+            target = {field: deepcopy(row[field]) for field in ('step', 'speed') if field in row}
+            prior = old.get(name, {}).get('position_source')
+            if (selected is None or self._itemId(name, 'position') in selected) and (
+                    _capabilities(manager).positionReadback or prior is not None):
+                if isinstance(prior, dict) and prior.get('kind') == 'follow':
+                    target['position_source'] = deepcopy(prior)
+                    try:
+                        self._resolvePositionSource(manager, prior)
+                    except (ValueError, KeyError, TypeError) as exc:
+                        warnings.append(f'Rotator "{name}": {exc}; retaining saved position.')
+                else:
+                    angle = row.get('angleDeg')
+                    if isinstance(angle, (float, int)) and not isinstance(angle, bool) and math.isfinite(angle):
+                        key = (None if isinstance(prior, dict) and prior.get('kind') == 'fixed'
+                               else manager.matchNamedPosition(angle))
+                        target['position_source'] = ({'kind': 'follow', 'positionId': key} if key is not None
+                                                     else {'kind': 'fixed', 'angleDeg': float(angle)})
+                    else:
+                        warnings.append(f'Rotator "{name}": current physical angle unavailable; '
+                                        + ('retaining saved position.' if prior is not None else 'position not captured.'))
+                        if prior is not None:
+                            target['position_source'] = deepcopy(prior)
+            if target:
+                result['rotators'][name] = target
+        # Preserve historical bindings for absent devices on Update; no new target is invented.
+        for name, row in old.items():
+            if name not in known and 'position_source' in row and (
+                    selected is None or self._itemId(name, 'position') in selected):
+                result['rotators'][name] = {'position_source': deepcopy(row['position_source'])}
+                warnings.append(f'Rotator "{name}" unavailable; retaining saved position.')
+        if selectedItems is not None:
+            result = self.selectSetupModeStateItems(result, selectedItems=selectedItems)
+            missing = selected - self.getSetupModeStateItemValues(result).keys()
+            if missing:
+                raise ValueError('No captured value for ' + ', '.join(sorted(missing)))
+        return result, warnings
+
+    def getSetupModeStateItemValues(self, state):
+        return {self._itemId(name, kind): deepcopy(row[field])
+                for name, row in ((state or {}).get('rotators') or {}).items()
+                for kind, field in self._ITEM_FIELDS.items() if field in row}
+
+    def selectSetupModeStateItems(self, state, *, selectedItems, previousState=None):
+        result = {'rotators': {}}
+        source = (state or {}).get('rotators') or {}
+        for item in selectedItems:
+            name, kind = self._parseItem(item)
+            field = self._ITEM_FIELDS[kind]
+            if field in source.get(name, {}):
+                result['rotators'].setdefault(name, {})[field] = deepcopy(source[name][field])
+        return result
+
+    def patchSetupModeStateItemValues(self, state, values):
+        patched = deepcopy(state or {})
+        known = dict(self._master.rotatorsManager)
+        for item, value in values.items():
+            name, kind = self._parseItem(item)
+            if name not in known:
+                raise ValueError(f'Unknown rotator "{name}"')
+            manager = known[name]
+            if kind == 'position':
+                self._resolvePositionSource(manager, value)
+                value = ({'kind': 'follow', 'positionId': value['positionId']}
+                         if value['kind'] == 'follow' else {'kind': 'fixed', 'angleDeg': float(value['angleDeg'])})
+            elif kind == 'step':
+                if (isinstance(value, bool) or not isinstance(value, (int, float))
+                        or not math.isfinite(value) or not 0 <= value <= 1e9):
+                    raise ValueError('Invalid step size')
+                value = float(value)
+            elif kind == 'speed':
+                if (not _capabilities(manager).setSpeed or isinstance(value, bool)
+                        or not isinstance(value, int) or not 0 <= value <= 2147483647):
+                    raise ValueError('Invalid or unsupported speed')
+            row = patched.setdefault('rotators', {}).setdefault(name, {})
+            row[self._ITEM_FIELDS[kind]] = deepcopy(value)
+            row.pop('angleDeg', None)
+        return patched
+
+    def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
+        if selectedParts is None:
+            return deepcopy(candidateState)
+        merged = deepcopy(oldState or {'rotators': {}})
+        projected = self.selectSetupModeStateItems(candidateState, selectedItems=selectedParts)
+        for name, row in projected['rotators'].items():
+            merged.setdefault('rotators', {}).setdefault(name, {}).update(row)
+        return merged
+
+    def requiresSetupModeRevalidation(self, state, *, selectedItems=None):
+        if selectedItems is not None:
+            return any(self._parseItem(item)[1] == 'position' for item in selectedItems)
+        return any('position_source' in row for row in (state.get('rotators') or {}).values())
+
+    def getSetupModeComparisonValues(self, savedState, liveState):
+        wanted = self.getSetupModeStateItemValues(savedState)
+        actual = self.getSetupModeStateItemValues(liveState)
+        known = dict(self._master.rotatorsManager)
+        raw = (liveState or {}).get('rotators') or {}
+        for item, value in list(wanted.items()):
+            name, kind = self._parseItem(item)
+            if kind != 'position':
+                continue
+            actual.pop(item, None)
+            try:
+                manager = known[name]
+                target = self._resolvePositionSource(manager, value)
+                wanted[item] = target
+                measured = raw.get(name, {}).get('angleDeg')
+                if isinstance(measured, (int, float)) and not isinstance(measured, bool) and math.isfinite(measured):
+                    actual[item] = target if manager._withinTolerance(measured, target) else measured
+            except (KeyError, ValueError, TypeError):
+                pass  # unresolved or missing device is unverified, not applied
+        return wanted, actual
+
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        projected = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+        warnings = []
+        if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+            present = self.getSetupModeStateItemValues(projected)
+            warnings.extend(f'No saved value for {item}.' for item in selectedItems if item not in present)
+        return warnings + self.applyComponentState(projected, applyMode=applyMode)
+
+    def applyComponentState(self, state, *, applyMode):
+        warnings = []
+        known = dict(self._master.rotatorsManager)
+        for name, row in (state.get('rotators') or {}).items():
+            manager = known.get(name)
+            if manager is None:
                 warnings.append(f'Rotator "{name}" not present in current setup; skipped.')
                 continue
-            
-            if 'speed' in rotator_state and _capabilities(self._master.rotatorsManager[name]).setSpeed:
+            if 'speed' in row and _capabilities(manager).setSpeed:
                 try:
-                    self._widget.setSpeed(name, rotator_state['speed'])
+                    self._widget.setSpeed(name, row['speed'])
                 except Exception as e:
                     warnings.append(f'Failed to restore speed for rotator "{name}": {e}')
-            
-            if 'step' in rotator_state:
+            if 'step' in row:
                 try:
-                    self._widget.setRelStepSize(name, str(rotator_state['step']))
+                    self._widget.setRelStepSize(name, str(row['step']))
                 except Exception as e:
                     warnings.append(f'Failed to restore step size for rotator "{name}": {e}')
-        
+            if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY or 'position_source' not in row:
+                continue
+            try:
+                binding = row['position_source']
+                target = self._resolvePositionSource(manager, binding)
+                if binding['kind'] == 'follow':
+                    manager.moveToNamedPosition(binding['positionId'])
+                else:
+                    manager.moveToVerifiedAngle(target)
+            except Exception as e:
+                warnings.append(f'Failed to move rotator "{name}": {e}')
+            finally:
+                try:
+                    self.updatePosition(name)
+                    self._refreshRotatorUsability((name,))
+                except Exception as e:
+                    self.__logger.warning(f'Could not refresh rotator {name}: {e}')
         return warnings
-    
-    def describeComponentState(self, state: dict) -> list[str]:
-        """Generate human-readable summary of saved rotator settings.
-        
-        Args:
-            state: Dict returned by getComponentState()
-        
-        Returns:
-            List of formatted strings suitable for setup-mode inspector
-        """
-        rotators_state = state.get('rotators', {})
-        if not rotators_state:
-            return ['  no rotator settings saved']
-        
-        summaries = ['  settings:']
-        for name in sorted(rotators_state.keys()):
-            rotator_state = rotators_state[name]
-            speed = rotator_state.get('speed', 'N/A')
-            step = rotator_state.get('step', 'N/A')
-            summaries.append(f'    {name}: speed={speed}, step={step}°')
-        
-        return summaries
-    
+
+    def describeComponentState(self, state):
+        summaries = []
+        known = dict(self._master.rotatorsManager)
+        for name, row in sorted((state.get('rotators') or {}).items()):
+            fields = []
+            if 'position_source' in row:
+                source = row['position_source']
+                try:
+                    manager = known[name]
+                    angle = self._resolvePositionSource(manager, source)
+                    if source['kind'] == 'follow':
+                        label = manager.getNamedPositions()[source['positionId']].label
+                        fields.append(f'Follow {label} ({angle:g}°)')
+                    else:
+                        fields.append(f'Fixed {angle:g}°')
+                except Exception:
+                    fields.append(f'Unavailable position: {source}')
+            if 'step' in row:
+                fields.append(f'step={row["step"]}°')
+            if 'speed' in row:
+                fields.append(f'speed={row["speed"]} mrpm')
+            if fields:
+                summaries.append(f'    {name}: ' + ', '.join(fields))
+        return summaries or ['  no rotator settings saved']
+
     def getComponentStateHazards(
         self,
         state: dict,
@@ -445,7 +629,7 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
     ) -> list[dict]:
         """Identify potential hazards in saved rotator state.
         
-        Rotator speed and step settings have no hazards (they do not rotate).
+        No additional rotator interlock or hazard policy; preserve beam-path warnings.
         
         Args:
             state: Dict returned by getComponentState()

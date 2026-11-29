@@ -18,8 +18,8 @@ def position(label, angle):
 class FakeMount(RotatorManager):
     capabilities = RotatorCapabilities(positionReadback=True, setZero=True)
 
-    def __init__(self, info=None):
-        super().__init__(info or RotatorInfo(managerName='Fake'), 'HWP')
+    def __init__(self, info=None, name='HWP'):
+        super().__init__(info or RotatorInfo(managerName='Fake'), name)
         self.measured = 0.0
         self.simulated = False
         self.fallback = False
@@ -585,3 +585,130 @@ def test_focused_readback_rechecks_after_position_and_angle_changes(qtbot):
     qtbot.waitUntil(lambda: row._compactReadback)
     widget.setNamedPositions('R', {})
     assert not row._compactReadback and not row.manualPanel.isHidden()
+
+
+# Setup Mode integration uses actual controller/manager methods, without Qt I/O.
+def _setup_mode_rotators():
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 10)}))
+    manual = FakeMount(name='Manual')
+    ctrl = RotatorController.__new__(RotatorController)
+    ctrl._master = SimpleNamespace(rotatorsManager=[('HWP', mount), ('Manual', manual)])
+    ctrl._widget = Mock()
+    ctrl._widget.getRelStepSize.return_value = 0.1
+    ctrl._RotatorController__logger = Mock()
+    ctrl.updatePosition = Mock()
+    ctrl._refreshRotatorUsability = Mock()
+    return ctrl, mount, manual
+
+
+def test_setup_mode_rotator_capture_and_update(registry):
+    ctrl, mount, manual = _setup_mode_rotators()
+    mount.measured = 10.05
+    manual.measured = -450.25
+    raw = ctrl.getComponentState()
+    assert raw['rotators']['HWP']['angleDeg'] == 10.05
+    captured, warnings = ctrl.prepareScopedSetupModeState(raw)
+    assert not warnings
+    assert captured['rotators']['HWP']['position_source'] == {'kind': 'follow', 'positionId': 'a'}
+    assert captured['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'angleDeg': -450.25}
+    assert all('angleDeg' not in row for row in captured['rotators'].values())
+    mount.measured = 20
+    manual.setNamedPositions({'b': position('B', 30)})
+    manual.measured = 30
+    updated, warnings = ctrl.prepareScopedSetupModeState(ctrl.getComponentState(), previousState=captured)
+    assert not warnings
+    assert updated['rotators']['HWP']['position_source'] == captured['rotators']['HWP']['position_source']
+    assert updated['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'angleDeg': 30}
+    assert not mount.moves and not manual.moves
+
+
+def test_setup_mode_rotator_missing_readback_capture_scope(registry):
+    ctrl, mount, manual = _setup_mode_rotators()
+    mount.simulated = True
+    raw = ctrl.getComponentState()
+    assert 'angleDeg' not in raw['rotators']['HWP']
+    state, warnings = ctrl.prepareScopedSetupModeState(raw, selectedItems=['rotator/HWP/step'])
+    assert not warnings and state == {'rotators': {'HWP': {'step': 0.1}}}
+    with pytest.raises(ValueError, match='No captured value'):
+        ctrl.prepareScopedSetupModeState(raw, selectedItems=['rotator/HWP/position'])
+    state, warnings = ctrl.prepareScopedSetupModeState(raw)
+    assert warnings and 'position_source' not in state['rotators']['HWP']
+    previous = {'rotators': {'HWP': {'position_source': {'kind': 'fixed', 'angleDeg': 20}}}}
+    updated, warnings = ctrl.prepareScopedSetupModeState(raw, previousState=previous)
+    assert warnings and updated['rotators']['HWP']['position_source'] == previous['rotators']['HWP']['position_source']
+
+
+def test_setup_mode_rotator_bindings_apply_and_compare(registry):
+    from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode as Mode
+    ctrl, mount, manual = _setup_mode_rotators()
+    state = ctrl.patchSetupModeStateItemValues({}, {
+        'rotator/HWP/position': {'kind': 'follow', 'positionId': 'a'},
+        'rotator/Manual/position': {'kind': 'fixed', 'angleDeg': -450.25},
+        'rotator/HWP/step': 1.5,
+    })
+    assert not ctrl.applyComponentState(state, applyMode=Mode.STARTUP_RESTORE)
+    assert not mount.moves and not manual.moves
+    # A raw observation (legacy/startup payload) is never a command either.
+    assert not ctrl.applyComponentState(ctrl.getComponentState(), applyMode=Mode.SETUP_MODE_APPLY)
+    assert not mount.moves and not manual.moves
+    assert not ctrl.applySetupModeState(state, applyMode=Mode.SETUP_MODE_APPLY,
+                                        selectedItems=['rotator/HWP/position'])
+    assert mount.moves == [10] and not manual.moves
+    mount.measured = 10.09
+    wanted, actual = ctrl.getSetupModeComparisonValues(state, ctrl.getComponentState())
+    assert wanted['rotator/HWP/position'] == actual['rotator/HWP/position']
+    mount.setNamedPositions({'a': position('Renamed', 11)})
+    wanted, actual = ctrl.getSetupModeComparisonValues(state, ctrl.getComponentState())
+    assert wanted['rotator/HWP/position'] != actual['rotator/HWP/position']
+    assert not ctrl.applyComponentState(state, applyMode=Mode.SETUP_MODE_APPLY)
+    assert mount.moves[-1] == 11 and manual.moves == [-450.25]
+    mount.setNamedPositions({})
+    warnings = ctrl.applyComponentState(state, applyMode=Mode.SETUP_MODE_APPLY)
+    assert len(warnings) == 1 and 'unavailable' in warnings[0]
+    assert mount.moves[-1] == 11 and manual.moves == [-450.25, -450.25]
+    wanted, actual = ctrl.getSetupModeComparisonValues(state, ctrl.getComponentState())
+    assert 'rotator/HWP/position' in wanted and 'rotator/HWP/position' not in actual
+
+
+def test_setup_mode_rotator_offline_edits_and_dormant_bindings(registry):
+    from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode as Mode
+    ctrl, mount, manual = _setup_mode_rotators()
+    mount.simulated = True
+    state = ctrl.patchSetupModeStateItemValues({}, {
+        'rotator/HWP/position': {'kind': 'follow', 'positionId': 'a'},
+        'rotator/Manual/position': {'kind': 'fixed', 'angleDeg': 12},
+    })
+    changed = ctrl.patchSetupModeStateItemValues(state, {
+        'rotator/HWP/position': {'kind': 'fixed', 'angleDeg': 3.25},
+    })
+    assert changed['rotators']['HWP']['position_source'] == {'kind': 'fixed', 'angleDeg': 3.25}
+    assert state['rotators']['HWP']['position_source']['kind'] == 'follow'
+    merged = ctrl.mergeSetupModeState(state, changed, selectedParts=['rotator/HWP/position'])
+    assert merged['rotators']['Manual'] == state['rotators']['Manual']
+    assert not ctrl.applySetupModeState(merged, applyMode=Mode.SETUP_MODE_APPLY, selectedItems=[])
+    assert not mount.moves and not manual.moves
+    for invalid in (True, float('nan'), float('inf'), '12'):
+        with pytest.raises(ValueError):
+            ctrl.patchSetupModeStateItemValues({}, {'rotator/HWP/position': {'kind': 'fixed', 'angleDeg': invalid}})
+    with pytest.raises(ValueError, match='unavailable'):
+        ctrl.patchSetupModeStateItemValues({}, {'rotator/Manual/position': {'kind': 'follow', 'positionId': 'missing'}})
+    warnings = ctrl.applyComponentState(merged, applyMode=Mode.SETUP_MODE_APPLY)
+    assert len(warnings) == 1 and not mount.moves and manual.moves == [12]
+    assert ctrl.requiresSetupModeRevalidation(merged, selectedItems=['rotator/HWP/position'])
+    assert not ctrl.requiresSetupModeRevalidation(merged, selectedItems=['rotator/HWP/step'])
+
+
+def test_fixed_verified_move_reservation_and_fallback(registry):
+    mount = FakeMount()
+    assert mount.moveToVerifiedAngle(-450) == -450
+    assert mount.readVerifiedAngle() == -450
+    reservation = registry.reserve([rotator_key(mount.name)], 'other owner')
+    try:
+        with pytest.raises(ResourceReservedError):
+            mount.moveToVerifiedAngle(10)
+    finally:
+        registry.release(reservation.token)
+    mount.fallback = True
+    with pytest.raises(RuntimeError, match='real hardware unavailable'):
+        mount.moveToVerifiedAngle(10)

@@ -172,7 +172,9 @@ class SmartMicroscopyModeService:
                 warnings=[warning], failedComponents=[],
             )
 
-        if modeName == self._setupModeController.getLastAppliedModeName():
+        canSkip = getattr(self._setupModeController, 'canSkipSetupModeReapply', None)
+        if (canSkip(modeName) if callable(canSkip) else
+                modeName == self._setupModeController.getLastAppliedModeName()):
             self._logger.debug(
                 f'Setup mode "{modeName}" was already cleanly applied; skipping '
                 f'reapplication for workflow "{workflowName}" role "{role}".'

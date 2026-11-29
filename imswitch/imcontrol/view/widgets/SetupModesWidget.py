@@ -1047,6 +1047,65 @@ class SetupModesWidget(Widget):
             self._managerRequirementCombos[groupId] = combo
         layout.addStretch(1)
 
+    def _scalarBindingEditor(self, spec, value, *, allowCapture=False):
+        """Fixed angle / Follow preset: one semantic value, never two controls."""
+        container = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        source = QtWidgets.QComboBox()
+        if allowCapture:
+            source.addItem('Capture current', 'capture')
+        source.addItem('Fixed angle', 'fixed')
+        initial = value if isinstance(value, dict) else {}
+        choices = QtWidgets.QComboBox()
+        for choice in spec.get('choices') or []:
+            choices.addItem(str(choice.get('label', choice.get('value'))), choice.get('value'))
+        if initial.get('kind') == 'follow':
+            key = initial.get('positionId')
+            index = choices.findData(key)
+            if index < 0:
+                choices.insertItem(0, f'Unavailable: {key}', key)
+                index = 0
+            choices.setCurrentIndex(index)
+        if choices.count():
+            source.addItem('Follow preset', 'follow')
+        angle = QtWidgets.QDoubleSpinBox()
+        angle.setDecimals(int(spec.get('decimals', 9)))
+        angle.setRange(float(spec.get('minimum', -1e9)), float(spec.get('maximum', 1e9)))
+        angle.setSuffix(spec.get('unit', '°'))
+        angle.setKeyboardTracking(False)
+        angle.setSingleStep(0.1)
+        if initial.get('kind') == 'fixed':
+            savedAngle = float(initial['angleDeg'])
+            # Preserve a previously authored multi-turn value rather than clamp it.
+            angle.setRange(min(angle.minimum(), savedAngle), max(angle.maximum(), savedAngle))
+            angle.setValue(savedAngle)
+        index = source.findData(initial.get('kind', 'capture' if allowCapture else 'fixed'))
+        if index >= 0:
+            source.setCurrentIndex(index)
+        layout.addWidget(source)
+        layout.addWidget(choices, 1)
+        layout.addWidget(angle, 1)
+
+        def updateControls(*_):
+            choices.setVisible(source.currentData() == 'follow')
+            angle.setVisible(source.currentData() == 'fixed')
+        source.currentIndexChanged.connect(updateControls)
+        updateControls()
+
+        def getValue():
+            kind = source.currentData()
+            if kind == 'capture':
+                return _CAPTURE_CURRENT_SETUP_VALUE
+            if kind == 'follow':
+                return {'kind': 'follow', 'positionId': choices.currentData()}
+            # Preserve the exact saved angle if unchanged (spinbox display may round).
+            if initial.get('kind') == 'fixed' and angle.value() == round(float(initial['angleDeg']), angle.decimals()):
+                return dict(initial)
+            return {'kind': 'fixed', 'angleDeg': angle.value()}
+        return container, getValue
+
     def _managerValueEditor(self, row):
         spec = row.get('editor') or {}
         kind = spec.get('kind')
@@ -1056,6 +1115,8 @@ class SetupModesWidget(Widget):
                 (row.get('componentName'), row.get('itemId')), value,
             )
         isNew = not row.get('valuePresent', False)
+        if kind == 'scalar_binding':
+            return self._scalarBindingEditor(spec, value, allowCapture=isNew)
         if kind == 'roi':
             # One semantic setting: choose Fixed coordinates or a dynamically
             # resolved named ROI. A new setting can alternatively capture the
@@ -1152,6 +1213,7 @@ class SetupModesWidget(Widget):
                 editor.setRange(int(spec.get('minimum', -2147483647)),
                                 int(spec.get('maximum', 2147483647)))
                 editor.setValue(int(value or 0))
+                editor.setSuffix(spec.get('unit', ''))
                 current = editor.value
             elif kind == 'float':
                 editor = QtWidgets.QDoubleSpinBox()
@@ -1159,6 +1221,7 @@ class SetupModesWidget(Widget):
                                 float(spec.get('maximum', 1e12)))
                 editor.setDecimals(int(spec.get('decimals', 6)))
                 editor.setValue(float(value or 0))
+                editor.setSuffix(spec.get('unit', ''))
                 current = editor.value
             else:
                 editor = QtWidgets.QLineEdit(str(value or ''))
@@ -1517,6 +1580,20 @@ class SetupModesWidget(Widget):
         kind = editor.get("kind")
         current = row.get("value")
         title = f"Edit saved value — {row.get('itemLabel') or row.get('itemId')}"
+        if kind == 'scalar_binding':
+            dialog = QtWidgets.QDialog(self)
+            dialog.setWindowTitle(title)
+            layout = QtWidgets.QVBoxLayout(dialog)
+            control, getter = self._scalarBindingEditor(editor, current)
+            layout.addWidget(control)
+            buttons = QtWidgets.QDialogButtonBox(
+                QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            if self._execDialog(dialog) == QtWidgets.QDialog.Accepted:
+                return getter()
+            return _CANCELLED_SETUP_VALUE
         if kind == "bool":
             labels = ["On", "Off"]
             currentIndex = 0 if bool(current) else 1

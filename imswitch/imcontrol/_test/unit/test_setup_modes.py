@@ -1995,3 +1995,80 @@ def test_explicit_update_can_replace_legacy_frame_mode_scope(tmp_path, monkeypat
     )['mode']
     assert updated['controlScopes']['Settings'] == scopes['Settings']
     assert updated['state']['Settings'] == {'detector/CAM/roi': 128}
+
+
+def test_scoped_capture_warnings_and_dynamic_group_reapplication(tmp_path, monkeypatch):
+    class DynamicAngle(GranularSetupModeController):
+        def __init__(self, calls):
+            super().__init__('Rotator', {'position': 10, 'step': 1}, calls, ['position', 'step'])
+            self.target = 10
+            self.scopes = []
+            self.available = True
+
+        def prepareScopedSetupModeState(self, raw, *, captureOptions=None, previousState=None, selectedItems=None):
+            self.scopes.append(selectedItems)
+            selected = list(raw) if selectedItems is None else selectedItems
+            result = {k: raw[k] for k in selected if k in raw}
+            if 'position' in selected and not self.available:
+                if selectedItems is not None:
+                    raise ValueError('No position readback')
+                result.pop('position', None)
+                return result, ['No position readback']
+            return result, []
+
+        def requiresSetupModeRevalidation(self, state, *, selectedItems=None):
+            return 'position' in (state if selectedItems is None else selectedItems)
+
+        def getSetupModeComparisonValues(self, saved, live):
+            wanted, actual = dict(saved), dict(live)
+            if 'position' in wanted:
+                wanted['position'] = self.target
+                if not self.available:
+                    actual.pop('position', None)
+            return wanted, actual
+
+    calls = []
+    rot = DynamicAngle(calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Rotator': rot})
+    modes.createSetupModeGroup('Optics')
+    modes.setSetupModeGroupOwnership('optics', {'Rotator': {'kind': 'items', 'items': ['position']}})
+    modes.saveSetupMode('Angle', componentNames=['Rotator'], groupId='optics')
+    assert rot.scopes[-1] == ['position']
+    assert not modes.applySetupMode('Angle').warnings
+    assert modes.canSkipSetupModeReapply('Angle')
+    rot.target = 20
+    assert not modes.canSkipSetupModeReapply('Angle')
+    rot.state['position'] = 20
+    assert modes.canSkipSetupModeReapply('Angle')
+    rot.available = False
+    assert not modes.canSkipSetupModeReapply('Angle')
+    original = modes.getSetupMode('Angle')
+    with pytest.raises(ValueError, match='Cannot capture selected settings'):
+        modes.saveSetupMode('Angle', componentNames=['Rotator'], groupId='optics')
+    assert modes.getSetupMode('Angle') == original
+    modes.setSetupModeGroupOwnership('general', {'Rotator': {'kind': 'items', 'items': ['step']}})
+    result = modes.saveSetupMode('Manual', componentNames=['Rotator'])
+    assert result['warnings'] == [] and rot.scopes[-1] == ['step']
+
+
+def test_rotator_warning_does_not_inhibit_later_excitation(tmp_path, monkeypatch):
+    calls = []
+    rot = WarningSetupModeController('Rotator', {'position': 12}, calls, ['Position unavailable'])
+    rot.setupModeApplyPriority = 410
+    rot.setupModeHardwareCritical = True
+    laser = DummySetupModeController('Laser', {'enabled': True}, calls, setupModeApplyPriority=500)
+    backend = make_controller(tmp_path, monkeypatch, {'Rotator': rot, 'Laser': laser})
+    backend.saveSetupMode('Mode', componentNames=['Laser', 'Rotator'])
+    result = backend.applySetupMode('Mode')
+    assert calls == ['Rotator', 'Laser']
+    assert result.warningComponents == ['Rotator'] and not result.failedComponents
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'unverified'
+    assert not backend.canSkipSetupModeReapply('Mode')
+
+
+def test_scalar_binding_saved_value_label_uses_current_preset_name(tmp_path, monkeypatch):
+    backend = make_controller(tmp_path, monkeypatch, {})
+    editor = {'kind': 'scalar_binding', 'unit': '°', 'choices': [{'value': 'a', 'label': 'Renamed'}]}
+    assert backend._formatSetupModeItemValue({'kind': 'follow', 'positionId': 'a'}, editor) == 'Follow Renamed'
+    assert backend._formatSetupModeItemValue({'kind': 'follow', 'positionId': 'b'}, editor) == 'Unavailable preset: b'
+    assert backend._formatSetupModeItemValue({'kind': 'fixed', 'angleDeg': -12.5}, editor) == 'Fixed · -12.5°'

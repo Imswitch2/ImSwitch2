@@ -118,3 +118,34 @@ def test_manager_roi_editor_selects_fixed_or_follow_without_hardware(qtbot):
     assert get_value() == {
         'kind': 'fixed', 'coordinates': [4, 8, 320, 240],
     }
+
+
+def test_manager_rotator_binding_editor_preserves_deleted_id_and_switches_source(qtbot):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    widget._managerDraft = {'pendingItemValues': {}}
+    row = {'componentName': 'Rotator', 'itemId': 'rotator/HWP/position',
+           'value': {'kind': 'follow', 'positionId': 'deleted'}, 'valuePresent': True,
+           'editor': {'kind': 'scalar_binding', 'unit': '°',
+                      'choices': [{'label': 'Horizontal', 'value': 'a'}]}}
+    editor, getter = widget._managerValueEditor(row)
+    qtbot.addWidget(editor)
+    source, positions = editor.findChildren(QtWidgets.QComboBox)
+    assert getter() == row['value']
+    assert positions.currentText() == 'Unavailable: deleted'
+    source.setCurrentIndex(source.findData('fixed'))
+    editor.findChild(QtWidgets.QDoubleSpinBox).setValue(-450.25)
+    assert getter() == {'kind': 'fixed', 'angleDeg': -450.25}
+    source.setCurrentIndex(source.findData('follow'))
+    positions.setCurrentIndex(positions.findData('a'))
+    assert getter() == {'kind': 'follow', 'positionId': 'a'}
+    # An unnamed rotator may still capture or explicitly store an angle.
+    row.update(value=None, valuePresent=False, editor={'kind': 'scalar_binding', 'choices': []})
+    editor2, getter2 = widget._managerValueEditor(row)
+    qtbot.addWidget(editor2)
+    source2 = editor2.findChildren(QtWidgets.QComboBox)[0]
+    assert getter2() == '__imswitch_capture_current_setup_value__'
+    assert source2.findData('follow') == -1
+    source2.setCurrentIndex(source2.findData('fixed'))
+    editor2.findChild(QtWidgets.QDoubleSpinBox).setValue(23.4)
+    assert getter2() == {'kind': 'fixed', 'angleDeg': 23.4}

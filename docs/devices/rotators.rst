@@ -86,6 +86,39 @@ Workflow overrides remain independent. The facade also provides
 ``setRotatorNamedPosition``. Named moves require real hardware and readback.
 
 
+Setup Modes
+===========
+
+Use Customize in the Setup Mode Manager to select each rotator's Position,
+Step and (where supported) Speed independently. Step and Speed restore manual
+entry values only. Position is a single control with two binding types:
+
+* **Follow preset** stores a stable named-position ID and resolves its latest
+  calibrated angle when applied. Renaming or recalibrating that ID does not
+  require editing the setup mode.
+* **Fixed angle** stores an absolute angle in the rotator's native coordinate
+  system, independent of named-position calibration. Rotators without named
+  positions can use this binding too.
+
+Capture current uses physical readback: a unique named match defaults to
+Follow preset, otherwise the measured angle is stored as Fixed. Updating a
+saved Follow binding preserves its ID; updating a Fixed binding captures the
+current measured angle. If the measurement is unavailable, an existing binding
+is retained with a warning. Editing a saved binding does not move hardware.
+
+Only explicit Setup Mode application moves rotators; startup restoration and
+legacy step/speed-only modes remain passive. Position moves are verified using
+``positionToleranceDeg``. Missing named positions, unavailable devices or
+unverified movement produce warnings without substituting another target or
+blocking later components. The normal Setup Mode warning suppression affects
+presentation only. Smart microscopy still treats hardware-critical warnings as
+failures and rechecks physical state before skipping a repeated position mode.
+
+Rotators are applied in the beam-path priority band, before excitation settings.
+Existing illumination may remain active during rotation: this ordering is not
+an optical interlock. Use appropriate physical operating conditions.
+
+
 StandaRotatorManager
 ====================
 

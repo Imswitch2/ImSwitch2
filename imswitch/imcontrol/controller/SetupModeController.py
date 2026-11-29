@@ -94,6 +94,38 @@ class SetupModeController:
             return mapping[self.defaultGroupId]
         return getattr(self, '_lastAppliedModeName', None)
 
+    def canSkipSetupModeReapply(self, name):
+        """Verify clean selection in its own group, rechecking dynamic controls.
+
+        Components opt in only for effective scopes that require physical
+        revalidation. Passive legacy modes retain the inexpensive marker check.
+        """
+        try:
+            mode = self._loadModeByName(name)
+            groupId = mode.get('groupId', self.defaultGroupId)
+            if self.getLastAppliedModeNameForGroup(groupId) != name:
+                return False
+            if self._warningApplyByGroup.get(groupId) == name:
+                return False
+            controllers = self._getModeAwareControllers()
+            for component in self._includedComponentsForMode(mode):
+                scope = self._scopeForModeComponent(mode, component)
+                if scope is None:
+                    continue
+                controller = controllers.get(component)
+                if controller is None:
+                    return False
+                predicate = getattr(type(controller), 'requiresSetupModeRevalidation', None)
+                if callable(predicate) and controller.requiresSetupModeRevalidation(
+                        (mode.get('state') or {}).get(component) or {},
+                        selectedItems=scope.get('items') if scope.get('kind') == 'items' else None):
+                    return self.getSetupModeSelectionStatuses({groupId: name}).get(groupId) == 'applied'
+            return True
+        except Exception:
+            # Never skip a move when the saved mode or hardware is unverifiable.
+            self._logger.debug('Cannot verify setup-mode reapplication for %s', name, exc_info=True)
+            return False
+
     @APIExport()
     def getLastAppliedModeNames(self):
         """Return cleanly applied preset names keyed by setup-mode group id."""
@@ -588,7 +620,8 @@ class SetupModeController:
                         f'Failed to read setup-mode item values for "{componentName}"'
                     )
                     self._logger.error(traceback.format_exc())
-            allowedIds = (list(specs) if allowAll else list(groupScope.get('items') or []))
+            allowedIds = (list(dict.fromkeys([*specs, *((scope or {}).get('items') or [])]))
+                          if allowAll else list(groupScope.get('items') or []))
             for itemId in allowedIds:
                 selected = bool(scope and scope.get('kind') == 'items' and
                                 itemId in (scope.get('items') or []))
@@ -913,6 +946,16 @@ class SetupModeController:
 
     @staticmethod
     def _formatSetupModeItemValue(value, editor=None):
+        if editor and editor.get('kind') == 'scalar_binding' and isinstance(value, dict):
+            if value.get('kind') == 'follow':
+                key = value.get('positionId')
+                label = next((str(c.get('label', key)) for c in editor.get('choices') or []
+                              if c.get('value') == key), None)
+                return f'Follow {label}' if label is not None else f'Unavailable preset: {key}'
+            if value.get('kind') == 'fixed':
+                return f"Fixed · {value.get('angleDeg')}{editor.get('unit', '')}"
+        if editor and editor.get('unit') and isinstance(value, (float, int)) and not isinstance(value, bool):
+            return f"{value:g}{editor['unit']}"
         if editor and editor.get('kind') == 'roi' and isinstance(value, dict):
             if value.get('kind') == 'follow':
                 return f"Follow {value.get('preset') or '(missing preset)'}"
@@ -1101,6 +1144,14 @@ class SetupModeController:
             previousStateByComponent=previousStateByComponent,
             stateScopes=stateScopes,
         )
+
+        for componentName in componentNames:
+            controller = modeAwareControllers.get(componentName)
+            scope = stateScopes.get(componentName) or {}
+            if (scope.get('kind') == 'items' and
+                    callable(getattr(type(controller), 'prepareScopedSetupModeState', None)) and
+                    componentName not in snapshot['state']):
+                raise ValueError('Cannot capture selected settings: ' + '; '.join(snapshot['warnings']))
 
         if description is None and existingMode is not None:
             description = existingMode.get('description', '')
@@ -2010,18 +2061,33 @@ class SetupModeController:
             if componentName not in (runtimeSnapshot.get('state') or {}):
                 continue
             try:
-                componentState = controller.prepareSetupModeState(
-                    deepcopy(runtimeSnapshot['state'][componentName]),
-                    captureOptions=captureOptions.get(componentName),
-                    previousState=previousStateByComponent.get(componentName),
-                )
                 scope = stateScopes.get(componentName)
-                if scope and scope.get('kind') == 'items':
-                    componentState = controller.selectSetupModeStateItems(
-                        componentState,
-                        selectedItems=list(scope.get('items') or []),
+                selectedItems = (list(scope.get('items') or [])
+                                 if scope and scope.get('kind') == 'items' else None)
+                # Some components capture optional physical observations. Give
+                # them the effective scope before interpreting missing readback,
+                # and let them return partial capture warnings without discarding
+                # otherwise valid settings or existing bindings.
+                scoped = getattr(type(controller), 'prepareScopedSetupModeState', None)
+                if callable(scoped):
+                    componentState, captureWarnings = controller.prepareScopedSetupModeState(
+                        deepcopy(runtimeSnapshot['state'][componentName]),
+                        captureOptions=captureOptions.get(componentName),
+                        previousState=previousStateByComponent.get(componentName),
+                        selectedItems=selectedItems,
+                    )
+                    warnings.extend(f'{componentName}: {w}' for w in captureWarnings)
+                else:
+                    componentState = controller.prepareSetupModeState(
+                        deepcopy(runtimeSnapshot['state'][componentName]),
+                        captureOptions=captureOptions.get(componentName),
                         previousState=previousStateByComponent.get(componentName),
                     )
+                    if selectedItems is not None:
+                        componentState = controller.selectSetupModeStateItems(
+                            componentState, selectedItems=selectedItems,
+                            previousState=previousStateByComponent.get(componentName),
+                        )
                 self._assertJSONSerializable(componentState, componentName)
             except Exception as e:
                 self._logger.error(
