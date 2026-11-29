@@ -180,8 +180,11 @@ class TestRotatorController:
         """Create RotatorController mock with bound methods."""
         from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
         
+        from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
+
         # Create rotator mock
         rotator_mock = MagicMock(
+            capabilities=RotatorCapabilities(positionReadback=True, setSpeed=True),
             position=0.0,
             move_abs=MagicMock(),
             move_rel=MagicMock(),
@@ -190,7 +193,7 @@ class TestRotatorController:
         
         # Create manager that supports both iteration and getitem
         mock_master.rotatorsManager = MagicMock()
-        mock_master.rotatorsManager.__iter__ = MagicMock(return_value=iter([('Rotator1', rotator_mock)]))
+        mock_master.rotatorsManager.__iter__ = MagicMock(side_effect=lambda: iter([('Rotator1', rotator_mock)]))
         mock_master.rotatorsManager.__getitem__ = MagicMock(return_value=rotator_mock)
         
         widget = MagicMock()

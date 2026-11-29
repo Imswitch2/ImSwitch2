@@ -115,7 +115,9 @@ class StandaMotor():
         if wait:
             self.wait_for_stop(interval=10, timeout_s=timeout_s)
         x_pos = pyximc.get_position_t()
-        _ = pyximc.lib.get_position(self._device_id, byref(x_pos))
+        result = pyximc.lib.get_position(self._device_id, byref(x_pos))
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa position read failed: {result}")
         pos_deg = self.dist_translate_inv(x_pos.Position, x_pos.uPosition)
         return pos_deg
 
@@ -215,10 +217,15 @@ class StandaMotor():
         pyximc.lib.set_move_settings(self._device_id, x_move_settings)
     
     def start_cont_rot(self):
-        pyximc.lib.command_right(self._device_id)
+        result = pyximc.lib.command_right(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa continuous start failed: {result}")
 
     def stop_cont_rot(self):
-        pyximc.lib.command_sstp(self._device_id)
+        result = pyximc.lib.command_sstp(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa continuous stop failed: {result}")
+        self.wait_for_stop(interval=10)
 
     def __initiate_library(self, lib_loc):
         """ Initiate ximc library, necessary for communicating with motor controller. 
@@ -275,4 +282,20 @@ class MockStandaMotor():
         pass
 
     def stopmove(self):
+        pass
+
+    # Same optional operation surface as the real motor.
+    def set_zero_pos(self):
+        pass
+
+    def set_rot_speed(self, speed):
+        pass
+
+    def start_cont_rot(self):
+        pass
+
+    def stop_cont_rot(self):
+        pass
+
+    def set_sync_in_settings(self, abs_pos_deg, rel_shift=True, enabled=True):
         pass

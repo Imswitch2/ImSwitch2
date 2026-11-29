@@ -468,3 +468,58 @@ def test_standa_without_a_controller_is_simulated_and_refused(monkeypatch, motor
     assert manager.isSimulated is True
     with pytest.raises(NotAuditedError, match='simulated'):
         RotatorManagerControl(manager)
+
+
+def test_standa_advanced_commands_respect_reservation(monkeypatch, registry):
+    motor = _StandaMotor()
+    motor.set_zero_pos = lambda: None
+    motor.set_rot_speed = lambda speed: None
+    motor.set_sync_in_settings = lambda *args: None
+    motor.start_cont_rot = lambda: None
+    motor.stop_cont_rot = lambda: None
+    manager = _standa(monkeypatch, motor)
+    reservation = registry.reserve([rotator_key('hwp')], 'run')
+    for action, args in ((manager.set_zero_pos, ()), (manager.set_rot_speed, (100,)),
+                         (manager.set_sync_in_set, (0, False, True)),
+                         (manager.start_cont_rot, ()), (manager.stop_cont_rot, ())):
+        with pytest.raises(ResourceReservedError):
+            action(*args)
+    manager.set_rot_speed(100, owner=reservation.token)
+    manager.start_cont_rot(owner=reservation.token)
+    assert manager.isContinuouslyRotating
+    assert manager.readPosition() is None
+    with pytest.raises(ResourceReservedError):
+        manager.move_abs(10, owner=reservation.token)
+    with pytest.raises(ResourceReservedError):
+        manager.stop_cont_rot()
+    manager.stop_cont_rot(owner=reservation.token)
+    assert not manager.isContinuouslyRotating
+    assert not registry.in_flight(rotator_key('hwp'))
+    manager.move_abs(10, owner=reservation.token)
+    assert manager.readPosition() == 10
+
+
+def test_continuous_rotation_holds_resource_until_successful_stop(monkeypatch, registry):
+    motor = _StandaMotor()
+    motor.start_cont_rot = lambda: None
+    motor.stop_cont_rot = lambda: None
+    manager = _standa(monkeypatch, motor)
+    key = rotator_key('hwp')
+    manager.start_cont_rot()
+    assert len(registry.in_flight(key)) == 1
+    with pytest.raises(ResourceReservedError):
+        registry.reserve([key], 'measurement')
+    with pytest.raises(ResourceReservedError):
+        registry.admit(key, label='reconnect')
+
+    def failed_stop():
+        raise RuntimeError('stop failed')
+
+    motor.stop_cont_rot = failed_stop
+    with pytest.raises(RuntimeError, match='stop failed'):
+        manager.stop_cont_rot()
+    assert manager.isContinuouslyRotating
+    motor.stop_cont_rot = lambda: None
+    manager.stop_cont_rot()
+    assert not registry.in_flight(key)
+    assert registry.reserve([key], 'measurement')

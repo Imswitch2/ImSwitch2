@@ -85,6 +85,7 @@ class Ticket:
     nested: bool = False
     reentrant: bool = True
     released: bool = False
+    exclusive: bool = False
 
 
 @dataclass
@@ -106,7 +107,7 @@ class ResourceRegistry:
 
     # ------------------------------------------------------------- admission
     def admit(self, key: str, token: Optional[str] = None, *, label: str = '',
-              reentrant: bool = True) -> Ticket:
+              reentrant: bool = True, exclusive: bool = False) -> Ticket:
         """Admit one command on ``key``; returns its in-flight ticket.
 
         Raises :class:`ResourceReservedError` if another owner holds or is
@@ -116,7 +117,10 @@ class ResourceRegistry:
         ``reentrant=False`` is for holds that outlive the call and may be
         released on another thread (a scan's waveform outputs): they do not
         make later calls on this thread count as nested.
+        An exclusive hold also blocks new commands until explicitly released.
         """
+        if exclusive and reentrant:
+            raise ValueError('An exclusive hold must be non-reentrant')
         depth = self._depth()
         if reentrant and depth.get(key, 0) > 0:
             # A call nested inside a command this thread already holds.
@@ -137,8 +141,11 @@ class ResourceRegistry:
                         raise ResourceReservedError(
                             f'{key} is being reserved by {pending.owner}'
                             + (f'; refused: {label}' if label else ''))
+            existing = self._tickets.get(key, ())
+            if any(t.exclusive for t in existing) or (exclusive and existing):
+                raise ResourceReservedError(f'{key} has a conflicting in-flight command; refused: {label}')
             ticket = Ticket(key, token, label, time.monotonic(), threading.get_ident(),
-                            reentrant=reentrant)
+                            reentrant=reentrant, exclusive=exclusive)
             self._tickets.setdefault(key, []).append(ticket)
         if reentrant:
             depth[key] = 1

@@ -1,4 +1,5 @@
-from typing import Dict, Any, List
+import math
+from typing import List
 
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
@@ -6,7 +7,13 @@ from imswitch.imcontrol.model.devices.status import (
     DeviceNotConnectedError, device_usable, not_connected_reason,
 )
 from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode
-from PyQt5.QtCore import QTimer 
+from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
+
+
+def _capabilities(manager):
+    capabilities = getattr(manager, 'capabilities', None)
+    return capabilities if isinstance(capabilities, RotatorCapabilities) else RotatorCapabilities()
+
 
 class RotatorController(ImConWidgetController, StatefulComponentMixin):
     """ Linked to RotatorWidget."""
@@ -21,16 +28,16 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         self.__logger = initLogger(self, tryInheritParent=True)
 
         # Set up rotator in widget
-        for name, _ in self._master.rotatorsManager:
-            self._widget.addRotator(name)
+        for name, manager in self._master.rotatorsManager:
+            self._widget.addRotator(name, _capabilities(manager))
 
-        # Connect PositionerWidget signals
-        self._widget.sigMoveRelClicked.connect(lambda name, dir: self.moveRel(name, dir))
-        self._widget.sigMoveAbsClicked.connect(lambda name: self.moveAbs(name, self._widget.getAbsPos(name))) # Simone: to get scriptable, make sure that when the button is clicked, the method still fetches the absolute postion from the GUI widget
-        self._widget.sigSetZeroClicked.connect(lambda name: self.setZeroPos(name))
-        self._widget.sigSetSpeedClicked.connect(lambda name: self.setSpeed(name))
-        self._widget.sigStartContMovClicked.connect(lambda name: self.startContMov(name))
-        self._widget.sigStopContMovClicked.connect(lambda name: self.stopContMov(name))
+        # Connect RotatorWidget signals
+        self._widget.sigMoveRelClicked.connect(lambda name, dir: self._manualAction(name, self.moveRel, dir))
+        self._widget.sigMoveAbsClicked.connect(lambda name: self._manualAction(name, self._moveAbsFromWidget))
+        self._widget.sigSetZeroClicked.connect(lambda name: self._manualAction(name, self.setZeroPos))
+        self._widget.sigSetSpeedClicked.connect(lambda name: self._manualAction(name, self.setSpeed))
+        self._widget.sigStartContMovClicked.connect(lambda name: self._manualAction(name, self.startContMov))
+        self._widget.sigStopContMovClicked.connect(lambda name: self._manualAction(name, self.stopContMov))
 
         # Connect commChannel signals
         self._commChannel.sigUpdateRotatorPosition.connect(lambda name: self.updatePosition(name))
@@ -45,9 +52,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             self._deviceLifecycleListener = self._deviceLifecycleChanged
             lifecycleService.addListener(self._deviceLifecycleListener)
 
-        for name, manager in self._master.rotatorsManager:
-            if device_usable(manager):
-                self.updatePosition(name)
+        for name, _ in self._master.rotatorsManager:
+            self.updatePosition(name)
         self._refreshRotatorUsability()
         
         # Register for unified state persistence (canonical name)
@@ -75,10 +81,9 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
     def _refreshLifecycleAffectedRotators(self, device_ids):
         known = {name for name, _ in self._master.rotatorsManager}
         names = tuple(d.name for d in device_ids if d.name in known)
-        self._refreshRotatorUsability(names)
         for name in names:
-            if device_usable(self._master.rotatorsManager[name]):
-                self.updatePosition(name)
+            self.updatePosition(name)
+        self._refreshRotatorUsability(names)
 
     def _refreshRotatorUsability(self, names=None):
         """Grey out rotators that are not connected (absent at startup,
@@ -89,6 +94,17 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             usable = device_usable(manager)
             self._widget.setRotatorUsable(
                 name, usable, '' if usable else not_connected_reason(manager))
+
+    def _manualAction(self, name, action, *args):
+        try:
+            action(name, *args)
+        except Exception as exc:
+            self.__logger.warning(f'Rotator {name}: {exc}')
+            self.updatePosition(name)
+            self._refreshRotatorUsability((name,))
+
+    def _moveAbsFromWidget(self, name):
+        self.moveAbs(name, self._widget.getAbsPos(name))
 
     def moveRel(self, name, dir=1):
         dist = dir * self._widget.getRelStepSize(name)
@@ -112,17 +128,20 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         return [name for name, _ in self._master.rotatorsManager]
 
     @APIExport(runOnUIThread=True)
-    def getRotatorPosition(self, name: str) -> float:
+    def getRotatorPosition(self, name: str) -> float | None:
         """ Returns the angle of the rotator ``name`` in degrees, read from
-        the mount, and shows it in the Rotator widget. """
-        self.updatePosition(name)
-        return self._master.rotatorsManager[name].position
+        the mount, and shows it in the Rotator widget. Legacy managers
+        without readback return their cached value; unavailable readback
+        (including continuous rotation) returns None. """
+        return self.updatePosition(name)
 
     @APIExport(runOnUIThread=True)
     def setRotatorPosition(self, name: str, degrees: float) -> None:
         """ Turns the rotator ``name`` to the angle ``degrees`` (the Rotator
         widget's **Abs**). Returns when the mount's manager does: the
         shipped managers wait for the move. """
+        if not math.isfinite(degrees):
+            raise ValueError('Angle must be finite')
         try:
             self._master.rotatorsManager[name].move_abs(degrees)
         except DeviceNotConnectedError:
@@ -134,6 +153,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
     def moveRotator(self, name: str, degrees: float) -> None:
         """ Turns the rotator ``name`` by ``degrees`` from where it is, either
         way round (the Rotator widget's **+** and **-**, with any step). """
+        if not math.isfinite(degrees):
+            raise ValueError('Angle must be finite')
         try:
             self._master.rotatorsManager[name].move_rel(degrees)
         except DeviceNotConnectedError:
@@ -141,28 +162,51 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             raise
         self.updatePosition(name)
 
+    def _managerFor(self, name, capability):
+        manager = self._master.rotatorsManager[name]
+        if not getattr(_capabilities(manager), capability):
+            raise NotImplementedError(f'Rotator {name} does not support {capability}')
+        return manager
+
     def setZeroPos(self, name):
-        self._master.rotatorsManager[name].set_zero_pos()
+        self._managerFor(name, 'setZero').set_zero_pos()
         self.updatePosition(name)
 
     def setSpeed(self, name):
-        speed = self._widget.getSpeed(name)
-        self._master.rotatorsManager[name].set_rot_speed(speed)
+        manager = self._managerFor(name, 'setSpeed')
+        manager.set_rot_speed(self._widget.getSpeed(name))
 
     def startContMov(self, name):
-        self._master.rotatorsManager[name].start_cont_rot()
+        self._managerFor(name, 'continuousRotation').start_cont_rot()
+        self.updatePosition(name)
 
     def stopContMov(self, name):
-        self._master.rotatorsManager[name].stop_cont_rot()
+        self._managerFor(name, 'continuousRotation').stop_cont_rot()
+        self.updatePosition(name)
 
     def updatePosition(self, name):
-        pos = self._master.rotatorsManager[name].position
-        #self.__logger.info(f'{name} pos is {pos}') #debugging simone
-        self._widget.updatePosition(name, pos)
+        manager = self._master.rotatorsManager[name]
+        caps = _capabilities(manager)
+        moving = bool(getattr(manager, 'isContinuouslyRotating', False))
+        usable = device_usable(manager)
+        simulated = usable and bool(getattr(manager, 'isSimulated', False))
+        pos = None
+        if usable and not moving:
+            try:
+                value = manager.readPosition() if caps.positionReadback else manager.position
+                if value is not None and math.isfinite(value):
+                    pos = float(value)
+            except Exception as exc:
+                self.__logger.warning(f'Could not read rotator {name}: {exc}')
+            # A failed read can itself change the backend/status (Elliptec).
+            simulated = device_usable(manager) and bool(getattr(manager, 'isSimulated', False))
+        self._widget.updatePosition(name, pos, verified=caps.positionReadback and not simulated,
+                                    simulated=simulated, moving=moving)
+        return pos
 
     def setSyncInMovement(self, name, pos, rel_shift, enabled):
-        self._master.rotatorsManager[name].set_sync_in_set(pos, rel_shift, enabled)
-    
+        self._managerFor(name, 'syncInMovement').set_sync_in_set(pos, rel_shift, enabled)
+
     # Unified State Persistence Interface (StatefulComponentMixin)
     
     def getComponentState(self) -> dict:
@@ -185,12 +229,13 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         """
         state = {'rotators': {}}
         
-        for name, _ in self._master.rotatorsManager:
+        for name, manager in self._master.rotatorsManager:
             state['rotators'][name] = {}
-            try:
-                state['rotators'][name]['speed'] = self._widget.getSpeed(name)
-            except Exception as e:
-                self.__logger.debug(f'Could not save speed for rotator {name}: {e}')
+            if _capabilities(manager).setSpeed:
+                try:
+                    state['rotators'][name]['speed'] = self._widget.getSpeed(name)
+                except Exception as e:
+                    self.__logger.debug(f'Could not save speed for rotator {name}: {e}')
             
             try:
                 state['rotators'][name]['step'] = self._widget.getRelStepSize(name)
@@ -234,7 +279,7 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                 warnings.append(f'Rotator "{name}" not present in current setup; skipped.')
                 continue
             
-            if 'speed' in rotator_state:
+            if 'speed' in rotator_state and _capabilities(self._master.rotatorsManager[name]).setSpeed:
                 try:
                     self._widget.setSpeed(name, rotator_state['speed'])
                 except Exception as e:

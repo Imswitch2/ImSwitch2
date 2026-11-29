@@ -2,7 +2,7 @@
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
-from .RotatorManager import RotatorManager
+from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
 class KinesisRotatorManager(RotatorManager):
@@ -15,6 +15,8 @@ class KinesisRotatorManager(RotatorManager):
         - unitsPerDegree (float, default 136533.33): Encoder units per degree.
         - homeOnInit (bool, default False): If True, home the motor on init.
     """
+
+    capabilities = RotatorCapabilities(positionReadback=True)
 
     def __init__(self, rotatorInfo, name: str, *args, **kwargs):
         super().__init__(rotatorInfo, name, *args, **kwargs)

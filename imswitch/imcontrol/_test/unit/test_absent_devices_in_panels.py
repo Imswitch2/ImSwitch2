@@ -207,7 +207,7 @@ def test_rotator_panel_greys_absent_rotators():
     )
     controller.__dict__['updatePosition'] = lambda n: calls.append(('refresh', n))
     controller._refreshLifecycleAffectedRotators((DeviceId('rotator', 'HWP'),))
-    assert calls == [('usable', 'HWP', False)]
+    assert calls == [('refresh', 'HWP'), ('usable', 'HWP', False)]
     with pytest.raises(DeviceNotConnectedError):
         controller.moveRel('HWP', 1)
     assert absent.calls == []

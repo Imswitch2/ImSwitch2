@@ -1,7 +1,18 @@
 from imswitch.imcontrol.model.devices.status import DeviceManagerStatusMixin
 from abc import ABC, abstractmethod
 
-from typing import Dict, List
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RotatorCapabilities:
+    """Optional operations, explicitly declared by each manager."""
+
+    positionReadback: bool = False
+    setZero: bool = False
+    setSpeed: bool = False
+    continuousRotation: bool = False
+    syncInMovement: bool = False
 
 
 class RotatorManager(DeviceManagerStatusMixin, ABC):
@@ -11,7 +22,12 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
     #: Mutating commands admitted through the resource registry
     #: (``imcontrol/model/resources.py``): refused while another owner
     #: reserves this device; ``owner=<token>`` passes a reservation.
-    _GUARDED_METHODS = ('move_abs', 'move_rel')
+    capabilities = RotatorCapabilities()
+
+    _GUARDED_METHODS = (
+        'move_abs', 'move_rel', 'set_zero_pos', 'set_rot_speed',
+        'start_cont_rot', 'stop_cont_rot', 'set_sync_in_set',
+    )
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -58,6 +74,25 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
         """ Fresh position read from the hardware (degrees), or ``None`` when
         this rotator cannot read back. Unlike :attr:`position`, never cached. """
         return None
+
+    @property
+    def isContinuouslyRotating(self) -> bool:
+        return False
+
+    def set_zero_pos(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support setting zero')
+
+    def set_rot_speed(self, speed, *, owner=None):
+        raise NotImplementedError('This rotator does not support setting speed')
+
+    def start_cont_rot(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support continuous rotation')
+
+    def stop_cont_rot(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support continuous rotation')
+
+    def set_sync_in_set(self, abs_pos_deg, rel_shift, enabled, *, owner=None):
+        raise NotImplementedError('This rotator does not support sync-in movement')
 
     @property
     def isSimulated(self) -> bool:
