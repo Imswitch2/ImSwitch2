@@ -932,7 +932,7 @@ QLabel#expertChip {{
     border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 8px; padding: 1px 8px; }}
 QFrame#expertLoop {{ border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 6px; }}
 QFrame#expertInspector {{ background-color: rgba(128, 128, 128, 0.12); border-radius: 6px; }}
-QPushButton#expertRun {{ background-color: #185FA5; color: white; font-weight: bold;
+QPushButton#expertRun {{ background-color: #8ADBB7; color: #0B1929; font-weight: bold;
     padding: 4px 18px; border-radius: 4px; }}
 QPushButton#expertRun:disabled {{ background-color: #444441; color: #B4B2A9; }}
 QToolButton::menu-indicator {{ image: none; width: 0px; }}

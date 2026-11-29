@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.view.guitools import colorutils
@@ -361,6 +362,8 @@ class MoNaLISAView(ScanCloakView):
         self.runRow.addStretch(1)
 
         self.scanStopButton = QtWidgets.QPushButton('STOP')
+        self.scanStopButton.setProperty('scanAction', 'stop')
+        self.scanStopButton.setIcon(instrumentIcon('stop'))
         self.scanStopButton.setToolTip(
             'Stop the timelapse after the current scan finishes. If waiting '
             'between timepoints, stop immediately.'

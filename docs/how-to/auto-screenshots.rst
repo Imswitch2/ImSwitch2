@@ -288,3 +288,18 @@ On a headless Linux machine, PyQt5 still needs the system libraries listed
 under ``apt_packages`` in ``.readthedocs.yaml`` (``libgl1``, ``libegl1``,
 ``libxkbcommon0`` and others), even on the ``offscreen`` platform, and the
 mock-setup pass needs a display.
+
+Visual reference
+================
+
+The approved Midnight Porcelain artboard shows the lens-in-square mark,
+Instrument Sans typography, and instrument symbols at interface size.
+Use the navy surfaces and denim selection for navigation, mint for Run,
+and Bordeaux for Stop. Keep a text label beside each acquisition action.
+
+.. image:: ../images/midnight-porcelain-artboard.png
+   :alt: Midnight Porcelain design reference with camera, laser, XY stage and focus symbols.
+   :width: 100%
+
+The editable symbols ship in ``imswitch/_data/icons/``. The actual Qt
+widget captures above follow the installed application theme.

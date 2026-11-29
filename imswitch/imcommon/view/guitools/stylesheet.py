@@ -2,6 +2,21 @@ import os
 
 import qdarkstyle
 from qdarkstyle import DarkPalette
+from qtpy import QtGui, QtWidgets
+
+from imswitch.imcommon.model import dirtools
+
+
+def applyApplicationStyle(app: QtWidgets.QApplication) -> None:
+    """Apply the bundled typeface and control palette to an application."""
+    font_id = QtGui.QFontDatabase.addApplicationFont(
+        os.path.join(dirtools.DataFileDirs.Root, 'fonts', 'InstrumentSans.ttf')
+    )
+    if font_id >= 0:
+        font = app.font()
+        font.setFamily(QtGui.QFontDatabase.applicationFontFamilies(font_id)[0])
+        app.setFont(font)
+    app.setStyleSheet(getBaseStyleSheet())
 
 
 def getBaseStyleSheet():
@@ -13,6 +28,30 @@ def getBaseStyleSheet():
 
         QWidget {{
             font-size: 10px;
+            color: #EEECE5;
+            background-color: #0B1929;
+            selection-background-color: #375B79;
+            selection-color: #EEECE5;
+        }}
+
+        QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView, QMenu, QToolBar,
+        QPushButton, QToolButton, QTabBar::tab {{
+            background-color: #11263B;
+        }}
+
+        QTabBar::tab:selected, QMenu::item:selected, QToolButton:checked,
+        QPushButton:hover:enabled {{
+            background-color: #375B79;
+        }}
+
+        QPushButton[scanAction="run"]:enabled {{
+            background-color: #8ADBB7;
+            color: #0B1929;
+        }}
+
+        QPushButton[scanAction="stop"]:enabled {{
+            background-color: #742D43;
+            color: #EEECE5;
         }}
 
         QComboBox {{
@@ -29,8 +68,8 @@ def getBaseStyleSheet():
         }}
 
         QPushButton:checked {{
-            background-color: #2B333D;
-            border: 2px solid #1464A0;
+            background-color: #375B79;
+            border: 2px solid #849FB7;
         }}
 
         QPushButton:pressed {{

@@ -1,3 +1,4 @@
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.guitools import colorutils
@@ -548,6 +549,7 @@ class LaserModule(QtWidgets.QWidget):
             self.powerGrid.addWidget(self.modulationGroup, 2, 0, 1, 5)
                 
         self.enableButton = guitools.BetterPushButton('ON')
+        self.enableButton.setIcon(instrumentIcon('laser'))
         self.enableButton.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
                                         QtWidgets.QSizePolicy.Expanding)
         self.enableButton.setCheckable(True)

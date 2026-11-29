@@ -103,7 +103,7 @@ def main():
 
     moduleCommChannel = ModuleCommunicationChannel()
 
-    multiModuleWindow = MultiModuleWindow('ImSwitch')
+    multiModuleWindow = MultiModuleWindow('ImSwitch²')
     multiModuleWindowController = MultiModuleWindowController.create(
         multiModuleWindow, moduleCommChannel
     )

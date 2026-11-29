@@ -5,6 +5,7 @@ from __future__ import annotations
 from qtpy import QtGui, QtWidgets
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.view.brand import instrumentIcon
 
 
 IMPROCESS_ICON_NAMES = {
@@ -81,6 +82,9 @@ def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
     """Return a semantic toolbar icon, falling back to Qt built-ins."""
     icon_name = IMPROCESS_ICON_NAMES.get(str(action_id))
     if icon_name:
+        symbol = instrumentIcon(str(action_id))
+        if not symbol.isNull():
+            return symbol
         icon = _qtawesomeIcon(icon_name, owner)
         if icon is not None:
             return icon

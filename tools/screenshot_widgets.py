@@ -92,8 +92,8 @@ def _style_app(app) -> None:
     """
     if os.environ.get("IMSWITCH_SCREENSHOT_LIGHT"):
         return
-    from imswitch.imcommon.view.guitools.stylesheet import getBaseStyleSheet
-    app.setStyleSheet(getBaseStyleSheet())
+    from imswitch.imcommon.view.guitools.stylesheet import applyApplicationStyle
+    applyApplicationStyle(app)
 
 
 def _import_widget_module(modname: str):

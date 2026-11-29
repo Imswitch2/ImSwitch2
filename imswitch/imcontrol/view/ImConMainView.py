@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from typing import Any, Dict
 
-from pyqtgraph.dockarea import Dock, DockArea
+from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.dockarea.Container import HContainer, VContainer
 from pyqtgraph.dockarea.DockArea import TempAreaWindow
 from qtpy import QtCore, QtWidgets
@@ -397,7 +398,7 @@ class ImConMainView(QtWidgets.QMainWindow):
             enabledDockKeys = list(enabledDockKeys) + ['Instruments']
 
         if 'Image' in enabledDockKeys:
-            self.docks['Image'] = Dock('Image Display', size=(1, 1))
+            self.docks['Image'] = titledDock('Image Display', size=(1, 1))
             self.widgets['Image'] = self.factory.createWidget(widgets.ImageWidget)
             self.docks['Image'].addWidget(self.widgets['Image'])
             self.factory.setArgument('napariViewer', self.widgets['Image'].napariViewer)
@@ -426,7 +427,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         # bundle has no console behind it, so on macOS the log is otherwise
         # unreachable.  The records it shows were buffered from startup, long
         # before anyone opens the panel.
-        self.docks['Log'] = Dock('Log', size=(1, 1))
+        self.docks['Log'] = titledDock('Log', size=(1, 1))
         self.logWidget = LogWidget()
         self.docks['Log'].addWidget(self.logWidget)
         self.dockArea.addDock(self.docks['Log'], 'bottom')
@@ -774,7 +775,7 @@ class ImConMainView(QtWidgets.QMainWindow):
                 self.panelBuildErrors[widgetKey] = f'{type(e).__name__}: {e}'
                 self._forgetAvailableWidget(widgetKey)
                 continue
-            self.docks[widgetKey] = Dock(dockInfo.name, size=(1, 1))
+            self.docks[widgetKey] = titledDock(dockInfo.name, size=(1, 1))
             if widgetKey in self.widgets:
                 self.docks[widgetKey].addWidget(self.widgets[widgetKey])
             else:

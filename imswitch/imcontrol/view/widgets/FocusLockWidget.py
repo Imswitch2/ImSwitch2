@@ -1,5 +1,6 @@
 import numpy as np
 import pyqtgraph as pg
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.view import guitools as guitools
@@ -20,6 +21,7 @@ class FocusLockWidget(Widget):
         self.kiLabel = QtWidgets.QLabel('ki')
 
         self.lockButton = guitools.BetterPushButton('Lock')
+        self.lockButton.setIcon(instrumentIcon('focus'))
         self.lockButton.setCheckable(True)
         self.lockButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                       QtWidgets.QSizePolicy.Expanding)

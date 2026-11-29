@@ -1,3 +1,4 @@
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
@@ -99,6 +100,7 @@ class PositionerWidget(Widget):
         self.grid.addWidget(self.pars['StepModeContainer'], 0, 5)
 
         self.pars['ReferenceButton'] = guitools.BetterPushButton('Reference…')
+        self.pars['ReferenceButton'].setIcon(instrumentIcon('stage'))
         self.pars['ReferenceButton'].setVisible(False)
         self.pars['ReferenceButton'].setEnabled(False)
         self.grid.addWidget(self.pars['ReferenceButton'], 0, 4, alignment=QtCore.Qt.AlignRight)

@@ -8,6 +8,7 @@ what the pages show is kept in step by the controller, not here.
 
 from __future__ import annotations
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
 from .basewidgets import Widget
@@ -37,8 +38,12 @@ class ScanCloakView(QtWidgets.QWidget):
         self.liveBox.setToolTip('Repeat the scan until Stop.')
         self.liveBox.toggled.connect(self.sigLiveToggled)
         self.startButton = QtWidgets.QPushButton('Start')
+        self.startButton.setProperty('scanAction', 'run')
+        self.startButton.setIcon(instrumentIcon('run'))
         self.startButton.clicked.connect(self.sigStartClicked)
         self.stopButton = QtWidgets.QPushButton('Stop')
+        self.stopButton.setProperty('scanAction', 'stop')
+        self.stopButton.setIcon(instrumentIcon('stop'))
         self.stopButton.setToolTip('Stop the scan now: its unfinished frame is dropped.')
         self.stopButton.setEnabled(False)
         self.stopButton.clicked.connect(self.sigStopClicked)

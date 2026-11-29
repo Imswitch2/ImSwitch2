@@ -1,4 +1,5 @@
 import numpy as np
+from imswitch.imcommon.view.guitools.docks import titledDock
 import pyqtgraph as pg
 from pyqtgraph.parametertree import ParameterTree
 from qtpy import QtCore, QtWidgets
@@ -110,10 +111,10 @@ class SLMWidget(Widget):
         self.aberParameterTree._writable = True
 
         self.paramtreeDockArea = pg.dockarea.DockArea()
-        pmtreeDock = pg.dockarea.Dock('Phase mask parameters', size=(1, 1))
+        pmtreeDock = titledDock('Phase mask parameters', size=(1, 1))
         pmtreeDock.addWidget(self.slmParameterTree)
         self.paramtreeDockArea.addDock(pmtreeDock)
-        abertreeDock = pg.dockarea.Dock('Aberration correction parameters', size=(1, 1))
+        abertreeDock = titledDock('Aberration correction parameters', size=(1, 1))
         abertreeDock.addWidget(self.aberParameterTree)
         self.paramtreeDockArea.addDock(abertreeDock, 'above', pmtreeDock)
 

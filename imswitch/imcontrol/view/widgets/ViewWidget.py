@@ -1,3 +1,4 @@
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.model.shortcut import shortcut
@@ -22,8 +23,8 @@ class ViewWidget(Widget):
         self.detectorSelectionGroup.setVisible(False)
         self.detectorSelectionBoxes = {}
 
-        self.liveviewButton = guitools.BetterPushButton('LIVEVIEW')
-        self.liveviewButton.setStyleSheet("font-size:20px")
+        self.liveviewButton = guitools.BetterPushButton('Live view')
+        self.liveviewButton.setIcon(instrumentIcon('camera'))
         self.liveviewButton.setCheckable(True)
         self.liveviewButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                           QtWidgets.QSizePolicy.Expanding)

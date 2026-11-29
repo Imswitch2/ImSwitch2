@@ -58,6 +58,11 @@ def test_improcess_icon_mapping_uses_requested_panel_icons():
     assert IMPROCESS_ICON_NAMES["roi-stats"] == "mdi.format-list-numbered"
 
 
+def test_every_toolbar_action_has_a_scalable_symbol(qapp):
+    for action in IMPROCESS_ICON_NAMES:
+        assert not icons_module.instrumentIcon(action).pixmap(16, 16).isNull(), action
+
+
 def test_improcess_icon_returns_qicon(qtbot):
     widget = QtWidgets.QWidget()
     qtbot.addWidget(widget)
@@ -81,6 +86,7 @@ def test_improcess_icon_warns_once_when_qtawesome_missing(monkeypatch, qtbot):
     widget = QtWidgets.QWidget()
     qtbot.addWidget(widget)
     warnings = []
+    monkeypatch.setattr(icons_module, "instrumentIcon", lambda _: QtGui.QIcon())
     real_import = builtins.__import__
 
     def fake_import(name, *args, **kwargs):

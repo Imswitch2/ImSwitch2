@@ -7,7 +7,7 @@ import traceback
 from qtpy import QtCore, QtGui, QtWidgets, sip
 
 from .model import dirtools, ostools, pythontools, initLogger, shutdownState
-from .view.guitools import getBaseStyleSheet
+from .view.guitools.stylesheet import applyApplicationStyle
 
 
 def prepareApp(scale=None):
@@ -51,7 +51,7 @@ def prepareApp(scale=None):
     #QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication([])
     app.setWindowIcon(QtGui.QIcon(os.path.join(dirtools.DataFileDirs.Root, 'icon.png')))
-    app.setStyleSheet(getBaseStyleSheet())
+    applyApplicationStyle(app)
     return app
 
 
