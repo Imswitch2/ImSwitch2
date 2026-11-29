@@ -1677,3 +1677,36 @@ def test_manager_draft_refuses_outdated_editor(tmp_path, monkeypatch):
             expectedRevision=oldRevision,
         )
     assert backend.getSetupMode('Align')['description'] == 'Updated elsewhere'
+
+
+def test_whole_component_update_replaces_granular_payload(tmp_path, monkeypatch):
+    """All settings must replace, not invoke the partial state merge hook."""
+    calls = []
+    optics = GranularSetupModeController(
+        "Optics", {"plane": 1, "mode": 2}, calls, ["plane", "mode"]
+    )
+    modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+    saved = {"plane": 1, "mode": 2, "obsolete": "old"}
+    captured = {"plane": 3, "mode": 4}
+
+    merged = modes.mergeSetupModeComponentState(
+        "Optics", saved, captured, selectedParts=None
+    )
+
+    assert merged == captured
+    assert "obsolete" not in merged
+    assert saved["plane"] == 1
+    assert merged is not captured  # the saved state must own its own copy
+
+
+def test_selected_items_update_preserves_unselected_payload(tmp_path, monkeypatch):
+    """The whole-component fix must leave explicit granular merging intact."""
+    optics = GranularSetupModeController(
+        "Optics", {"plane": 1, "mode": 2}, [], ["plane", "mode"]
+    )
+    modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
+    merged = modes.mergeSetupModeComponentState(
+        "Optics", {"plane": 1, "mode": 2}, {"plane": 7, "mode": 8},
+        selectedParts=["plane"],
+    )
+    assert merged == {"plane": 7, "mode": 2}

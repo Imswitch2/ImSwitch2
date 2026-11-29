@@ -1727,10 +1727,18 @@ class SetupModeController:
     def mergeSetupModeComponentState(
         self, componentName, oldState, candidateState, selectedParts=None
     ):
-        """Delegate partial Update merging to the owning component."""
+        """Merge Update state, honoring the whole-component selection contract.
+
+        ``None`` means that the user selected the *entire* component: replace
+        its saved payload with the prepared runtime snapshot. Granular merge
+        hooks are used only when an explicit subset of item IDs was selected.
+        In particular, an empty list must not be confused with ``None``.
+        """
+        if selectedParts is None:
+            return deepcopy(candidateState)
         controller = self._getModeAwareControllers().get(componentName)
         if controller is None:
-            return candidateState
+            return deepcopy(candidateState)
         return controller.mergeSetupModeState(
             oldState, candidateState, selectedParts=selectedParts
         )

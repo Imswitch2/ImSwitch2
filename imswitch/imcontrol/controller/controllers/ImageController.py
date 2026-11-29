@@ -277,8 +277,8 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             section='Layer selection',
             description='Select a layer; this does not change its visibility.',
             editor={'kind': 'enum', 'choices': [
-                {'label': str(name), 'value': str(name)}
-                for name in (state.get('layers') or {})
+                {'label': name, 'value': name}
+                for name in self._availableLayerNames(state)
             ]},
         )]
         live = state.get('liveLayers') or {}
@@ -289,9 +289,10 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 description='Show or hide only this camera layer.',
                 editor={'kind': 'bool'},
             ))
+        legacyLive = self._legacyLiveLayerNames(state)
         for layerName in (state.get('layers') or {}):
-            if layerName in live:
-                continue  # live layers use stable detector identifiers
+            if layerName in legacyLive:
+                continue  # pre-canonical snapshots duplicated these live layers
             items.append(SetupModeStateItemSpec(
                 id=f'layer/{layerName}/visible',
                 label=f'{layerName} visible', section='Other layers',
@@ -299,6 +300,23 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 editor={'kind': 'bool'},
             ))
         return items
+
+    def _availableLayerNames(self, state=None):
+        """Provide active-layer choices even though live visibility is separate."""
+        getter = getattr(self._widget, 'getSelectableLayerNames', None)
+        if callable(getter):
+            return list(dict.fromkeys(str(name) for name in getter()))
+        # Support viewers that have not yet implemented the dedicated getter.
+        source = state or self._widget.getLayerVisibilityState()
+        return list(dict.fromkeys([
+            *(source.get('layers') or {}),
+            *(f'Live: {name}' for name in (source.get('liveLayers') or {})),
+        ]))
+
+    @staticmethod
+    def _legacyLiveLayerNames(state):
+        """Names of live layers duplicated in pre-canonical viewer snapshots."""
+        return {f'Live: {name}' for name in ((state or {}).get('liveLayers') or {})}
 
     @staticmethod
     def _viewerItemValues(state):
@@ -308,9 +326,9 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             values['active_layer'] = source['activeLayer']
         for name, value in (source.get('liveLayers') or {}).items():
             values[f'live/{name}/visible'] = bool(value)
-        live = source.get('liveLayers') or {}
+        legacyLive = ImageController._legacyLiveLayerNames(source)
         for name, value in (source.get('layers') or {}).items():
-            if name not in live:
+            if name not in legacyLive:
                 values[f'layer/{name}/visible'] = bool(value)
         return values
 
@@ -326,14 +344,16 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         for name, visible in (source.get('liveLayers') or {}).items():
             if f'live/{name}/visible' in selected:
                 result['liveLayers'][name] = bool(visible)
-        live = source.get('liveLayers') or {}
+        legacyLive = self._legacyLiveLayerNames(source)
         for name, visible in (source.get('layers') or {}).items():
-            if name not in live and f'layer/{name}/visible' in selected:
+            if name not in legacyLive and f'layer/{name}/visible' in selected:
                 result['layers'][name] = bool(visible)
         return result
 
     def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
         import copy
+        if selectedParts is None:
+            return copy.deepcopy(candidateState)
         result = copy.deepcopy(oldState or {'layers': {}, 'liveLayers': {}})
         new = self.selectSetupModeStateItems(
             candidateState, selectedItems=list(selectedParts or []))
@@ -351,7 +371,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             if itemId not in available:
                 raise ValueError(f'Unknown viewer item {itemId!r}')
             if itemId == 'active_layer':
-                if value not in (self._widget.getLayerVisibilityState().get('layers') or {}):
+                if value not in self._availableLayerNames():
                     raise ValueError(f'Napari layer {value!r} is not available')
                 result['activeLayer'] = value
             elif itemId.startswith('live/') and itemId.endswith('/visible'):
