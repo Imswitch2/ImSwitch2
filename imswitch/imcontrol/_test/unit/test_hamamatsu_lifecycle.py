@@ -435,3 +435,206 @@ def test_settings_from_another_thread_are_refused_while_replacing(monkeypatch):
         manager.crop(0, 0, 100, 100)
     manager._replacingThread = None
     manager.setParameter('Set exposure time', 0.02)
+
+
+@pytest.mark.parametrize('selectors, expected, enumerate_calls', [
+    ({}, 0, 0),
+    ({'cameraModel': '', 'cameraSerialNumber': '  '}, 0, 0),
+    ({'cameraModel': 'Model-A'}, 1, 1),
+    ({'cameraSerialNumber': '00123'}, 1, 1),
+    ({'cameraModel': 'Model-A', 'cameraSerialNumber': '00123'}, 1, 1),
+    ({'cameraModel': 'wrong'}, 0, 1),
+    ({'cameraSerialNumber': 'wrong'}, 0, 1),
+    ({'cameraModel': 'Model-B', 'cameraSerialNumber': '00123'}, 0, 1),
+])
+def test_hamamatsu_startup_identity_selection(monkeypatch, selectors, expected, enumerate_calls):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    opened, enumerated = [], []
+
+    def enumerate_cameras():
+        enumerated.append(True)
+        return [(0, 'Model-B', 'S/N: 456'), (1, 'Model-A', 'S/N: 00123')]
+
+    def open_camera(index):
+        opened.append(index)
+        return _FakeCamera('test')
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', enumerate_cameras)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    info = _info()
+    info.managerProperties.update(selectors)
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert opened == [expected]
+        assert len(enumerated) == enumerate_calls
+        assert manager._cameraId == 0
+        assert manager.runtimeMode is DeviceRuntimeMode.REAL
+    finally:
+        manager.close()
+
+
+def test_hamamatsu_reconnect_resolves_identity_again(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    inventory = [(0, 'A', '001'), (1, 'B', '002')]
+    opened = []
+
+    def open_camera(index):
+        opened.append(index)
+        return _FakeCamera('test')
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    info = _info()
+    info.managerProperties['cameraSerialNumber'] = '001'
+    manager = HamamatsuManager(info, 'Orca')
+    host = _LifecycleHost()
+    manager._bindDetectorLifecycleHost(host, 'Orca')
+    try:
+        inventory[:] = [(0, 'B', '002'), (1, 'A', '001')]
+        assert manager.getDeviceLifecycle().reconnect().success
+        assert opened == [0, 1]
+        assert manager._cameraId == 0
+    finally:
+        manager.close()
+
+
+def test_hamamatsu_identity_query_error_falls_back_then_mock_if_open_fails(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    opened = []
+
+    def fail_enumeration():
+        raise RuntimeError('identity query unavailable')
+
+    def fail_open(index):
+        opened.append(index)
+        raise RuntimeError('camera unavailable')
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', fail_enumeration)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', fail_open)
+    info = _info(camera_id=1)
+    info.managerProperties['cameraSerialNumber'] = '001'
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert opened == [1]
+        assert isinstance(manager._camera, MockHamamatsu)
+        assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    finally:
+        manager.close()
+
+
+def test_hamamatsu_explicit_mock_bypasses_identity_selection(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+
+    def unexpected(*args):
+        pytest.fail('Explicit mock must not touch DCAM')
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', unexpected)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', unexpected)
+    info = _info(camera_id='mock')
+    info.managerProperties.update(cameraModel='A', cameraSerialNumber='001')
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert isinstance(manager._camera, MockHamamatsu)
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize('selectors, expected_index, method', [
+    ({'cameraModel': 'B'}, 1, 'Model'),
+    ({'cameraSerialNumber': '002'}, 1, 'Serial number'),
+    ({'cameraModel': 'B', 'cameraSerialNumber': '002'}, 1, 'Model + serial number'),
+    ({'cameraListIndex': 0}, 0, 'Camera list index'),
+    ({'cameraListIndex': '1'}, 1, 'Camera list index'),
+    ({'cameraListIndex': '', 'cameraModel': 'B'}, 1, 'Model'),
+    ({'cameraListIndex': None, 'cameraSerialNumber': '002'}, 1, 'Serial number'),
+    ({'cameraListIndex': 0, 'cameraSerialNumber': 'wrong'}, 0, 'Camera list index (fallback)'),
+])
+def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors, expected_index, method):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    from imswitch.imcontrol.model.devices.supervisor import resolveDeviceStatus
+    from imswitch.imcontrol.model.devices import DeviceId
+
+    inventory = [(0, 'A', 'S/N: 001'), (1, 'B', 'S/N: 002')]
+    opened = []
+
+    def open_camera(index):
+        opened.append(index)
+        _, model, identifier = inventory[index]
+        camera = _FakeCamera(model)
+        camera.camera_identifier = identifier
+        return camera
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    info = _info()
+    del info.managerProperties['cameraListIndex']
+    info.managerProperties.update(selectors)
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        def unexpected():
+            pytest.fail('Status must not query DCAM')
+        monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', unexpected)
+        status = resolveDeviceStatus(DeviceId('detector', 'Orca'), manager)
+        assert opened == [expected_index]
+        assert status.connection is DeviceConnectionState.CONNECTED
+        assert f'Connection method: {method}\n' in status.details
+        assert f'DCAM list index: {expected_index}' in status.details
+        assert f'Model: {inventory[expected_index][1]}' in status.details
+        assert f'Serial number / camera ID: {inventory[expected_index][2]}' in status.details
+        assert ('Identity selection failed:' in status.details) == ('fallback' in method)
+    finally:
+        manager.close()
+
+
+@pytest.mark.parametrize('selectors', [
+    {}, {'cameraListIndex': '   '}, {'cameraModel': 'wrong'},
+    {'cameraSerialNumber': 'wrong'}, {'cameraListIndex': None, 'cameraModel': 'wrong'},
+    {'cameraModel': 'A'},  # ambiguous
+])
+def test_hamamatsu_no_index_does_not_guess(monkeypatch, selectors):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: [(0, 'A', '001'), (1, 'A', '002')])
+    opened = []
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', lambda index: opened.append(index))
+    info = _info()
+    del info.managerProperties['cameraListIndex']
+    info.managerProperties.update(selectors)
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert not opened
+        assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+        assert manager.connectionState is DeviceConnectionState.ERROR
+        assert 'Connection method:' not in manager.connectionStatusDetails
+    finally:
+        manager.close()
+
+
+def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    inventory = [(0, 'A', '001'), (1, 'B', '002')]
+
+    def open_camera(index):
+        _, model, identifier = inventory[index]
+        camera = _FakeCamera(model)
+        camera.camera_identifier = identifier
+        return camera
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: inventory)
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    info = _info()
+    del info.managerProperties['cameraListIndex']
+    info.managerProperties['cameraSerialNumber'] = '001'
+    manager = HamamatsuManager(info, 'Orca')
+    manager._bindDetectorLifecycleHost(_LifecycleHost(), 'Orca')
+    try:
+        assert 'DCAM list index: 0' in manager.connectionStatusDetails
+        inventory[:] = [(0, 'B', '002'), (1, 'A', '001')]
+        assert manager.getDeviceLifecycle().reconnect().success
+        assert 'DCAM list index: 1' in manager.connectionStatusDetails
+        inventory[:] = [(0, 'B', '002')]
+        assert not manager.getDeviceLifecycle().reconnect().success
+        assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+        assert 'DCAM list index:' not in manager.connectionStatusDetails
+        assert 'no fallback cameraListIndex configured' in manager.connectionStatusDetails
+    finally:
+        manager.close()

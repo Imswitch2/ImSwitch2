@@ -313,11 +313,12 @@ def test_hamamatsu_vendor_dict_is_an_object_with_no_sub_keys(extractions):
     assert not any(key.startswith("hamamatsu.") for key in props)
 
 
-def test_camera_list_index_is_a_union_from_the_examples(extractions):
-    """int in some shipped setups, "mock" in others -- so the widget is a text box."""
+def test_camera_list_index_is_optional_in_code(extractions):
+    """The optional blank default is a string; the override keeps the union widget."""
     spec = extractions["HamamatsuManager"].properties["cameraListIndex"]
-    assert spec.kind == [ex.KIND_INTEGER, ex.KIND_STRING]
-    assert spec.constraint is None, "a union from usage is never a constraint"
+    assert spec.required == ex.OPTIONAL
+    assert spec.kind == ex.KIND_STRING
+    assert spec.constraint is None
 
 
 # ── the snapshot ──────────────────────────────────────────────────────────

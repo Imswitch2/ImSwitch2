@@ -2775,6 +2775,13 @@ class PropertyEditor(QWidget):
 
         # Validate required fields
         warnings = []
+        manager_schema = _plugin_schema_for_manager(mgr) or {}
+        if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
+            if not any(v is not None and str(v).strip() for v in (
+                props.get("cameraListIndex"), props.get("cameraModel"),
+                props.get("cameraSerialNumber"),
+            )):
+                warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):
             if f["req"]:
                 v = new_device.get(f["key"]) if f in schema.get("top", []) else props.get(f["key"])

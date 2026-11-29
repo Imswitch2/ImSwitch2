@@ -241,10 +241,10 @@ class DeviceManagerStatusMixin:
         return (self.connectionState, self.runtimeMode, self.connectionStatusSummary,
                 self.connectionStatusDetails, self.connectionFailureKind)
 
-    def _setConnected(self, summary: str | None = None) -> None:
+    def _setConnected(self, summary: str | None = None, *, details: str | None = None) -> None:
         self._deviceRuntimeMode = DeviceRuntimeMode.REAL
         self._setConnectionState(
-            DeviceConnectionState.CONNECTED, summary=summary
+            DeviceConnectionState.CONNECTED, summary=summary, details=details
         )
 
     def _setDisconnected(self, summary: str | None = None) -> None:

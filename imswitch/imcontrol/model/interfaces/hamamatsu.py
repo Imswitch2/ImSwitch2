@@ -81,6 +81,7 @@ DCAM_DEFAULT_ARG = 0
 DCAM_IDPROP_EXPOSURETIME = int("0x001F0110", 0)
 
 DCAM_IDSTR_MODEL = int("0x04000104", 0)
+DCAM_IDSTR_CAMERAID = int("0x04000102", 0)
 
 
 # Hamamatsu structures.
@@ -178,6 +179,65 @@ def initDcam():
             )
 
         n_cameras = temp.value
+
+
+def _readCameraIdentityString(camera_id, string_id):
+    """Read a DCAM3 identity string without opening a camera handle."""
+    buf = ctypes.create_string_buffer(256)
+    result = dcam.dcam_getmodelinfo(
+        ctypes.c_int32(camera_id), ctypes.c_int32(string_id),
+        buf, ctypes.c_int(len(buf)),
+    )
+    if result != DCAMERR_NOERROR:
+        return None
+    return buf.value.decode('utf-8', errors='replace').strip() or None
+
+
+def enumerateCameraIdentities():
+    """Return (index, model, camera ID) for the current DCAM session.
+
+    An unsupported identity query does not prevent reading other cameras or
+    fields. CAMERAID is the SDK's camera ID (usually the serial number, but
+    some cameras return a bus-specific ID instead).
+    """
+    with _dcam_state_lock:
+        initDcam()
+        return [
+            (index, _readCameraIdentityString(index, DCAM_IDSTR_MODEL),
+             _readCameraIdentityString(index, DCAM_IDSTR_CAMERAID))
+            for index in range(n_cameras)
+        ]
+
+
+def _normalizeCameraSerial(value):
+    """Accept the bare serial or the DCAM 'S/N: ...' spelling; keep zeros."""
+    value = (value or '').strip()
+    if value[:4].casefold() == 's/n:':
+        value = value[4:].strip()
+    return value.casefold()
+
+
+def resolveCameraIndex(identities, *, model='', serial=''):
+    """Return the unique matching index; raise on no/ambiguous match.
+
+    All supplied criteria must match exactly (ignoring case and surrounding
+    whitespace). The caller decides whether to fall back to a configured index.
+    """
+    model = (model or '').strip().casefold()
+    serial = _normalizeCameraSerial(serial)
+    if not model and not serial:
+        raise ValueError('No Hamamatsu identity criteria supplied')
+    matches = [
+        index for index, found_model, found_id in identities
+        if (not model or (found_model or '').strip().casefold() == model)
+        and (not serial or _normalizeCameraSerial(found_id) == serial)
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f'Hamamatsu identity model={model!r}, serial={serial!r}: '
+            f'{len(matches)} matching cameras (indices {matches})'
+        )
+    return matches[0]
 
 
 def resetDcamSessionSingleCamera():
@@ -310,6 +370,13 @@ class HamamatsuCamera:
         self.camera_handle = ctypes.c_void_p(0)
         try:
             self.camera_model = self.getModelInfo(camera_id)
+            self.camera_identifier = None
+            try:
+                self.camera_identifier = _readCameraIdentityString(camera_id, DCAM_IDSTR_CAMERAID)
+            except Exception:
+                # Some legacy DCAM drivers do not expose CAMERAID. A missing
+                # diagnostic identifier must not break an index-only connection.
+                pass
             self.checkStatus(
                 dcam.dcam_open(
                     ctypes.byref(self.camera_handle),

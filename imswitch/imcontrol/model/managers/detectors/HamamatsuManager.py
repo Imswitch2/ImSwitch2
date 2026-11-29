@@ -123,7 +123,14 @@ class HamamatsuManager(DetectorManager):
 
     - ``cameraListIndex`` -- the camera's index in the Hamamatsu camera list
       (list indexing starts at 0); set this to an invalid value, e.g. the
-      string "mock" to load a mocker
+      string "mock" to load a mocker. Also used as a fallback if identity
+      selection fails.
+    - ``cameraModel`` -- optional DCAM model string (empty disables matching).
+    - ``cameraSerialNumber`` -- optional DCAM camera ID/serial string (empty
+      disables matching). Both supplied criteria must match a unique camera;
+      otherwise log a warning and use cameraListIndex if supplied. At least
+      one nonempty selector is required; without a fallback index a failed
+      identity match uses the normal mock-on-failure path.
     - ``hamamatsu`` -- dictionary of DCAM API properties to pass to the driver
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
@@ -141,7 +148,10 @@ class HamamatsuManager(DetectorManager):
         self.__logger = initLogger(self, instanceName=name)
         self.__name = name
 
-        self._cameraId = detectorInfo.managerProperties['cameraListIndex']
+        self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
+        self._cameraSelection = None
+        self._cameraModelSelector = detectorInfo.managerProperties.get('cameraModel', '')
+        self._cameraSerialSelector = detectorInfo.managerProperties.get('cameraSerialNumber', '')
         # Iterated with .items() so config-editor extraction sees the vendor
         # dict as an object (a plain dict(...) copy hides that).
         self._startupCameraProperties = dict(
@@ -882,8 +892,67 @@ class HamamatsuManager(DetectorManager):
         return discovered
 
     def _makeRealCamera(self):
-        from imswitch.imcontrol.model.interfaces.hamamatsu import HamamatsuCameraMR
-        return HamamatsuCameraMR(self._cameraId)
+        from imswitch.imcontrol.model.interfaces.hamamatsu import (
+            HamamatsuCameraMR, enumerateCameraIdentities, resolveCameraIndex,
+        )
+        self._cameraSelection = None
+        index = self._cameraId
+        has_index = index is not None and bool(str(index).strip())
+        model = self._cameraModelSelector or ''
+        serial = self._cameraSerialSelector or ''
+        if isinstance(model, str):
+            model = model.strip()
+        if isinstance(serial, str):
+            serial = serial.strip()
+        method = 'Camera list index'
+        warning = None
+        if model or serial:
+            try:
+                identities = enumerateCameraIdentities()
+                self.__logger.info(f'DCAM camera inventory (index, model, ID): {identities!r}')
+                index = resolveCameraIndex(identities, model=model, serial=serial)
+            except Exception as exc:
+                if not has_index:
+                    raise RuntimeError(
+                        f'Hamamatsu identity selection failed: {exc}; '
+                        'no fallback cameraListIndex configured.'
+                    ) from exc
+                method = 'Camera list index (fallback)'
+                warning = f'Identity selection failed: {exc}'
+                self.__logger.warning(
+                    f'{warning}; falling back to configured cameraListIndex={index!r}. '
+                    'Verify the physical camera assignment before acquisition.'
+                )
+            else:
+                method = ('Model + serial number' if model and serial else
+                          'Model' if model else 'Serial number')
+                self.__logger.info(
+                    f'Hamamatsu identity matched DCAM index {index} '
+                    f'(configured cameraListIndex={self._cameraId!r})'
+                )
+        elif not has_index:
+            raise ValueError('Configure at least one of cameraListIndex, cameraModel or cameraSerialNumber.')
+        # A union text field may save a newly typed index as a numeric string.
+        # Keep the configuration untouched; only normalize the value for DCAM.
+        if isinstance(index, str) and index.strip().lstrip('+-').isdigit():
+            index = int(index)
+        camera = HamamatsuCameraMR(index)
+        self._cameraSelection = (method, index, warning)
+        return camera
+
+    def _setCameraConnected(self, camera, summary):
+        """Publish actual hardware identity and selection method, cached only."""
+        selection = self._cameraSelection
+        method, index, warning = selection or ('Camera list index',
+                                               getattr(camera, 'camera_id', self._cameraId), None)
+        camera_id = getattr(camera, 'camera_identifier', None)
+        details = [f'Connection method: {method}',
+                   f'DCAM list index: {index}',
+                   f'Model: {self._cameraModel(camera)}',
+                   f'Serial number / camera ID: {camera_id or "Unavailable"}']
+        if warning:
+            details.extend((warning, 'Verify the physical camera assignment before acquisition.'))
+        self._setConnected(summary, details='\n'.join(details))
 
     def _makeMockCamera(self):
         from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
@@ -1005,6 +1074,7 @@ class HamamatsuManager(DetectorManager):
             if self._isDcamNoConnectionError(exc):
                 self._dcamSessionStale = True
 
+            self._cameraSelection = None
             self.__logger.warning(f'Hamamatsu hardware reconnect failed: {exc}')
             self._closeCameraBackend(camera)
 
@@ -1030,7 +1100,7 @@ class HamamatsuManager(DetectorManager):
             return False
 
         self._dcamSessionStale = False
-        self._setConnected('Hamamatsu camera reconnected')
+        self._setCameraConnected(camera, 'Hamamatsu camera reconnected')
         self.__logger.info(
             f'Initialized camera, model: {self._cameraModel(camera)}'
         )
@@ -1042,13 +1112,14 @@ class HamamatsuManager(DetectorManager):
             # and nothing to warn about.
             from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
             camera = MockHamamatsu()
+            self._setMockActive('Mock camera configured')
             self.__logger.info(f'Initialized mock camera, model: {camera.camera_model}')
             return camera
         try:
             if str(cameraId).strip().lower().startswith('mock'):
                 raise RuntimeError('Mock camera configured')
             camera = self._makeRealCamera()
-            self._setConnected("Hamamatsu camera initialized")
+            self._setCameraConnected(camera, "Hamamatsu camera initialized")
         except Exception as e:
             if not str(cameraId).strip().lower().startswith('mock'):
                 self.__logger.warning(

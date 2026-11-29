@@ -288,7 +288,13 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - Meaning
    * - ``cameraListIndex``
      - int or str
-     - Index of the camera in the DCAM-enumerated list (0-based).  Set to an invalid value (e.g. ``"mock"``) to force the mock fallback.
+     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"mock"`` forces simulation even when an identity is supplied.
+   * - ``cameraModel``
+     - str
+     - Optional exact DCAM model name, e.g. ``"C13440-20CU"``.
+   * - ``cameraSerialNumber``
+     - str
+     - Optional DCAM camera ID/serial number, e.g. ``"001234"`` or ``"S/N: 001234"``. Use a string to preserve leading zeros.
    * - ``hamamatsu``
      - dict
      - Dictionary of DCAM API property name → value pairs applied via ``setPropertyValue`` at startup.
@@ -296,7 +302,23 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - object or null
      - Simulation only (mock camera on a simulated NI-DAQ): the frames show the synthetic sample (cells and beads) under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Without it the mock frames are uniform noise.
 
-``cameraListIndex`` and ``hamamatsu`` are **required**; ``mockSample`` defaults to ``null``.
+``hamamatsu`` is **required**, along with at least one nonempty selector:
+``cameraListIndex``, ``cameraModel`` or ``cameraSerialNumber``.
+The index can be omitted or left blank for identity-only selection;
+``mockSample`` defaults to ``null``.
+Both identity fields default to an empty string (disabled). At startup and
+reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
+If one or both identity fields are set, it requires a unique match of all
+supplied fields (case-insensitive, with surrounding whitespace ignored).
+Missing, ambiguous or unreadable identities produce a warning and use the
+configured list index instead, if supplied. With no fallback index, or if
+opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
+check the log and physical assignment before acquiring data. DCAM may expose a
+bus-specific ID rather than a serial on some models. Reconnection uses the current
+DCAM session; this does not change the existing multi-camera reset restriction.
+Hardware Status shows the actual connection method, resolved index, model and
+DCAM camera ID (when available), including warnings for index fallback. The
+information is cached on connection/reconnection, not queried by the status UI.
 
 **Low-level dependencies**
 
