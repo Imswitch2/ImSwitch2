@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.devices import (
     DeviceConnectionState,
     DeviceRelationKind,
@@ -214,20 +215,20 @@ class HardwareStatusWidget(Widget):
 
         self.operationLabel = QtWidgets.QLabel("")
         self.operationLabel.setWordWrap(True)
-        self.reconnectButton = QtWidgets.QPushButton("Reconnect")
+        self.reconnectButton = QtWidgets.QPushButton("Reconnect", icon=instrumentIcon('connect'))
         self.reconnectButton.setEnabled(False)
         self.reconnectButton.clicked.connect(self._requestReconnect)
-        self.connectButton = QtWidgets.QPushButton("Connect")
+        self.connectButton = QtWidgets.QPushButton("Connect", icon=instrumentIcon('connect'))
         self.connectButton.setEnabled(False)
         self.connectButton.clicked.connect(self._requestConnect)
-        self.disconnectButton = QtWidgets.QPushButton("Disconnect")
+        self.disconnectButton = QtWidgets.QPushButton("Disconnect", icon=instrumentIcon('disconnect'))
         self.disconnectButton.setEnabled(False)
         self.disconnectButton.clicked.connect(self._requestDisconnect)
-        self.probeButton = QtWidgets.QPushButton("Check")
+        self.probeButton = QtWidgets.QPushButton("Check", icon=instrumentIcon('apply'))
         self.probeButton.setEnabled(False)
         self.probeButton.setToolTip("Ask the device whether it is still there (nothing is replaced).")
         self.probeButton.clicked.connect(self._requestProbe)
-        self.refreshButton = QtWidgets.QPushButton("Refresh")
+        self.refreshButton = QtWidgets.QPushButton("Refresh", icon=instrumentIcon('refresh'))
         self.refreshButton.clicked.connect(self.sigRefreshRequested)
 
         self.tree = QtWidgets.QTreeWidget()

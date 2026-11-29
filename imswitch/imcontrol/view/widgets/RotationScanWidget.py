@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets, QtGui
 import os
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from imswitch.imcommon.model import dirtools, initLogger
 from .basewidgets import Widget
@@ -56,9 +57,9 @@ class RotationScanWidget(Widget):
         self.pars['LoadCalibrateEdit'].setCurrentIndex(0)
 
         self.pars['ActivateButton'] = guitools.BetterPushButton('Activate during scan')
-        self.pars['CalibrateButton'] = guitools.BetterPushButton('Calibrate polarization')
-        self.pars['SaveCalibrationButton'] = guitools.BetterPushButton('Save calibration')
-        self.pars['LoadCalibrationButton'] = guitools.BetterPushButton('Load calibration')  # we have a drop down list, but still need to load
+        self.pars['CalibrateButton'] = guitools.BetterPushButton('Calibrate polarization', icon=instrumentIcon('polarization'))
+        self.pars['SaveCalibrationButton'] = guitools.BetterPushButton('Save calibration', icon=instrumentIcon('save'))
+        self.pars['LoadCalibrationButton'] = guitools.BetterPushButton('Load calibration', icon=instrumentIcon('open-folder'))  # we have a drop down list, but still need to load
 
         # Parameters for calibration routine
         self.pars['CalibrationPrompt'] = QtWidgets.QLineEdit('')
@@ -113,7 +114,7 @@ class RotationScanWidget(Widget):
         self.pars['PolPositionEdit'].setReadOnly(True)
         self.pars['PolPositionUnit'] = QtWidgets.QLabel('deg')
 
-        self.pars['ManualButton'] = guitools.BetterPushButton('Start manual scan')
+        self.pars['ManualButton'] = guitools.BetterPushButton('Start manual scan', icon=instrumentIcon('play'))
         self.pars['PlusButton'] = guitools.BetterPushButton('+')
         self.pars['PlusButton'].setEnabled(False)  # Disable by default
         self.pars['MinusButton'] = guitools.BetterPushButton('-')

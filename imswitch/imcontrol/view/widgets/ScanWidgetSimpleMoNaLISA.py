@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 
 from imswitch.imcontrol.model.monalisa_profiles import (
@@ -541,7 +541,7 @@ class MoNaLISAView(ScanCloakView):
         )
         self.profileDefaultsButton.clicked.connect(self._requestUpdateProfileDefaults)
 
-        self.setupButton = QtWidgets.QPushButton('Setup…')
+        self.setupButton = QtWidgets.QPushButton('Setup…', icon=instrumentIcon('settings'))
         self.setupButton.setToolTip('Edit and persist all SimpleMoNaLISA setup parameters.')
         self.setupButton.clicked.connect(self.sigSetupEditRequested.emit)
 
@@ -660,7 +660,7 @@ class MoNaLISAView(ScanCloakView):
         self.cameraReadoutInfo.setFont(info_font)
         self.cameraReadoutStatus = QtWidgets.QLabel('')
         self.cameraReadoutStatus.setFont(info_font)
-        self.cameraReadoutAutoButton = QtWidgets.QPushButton('Auto')
+        self.cameraReadoutAutoButton = QtWidgets.QPushButton('Auto', icon=instrumentIcon('settings'))
         self.cameraReadoutAutoButton.setMaximumWidth(58)
         self.cameraReadoutAutoButton.setToolTip(
             'Set this profile camera readout automatically from the current detector '

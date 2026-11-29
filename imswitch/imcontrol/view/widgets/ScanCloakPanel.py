@@ -8,9 +8,9 @@ what the pages show is kept in step by the controller, not here.
 
 from __future__ import annotations
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 
 SIMPLE = 'simple'
@@ -207,8 +207,8 @@ class ScanCloakPanel(Widget):
         self.saveButton.setToolTip('Save this scan; it also opens in the Advanced panel.')
         self.loadButton.clicked.connect(self.backend.sigLoadScanClicked)
         self.saveButton.clicked.connect(self.backend.sigSaveScanClicked)
-        self.simpleButton = QtWidgets.QPushButton('Simple')
-        self.advancedButton = QtWidgets.QPushButton('Advanced')
+        self.simpleButton = QtWidgets.QPushButton('Simple', icon=instrumentIcon('list'))
+        self.advancedButton = QtWidgets.QPushButton('Advanced', icon=instrumentIcon('settings'))
         self.simpleButton.setToolTip('The simple panel.')
         self.advancedButton.setToolTip('The full Advanced scan panel, on the same scan.')
         group = QtWidgets.QButtonGroup(self)

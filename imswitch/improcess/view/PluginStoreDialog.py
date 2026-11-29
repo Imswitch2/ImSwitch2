@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.plugins import plugin_store as store
 
 _STATUS_TEXT = {
@@ -55,13 +56,13 @@ class PluginStoreDialog(QtWidgets.QDialog):
         layout.addWidget(self.table)
 
         buttons = QtWidgets.QHBoxLayout()
-        repo_btn = QtWidgets.QPushButton("Open repository...")
+        repo_btn = QtWidgets.QPushButton("Open repository...", icon=instrumentIcon('open-folder'))
         repo_btn.clicked.connect(
             lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(store.REPO_URL))
         )
-        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn = QtWidgets.QPushButton("Refresh", icon=instrumentIcon('refresh'))
         refresh_btn.clicked.connect(self._refresh)
-        close_btn = QtWidgets.QPushButton("Close")
+        close_btn = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(repo_btn)
         buttons.addStretch()

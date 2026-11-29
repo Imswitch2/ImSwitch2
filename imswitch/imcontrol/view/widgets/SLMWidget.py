@@ -1,4 +1,5 @@
 import numpy as np
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.docks import titledDock
 import pyqtgraph as pg
 from pyqtgraph.parametertree import ParameterTree
@@ -121,7 +122,7 @@ class SLMWidget(Widget):
         # Button for showing SLM display and spinbox for monitor selection
         self.slmDisplayLayout = QtWidgets.QHBoxLayout()
 
-        self.slmDisplayButton = guitools.BetterPushButton('Show SLM display (fullscreen)')
+        self.slmDisplayButton = guitools.BetterPushButton('Show SLM display (fullscreen)', icon=instrumentIcon('preview'))
         self.slmDisplayButton.setCheckable(True)
         self.slmDisplayButton.toggled.connect(self.sigSLMDisplayToggled)
         self.slmDisplayLayout.addWidget(self.slmDisplayButton, 1)
@@ -134,7 +135,7 @@ class SLMWidget(Widget):
         self.slmDisplayLayout.addWidget(self.slmMonitorBox)
 
         # Button to apply changes
-        self.applyChangesButton = guitools.BetterPushButton('Apply changes')
+        self.applyChangesButton = guitools.BetterPushButton('Apply changes', icon=instrumentIcon('apply'))
         # self.paramtreeDockArea.addWidget(self.applyChangesButton, 'bottom', abertreeDock)
 
         # Control panel with most buttons
@@ -188,19 +189,19 @@ class SLMWidget(Widget):
         self.controlPanel.incrementInterfaceLayout.addWidget(self.controlPanel.incrementSpinBox)
 
         # Buttons for saving, loading, and controlling the various phase patterns
-        self.controlPanel.saveButton = guitools.BetterPushButton("Save")
-        self.controlPanel.loadButton = guitools.BetterPushButton("Load")
+        self.controlPanel.saveButton = guitools.BetterPushButton("Save", icon=instrumentIcon('save'))
+        self.controlPanel.loadButton = guitools.BetterPushButton("Load", icon=instrumentIcon('open-folder'))
 
-        self.controlPanel.donutButton = guitools.BetterPushButton("Donut")
-        self.controlPanel.tophatButton = guitools.BetterPushButton("Tophat")
+        self.controlPanel.donutButton = guitools.BetterPushButton("Donut", icon=instrumentIcon('donut'))
+        self.controlPanel.tophatButton = guitools.BetterPushButton("Tophat", icon=instrumentIcon('tophat'))
 
-        self.controlPanel.blackButton = guitools.BetterPushButton("No mask")
-        self.controlPanel.gaussianButton = guitools.BetterPushButton("Gaussian")
+        self.controlPanel.blackButton = guitools.BetterPushButton("No mask", icon=instrumentIcon('mask'))
+        self.controlPanel.gaussianButton = guitools.BetterPushButton("Gaussian", icon=instrumentIcon('gaussian'))
 
-        self.controlPanel.halfButton = guitools.BetterPushButton("Half pattern")
-        self.controlPanel.quadrantButton = guitools.BetterPushButton("Quad pattern")
-        self.controlPanel.hexButton = guitools.BetterPushButton("Hex pattern")
-        self.controlPanel.splitbullButton = guitools.BetterPushButton("Split pattern")
+        self.controlPanel.halfButton = guitools.BetterPushButton("Half pattern", icon=instrumentIcon('half-pattern'))
+        self.controlPanel.quadrantButton = guitools.BetterPushButton("Quad pattern", icon=instrumentIcon('quad-pattern'))
+        self.controlPanel.hexButton = guitools.BetterPushButton("Hex pattern", icon=instrumentIcon('hex-pattern'))
+        self.controlPanel.splitbullButton = guitools.BetterPushButton("Split pattern", icon=instrumentIcon('split-pattern'))
 
         # Defining layout
         self.controlPanel.arrowsFrame = QtWidgets.QFrame()

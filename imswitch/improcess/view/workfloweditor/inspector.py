@@ -16,6 +16,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.workfloweditor.catalog import PROCESSOR
 from imswitch.improcess.model.workfloweditor.nodes import code_name, kinds_of, save_file_name, title_of
 from imswitch.improcess.workflows.sources import SOURCE_KINDS
@@ -315,7 +316,7 @@ class Inspector(QtWidgets.QScrollArea):
         path_edit.editingFinished.connect(lambda: self._edit(
             "Change the recording", lambda: self._document.set_source(sid, path=path_edit.text().strip() or None),
             structural=True))
-        browse = QtWidgets.QPushButton("Browse…")
+        browse = QtWidgets.QPushButton("Browse…", icon=instrumentIcon('open-folder'))
         browse.clicked.connect(self._browse_source)
         path_layout.addWidget(self.path_edit, 1)
         path_layout.addWidget(browse)
@@ -383,7 +384,7 @@ class Inspector(QtWidgets.QScrollArea):
             row.addWidget(QtWidgets.QLabel(
                 f"Within {len(rois)} ROI(s), {restriction.get('mode', '?')}"
                 + (" (by reference: cannot run)" if restriction.get("by_reference") else "")), 1)
-            clear = QtWidgets.QPushButton("Clear")
+            clear = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
             clear.clicked.connect(lambda: self._edit("Clear the ROI restriction",
                                                      lambda: self._document.set_restriction(self._step_id, None),
                                                      structural=True))
@@ -483,7 +484,7 @@ class Inspector(QtWidgets.QScrollArea):
         row.addRow("Output ports", self.ports_edit)
         layout.addLayout(row)
         buttons = QtWidgets.QHBoxLayout()
-        load = QtWidgets.QPushButton("Load snippet…")
+        load = QtWidgets.QPushButton("Load snippet…", icon=instrumentIcon('open-folder'))
         load.setToolTip("Replace the code and ports with a saved snippet (ImSwitch ships a few recipes)")
         load.clicked.connect(self._load_snippet)
         buttons.addWidget(load)

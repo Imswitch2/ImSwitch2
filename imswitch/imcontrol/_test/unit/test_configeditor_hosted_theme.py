@@ -69,7 +69,7 @@ def test_the_window_takes_the_editors_own_theme_inside_imswitch(inside_imswitch)
     window._adopt_dark_theme()
     assert window.styleSheet().endswith(editor._DARK_STYLESHEET)
     assert window.styleSheet().startswith(editor._HOSTED_OVERRIDES)
-    assert window.palette().window().color().name().upper() == "#2B2B2B"
+    assert window.palette().window().color().name().upper() == "#0B1929"
 
 
 def test_the_window_leaves_theming_to_the_standalone_application(app_style_sheet):

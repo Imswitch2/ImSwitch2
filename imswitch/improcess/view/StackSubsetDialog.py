@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.processors._axis_split import (
     axis_labels_for_result,
     axis_scales_for_result,
@@ -120,7 +121,7 @@ class StackSubsetRangesWidget(QtWidgets.QWidget):
         self.copyCheck = QtWidgets.QCheckBox("Copy data")
         self.copyCheck.setChecked(False)
 
-        self.resetButton = QtWidgets.QPushButton("Reset")
+        self.resetButton = QtWidgets.QPushButton("Reset", icon=instrumentIcon('reset'))
         self.resetButton.clicked.connect(self.resetRanges)
 
         source = QtWidgets.QHBoxLayout()

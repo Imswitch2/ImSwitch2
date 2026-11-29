@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from typing import Any, Dict
 
 from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.dockarea.Container import HContainer, VContainer
 from pyqtgraph.dockarea.DockArea import TempAreaWindow
@@ -648,9 +649,9 @@ class ImConMainView(QtWidgets.QMainWindow):
         if self.__dict__.get('_hardwareNoticeLabel') is None:
             self._hardwareNoticeLabel = QtWidgets.QLabel()
             self._hardwareNoticeLabel.setStyleSheet('font-weight: bold;')
-            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026')
+            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026', icon=instrumentIcon('settings'))
             self._hardwareNoticeButton.clicked.connect(self.showHardwareStatus)
-            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss')
+            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss', icon=instrumentIcon('cancel'))
             self._hardwareNoticeDismiss.clicked.connect(self._dismissHardwareNotice)
             bar.addWidget(self._hardwareNoticeLabel, 1)
             bar.addPermanentWidget(self._hardwareNoticeButton)

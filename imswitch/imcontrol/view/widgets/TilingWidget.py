@@ -2,6 +2,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
 from imswitch.imcontrol.view import guitools
@@ -269,7 +270,7 @@ class TilingWidget(Widget):
 
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.startButton = guitools.BetterPushButton('Start Tiling')
+        self.startButton = guitools.BetterPushButton('Start Tiling', icon=instrumentIcon('tiles'))
         self.stopButton = guitools.BetterPushButton('Stop')
         self.stopButton.setEnabled(False)
         self.navigateToggle = QtWidgets.QCheckBox('Navigate on click')
@@ -329,9 +330,9 @@ class TilingWidget(Widget):
         row = QtWidgets.QHBoxLayout()
         self.tuneSegmentationButton = guitools.BetterPushButton(
             'Tune segmentation...'
-        )
+        , icon=instrumentIcon('segmentation'))
         self.tuneSegmentationButton.setEnabled(False)
-        self.runCellTargetingButton = guitools.BetterPushButton('Detect cells')
+        self.runCellTargetingButton = guitools.BetterPushButton('Detect cells', icon=instrumentIcon('segmentation'))
         self.runCellTargetingButton.setEnabled(False)
         row.addWidget(self.tuneSegmentationButton)
         row.addWidget(self.runCellTargetingButton)

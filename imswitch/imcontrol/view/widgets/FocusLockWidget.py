@@ -1,8 +1,8 @@
 import numpy as np
 import pyqtgraph as pg
-from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 from .DetectorSettingsTree import DetectorSettingsTree
@@ -21,7 +21,7 @@ class FocusLockWidget(Widget):
         self.kiLabel = QtWidgets.QLabel('ki')
 
         self.lockButton = guitools.BetterPushButton('Lock')
-        self.lockButton.setIcon(instrumentIcon('focus'))
+        self.lockButton.setIcon(instrumentIcon('lock'))
         self.lockButton.setCheckable(True)
         self.lockButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                       QtWidgets.QSizePolicy.Expanding)
@@ -50,7 +50,7 @@ class FocusLockWidget(Widget):
         # the main View widget's live acquisition. It defaults ON to preserve
         # the historical focus-lock behaviour, but can now be stopped when the
         # focus camera is not needed (for example before reconnecting it).
-        self.cameraAcqButton = guitools.BetterPushButton('Stop Cam')
+        self.cameraAcqButton = guitools.BetterPushButton('Stop Cam', icon=instrumentIcon('camera'))
         self.cameraAcqButton.setCheckable(True)
         self.cameraAcqButton.setChecked(True)
         self.cameraAcqButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
@@ -64,10 +64,10 @@ class FocusLockWidget(Widget):
         self.calibFromEdit = QtWidgets.QLineEdit('-1')
         self.calibToLabel = QtWidgets.QLabel('To (µm)')
         self.calibToEdit = QtWidgets.QLineEdit('1')
-        self.focusCalibButton = guitools.BetterPushButton('Calib')
+        self.focusCalibButton = guitools.BetterPushButton('Calib', icon=instrumentIcon('focus'))
         self.focusCalibButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                             QtWidgets.QSizePolicy.Expanding)
-        self.calibCurveButton = guitools.BetterPushButton('See calib')
+        self.calibCurveButton = guitools.BetterPushButton('See calib', icon=instrumentIcon('graph'))
         self.calibrationDisplay = QtWidgets.QLineEdit('No calibration')
         self.calibrationDisplay.setReadOnly(True)
         self.focusCalibrationWindow = FocusCalibrationWindow()

@@ -303,3 +303,12 @@ and Bordeaux for Stop. Keep a text label beside each acquisition action.
 
 The editable symbols ship in ``imswitch/_data/icons/``. The actual Qt
 widget captures above follow the installed application theme.
+
+The embedded napari viewer uses the same navy panels and eggshell icons.
+Its theme is registered by ImSwitch for its own viewers. Black canvas,
+layer colormaps and contrast limits remain under the viewer's control.
+
+.. image:: ../images/midnight-symbols.svg
+   :alt: ImSwitch instrument, acquisition, processing, file and navigation symbols.
+   :target: ../_images/midnight-symbols.svg
+   :width: 100%

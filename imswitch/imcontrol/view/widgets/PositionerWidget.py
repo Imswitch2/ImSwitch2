@@ -1,5 +1,5 @@
-from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -65,8 +65,8 @@ class PositionerWidget(Widget):
         stepModeLayout.setContentsMargins(0, 0, 0, 0)
         stepModeLayout.setSpacing(0)
 
-        self.pars['CoarseModeButton'] = guitools.BetterPushButton('Coarse')
-        self.pars['FineModeButton'] = guitools.BetterPushButton('Fine')
+        self.pars['CoarseModeButton'] = guitools.BetterPushButton('Coarse', icon=instrumentIcon('stage'))
+        self.pars['FineModeButton'] = guitools.BetterPushButton('Fine', icon=instrumentIcon('crosshair'))
         self.pars['CoarseModeButton'].setObjectName('coarseModeBtn')
         self.pars['FineModeButton'].setObjectName('fineModeBtn')
         self.pars['CoarseModeButton'].setCheckable(True)
@@ -106,7 +106,7 @@ class PositionerWidget(Widget):
         self.grid.addWidget(self.pars['ReferenceButton'], 0, 4, alignment=QtCore.Qt.AlignRight)
         self.pars['ReferenceButton'].clicked.connect(self.sigReferenceClicked.emit)
 
-        self.pars['SettingsButton'] = guitools.BetterPushButton('Settings')
+        self.pars['SettingsButton'] = guitools.BetterPushButton('Settings', icon=instrumentIcon('settings'))
         self.grid.addWidget(self.pars['SettingsButton'], 0, 6, alignment=QtCore.Qt.AlignRight)
         self.pars['SettingsButton'].clicked.connect(self.sigSettingsClicked.emit)
 
@@ -160,7 +160,7 @@ class PositionerWidget(Widget):
 
             if speed:
                 self.pars['Speed'] = QtWidgets.QLabel(f'<strong>{0:.2f} {unit}/s</strong>')
-                self.pars['ButtonSpeedEnter'] = guitools.BetterPushButton('Enter')
+                self.pars['ButtonSpeedEnter'] = guitools.BetterPushButton('Enter', icon=instrumentIcon('apply'))
                 self.pars['SpeedEdit'] = QtWidgets.QLineEdit('1000')
                 self.pars['SpeedUnit'] = QtWidgets.QLabel(f' {unit}/s')
                 self.grid.addWidget(self.pars['Speed'], self.numPositioners, 7)
@@ -256,7 +256,7 @@ class PositionerWidget(Widget):
             axisLabel = QtWidgets.QLabel(f'{positionerName} -- {axis}')
             targetCombo = QtWidgets.QComboBox()
             self._populateReferenceTargetCombo(targetCombo, axisInfo)
-            referenceButton = guitools.BetterPushButton('Reference')
+            referenceButton = guitools.BetterPushButton('Reference', icon=instrumentIcon('stage'))
             referenceButton.clicked.connect(
                 lambda *args, positionerName=positionerName, axis=axis, targetCombo=targetCombo:
                 self.sigReferenceAxisClicked.emit(positionerName, axis, targetCombo.currentData())
@@ -277,8 +277,8 @@ class PositionerWidget(Widget):
 
         actionLayout = QtWidgets.QHBoxLayout()
         actionLayout.addStretch(1)
-        self._referenceAllButton = guitools.BetterPushButton('Reference all')
-        self._referenceAbortButton = guitools.BetterPushButton('Abort')
+        self._referenceAllButton = guitools.BetterPushButton('Reference all', icon=instrumentIcon('stage'))
+        self._referenceAbortButton = guitools.BetterPushButton('Abort', icon=instrumentIcon('halt'))
         self._referenceAbortButton.setEnabled(False)
         self._referenceAllButton.clicked.connect(self.sigReferenceAllClicked.emit)
         self._referenceAbortButton.clicked.connect(self.sigAbortReferenceClicked.emit)

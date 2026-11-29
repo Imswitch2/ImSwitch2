@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -26,8 +27,8 @@ class TriggerScopeLSXYRWidget(Widget):
         self.scannerLabel = QtWidgets.QLabel('LS-XY-RESOLFT scanner')
         self.scannerLabel.setStyleSheet('font-size: 14pt; font-weight: bold')
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
 
         autoStartRecLabel = QtWidgets.QLabel('Auto-start REC')
         autoStartRecLabel.setAlignment(QtCore.Qt.AlignRight)

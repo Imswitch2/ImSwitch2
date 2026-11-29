@@ -3,6 +3,7 @@ import os
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.dockarea import Dock, DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.parametertree import Parameter, ParameterTree
 from qtpy import QtCore, QtGui, QtWidgets
@@ -2300,14 +2301,14 @@ class BtnFrame(QtWidgets.QFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.reconCurrBtn = BetterPushButton('Reconstruct current')
+        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=instrumentIcon('workflow'))
         self.reconCurrBtn.clicked.connect(self.sigReconstuctCurrent)
-        self.quickLoadDataBtn = BetterPushButton('Quick load data')
+        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=instrumentIcon('import'))
         self.quickLoadDataBtn.clicked.connect(self.sigQuickLoadData)
-        self.updateBtn = BetterPushButton('Update reconstruction')
+        self.updateBtn = BetterPushButton('Update reconstruction', icon=instrumentIcon('refresh'))
         self.updateBtn.clicked.connect(self.sigUpdate)
 
-        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction')
+        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction', icon=instrumentIcon('cancel'))
         self.cancelReconstructionBtn.clicked.connect(
             self.sigCancelReconstruction
         )

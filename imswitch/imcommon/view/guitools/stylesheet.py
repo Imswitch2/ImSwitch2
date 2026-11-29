@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import qdarkstyle
 from qdarkstyle import DarkPalette
@@ -39,21 +40,6 @@ def getBaseStyleSheet():
             background-color: #11263B;
         }}
 
-        QTabBar::tab:selected, QMenu::item:selected, QToolButton:checked,
-        QPushButton:hover:enabled {{
-            background-color: #375B79;
-        }}
-
-        QPushButton[scanAction="run"]:enabled {{
-            background-color: #8ADBB7;
-            color: #0B1929;
-        }}
-
-        QPushButton[scanAction="stop"]:enabled {{
-            background-color: #742D43;
-            color: #EEECE5;
-        }}
-
         QComboBox {{
             padding-right: 4px;
             min-width: 40px;
@@ -61,23 +47,6 @@ def getBaseStyleSheet():
 
         QPushButton {{
             min-width: 20px;
-        }}
-
-        QPushButton:disabled {{
-            color: #788D9C;
-        }}
-
-        QPushButton:checked {{
-            background-color: #375B79;
-            border: 2px solid #849FB7;
-        }}
-
-        QPushButton:pressed {{
-            background-color: #262E38;
-        }}
-
-        QScrollArea QWidget QPushButton:disabled {{
-            background-color: {DarkPalette.COLOR_BACKGROUND_4};
         }}
 
         QSplitter {{
@@ -104,7 +73,8 @@ def getBaseStyleSheet():
             min-width: 128px;
         }}
     '''
-    return baseStyleSheet
+    skin = Path(dirtools.DataFileDirs.Root) / 'midnight.qss'
+    return baseStyleSheet + skin.read_text(encoding='utf-8')
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

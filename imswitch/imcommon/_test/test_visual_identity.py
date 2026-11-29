@@ -24,3 +24,33 @@ def test_bundled_typeface_is_selected(qapp):
     finally:
         qapp.setFont(font)
         qapp.setStyleSheet(style)
+
+
+def test_napari_palette_is_local_to_viewer_and_preserves_canvas(qapp):
+    from napari.settings import get_settings
+    from napari.utils.theme import get_theme
+    from imswitch.imcommon.view.guitools.viewer_theme import midnightViewerTheme
+
+    user_theme = get_settings().appearance.theme
+    dark = get_theme('dark')
+    name = midnightViewerTheme()
+    themed = get_theme(name)
+    assert midnightViewerTheme() == name
+    assert themed.background != dark.background
+    assert themed.canvas == dark.canvas
+    assert get_theme('dark') == dark
+    assert get_settings().appearance.theme == user_theme
+
+
+def test_dock_header_rotates_without_reserving_text_width(qtbot):
+    from imswitch.imcommon.view.guitools.docks import titledDock
+
+    dock = titledDock('Detector Settings')
+    qtbot.addWidget(dock)
+    label = dock.label
+    label.setOrientation('horizontal')
+    height = label.sizeHint().height()
+    label.setOrientation('vertical')
+    assert label.minimumSizeHint().width() == height
+    assert label.sizeHint().height() > height
+    assert label.accessibleName() == 'Detector Settings'

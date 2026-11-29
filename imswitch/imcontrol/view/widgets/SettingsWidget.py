@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets, QtGui
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import shortcut
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.view import guitools
@@ -43,7 +44,7 @@ class AdvancedPropertiesWidget(QtWidgets.QWidget):
         layout.addWidget(infoLabel)
         
         # Refresh button
-        self.refreshButton = guitools.BetterPushButton('Refresh Properties')
+        self.refreshButton = guitools.BetterPushButton('Refresh Properties', icon=instrumentIcon('refresh'))
         layout.addWidget(self.refreshButton)
         
         # Properties table
@@ -210,7 +211,7 @@ class AdvancedPropertiesWidget(QtWidgets.QWidget):
             
             # Column 3: Apply button (for writable properties with edit widget)
             if writable and not error and self.table.cellWidget(row, 2):
-                applyBtn = guitools.BetterPushButton('Apply')
+                applyBtn = guitools.BetterPushButton('Apply', icon=instrumentIcon('apply'))
                 applyBtn.setMaximumWidth(60)
                 # Connect with lambda that captures current row
                 applyBtn.clicked.connect(
@@ -344,7 +345,7 @@ class SettingsWidget(Widget):
         self.detectorListBox = QtWidgets.QHBoxLayout()
         self.detectorListLabel = QtWidgets.QLabel('Current detector:')
         self.detectorList = QtWidgets.QComboBox()
-        self.nextDetectorButton = guitools.BetterPushButton('Next')
+        self.nextDetectorButton = guitools.BetterPushButton('Next', icon=instrumentIcon('step'))
         self.nextDetectorButton.hide()
         self.detectorListBox.addWidget(self.detectorListLabel)
         self.detectorListBox.addWidget(self.detectorList, 1)
