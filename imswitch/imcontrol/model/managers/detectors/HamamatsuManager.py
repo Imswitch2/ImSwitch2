@@ -3,8 +3,9 @@ from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices import (
     DeviceId, DeviceLifecycleAction, DeviceLifecycleCapabilities,
     DeviceLifecycleNotSupportedError, DeviceLifecycleResult,
-    DeviceRuntimeMode, HardwareDeviceId,
+    DeviceConnectionState, DeviceRuntimeMode, HardwareDeviceId,
 )
+from imswitch.imcontrol.model.devices.camera_identity import CameraIdentity
 from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
@@ -150,6 +151,8 @@ class HamamatsuManager(DetectorManager):
 
         self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
         self._cameraSelection = None
+        self._currentCameraIdentity = None
+        self._startupRealCamera = False
         self._cameraModelSelector = detectorInfo.managerProperties.get('cameraModel', '')
         self._cameraSerialSelector = detectorInfo.managerProperties.get('cameraSerialNumber', '')
         # Iterated with .items() so config-editor extraction sees the vendor
@@ -227,6 +230,9 @@ class HamamatsuManager(DetectorManager):
             # Built once per process (about a second); not on the first frame.
             threading.Thread(target=mockLattice.sample.texture, daemon=True,
                              name='mock-sample').start()
+
+        if self._startupRealCamera:
+            self._setCameraConnected(self._camera, 'Hamamatsu camera initialized')
 
     _ADVANCED_RECONNECT_EXCLUDED = frozenset({
         'exposure_time', 'trigger_source', 'trigger_mode', 'binning',
@@ -940,18 +946,31 @@ class HamamatsuManager(DetectorManager):
         self._cameraSelection = (method, index, warning)
         return camera
 
+    @property
+    def currentCameraIdentity(self):
+        """Current successfully configured real camera; cached, no SDK access."""
+        if (self._replacingThread is not None or self._camera is None
+                or self.runtimeMode is not DeviceRuntimeMode.REAL
+                or self.connectionState is not DeviceConnectionState.CONNECTED):
+            return None
+        return self._currentCameraIdentity
+
     def _setCameraConnected(self, camera, summary):
         """Publish actual hardware identity and selection method, cached only."""
         selection = self._cameraSelection
         method, index, warning = selection or ('Camera list index',
                                                getattr(camera, 'camera_id', self._cameraId), None)
         camera_id = getattr(camera, 'camera_identifier', None)
+        identity = CameraIdentity.from_dcam(index, getattr(camera, 'camera_model', None), camera_id)
+        self._currentCameraIdentity = identity
         details = [f'Connection method: {method}',
                    f'DCAM list index: {index}',
                    f'Model: {self._cameraModel(camera)}',
                    f'Serial number / camera ID: {camera_id or "Unavailable"}']
         if warning:
             details.extend((warning, 'Verify the physical camera assignment before acquisition.'))
+        if identity.config_updates(self._cameraModelSelector, self._cameraSerialSelector):
+            details.append('The detected camera identity can be imported into your configuration using Config Studio.')
         self._setConnected(summary, details='\n'.join(details))
 
     def _makeMockCamera(self):
@@ -1038,6 +1057,7 @@ class HamamatsuManager(DetectorManager):
             self._replacingThread = None
 
     def _reconnectCameraBackendReplacing(self, replay):
+        self._currentCameraIdentity = None
         oldCamera, self._camera = self._camera, None
 
         if self._configuredForMock:
@@ -1119,7 +1139,7 @@ class HamamatsuManager(DetectorManager):
             if str(cameraId).strip().lower().startswith('mock'):
                 raise RuntimeError('Mock camera configured')
             camera = self._makeRealCamera()
-            self._setCameraConnected(camera, "Hamamatsu camera initialized")
+            self._startupRealCamera = True
         except Exception as e:
             if not str(cameraId).strip().lower().startswith('mock'):
                 self.__logger.warning(
@@ -1143,6 +1163,7 @@ class HamamatsuManager(DetectorManager):
         self.close()
 
     def close(self):
+        self._currentCameraIdentity = None
         camera, self._camera = self._camera, None
         if camera is None:
             return

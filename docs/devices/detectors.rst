@@ -320,6 +320,16 @@ Hardware Status shows the actual connection method, resolved index, model and
 DCAM camera ID (when available), including warnings for index fallback. The
 information is cached on connection/reconnection, not queried by the status UI.
 
+When Config Studio is opened from a running ImSwitch, select the Hamamatsu
+camera in the setup actually loaded by that session. **Use detected identity**
+can populate its model and serial number from the cached connected-camera
+identity. The action retains the list index, asks before replacing nonempty
+identity fields, and does not change the running camera or write to disk.
+Review the fields, use Apply Changes, then Save as usual. Only an explicitly
+serial-labelled DCAM camera ID (``S/N: ...``) is imported as a serial number;
+other camera IDs remain visible in Hardware Status. No unavailable field is
+cleared by the import.
+
 **Low-level dependencies**
 
 None.

@@ -582,8 +582,17 @@ def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors,
         assert f'Model: {inventory[expected_index][1]}' in status.details
         assert f'Serial number / camera ID: {inventory[expected_index][2]}' in status.details
         assert ('Identity selection failed:' in status.details) == ('fallback' in method)
+        identity = manager.currentCameraIdentity
+        assert identity.index == expected_index
+        assert identity.model == inventory[expected_index][1]
+        assert identity.camera_id == inventory[expected_index][2]
+        assert identity.serial_number == inventory[expected_index][2][5:]
+        assert ('using Config Studio' in status.details) == bool(
+            identity.config_updates(selectors.get('cameraModel'), selectors.get('cameraSerialNumber'))
+        )
     finally:
         manager.close()
+        assert manager.currentCameraIdentity is None
 
 
 @pytest.mark.parametrize('selectors', [
@@ -611,7 +620,7 @@ def test_hamamatsu_no_index_does_not_guess(monkeypatch, selectors):
 
 def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monkeypatch):
     from imswitch.imcontrol.model.interfaces import hamamatsu
-    inventory = [(0, 'A', '001'), (1, 'B', '002')]
+    inventory = [(0, 'A', 'S/N: 001'), (1, 'B', 'S/N: 002')]
 
     def open_camera(index):
         _, model, identifier = inventory[index]
@@ -628,13 +637,44 @@ def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monke
     manager._bindDetectorLifecycleHost(_LifecycleHost(), 'Orca')
     try:
         assert 'DCAM list index: 0' in manager.connectionStatusDetails
-        inventory[:] = [(0, 'B', '002'), (1, 'A', '001')]
+        assert manager.currentCameraIdentity.index == 0
+        assert manager.currentCameraIdentity.serial_number == '001'
+        inventory[:] = [(0, 'B', 'S/N: 002'), (1, 'A', 'S/N: 001')]
         assert manager.getDeviceLifecycle().reconnect().success
         assert 'DCAM list index: 1' in manager.connectionStatusDetails
-        inventory[:] = [(0, 'B', '002')]
+        assert manager.currentCameraIdentity.index == 1
+        assert manager.currentCameraIdentity.serial_number == '001'
+        inventory[:] = [(0, 'B', 'S/N: 002')]
         assert not manager.getDeviceLifecycle().reconnect().success
         assert manager.runtimeMode is DeviceRuntimeMode.MOCK
         assert 'DCAM list index:' not in manager.connectionStatusDetails
         assert 'no fallback cameraListIndex configured' in manager.connectionStatusDetails
+        assert manager.currentCameraIdentity is None
+    finally:
+        manager.close()
+
+
+def test_hamamatsu_identity_not_published_before_startup_configuration(monkeypatch):
+    camera = _FakeCamera('A')
+    camera.camera_identifier = 'S/N: 001'
+    monkeypatch.setattr(HamamatsuManager, '_makeRealCamera', lambda self: camera)
+    apply_properties = HamamatsuManager._applyCameraProperties
+
+    def observe(manager, backend, properties):
+        assert manager.currentCameraIdentity is None
+        return apply_properties(manager, backend, properties)
+
+    monkeypatch.setattr(HamamatsuManager, '_applyCameraProperties', observe)
+    manager = HamamatsuManager(_info(), 'Orca')
+    try:
+        assert manager.currentCameraIdentity.serial_number == '001'
+    finally:
+        manager.close()
+
+
+def test_explicit_mock_has_no_importable_identity():
+    manager = HamamatsuManager(_info('mock'), 'Orca')
+    try:
+        assert manager.currentCameraIdentity is None
     finally:
         manager.close()

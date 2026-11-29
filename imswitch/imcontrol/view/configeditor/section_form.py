@@ -242,6 +242,7 @@ class FieldWidget(QWidget):
         # -- and none of that is an edit anyone made.
         self._original = current_value
         self._touched = False
+        self._imported_text = False
         self._init_widget(current_value)
         self._watch_for_edits()
 
@@ -424,6 +425,15 @@ class FieldWidget(QWidget):
         """Whether the operator interacted with this field since it was built."""
         return self._touched
 
+    def set_imported_text(self, value: str):
+        """Explicitly edit a string field, even if its old JSON kind was wrong."""
+        if self._def['type'] != 'text' or not isinstance(value, str):
+            raise TypeError('Identity import requires a text field and string value')
+        self._w.setText(value)
+        self._imported_text = True
+        self._touched = True
+        self.sig_edited.emit()
+
     def _pick_path(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select file")
         if path:
@@ -435,6 +445,8 @@ class FieldWidget(QWidget):
         if not self._touched:
             return self._original
         tp = self._def["type"]
+        if self._imported_text:
+            return self._w.text().strip()
         if tp == "bool":
             return self._w.isChecked()
         if tp == "bool_auto":
