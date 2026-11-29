@@ -22,12 +22,13 @@ from imswitch.imcontrol.controller.CommunicationChannel import CommunicationChan
 from imswitch.imcontrol.controller.MasterController import MasterController
 from imswitch.imcontrol.controller.basecontrollers import ImConWidgetControllerFactory
 from imswitch.imcontrol.controller.controllers.RecordingController import RecordingController
+from imswitch.imcontrol.model.setupfolder import shippedSetupPath
 from imswitch.imcontrol.view import ViewSetupInfo, widgets
 from imswitch.imcontrol.view.widgets.RecordingWidget import RecordingWidget
 
 from .test_beadrec_frame_alignment import CAMERA, IndexFrames
 
-SETUP = 'imswitch/_data/user_defaults/imcontrol_setups/mock/time_tagger/galvo_flim_mock_scan_setup.json'
+SETUP = shippedSetupPath('galvo_flim_mock_scan_setup.json')
 NX, NY = 4, 3
 
 
