@@ -35,15 +35,15 @@ def main():
                              'exactly one subfolder holds. Anything outside the '
                              'setup folder is refused. '
                              f'"{_CHOOSE_SETUP}" asks for it in the setup dialog.')
+    parser.add_argument('--demo', default=None, metavar='NAME',
+                        help='Start on a simulated microscope that ships with ImSwitch, '
+                             'for this run only. "python -m imswitch.demo" lists them.')
     parser.add_argument('--gui-stall-seconds', type=float, default=None, metavar='N',
                         help='Diagnostics: when the window has not handled events for N '
                              'seconds, write the stacks of all threads to '
                              'logs/gui_stall.log in the ImSwitch user folder (again every N '
                              'seconds while it lasts). Off by default. Overrides the '
                              'IMSWITCH_GUI_STALL_SECONDS environment variable.')
-    parser.add_argument('--demo', default=None, metavar='NAME',
-                        help='Start on a simulated microscope that ships with ImSwitch, '
-                             'for this run only. "python -m imswitch.demo" lists them.')
     args, _unused = parser.parse_known_args()
     if args.demo is not None and args.setup is not None:
         parser.error('--demo brings its own setup; leave --setup out.')
@@ -61,13 +61,6 @@ def main():
 
     app = prepareApp(scale=args.scale)
 
-    stallSeconds = (args.gui_stall_seconds if args.gui_stall_seconds is not None
-                    else stallThresholdFromEnvironment())
-    if stallSeconds:
-        # Kept referenced for the life of the process: the heartbeat timer and
-        # the watching thread stop when it is collected.
-        stallWatchdog = startGuiStallWatchdog(
-            stallSeconds, os.path.join(dirtools.UserFileDirs.Root, 'logs'))
     if args.demo is not None:
         # After prepareApp, like --setup below, and turned into it: a restart
         # then comes back on the same setup without placing it again.
@@ -78,6 +71,13 @@ def main():
             logger.error(f'--demo: {e}')
             parser.error(f'--demo: {e}')
         sys.argv[1:] = demo.withSetupInsteadOfDemo(sys.argv[1:], args.setup)
+    stallSeconds = (args.gui_stall_seconds if args.gui_stall_seconds is not None
+                    else stallThresholdFromEnvironment())
+    if stallSeconds:
+        # Kept referenced for the life of the process: the heartbeat timer and
+        # the watching thread stop when it is collected.
+        stallWatchdog = startGuiStallWatchdog(
+            stallSeconds, os.path.join(dirtools.UserFileDirs.Root, 'logs'))
 
     if args.setup is not None:
         # After prepareApp: importing imcontrol pulls in the Qt bindings it picks.
