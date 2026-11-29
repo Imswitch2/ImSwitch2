@@ -2,6 +2,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcontrol.view.guitools import BetterPushButton
 from .basewidgets import Widget
+from ._toolbuttons import TRANSPARENT_TOOL_BUTTON_STYLE, makeReloadToolButton
 
 
 _CANCELLED_SETUP_VALUE = object()
@@ -11,18 +12,7 @@ _CAPTURE_CURRENT_SETUP_VALUE = '__imswitch_capture_current_setup_value__'
 class SetupModesWidget(Widget):
     """Compact widget for saving and applying named setup modes."""
 
-    _transparentToolButtonStyle = """
-        QToolButton {
-            border: none;
-            background: transparent;
-        }
-        QToolButton:hover {
-            background: transparent;
-        }
-        QToolButton:pressed {
-            background: transparent;
-        }
-    """
+    _transparentToolButtonStyle = TRANSPARENT_TOOL_BUTTON_STYLE
 
     inspectDialogFontPointSize = 10
 
@@ -135,16 +125,7 @@ class SetupModesWidget(Widget):
         self.infoButton.setFixedSize(18, 18)
         self.infoButton.setToolTip("Open setup mode manager")
         self.infoButton.setStyleSheet(self._transparentToolButtonStyle)
-        self.reloadButton = QtWidgets.QToolButton()
-        self.reloadButton.setIcon(
-            self.style().standardIcon(
-                getattr(QtWidgets.QStyle, "SP_BrowserReload", QtWidgets.QStyle.SP_ArrowRight)
-            )
-        )
-        self.reloadButton.setAutoRaise(True)
-        self.reloadButton.setFixedSize(22, 22)
-        self.reloadButton.setToolTip("Reload selected mode")
-        self.reloadButton.setStyleSheet(self._transparentToolButtonStyle)
+        self.reloadButton = makeReloadToolButton(self, "Reload selected mode")
         self.updateButton = BetterPushButton("Update")
         self.moreButton = QtWidgets.QToolButton()
         self.moreButton.setText("More")
@@ -353,19 +334,7 @@ class SetupModesWidget(Widget):
                     )
                     combo.view().setMouseTracking(True)
                     combo.wheelEvent = lambda event: None
-                    reloadButton = QtWidgets.QToolButton()
-                    reloadButton.setIcon(
-                        self.style().standardIcon(
-                            getattr(
-                                QtWidgets.QStyle, "SP_BrowserReload",
-                                QtWidgets.QStyle.SP_ArrowRight,
-                            )
-                        )
-                    )
-                    reloadButton.setAutoRaise(True)
-                    reloadButton.setFixedSize(22, 22)
-                    reloadButton.setToolTip("Reload selected preset")
-                    reloadButton.setStyleSheet(self._transparentToolButtonStyle)
+                    reloadButton = makeReloadToolButton(self, "Reload selected preset")
                     updateButton = BetterPushButton("Update")
                     row = {
                         "label": label,

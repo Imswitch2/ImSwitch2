@@ -49,7 +49,7 @@ def test_input_validation_and_readback_do_not_change_absolute_entry(qtbot):
     widget.updatePosition('R', 20.0)
     assert widget.getAbsPos('R') == -721.5
     assert row['Position'].text() == '20.00°'
-    row['AbsPosEdit'].setText('')
+    row['AbsPosEdit'].lineEdit().setText('')
     assert not row['AbsButton'].isEnabled()
     with pytest.raises(ValueError):
         widget.getAbsPos('R')

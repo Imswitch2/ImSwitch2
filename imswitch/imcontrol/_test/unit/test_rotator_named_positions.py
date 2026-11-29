@@ -236,9 +236,10 @@ def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
     row, manual = widget.rows['HWP'], widget.rows['Manual']
     widget.setRelStepSize('HWP', 0.25)
     widget.setAbsPos('HWP', 17.5)
-    assert widget.viewButton.text() == 'Full View'
+    assert widget.viewButton.text() == 'Focused View'
     assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
     widget.setNamedPositions('HWP', {'a': position('A', 1), 'b': position('B', 10)})
+    widget.finishInitialization()
     widget.setReachedPosition('HWP', 'a', physical=True)
     row._selected = 'b'
     row._refreshPositions()
@@ -248,7 +249,7 @@ def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
     assert buttons['a'].contextMenuPolicy() == QtCore.Qt.NoContextMenu
     assert not manual.manualPanel.isHidden() and not manual.menuButton.isHidden()
     commands = Mock()
-    for signal in (widget.sigMoveAbsClicked, widget.sigMoveRelClicked,
+    for signal in (widget.sigReadPositionClicked, widget.sigMoveAbsClicked, widget.sigMoveRelClicked,
                    widget.sigNamedPositionClicked, widget.sigNamedPositionEdit,
                    widget.sigSetZeroClicked, widget.sigSetSpeedClicked,
                    widget.sigStartContMovClicked, widget.sigStopContMovClicked):
@@ -264,10 +265,12 @@ def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
     assert widget.getRelStepSize('HWP') == 0.25
     assert widget.getAbsPos('HWP') == 17.5
     commands.assert_not_called()
-    # Removing the last position restores controls immediately in Focused View.
+    # Removing the last position forces Full View and explains why.
     widget.setNamedPositions('HWP', {})
     assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
     assert row.positionPanel.isHidden()
+    assert widget.viewButton.text() == 'Focused View'
+    assert not widget.viewWarning.isHidden()
 
 
 def test_continuous_rotation_keeps_stop_accessible_in_focused_view(qtbot):
@@ -277,6 +280,7 @@ def test_continuous_rotation_keeps_stop_accessible_in_focused_view(qtbot):
     qtbot.addWidget(widget)
     widget.addRotator('R', RotatorCapabilities(positionReadback=True, continuousRotation=True))
     widget.setNamedPositions('R', {'a': position('A', 1)})
+    widget.finishInitialization()
     row = widget.rows['R']
     assert row.manualPanel.isHidden()
     widget.updatePosition('R', None, moving=True)
@@ -310,10 +314,274 @@ def test_named_position_rows_fill_width_and_wrap(qtbot):
     for items in rows.values():
         assert items[0].x() == 0 and items[-1].right() == width - 1
         assert max(r.width() for r in items) - min(r.width() for r in items) <= 1
-        assert all(r.height() >= 32 for r in items)
+        assert all(r.height() == layout.itemAt(0).sizeHint().height() for r in items)
         for left, right in zip(items, items[1:]):
             assert right.x() - left.right() - 1 == layout.spacing()
     width = 5 * hint + 4 * layout.spacing() + 13
     layout.setGeometry(QtCore.QRect(0, 0, width, layout.heightForWidth(width)))
     assert len({layout.itemAt(i).geometry().y() for i in range(5)}) == 1
     assert layout.itemAt(4).geometry().right() == width - 1
+
+
+
+def test_focused_view_requires_at_least_one_configured_position(qtbot):
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', FakeMount.capabilities)
+    widget.finishInitialization()
+    assert widget.viewButton.text() == 'Focused View'
+    assert widget.viewWarning.isHidden()
+    widget.viewButton.click()
+    assert widget.viewButton.text() == 'Focused View'
+    assert not widget.viewWarning.isHidden()
+    assert not widget.rows['R'].manualPanel.isHidden()
+    widget.setNamedPositions('R', {'a': position('A', 1)})
+    assert widget.viewWarning.isHidden()
+    assert not widget.rows['R'].manualPanel.isHidden()  # creating first position keeps Full
+    widget.viewButton.click()
+    assert widget.rows['R'].manualPanel.isHidden()
+    widget.setNamedPositions('R', {})
+    assert not widget.rows['R'].manualPanel.isHidden()
+    assert not widget.viewWarning.isHidden()
+
+
+def test_refresh_icon_matches_setup_mode_and_does_not_emit_movement(qtbot):
+    from qtpy import QtWidgets
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+    from imswitch.imcontrol.view.widgets.SetupModesWidget import SetupModesWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', FakeMount.capabilities)
+    widget.addRotator('Unsupported', RotatorCapabilities())
+    widget.setNamedPositions('R', {'a': position('A', 1)})
+    widget.finishInitialization()
+    row = widget.rows['R']
+    refresh = row.readButton
+    assert isinstance(refresh, QtWidgets.QToolButton)
+    assert refresh.autoRaise() and not refresh.icon().isNull()
+    assert refresh.width() == refresh.height() == 22
+    assert refresh.styleSheet() == SetupModesWidget._transparentToolButtonStyle
+    assert not refresh.isHidden() and refresh.isEnabled()
+    assert not widget.rows['Unsupported'].readButton.isEnabled()
+    assert row.controls['Position'].font().bold()
+    assert row.controls['Position'].font().pointSizeF() >= row.controls['Label'].font().pointSizeF()
+    widget.setFullView(True)
+    assert row.readbackPanel.width() == widget.rows['Unsupported'].readbackPanel.width()
+    widget.setFullView(False)
+    movement = Mock()
+    for signal in (widget.sigMoveAbsClicked, widget.sigMoveRelClicked, widget.sigNamedPositionClicked):
+        signal.connect(movement)
+    with qtbot.waitSignal(widget.sigReadPositionClicked) as signal:
+        refresh.click()
+    assert signal.args == ['R']
+    movement.assert_not_called()
+    widget.setRotatorUsable('R', False, 'Disconnected')
+    assert not refresh.isEnabled()
+    widget.setRotatorUsable('R', True)
+    widget.updatePosition('R', None, moving=True)
+    assert not refresh.isEnabled()
+    widget.updatePosition('R', 1.0)
+    assert refresh.isEnabled()
+
+
+def test_read_refreshes_actual_position_without_moving(qtbot, registry):
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    mount = FakeMount(RotatorInfo(managerName='Fake', namedPositions={'a': position('A', 12)}))
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', mount.capabilities)
+    widget.setNamedPositions('R', mount.getNamedPositions())
+    widget.finishInitialization()
+    widget.setAbsPos('R', 22.5)
+    widget.setRelStepSize('R', 0.2)
+    ctrl = RotatorController.__new__(RotatorController)
+    ctrl._master = SimpleNamespace(rotatorsManager={'R': mount})
+    ctrl._widget = widget
+    ctrl._RotatorController__logger = Mock()
+    ctrl._refreshRotatorUsability = Mock()
+    widget.sigReadPositionClicked.connect(ctrl._readFromWidget)
+    mount.measured = 12
+    widget.rows['R'].readButton.click()
+    assert widget.rows['R'].controls['Position'].text() == '12.00°'
+    assert widget.rows['R']._reached == 'a'
+    assert widget.rows['R']._selected is None
+    assert widget.getAbsPos('R') == 22.5 and widget.getRelStepSize('R') == 0.2
+    assert mount.moves == []
+    mount.measured = 14
+    widget.rows['R'].readButton.click()
+    assert widget.rows['R']._reached is None
+    assert mount.moves == []
+
+
+def test_spinboxes_preserve_manual_values_and_reject_out_of_range(qtbot):
+    from qtpy import QtWidgets
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', RotatorCapabilities(positionReadback=True, setSpeed=True))
+    row = widget.rows['R']
+    step, target, speed = (row.controls[key] for key in ('RelStepEdit', 'AbsPosEdit', 'SpeedEdit'))
+    assert isinstance(step, QtWidgets.QDoubleSpinBox)
+    assert isinstance(target, QtWidgets.QDoubleSpinBox)
+    assert step.suffix() == target.suffix() == '°'
+    assert isinstance(speed, QtWidgets.QSpinBox) and speed.suffix() == ' mrpm'
+    widget.setRelStepSize('R', 0.000012345)
+    widget.setAbsPos('R', -721.5)
+    widget.setSpeed('R', 120)
+    assert widget.getRelStepSize('R') == pytest.approx(0.000012345)
+    assert widget.getAbsPos('R') == -721.5
+    assert widget.getSpeed('R') == 120
+    with pytest.raises(ValueError):
+        widget.setRelStepSize('R', -1)
+    with pytest.raises(ValueError):
+        widget.setAbsPos('R', 2e9)
+    with pytest.raises(ValueError):
+        widget.setSpeed('R', -1)
+    assert widget.getAbsPos('R') == -721.5
+    assert widget.getSpeed('R') == 120
+
+
+def test_manual_control_groups_wrap_as_width_changes(qtbot):
+    from qtpy import QtCore
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', FakeMount.capabilities)
+    widget.show()
+    flow = widget.rows['R'].manualGroupsLayout
+    widest = max(flow.itemAt(i).sizeHint().width() for i in range(flow.count()))
+    for width, count_rows in ((2 * widest + flow.spacing() + 4, 1), (widest, 2)):
+        flow.setGeometry(QtCore.QRect(0, 0, width, flow.heightForWidth(width)))
+        assert len({flow.itemAt(i).geometry().y() for i in range(flow.count())}) == count_rows
+
+
+
+def test_focused_readback_adapts_without_rebuilding_controls(qtbot):
+    from qtpy import QtWidgets
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('HWP', FakeMount.capabilities)
+    widget.setNamedPositions('HWP', {str(i): position('Position ' + str(i), i)
+                                      for i in range(4)})
+    widget.finishInitialization()
+    widget.updatePosition('HWP', 1)
+    widget.setReachedPosition('HWP', '1', physical=True)
+    widget.setAbsPos('HWP', 12.5)
+    widget.setRelStepSize('HWP', 0.25)
+    row = widget.rows['HWP']
+    row._selected = '2'
+    buttons = dict(row._buttons)
+    controls = dict(row.controls)
+    commands = Mock()
+    for signal in (widget.sigReadPositionClicked, widget.sigMoveAbsClicked,
+                   widget.sigMoveRelClicked, widget.sigNamedPositionClicked,
+                   widget.sigNamedPositionEdit):
+        signal.connect(commands)
+    widget.show()
+    qtbot.waitUntil(lambda: row.isVisible())
+
+    def direction():
+        return row.readbackPanel.layout().direction()
+
+    def count_rows():
+        return len({row.positionLayout.itemAt(i).geometry().y()
+                    for i in range(row.positionLayout.count())})
+
+    # Use size hints and actual parent margins, not a platform-specific width.
+    flow = row.positionLayout
+    widest = max(flow.itemAt(i).sizeHint().expandedTo(flow.itemAt(i).minimumSize()).width()
+                 for i in range(flow.count()))
+    margins = row.layout().contentsMargins()
+    overhead = (widget.width() - row.contentsRect().width() + margins.left() + margins.right()
+                + 2 * row.layout().spacing() + row._readbackSeparator.sizeHint().width())
+    vertical = row.verticalReadbackWidth()
+    horizontal = (row._readbackHeader.sizeHint().width() + 2
+                  + controls['Position'].sizeHint().width())
+    wide = overhead + horizontal + flow.singleRowWidth() + 16
+    medium = overhead + vertical + 2 * widest + flow.spacing() + 2
+    narrow = overhead + vertical + widest + 2
+
+    for width, expected, rows in (
+            (wide, QtWidgets.QBoxLayout.LeftToRight, 1),
+            (medium, QtWidgets.QBoxLayout.TopToBottom, 2),
+            (narrow, QtWidgets.QBoxLayout.TopToBottom, 4),
+            (wide, QtWidgets.QBoxLayout.LeftToRight, 1)):
+        widget.resize(width, 400)
+        qtbot.waitUntil(lambda: direction() == expected and count_rows() == rows)
+        # A repeated calculation at the same width must not toggle back.
+        row._updateReadbackLayout()
+        row._updateReadbackLayout()
+        assert direction() == expected
+    widget.setFullView(True)
+    assert direction() == QtWidgets.QBoxLayout.TopToBottom
+    widget.setFullView(False)
+    assert direction() == QtWidgets.QBoxLayout.LeftToRight
+    assert row._buttons == buttons and row.controls == controls
+    assert row._selected == '2' and row._reached == '1'
+    assert widget.getAbsPos('HWP') == 12.5 and widget.getRelStepSize('HWP') == 0.25
+    commands.assert_not_called()
+
+
+def test_single_preset_compact_readback_does_not_raise_minimum_width(qtbot):
+    from qtpy import QtWidgets
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('HWP', FakeMount.capabilities)
+    widget.setNamedPositions('HWP', {'a': position('A', 1)})
+    widget.finishInitialization()
+    widget.updatePosition('HWP', 1)
+    row = widget.rows['HWP']
+    widget.show()
+    widget.resize(1000, 300)
+    qtbot.waitUntil(lambda: row._compactReadback)
+    assert row.readbackPanel.minimumWidth() == row.verticalReadbackWidth()
+    assert row.readbackPanel.maximumWidth() > row.readbackPanel.minimumWidth()
+    # Shrink the actual widget, not merely the flow layout. The compact
+    # readback must not lock the dock at its wider preferred size.
+    margins = row.layout().contentsMargins()
+    overhead = (widget.width() - row.contentsRect().width() + margins.left() + margins.right()
+                + 2 * row.layout().spacing() + row._readbackSeparator.sizeHint().width())
+    narrow = overhead + row.verticalReadbackWidth() + row.positionLayout.singleRowWidth() + 2
+    widget.resize(narrow, 300)
+    qtbot.waitUntil(lambda: not row._compactReadback)
+    assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom
+    assert not row.manualPanel.isVisible()
+    assert row.positionLayout.count() == 1
+
+
+def test_focused_readback_rechecks_after_position_and_angle_changes(qtbot):
+    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
+
+    widget = RotatorWidget(None)
+    qtbot.addWidget(widget)
+    widget.addRotator('R', FakeMount.capabilities)
+    widget.setNamedPositions('R', {'a': position('A', 1)})
+    widget.finishInitialization()
+    widget.updatePosition('R', 1)
+    widget.show()
+    widget.resize(600, 300)
+    row = widget.rows['R']
+    qtbot.waitUntil(lambda: row._compactReadback)
+    # Many presets do not fit on one line at the same width.
+    widget.setNamedPositions('R', {str(i): position('Position ' + str(i), i)
+                                   for i in range(20)})
+    assert not row._compactReadback
+    widget.setNamedPositions('R', {'a': position('A', 1)})
+    qtbot.waitUntil(lambda: row._compactReadback)
+    widget.updatePosition('R', None, moving=True)
+    assert not row._compactReadback and not row.manualPanel.isHidden()
+    widget.updatePosition('R', 1, moving=False)
+    qtbot.waitUntil(lambda: row._compactReadback)
+    widget.setNamedPositions('R', {})
+    assert not row._compactReadback and not row.manualPanel.isHidden()

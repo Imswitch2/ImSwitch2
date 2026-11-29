@@ -5,10 +5,11 @@ from qtpy import QtCore, QtGui, QtWidgets
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
+from ._toolbuttons import makeReloadToolButton
 
 
 class PositionFlowLayout(QtWidgets.QLayout):
-    """Wrap preset buttons into equally sized, full-width rows."""
+    """Wrap buttons or control groups into equally sized, full-width rows."""
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -42,6 +43,14 @@ class PositionFlowLayout(QtWidgets.QLayout):
 
     def sizeHint(self):
         return self.minimumSize()
+
+    def singleRowWidth(self):
+        """Width required by the same equal-width rule used by _arrange()."""
+        if not self.items:
+            return 0
+        widest = max(item.sizeHint().expandedTo(item.minimumSize()).width()
+                     for item in self.items)
+        return widest * len(self.items) + self.spacing() * (len(self.items) - 1)
 
     def setGeometry(self, rect):
         super().setGeometry(rect)
@@ -81,7 +90,15 @@ class PositionFlowLayout(QtWidgets.QLayout):
         return y - rect.y() - spacing if rows else 0
 
 
-class RotatorControlRow(QtWidgets.QWidget):
+class AngleSpinBox(QtWidgets.QDoubleSpinBox):
+    """Native spin box with compact formatting and precision for fine steps."""
+
+    def textFromValue(self, value):
+        whole, _, fraction = f'{value:.{self.decimals()}f}'.partition('.')
+        return whole + '.' + fraction.rstrip('0').ljust(2, '0')
+
+
+class RotatorControlRow(QtWidgets.QFrame):
     """One device, with independent controls and explicitly supported operations."""
 
     def __init__(self, name, capabilities, panel):
@@ -98,80 +115,175 @@ class RotatorControlRow(QtWidgets.QWidget):
         self._reached = None
         self._name = name
         self._panel = panel
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        self.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(6, 4, 6, 4)
+        layout.setSpacing(6)
+
+        # Stable, compact readback column. The rest of the row can wrap as the
+        # dock changes width, without reconstructing any of the controls.
+        self.readbackPanel = QtWidgets.QWidget(self)
+        readback = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.TopToBottom,
+                                        self.readbackPanel)
+        # Keep the dock shrinkable even when the readback is horizontal.
+        readback.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
+        self._readbackLayout = readback
+        self._compactReadback = False
+        self._alignedReadbackWidth = 0
+        readback.setContentsMargins(0, 0, 0, 0)
+        readback.setSpacing(1)
         header = QtWidgets.QHBoxLayout()
+        header.setSpacing(2)
+        self._readbackHeader = header
         label = self._add('Label', QtWidgets.QLabel(name), header)
         label.setTextFormat(QtCore.Qt.PlainText)
         font = label.font()
         font.setBold(True)
         label.setFont(font)
+        self.readButton = self._add('ReadButton', makeReloadToolButton(
+            self, 'Read current position from hardware'), header)
+        self.readButton.clicked.connect(lambda: panel.sigReadPositionClicked.emit(name))
+        if not capabilities.positionReadback:
+            self.readButton.setToolTip('Position readback is not supported by this rotator')
         header.addStretch(1)
-        self._add('Position', QtWidgets.QLabel('—°'), header)
+        readback.addLayout(header)
+        angle = self._add('Position', QtWidgets.QLabel('—°'), readback)
+        font = angle.font()
+        font.setBold(True)
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 1.4)
+        else:
+            font.setPixelSize(max(1, round(font.pixelSize() * 1.4)))
+        angle.setFont(font)
+        angle.setTextFormat(QtCore.Qt.PlainText)
+        readback.setAlignment(QtCore.Qt.AlignVCenter)
+        layout.addWidget(self.readbackPanel, 0, QtCore.Qt.AlignVCenter)
+        separator = QtWidgets.QFrame(self)
+        separator.setFrameShape(QtWidgets.QFrame.VLine)
+        separator.setFrameShadow(QtWidgets.QFrame.Sunken)
+        layout.addWidget(separator)
+        self._readbackSeparator = separator
+
+        controlPanel = QtWidgets.QWidget(self)
+        controlsLayout = QtWidgets.QVBoxLayout(controlPanel)
+        controlsLayout.setContentsMargins(0, 0, 0, 0)
+        controlsLayout.setSpacing(4)
+        controlsLayout.setAlignment(QtCore.Qt.AlignVCenter)
+        layout.addWidget(controlPanel, 1)
+        positionBar = QtWidgets.QHBoxLayout()
+        positionBar.setSpacing(3)
+        self.positionPanel = QtWidgets.QWidget(self)
+        self.positionLayout = PositionFlowLayout(self.positionPanel)
+        positionBar.addWidget(self.positionPanel, 1)
+        self.positionPanel.hide()
         self.menuButton = QtWidgets.QToolButton(self)
         self.menuButton.setText('…')
         self.menuButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.menu = QtWidgets.QMenu(self.menuButton)
         self.menuButton.setMenu(self.menu)
         self.menu.aboutToShow.connect(self._populateMenu)
-        header.addWidget(self.menuButton)
-        layout.addLayout(header)
-        self.positionPanel = QtWidgets.QWidget(self)
-        self.positionLayout = PositionFlowLayout(self.positionPanel)
-        layout.addWidget(self.positionPanel)
-        self.positionPanel.hide()
+        positionBar.addWidget(self.menuButton, 0, QtCore.Qt.AlignTop | QtCore.Qt.AlignRight)
+        controlsLayout.addLayout(positionBar)
 
         self.manualPanel = QtWidgets.QWidget(self)
         manualLayout = QtWidgets.QVBoxLayout(self.manualPanel)
         manualLayout.setContentsMargins(0, 0, 0, 0)
-        manual = QtWidgets.QHBoxLayout()
-        self._add('BackButton', guitools.BetterPushButton('−'), manual)
-        self._add('ForwButton', guitools.BetterPushButton('+'), manual)
-        manual.addWidget(QtWidgets.QLabel('Step'))
-        self._angle('RelStepEdit', manual, nonnegative=True)
-        manual.addWidget(QtWidgets.QLabel('°'))
-        manual.addWidget(QtWidgets.QLabel('Abs.'))
-        self._angle('AbsPosEdit', manual)
-        manual.addWidget(QtWidgets.QLabel('°'))
-        self._add('AbsButton', guitools.BetterPushButton('Move'), manual)
-        manualLayout.addLayout(manual)
+        manualLayout.setSpacing(4)
+        manualGroups = QtWidgets.QWidget(self.manualPanel)
+        self.manualGroupsLayout = PositionFlowLayout(manualGroups)
+        step = self._controlGroup(self.manualGroupsLayout, 'Step')
+        self._angle('RelStepEdit', step, nonnegative=True)
+        self._add('BackButton', guitools.BetterPushButton('−'), step)
+        self._add('ForwButton', guitools.BetterPushButton('+'), step)
+        target = self._controlGroup(self.manualGroupsLayout, 'Target')
+        self._angle('AbsPosEdit', target)
+        self._add('AbsButton', guitools.BetterPushButton('Move'), target)
+        manualLayout.addWidget(manualGroups)
         self.controls['BackButton'].clicked.connect(lambda: panel.sigMoveRelClicked.emit(name, -1))
         self.controls['ForwButton'].clicked.connect(lambda: panel.sigMoveRelClicked.emit(name, 1))
         self.controls['AbsButton'].clicked.connect(lambda: panel.sigMoveAbsClicked.emit(name))
 
         if capabilities.setSpeed or capabilities.setZero or capabilities.continuousRotation:
-            advanced = QtWidgets.QHBoxLayout()
+            advancedPanel = QtWidgets.QWidget(self.manualPanel)
+            advanced = PositionFlowLayout(advancedPanel)
             if capabilities.setSpeed:
-                advanced.addWidget(QtWidgets.QLabel('Speed'))
-                speed = self._add('SpeedEdit', QtWidgets.QLineEdit('100'), advanced)
-                validator = QtGui.QIntValidator(0, 2147483647, speed)
-                validator.setLocale(self._numberLocale())
-                speed.setValidator(validator)
-                speed.setMaximumWidth(85)
-                advanced.addWidget(QtWidgets.QLabel('mrpm'))
-                self._add('SetSpeedButton', guitools.BetterPushButton('Set'), advanced)
+                speedRow = self._controlGroup(advanced, 'Speed')
+                speed = self._add('SpeedEdit', QtWidgets.QSpinBox(), speedRow)
+                speed.setLocale(self._numberLocale())
+                speed.setRange(0, 2147483647)
+                speed.setSuffix(' mrpm')
+                speed.setKeyboardTracking(False)
+                speed.setValue(100)
+                self._add('SetSpeedButton', guitools.BetterPushButton('Set'), speedRow)
                 self.controls['SetSpeedButton'].clicked.connect(lambda: panel.sigSetSpeedClicked.emit(name))
-            if capabilities.setZero:
-                self._add('SetZeroButton', guitools.BetterPushButton('Zero'), advanced)
-                self.controls['SetZeroButton'].clicked.connect(lambda: panel.sigSetZeroClicked.emit(name))
-            if capabilities.continuousRotation:
-                self._add('StartMoveButton', guitools.BetterPushButton('Start'), advanced)
-                self._add('StopMoveButton', guitools.BetterPushButton('Stop'), advanced)
-                self.controls['StartMoveButton'].clicked.connect(lambda: panel.sigStartContMovClicked.emit(name))
-                self.controls['StopMoveButton'].clicked.connect(lambda: panel.sigStopContMovClicked.emit(name))
-            advanced.addStretch(1)
-            manualLayout.addLayout(advanced)
-        layout.addWidget(self.manualPanel)
+            if capabilities.setZero or capabilities.continuousRotation:
+                motion = self._controlGroup(advanced, 'Motion')
+                if capabilities.setZero:
+                    self._add('SetZeroButton', guitools.BetterPushButton('Zero'), motion)
+                    self.controls['SetZeroButton'].clicked.connect(lambda: panel.sigSetZeroClicked.emit(name))
+                if capabilities.continuousRotation:
+                    self._add('StartMoveButton', guitools.BetterPushButton('Start'), motion)
+                    self._add('StopMoveButton', guitools.BetterPushButton('Stop'), motion)
+                    self.controls['StartMoveButton'].clicked.connect(lambda: panel.sigStartContMovClicked.emit(name))
+                    self.controls['StopMoveButton'].clicked.connect(lambda: panel.sigStopContMovClicked.emit(name))
+            manualLayout.addWidget(advancedPanel)
+        controlsLayout.addWidget(self.manualPanel)
 
         for key in ('RelStepEdit', 'AbsPosEdit', 'SpeedEdit'):
             if key in self.controls:
-                self.controls[key].textChanged.connect(self.refreshEnabled)
+                self.controls[key].lineEdit().textChanged.connect(self.refreshEnabled)
         self.refreshEnabled()
         self._refreshView()
+
+    def verticalReadbackWidth(self):
+        # Independent of the current layout direction, to avoid feeding a
+        # horizontal size hint back into the shared vertical column width.
+        return max(self._readbackHeader.sizeHint().width(),
+                   self.controls['Position'].sizeHint().width())
+
+    def setAlignedReadbackWidth(self, width):
+        self._alignedReadbackWidth = width
+        self._updateReadbackLayout()
+
+    def _updateReadbackLayout(self):
+        vertical = max(self._alignedReadbackWidth, self.verticalReadbackWidth())
+        horizontal = (self._readbackHeader.sizeHint().width() + 2
+                      + self.controls['Position'].sizeHint().width())
+        layout = self.layout()
+        margins = layout.contentsMargins()
+        # Compute against the row's available width, not the position panel's
+        # current width: switching orientation changes the latter.
+        available = (self.contentsRect().width() - margins.left() - margins.right()
+                     - 2 * layout.spacing()
+                     - self._readbackSeparator.sizeHint().width())
+        compact = (not self._fullView and bool(self._positions) and not self._moving
+                   and horizontal + self.positionLayout.singleRowWidth() <= available)
+        if compact != self._compactReadback:
+            self._compactReadback = compact
+            self._readbackLayout.setDirection(QtWidgets.QBoxLayout.LeftToRight if compact
+                                              else QtWidgets.QBoxLayout.TopToBottom)
+            self._readbackLayout.setSpacing(2 if compact else 1)
+        # The horizontal arrangement is preferred, not a new minimum width.
+        # Otherwise a one-button row could prevent shrinking the entire dock.
+        preferred = horizontal if compact else vertical
+        minimum = min(vertical, preferred)
+        if self.readbackPanel.minimumWidth() != minimum:
+            self.readbackPanel.setMinimumWidth(minimum)
+        if self.readbackPanel.maximumWidth() != preferred:
+            self.readbackPanel.setMaximumWidth(preferred)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._updateReadbackLayout()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._updateReadbackLayout()
 
     def setFullView(self, full):
         self._fullView = bool(full)
         self._refreshView()
+        self._refreshPositions()
 
     def _refreshView(self):
         # Unconfigured devices remain fully usable. During continuous motion,
@@ -198,7 +310,6 @@ class RotatorControlRow(QtWidgets.QWidget):
         for key, pos in self._positions.items():
             button = QtWidgets.QPushButton(pos.label, self.positionPanel)
             button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-            button.setMinimumHeight(32)
             button.clicked.connect(lambda checked=False, key=key: self._choose(key))
             button.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
             button.customContextMenuRequested.connect(lambda point, key=key: self._positionMenu(key))
@@ -220,14 +331,22 @@ class RotatorControlRow(QtWidgets.QWidget):
     def _refreshPositions(self):
         for key, button in self._buttons.items():
             selected, reached = key == self._selected, key == self._reached
-            style = 'font-weight: bold; border: 2px solid #4488cc;' if selected else ''
+            # Same reached-state blue as FlipMirrorWidget. An outline denotes
+            # selection only in Full View, never a confirmed physical position.
             if reached:
-                style += 'background-color: #397447; color: white;'
-            button.setStyleSheet(style)
+                style = ('background-color: rgba(120,180,255,120); '
+                         'border: 1px solid rgba(120,180,255,200);')
+            elif selected and self._fullView:
+                style = 'font-weight: bold; border: 1px solid #4488cc;'
+            else:
+                style = ''
+            if button.styleSheet() != style:
+                button.setStyleSheet(style)
             pos = self._positions[key]
             button.setToolTip(f'{pos.angleDeg:g}°' + (' — selected' if selected else '')
                               + (' — reached' if reached else ''))
             button.setEnabled(self._usable and self._physical and not self._moving)
+        self._updateReadbackLayout()
 
     def _positionMenu(self, key):
         if not self._fullView:
@@ -263,20 +382,36 @@ class RotatorControlRow(QtWidgets.QWidget):
         locale.setNumberOptions(QtCore.QLocale.RejectGroupSeparator)
         return locale
 
+    def _controlGroup(self, flow, title):
+        group = QtWidgets.QWidget(self.manualPanel)
+        group.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        column = QtWidgets.QVBoxLayout(group)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(2)
+        column.addWidget(QtWidgets.QLabel(title))
+        line = QtWidgets.QHBoxLayout()
+        line.setSpacing(3)
+        column.addLayout(line)
+        flow.addWidget(group)
+        return line
+
     def _angle(self, key, layout, *, nonnegative=False):
-        edit = self._add(key, QtWidgets.QLineEdit('0'), layout)
-        validator = QtGui.QDoubleValidator(edit)
-        validator.setLocale(self._numberLocale())
-        if nonnegative:
-            validator.setBottom(0)
-        edit.setValidator(validator)
-        edit.setMaximumWidth(95)
+        edit = self._add(key, AngleSpinBox(), layout)
+        edit.setLocale(self._numberLocale())
+        edit.setDecimals(9)
+        # A deliberately broad, signed multi-turn range, not a 0–360° limit.
+        edit.setRange(0 if nonnegative else -1e9, 1e9)
+        edit.setSuffix('°')
+        edit.setSingleStep(0.1)
+        edit.setKeyboardTracking(False)
         return edit
 
     def refreshEnabled(self, *_):
         for key, control in self.controls.items():
             if key in ('Label', 'Position'):
                 control.setEnabled(self._usable)
+            elif key == 'ReadButton':
+                control.setEnabled(self.capabilities.positionReadback and self._usable and not self._moving)
             elif key == 'StopMoveButton':
                 control.setEnabled(self._usable)
             else:
@@ -310,6 +445,7 @@ class RotatorControlRow(QtWidgets.QWidget):
 class RotatorWidget(Widget):
     """Capability-driven controls for the configured rotation mounts."""
 
+    sigReadPositionClicked = QtCore.Signal(str)
     sigNamedPositionClicked = QtCore.Signal(str, str)
     sigNamedPositionEdit = QtCore.Signal(str, str, str)
     sigMoveRelClicked = QtCore.Signal(str, int)
@@ -326,22 +462,50 @@ class RotatorWidget(Widget):
         # lookup uses the exact device name, not suffixes in this flat mapping.
         self.pars = {}
         self._rowsLayout = QtWidgets.QVBoxLayout(self)
-        self._fullView = False
+        # Until initial device discovery finishes there is no meaningful
+        # Focused View. The controller chooses the startup view once, after
+        # all calibrations have been loaded.
+        self._fullView = True
         header = QtWidgets.QHBoxLayout()
-        header.addStretch(1)
-        self.viewButton = QtWidgets.QPushButton('Full View', self)
+        self.viewWarning = QtWidgets.QLabel(
+            'Focused View requires at least one named position.', self)
+        self.viewWarning.setWordWrap(True)
+        self.viewWarning.setStyleSheet('color: #e6a34e;')
+        self.viewWarning.hide()
+        header.addWidget(self.viewWarning, 1)
+        self.viewButton = QtWidgets.QPushButton('Focused View', self)
         self.viewButton.setToolTip('Switch between named-position controls and full manual/calibration controls.')
         self.viewButton.clicked.connect(lambda: self.setFullView(not self._fullView))
-        header.addWidget(self.viewButton)
+        header.addWidget(self.viewButton, 0, QtCore.Qt.AlignRight)
         self._rowsLayout.addLayout(header)
         self._rowsLayout.addStretch(1)
 
+    def _hasNamedPositions(self):
+        return any(row._positions for row in self.rows.values())
+
+    def finishInitialization(self):
+        """Choose Focused View only after all device calibrations are loaded."""
+        self.setFullView(not self._hasNamedPositions())
+
     def setFullView(self, full):
+        if not full and not self._hasNamedPositions():
+            self.viewWarning.show()
+            full = True
+        else:
+            self.viewWarning.hide()
         self._fullView = bool(full)
         # Button text describes the destination view, not the current view.
         self.viewButton.setText('Focused View' if self._fullView else 'Full View')
         for row in self.rows.values():
             row.setFullView(self._fullView)
+
+    def _alignReadbackColumns(self):
+        # Use actual Qt font/style size hints, including longer names, MOCK
+        # and multi-turn readbacks. Layout hints are independent of fixed width.
+        if self.rows:
+            width = max(row.verticalReadbackWidth() for row in self.rows.values())
+            for row in self.rows.values():
+                row.setAlignedReadbackWidth(width)
 
     def addRotator(self, name, capabilities=None):
         row = RotatorControlRow(name, capabilities or RotatorCapabilities(), self)
@@ -349,9 +513,14 @@ class RotatorWidget(Widget):
         self.rows[name] = row
         self.pars.update({key + name: control for key, control in row.controls.items()})
         self._rowsLayout.insertWidget(self._rowsLayout.count() - 1, row)
+        self._alignReadbackColumns()
 
     def setNamedPositions(self, name, positions):
         self.rows[name].setNamedPositions(positions)
+        if self._hasNamedPositions():
+            self.viewWarning.hide()
+        elif not self._fullView:
+            self.setFullView(False)  # refuse Focused View after last deletion
 
     def setReachedPosition(self, name, key, *, physical):
         self.rows[name].setReachedPosition(key, physical=physical)
@@ -366,18 +535,18 @@ class RotatorWidget(Widget):
         entry = self._entry(name, key)
         if not entry.hasAcceptableInput():
             raise ValueError(f'Invalid {key} for rotator {name}')
-        value = convert(entry.text())
+        entry.interpretText()
+        value = convert(entry.value())
         if not math.isfinite(value):
             raise ValueError(f'Non-finite {key} for rotator {name}')
         return value
 
     def _setNumber(self, name, key, value, convert):
         entry = self._entry(name, key)
-        text = str(value)
-        state, _, _ = entry.validator().validate(text, len(text))
-        if state != QtGui.QValidator.Acceptable or not math.isfinite(convert(text)):
+        value = convert(str(value))
+        if not math.isfinite(value) or not entry.minimum() <= value <= entry.maximum():
             raise ValueError(f'Invalid {key} for rotator {name}: {value}')
-        entry.setText(text)
+        entry.setValue(value)
 
     def getRelStepSize(self, name):
         return self._number(name, 'RelStepEdit', float)
@@ -399,6 +568,7 @@ class RotatorWidget(Widget):
 
     def updatePosition(self, name, position, **kwargs):
         self.rows[name].updatePosition(position, **kwargs)
+        self._alignReadbackColumns()
 
 
 # Copyright (C) 2020-2022 ImSwitch developers

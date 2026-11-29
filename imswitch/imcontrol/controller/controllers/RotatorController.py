@@ -40,6 +40,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             if hasattr(manager, 'getNamedPositions'):
                 self._widget.setNamedPositions(name, manager.getNamedPositions())
 
+        self._widget.finishInitialization()
+        self._widget.sigReadPositionClicked.connect(self._readFromWidget)
         self._widget.sigNamedPositionClicked.connect(self._moveNamedFromWidget)
         self._widget.sigNamedPositionEdit.connect(self._editNamedPosition)
 
@@ -113,6 +115,14 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         except Exception as exc:
             self.__logger.warning(f'Rotator {name}: {exc}')
             self.updatePosition(name)
+            self._refreshRotatorUsability((name,))
+
+    def _readFromWidget(self, name):
+        # Read only: no motion, no calibration edit, no manual target update.
+        self._managerFor(name, 'positionReadback')
+        try:
+            return self.updatePosition(name)
+        finally:
             self._refreshRotatorUsability((name,))
 
     def _moveNamedFromWidget(self, name, positionId):
