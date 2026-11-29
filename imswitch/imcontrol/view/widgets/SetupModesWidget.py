@@ -600,6 +600,7 @@ class SetupModesWidget(Widget):
         controlsTree.setColumnCount(4)
         controlsTree.setHeaderLabels(["Component", "Setting", "Saved value", ""])
         controlsTree.setRootIsDecorated(False)
+        controlsTree.setUniformRowHeights(False)
         controlsTree.setAlternatingRowColors(True)
         controlsTree.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
         controlsTree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
@@ -1480,6 +1481,43 @@ class SetupModesWidget(Widget):
         widgets['stateSummary'].setPlainText('\n'.join(details.get('stateSummary') or []))
         self._populateManagerControls(details.get('controls') or [])
 
+    @staticmethod
+    def _managerControlEditorHeight(editor):
+        """Measure an inline editor, including alternate single-line controls.
+
+        The ROI editor swaps a preset combo for four spin boxes.  Its layout
+        size hint alone only accounts for currently visible widgets, so also
+        consider direct children of horizontal layouts before sizing the row.
+        """
+        editor.ensurePolished()
+        layout = editor.layout()
+        if layout is not None:
+            layout.activate()
+        height = max(editor.sizeHint().height(), editor.minimumSizeHint().height())
+        if isinstance(layout, QtWidgets.QHBoxLayout):
+            margins = layout.contentsMargins()
+            for index in range(layout.count()):
+                child = layout.itemAt(index).widget()
+                if child is not None:
+                    child.ensurePolished()
+                    height = max(
+                        height,
+                        max(child.sizeHint().height(), child.minimumSizeHint().height())
+                        + margins.top() + margins.bottom(),
+                    )
+        return height
+
+    def _sizeManagerEditRow(self, tree, item, editor=None, remove=None):
+        """Keep edit rows comfortably spaced without fixing widget heights."""
+        # Font-relative baseline keeps ordinary text/combo rows consistent,
+        # while editor size hints accommodate larger controls and HiDPI styles.
+        height = tree.fontMetrics().height() + 16
+        if editor is not None:
+            height = max(height, self._managerControlEditorHeight(editor) + 6)
+        if remove is not None:
+            height = max(height, remove.sizeHint().height() + 6)
+        item.setSizeHint(2, QtCore.QSize(0, height))
+
     def _populateManagerControls(self, controls):
         tree = self._setupModeManagerWidgets.get('controlsTree')
         if tree is None:
@@ -1520,6 +1558,7 @@ class SetupModesWidget(Widget):
             tree.addTopLevelItem(item)
             if draft is None:
                 continue
+            editor = None
             if row.get('editable'):
                 editor, getter = self._managerValueEditor(row)
                 if editor is not None:
@@ -1553,6 +1592,7 @@ class SetupModesWidget(Widget):
             remove.clicked.connect(lambda _checked=False, name=component, setting=itemId:
                                    self._removeManagerSetting(name, setting))
             tree.setItemWidget(item, 3, remove)
+            self._sizeManagerEditRow(tree, item, editor, remove)
         tree.setColumnHidden(3, draft is None)
         if draft is not None:
             tree.header().resizeSection(3, 24)
