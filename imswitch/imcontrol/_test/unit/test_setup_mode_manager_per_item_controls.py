@@ -60,12 +60,12 @@ def test_manager_removes_only_one_camera_roi_and_exposes_direct_port_editor(qtbo
         dialog.show()
         QtWidgets.QApplication.processEvents()
         widget._beginManagerEdit()
-        tree = widget._setupModeManagerWidgets['controlsTree']
-        assert tree.topLevelItemCount() == 2
-        assert [tree.topLevelItem(index).text(0) for index in range(2)] == [
+        table = widget._setupModeManagerWidgets['controlsTable']
+        assert table.rowCount() == 2
+        assert [table.item(index, 0).text() for index in range(2)] == [
             'CAM', 'IntermPlaneCam']
         widget._removeManagerSetting('Settings', 'detector/IntermPlaneCam/roi')
-        assert tree.topLevelItemCount() == 1
+        assert table.rowCount() == 1
         assert widget._managerDraft['selectedScopes']['Settings']['items'] == [
             'detector/CAM/roi']
         # Add an unrecorded Leica port, without reading hardware.
@@ -73,8 +73,8 @@ def test_manager_removes_only_one_camera_roi_and_exposes_direct_port_editor(qtbo
             'kind': 'items', 'items': ['stand/port']}
         widget._managerDraft['includedComponents'].append('LeicaStand')
         widget._populateManagerControls(controls)
-        assert tree.topLevelItemCount() == 2
-        port_editor = tree.itemWidget(tree.topLevelItem(1), 2)
+        assert table.rowCount() == 2
+        port_editor = table.cellWidget(1, 2)
         assert isinstance(port_editor, QtWidgets.QComboBox)
         assert port_editor.itemText(0) == 'Capture current on Save'
         port_editor.setCurrentIndex(port_editor.findData('Right'))

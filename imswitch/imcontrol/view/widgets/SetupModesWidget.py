@@ -596,20 +596,28 @@ class SetupModesWidget(Widget):
         settingsHeader.addWidget(detailsButton)
         settingsLayout.addLayout(settingsHeader)
 
-        controlsTree = QtWidgets.QTreeWidget()
-        controlsTree.setColumnCount(4)
-        controlsTree.setHeaderLabels(["Component", "Setting", "Saved value", ""])
-        controlsTree.setRootIsDecorated(False)
-        controlsTree.setUniformRowHeights(False)
-        controlsTree.setAlternatingRowColors(True)
-        controlsTree.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
-        controlsTree.header().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
-        controlsTree.header().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
-        controlsTree.header().setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
-        controlsTree.header().setStretchLastSection(False)
-        controlsTree.header().setSectionResizeMode(3, QtWidgets.QHeaderView.Fixed)
-        controlsTree.header().resizeSection(3, 24)
-        settingsLayout.addWidget(controlsTree, 1)
+        # These settings form a flat editable list, not a tree.  A table lets
+        # us explicitly control each row's actual geometry when cell editors
+        # (including the compound Fixed/Follow ROI editor) are installed.
+        controlsTable = QtWidgets.QTableWidget()
+        controlsTable.setColumnCount(4)
+        controlsTable.setHorizontalHeaderLabels(["Component", "Setting", "Saved value", ""])
+        controlsTable.verticalHeader().hide()
+        controlsTable.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
+        controlsTable.setAlternatingRowColors(True)
+        controlsTable.setShowGrid(False)
+        controlsTable.setWordWrap(False)
+        controlsTable.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
+        controlsTable.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        controlsTable.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        controlsTable.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
+        controlsTable.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeToContents)
+        controlsTable.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.Stretch)
+        controlsTable.horizontalHeader().setStretchLastSection(False)
+        controlsTable.horizontalHeader().setMinimumSectionSize(18)
+        controlsTable.horizontalHeader().setSectionResizeMode(3, QtWidgets.QHeaderView.Fixed)
+        controlsTable.setColumnWidth(3, 24)
+        settingsLayout.addWidget(controlsTable, 1)
         detailSplitter.addWidget(settingsWidget)
         detailSplitter.setStretchFactor(0, 0)
         detailSplitter.setStretchFactor(1, 1)
@@ -660,7 +668,7 @@ class SetupModesWidget(Widget):
             'requirementsEditor': requirementsEditor,
             'requirementsEditorLayout': requirementsEditorLayout,
             'detailSplitter': detailSplitter,
-            'controlsTree': controlsTree, 'addSettingsButton': addSettingsButton,
+            'controlsTable': controlsTable, 'addSettingsButton': addSettingsButton,
             'detailsButton': detailsButton, 'stateSummary': stateSummary,
             'loadButton': loadButton, 'updateModeButton': updateModeButton,
             'saveDraftButton': saveDraftButton, 'discardDraftButton': discardDraftButton,
@@ -683,7 +691,7 @@ class SetupModesWidget(Widget):
             shortcutEditor.textChanged.connect(self._syncManagerDraftSaveEnabled)
         elif hasattr(shortcutEditor, 'keySequenceChanged'):
             shortcutEditor.keySequenceChanged.connect(self._syncManagerDraftSaveEnabled)
-        controlsTree.itemDoubleClicked.connect(self._onManagerControlDoubleClick)
+        controlsTable.cellDoubleClicked.connect(self._onManagerControlDoubleClick)
         detailsButton.clicked.connect(self._showManagerStateDetails)
         duplicateAction.triggered.connect(lambda: self._emitManagerAction(self.sigManagerDuplicateMode))
         groupAction.triggered.connect(lambda: self._emitManagerAction(self.sigManagerMoveModeGroup))
@@ -1343,14 +1351,28 @@ class SetupModesWidget(Widget):
         for row, getter in self._managerDraftEditors:
             pending[(row.get('componentName'), row.get('itemId'))] = getter()
 
-    def _onManagerControlDoubleClick(self, item, column):
-        row = item.data(0, QtCore.Qt.UserRole) or {}
-        if row.get('editable'):
-            if self._managerDraft is None:
-                self._beginManagerEdit()
-            editor = self._setupModeManagerWidgets['controlsTree'].itemWidget(item, 2)
-            if editor is not None:
-                editor.setFocus()
+    def _onManagerControlDoubleClick(self, rowIndex, column):
+        table = self._setupModeManagerWidgets['controlsTable']
+        item = table.item(rowIndex, 0)
+        row = item.data(QtCore.Qt.UserRole) if item is not None else {}
+        if not (row or {}).get('editable'):
+            return
+        # Entering edit mode rebuilds the table; the original cell widget
+        # and row index are not safe to reuse without looking up the new row.
+        if self._managerDraft is None:
+            self._beginManagerEdit()
+            for index in range(table.rowCount()):
+                current = table.item(index, 0)
+                data = current.data(QtCore.Qt.UserRole) if current else {}
+                if ((data or {}).get('componentName') == row.get('componentName')
+                        and (data or {}).get('itemId') == row.get('itemId')):
+                    rowIndex = index
+                    break
+            else:
+                return
+        editor = table.cellWidget(rowIndex, 2)
+        if editor is not None:
+            editor.setFocus()
 
     def _saveManagerDraft(self):
         draft = self._managerDraft
@@ -1507,24 +1529,32 @@ class SetupModesWidget(Widget):
                     )
         return height
 
-    def _sizeManagerEditRow(self, tree, item, editor=None, remove=None):
-        """Keep edit rows comfortably spaced without fixing widget heights."""
-        # Font-relative baseline keeps ordinary text/combo rows consistent,
-        # while editor size hints accommodate larger controls and HiDPI styles.
-        height = tree.fontMetrics().height() + 16
-        if editor is not None:
-            height = max(height, self._managerControlEditorHeight(editor) + 6)
-        if remove is not None:
-            height = max(height, remove.sizeHint().height() + 6)
-        item.setSizeHint(2, QtCore.QSize(0, height))
+    def _sizeManagerEditRow(self, table, rowIndex, editor=None, remove=None):
+        """Set real table row geometry, not just a model size hint.
+
+        Give edit rows a comfortable font-relative baseline, and expand for
+        embedded editors with larger style-dependent size hints.  Read-only
+        rows are intentionally compact.
+        """
+        if self._managerDraft is None:
+            height = table.fontMetrics().height() + 6
+        else:
+            height = table.fontMetrics().height() + 16
+            if editor is not None:
+                height = max(height, self._managerControlEditorHeight(editor) + 6)
+            if remove is not None:
+                height = max(height, remove.sizeHint().height() + 6)
+        table.setRowHeight(rowIndex, height)
 
     def _populateManagerControls(self, controls):
-        tree = self._setupModeManagerWidgets.get('controlsTree')
-        if tree is None:
+        table = self._setupModeManagerWidgets.get('controlsTable')
+        if table is None:
             return
         if self._managerDraft is not None:
             self._captureManagerInlineDraftValues()
-        tree.clear()
+        # QWidget cell editors belong to the old rows; clear them only after
+        # harvesting their pending values.
+        table.setRowCount(0)
         self._managerDraftEditors = []
         draft = self._managerDraft
         if draft is None:
@@ -1541,61 +1571,67 @@ class SetupModesWidget(Widget):
                                 row.get('itemId') in (scope.get('items') or [])))
                 if selected:
                     rows.append(row)
-        for row in rows:
+        table.setRowCount(len(rows))
+        table.setColumnHidden(3, draft is None)
+        if draft is not None:
+            table.setColumnWidth(3, 24)
+        for rowIndex, row in enumerate(rows):
             component = row.get('componentName')
             itemId = row.get('itemId')
-            item = QtWidgets.QTreeWidgetItem([
-                row.get('componentLabel') or component or '',
-                row.get('itemLabel') or '',
-                row.get('valueText') or '—',
-                '',
-            ])
-            item.setData(0, QtCore.Qt.UserRole, row)
+            cells = [
+                QtWidgets.QTableWidgetItem(str(row.get('componentLabel') or component or '')),
+                QtWidgets.QTableWidgetItem(str(row.get('itemLabel') or '')),
+                QtWidgets.QTableWidgetItem(str(row.get('valueText') or '—')),
+            ]
+            cells[0].setData(QtCore.Qt.UserRole, row)
             if row.get('description'):
-                item.setToolTip(1, row['description'])
+                cells[1].setToolTip(row['description'])
             if row.get('editable'):
-                item.setToolTip(2, 'Edit this saved value; no hardware is changed.')
-            tree.addTopLevelItem(item)
-            if draft is None:
-                continue
+                cells[2].setToolTip('Edit this saved value; no hardware is changed.')
+            for column, cell in enumerate(cells):
+                table.setItem(rowIndex, column, cell)
             editor = None
-            if row.get('editable'):
-                editor, getter = self._managerValueEditor(row)
-                if editor is not None:
-                    tree.setItemWidget(item, 2, editor)
-                    self._managerDraftEditors.append((row, getter))
-                    if isinstance(editor, QtWidgets.QComboBox):
-                        editor.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
-                    elif isinstance(editor, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
-                        editor.valueChanged.connect(self._syncManagerDraftSaveEnabled)
-                    elif isinstance(editor, QtWidgets.QLineEdit):
-                        editor.textChanged.connect(self._syncManagerDraftSaveEnabled)
-                    elif isinstance(editor, QtWidgets.QWidget):
-                        # New numeric/string controls have Capture/Set editors.
-                        for combo in editor.findChildren(QtWidgets.QComboBox):
-                            combo.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
-                        for controlType in (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox):
-                            for control in editor.findChildren(controlType):
-                                control.valueChanged.connect(self._syncManagerDraftSaveEnabled)
-                        for control in editor.findChildren(QtWidgets.QLineEdit):
-                            control.textChanged.connect(self._syncManagerDraftSaveEnabled)
-            remove = QtWidgets.QToolButton()
-            remove.setText('x')
-            remove.setAutoRaise(True)
-            remove.setFixedSize(18, 18)
-            remove.setStyleSheet("""
-                QToolButton { border: 0; background: transparent;
-                              padding: 0; margin: 0; }
-                QToolButton:hover { color: palette(highlight); }
-            """)
-            remove.setToolTip(f'Stop controlling {row.get("itemLabel") or component} in this preset')
-            remove.clicked.connect(lambda _checked=False, name=component, setting=itemId:
-                                   self._removeManagerSetting(name, setting))
-            tree.setItemWidget(item, 3, remove)
-            self._sizeManagerEditRow(tree, item, editor, remove)
-        tree.setColumnHidden(3, draft is None)
-        if draft is not None:
-            tree.header().resizeSection(3, 24)
+            remove = None
+            if draft is not None:
+                if row.get('editable'):
+                    editor, getter = self._managerValueEditor(row)
+                    if editor is not None:
+                        # The editor covers this cell; don't leave the textual
+                        # snapshot underneath it (some styles are transparent).
+                        cells[2].setText('')
+                        table.setCellWidget(rowIndex, 2, editor)
+                        self._managerDraftEditors.append((row, getter))
+                        if isinstance(editor, QtWidgets.QComboBox):
+                            editor.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
+                        elif isinstance(editor, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
+                            editor.valueChanged.connect(self._syncManagerDraftSaveEnabled)
+                        elif isinstance(editor, QtWidgets.QLineEdit):
+                            editor.textChanged.connect(self._syncManagerDraftSaveEnabled)
+                        elif isinstance(editor, QtWidgets.QWidget):
+                            # Compound ROI and new-value capture/set controls.
+                            for combo in editor.findChildren(QtWidgets.QComboBox):
+                                combo.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
+                            for controlType in (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox):
+                                for control in editor.findChildren(controlType):
+                                    control.valueChanged.connect(self._syncManagerDraftSaveEnabled)
+                            for control in editor.findChildren(QtWidgets.QLineEdit):
+                                control.textChanged.connect(self._syncManagerDraftSaveEnabled)
+                remove = QtWidgets.QToolButton()
+                remove.setText('x')
+                remove.setAutoRaise(True)
+                remove.setFixedSize(18, 18)
+                remove.setStyleSheet("""
+                    QToolButton { border: 0; background: transparent;
+                                  padding: 0; margin: 0; }
+                    QToolButton:hover { color: palette(highlight); }
+                """)
+                remove.setToolTip(
+                    f'Stop controlling {row.get("itemLabel") or component} in this preset'
+                )
+                remove.clicked.connect(lambda _checked=False, name=component, setting=itemId:
+                                       self._removeManagerSetting(name, setting))
+                table.setCellWidget(rowIndex, 3, remove)
+            self._sizeManagerEditRow(table, rowIndex, editor, remove)
 
     def _showManagerStateDetails(self):
         modeName = self.getSetupModeManagerSelectedName()

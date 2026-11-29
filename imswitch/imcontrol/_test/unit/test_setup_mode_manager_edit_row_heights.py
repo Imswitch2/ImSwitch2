@@ -13,11 +13,11 @@ pytestmark = pytest.mark.nohardware
 def test_manager_edit_rows_fit_comboboxes_and_both_roi_editor_modes(qtbot):
     widget = SetupModesWidget({})
     qtbot.addWidget(widget)
-    tree = QtWidgets.QTreeWidget()
-    qtbot.addWidget(tree)
-    tree.setColumnCount(4)
-    tree.resize(1000, 450)
-    widget._setupModeManagerWidgets = {'controlsTree': tree}
+    table = QtWidgets.QTableWidget()
+    qtbot.addWidget(table)
+    table.setColumnCount(4)
+    table.resize(1000, 450)
+    widget._setupModeManagerWidgets = {'controlsTable': table}
     controls = [
         {
             'componentName': 'LeicaStand', 'componentLabel': 'Leica stand',
@@ -62,9 +62,9 @@ def test_manager_edit_rows_fit_comboboxes_and_both_roi_editor_modes(qtbot):
     widget._managerDraft = None
     widget._managerDraftEditors = []
     widget._populateManagerControls(controls)
-    tree.show()
+    table.show()
     QtWidgets.QApplication.processEvents()
-    view_heights = [tree.visualItemRect(tree.topLevelItem(i)).height()
+    view_heights = [table.rowHeight(i)
                     for i in range(len(controls))]
 
     widget._managerDraft = {
@@ -80,30 +80,31 @@ def test_manager_edit_rows_fit_comboboxes_and_both_roi_editor_modes(qtbot):
     widget._populateManagerControls(controls)
     QtWidgets.QApplication.processEvents()
 
-    assert not tree.uniformRowHeights()
+    assert isinstance(table, QtWidgets.QTableWidget)
+    assert table.rowCount() == len(controls)
+    assert table.verticalHeader().sectionResizeMode(0) == QtWidgets.QHeaderView.Fixed
     for index in range(len(controls)):
-        item = tree.topLevelItem(index)
-        editor = tree.itemWidget(item, 2)
-        remove = tree.itemWidget(item, 3)
-        rect = tree.visualItemRect(item)
+        editor = table.cellWidget(index, 2)
+        remove = table.cellWidget(index, 3)
+        rect = table.visualRect(table.model().index(index, 0))
         assert editor is not None
         assert remove is not None
         assert rect.height() >= view_heights[index]
-        assert rect.height() >= widget._managerControlEditorHeight(editor) + 6
-        assert rect.height() >= tree.fontMetrics().height() + 16
+        assert table.rowHeight(index) >= widget._managerControlEditorHeight(editor) + 6
+        assert table.item(index, 2).text() == ""  # Editor is sole visible value
+        assert table.rowHeight(index) >= table.fontMetrics().height() + 16
         if index:
-            previous = tree.visualItemRect(tree.topLevelItem(index - 1))
+            previous = table.visualRect(table.model().index(index - 1, 0))
             assert previous.bottom() < rect.top()
 
     # Switching Fixed/Follow changes which ROI child controls are visible.
     # The reserved row must accommodate either state without another pass.
     for index in (2, 3):
-        item = tree.topLevelItem(index)
-        editor = tree.itemWidget(item, 2)
+        editor = table.cellWidget(index, 2)
         source = editor.findChildren(QtWidgets.QComboBox)[0]
         for kind in ('fixed', 'follow'):
             source.setCurrentIndex(source.findData(kind))
             QtWidgets.QApplication.processEvents()
-            assert tree.visualItemRect(item).height() >= (
+            assert table.rowHeight(index) >= (
                 widget._managerControlEditorHeight(editor) + 6
             )
