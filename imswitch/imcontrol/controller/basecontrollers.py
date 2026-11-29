@@ -155,7 +155,8 @@ class SetupModeStateItemSpec:
 
     ``editor`` is optional Manager metadata.  It deliberately describes only
     simple, safe value editors (``bool``, ``int``, ``float``, ``string`` or
-    ``enum``).  Compound state stays read-only rather than exposing raw JSON.
+    ``enum``), or controller-owned validated semantic editors (e.g. ``roi``).
+    Arbitrary compound state stays read-only rather than exposing raw JSON.
     """
 
     id: str

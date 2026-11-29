@@ -87,3 +87,34 @@ def test_manager_removes_only_one_camera_roi_and_exposes_direct_port_editor(qtbo
         [details], groups=[{'id': 'plane', 'label': 'Observation plane', 'order': 0}],
         selectedName='Sample',
     )
+
+
+def test_manager_roi_editor_selects_fixed_or_follow_without_hardware(qtbot):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    widget._managerDraft = {'pendingItemValues': {}}
+    row = {
+        'componentName': 'Settings', 'itemId': 'detector/CAM/roi',
+        'value': None, 'valuePresent': False,
+        'editor': {'kind': 'roi', 'fullShape': [2048, 2048],
+                   'choices': [{'label': 'Full chip', 'value': 'Full chip'},
+                               {'label': 'Main', 'value': 'Main'}]},
+    }
+    editor, get_value = widget._managerValueEditor(row)
+    qtbot.addWidget(editor)
+    combos = editor.findChildren(QtWidgets.QComboBox)
+    assert len(combos) == 2
+    source, preset = combos
+    assert source.currentData() == 'capture'
+    assert get_value() == '__imswitch_capture_current_setup_value__'
+    source.setCurrentIndex(source.findData('follow'))
+    preset.setCurrentIndex(preset.findData('Main'))
+    assert get_value() == {'kind': 'follow', 'preset': 'Main'}
+    source.setCurrentIndex(source.findData('fixed'))
+    spinboxes = editor.findChildren(QtWidgets.QSpinBox)
+    assert len(spinboxes) == 4
+    for field, value in zip(spinboxes, (4, 8, 320, 240)):
+        field.setValue(value)
+    assert get_value() == {
+        'kind': 'fixed', 'coordinates': [4, 8, 320, 240],
+    }

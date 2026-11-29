@@ -483,6 +483,18 @@ class SetupModeController:
             if (scope := self._scopeForModeComponent(mode, name)) is not None
         }
 
+    @APIExport()
+    def getSetupModeUpdateScopes(self, modeName):
+        """Scope upgrades requested only when the user explicitly Updates."""
+        scopes = self.getSetupModePresetScopes(modeName)
+        controllers = self._getModeAwareControllers()
+        for componentName, scope in list(scopes.items()):
+            upgrader = getattr(controllers.get(componentName),
+                               'upgradeSetupModeUpdateScope', None)
+            if callable(upgrader):
+                scopes[componentName] = upgrader(scope)
+        return scopes
+
     def _validatePresetScopes(self, groupId, requested, selectedScopes, *, historical=None):
         """Check per-preset choices against group permissions and known IDs."""
         allowed = self._ownershipForComponents(
@@ -901,6 +913,12 @@ class SetupModeController:
 
     @staticmethod
     def _formatSetupModeItemValue(value, editor=None):
+        if editor and editor.get('kind') == 'roi' and isinstance(value, dict):
+            if value.get('kind') == 'follow':
+                return f"Follow {value.get('preset') or '(missing preset)'}"
+            if value.get('kind') == 'fixed':
+                coordinates = value.get('coordinates') or []
+                return 'Fixed · ' + ', '.join(str(x) for x in coordinates)
         if editor and editor.get('kind') == 'enum':
             for choice in editor.get('choices') or []:
                 if choice.get('value') == value:
@@ -1113,7 +1131,7 @@ class SetupModeController:
     @APIExport()
     def saveSetupModeFromState(
         self, name, stateByComponent, *, includedComponents=None,
-        description=None, shortcut=None, groupId=None,
+        description=None, shortcut=None, groupId=None, selectedScopes=None,
     ):
         """Save an already-captured/merged setup-mode state without hardware I/O."""
         modeName = self._validateModeName(name)
@@ -1163,7 +1181,15 @@ class SetupModeController:
             'createdAt': createdAt,
             'updatedAt': now,
             'includedComponents': includedComponents,
-            'controlScopes': deepcopy((existingMode or {}).get('controlScopes') or {}),
+            'controlScopes': (
+                {**deepcopy((existingMode or {}).get('controlScopes') or {}),
+                 **self._validatePresetScopes(
+                     groupId, includedComponents, selectedScopes,
+                     historical=(existingMode or {}).get('controlScopes') or {},
+                 )}
+                if selectedScopes is not None
+                else deepcopy((existingMode or {}).get('controlScopes') or {})
+            ),
             'state': savedState,
             'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
@@ -1523,10 +1549,27 @@ class SetupModeController:
                 if live is None:
                     unknown = True
                     continue
+                comparison = getattr(controller, 'getSetupModeComparisonValues', None)
+                if callable(comparison):
+                    # Components with dynamic references (e.g. Follow ROI)
+                    # compare saved intent against the *raw* live hardware
+                    # readback, not a freshly inferred reference.
+                    try:
+                        wanted, actual = comparison(saved, liveCache[componentName])
+                    except Exception:
+                        unknown = True
+                        continue
+                    keys = (list(wanted) if scope.get('kind') == 'all' else
+                            list(scope.get('items') or []))
+                    for item in keys:
+                        if item not in wanted or item not in actual:
+                            unknown = True
+                        elif wanted[item] != actual[item]:
+                            modified = True
+                    continue
                 if scope.get('kind') == 'all':
                     # Identical native snapshots certify equality; different
-                    # shapes (e.g. SLM config references) cannot be safely
-                    # interpreted as a mismatch unless item values also match.
+                    # shapes may only be compared using item values.
                     if saved != live:
                         try:
                             wanted = controller.getSetupModeStateItemValues(saved) or {}
@@ -1538,9 +1581,6 @@ class SetupModeController:
                             modified = True
                         elif (isinstance(saved, dict) and isinstance(live, dict)
                               and saved.keys() == live.keys()):
-                            # Native payloads with the same top-level schema
-                            # are directly comparable when the controller
-                            # explicitly returns them as live state.
                             modified = True
                         else:
                             unknown = True

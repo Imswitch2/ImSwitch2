@@ -1938,3 +1938,60 @@ def test_expanding_granular_component_to_all_recaptures_full_state(tmp_path, mon
     device.state = {'one': 0, 'two': 0}
     assert backend.loadSetupMode('Plane') == []
     assert device.state == {'one': 3, 'two': 4}
+
+
+def test_dynamic_setup_roi_status_uses_resolved_reference_even_when_saved_unchanged(
+    tmp_path, monkeypatch,
+):
+    class DynamicROI(GranularSetupModeController):
+        def __init__(self):
+            super().__init__('Detector', {'roi': 100}, [], ['roi'])
+            self.roi_definition = 100
+
+        def getSetupModeComparisonValues(self, saved, live):
+            return ({'roi': self.roi_definition}, {'roi': live['roi']})
+
+    detector = DynamicROI()
+    modes = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    modes.setSetupModeGroupOwnership('general', {
+        'Detector': {'kind': 'items', 'items': ['roi']},
+    })
+    modes.saveSetupMode('Sample', componentNames=['Detector'])
+    modes.loadSetupMode('Sample')
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
+
+    # The reference changes, but neither the saved payload nor camera changes.
+    detector.roi_definition = 200
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'modified'
+    detector.state['roi'] = 200
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
+
+
+def test_explicit_update_can_replace_legacy_frame_mode_scope(tmp_path, monkeypatch):
+    class OldROI(GranularSetupModeController):
+        def upgradeSetupModeUpdateScope(self, scope):
+            if scope.get('kind') != 'items':
+                return scope
+            return {'kind': 'items', 'items': list(dict.fromkeys(
+                item.replace('/frame_mode', '/roi') for item in scope['items']
+            ))}
+
+    detector = OldROI('Settings', {
+        'detector/CAM/roi': 100,
+        'detector/CAM/frame_mode': 'Main',
+    }, [], ['detector/CAM/roi', 'detector/CAM/frame_mode'])
+    modes = make_controller(tmp_path, monkeypatch, {'Settings': detector})
+    modes.setSetupModeGroupOwnership('general', {'Settings': {
+        'kind': 'items',
+        'items': ['detector/CAM/roi', 'detector/CAM/frame_mode'],
+    }})
+    modes.saveSetupMode('Sample', componentNames=['Settings'])
+    scopes = modes.getSetupModeUpdateScopes('Sample')
+    assert scopes == {'Settings': {'kind': 'items',
+                                   'items': ['detector/CAM/roi']}}
+    updated = modes.saveSetupModeFromState(
+        'Sample', {'Settings': {'detector/CAM/roi': 128}},
+        includedComponents=['Settings'], selectedScopes=scopes,
+    )['mode']
+    assert updated['controlScopes']['Settings'] == scopes['Settings']
+    assert updated['state']['Settings'] == {'detector/CAM/roi': 128}

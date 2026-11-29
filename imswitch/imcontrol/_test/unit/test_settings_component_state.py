@@ -835,3 +835,193 @@ def test_granular_detector_parameter_apply_leaves_roi_and_other_camera_untouched
     assert ('setParameter', 'Trigger source', 'External "frame-trigger"') in camera1.calls
     assert camera1.cropCalls() == []
     assert camera2.calls == []
+
+# --- Semantic Setup Mode ROI (Fixed / Follow) ------------------------------
+
+def test_setup_roi_items_are_semantic_and_frame_mode_is_not_separate(cameras):
+    controller, _, _ = cameras
+    specs = {spec.id: spec for spec in controller.getSetupModeStateItems()}
+    assert specs['detector/Camera1/roi'].editor['kind'] == 'roi'
+    assert 'detector/Camera1/frame_mode' not in specs
+    assert specs['detector/Camera1/roi'].section == 'Camera1'
+
+
+def test_fixed_setup_roi_sets_custom_without_touching_other_camera(cameras):
+    controller, camera1, camera2 = cameras
+    roi = {'kind': 'fixed', 'coordinates': [8, 12, 320, 240]}
+    state = {'detectors': {'Camera1': {'roi_source': roi}}}
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/roi'],
+    )
+    assert warnings == []
+    assert camera1.cropCalls() == [('crop', 8, 12, 320, 240)]
+    assert camera2.cropCalls() == []
+    assert controller.allParams['Camera1'].frameMode.value() == 'Custom'
+
+
+def test_follow_setup_roi_reloads_named_preset_on_every_apply(cameras):
+    from types import SimpleNamespace
+
+    controller, camera1, camera2 = cameras
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=8, y=12, w=320, h=240)
+    controller.allParams['Camera1'].frameMode.setLimits(['Full chip', 'Main', 'Custom'])
+    state = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'follow', 'preset': 'Main'},
+    }}}
+    kwargs = {'applyMode': ComponentStateApplyMode.SETUP_MODE_APPLY,
+              'selectedItems': ['detector/Camera1/roi']}
+    assert controller.applySetupModeState(state, **kwargs) == []
+    assert camera1.cropCalls()[-1] == ('crop', 8, 12, 320, 240)
+    assert controller.allParams['Camera1'].frameMode.value() == 'Main'
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=16, y=20, w=360, h=280)
+    wanted, actual = controller.getSetupModeComparisonValues(
+        state, controller.getComponentState(),
+    )
+    item = 'detector/Camera1/roi'
+    assert wanted[item] != actual[item]
+    assert controller.applySetupModeState(state, **kwargs) == []
+    assert camera1.cropCalls()[-1] == ('crop', 16, 20, 360, 280)
+    wanted, actual = controller.getSetupModeComparisonValues(
+        state, controller.getComponentState(),
+    )
+    assert wanted[item] == actual[item]
+    assert camera2.cropCalls() == []
+
+
+def test_follow_full_chip_uses_sensor_dimensions(cameras):
+    controller, camera1, _ = cameras
+    state = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'follow', 'preset': 'Full chip'},
+    }}}
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/roi'],
+    )
+    assert warnings == []
+    assert camera1.cropCalls()[-1] == ('crop', 0, 0, *camera1.fullShape)
+    assert controller.allParams['Camera1'].frameMode.value() == 'Full chip'
+
+
+def test_missing_follow_preset_fails_without_mutating_camera(cameras):
+    controller, camera1, camera2 = cameras
+    state = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'follow', 'preset': 'Removed'},
+        'binning': 2,
+    }}}
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/roi'],
+    )
+    assert any('unavailable' in str(w) for w in warnings)
+    assert camera1.cropCalls() == []
+    assert camera1.binning == 1
+    assert camera2.cropCalls() == []
+    assert controller.allParams['Camera1'].frameMode.value() == 'Full chip'
+
+
+def test_semantic_roi_merge_removes_legacy_frame_mode_and_coordinates(cameras):
+    controller, _, _ = cameras
+    old = {'detectors': {'Camera1': {
+        'frame_mode': 'Main', 'x0': 10, 'y0': 20,
+        'width': 100, 'height': 80, 'binning': 1,
+    }}}
+    candidate = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'fixed', 'coordinates': [4, 4, 200, 200]},
+    }}}
+    merged = controller.mergeSetupModeState(
+        old, candidate, selectedParts=['detector/Camera1/roi'],
+    )['detectors']['Camera1']
+    assert merged == {'roi_source': {'kind': 'fixed',
+                                    'coordinates': [4, 4, 200, 200]},
+                      'binning': 1}
+
+
+def test_update_preserves_follow_binding_and_recaptures_fixed_roi(cameras):
+    controller, camera1, _ = cameras
+    camera1.frameStart = (16, 20)
+    camera1.shape = (320, 240)
+    source = controller.getComponentState()
+    previousFollow = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'follow', 'preset': 'Main'},
+    }}}
+    follow = controller.prepareSetupModeState(source, previousState=previousFollow)
+    assert follow['detectors']['Camera1']['roi_source'] == {
+        'kind': 'follow', 'preset': 'Main',
+    }
+    previousFixed = {'detectors': {'Camera1': {
+        'roi_source': {'kind': 'fixed', 'coordinates': [0, 0, 80, 80]},
+    }}}
+    fixed = controller.prepareSetupModeState(source, previousState=previousFixed)
+    assert fixed['detectors']['Camera1']['roi_source'] == {
+        'kind': 'fixed', 'coordinates': [16, 20, 320, 240],
+    }
+    assert 'frame_mode' not in fixed['detectors']['Camera1']
+
+
+def test_semantic_roi_draft_edit_does_not_touch_hardware(cameras):
+    controller, camera1, camera2 = cameras
+    state = controller.patchSetupModeStateItemValues(
+        {'detectors': {}}, {'detector/Camera1/roi': {
+            'kind': 'fixed', 'coordinates': [0, 0, 200, 300],
+        }},
+    )
+    assert state['detectors']['Camera1']['roi_source']['kind'] == 'fixed'
+    assert camera1.cropCalls() == camera2.cropCalls() == []
+    with pytest.raises(ValueError):
+        controller.patchSetupModeStateItemValues(
+            state, {'detector/Camera1/roi': {
+                'kind': 'fixed', 'coordinates': [-1, 0, 200, 300],
+            }},
+        )
+
+
+def test_hardware_adjusted_fixed_roi_is_not_reported_as_success(cameras):
+    controller, camera1, _ = cameras
+    originalCrop = camera1.crop
+
+    def snapped_crop(x, y, width, height):
+        originalCrop(x + 4, y, width, height)
+
+    camera1.crop = snapped_crop
+    state = {'detectors': {'Camera1': {'roi_source': {
+        'kind': 'fixed', 'coordinates': [8, 12, 320, 240],
+    }}}}
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/roi'],
+    )
+    assert any('adjusted by hardware' in str(w) for w in warnings)
+    assert controller.allParams['Camera1'].frameMode.value() == 'Custom'
+    wanted, actual = controller.getSetupModeComparisonValues(
+        state, controller.getComponentState(),
+    )
+    assert wanted['detector/Camera1/roi'] != actual['detector/Camera1/roi']
+
+
+def test_roi_only_ignores_settings_update_all_detectors_checkbox(cameras):
+    controller, camera1, camera2 = cameras
+    with controller._writebackSuppressed():
+        controller.allParams['Camera1'].allDetectorsFrame.setValue(True)
+    camera1.calls.clear()
+    camera2.calls.clear()
+    state = {'detectors': {'Camera1': {'roi_source': {
+        'kind': 'fixed', 'coordinates': [4, 4, 200, 200],
+    }}}}
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/roi'],
+    )
+    assert warnings == []
+    assert camera1.cropCalls() == [('crop', 4, 4, 200, 200)]
+    assert camera2.cropCalls() == []
+
+
+def test_new_setup_snapshot_full_chip_defaults_to_follow_sensor(cameras):
+    controller, _, _ = cameras
+    saved = controller.prepareSetupModeState(controller.getComponentState())
+    assert saved['detectors']['Camera1']['roi_source'] == {
+        'kind': 'follow', 'preset': 'Full chip',
+    }
+    assert 'frame_mode' not in saved['detectors']['Camera1']
+    assert 'x0' not in saved['detectors']['Camera1']

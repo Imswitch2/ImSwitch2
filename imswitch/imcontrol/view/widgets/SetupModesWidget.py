@@ -1087,6 +1087,74 @@ class SetupModesWidget(Widget):
                 (row.get('componentName'), row.get('itemId')), value,
             )
         isNew = not row.get('valuePresent', False)
+        if kind == 'roi':
+            # One semantic setting: choose Fixed coordinates or a dynamically
+            # resolved named ROI. A new setting can alternatively capture the
+            # camera's current ROI when Save changes is clicked.
+            container = QtWidgets.QWidget()
+            layout = QtWidgets.QHBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(3)
+            source = QtWidgets.QComboBox()
+            if isNew:
+                source.addItem('Capture current', 'capture')
+            source.addItem('Fixed', 'fixed')
+            source.addItem('Follow preset', 'follow')
+            source.setMinimumWidth(100)
+            layout.addWidget(source)
+            choices = QtWidgets.QComboBox()
+            for choice in spec.get('choices') or []:
+                choices.addItem(str(choice.get('label', choice.get('value'))),
+                                choice.get('value'))
+            choices.setMinimumWidth(100)
+            layout.addWidget(choices, 1)
+            maxShape = spec.get('fullShape') or [65536, 65536]
+            coords = []
+            initial = value if isinstance(value, dict) else {}
+            initialCoords = initial.get('coordinates') or [0, 0, *maxShape]
+            if not isinstance(initialCoords, (list, tuple)) or len(initialCoords) != 4:
+                initialCoords = [0, 0, *maxShape]
+            for i, title in enumerate(('X', 'Y', 'W', 'H')):
+                field = QtWidgets.QSpinBox()
+                field.setToolTip(f'{title} in sensor pixels')
+                field.setRange(0 if i < 2 else 1, max(1, int(maxShape[i % 2])))
+                field.setValue(int(initialCoords[i]))
+                field.setMinimumWidth(48)
+                field.setMaximumWidth(78)
+                layout.addWidget(field)
+                coords.append(field)
+            pending = (self._managerDraft.get('pendingItemValues', {}) if
+                       self._managerDraft is not None else {})
+            key = (row.get('componentName'), row.get('itemId'))
+            if key in pending and pending[key] != _CAPTURE_CURRENT_SETUP_VALUE:
+                initial = pending[key]
+            initialKind = initial.get('kind') if isinstance(initial, dict) else None
+            index = source.findData(initialKind if initialKind in ('fixed', 'follow')
+                                    else 'capture')
+            if index >= 0:
+                source.setCurrentIndex(index)
+            if initialKind == 'follow':
+                selected = choices.findData(initial.get('preset'))
+                if selected >= 0:
+                    choices.setCurrentIndex(selected)
+            elif initialKind == 'fixed':
+                for field, v in zip(coords, initial.get('coordinates') or []):
+                    field.setValue(int(v))
+            def updateControls():
+                kind = source.currentData()
+                choices.setVisible(kind == 'follow')
+                for field in coords:
+                    field.setVisible(kind == 'fixed')
+            source.currentIndexChanged.connect(lambda *_: updateControls())
+            updateControls()
+            def getROIValue():
+                kind = source.currentData()
+                if kind == 'capture':
+                    return _CAPTURE_CURRENT_SETUP_VALUE
+                if kind == 'follow':
+                    return {'kind': 'follow', 'preset': choices.currentData()}
+                return {'kind': 'fixed', 'coordinates': [field.value() for field in coords]}
+            return container, getROIValue
         if kind in ('bool', 'enum'):
             control = QtWidgets.QComboBox()
             if isNew:

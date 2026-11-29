@@ -471,7 +471,7 @@ class SetupModesController(ImConWidgetController):
 
         savedState = savedMode.get("state") or {}
         groupId = savedMode.get("groupId", "general")
-        stateScopes = self._setupModeController.getSetupModePresetScopes(modeName)
+        stateScopes = self._setupModeController.getSetupModeUpdateScopes(modeName)
         componentNames = list(stateScopes)
         if not componentNames:
             self._widget.showWarnings(
@@ -557,6 +557,7 @@ class SetupModesController(ImConWidgetController):
                 description=None,
                 shortcut=None,
                 groupId=savedMode.get("groupId", "general"),
+                selectedScopes=stateScopes,
             )
         except Exception as e:
             self._logger.error(f'Failed to update setup mode "{modeName}"')
