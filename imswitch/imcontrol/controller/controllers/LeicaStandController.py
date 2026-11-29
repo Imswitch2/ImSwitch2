@@ -39,7 +39,8 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
     STAND_MODE_ITEM = 'stand/mode'
     FLUO_CUBE_ITEM = 'stand/fluorescence_cube'
     PORT_ITEM = 'stand/port'
-    # Keep the original paired item for existing group ownership / presets.
+    # Historical saved combined item remains readable, but is no longer
+    # offered as a selectable control in new group/preset configurations.
     FLUO_CONFIG_ITEM = 'stand/fluorescence_configuration'
 
     def __init__(self, *args, **kwargs):
@@ -133,7 +134,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
 
     # Cube and port are separate Setup Mode controls. Stand mode transitions
     # still have their normal physical side effects (notably CS selecting Left).
-    # The paired item remains available for previously configured groups.
+    # Historical paired payloads remain compatible internally.
     def getSetupModeStateItems(self):
         cubes = [
             {'label': name, 'value': name}
@@ -164,11 +165,6 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
                     {'label': 'Left', 'value': 'Left'},
                     {'label': 'Right', 'value': 'Right'},
                 ]},
-            ),
-            SetupModeStateItemSpec(
-                id=self.FLUO_CONFIG_ITEM, label='Cube + port (legacy)',
-                section='Leica stand',
-                description='Compatibility for older presets. New groups should select Cube and/or Port separately.',
             ),
         ]
 

@@ -247,8 +247,14 @@ class SetupModeController:
                 raise ValueError(
                     'A setup mode cannot be moved into a group from which it requires a preset'
                 )
+        included = self._includedComponentsForMode(mode)
         self._ownershipForComponents(
-            groupId, self._includedComponentsForMode(mode), allowImplicitExpansion=True
+            groupId, included, allowImplicitExpansion=True
+        )
+        currentScopes = {name: self._scopeForModeComponent(mode, name)
+                         for name in included}
+        self._validatePresetScopes(
+            groupId, included, currentScopes, historical=currentScopes,
         )
         mode['groupId'] = groupId
         mode['schemaVersion'] = self.schemaVersion
@@ -443,18 +449,73 @@ class SetupModeController:
                     summary = 'All settings'
                 else:
                     specs = {item['id']: item for item in self.getSetupModeStateItems(componentName)}
-                    names = [specs.get(itemId, {}).get('label', itemId)
-                             for itemId in scope.get('items') or []]
+                    names = []
+                    for itemId in scope.get('items') or []:
+                        spec = specs.get(itemId) or {}
+                        section = spec.get('section')
+                        label = spec.get('label') or itemId
+                        if componentName == 'Settings' and section not in (None, 'Detector selection'):
+                            label = f'{section} {label}'
+                        names.append(label)
                     summary = 'Only: ' + ', '.join(names)
             result[componentName] = {
                 'name': componentName,
                 'label': self.getSetupModeComponentLabel(componentName),
                 'allowed': not bool(reason),
                 'scope': deepcopy(scope),
+                'items': self.getSetupModeStateItems(componentName),
                 'summary': summary,
                 'reason': reason,
             }
         return result
+
+    @APIExport()
+    def getSetupModePresetScopes(self, modeName):
+        """Effective per-preset controls, constrained by the group's permissions.
+
+        Existing presets without ``controlScopes`` continue using their old
+        group scope until their next Manager edit. Dormant payloads never grant
+        permission to apply an item that the group has since disallowed.
+        """
+        mode = self._loadModeByName(modeName)
+        return {
+            name: scope for name in self._includedComponentsForMode(mode)
+            if (scope := self._scopeForModeComponent(mode, name)) is not None
+        }
+
+    def _validatePresetScopes(self, groupId, requested, selectedScopes, *, historical=None):
+        """Check per-preset choices against group permissions and known IDs."""
+        allowed = self._ownershipForComponents(
+            groupId, requested, allowImplicitExpansion=True,
+        )
+        chosen = {}
+        for name in requested:
+            groupScope = allowed[name]
+            raw = (selectedScopes or {}).get(name, groupScope)
+            if not isinstance(raw, dict):
+                raise ValueError(f'Invalid selected controls for {name}')
+            if raw.get('kind') == 'all':
+                if groupScope.get('kind') != 'all':
+                    raise ValueError(f'{name}: All settings is outside group permissions')
+                chosen[name] = {'kind': 'all'}
+                continue
+            if raw.get('kind') != 'items':
+                raise ValueError(f'Unknown control scope for {name}')
+            items = list(dict.fromkeys(raw.get('items') or []))
+            if not items:
+                raise ValueError(f'{name} has no selected settings')
+            available = {spec['id'] for spec in self.getSetupModeStateItems(name)}
+            # Historical IDs can remain on an old preset, but cannot be added
+            # to newly created presets after they are removed from the catalog.
+            available.update((historical or {}).get(name, {}).get('items') or [])
+            notAllowed = [item for item in items if item not in available or (
+                groupScope.get('kind') == 'items' and
+                item not in (groupScope.get('items') or [])
+            )]
+            if notAllowed:
+                raise ValueError(f'{name}: setting(s) not permitted: {", ".join(notAllowed)}')
+            chosen[name] = {'kind': 'items', 'items': items}
+        return chosen
 
     @APIExport()
     def getSetupModePresetControls(self, modeName, *, includeInactive=False):
@@ -466,29 +527,43 @@ class SetupModeController:
         included = set(self._includedComponentsForMode(mode))
         controllers = self._getModeAwareControllers()
         rows = []
+        catalog = (self.getSetupModeGroupCaptureChoices(groupId)
+                   if includeInactive else {})
+        eligible = [name for name, choice in catalog.items() if choice.get('allowed')]
 
-        for componentName, scope in ownership.items():
-            if componentName not in included and not (includeInactive and componentName in state):
+        for componentName in dict.fromkeys([*ownership, *eligible, *included, *state]):
+            if componentName not in included and not includeInactive:
+                continue
+            groupScope = ownership.get(componentName)
+            if groupScope is None and componentName in eligible:
+                groupScope = (catalog.get(componentName) or {}).get('scope')
+            scope = self._scopeForModeComponent(mode, componentName)
+            if groupScope is None:
                 continue
             controller = controllers.get(componentName)
             componentState = state.get(componentName)
             label = self.getSetupModeComponentLabel(componentName)
-            if scope.get('kind') == 'all':
+            # Expose allowed but unselected items in the Manager catalog.
+            # Only selected=True entries are shown as controlled in view mode.
+            allowAll = groupScope.get('kind') == 'all'
+            if allowAll:
                 rows.append({
                     'componentName': componentName,
                     'componentLabel': label,
                     'included': componentName in included,
+                    'selected': bool(scope and scope.get('kind') == 'all'),
                     'itemId': None,
                     'itemLabel': 'All settings',
                     'section': None,
                     'value': None,
+                    'valuePresent': componentState is not None,
                     'valueText': (self._compactSetupModeStateSummary(componentName, componentState)
-                                  if componentState is not None else 'No saved state'),
+                                  if componentState is not None else 'Capture on Save'),
                     'editable': False,
                     'editor': None,
                 })
-                continue
-
+                if not includeInactive and scope and scope.get('kind') == 'all':
+                    continue
             specs = {
                 item['id']: item for item in self.getSetupModeStateItems(componentName)
             }
@@ -501,21 +576,32 @@ class SetupModeController:
                         f'Failed to read setup-mode item values for "{componentName}"'
                     )
                     self._logger.error(traceback.format_exc())
-            for itemId in scope.get('items') or []:
+            allowedIds = (list(specs) if allowAll else list(groupScope.get('items') or []))
+            for itemId in allowedIds:
+                selected = bool(scope and scope.get('kind') == 'items' and
+                                itemId in (scope.get('items') or []))
+                if not includeInactive and not selected:
+                    continue
                 spec = specs.get(itemId, {'id': itemId, 'label': itemId})
-                value = deepcopy(values.get(itemId)) if itemId in values else None
+                present = itemId in values
+                value = deepcopy(values.get(itemId)) if present else None
                 editor = deepcopy(spec.get('editor')) if spec.get('editor') else None
                 rows.append({
                     'componentName': componentName,
-                    'componentLabel': label,
+                    'componentLabel': (spec.get('section') if componentName == 'Settings'
+                                       and spec.get('section') not in (None, 'Detector selection')
+                                       else label),
                     'included': componentName in included,
+                    'selected': selected,
                     'itemId': itemId,
                     'itemLabel': spec.get('label') or itemId,
                     'section': spec.get('section'),
                     'description': spec.get('description'),
                     'value': value,
-                    'valueText': self._formatSetupModeItemValue(value, editor=editor),
-                    'editable': bool(editor and itemId in values and controller is not None),
+                    'valuePresent': present,
+                    'valueText': (self._formatSetupModeItemValue(value, editor=editor)
+                                  if present else 'Capture current on Save'),
+                    'editable': bool(editor and controller is not None),
                     'editor': editor,
                 })
         return rows
@@ -553,7 +639,7 @@ class SetupModeController:
         """Edit one saved semantic item without applying anything to hardware."""
         mode = self._loadModeByName(modeName)
         groupId = mode.get('groupId', self.defaultGroupId)
-        scope = self.getSetupModeGroupOwnership(groupId).get(componentName)
+        scope = self._scopeForModeComponent(mode, componentName)
         if not scope or scope.get('kind') != 'items' or itemId not in (scope.get('items') or []):
             raise ValueError(
                 f'Setup-mode item "{componentName}:{itemId}" is not owned by group "{groupId}"'
@@ -582,7 +668,7 @@ class SetupModeController:
     @APIExport()
     def saveSetupModePresetEdits(
         self, modeName, *, name, description, shortcut, requires,
-        includedComponents, itemValues=None, expectedUpdatedAt=None,
+        includedComponents, itemValues=None, selectedScopes=None, expectedUpdatedAt=None,
         expectedRevision=None,
     ):
         """Validate and commit one Manager draft without applying hardware.
@@ -612,52 +698,110 @@ class SetupModeController:
         draft = deepcopy(original)
         groupId = draft.get('groupId', self.defaultGroupId)
         requested = list(dict.fromkeys(includedComponents or []))
-        scopes = self._ownershipForComponents(
-            groupId, requested, allowImplicitExpansion=True,
+        historical = {component: self._scopeForModeComponent(original, component) or {}
+                      for component in requested}
+        scopes = self._validatePresetScopes(
+            groupId, requested, selectedScopes, historical=historical,
         )
         controllers = self._getModeAwareControllers()
         state = deepcopy(original.get('state') or {})
-        missing = [component for component in requested if component not in state]
-        if missing:
-            result = self._snapshotComponents(
-                missing, controllers, previousStateByComponent=state,
-                stateScopes={component: scopes[component] for component in missing},
-            )
-            # An editor Save is a transaction, unlike the older permissive
-            # component-enable action: never store an uncertain partial capture.
-            if result.get('warnings'):
-                raise ValueError('Cannot safely capture new settings: ' +
-                                 '; '.join(str(w) for w in result['warnings']))
-            state.update(result.get('state') or {})
-            uncaptured = [component for component in missing if component not in state]
-            if uncaptured:
-                extra = '; '.join(result.get('warnings') or [])
-                raise ValueError('Could not capture: ' + ', '.join(uncaptured) +
-                                 ('. ' + extra if extra else ''))
-
-        # The Manager can only edit explicit, controller-declared safe items.
+        edits = {}
         for edit in itemValues or []:
             componentName = edit.get('componentName')
             itemId = edit.get('itemId')
-            if componentName not in requested:
-                raise ValueError(f'"{componentName}" is not included in this preset')
             scope = scopes.get(componentName) or {}
             if (scope.get('kind') != 'items' or
                     itemId not in (scope.get('items') or [])):
-                raise ValueError(f'Saved value {componentName}:{itemId} is outside group controls')
-            controller = controllers.get(componentName)
-            if controller is None:
-                raise ValueError(f'Controller for {componentName} is unavailable')
+                raise ValueError(f'Saved value {componentName}:{itemId} is outside group controls or not selected')
             descriptor = next((spec for spec in self.getSetupModeStateItems(componentName)
                                if spec.get('id') == itemId), None)
             if not descriptor or not descriptor.get('editor'):
                 raise ValueError(f'{componentName}:{itemId} does not support direct editing')
-            values = controller.getSetupModeStateItemValues(state[componentName]) or {}
-            if itemId not in values:
-                raise ValueError(f'{componentName}:{itemId} has no editable saved value')
-            state[componentName] = controller.patchSetupModeStateItemValues(
-                deepcopy(state[componentName]), {itemId: deepcopy(edit.get('value'))},
+            edits.setdefault(componentName, {})[itemId] = deepcopy(edit.get('value'))
+
+        # Capture only missing selected values. Previously remembered but
+        # deselected values remain in the dormant payload without being applied.
+        # Directly supplied editor values do not require hardware capture.
+        missingByComponent = {}
+        for name, scope in scopes.items():
+            controller = controllers.get(name)
+            if controller is None:
+                raise ValueError(f'Controller for {name} is unavailable')
+            existing = state.get(name)
+            prepare = getattr(controller, 'prepareSetupModeItemDraft', None)
+            if existing is None and scope['kind'] == 'items' and callable(prepare):
+                # Initialize a typed granular state without hardware access;
+                # Laser items require a versioned payload even for direct edits.
+                existing = prepare(None, selectedItems=scope['items'])
+                state[name] = existing
+            if scope['kind'] == 'all':
+                previous = (original.get('controlScopes') or {}).get(name)
+                if previous is None and name in self._includedComponentsForMode(original):
+                    previous = self._scopeForModeComponent(original, name)
+                # Expanding an item-only payload to All settings requires a
+                # fresh complete snapshot; a sparse payload is not safe to
+                # apply via applyComponentState().
+                if existing is None or (previous and previous.get('kind') == 'items'):
+                    missingByComponent[name] = None
+                continue
+            try:
+                present = controller.getSetupModeStateItemValues(existing or {}) or {}
+            except Exception as error:
+                raise ValueError(f'Cannot read saved {name} settings: {error}') from error
+            missingIds = [item for item in scope['items']
+                          if item not in present and item not in edits.get(name, {})]
+            if missingIds:
+                missingByComponent[name] = missingIds
+            if existing is None and name not in missingByComponent:
+                state[name] = {}  # Explicit values will populate this payload.
+
+        if missingByComponent:
+            names = list(missingByComponent)
+            captureScopes = {
+                name: ({'kind': 'all'} if missingByComponent[name] is None
+                       else {'kind': 'items', 'items': missingByComponent[name]})
+                for name in names
+            }
+            result = self._snapshotComponents(
+                names, controllers, previousStateByComponent=state,
+                stateScopes=captureScopes,
             )
+            if result.get('warnings'):
+                raise ValueError('Cannot safely capture added settings: ' +
+                                 '; '.join(str(w) for w in result['warnings']))
+            captured = result.get('state') or {}
+            for name in names:
+                if name not in captured:
+                    raise ValueError(f'Could not capture {name}')
+                if missingByComponent[name] is None:
+                    state[name] = captured[name]
+                else:
+                    state[name] = self.mergeSetupModeComponentState(
+                        name, state.get(name), captured[name],
+                        selectedParts=missingByComponent[name],
+                    )
+
+        # Components with multiple on-disk representations may provide an
+        # optional per-item draft conversion. In particular, a granular Laser
+        # selection must be a fixed numeric payload, never a live preset link.
+        for name, scope in scopes.items():
+            prepare = getattr(controllers[name], 'prepareSetupModeItemDraft', None)
+            if scope.get('kind') == 'items' and callable(prepare):
+                state[name] = prepare(state.get(name), selectedItems=scope['items'])
+
+        for name, values in edits.items():
+            controller = controllers[name]
+            state[name] = controller.patchSetupModeStateItemValues(
+                deepcopy(state.get(name) or {}), values,
+            )
+        for name, scope in scopes.items():
+            if name not in state:
+                raise ValueError(f'Missing saved payload for {name}')
+            if scope.get('kind') == 'items':
+                available = controllers[name].getSetupModeStateItemValues(state[name]) or {}
+                missing = [item for item in scope['items'] if item not in available]
+                if missing:
+                    raise ValueError(f'{name}: no saved value for {", ".join(missing)}')
 
         for componentName, componentState in state.items():
             self._assertJSONSerializable(componentState, componentName)
@@ -671,6 +815,7 @@ class SetupModeController:
             'shortcut': shortcut,
             'requires': dependencies,
             'includedComponents': self._normalizeStoredIncludedComponents(requested, state),
+            'controlScopes': {**(original.get('controlScopes') or {}), **scopes},
             'state': state,
             'schemaVersion': self.schemaVersion,
             'updatedAt': self._nowIso(),
@@ -953,6 +1098,11 @@ class SetupModeController:
             'createdAt': createdAt,
             'updatedAt': now,
             'includedComponents': snapshot['includedComponents'],
+            'controlScopes': {
+                component: deepcopy(stateScopes[component])
+                for component in snapshot['includedComponents']
+                if component in stateScopes
+            },
             'state': snapshot['state'],
             'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
@@ -1013,6 +1163,7 @@ class SetupModeController:
             'createdAt': createdAt,
             'updatedAt': now,
             'includedComponents': includedComponents,
+            'controlScopes': deepcopy((existingMode or {}).get('controlScopes') or {}),
             'state': savedState,
             'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
@@ -2354,16 +2505,23 @@ class SetupModeController:
         return {name: deepcopy(prospective[name]) for name in componentNames}
 
     def _scopeForModeComponent(self, mode, componentName):
+        if componentName not in self._includedComponentsForMode(mode):
+            return None
         groupId = mode.get('groupId', self.defaultGroupId)
-        ownership = self.getSetupModeGroupOwnership(groupId)
         group = self.getSetupModeGroup(groupId)
-        if 'ownedState' in group:
-            return deepcopy(ownership.get(componentName))
-        # Legacy/inferred groups treat every component included by this preset
-        # as whole-component state.
-        if componentName in self._includedComponentsForMode(mode):
-            return {'kind': 'all'}
-        return None
+        allowed = self.getSetupModeGroupOwnership(groupId).get(componentName)
+        if 'ownedState' not in group:
+            allowed = {'kind': 'all'}
+        if allowed is None:
+            return None
+        chosen = (mode.get('controlScopes') or {}).get(componentName, allowed)
+        if chosen.get('kind') == 'all':
+            return deepcopy(allowed)
+        if allowed.get('kind') == 'all':
+            return deepcopy(chosen)
+        permitted = set(allowed.get('items') or [])
+        items = [item for item in chosen.get('items') or [] if item in permitted]
+        return {'kind': 'items', 'items': items} if items else None
 
     def _validateGroupLabel(self, label):
         if not isinstance(label, str):

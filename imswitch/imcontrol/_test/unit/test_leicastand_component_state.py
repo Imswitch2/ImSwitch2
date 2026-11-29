@@ -660,7 +660,7 @@ def test_leica_settling_preferences_persist_per_setup(tmp_path):
 def test_leica_can_capture_only_port_or_only_cube(controller):
     ids = {item.id for item in controller.getSetupModeStateItems()}
     assert {'stand/mode', 'stand/fluorescence_cube', 'stand/port'} <= ids
-    assert 'stand/fluorescence_configuration' in ids  # old presets still valid
+    assert 'stand/fluorescence_configuration' not in ids  # hidden from new controls
 
     state = {'mode': 'FLUO', 'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Right'}
     assert controller.selectSetupModeStateItems(

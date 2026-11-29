@@ -1710,3 +1710,231 @@ def test_selected_items_update_preserves_unselected_payload(tmp_path, monkeypatc
         selectedParts=["plane"],
     )
     assert merged == {"plane": 7, "mode": 2}
+
+
+def test_per_preset_roi_selection_only_applies_selected_camera(tmp_path, monkeypatch):
+    """Group allows both ROIs; a preset can own only one without touching the other."""
+    calls = []
+    detector = GranularSetupModeController(
+        'Settings', {'current_detector': 'CAM', 'CAM_roi': 64,
+                     'IntermPlaneCam_roi': 128}, calls,
+        ['current_detector', 'CAM_roi', 'IntermPlaneCam_roi'],
+    )
+    backend = make_controller(tmp_path, monkeypatch, {'Settings': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Settings': {'kind': 'items', 'items': [
+            'current_detector', 'CAM_roi', 'IntermPlaneCam_roi',
+        ]},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Settings'],
+                          groupId='observation_plane')
+    original = backend.getSetupMode('Sample')
+    saved = backend.saveSetupModePresetEdits(
+        'Sample', name='Sample', description='', shortcut='', requires={},
+        includedComponents=['Settings'],
+        selectedScopes={'Settings': {'kind': 'items', 'items': [
+            'current_detector', 'CAM_roi']}},
+        expectedRevision=backend.getSetupModeRevision('Sample'),
+    )
+    assert saved['controlScopes']['Settings']['items'] == ['current_detector', 'CAM_roi']
+    # Previously stored IntermPlaneCam value stays dormant and can be restored.
+    assert saved['state']['Settings']['IntermPlaneCam_roi'] == 128
+    rows = backend.getSetupModePresetControls('Sample')
+    assert {r['itemId'] for r in rows} == {'current_detector', 'CAM_roi'}
+    detector.state.update({'current_detector': 'Other', 'CAM_roi': 0,
+                           'IntermPlaneCam_roi': 512})
+    backend.loadSetupMode('Sample')
+    assert detector.state == {'current_detector': 'CAM', 'CAM_roi': 64,
+                              'IntermPlaneCam_roi': 512}
+    assert detector.partial_applies[-1] == ['current_detector', 'CAM_roi']
+    assert backend.getSetupModeSelectionStatuses()['observation_plane'] == 'applied'
+    assert backend.getSetupMode('Sample')['state']['Settings']['IntermPlaneCam_roi'] == 128
+    assert backend.saveSetupModeFromState('Sample', saved['state'],
+        includedComponents=['Settings'])['mode']['controlScopes'] == saved['controlScopes']
+    assert original['state'] == saved['state']
+
+
+def test_add_direct_value_without_first_capturing_hardware(tmp_path, monkeypatch):
+    calls = []
+    detector = GranularSetupModeController(
+        'Detector', {'port': 1, 'cube': 2}, calls, ['port', 'cube'])
+    backend = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Detector': {'kind': 'items', 'items': ['port', 'cube']},
+    })
+    backend.saveSetupMode('Plane', componentNames=['Detector'],
+                          groupId='observation_plane')
+    # Save a port-only preset, retaining the cube payload as dormant.
+    backend.saveSetupModePresetEdits('Plane', name='Plane', description='',
+        shortcut='', requires={}, includedComponents=['Detector'],
+        selectedScopes={'Detector': {'kind': 'items', 'items': ['port']}},
+    )
+    # Remove cube from saved payload to exercise the new-item path.
+    backend.replaceSetupModeComponentState('Plane', 'Detector', {'port': 1})
+    def must_not_capture():
+        raise AssertionError('Direct edit must not capture microscope hardware')
+    detector.getComponentState = must_not_capture
+    saved = backend.saveSetupModePresetEdits('Plane', name='Plane', description='',
+        shortcut='', requires={}, includedComponents=['Detector'],
+        selectedScopes={'Detector': {'kind': 'items', 'items': ['port', 'cube']}},
+        itemValues=[{'componentName': 'Detector', 'itemId': 'cube', 'value': 7}],
+    )
+    assert saved['state']['Detector'] == {'port': 1, 'cube': 7}
+    assert detector.state == {'port': 1, 'cube': 2}
+    assert calls == []
+
+
+def test_added_noneditable_item_captures_only_missing_field(tmp_path, monkeypatch):
+    calls = []
+    detector = GranularSetupModeController(
+        'Settings', {'CAM_roi': 40, 'Interm_roi': 80}, calls,
+        ['CAM_roi', 'Interm_roi'],
+    )
+    backend = make_controller(tmp_path, monkeypatch, {'Settings': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Settings': {'kind': 'items', 'items': ['CAM_roi', 'Interm_roi']},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Settings'], groupId='observation_plane')
+    backend.replaceSetupModeComponentState('Sample', 'Settings', {'CAM_roi': 40})
+    detector.state = {'CAM_roi': 999, 'Interm_roi': 120}
+    saved = backend.saveSetupModePresetEdits('Sample', name='Sample',
+        description='', shortcut='', requires={}, includedComponents=['Settings'],
+        selectedScopes={'Settings': {'kind': 'items', 'items': ['CAM_roi', 'Interm_roi']}},
+    )
+    assert saved['state']['Settings'] == {'CAM_roi': 40, 'Interm_roi': 120}
+
+
+def test_preset_selection_cannot_exceed_group_permissions_or_partially_save(tmp_path, monkeypatch):
+    detector = GranularSetupModeController(
+        'Detector', {'CAM_roi': 64, 'Interm_roi': 128}, [],
+        ['CAM_roi', 'Interm_roi'],
+    )
+    backend = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Detector': {'kind': 'items', 'items': ['CAM_roi']},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Detector'], groupId='observation_plane')
+    original = backend.getSetupMode('Sample')
+    with pytest.raises(ValueError, match='not permitted'):
+        backend.saveSetupModePresetEdits('Sample', name='Renamed',
+            description='Should not be written', shortcut='', requires={},
+            includedComponents=['Detector'], selectedScopes={
+                'Detector': {'kind': 'items', 'items': ['CAM_roi', 'Interm_roi']},
+            })
+    assert backend.getSetupMode('Sample') == original
+    assert 'Renamed' not in backend.listSetupModes()
+
+
+def test_new_component_can_be_added_with_explicit_port_value(tmp_path, monkeypatch):
+    stand = GranularSetupModeController('LeicaStand', {'port': 'Left'}, [], ['port'])
+    backend = make_controller(tmp_path, monkeypatch, {'LeicaStand': stand})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'LeicaStand': {'kind': 'items', 'items': ['port']},
+    })
+    backend.saveSetupMode('Plane', componentNames=[], groupId='observation_plane')
+    stand.getComponentState = lambda: (_ for _ in ()).throw(
+        AssertionError('Should not need to read the Leica hardware'))
+    saved = backend.saveSetupModePresetEdits('Plane', name='Plane',
+        description='', shortcut='', requires={},
+        includedComponents=['LeicaStand'],
+        selectedScopes={'LeicaStand': {'kind': 'items', 'items': ['port']}},
+        itemValues=[{'componentName': 'LeicaStand', 'itemId': 'port', 'value': 'Right'}])
+    assert saved['state']['LeicaStand'] == {'port': 'Right'}
+    assert backend.getSetupModePresetScopes('Plane') == {
+        'LeicaStand': {'kind': 'items', 'items': ['port']}}
+
+
+def test_camera_identity_shown_in_individual_roi_rows(tmp_path, monkeypatch):
+    class Cameras(GranularSetupModeController):
+        def getSetupModeStateItems(self):
+            return [
+                {'id': 'current_detector', 'label': 'Current detector',
+                 'section': 'Detector selection'},
+                {'id': 'CAM_roi', 'label': 'ROI', 'section': 'CAM'},
+                {'id': 'Interm_roi', 'label': 'ROI', 'section': 'IntermPlaneCam'},
+            ]
+
+    detector = Cameras('Settings', {
+        'current_detector': 'CAM', 'CAM_roi': 64, 'Interm_roi': 128,
+    }, [], ['current_detector', 'CAM_roi', 'Interm_roi'])
+    backend = make_controller(tmp_path, monkeypatch, {'Settings': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Settings': {'kind': 'items', 'items': [
+            'current_detector', 'CAM_roi', 'Interm_roi',
+        ]},
+    })
+    backend.saveSetupMode('Plane', componentNames=['Settings'],
+                          groupId='observation_plane')
+    rows = backend.getSetupModePresetControls('Plane')
+    assert [(row['componentLabel'], row['itemLabel']) for row in rows] == [
+        ('Settings', 'Current detector'), ('CAM', 'ROI'), ('IntermPlaneCam', 'ROI')]
+
+
+def test_implicit_group_catalog_includes_not_yet_saved_component(tmp_path, monkeypatch):
+    laser = DummySetupModeController('Laser', {'power': 5}, [])
+    stand = GranularSetupModeController('LeicaStand', {'port': 'Left'}, [], ['port'])
+    backend = make_controller(tmp_path, monkeypatch,
+                              {'Laser': laser, 'LeicaStand': stand})
+    backend.saveSetupMode('Align', componentNames=['Laser'])
+    catalog = backend.getSetupModePresetControls('Align', includeInactive=True)
+    assert any(row['componentName'] == 'LeicaStand' and row['itemId'] == 'port'
+               for row in catalog)
+    assert not any(row['componentName'] == 'LeicaStand' and row['selected']
+                   for row in catalog)
+
+
+def test_moving_preset_cannot_silently_discard_disallowed_items(tmp_path, monkeypatch):
+    detector = GranularSetupModeController(
+        'Detector', {'CAM_roi': 64, 'Interm_roi': 128}, [],
+        ['CAM_roi', 'Interm_roi'],
+    )
+    backend = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    backend.createSetupModeGroup('Observation plane')
+    backend.createSetupModeGroup('Imaging path')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Detector': {'kind': 'items', 'items': ['CAM_roi', 'Interm_roi']},
+    })
+    backend.setSetupModeGroupOwnership('imaging_path', {
+        'Detector': {'kind': 'items', 'items': ['CAM_roi']},
+    })
+    backend.saveSetupMode('Sample', componentNames=['Detector'], groupId='observation_plane')
+    original = backend.getSetupMode('Sample')
+    with pytest.raises(ValueError, match='not permitted'):
+        backend.setSetupModeGroup('Sample', 'imaging_path')
+    assert backend.getSetupMode('Sample') == original
+    backend.saveSetupModePresetEdits('Sample', name='Sample', description='',
+        shortcut='', requires={}, includedComponents=['Detector'],
+        selectedScopes={'Detector': {'kind': 'items', 'items': ['CAM_roi']}},
+    )
+    assert backend.setSetupModeGroup('Sample', 'imaging_path')['groupId'] == 'imaging_path'
+
+
+def test_expanding_granular_component_to_all_recaptures_full_state(tmp_path, monkeypatch):
+    calls = []
+    device = GranularSetupModeController('Device', {'one': 1, 'two': 2},
+                                         calls, ['one', 'two'])
+    backend = make_controller(tmp_path, monkeypatch, {'Device': device})
+    backend.createSetupModeGroup('Observation plane')
+    backend.setSetupModeGroupOwnership('observation_plane', {
+        'Device': {'kind': 'items', 'items': ['one']}})
+    backend.saveSetupMode('Plane', componentNames=['Device'], groupId='observation_plane')
+    assert backend.getSetupMode('Plane')['state']['Device'] == {'one': 1}
+    assert backend.getSetupMode('Plane')['controlScopes']['Device'] == {
+        'kind': 'items', 'items': ['one']}
+    backend.setSetupModeGroupOwnership('observation_plane', {'Device': {'kind': 'all'}})
+    device.state = {'one': 3, 'two': 4}
+    saved = backend.saveSetupModePresetEdits('Plane', name='Plane',
+        description='', shortcut='', requires={}, includedComponents=['Device'],
+        selectedScopes={'Device': {'kind': 'all'}},
+    )
+    assert saved['state']['Device'] == {'one': 3, 'two': 4}
+    assert saved['controlScopes']['Device'] == {'kind': 'all'}
+    device.state = {'one': 0, 'two': 0}
+    assert backend.loadSetupMode('Plane') == []
+    assert device.state == {'one': 3, 'two': 4}

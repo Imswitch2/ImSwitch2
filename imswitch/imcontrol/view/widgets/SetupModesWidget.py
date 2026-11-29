@@ -5,6 +5,7 @@ from .basewidgets import Widget
 
 
 _CANCELLED_SETUP_VALUE = object()
+_CAPTURE_CURRENT_SETUP_VALUE = '__imswitch_capture_current_setup_value__'
 
 
 class SetupModesWidget(Widget):
@@ -962,6 +963,7 @@ class SetupModesWidget(Widget):
                 widgets['descriptionEditor'].toPlainText() != draft['description'] or
                 self._shortcutEditorText(widgets['shortcutEditor']) != draft['shortcut'] or
                 set(draft['includedComponents']) != set(draft['initialIncluded']) or
+                draft['selectedScopes'] != draft['initialScopes'] or
                 self._managerEditedRequirements() != draft['requires']):
             return True
         return any(getter() != row.get('value') for row, getter in self._managerDraftEditors)
@@ -983,6 +985,20 @@ class SetupModesWidget(Widget):
             return
         widgets = self._setupModeManagerWidgets
         originalIncluded = list(details.get('includedComponents') or [])
+        presetScopes = dict(details.get('presetScopes') or {})
+        if not presetScopes:
+            # Also support callers that supply a minimal Manager detail model.
+            for row in details.get('controls') or []:
+                if not row.get('included', True) or row.get('componentName') not in originalIncluded:
+                    continue
+                componentName = row['componentName']
+                if row.get('itemId') is None:
+                    presetScopes[componentName] = {'kind': 'all'}
+                elif (componentName not in presetScopes or
+                      presetScopes[componentName].get('kind') != 'all'):
+                    scope = presetScopes.setdefault(componentName, {'kind': 'items', 'items': []})
+                    if row['itemId'] not in scope['items']:
+                        scope['items'].append(row['itemId'])
         self._managerDraft = {
             'modeName': name, 'name': name,
             'description': details.get('description') or '',
@@ -993,6 +1009,10 @@ class SetupModesWidget(Widget):
             'expectedUpdatedAt': details.get('updatedAt'),
             'expectedRevision': details.get('revision'),
             'pendingItemValues': {},
+            'selectedScopes': {name: dict(scope) for name, scope in
+                               presetScopes.items()},
+            'initialScopes': {name: dict(scope) for name, scope in
+                              presetScopes.items()},
         }
         widgets['nameEditor'].setText(name)
         widgets['descriptionEditor'].setPlainText(details.get('description') or '')
@@ -1066,71 +1086,147 @@ class SetupModesWidget(Widget):
             value = self._managerDraft.get('pendingItemValues', {}).get(
                 (row.get('componentName'), row.get('itemId')), value,
             )
+        isNew = not row.get('valuePresent', False)
         if kind in ('bool', 'enum'):
             control = QtWidgets.QComboBox()
+            if isNew:
+                control.addItem('Capture current on Save', _CAPTURE_CURRENT_SETUP_VALUE)
             if kind == 'bool':
                 control.addItem('On', True)
                 control.addItem('Off', False)
             else:
                 for choice in spec.get('choices') or []:
-                    control.addItem(str(choice.get('label', choice.get('value'))), choice.get('value'))
-            index = control.findData(value)
-            if index >= 0:
-                control.setCurrentIndex(index)
+                    control.addItem(str(choice.get('label', choice.get('value'))),
+                                    choice.get('value'))
+            pending = self._managerDraft.get('pendingItemValues', {}) if self._managerDraft else {}
+            key = (row.get('componentName'), row.get('itemId'))
+            if not isNew or key in pending:
+                index = control.findData(value)
+                if index >= 0:
+                    control.setCurrentIndex(index)
+                elif not isNew:
+                    # Preserve an older saved value not in current choices.
+                    control.insertItem(0, f'Unavailable: {value}', value)
+                    control.setCurrentIndex(0)
             return control, lambda c=control: c.currentData()
-        if kind == 'int':
-            control = QtWidgets.QSpinBox()
-            control.setRange(int(spec.get('minimum', -2147483647)),
-                             int(spec.get('maximum', 2147483647)))
-            control.setValue(int(value or 0))
-            return control, control.value
-        if kind == 'float':
-            control = QtWidgets.QDoubleSpinBox()
-            control.setRange(float(spec.get('minimum', -1e12)),
-                             float(spec.get('maximum', 1e12)))
-            control.setDecimals(int(spec.get('decimals', 6)))
-            control.setValue(float(value or 0))
-            return control, control.value
-        if kind == 'string':
-            control = QtWidgets.QLineEdit(str(value or ''))
-            return control, control.text
+        if kind in ('int', 'float', 'string'):
+            if kind == 'int':
+                editor = QtWidgets.QSpinBox()
+                editor.setRange(int(spec.get('minimum', -2147483647)),
+                                int(spec.get('maximum', 2147483647)))
+                editor.setValue(int(value or 0))
+                current = editor.value
+            elif kind == 'float':
+                editor = QtWidgets.QDoubleSpinBox()
+                editor.setRange(float(spec.get('minimum', -1e12)),
+                                float(spec.get('maximum', 1e12)))
+                editor.setDecimals(int(spec.get('decimals', 6)))
+                editor.setValue(float(value or 0))
+                current = editor.value
+            else:
+                editor = QtWidgets.QLineEdit(str(value or ''))
+                current = editor.text
+            if not isNew:
+                return editor, current
+            container = QtWidgets.QWidget()
+            layout = QtWidgets.QHBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(3)
+            source = QtWidgets.QComboBox()
+            source.addItem('Capture current', _CAPTURE_CURRENT_SETUP_VALUE)
+            source.addItem('Set value', 'set')
+            layout.addWidget(source)
+            layout.addWidget(editor, 1)
+            pending = self._managerDraft.get('pendingItemValues', {}) if self._managerDraft else {}
+            if (row.get('componentName'), row.get('itemId')) in pending and value != _CAPTURE_CURRENT_SETUP_VALUE:
+                source.setCurrentIndex(source.findData('set'))
+            editor.setEnabled(source.currentData() == 'set')
+            source.currentIndexChanged.connect(
+                lambda _index, src=source, ctrl=editor:
+                    ctrl.setEnabled(src.currentData() == 'set')
+            )
+            return container, lambda src=source, get=current: (
+                get() if src.currentData() == 'set' else _CAPTURE_CURRENT_SETUP_VALUE
+            )
         return None, None
 
     def _showManagerAddSettings(self):
         if self._managerDraft is None:
             return
-        details = self._setupModeManagerDetails.get(self._managerDraft['modeName']) or {}
-        allComponents = details.get('availableComponents') or {}
-        included = set(self._managerDraft['includedComponents'])
+        draft = self._managerDraft
+        details = self._setupModeManagerDetails.get(draft['modeName']) or {}
+        available = details.get('availableComponents') or {}
         menu = QtWidgets.QMenu(self)
         actions = {}
-        for name, entry in allComponents.items():
-            if name in included or not entry.get('allowed', True):
+        for component, entry in available.items():
+            if not entry.get('allowed', True):
                 continue
-            label = entry.get('label') or name
-            action = menu.addAction(label)
-            action.setToolTip(entry.get('summary') or '')
-            actions[action] = name
+            groupScope = entry.get('scope') or {'kind': 'all'}
+            current = draft['selectedScopes'].get(component)
+            if current and current.get('kind') == 'all':
+                continue
+            componentLabel = entry.get('label') or component
+            if groupScope.get('kind') == 'all' and current is None:
+                action = menu.addAction(f'{componentLabel} — All settings')
+                actions[action] = (component, None)
+            permitted = (None if groupScope.get('kind') == 'all'
+                         else set(groupScope.get('items') or []))
+            for spec in entry.get('items') or []:
+                itemId = spec.get('id')
+                if (not itemId or (permitted is not None and itemId not in permitted)
+                        or (current is not None and
+                            itemId in (current.get('items') or []))):
+                    continue
+                section = spec.get('section')
+                prefix = (f'{section} — ' if section and section != 'Detector selection'
+                          else '')
+                action = menu.addAction(
+                    f'{componentLabel} — {prefix}{spec.get("label") or itemId}'
+                )
+                actions[action] = (component, itemId)
         if not actions:
             action = menu.addAction('No additional settings available')
             action.setEnabled(False)
         anchor = self._setupModeManagerWidgets['addSettingsButton']
-        selected = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft())) if hasattr(menu, 'exec') else menu.exec_(anchor.mapToGlobal(anchor.rect().bottomLeft()))
-        if selected in actions:
-            self._captureManagerInlineDraftValues()
-            self._managerDraft['includedComponents'].append(actions[selected])
-            self._populateManagerControls(details.get('controls') or [])
-            self._syncManagerDraftSaveEnabled()
+        selected = (menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+                    if hasattr(menu, 'exec') else
+                    menu.exec_(anchor.mapToGlobal(anchor.rect().bottomLeft())))
+        if selected not in actions:
+            return
+        self._captureManagerInlineDraftValues()
+        component, itemId = actions[selected]
+        if itemId is None:
+            draft['selectedScopes'][component] = {'kind': 'all'}
+        else:
+            existing = draft['selectedScopes'].get(component) or {'kind': 'items', 'items': []}
+            draft['selectedScopes'][component] = {
+                'kind': 'items',
+                'items': list(dict.fromkeys([*(existing.get('items') or []), itemId])),
+            }
+        if component not in draft['includedComponents']:
+            draft['includedComponents'].append(component)
+        self._populateManagerControls(details.get('controls') or [])
+        self._syncManagerDraftSaveEnabled()
 
-    def _removeManagerComponent(self, name):
+    def _removeManagerSetting(self, component, itemId):
         if self._managerDraft is None:
             return
         self._captureManagerInlineDraftValues()
-        self._managerDraft['includedComponents'] = [
-            component for component in self._managerDraft['includedComponents']
-            if component != name
-        ]
-        details = self._setupModeManagerDetails.get(self._managerDraft['modeName']) or {}
+        draft = self._managerDraft
+        scope = draft['selectedScopes'].get(component) or {}
+        if itemId is None or scope.get('kind') == 'all':
+            draft['selectedScopes'].pop(component, None)
+            draft['includedComponents'] = [name for name in draft['includedComponents']
+                                           if name != component]
+        else:
+            remaining = [item for item in scope.get('items') or [] if item != itemId]
+            if remaining:
+                draft['selectedScopes'][component] = {'kind': 'items', 'items': remaining}
+            else:
+                draft['selectedScopes'].pop(component, None)
+                draft['includedComponents'] = [name for name in draft['includedComponents']
+                                               if name != component]
+        details = self._setupModeManagerDetails.get(draft['modeName']) or {}
         self._populateManagerControls(details.get('controls') or [])
         self._syncManagerDraftSaveEnabled()
 
@@ -1169,7 +1265,8 @@ class SetupModesWidget(Widget):
         self._captureManagerInlineDraftValues()
         for row, getter in self._managerDraftEditors:
             value = getter()
-            if value != row.get('value'):
+            if value != _CAPTURE_CURRENT_SETUP_VALUE and (not row.get('valuePresent', True) or
+                                      value != row.get('value')):
                 edits.append({
                     'componentName': row.get('componentName'),
                     'itemId': row.get('itemId'), 'value': value,
@@ -1180,6 +1277,7 @@ class SetupModesWidget(Widget):
             'shortcut': self._shortcutEditorText(widgets['shortcutEditor']),
             'requires': self._managerEditedRequirements(),
             'includedComponents': list(draft['includedComponents']),
+            'selectedScopes': dict(draft['selectedScopes']),
             'itemValues': edits,
             'expectedUpdatedAt': draft.get('expectedUpdatedAt'),
             'expectedRevision': draft.get('expectedRevision'),
@@ -1292,27 +1390,22 @@ class SetupModesWidget(Widget):
         self._managerDraftEditors = []
         draft = self._managerDraft
         if draft is None:
-            rows = [row for row in controls if row.get('included', True)]
+            rows = [row for row in controls if row.get('selected', row.get('included', True))]
         else:
-            included = set(draft['includedComponents'])
-            rows = [row for row in controls if row.get('componentName') in included]
-            known = {row.get('componentName') for row in rows}
-            details = self._setupModeManagerDetails.get(draft['modeName']) or {}
-            choices = details.get('availableComponents') or {}
-            for name in draft['includedComponents']:
-                if name not in known:
-                    entry = choices.get(name) or {}
-                    rows.append({
-                        'componentName': name, 'componentLabel': entry.get('label') or name,
-                        'itemLabel': entry.get('summary') or 'Selected settings',
-                        'valueText': ('Restore saved values on Save'
-                                      if name in (details.get('savedComponents') or [])
-                                      else 'Capture current values on Save'),
-                        'editable': False,
-                    })
-        removeShown = set()
+            scopes = draft['selectedScopes']
+            rows = []
+            for row in controls:
+                scope = scopes.get(row.get('componentName'))
+                if scope is None:
+                    continue
+                selected = ((scope.get('kind') == 'all' and row.get('itemId') is None)
+                            or (scope.get('kind') == 'items' and
+                                row.get('itemId') in (scope.get('items') or [])))
+                if selected:
+                    rows.append(row)
         for row in rows:
             component = row.get('componentName')
+            itemId = row.get('itemId')
             item = QtWidgets.QTreeWidgetItem([
                 row.get('componentLabel') or component or '',
                 row.get('itemLabel') or '',
@@ -1323,41 +1416,45 @@ class SetupModesWidget(Widget):
             if row.get('description'):
                 item.setToolTip(1, row['description'])
             if row.get('editable'):
-                item.setToolTip(2, 'Edit this saved value directly; no hardware is changed.')
+                item.setToolTip(2, 'Edit this saved value; no hardware is changed.')
             tree.addTopLevelItem(item)
-            if draft is not None:
-                if row.get('editable'):
-                    editor, getter = self._managerValueEditor(row)
-                    if editor is not None:
-                        tree.setItemWidget(item, 2, editor)
-                        self._managerDraftEditors.append((row, getter))
-                        if isinstance(editor, QtWidgets.QComboBox):
-                            editor.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
-                        elif isinstance(editor, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
-                            editor.valueChanged.connect(self._syncManagerDraftSaveEnabled)
-                        elif isinstance(editor, QtWidgets.QLineEdit):
-                            editor.textChanged.connect(self._syncManagerDraftSaveEnabled)
-                if component not in removeShown:
-                    removeShown.add(component)
-                    remove = QtWidgets.QToolButton()
-                    # ASCII text, not an icon-font glyph.  A narrow borderless
-                    # column leaves the value editor the available width.
-                    remove.setText('x')
-                    remove.setAutoRaise(True)
-                    remove.setFixedSize(18, 18)
-                    remove.setStyleSheet('''
-                        QToolButton { border: 0; background: transparent;
-                                      padding: 0; margin: 0; }
-                        QToolButton:hover { color: palette(highlight); }
-                    ''')
-                    remove.setToolTip(f'Stop controlling {component} in this preset')
-                    remove.clicked.connect(lambda _checked=False, name=component:
-                                           self._removeManagerComponent(name))
-                    tree.setItemWidget(item, 3, remove)
-        if draft is None:
-            tree.setColumnHidden(3, True)
-        else:
-            tree.setColumnHidden(3, False)
+            if draft is None:
+                continue
+            if row.get('editable'):
+                editor, getter = self._managerValueEditor(row)
+                if editor is not None:
+                    tree.setItemWidget(item, 2, editor)
+                    self._managerDraftEditors.append((row, getter))
+                    if isinstance(editor, QtWidgets.QComboBox):
+                        editor.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
+                    elif isinstance(editor, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
+                        editor.valueChanged.connect(self._syncManagerDraftSaveEnabled)
+                    elif isinstance(editor, QtWidgets.QLineEdit):
+                        editor.textChanged.connect(self._syncManagerDraftSaveEnabled)
+                    elif isinstance(editor, QtWidgets.QWidget):
+                        # New numeric/string controls have Capture/Set editors.
+                        for combo in editor.findChildren(QtWidgets.QComboBox):
+                            combo.currentIndexChanged.connect(self._syncManagerDraftSaveEnabled)
+                        for controlType in (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox):
+                            for control in editor.findChildren(controlType):
+                                control.valueChanged.connect(self._syncManagerDraftSaveEnabled)
+                        for control in editor.findChildren(QtWidgets.QLineEdit):
+                            control.textChanged.connect(self._syncManagerDraftSaveEnabled)
+            remove = QtWidgets.QToolButton()
+            remove.setText('x')
+            remove.setAutoRaise(True)
+            remove.setFixedSize(18, 18)
+            remove.setStyleSheet("""
+                QToolButton { border: 0; background: transparent;
+                              padding: 0; margin: 0; }
+                QToolButton:hover { color: palette(highlight); }
+            """)
+            remove.setToolTip(f'Stop controlling {row.get("itemLabel") or component} in this preset')
+            remove.clicked.connect(lambda _checked=False, name=component, setting=itemId:
+                                   self._removeManagerSetting(name, setting))
+            tree.setItemWidget(item, 3, remove)
+        tree.setColumnHidden(3, draft is None)
+        if draft is not None:
             tree.header().resizeSection(3, 24)
 
     def _showManagerStateDetails(self):

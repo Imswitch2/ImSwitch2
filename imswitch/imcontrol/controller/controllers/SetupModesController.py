@@ -284,6 +284,7 @@ class SetupModesController(ImConWidgetController):
                 requires=draft.get('requires') or {},
                 includedComponents=draft.get('includedComponents') or [],
                 itemValues=draft.get('itemValues') or [],
+                selectedScopes=draft.get('selectedScopes'),
                 expectedUpdatedAt=draft.get('expectedUpdatedAt'),
                 expectedRevision=draft.get('expectedRevision'),
             )
@@ -470,15 +471,8 @@ class SetupModesController(ImConWidgetController):
 
         savedState = savedMode.get("state") or {}
         groupId = savedMode.get("groupId", "general")
-        stateScopes = self._setupModeController.getSetupModeGroupOwnership(groupId)
-        groupExplicit = self._setupModeController.isSetupModeGroupOwnershipExplicit(groupId)
-        componentNames = self._includedComponentsForMode(savedMode)
-        if groupExplicit:
-            componentNames = [
-                name for name in componentNames if name in stateScopes
-            ]
-        else:
-            stateScopes = {name: {"kind": "all"} for name in componentNames}
+        stateScopes = self._setupModeController.getSetupModePresetScopes(modeName)
+        componentNames = list(stateScopes)
         if not componentNames:
             self._widget.showWarnings(
                 "Update setup mode",
@@ -1328,6 +1322,7 @@ class SetupModesController(ImConWidgetController):
             pass
         details.update({
             'availableComponents': availableComponents,
+            'presetScopes': self._setupModeController.getSetupModePresetScopes(mode['name']),
             'requirementCandidates': candidateRequirements,
             'revision': self._setupModeController.getSetupModeRevision(mode['name']),
             "createdAt": mode.get("createdAt"),

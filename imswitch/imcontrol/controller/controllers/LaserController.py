@@ -2163,6 +2163,22 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             projected[field][name] = deepcopy(values[itemId])
         return projected
 
+    def prepareSetupModeItemDraft(self, state, *, selectedItems):
+        """Convert a granular Manager selection to a fixed numeric snapshot.
+
+        Full Laser states may follow named laser presets. A per-item Setup Mode
+        selection must instead own exactly the selected numeric values, without
+        unexpectedly keeping or modifying that preset binding.
+        """
+        if not state:
+            return {
+                'granularLaserSetupModeVersion': self.granularLaserSetupModeVersion,
+                'livePowers': {}, 'scanPowers': {}, 'enabled': {},
+            }
+        return self.selectSetupModeStateItems(
+            state, selectedItems=list(selectedItems),
+        )
+
     def patchSetupModeStateItemValues(self, state, values):
         # Direct edit only granular snapshots: never rewrite named power-preset
         # bindings or the full-component Laser V2 snapshot behind the user's back.
