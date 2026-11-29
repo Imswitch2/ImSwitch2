@@ -245,6 +245,8 @@ def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
     row._refreshPositions()
     buttons = dict(row._buttons)
     assert row.manualPanel.isHidden() and row.menuButton.isHidden()
+    assert row.readButton.isHidden() and row.controls['Position'].isHidden()
+    assert not manual.readButton.isHidden() and not manual.controls['Position'].isHidden()
     assert not row.positionPanel.isHidden()
     assert buttons['a'].contextMenuPolicy() == QtCore.Qt.NoContextMenu
     assert not manual.manualPanel.isHidden() and not manual.menuButton.isHidden()
@@ -257,6 +259,7 @@ def test_focused_and_full_views_preserve_controls_and_emit_no_commands(qtbot):
     widget.viewButton.click()
     assert widget.viewButton.text() == 'Focused View'
     assert not row.manualPanel.isHidden() and not row.menuButton.isHidden()
+    assert not row.readButton.isHidden() and not row.controls['Position'].isHidden()
     assert buttons['a'].contextMenuPolicy() == QtCore.Qt.CustomContextMenu
     widget.viewButton.click()
     assert row.manualPanel.isHidden() and row.menuButton.isHidden()
@@ -364,13 +367,13 @@ def test_refresh_icon_matches_setup_mode_and_does_not_emit_movement(qtbot):
     assert refresh.autoRaise() and not refresh.icon().isNull()
     assert refresh.width() == refresh.height() == 22
     assert refresh.styleSheet() == SetupModesWidget._transparentToolButtonStyle
-    assert not refresh.isHidden() and refresh.isEnabled()
+    assert refresh.isHidden() and refresh.isEnabled()
     assert not widget.rows['Unsupported'].readButton.isEnabled()
     assert row.controls['Position'].font().bold()
     assert row.controls['Position'].font().pointSizeF() >= row.controls['Label'].font().pointSizeF()
     widget.setFullView(True)
+    assert not refresh.isHidden()
     assert row.readbackPanel.width() == widget.rows['Unsupported'].readbackPanel.width()
-    widget.setFullView(False)
     movement = Mock()
     for signal in (widget.sigMoveAbsClicked, widget.sigMoveRelClicked, widget.sigNamedPositionClicked):
         signal.connect(movement)
@@ -397,6 +400,7 @@ def test_read_refreshes_actual_position_without_moving(qtbot, registry):
     widget.addRotator('R', mount.capabilities)
     widget.setNamedPositions('R', mount.getNamedPositions())
     widget.finishInitialization()
+    widget.setFullView(True)
     widget.setAbsPos('R', 22.5)
     widget.setRelStepSize('R', 0.2)
     ctrl = RotatorController.__new__(RotatorController)
@@ -463,7 +467,7 @@ def test_manual_control_groups_wrap_as_width_changes(qtbot):
 
 
 
-def test_focused_readback_adapts_without_rebuilding_controls(qtbot):
+def test_focused_readback_stays_name_only_during_resize(qtbot):
     from qtpy import QtWidgets
     from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
 
@@ -471,14 +475,11 @@ def test_focused_readback_adapts_without_rebuilding_controls(qtbot):
     qtbot.addWidget(widget)
     widget.addRotator('HWP', FakeMount.capabilities)
     widget.setNamedPositions('HWP', {str(i): position('Position ' + str(i), i)
-                                      for i in range(4)})
+                                     for i in range(4)})
     widget.finishInitialization()
     widget.updatePosition('HWP', 1)
     widget.setReachedPosition('HWP', '1', physical=True)
-    widget.setAbsPos('HWP', 12.5)
-    widget.setRelStepSize('HWP', 0.25)
     row = widget.rows['HWP']
-    row._selected = '2'
     buttons = dict(row._buttons)
     controls = dict(row.controls)
     commands = Mock()
@@ -489,102 +490,59 @@ def test_focused_readback_adapts_without_rebuilding_controls(qtbot):
     widget.show()
     qtbot.waitUntil(lambda: row.isVisible())
 
-    def direction():
-        return row.readbackPanel.layout().direction()
-
-    def count_rows():
-        return len({row.positionLayout.itemAt(i).geometry().y()
-                    for i in range(row.positionLayout.count())})
-
-    # Use size hints and actual parent margins, not a platform-specific width.
     flow = row.positionLayout
     widest = max(flow.itemAt(i).sizeHint().expandedTo(flow.itemAt(i).minimumSize()).width()
                  for i in range(flow.count()))
-    margins = row.layout().contentsMargins()
-    overhead = (widget.width() - row.contentsRect().width() + margins.left() + margins.right()
-                + 2 * row.layout().spacing() + row._readbackSeparator.sizeHint().width())
-    vertical = row.verticalReadbackWidth()
-    horizontal = (row._readbackHeader.sizeHint().width() + 2
-                  + controls['Position'].sizeHint().width())
-    wide = overhead + horizontal + flow.singleRowWidth() + 16
-    medium = overhead + vertical + 2 * widest + flow.spacing() + 2
-    narrow = overhead + vertical + widest + 2
-
-    for width, expected, rows in (
-            (wide, QtWidgets.QBoxLayout.LeftToRight, 1),
-            (medium, QtWidgets.QBoxLayout.TopToBottom, 2),
-            (narrow, QtWidgets.QBoxLayout.TopToBottom, 4),
-            (wide, QtWidgets.QBoxLayout.LeftToRight, 1)):
+    focused_width = controls['Label'].sizeHint().width()
+    assert row.readbackPanel.width() == focused_width
+    # Calculate the space outside the position buttons from actual geometry.
+    overhead = widget.width() - row.positionPanel.width()
+    wide = overhead + 4 * widest + 3 * flow.spacing() + 16
+    medium = overhead + 2 * widest + flow.spacing() + 2
+    for width, rows in ((wide, 1), (medium, 2), (wide, 1)):
         widget.resize(width, 400)
-        qtbot.waitUntil(lambda: direction() == expected and count_rows() == rows)
-        # A repeated calculation at the same width must not toggle back.
-        row._updateReadbackLayout()
-        row._updateReadbackLayout()
-        assert direction() == expected
+        qtbot.waitUntil(lambda: len({flow.itemAt(i).geometry().y()
+                                     for i in range(flow.count())}) == rows)
+        assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom
+        assert row.readButton.isHidden() and controls['Position'].isHidden()
+        assert row.readbackPanel.width() == focused_width
     widget.setFullView(True)
-    assert direction() == QtWidgets.QBoxLayout.TopToBottom
+    assert not row.readButton.isHidden() and not controls['Position'].isHidden()
+    assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom
+    assert row.readbackPanel.width() > focused_width
     widget.setFullView(False)
-    assert direction() == QtWidgets.QBoxLayout.LeftToRight
+    assert row.readbackPanel.width() == focused_width
     assert row._buttons == buttons and row.controls == controls
-    assert row._selected == '2' and row._reached == '1'
-    assert widget.getAbsPos('HWP') == 12.5 and widget.getRelStepSize('HWP') == 0.25
+    assert row._reached == '1'
     commands.assert_not_called()
 
 
-def test_single_preset_compact_readback_does_not_raise_minimum_width(qtbot):
-    from qtpy import QtWidgets
+def test_hidden_readback_updates_without_changing_focused_width(qtbot):
     from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
 
     widget = RotatorWidget(None)
     qtbot.addWidget(widget)
-    widget.addRotator('HWP', FakeMount.capabilities)
-    widget.setNamedPositions('HWP', {'a': position('A', 1)})
-    widget.finishInitialization()
-    widget.updatePosition('HWP', 1)
-    row = widget.rows['HWP']
-    widget.show()
-    widget.resize(1000, 300)
-    qtbot.waitUntil(lambda: row._compactReadback)
-    assert row.readbackPanel.minimumWidth() == row.verticalReadbackWidth()
-    assert row.readbackPanel.maximumWidth() > row.readbackPanel.minimumWidth()
-    # Shrink the actual widget, not merely the flow layout. The compact
-    # readback must not lock the dock at its wider preferred size.
-    margins = row.layout().contentsMargins()
-    overhead = (widget.width() - row.contentsRect().width() + margins.left() + margins.right()
-                + 2 * row.layout().spacing() + row._readbackSeparator.sizeHint().width())
-    narrow = overhead + row.verticalReadbackWidth() + row.positionLayout.singleRowWidth() + 2
-    widget.resize(narrow, 300)
-    qtbot.waitUntil(lambda: not row._compactReadback)
-    assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom
-    assert not row.manualPanel.isVisible()
-    assert row.positionLayout.count() == 1
-
-
-def test_focused_readback_rechecks_after_position_and_angle_changes(qtbot):
-    from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
-
-    widget = RotatorWidget(None)
-    qtbot.addWidget(widget)
-    widget.addRotator('R', FakeMount.capabilities)
+    widget.addRotator('R', RotatorCapabilities(positionReadback=True, continuousRotation=True))
     widget.setNamedPositions('R', {'a': position('A', 1)})
     widget.finishInitialization()
-    widget.updatePosition('R', 1)
-    widget.show()
-    widget.resize(600, 300)
     row = widget.rows['R']
-    qtbot.waitUntil(lambda: row._compactReadback)
-    # Many presets do not fit on one line at the same width.
-    widget.setNamedPositions('R', {str(i): position('Position ' + str(i), i)
-                                   for i in range(20)})
-    assert not row._compactReadback
-    widget.setNamedPositions('R', {'a': position('A', 1)})
-    qtbot.waitUntil(lambda: row._compactReadback)
+    width = row.readbackPanel.width()
+    widget.updatePosition('R', -123456.78, verified=False)
+    assert row.controls['Position'].text() == '-123456.78° (cached)'
+    assert row.readbackPanel.width() == width
+    assert row.readButton.isHidden() and row.controls['Position'].isHidden()
     widget.updatePosition('R', None, moving=True)
-    assert not row._compactReadback and not row.manualPanel.isHidden()
-    widget.updatePosition('R', 1, moving=False)
-    qtbot.waitUntil(lambda: row._compactReadback)
+    assert row.readButton.isHidden() and row.controls['Position'].isHidden()
+    assert not row.manualPanel.isHidden() and row.controls['StopMoveButton'].isEnabled()
+    widget.updatePosition('R', 1)
+    assert row.manualPanel.isHidden()
+    widget.setFullView(True)
+    assert row.controls['Position'].text() == '1.00°'
+    assert not row.controls['Position'].isHidden()
+    widget.setFullView(False)
     widget.setNamedPositions('R', {})
-    assert not row._compactReadback and not row.manualPanel.isHidden()
+    assert not row.readButton.isHidden() and not row.controls['Position'].isHidden()
+    assert not row.manualPanel.isHidden()
 
 
 # Setup Mode integration uses actual controller/manager methods, without Qt I/O.

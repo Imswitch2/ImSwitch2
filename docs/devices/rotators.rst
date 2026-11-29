@@ -62,11 +62,11 @@ Set Zero may change the angular reference; the GUI warns before proceeding,
 and saved angles are not automatically modified.
 
 The widget starts in Focused View when at least one named position is
-configured. Each device has a compact readback column with the measured
-angle and a refresh icon (fresh read only); the control column contains
-normal-height named-position buttons that wrap as the dock narrows.
-Devices without positions retain their manual controls and calibration
-menu. Full View exposes manual controls for all devices, with step and
+configured. Focused View shows the device name and normal-height named-position
+buttons that wrap as the dock narrows. The measured angle and refresh icon
+(fresh read only) are shown in Full View, in a fixed two-line arrangement.
+Devices without positions retain their readback, manual controls and calibration
+menu in either view. Full View exposes manual controls for all devices, with step and
 target angle spin boxes and capability-dependent advanced controls. If no
 named positions exist, Focused View is unavailable and attempting to enter
 it displays an explanatory warning. Switching views never moves hardware

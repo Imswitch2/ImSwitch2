@@ -44,14 +44,6 @@ class PositionFlowLayout(QtWidgets.QLayout):
     def sizeHint(self):
         return self.minimumSize()
 
-    def singleRowWidth(self):
-        """Width required by the same equal-width rule used by _arrange()."""
-        if not self.items:
-            return 0
-        widest = max(item.sizeHint().expandedTo(item.minimumSize()).width()
-                     for item in self.items)
-        return widest * len(self.items) + self.spacing() * (len(self.items) - 1)
-
     def setGeometry(self, rect):
         super().setGeometry(rect)
         self._arrange(rect, True)
@@ -123,18 +115,11 @@ class RotatorControlRow(QtWidgets.QFrame):
         # Stable, compact readback column. The rest of the row can wrap as the
         # dock changes width, without reconstructing any of the controls.
         self.readbackPanel = QtWidgets.QWidget(self)
-        readback = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.TopToBottom,
-                                        self.readbackPanel)
-        # Keep the dock shrinkable even when the readback is horizontal.
-        readback.setSizeConstraint(QtWidgets.QLayout.SetNoConstraint)
-        self._readbackLayout = readback
-        self._compactReadback = False
-        self._alignedReadbackWidth = 0
+        readback = QtWidgets.QVBoxLayout(self.readbackPanel)
         readback.setContentsMargins(0, 0, 0, 0)
         readback.setSpacing(1)
         header = QtWidgets.QHBoxLayout()
         header.setSpacing(2)
-        self._readbackHeader = header
         label = self._add('Label', QtWidgets.QLabel(name), header)
         label.setTextFormat(QtCore.Qt.PlainText)
         font = label.font()
@@ -162,7 +147,6 @@ class RotatorControlRow(QtWidgets.QFrame):
         separator.setFrameShape(QtWidgets.QFrame.VLine)
         separator.setFrameShadow(QtWidgets.QFrame.Sunken)
         layout.addWidget(separator)
-        self._readbackSeparator = separator
 
         controlPanel = QtWidgets.QWidget(self)
         controlsLayout = QtWidgets.QVBoxLayout(controlPanel)
@@ -235,50 +219,15 @@ class RotatorControlRow(QtWidgets.QFrame):
         self.refreshEnabled()
         self._refreshView()
 
-    def verticalReadbackWidth(self):
-        # Independent of the current layout direction, to avoid feeding a
-        # horizontal size hint back into the shared vertical column width.
-        return max(self._readbackHeader.sizeHint().width(),
-                   self.controls['Position'].sizeHint().width())
-
-    def setAlignedReadbackWidth(self, width):
-        self._alignedReadbackWidth = width
-        self._updateReadbackLayout()
-
-    def _updateReadbackLayout(self):
-        vertical = max(self._alignedReadbackWidth, self.verticalReadbackWidth())
-        horizontal = (self._readbackHeader.sizeHint().width() + 2
-                      + self.controls['Position'].sizeHint().width())
-        layout = self.layout()
-        margins = layout.contentsMargins()
-        # Compute against the row's available width, not the position panel's
-        # current width: switching orientation changes the latter.
-        available = (self.contentsRect().width() - margins.left() - margins.right()
-                     - 2 * layout.spacing()
-                     - self._readbackSeparator.sizeHint().width())
-        compact = (not self._fullView and bool(self._positions) and not self._moving
-                   and horizontal + self.positionLayout.singleRowWidth() <= available)
-        if compact != self._compactReadback:
-            self._compactReadback = compact
-            self._readbackLayout.setDirection(QtWidgets.QBoxLayout.LeftToRight if compact
-                                              else QtWidgets.QBoxLayout.TopToBottom)
-            self._readbackLayout.setSpacing(2 if compact else 1)
-        # The horizontal arrangement is preferred, not a new minimum width.
-        # Otherwise a one-button row could prevent shrinking the entire dock.
-        preferred = horizontal if compact else vertical
-        minimum = min(vertical, preferred)
-        if self.readbackPanel.minimumWidth() != minimum:
-            self.readbackPanel.setMinimumWidth(minimum)
-        if self.readbackPanel.maximumWidth() != preferred:
-            self.readbackPanel.setMaximumWidth(preferred)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._updateReadbackLayout()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self._updateReadbackLayout()
+    def readbackWidth(self):
+        """Preferred width of the visible readback controls, independent of dock size."""
+        width = self.controls['Label'].sizeHint().width()
+        if not self.readButton.isHidden():
+            width += 2 + self.readButton.width()
+        angle = self.controls['Position']
+        if not angle.isHidden():
+            width = max(width, angle.sizeHint().width())
+        return width
 
     def setFullView(self, full):
         self._fullView = bool(full)
@@ -290,6 +239,10 @@ class RotatorControlRow(QtWidgets.QFrame):
         # never hide Stop even if a configured device is in Focused View.
         show_manual = self._fullView or not self._positions or self._moving
         show_edit = self._fullView or not self._positions
+        # Focused View shows only the device name beside its named positions.
+        # Unconfigured devices retain the full readback and manual controls.
+        self.readButton.setVisible(show_edit)
+        self.controls['Position'].setVisible(show_edit)
         self.manualPanel.setVisible(show_manual)
         self.menuButton.setVisible(show_edit)
         self.positionPanel.setVisible(bool(self._positions))
@@ -346,7 +299,6 @@ class RotatorControlRow(QtWidgets.QFrame):
             button.setToolTip(f'{pos.angleDeg:g}°' + (' — selected' if selected else '')
                               + (' — reached' if reached else ''))
             button.setEnabled(self._usable and self._physical and not self._moving)
-        self._updateReadbackLayout()
 
     def _positionMenu(self, key):
         if not self._fullView:
@@ -498,14 +450,17 @@ class RotatorWidget(Widget):
         self.viewButton.setText('Focused View' if self._fullView else 'Full View')
         for row in self.rows.values():
             row.setFullView(self._fullView)
+        self._alignReadbackColumns()
 
     def _alignReadbackColumns(self):
-        # Use actual Qt font/style size hints, including longer names, MOCK
-        # and multi-turn readbacks. Layout hints are independent of fixed width.
+        # Align columns to visible controls only. In Focused View a hidden
+        # angle or refresh button must not reserve extra horizontal space.
         if self.rows:
-            width = max(row.verticalReadbackWidth() for row in self.rows.values())
+            width = max(row.readbackWidth() for row in self.rows.values())
             for row in self.rows.values():
-                row.setAlignedReadbackWidth(width)
+                if (row.readbackPanel.minimumWidth() != width or
+                        row.readbackPanel.maximumWidth() != width):
+                    row.readbackPanel.setFixedWidth(width)
 
     def addRotator(self, name, capabilities=None):
         row = RotatorControlRow(name, capabilities or RotatorCapabilities(), self)
@@ -521,6 +476,7 @@ class RotatorWidget(Widget):
             self.viewWarning.hide()
         elif not self._fullView:
             self.setFullView(False)  # refuse Focused View after last deletion
+        self._alignReadbackColumns()
 
     def setReachedPosition(self, name, key, *, physical):
         self.rows[name].setReachedPosition(key, physical=physical)
