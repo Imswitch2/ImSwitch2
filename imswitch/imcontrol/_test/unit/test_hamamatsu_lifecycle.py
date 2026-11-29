@@ -364,34 +364,140 @@ def test_hamamatsu_single_camera_reset_refuses_multiple_hamamatsu_managers(monke
 
 
 class _TwoCameraHost(_LifecycleHost):
+    def __init__(self, managers):
+        super().__init__()
+        self.managers = managers
+        self.blocked = None
+
     def getAllDeviceNames(self, condition=None):
-        return ['Orca', 'Orca2']
+        return [name for name, manager in self.managers.items()
+                if condition is None or condition(manager)]
+
+    def __getitem__(self, name):
+        return self.managers[name]
+
+    @contextmanager
+    def detectorLifecycleMaintenance(self, name):
+        from imswitch.imcontrol.model.devices import DeviceLifecycleBlockedError
+        if name == self.blocked:
+            raise DeviceLifecycleBlockedError('camera leased')
+        with super().detectorLifecycleMaintenance(name):
+            yield
 
 
-def test_multi_camera_stale_session_still_tries_to_open(monkeypatch):
-    """Review: with two Hamamatsu cameras the refused reset blocked every later
-    reconnect for good. It now skips the reset, tries to open, clears the flag
-    on success -- and advises a restart only when that fails."""
-    startup = _FakeCamera('startup')
-    replacement = _FakeCamera('replacement')
-    monkeypatch.setattr(HamamatsuManager, '_getCameraObj',
-                        lambda manager, _camera_id: startup)
-    manager = HamamatsuManager(_info(), 'Orca')
-    manager._bindDetectorLifecycleHost(_TwoCameraHost(), 'Orca')
-    manager._detectorsManagerForLifecycle = _TwoCameraHost()
-    manager._dcamSessionStale = True
+def _shared_setup(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    from imswitch.imcontrol.model.devices import DeviceLifecycleBlockedError
+    inventory = [(0, 'same', 'S/N: 001'), (1, 'same', 'S/N: 002')]
+    events = []
+    def open_camera(index):
+        row = next(row for row in inventory if row[0] == index)
+        cam = _FakeCamera(row[1], width=64, height=64)
+        cam.camera_id, cam.camera_identifier = row[0], row[2]
+        events.append(('open', index))
+        cam.shutdown = lambda: events.append(('close', row[2]))
+        return cam
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: list(inventory))
+    monkeypatch.setattr(hamamatsu, 'resetDcamSession', lambda: events.append(('reset',)))
+    managers = {name: HamamatsuManager(_info(i, width=64, height=64), name)
+                for i, name in enumerate(('A', 'B'))}
+    host = _TwoCameraHost(managers)
+    for name, manager in managers.items():
+        manager._bindDetectorLifecycleHost(host, name)
+    events.clear()
+    return managers, host, inventory, events
 
-    monkeypatch.setattr(manager, '_makeRealCamera',
-                        lambda: (_ for _ in ()).throw(RuntimeError('camera busy')))
-    failed = manager.getDeviceLifecycle().reconnect()
-    assert failed.success is False
-    assert 'restart ImSwitch' in failed.summary
 
-    monkeypatch.setattr(manager, '_makeRealCamera', lambda: replacement)
-    result = manager.getDeviceLifecycle().reconnect()
-    assert result.success is True
-    assert manager._camera is replacement
-    assert manager._dcamSessionStale is False
+def test_shared_reconnect_requires_confirmation_and_idle_group(monkeypatch):
+    from imswitch.imcontrol.model.devices import DeviceLifecycleBlockedError
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    lifecycle = managers['B'].getDeviceLifecycle()
+    with pytest.raises(DeviceLifecycleBlockedError, match='confirmation'):
+        lifecycle.reconnect()
+    host.blocked = 'A'
+    with pytest.raises(DeviceLifecycleBlockedError, match='leased'):
+        lifecycle.reconnect(confirmed_shared_recovery=True)
+    assert events == []
+
+
+def test_shared_reconnect_swapped_indices_preserves_settings(monkeypatch):
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    managers['A'].setParameter('Set exposure time', 0.023)
+    inventory[:] = [(0, 'same', 'S/N: 002'), (1, 'same', 'S/N: 001')]
+    result = managers['B'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+    assert result.success
+    assert [d.name for d in result.affected_device_ids] == ['A', 'B']
+    assert events == [('close', 'S/N: 001'), ('close', 'S/N: 002'), ('reset',), ('open', 1), ('open', 0)]
+    assert managers['A'].currentCameraIdentity.serial_number == '001'
+    assert managers['A'].parameters['Set exposure time'].value == pytest.approx(0.023)
+    assert managers['B'].currentCameraIdentity.index == 0
+    assert host.clearedFaults == ['A', 'B']
+
+
+def test_shared_reconnect_missing_camera_preserves_survivor_and_remembers_serial(monkeypatch):
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    inventory[:] = [(0, 'same', 'S/N: 002')]
+    lifecycle = managers['A'].getDeviceLifecycle()
+    result = lifecycle.reconnect(confirmed_shared_recovery=True)
+    assert not result.success
+    assert managers['A'].runtimeMode is DeviceRuntimeMode.MOCK
+    assert managers['A'].currentCameraIdentity is None
+    assert managers['A']._lastCameraIdentity.serial_number == '001'
+    assert managers['B'].currentCameraIdentity.serial_number == '002'
+    assert events.count(('reset',)) == 1
+    inventory[:] = [(0, 'same', 'S/N: 002'), (1, 'same', 'S/N: 001')]
+    assert lifecycle.reconnect(confirmed_shared_recovery=True).success
+    assert managers['A'].currentCameraIdentity.index == 1
+
+
+def test_shared_reconnect_aborts_unexpected_close_failure(monkeypatch):
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    old = managers['A']._camera
+    old.shutdown = lambda: (_ for _ in ()).throw(RuntimeError('unexpected close failure'))
+    result = managers['B'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+    assert not result.success
+    assert ('reset',) not in events
+    assert managers['A']._retiredCameraBackends == [old]
+    assert managers['A'].runtimeMode is DeviceRuntimeMode.MOCK
+    assert managers['B'].currentCameraIdentity.serial_number == '002'
+    assert host.clearedFaults == []
+
+
+def test_shared_reconnect_allows_noconnection_close_but_reset_failure_falls_back(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    old = managers['A']._camera
+    old.shutdown = lambda: (_ for _ in ()).throw(RuntimeError('No camera connection'))
+    monkeypatch.setattr(hamamatsu, 'resetDcamSession', lambda: (_ for _ in ()).throw(RuntimeError('reset failed')))
+    result = managers['A'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+    assert not result.success
+    assert managers['A']._retiredCameraBackends == [old]
+    assert all(m.runtimeMode is DeviceRuntimeMode.MOCK for m in managers.values())
+    assert all(m.currentCameraIdentity is None for m in managers.values())
+    assert host.clearedFaults == []
+
+
+def test_shared_recovery_refuses_inflight_sdk_access(monkeypatch):
+    import threading
+    from imswitch.imcontrol.model.devices import DeviceLifecycleBlockedError
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+    def read():
+        entered.set()
+        release.wait(3)
+        return []
+    managers['A']._camera.getAdvancedPropertyInfo = read
+    thread = threading.Thread(target=managers['A'].getAdvancedPropertyInfo)
+    thread.start()
+    try:
+        assert entered.wait(1)
+        with pytest.raises(DeviceLifecycleBlockedError, match='operation in progress'):
+            managers['B'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+        assert events == []
+    finally:
+        release.set()
+        thread.join(4)
 
 
 def test_failed_close_of_the_dead_camera_does_not_end_the_attempt(monkeypatch):
@@ -678,3 +784,45 @@ def test_explicit_mock_has_no_importable_identity():
         assert manager.currentCameraIdentity is None
     finally:
         manager.close()
+
+
+def test_shared_recovery_reinit_failure_does_not_keep_invalid_handles(monkeypatch):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    old = managers['A']._camera
+    old.shutdown = lambda: (_ for _ in ()).throw(RuntimeError('No camera connection'))
+    monkeypatch.setattr(hamamatsu, '_dcam_session_generation', 0)
+    def reset():
+        hamamatsu._dcam_session_generation += 1
+        raise RuntimeError('init failed after uninit')
+    monkeypatch.setattr(hamamatsu, 'resetDcamSession', reset)
+    result = managers['B'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+    assert not result.success
+    assert managers['A']._retiredCameraBackends == []
+    assert all(m.runtimeMode is DeviceRuntimeMode.MOCK for m in managers.values())
+
+
+def test_shared_service_requires_confirmation_and_publishes_group(monkeypatch):
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.devices import (
+        DeviceLifecycleService, DeviceLifecycleBlockedError, DeviceId, DeviceDescriptor,
+        DeviceGraph, DeviceRole, DeviceSection,
+    )
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    graph = DeviceGraph(tuple(DeviceDescriptor(
+        DeviceId('detector', name), m.getDeviceLifecycle().hardware_id, name,
+        'detector', DeviceRole.PRIMARY, DeviceSection.DEVICES, 'HamamatsuManager')
+        for name, m in managers.items()), ())
+    supervisor = SimpleNamespace(getDeviceGraph=lambda: graph,
+                                 getManager=lambda d: managers[d.name])
+    service = DeviceLifecycleService(SimpleNamespace(), supervisor)
+    hid = managers['B'].getDeviceLifecycle().hardware_id
+    assert tuple(d.name for d in service.sharedReconnectDeviceIds(hid)) == ('A', 'B')
+    with pytest.raises(DeviceLifecycleBlockedError, match='confirmation'):
+        service.reconnect(hid)
+    assert events == []
+    results = []
+    service.addListener(results.append)
+    result = service.reconnect(hid, confirmed_shared_recovery=True)
+    assert result.success and results == [result]
+    assert tuple(d.name for d in result.affected_device_ids) == ('A', 'B')

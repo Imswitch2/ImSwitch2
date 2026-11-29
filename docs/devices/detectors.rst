@@ -314,8 +314,20 @@ Missing, ambiguous or unreadable identities produce a warning and use the
 configured list index instead, if supplied. With no fallback index, or if
 opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
 check the log and physical assignment before acquiring data. DCAM may expose a
-bus-specific ID rather than a serial on some models. Reconnection uses the current
-DCAM session; this does not change the existing multi-camera reset restriction.
+bus-specific ID rather than a serial on some models. The fallback policy above
+applies to startup and individual reconnects.
+
+With multiple real-intended Hamamatsu detectors configured, Reconnect in
+Hardware Status asks for confirmation and then closes all of their backends,
+resets DCAM once and restores the current runtime camera settings. Stop live
+acquisition, scans and recording before doing this. Explicit mock cameras are
+excluded. Cameras are assigned uniquely: configured identity first (serial
+before model-only), then the last successfully connected serial remembered
+in memory, then an unclaimed configured index only when no reliable previous
+serial exists. A model-only match must not substitute a different known serial.
+Missing cameras or unresolved conflicts fall back to mock; successful peers
+remain connected. No configuration is written, and acquisition remains stopped.
+Single-real-camera recovery retains the existing individual reconnect path.
 Hardware Status shows the actual connection method, resolved index, model and
 DCAM camera ID (when available), including warnings for index fallback. The
 information is cached on connection/reconnection, not queried by the status UI.

@@ -1,8 +1,10 @@
+from contextlib import contextmanager
+from functools import wraps
 import threading
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices import (
     DeviceId, DeviceLifecycleAction, DeviceLifecycleCapabilities,
-    DeviceLifecycleNotSupportedError, DeviceLifecycleResult,
+    DeviceLifecycleNotSupportedError, DeviceLifecycleResult, DeviceLifecycleBlockedError,
     DeviceConnectionState, DeviceRuntimeMode, HardwareDeviceId,
 )
 from imswitch.imcontrol.model.devices.camera_identity import CameraIdentity
@@ -11,7 +13,6 @@ from .DetectorManager import (
 )
 from ._mock_lattice import MockLattice, MockLatticeFrames, trigger_positions_um
 import copy
-import threading
 
 
 _HAMAMATSU_RECONNECT_HINT = (
@@ -49,7 +50,23 @@ class _HamamatsuLifecycle:
     def shutdown(self):
         return self._unsupported(DeviceLifecycleAction.SHUTDOWN)
 
-    def reconnect(self):
+    def sharedReconnectDeviceIds(self):
+        host = self._detectorsManager
+        if self._manager._configuredForMock or not hasattr(host, 'getAllDeviceNames'):
+            return ()
+        names = host.getAllDeviceNames(condition=lambda m: isinstance(m, HamamatsuManager)
+                                       and not m._configuredForMock)
+        if len(names) < 2:
+            return ()
+        return tuple(DeviceId('detector', name) for name in sorted(names))
+
+    def reconnect(self, *, confirmed_shared_recovery=False):
+        group = self.sharedReconnectDeviceIds()
+        if group:
+            if not confirmed_shared_recovery:
+                raise DeviceLifecycleBlockedError('Shared DCAM recovery requires confirmation.')
+            from ._hamamatsu_recovery import recover_group
+            return recover_group(self, group)
         device_id = DeviceId('detector', self._detectorName)
         with self._detectorsManager.detectorLifecycleMaintenance(
             self._detectorName
@@ -116,6 +133,22 @@ class HamamatsuReconnectingError(RuntimeError):
     """The camera backend is being replaced; settings wait for it."""
 
 
+def _camera_access(method):
+    """Admit SDK calls atomically against shared recovery without serializing
+    normal frame waits against stopAcquisition()."""
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self._cameraAccessLock:
+            self._refuseWhileReplacing()
+            self._cameraAccessCount += 1
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            with self._cameraAccessLock:
+                self._cameraAccessCount -= 1
+    return wrapped
+
+
 class HamamatsuManager(DetectorManager):
     """ DetectorManager that deals with the Hamamatsu parameters and frame
     extraction for a Hamamatsu camera.
@@ -152,6 +185,10 @@ class HamamatsuManager(DetectorManager):
         self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
         self._cameraSelection = None
         self._currentCameraIdentity = None
+        self._lastCameraIdentity = None
+        self._retiredCameraBackends = []
+        self._cameraAccessLock = threading.RLock()
+        self._cameraAccessCount = 0
         self._startupRealCamera = False
         self._cameraModelSelector = detectorInfo.managerProperties.get('cameraModel', '')
         self._cameraSerialSelector = detectorInfo.managerProperties.get('cameraSerialNumber', '')
@@ -287,6 +324,7 @@ class HamamatsuManager(DetectorManager):
         for propertyName, propertyValue in properties.items():
             camera.setPropertyValue(propertyName, propertyValue)
 
+    @_camera_access
     def wait_and_get_NewFrame(self, properFrame=False):
         self.__logger.info("start wait_and_get_NewFrame")
 
@@ -309,16 +347,20 @@ class HamamatsuManager(DetectorManager):
 
 
 
+    @_camera_access
     def getLatestFrame(self, is_save=True):
         #CHECK: is_save=False was default in old etsted-improvements, was there a reason?
         return self._camera.getLast()
 
+    @_camera_access
     def getChunk(self):
         return self._camera.getFrames()[0]
 
+    @_camera_access
     def flushBuffers(self):
         self._camera.updateIndices()
 
+    @_camera_access
     def mockTrigger(self, n=1):
         if hasattr(self._camera, 'mockTrigger'):
             self._camera.mockTrigger(n)
@@ -358,6 +400,7 @@ class HamamatsuManager(DetectorManager):
                 f'when the reconnect has finished.'
             )
 
+    @_camera_access
     def crop(self, hpos, vpos, hsize, vsize):
         """Crop the camera readout and keep the manager in sync with DCAM.
 
@@ -509,6 +552,7 @@ class HamamatsuManager(DetectorManager):
         except (TypeError, ValueError):
             return None
 
+    @_camera_access
     def setBinning(self, binning):
         self._refuseWhileReplacing()
         super().setBinning(binning)
@@ -520,6 +564,7 @@ class HamamatsuManager(DetectorManager):
             lambda: self._camera.setPropertyValue('binning', coded)
         )
 
+    @_camera_access
     def setParameter(self, name, value):
         self._refuseWhileReplacing()
         if name == 'Set exposure time':
@@ -554,6 +599,7 @@ class HamamatsuManager(DetectorManager):
 
         return self.parameters
 
+    @_camera_access
     def getParameter(self, name):
         """Gets a parameter value and returns the value.
         If the parameter doesn't exist, return 0."""
@@ -564,6 +610,7 @@ class HamamatsuManager(DetectorManager):
             self.__logger.error(f'Camera parameter {name} not available: {e}. Returning default value 0.')
         return value
 
+    @_camera_access
     def getAdvancedPropertyInfo(self):
         """
         Get detailed metadata for all camera properties.
@@ -596,6 +643,7 @@ class HamamatsuManager(DetectorManager):
             self.__logger.error(f'Failed to get advanced property info: {e}')
             return []
     
+    @_camera_access
     def setAdvancedProperty(self, propertyName, value):
         """
         Set an advanced camera property value safely.
@@ -721,9 +769,11 @@ class HamamatsuManager(DetectorManager):
         if binning in self.supportedBinnings:
             super().setBinning(binning)
 
+    @_camera_access
     def startAcquisition(self):
         self._camera.startAcquisition()
 
+    @_camera_access
     def stopAcquisition(self):
         self._camera.stopAcquisition()
 
@@ -868,7 +918,7 @@ class HamamatsuManager(DetectorManager):
         if not callable(get_names):
             return None
         return get_names(
-            condition=lambda manager: isinstance(manager, HamamatsuManager)
+            condition=lambda manager: isinstance(manager, HamamatsuManager) and not manager._configuredForMock
         )
 
     def _resetStaleDcamSessionSingleCamera(self):
@@ -963,6 +1013,7 @@ class HamamatsuManager(DetectorManager):
         camera_id = getattr(camera, 'camera_identifier', None)
         identity = CameraIdentity.from_dcam(index, getattr(camera, 'camera_model', None), camera_id)
         self._currentCameraIdentity = identity
+        self._lastCameraIdentity = identity
         details = [f'Connection method: {method}',
                    f'DCAM list index: {index}',
                    f'Model: {self._cameraModel(camera)}',
@@ -1022,14 +1073,20 @@ class HamamatsuManager(DetectorManager):
             self._shape = oldShape
             raise
 
-    def _reconnectCameraBackend(self):
-        """Replace the backend and replay runtime state without replacing manager.
+    @contextmanager
+    def _sharedRecoveryMaintenance(self):
+        with self._cameraAccessLock:
+            if self._cameraAccessCount or self._replacingThread is not None:
+                raise DeviceLifecycleBlockedError(
+                    f'Hamamatsu camera {self.name} has a hardware operation in progress; retry when idle.')
+            self._replacingThread = threading.get_ident()
+        try:
+            yield
+        finally:
+            with self._cameraAccessLock:
+                self._replacingThread = None
 
-        If a reconnect fails with DCAM NOCONNECTION, mark the process-global
-        legacy DCAM3 session stale. The next explicit reconnect rebuilds that
-        session before opening the camera, currently only when exactly one
-        Hamamatsu manager is configured.
-        """
+    def _snapshotCameraRuntime(self):
         runtimeExposure = self.parameters['Set exposure time'].value
         runtimeTrigger = self.parameters['Trigger source'].value
         runtimeBinning = self.binning
@@ -1038,7 +1095,7 @@ class HamamatsuManager(DetectorManager):
         oldShape = tuple(self.shape)
         oldFullShape = tuple(self.fullShape)
         wasFullFrame = oldFrameStart == (0, 0) and oldShape == oldFullShape
-        replay = dict(
+        return dict(
             runtimeExposure=runtimeExposure,
             runtimeTrigger=runtimeTrigger,
             runtimeBinning=runtimeBinning,
@@ -1049,12 +1106,63 @@ class HamamatsuManager(DetectorManager):
             wasFullFrame=wasFullFrame,
         )
 
+    def _reconnectCameraBackend(self):
+        """Existing single-camera backend replacement."""
+        replay = self._snapshotCameraRuntime()
         self._reconnectAdvice = None
         self._replacingThread = threading.get_ident()
         try:
             return self._reconnectCameraBackendReplacing(replay)
         finally:
             self._replacingThread = None
+
+    def _retireForSharedRecovery(self):
+        """Detach the active backend. Retain any failed closes until reset or retry."""
+        self._currentCameraIdentity = None
+        self._cameraSelection = None
+        old, self._camera = self._camera, None
+        candidates = self._retiredCameraBackends + ([old] if old is not None else [])
+        self._retiredCameraBackends = []
+        errors = []
+        for camera in candidates:
+            if not self._closeCameraBackend(camera):
+                self._retiredCameraBackends.append(camera)
+                if not self._isDcamNoConnectionError(self._lastCloseError):
+                    errors.append(str(self._lastCloseError))
+        return errors
+
+    def _installSharedRecoveryMock(self, replay, error):
+        self._currentCameraIdentity = None
+        self._cameraSelection = None
+        camera = None
+        try:
+            camera = self._makeMockCamera()
+            self._configureReplacementCamera(camera, **replay)
+        except Exception as exc:
+            self._camera = None
+            self._closeCameraBackend(camera)
+            self._deviceRuntimeMode = DeviceRuntimeMode.ABSENT
+            self._setConnectionError(f'{error}; mock initialization failed: {exc}')
+            return False
+        self._setConnectionError(error, summary='Hamamatsu shared recovery failed; mock fallback active',
+                                 mock_active=True)
+        return True
+
+    def _openSharedRecoveryCamera(self, selection, replay):
+        from imswitch.imcontrol.model.interfaces.hamamatsu import HamamatsuCameraMR
+        method, index, warning = selection
+        camera = None
+        try:
+            camera = HamamatsuCameraMR(index)
+            self._cameraSelection = selection
+            self._configureReplacementCamera(camera, **replay)
+        except Exception:
+            self._camera = None
+            if camera is not None and not self._closeCameraBackend(camera):
+                self._retiredCameraBackends.append(camera)
+            raise
+        self._dcamSessionStale = False
+        self._setCameraConnected(camera, 'Hamamatsu camera reconnected (shared DCAM recovery)')
 
     def _reconnectCameraBackendReplacing(self, replay):
         self._currentCameraIdentity = None
@@ -1162,15 +1270,13 @@ class HamamatsuManager(DetectorManager):
     def finalize(self):
         self.close()
 
+    @_camera_access
     def close(self):
         self._currentCameraIdentity = None
         camera, self._camera = self._camera, None
-        if camera is None:
-            return
-        self.__logger.info(
-            f'Shutting down Hamamatsu camera, model: {self._cameraModel(camera)}'
-        )
-        self._closeCameraBackend(camera)
+        for backend in self._retiredCameraBackends + ([camera] if camera is not None else []):
+            self._closeCameraBackend(backend)
+        self._retiredCameraBackends = []
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

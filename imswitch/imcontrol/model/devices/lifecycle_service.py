@@ -439,8 +439,14 @@ class DeviceLifecycleService:
                 f"Device {verb} is blocked while a recording is active."
             )
 
-    def reconnect(self, hardware_id) -> DeviceLifecycleResult:
-        return self._transition(hardware_id, DeviceLifecycleAction.RECONNECT)
+    def sharedReconnectDeviceIds(self, hardware_id):
+        """Cached inventory of devices affected by an explicitly shared reconnect."""
+        hook = getattr(self.getHandle(hardware_id).lifecycle, 'sharedReconnectDeviceIds', None)
+        return tuple(hook()) if callable(hook) else ()
+
+    def reconnect(self, hardware_id, *, confirmed_shared_recovery=False) -> DeviceLifecycleResult:
+        return self._transition(hardware_id, DeviceLifecycleAction.RECONNECT,
+                                confirmed_shared_recovery=confirmed_shared_recovery)
 
     def connect(self, hardware_id) -> DeviceLifecycleResult:
         """Connect a device that is not connected (a transient instrument)."""
@@ -455,7 +461,7 @@ class DeviceLifecycleService:
         status without replacing anything."""
         return self._transition(hardware_id, DeviceLifecycleAction.PROBE)
 
-    def _transition(self, hardware_id, action) -> DeviceLifecycleResult:
+    def _transition(self, hardware_id, action, *, confirmed_shared_recovery=False) -> DeviceLifecycleResult:
         """One runtime transition, with the same rules for every action:
         declared capability, shutdown refusal, per-device lock, and -- for
         devices that take part in acquisitions -- the scan / recording guard
@@ -469,6 +475,10 @@ class DeviceLifecycleService:
                 f"{verb.capitalize()} is not supported for {hardware_id!r}."
             )
 
+        group = self.sharedReconnectDeviceIds(hardware_id) if action is DeviceLifecycleAction.RECONNECT else ()
+        if group and not confirmed_shared_recovery:
+            raise DeviceLifecycleBlockedError('Shared DCAM recovery requires confirmation.')
+
         with self._shutdownLock:
             if self._shuttingDown:
                 raise DeviceLifecycleBlockedError(
@@ -476,14 +486,18 @@ class DeviceLifecycleService:
                 )
             self._inFlight += 1
         try:
-            return self._transitionAdmitted(hardware_id, handle, lifecycle, action)
+            return self._transitionAdmitted(hardware_id, handle, lifecycle, action, group=group)
         finally:
             with self._shutdownLock:
                 self._inFlight -= 1
 
-    def _transitionAdmitted(self, hardware_id, handle, lifecycle, action) -> DeviceLifecycleResult:
+    def _transitionAdmitted(self, hardware_id, handle, lifecycle, action, *, group=()) -> DeviceLifecycleResult:
         verb = action.value
-        lock = self._operationLocks[hardware_id]
+        # Group members share the same deterministic operation lock. The
+        # acquisition gate additionally excludes every other acquisition-affecting transition.
+        group_hardware = [hid for hid, h in self._handles.items()
+                          if any(d in group for d in h.source_device_ids)]
+        lock = self._operationLocks[min(group_hardware) if group_hardware else hardware_id]
         if not lock.acquire(blocking=False):
             raise DeviceLifecycleBusyError(
                 f"A lifecycle operation is already running for {hardware_id!r}."
@@ -497,7 +511,7 @@ class DeviceLifecycleService:
                 affectsAcquisition = False       # a check replaces nothing
             try:
                 with self._ownDevices(hardware_id, handle, verb):
-                    result = self._runLifecycle(lifecycle, verb, hardware_id, affectsAcquisition)
+                    result = self._runLifecycle(lifecycle, verb, hardware_id, affectsAcquisition, group=group)
             except MaintenanceBlockedError as exc:
                 raise DeviceLifecycleBlockedError(str(exc)) from None
             except DeviceLifecycleError:
@@ -520,7 +534,7 @@ class DeviceLifecycleService:
                     success=False,
                     summary=f"Device {verb} failed unexpectedly",
                     details=str(exc),
-                    affected_device_ids=handle.source_device_ids,
+                    affected_device_ids=group or handle.source_device_ids,
                 )
 
             if result.hardware_id != hardware_id:
@@ -534,10 +548,12 @@ class DeviceLifecycleService:
         finally:
             lock.release()
 
-    def _runLifecycle(self, lifecycle, verb, hardware_id, affectsAcquisition):
+    def _runLifecycle(self, lifecycle, verb, hardware_id, affectsAcquisition, *, group=()):
         transport_id = self._transportOf.get(hardware_id)
         if verb == DeviceLifecycleAction.RECONNECT.value and transport_id is not None:
             run = lambda: self._reconnectThroughTransport(hardware_id, transport_id)
+        elif group:
+            run = lambda: lifecycle.reconnect(confirmed_shared_recovery=True)
         else:
             run = getattr(lifecycle, verb)
         if affectsAcquisition:

@@ -200,3 +200,20 @@ def test_camera_identifier_is_cached_and_optional(monkeypatch, identifier):
         assert calls == [(0, hamamatsu.DCAM_IDSTR_CAMERAID)]
     finally:
         camera.shutdown()
+
+
+def test_shared_reset_refuses_unretired_partial_constructor_handle(monkeypatch):
+    camera = object.__new__(hamamatsu.HamamatsuCamera)
+    camera.camera_handle = ctypes.c_void_p(123)
+    def fail():
+        raise RuntimeError('unexpected close failure')
+    camera.shutdown = fail
+    monkeypatch.setattr(hamamatsu, '_partial_camera_backends', [])
+    hamamatsu._retirePartialCamera(camera)
+    assert hamamatsu._partial_camera_backends == [camera]
+    with pytest.raises(hamamatsu.DCAMException, match='Cannot retire partially opened camera'):
+        hamamatsu.prepareSharedDcamReset(lambda exc: False)
+    assert hamamatsu._partial_camera_backends == [camera]
+    camera.shutdown = lambda: None
+    hamamatsu.prepareSharedDcamReset(lambda exc: False)
+    assert hamamatsu._partial_camera_backends == []

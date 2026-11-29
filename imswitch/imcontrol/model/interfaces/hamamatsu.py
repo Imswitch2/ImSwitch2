@@ -151,6 +151,8 @@ class DCAMException(Exception):
 dcam = None
 n_cameras = -1
 _dcam_state_lock = threading.RLock()
+_dcam_session_generation = 0
+_partial_camera_backends = []
 
 
 
@@ -240,18 +242,48 @@ def resolveCameraIndex(identities, *, model='', serial=''):
     return matches[0]
 
 
-def resetDcamSessionSingleCamera():
-    """Reset the process-global legacy DCAM3 session for one camera.
+def _retirePartialCamera(camera):
+    """Keep a failed constructor's still-live handle reachable for recovery."""
+    handle = getattr(camera, 'camera_handle', None)
+    if handle is None or not getattr(handle, 'value', 0):
+        return
+    with _dcam_state_lock:
+        try:
+            camera.shutdown()
+        except Exception:
+            if camera not in _partial_camera_backends:
+                _partial_camera_backends.append(camera)
+        else:
+            if camera in _partial_camera_backends:
+                _partial_camera_backends.remove(camera)
 
-    This is intentionally a narrow recovery primitive. The caller must ensure
-    that the application has exactly one configured Hamamatsu camera and that
-    its HDCAM has already been closed. Multi-camera coordination belongs above
-    this low-level wrapper because ``dcam_uninit`` invalidates the entire
-    process-wide DCAM session.
 
-    Returns the number of cameras discovered by the new DCAM session.
+def prepareSharedDcamReset(is_disconnection_error):
+    """Retry failed construction cleanup before a coordinated session reset."""
+    with _dcam_state_lock:
+        for camera in tuple(_partial_camera_backends):
+            try:
+                camera.shutdown()
+            except Exception as exc:
+                if not is_disconnection_error(exc):
+                    raise DCAMException(f'Cannot retire partially opened camera: {exc}') from exc
+            else:
+                _partial_camera_backends.remove(camera)
+
+
+def getDcamSessionGeneration():
+    """Changes when the old native session has actually been invalidated."""
+    with _dcam_state_lock:
+        return _dcam_session_generation
+
+
+def resetDcamSession():
+    """Reset process-wide DCAM after all live handles have been retired.
+
+    The caller coordinates camera maintenance and must ensure that no other
+    camera SDK calls are in progress. Returns the newly discovered count.
     """
-    global n_cameras
+    global n_cameras, _dcam_session_generation
 
     with _dcam_state_lock:
         if dcam is None:
@@ -273,9 +305,16 @@ def resetDcamSessionSingleCamera():
                     f"(hex=0x{result_u32:08X})"
                 )
             n_cameras = -1
+            _dcam_session_generation += 1
+            _partial_camera_backends.clear()
 
         initDcam()
         return n_cameras
+
+
+def resetDcamSessionSingleCamera():
+    """Compatibility entry point for existing single-camera recovery."""
+    return resetDcamSession()
 
 
 
@@ -389,13 +428,7 @@ class HamamatsuCamera:
             self.max_width = self.getPropertyValue("image_width")[0]
             self.max_height = self.getPropertyValue("image_height")[0]
         except Exception:
-            handle = self.camera_handle
-            if handle is not None and getattr(handle, 'value', 0):
-                try:
-                    dcam.dcam_close(handle)
-                except Exception:
-                    pass
-            self.camera_handle = ctypes.c_void_p(0)
+            _retirePartialCamera(self)
             raise
 
     # ## captureSetup
@@ -1050,10 +1083,7 @@ class HamamatsuCameraMR(HamamatsuCamera):
             # The base camera may already be open when MR-specific setup fails.
             # Retire that partial handle so a reconnect does not leak a DCAM
             # camera object. shutdown() is deliberately idempotent.
-            try:
-                self.shutdown()
-            except Exception:
-                pass
+            _retirePartialCamera(self)
             raise
 
     # ## getFrames
