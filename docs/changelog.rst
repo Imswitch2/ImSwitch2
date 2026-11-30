@@ -84,6 +84,13 @@ Unreleased
 
 **Bug Fixes**
 
+- **A PI stage's absolute moves are in micrometres, like every other positioner.**
+  ``PIStageManager.setPosition`` took millimetres while its ``move``, its reported
+  ``position`` and all callers -- the ``setPositioner`` API, Tiling's click-to-move,
+  the measurement adapter -- use micrometres. A target such as 12000 µm was dropped
+  as out of range (logged only at debug level), and a small value such as 12 µm
+  drove the stage to 12 mm. The conversion to the controller's millimetres now
+  happens inside the manager.
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
   kept the DAQ busy for good: nothing retried the close, and Stop had no run
