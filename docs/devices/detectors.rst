@@ -43,6 +43,10 @@ manager in this category the consumed ``DetectorInfo`` fields are:
 * ``forFocusLock`` (default ``false``) — read by the base
   ``DetectorManager``; flags the detector as the focus-lock camera.
 
+* ``colormap`` (default ``null``) — read by the Image controller: the napari
+  colormap the detector's live layer starts with (``"red"``, ``"hot"``, …).
+  ``null`` is ``grayclip`` whatever the detector is called.
+
 At least one of ``forAcquisition`` / ``forFocusLock`` MUST be ``true``,
 otherwise the base class raises ``ValueError`` at construction time.
 

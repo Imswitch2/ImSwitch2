@@ -6,6 +6,7 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.algorithms.transforms.conventions import pixel_matrix_to_world
 from imswitch.imcommon.model import shortcut
+from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.model.scan_frame import (
     SCAN_GEOMETRY_METADATA_KEY,
@@ -34,6 +35,7 @@ class ImageWidget(QtWidgets.QWidget):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self._logger = initLogger(self)
         naparitools.addNapariGrayclipColormap()
         self.napariViewer = naparitools.EmbeddedNapari()
         self.updateLevelsWidget = naparitools.NapariUpdateLevelsWidget.addToViewer(
@@ -252,9 +254,17 @@ class ImageWidget(QtWidgets.QWidget):
             # Already gone from the layer list — fine.
             pass
 
-    def setLiveViewLayers(self, names):
+    def setDefaultColormaps(self, colormaps):
+        """The colormap each detector's live layer starts with (``colormap``
+        in the setup file); none, or a name napari does not know: ``grayclip``.
+        Only the initial one: a colormap chosen in the viewer is kept."""
+        self.liveLayers.defaultColormaps = dict(colormaps or {})
+
+    def setLiveViewLayers(self, names, colormaps=None):
         """Exactly these detectors have live layers: missing ones are created
-        (empty), others removed."""
+        (empty), others removed. ``colormaps``: see setDefaultColormaps."""
+        if colormaps is not None:
+            self.setDefaultColormaps(colormaps)
         names = tuple(names)
         for name in list(self.imgLayers):
             if name not in names:

@@ -65,6 +65,12 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._liveLayers = self._makeLiveLayerModel()
         if hasattr(self._widget, 'setKnownDetectors'):
             self._widget.setKnownDetectors(list(self._liveLayers.records))
+        # The colormap each detector's live layer starts with (``colormap`` in
+        # the setup file); layers are made later, so the widget is told now.
+        if hasattr(self._widget, 'setDefaultColormaps'):
+            self._widget.setDefaultColormaps({
+                name: getattr(self._master.detectorsManager[name], 'colormap', None)
+                for name in self._master.detectorsManager.getAllDeviceNames()})
         self._widget.setLiveViewLayers(self._liveLayers.initialLayers())
         liveLayers = getattr(self._widget, 'liveLayers', None)
         if liveLayers is not None:

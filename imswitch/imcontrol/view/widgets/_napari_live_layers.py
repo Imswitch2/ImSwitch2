@@ -22,8 +22,12 @@ import napari
 import numpy as np
 from qtpy import QtCore
 
+from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.model.scan_frame import SCAN_GEOMETRY_METADATA_KEY
+
+_logger = initLogger('NapariLiveLayers')
 
 #: Layer metadata of a locked image (see :meth:`NapariLiveLayers.lock`).
 LOCK_METADATA_KEY = 'imswitch_lock'
@@ -127,6 +131,9 @@ class NapariLiveLayers(QtCore.QObject):
         #: Display properties to give a detector's layer when it is created
         #: again (remembered at removal).
         self.rememberedDisplay = {}
+        #: The colormap a detector's layer starts with (``colormap`` in the
+        #: setup file); none: grayclip. A remembered colormap wins over it.
+        self.defaultColormaps = {}
         #: Who decides whether a lock taken now is partial: a callable
         #: ``detector -> bool`` (the controller's model); none: never.
         self.partialOf = None
@@ -167,14 +174,21 @@ class NapariLiveLayers(QtCore.QObject):
         replaced = {}
         try:
             with selection_kept(self.viewer, replaced), self.programmatic():
-                for candidate in (colormap, str(name).lower(), 'grayclip'):
+                configured = self.defaultColormaps.get(name)
+                configured = configured.strip() if isinstance(configured, str) else ''
+                for candidate in (colormap, configured or None, DEFAULT_LIVE_COLORMAP):
                     if candidate is None:
                         continue
                     try:
                         layer = self.viewer.add_image(np.zeros((1, 1)),
                                                       colormap=candidate, **kwargs)
                         break
-                    except KeyError:
+                    except (KeyError, ValueError):
+                        if candidate == configured:
+                            # A typo in the setup file must not stop the viewer.
+                            _logger.warning(
+                                f'Detector "{name}": unknown colormap "{configured}" in '
+                                f'the setup file; using "{DEFAULT_LIVE_COLORMAP}".')
                         continue
                 if visible is not None:
                     try:

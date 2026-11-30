@@ -25,7 +25,7 @@
   "kinds": {
     "detector": {
       "class": "DetectorInfo",
-      "fields": 10,
+      "fields": 11,
       "required": 1
     },
     "flip_mirror": {

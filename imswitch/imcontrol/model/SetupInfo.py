@@ -76,6 +76,13 @@ class DetectorInfo(DeviceInfo):
     forFocusLock: bool = False
     """ Whether the detector is used for focus lock. """
 
+    colormap: Optional[str] = None
+    """ Colormap its live image starts with in the viewer: ``"grayclip"`` (gray
+    with saturated pixels red; the default when ``null``), or a napari colormap
+    name such as ``"red"``, ``"magenta"``, ``"hot"`` or ``"viridis"``. An
+    unknown name is logged and ``"grayclip"`` used. Only the initial colormap:
+    changing it in the viewer is kept. """
+
 
 @dataclass(frozen=True, kw_only=True)
 class LaserInfo(DeviceInfo):
