@@ -54,3 +54,48 @@ def test_dock_header_rotates_without_reserving_text_width(qtbot):
     assert label.minimumSizeHint().width() == height
     assert label.sizeHint().height() > height
     assert label.accessibleName() == 'Detector Settings'
+
+
+def test_the_application_icon_survives_an_embedded_napari_viewer(qapp):
+    """napari makes its own logo the application icon when it builds a window
+    and when its theme changes; embedded, that showed in every ImSwitch title
+    bar and on the taskbar."""
+    from types import SimpleNamespace
+    from imswitch.imcommon.view.guitools.naparitools import EmbeddedNapari
+
+    before = qapp.windowIcon()
+    try:
+        qapp.setWindowIcon(QtGui.QIcon())            # what napari's window leaves behind
+        qtWindow = SimpleNamespace(_get_window_icon=lambda: 'napari-logo.svg')
+        EmbeddedNapari._keepApplicationIcon(SimpleNamespace(window=SimpleNamespace(_qt_window=qtWindow)))
+        assert not qapp.windowIcon().isNull()
+        # ... and what napari asks its window for from then on is ours.
+        assert qtWindow._get_window_icon().replace('\\', '/').endswith('icons/imswitch.svg')
+    finally:
+        qapp.setWindowIcon(before)
+
+
+def test_the_live_view_button_is_mint_while_live(qapp, qtbot):
+    from imswitch.imcontrol.view.widgets.ViewWidget import ViewWidget
+
+    style = qapp.styleSheet()
+    try:
+        applyApplicationStyle(qapp)
+        widget = ViewWidget(None)     # the options are not read by this panel
+        qtbot.addWidget(widget)
+        widget.resize(300, 120)
+        widget.show()
+        button = widget.liveviewButton
+
+        def fill():
+            qapp.processEvents()
+            image = button.grab().toImage()
+            return image.pixelColor(4, image.height() // 2).name().upper()
+
+        idle = fill()
+        button.setChecked(True)
+        assert fill() == '#8ADBB7' != idle
+        button.setChecked(False)
+        assert fill() == idle
+    finally:
+        qapp.setStyleSheet(style)

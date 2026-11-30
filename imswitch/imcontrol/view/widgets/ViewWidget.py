@@ -26,6 +26,8 @@ class ViewWidget(Widget):
         self.liveviewButton = guitools.BetterPushButton('Live view')
         self.liveviewButton.setIcon(instrumentIcon('camera'))
         self.liveviewButton.setCheckable(True)
+        # Styled by the theme: mint while the cameras run (see midnight.qss).
+        self.liveviewButton.setProperty('acquisition', 'live')
         self.liveviewButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                           QtWidgets.QSizePolicy.Expanding)
         self.liveviewButton.setEnabled(True)

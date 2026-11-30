@@ -8,6 +8,41 @@ from qtpy import QtGui, QtWidgets
 from imswitch.imcommon.model import dirtools
 
 
+#: The identity Windows groups the taskbar entry under. Without one of its
+#: own the process counts as "python" and takes whatever icon was set last.
+APP_USER_MODEL_ID = 'ImSwitch2.ImSwitch2'
+
+
+def applicationIcon() -> QtGui.QIcon:
+    """The ImSwitch window and taskbar icon."""
+    return QtGui.QIcon(os.path.join(dirtools.DataFileDirs.Root, 'icon.png'))
+
+
+def applyApplicationIcon(app: QtWidgets.QApplication = None) -> None:
+    """Give the application the ImSwitch icon.
+
+    Called when the application is prepared and again after an embedded
+    napari viewer was made: napari sets its own logo as the application icon
+    whenever it builds a window, which then shows in every title bar and in
+    the taskbar.
+    """
+    app = app or QtWidgets.QApplication.instance()
+    if app is not None:
+        app.setWindowIcon(applicationIcon())
+
+
+def applyApplicationIdentity() -> None:
+    """On Windows, give the process its own taskbar identity (once, before the
+    first window is shown); a no-op elsewhere."""
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:
+        pass
+
+
 def applyApplicationStyle(app: QtWidgets.QApplication) -> None:
     """Apply the bundled typeface and control palette to an application."""
     font_id = QtGui.QFontDatabase.addApplicationFont(
