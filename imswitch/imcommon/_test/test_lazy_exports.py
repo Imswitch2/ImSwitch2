@@ -89,3 +89,33 @@ def test_the_controller_factory_accepts_the_module():
     controller = factory.createController(module, widget='w')
 
     assert isinstance(controller, Ctrl) and controller.kwargs['widget'] == 'w'
+
+
+def test_nothing_imports_a_lazily_exported_class_through_its_module_path():
+    """``imswitch.imcommon.controller`` exports classes that live in modules of
+    the same name (``ModuleCommunicationChannel`` ...). Importing such a module
+    by its path binds the *module* on the package, and every later
+    ``from imswitch.imcommon.controller import ModuleCommunicationChannel``
+    then gets the module: "'module' object is not callable", in whichever
+    code runs next -- which depended on the order tests ran in."""
+    import re
+    from pathlib import Path
+    import imswitch
+    from imswitch.imcommon import controller
+
+    sameNamed = [name for name, (module, attr) in controller._EXPORTS.items() if module == attr]
+    assert 'ModuleCommunicationChannel' in sameNamed
+    pattern = re.compile(
+        r'imswitch\\.imcommon\\.controller\\.(' + '|'.join(sameNamed) + r')\\b(?!\\.)'
+        r'|from \\.(' + '|'.join(sameNamed) + r') import')
+    root = Path(imswitch.__file__).parent
+    offenders = []
+    for path in root.rglob('*.py'):
+        if path.name == 'test_lazy_exports.py':
+            continue
+        inPackage = path.parent == root / 'imcommon' / 'controller'
+        for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            match = pattern.search(line)
+            if match and (match.group(1) or inPackage):
+                offenders.append(f'{path.relative_to(root)}:{number}: {line.strip()}')
+    assert offenders == []

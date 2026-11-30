@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from imswitch.imcommon.controller.ModuleCommunicationChannel import ModuleCommunicationChannel
+from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.imcommon.model.VFileCollection import VFileItem
 from imswitch.imcontrol.controller.MasterController import MasterController
 from imswitch.imcontrol.controller.controllers.RecordingController import (

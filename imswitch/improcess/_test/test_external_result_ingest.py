@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from imswitch.imcommon.controller.ModuleCommunicationChannel import ModuleCommunicationChannel
+from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.improcess.controller.ImProcessMainController import ImProcessMainController
 from imswitch.improcess.model.result import ProcessingResult
 

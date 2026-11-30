@@ -12,7 +12,7 @@ from unittest.mock import Mock, MagicMock
 
 from imswitch.improcess.controller.ImProcessMainController import ImProcessMainController
 from imswitch.improcess.controller.CommunicationChannel import CommunicationChannel
-from imswitch.imcommon.controller.ModuleCommunicationChannel import ModuleCommunicationChannel
+from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.improcess.model.result import ProcessingResult
 
 
