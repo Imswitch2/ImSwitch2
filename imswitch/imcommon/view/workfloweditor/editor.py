@@ -84,6 +84,7 @@ QLabel#wfTitle { font-weight: bold; font-size: 11pt; padding: 0 8px; }
 
 _ACTION_ICONS = {
     "new": "document",
+    "bypass": "hide",
     "open": "open-folder",
     "save": "save",
     "save_as": "save",
@@ -254,7 +255,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_running(False)
 
     def _action(self, name, text, slot, shortcut=None, tip="", *, checkable=False, context=None) -> QtWidgets.QAction:
-        act = QtWidgets.QAction(instrumentIcon(_ACTION_ICONS[name]), text, self)
+        # An action without an entry (one added after the symbols were drawn)
+        # gets no icon rather than stopping the window from opening.
+        symbol = _ACTION_ICONS.get(name)
+        act = (QtWidgets.QAction(instrumentIcon(symbol), text, self) if symbol
+               else QtWidgets.QAction(text, self))
         act.setCheckable(checkable)
         if checkable:
             act.toggled.connect(lambda checked: slot(checked))
