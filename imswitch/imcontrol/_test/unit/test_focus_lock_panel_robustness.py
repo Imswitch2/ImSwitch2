@@ -214,3 +214,33 @@ def _roundTrip(ctrl, widget):
     # the scripting call carries the same settings
     ctrl.setFocusLockHoldSettings(5, 5.0, 3, 2.0, False, 9.0)
     assert (settings.badFramesToHold, settings.maxJumpUm, settings.maxJumpPx) == (3, 2.0, 9.0)
+
+
+def test_the_control_layout_does_not_flip_at_its_threshold():
+    """A single width threshold let the panel alternate between its two
+    layouts for ever when the change of height toggled a scroll bar (whose
+    width moved it back across the threshold): the window stopped responding."""
+    from types import SimpleNamespace
+    import importlib
+    module = importlib.import_module('imswitch.imcontrol.view.widgets.FocusLockWidget')
+
+    wants = module.FocusLockWidget._wantsWideControls
+    threshold, margin = module._WIDE_WIDTH, module._WIDE_HYSTERESIS
+    assert margin >= 30                                   # wider than a scroll bar
+
+    panel = SimpleNamespace(_controlsWide=None)
+    assert wants(panel, threshold) and not wants(panel, threshold - 1)   # first layout
+
+    panel._controlsWide = False                           # narrow: needs clearly more
+    assert not wants(panel, threshold + margin - 1)
+    assert wants(panel, threshold + margin)
+    panel._controlsWide = True                            # wide: gives up clearly less
+    assert wants(panel, threshold - margin)
+    assert not wants(panel, threshold - margin - 1)
+
+    # A scroll bar's worth of width, back and forth, changes nothing either way.
+    for start in (False, True):
+        panel._controlsWide = start
+        for width in (threshold + 8, threshold - 8) * 3:
+            panel._controlsWide = wants(panel, width)
+            assert panel._controlsWide is start

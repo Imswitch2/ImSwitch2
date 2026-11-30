@@ -21,6 +21,7 @@ _MIN_IMAGE_HEIGHT = 80
 _MIN_EDIT_WIDTH = 40
 #: From this width the calibration and gain controls use two rows, not four.
 _WIDE_WIDTH = 640
+_WIDE_HYSTERESIS = 40  # px either side: wider than any scroll bar
 _IMAGE_SHARE = 0.5  # of the height left once the controls have theirs
 
 
@@ -230,9 +231,23 @@ class FocusLockWidget(Widget):
         imageHeight = max(_MIN_IMAGE_HEIGHT, min(wanted, int(spare * _IMAGE_SHARE)))
         self.plotSplitter.setSizes([total - imageHeight, imageHeight])
 
+    def _wantsWideControls(self, width):
+        """ Whether the controls take the two-row layout at this width.
+
+        With a margin on either side of the threshold: the two layouts differ
+        in height, which can show or hide the scroll bar of the panel's scroll
+        area, which changes the width by the bar's. At a single threshold the
+        panel then flips between its layouts for ever and the window stops
+        responding. """
+        if self._controlsWide is None:
+            return width >= _WIDE_WIDTH
+        if self._controlsWide:
+            return width >= _WIDE_WIDTH - _WIDE_HYSTERESIS
+        return width >= _WIDE_WIDTH + _WIDE_HYSTERESIS
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._layoutControls(self.width() >= _WIDE_WIDTH)
+        self._layoutControls(self._wantsWideControls(self.width()))
         if not self._splitterUserSized:
             self._autoSizeSplitter()
 
