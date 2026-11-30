@@ -7,6 +7,16 @@ Unreleased
 
 **Changes**
 
+- **Tiling: a lost focus lock is relocked once before a tile, even with
+  "Pause focus lock during moves" off.**  In free-running tiling, if the lock
+  is ``lost`` before a tile, the focus lock's own bounded relock is tried
+  before it (and before each following tile while it stays lost); locked,
+  holding, paused, relocking and unlocked locks are not touched, and the lock
+  is still not paused for the moves.  The tile's entry in ``focus_lock_tiles``
+  carries ``auto_relock: true``; Stop cancels the relock.  This can move the
+  focus Z actuator, within the lock's existing relock limits.  Simulated only;
+  not yet tried on a rig.
+
 - **Advanced scan: no Order column where it cannot work.**  Orders other
   than forward are only played by the ``BetaScanDesigner``.  On any other scan
   designer the column (header and cells) is now hidden instead of greyed out;

@@ -664,6 +664,19 @@ lock is left paused (Z held) and **Re-lock** in the Focus Lock panel brings it
 back.  **Stop** cancels a relock in flight.  Triggered tiling ignores the
 option: its scans already suspend and reacquire the lock.
 
+With the option **off** the lock keeps running through the moves, not paused.
+If it is found ``lost`` (held too long) before a tile, one relock is tried
+anyway before that tile, by the same bounded relock, and again before each
+following tile while the lock stays lost; once it relocks, later tiles do not
+try again.  A ``locked``, ``holding`` (it recovers by itself), ``paused``,
+``relocking`` or unlocked lock is never touched, and triggered tiling does
+nothing.  Such a tile appears in ``focus_lock_tiles`` with the same statuses,
+``"auto_relock": true`` and a reason beginning *automatic relock of a lost lock
+(pause option off)*; a failed one is taken at the last good Z and named in the
+run message.  A relock needs the lock's calibration: without one it fails with
+*no valid calibration* (logged once per run, then only in the per-tile
+records).  **Stop** cancels this relock too.
+
 With tilt **Record**, a point is sampled after the relock, so it records the Z
 the lock holds only when the relock succeeded (otherwise the sample is marked
 by the lock state).  **Apply** on the focus lock's own actuator still requires

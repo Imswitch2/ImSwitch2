@@ -140,3 +140,117 @@ def test_triggered_mode_leaves_it_to_the_scan_interlock(harness):
     assert harness.ctrl._focusPauser(True, MODE_TRIGGERED) is None
     assert harness.ctrl._focusPauser(False, 'free') is None
     assert harness.ctrl._focusPauser(True, 'free') is focus
+
+
+# ---- option OFF: a lock found 'lost' before a tile is relocked once ----------
+
+class _LostLock(_FocusLock):
+    """Lost before the tiles in ``lose_before``: the state flips to 'lost' when
+    the stage moves for the tile (here: when the previous frame was taken)."""
+
+    def __init__(self, events, lose_before=(2,), reason='excursion limit reached', **kw):
+        super().__init__(events, **kw)
+        self.lose_before = set(lose_before)
+        self.fail_reason = reason
+        self.frames_seen = 0
+
+    def focusLockState(self):
+        n = self.events.count('frame') + 1          # the tile about to be taken
+        if (self.state == 'locked' and n in self.lose_before
+                and n not in getattr(self, '_lost_done', set())):
+            self.__dict__.setdefault('_lost_done', set()).add(n)
+            self.state = 'lost'
+        return self.state
+
+    def resumeFocusLock(self, settleS, timeoutS):
+        result = super().resumeFocusLock(settleS, timeoutS)
+        if result == 'failed':
+            self.reason = self.fail_reason
+        return result
+
+
+def _warnings(harness, monkeypatch):
+    seen = {'warning': [], 'info': []}
+    for level in seen:
+        monkeypatch.setattr(harness.ctrl._logger, level,
+                            lambda msg, *a, _l=level, **k: seen[_l].append(str(msg)))
+    return seen
+
+
+def test_off_lost_lock_gets_one_relock_before_that_tile(harness, tmp_path):
+    focus = _attach(harness, _LostLock(harness.events, lose_before=(2,)))
+    folder = tmp_path / 't0'
+    result = harness.run(_settings(), folder)
+    assert result.completed, result.message
+    assert 'pause' not in harness.events
+    assert harness.events.count('resume') == 1
+    seq = [e for e in harness.events if e in ('resume', 'frame')]
+    assert seq[:3] == ['frame', 'resume', 'frame'], 'relock sits before tile 2'
+    (rec,) = result.focus_lock_tiles
+    assert rec['tile_index'] == 2 and rec['status'] == 'locked' and rec['auto_relock']
+    assert rec['reason'].startswith('automatic relock of a lost lock')
+    manifest = json.loads((folder / MANIFEST_NAME).read_text())
+    assert manifest['focus_lock_tiles'][0]['auto_relock'] is True
+    assert focus.state == 'locked'
+
+
+def test_off_failed_relock_tries_again_and_calibration_warning_once(
+        harness, tmp_path, monkeypatch):
+    seen = _warnings(harness, monkeypatch)
+    focus = _attach(harness, _LostLock(
+        harness.events, lose_before=(2,), reason='no valid calibration',
+        results=['failed', 'failed', 'failed']))
+    result = harness.run(_settings(), tmp_path / 't0')
+    assert result.tiles_acquired == 4
+    assert [t['tile_index'] for t in result.focus_lock_tiles] == [2, 3, 4]
+    assert all(t['status'] == 'relock-failed' for t in result.focus_lock_tiles)
+    assert all('no valid calibration' in t['reason'] for t in result.focus_lock_tiles)
+    assert sum('without a calibration' in m for m in seen['warning']) == 1
+    assert 'tile(s) [2, 3, 4]' in result.message
+    assert focus.state == 'lost'
+
+
+def test_off_failure_then_success_stops_relocking(harness, tmp_path):
+    _attach(harness, _LostLock(harness.events, lose_before=(2,),
+                               results=['failed', 'locked']))
+    result = harness.run(_settings(), tmp_path / 't0')
+    assert [(t['tile_index'], t['status']) for t in result.focus_lock_tiles] == [
+        (2, 'relock-failed'), (3, 'locked')]
+    assert harness.events.count('resume') == 2
+
+
+@pytest.mark.parametrize('state', ['locked', 'holding', 'paused', 'relocking', 'unlocked'])
+def test_off_other_states_are_not_touched(harness, tmp_path, state):
+    _attach(harness, _FocusLock(harness.events, state=state))
+    result = harness.run(_settings(), tmp_path / 't0')
+    assert result.completed
+    assert 'resume' not in harness.events and 'pause' not in harness.events
+    assert result.focus_lock_tiles == ()
+
+
+def test_off_triggered_mode_does_nothing(harness):
+    _attach(harness, _FocusLock(harness.events, state='lost'))
+    assert harness.ctrl._lostLockRelocker(MODE_TRIGGERED) is None
+    assert harness.ctrl._lostLockRelocker('free') is not None
+
+
+def test_off_stop_during_the_relock_cancels_it(harness, tmp_path):
+    focus = _attach(harness, _FocusLock(harness.events, state='lost', block=True))
+    box = {}
+
+    def run():
+        box['result'] = harness.ctrl.runTilingForWorkflow(_settings(), tmp_path / 't0')
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    for _ in range(500):
+        if 'resume' in harness.events:
+            break
+        threading.Event().wait(0.01)
+    harness.ctrl.stopTiling()
+    thread.join(5)
+    assert not thread.is_alive()
+    result = box['result']
+    assert result.stopped and focus.cancelled.is_set()
+    assert result.focus_lock_tiles[-1]['status'] == 'relock-cancelled'
+    assert result.focus_lock_tiles[-1]['auto_relock'] is True

@@ -411,8 +411,11 @@ class TilingWidget(Widget):
             'Free-running tiling: pause the focus lock (Z held) for each XY move,\n'
             'then relock to the kept setpoint in bounded steps before the tile is\n'
             'taken. A tile whose relock fails is taken at the last good Z and\n'
-            'marked in tiles.json; the next tile tries again. Off: the lock runs\n'
-            'through the moves as before.'
+            'marked in tiles.json; the next tile tries again.\n'
+            'Off: the lock runs through the moves, not paused. If it is found\n'
+            'LOST before a tile, one automatic relock is tried before that tile\n'
+            '(again before each next tile while it stays lost; Stop cancels it) and\n'
+            'recorded in tiles.json. A locked, holding or paused lock is not touched.'
         )
         grid.addWidget(self.focusPauseCheck, 2, 2, 1, 2)
         grid.setColumnStretch(4, 1)

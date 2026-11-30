@@ -131,6 +131,9 @@ class TilingRunResult:
     illumination_gated: bool = False
     #: Per tile, with "pause focus lock during moves": index, grid position,
     #: status ('locked' / 'held' / 'relock-failed' / 'not-locked') and reason.
+    #: With the option off, a lock found 'lost' before a tile is relocked once
+    #: anyway; that tile's record carries ``'auto_relock': True`` and a reason
+    #: starting 'automatic relock of a lost lock (pause option off)'.
     focus_lock_tiles: tuple = ()
 
 
@@ -1222,6 +1225,43 @@ class TilingController(ImConWidgetController):
             return None
         return focus
 
+    def _lostLockRelocker(self, mode):
+        """With "pause focus lock during moves" off: the focus lock to relock
+        when it is found 'lost' before a tile, or None (triggered mode, no
+        lock). The lock is not paused for the moves in this mode."""
+        if mode == MODE_TRIGGERED:
+            return None
+        focus = getattr(self._commChannel, '_focusLock', None)
+        if (focus is None or not callable(getattr(focus, 'resumeFocusLock', None))
+                or not callable(getattr(focus, 'focusLockState', None))):
+            return None
+        return focus
+
+    def _relockLostBeforeTile(self, focus, tileIndex, gx, gy, state):
+        """Option off: one relock attempt of a lost lock before a tile, by the
+        focus lock's own bounded, cancellable relock. Returns the tile's record,
+        or None when the lock is not 'lost' (nothing is touched then)."""
+        try:
+            lost = focus.focusLockState() == 'lost'
+        except Exception:
+            return None
+        if not lost or self._stopRequested:
+            return None
+        self._logger.info(f'Tiling: focus lock lost before tile {tileIndex}; '
+                          'trying one automatic relock (pause option off).')
+        record = self._resumeFocusForTile(focus, tileIndex, gx, gy, auto=True)
+        if 'calibration' in record['reason']:
+            if not state.get('calibWarned'):
+                state['calibWarned'] = True
+                self._logger.warning(
+                    'Tiling: the focus lock cannot relock without a calibration '
+                    f"({record['reason']}); later tiles try again without further warnings.")
+        elif record['status'] == 'relock-failed':
+            self._logger.warning(
+                f'Tiling: automatic relock failed before tile {tileIndex} '
+                f"({record['reason']}); the tile is taken at the last good Z.")
+        return record
+
     def _pauseFocusForMove(self, focus) -> None:
         try:
             state = focus.pauseFocusLock()
@@ -1231,7 +1271,7 @@ class TilingController(ImConWidgetController):
         if state not in ('paused', 'lost'):
             self._logger.warning(f'Tiling: focus lock not paused for the move ({state}).')
 
-    def _resumeFocusForTile(self, focus, tileIndex, gx, gy) -> dict:
+    def _resumeFocusForTile(self, focus, tileIndex, gx, gy, auto=False) -> dict:
         """Relock before the tile; never raises. Returns the tile's record."""
         status, reason = 'not-locked', ''
         self._focusResumeActive = True
@@ -1253,6 +1293,11 @@ class TilingController(ImConWidgetController):
             state = focus.focusLockState()
             if state == 'holding':
                 status = 'held'
+        if auto:
+            prefix = 'automatic relock of a lost lock (pause option off)'
+            return {'tile_index': tileIndex, 'gx': gx, 'gy': gy, 'status': status,
+                    'reason': f'{prefix}: {reason}' if reason else prefix,
+                    'auto_relock': True}
         if status == 'relock-failed':
             self._logger.warning(
                 f'Tiling: tile {tileIndex} taken at the last good Z; focus relock failed'
@@ -1800,6 +1845,8 @@ class TilingController(ImConWidgetController):
                 )
 
             focusPauser = self._focusPauser(pause_focus_lock, mode)
+            lostRelocker = None if pause_focus_lock else self._lostLockRelocker(mode)
+            lostRelockState = {}
             gx, gy = 0, 0
             forward_tilt_positions = []
             lastEmit = 0.0
@@ -1864,6 +1911,13 @@ class TilingController(ImConWidgetController):
                                            .get(state, 'not-locked'), 'reason': state})
                     if self._stopRequested:
                         break
+                elif lostRelocker is not None:
+                    autoRecord = self._relockLostBeforeTile(
+                        lostRelocker, i + 1, gx, gy, lostRelockState)
+                    if autoRecord is not None:
+                        focusTiles.append(autoRecord)
+                        if self._stopRequested:
+                            break
 
                 # The same identity a snapshot tile carries, so a payload
                 # recorded for this tile says which tile it is and where the
@@ -2117,7 +2171,7 @@ class TilingController(ImConWidgetController):
                 # or processor can drive it back to a tile without guessing.
                 dataset.extra['xy_positioner'] = tilingInfo.xyPositioner
                 dataset.extra['xy_axes'] = [x_axis, y_axis]
-                if focusPauser is not None:
+                if focusPauser is not None or focusTiles:
                     dataset.extra['focus_lock_tiles'] = list(focusTiles)
                 written = dataset.write(saveFolder)
                 self._logger.info(
@@ -2353,6 +2407,13 @@ class TilingController(ImConWidgetController):
                     focusNote = (f'Focus not locked for tile(s) {failedTiles} (taken at '
                                  'the last good Z). ' + focusNote).strip()
                 if focusNote:
+                    self._logger.warning('Tiling: ' + focusNote)
+            if focusPauser is None and focusTiles:
+                lostTiles = [t['tile_index'] for t in focusTiles
+                             if t['status'] not in ('locked', 'held')]
+                if lostTiles:
+                    focusNote = (f'Focus lock lost and not relocked for tile(s) {lostTiles} '
+                                 '(taken at the last good Z).')
                     self._logger.warning('Tiling: ' + focusNote)
             stopped = bool(self._stopRequested)
             completed = bool(scan_completed and origin_restored and z_restored)

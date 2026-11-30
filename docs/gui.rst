@@ -975,6 +975,10 @@ next frame, so a single jump does not hold the lock.
 
 - If **Re-lock** is pressed, or a script or the tiling asks for it
   (``resumeFocusLock``), the lock is **Relocking**.
+- Free-running tiling asks for it by itself: with *Pause focus lock during
+  moves* on, before every tile; with it off, once before a tile when it finds
+  the lock lost (and again before each next tile while it stays lost), see
+  :doc:`tiling`.  Nothing else relocks a lost lock.
 
 **While relocking**  (needs the calibration)
 
