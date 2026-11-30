@@ -89,6 +89,14 @@ Each detector takes:
 * ``transient`` / ``connectOnStartup``: a device plugged in only when needed. ``transient: true`` leaves it absent at startup (not an error, no mock) until connected from **Hardware → Hardware status** or a script; ``connectOnStartup: true`` still tries at startup, a failure leaving it absent with the error shown. Default ``false`` for both.
 * ``forAcquisition``: ``true`` if used for live imaging (default ``false``)
 * ``forFocusLock``: ``true`` if used for focus lock (default ``false``)
+* ``colormap``: the colormap the detector's live image starts with in the viewer
+  (default ``null``, which is ``grayclip``: gray, saturated pixels red). One of
+  ``grayclip``, ``gray``, ``red``, ``green``, ``blue``, ``cyan``, ``magenta``,
+  ``yellow``, ``hot``, ``viridis``, ``magma``, or another napari colormap name.
+  An unknown name is logged and ``grayclip`` used. It applies to every detector
+  type, is set in the config editor's detector form, and is only the initial
+  colormap: a colormap changed in the viewer is kept. The detector's *name* no
+  longer picks a colormap.
 
 **Example** (mock camera):
 

@@ -781,11 +781,33 @@ def _schema_for_manager(manager_name: str) -> dict:
     json_schema = _plugin_schema_for_manager(manager_name)
 
     if _schema_module is not None:
-        return _schema_module.materialize_device_schema(
+        schema = _schema_module.materialize_device_schema(
             template=template, json_schema=json_schema,
             kind_schema=_kind_schema_for_manager(manager_name),
         )
+        if _get_category_for_manager(manager_name) == "detectors":
+            _offer_colormaps(schema)
+        return schema
     return copy.deepcopy(template) if template else {}
+
+
+def _offer_colormaps(schema: dict) -> None:
+    """Make a detector's ``colormap`` a drop-down of the colormaps ImSwitch offers.
+
+    The empty choice is ``null`` (the default, ``grayclip``). The list is
+    plain names from ``imcommon``: reading it must not import napari. A value
+    a file holds that is not in the list stays selectable, so opening and
+    saving never changes it.
+    """
+    from imswitch.imcommon.model.colormaps import COLORMAP_NAMES, DEFAULT_LIVE_COLORMAP
+
+    for field in schema.get("top", []):
+        if field.get("key") == "colormap":
+            field["type"] = "select"
+            field["opts"] = [None, *COLORMAP_NAMES]
+            field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
+            field["default"] = None
+            field["nullable"] = True
 
 
 def _kind_schema_for_category(category: str | None) -> dict | None:
