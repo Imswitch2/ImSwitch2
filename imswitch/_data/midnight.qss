@@ -34,6 +34,12 @@ QPushButton[scanAction="stop"]:enabled {
 }
 QPushButton[scanAction="stop"]:hover:enabled { background-color: #89394F; }
 QPushButton[scanAction="stop"]:pressed:enabled { background-color: #642639; }
+/* Live view: the same mint as Run while the cameras are running. */
+QPushButton[acquisition="live"]:checked:enabled {
+    color: #0B1929; background-color: #8ADBB7; border-color: #75BDA0;
+}
+QPushButton[acquisition="live"]:checked:hover:enabled { background-color: #A2E3C6; }
+QPushButton[acquisition="live"]:checked:pressed:enabled { background-color: #72C5A1; }
 
 QPushButton#laserEmissionSwitch { min-width: 52px; padding: 4px 8px; }
 QPushButton#laserEmissionSwitch:checked {
