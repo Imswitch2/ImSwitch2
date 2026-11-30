@@ -49,6 +49,7 @@ from imswitch.imcontrol.model.timeresolved import (
     pileup_fraction,
 )
 from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS
+from .._common_stop import CommonStopMember
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -272,7 +273,19 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         widget.sigFindT0.connect(self._onFindT0)
         widget.sigRunOnce.connect(lambda: self._startRun(live=False))
         widget.sigLiveToggled.connect(self._onLiveToggled)
-        widget.sigStop.connect(self._onStop)
+        # The common Stop (docs/gui.rst, "Stop") while a Run or Live runs:
+        # graceful = the scan being acquired finishes and is shown, no further
+        # one starts (accumulate and Live stop there); now = this panel's Stop
+        # as it was (the stop event, the card call cancelled, sigAbortScan).
+        # A card diagnostic (sweep, scope, preflight) is not an acquisition:
+        # Stop cancels it as before.
+        self._runActive = False
+        self._commonStop = CommonStopMember(
+            self, 'Lifetime', unit='scan',
+            requestGraceful=self._stopAfterScan, requestNow=self._stopNowForCommonStop,
+            drives=True, alive=lambda: bool(self.__dict__.get('_runActive', False)),
+            show=getattr(widget, 'setStopState', None))
+        widget.sigStop.connect(self._onStopClicked)
         widget.sigSave.connect(self._onSave)
         widget.sigTriggerLevelEdited.connect(self._onTriggerLevelEdited)
         widget.sigFindLevel.connect(self._onFindLevel)
@@ -818,6 +831,10 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         if self._widget.getMode() == 'Gated STED' and not self._gateSpecs():
             self._widget.setFooterStatus('Gated STED needs at least one gate', error=True)
             return False
+        refusal = self._commonStop.refusal('The lifetime run')
+        if refusal:
+            self._widget.setFooterStatus(refusal, error=True)
+            return False
         self._stopEvent.clear()
         self._live = live
         snapshot = dict(detector=self._detectorName, params=self._runParams(),
@@ -826,6 +843,9 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                                         name='LifetimeRun', daemon=True)
         self._widget.setRunning(True, live)
         self._widget.setFooterStatus('running…')
+        self._runActive = True
+        # Before its first scan, which nests under it.
+        self._commonStop.begin(parent=None)
         self._worker.start()
         return True
 
@@ -882,6 +902,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             error=not valid)
 
     def _onRunFinished(self, error):
+        self._runActive = False
+        self._commonStop.end()
         if self._closed:
             return
         self._live = False
@@ -891,6 +913,24 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             self._widget.setFooterStatus(f'run failed: {error}', error=True)
         elif self._stopEvent.is_set():
             self._widget.setFooterStatus('stopped')
+
+    def _onStopClicked(self):
+        """The panel's Stop: the common Stop during a Run or Live; a card
+        diagnostic is cancelled by the panel's own stop."""
+        if self.__dict__.get('_runActive', False):
+            self._commonStop.clicked(fallback=self._onStop)
+        else:
+            self._onStop()
+
+    def _stopAfterScan(self) -> bool:
+        self._stopEvent.set()
+        if self._workerBusy():
+            self._widget.setFooterStatus('stopping after this scan…')
+        return True
+
+    def _stopNowForCommonStop(self) -> bool:
+        self._onStop()
+        return True
 
     def _onStop(self):
         self._stopEvent.set()

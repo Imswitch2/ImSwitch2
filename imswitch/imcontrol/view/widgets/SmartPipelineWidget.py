@@ -607,6 +607,11 @@ class SmartPipelineWidget(Widget):
     def setStopEnabled(self, enabled):
         self.stopButton.setEnabled(enabled)
 
+    def setStopState(self, state, message=''):
+        """The common Stop's stage on Stop (docs/gui.rst, "Stop")."""
+        from imswitch.imcontrol.view.stop_button import showStopStateOn
+        showStopStateOn(self.stopButton, state, message)
+
     _STATE_COLOURS = {'idle': ('#555', '#e6e6e6'), 'warming': ('#000', '#ffd27a'), 'dry': ('#fff', '#3a7bd5'),
                       'armed': ('#fff', '#2e9e44'), 'scanning': ('#fff', '#8e44ad'), 'cooling': ('#000', '#a9dfbf'),
                       'stopped': ('#fff', '#888'), 'failed': ('#fff', '#d9534f')}

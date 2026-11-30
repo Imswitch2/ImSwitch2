@@ -4673,6 +4673,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if mode == RecMode.ScanLapse:
             return RecordingController._finishScanLapseAfterCurrentPoint(self)
         if mode == RecMode.CameraLapse:
+            request = self.__dict__.get('_seriesRequest')
+            if request is not None and getattr(request, 'kind', 'scan') == 'camera':
+                # A caller's camera series (the Timelapse panel's): its own
+                # graceful stop, which also releases a point held at the gate.
+                return self.stopSeries(request.owner)
             return RecordingController._finishCameraLapseAfterCurrentPoint(self)
         if mode == RecMode.ScanOnce:
             if self.__dict__.get('_awaitingScanSourceArm', False):

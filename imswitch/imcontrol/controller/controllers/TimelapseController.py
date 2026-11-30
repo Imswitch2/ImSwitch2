@@ -53,6 +53,7 @@ from imswitch.imcontrol.view.widgets.TimelapseWidget import (
     KIND_TILING,
 )
 from ..basecontrollers import ImConWidgetController
+from .._common_stop import CommonStopMember
 from .._fresh_frame import FRESH_FRAME_TIMEOUT_S, grab_fresh_frame
 from .TilingController import _CLOSE_JOIN_TIMEOUT_S
 
@@ -211,7 +212,18 @@ class TimelapseController(ImConWidgetController):
         self._widget.sigKindChanged.connect(self._applyKind)
         self._widget.sigParamsChanged.connect(self._refreshSaveSummary)
         self._widget.sigStartTimelapse.connect(self.startTimelapse)
-        self._widget.sigStopTimelapse.connect(self.stopTimelapse)
+        # Its Stop is the common Stop of every panel (docs/gui.rst, "Stop"):
+        # graceful = this panel's own stop after the current timepoint; now =
+        # the same, while what the timepoint drives (its recording, scan or
+        # tiling, nested under this timelapse) is stopped now.
+        self._commonStop = CommonStopMember(
+            self, 'Timelapse', unit='timepoint',
+            requestGraceful=self._stopForCommonStop,
+            requestNow=self._stopForCommonStop,
+            drives=True, alive=lambda: self.__dict__.get('_run') is not None,
+            show=getattr(self._widget, 'setStopState', None))
+        self._widget.sigStopTimelapse.connect(
+            lambda: self._commonStop.clicked(fallback=self.stopTimelapse))
         scanWorkflow = getattr(self._commChannel, 'scanWorkflow', None)
         signal = getattr(scanWorkflow, 'sigLaserScanStateChanged', None)
         if signal is not None:
@@ -260,6 +272,10 @@ class TimelapseController(ImConWidgetController):
         if self._run is not None:
             self._status('A timelapse is already running.', error=True)
             return
+        refusal = self._commonStop.refusal('The timelapse')
+        if refusal:
+            self._status(refusal, error=True)
+            return
         try:
             plan = self._planFromWidget()
             problems = plan.problems()
@@ -272,6 +288,8 @@ class TimelapseController(ImConWidgetController):
 
         run = _Run(plan)
         self._run = run
+        # Before the recording or tiling it starts, which nest under it.
+        self._commonStop.begin(parent=None)
         self._widget.setRunning(True)
         self._widget.setProgress(0, plan.timepoints)
         try:
@@ -292,6 +310,11 @@ class TimelapseController(ImConWidgetController):
         # ends the run synchronously, and its final status must win.
         self._status('Stopping after the current timepoint...')
         self._requestStop(run)
+
+    def _stopForCommonStop(self) -> bool:
+        if self._run is not None:
+            self.stopTimelapse()
+        return True
 
     @APIExport()
     def getTimelapseStatus(self) -> Dict[str, Any]:
@@ -1093,6 +1116,7 @@ class TimelapseController(ImConWidgetController):
             run.leaseHandle = None
         if self._run is run:
             self._run = None
+            self._commonStop.end()
         if not self._closed:
             self._widget.setRunning(False)
             self._status(text, error=error)

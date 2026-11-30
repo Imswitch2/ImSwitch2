@@ -256,6 +256,15 @@ class PipelineRun:
             self._cleanup(after_engine=False)
             self.state = STOPPED
 
+    def stop_after_chain(self) -> bool:
+        """End the run once the action in flight (a triggered scan) has
+        completed, starting nothing further; at once when none is in flight.
+        Returns True if the run was asked to stop now."""
+        if self.state == ARMED:
+            self.stop()
+            return True
+        return self.engine.stop_after_chain(self.stop)
+
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is None:
             return True

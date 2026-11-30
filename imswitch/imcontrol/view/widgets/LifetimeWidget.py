@@ -459,6 +459,11 @@ class LifetimeWidget(Widget):
     def _onLogToggled(self, enabled):
         self._decayPlot.setLogMode(x=False, y=bool(enabled))
 
+    def setStopState(self, state, message=''):
+        """The common Stop's stage on Stop (docs/gui.rst, "Stop")."""
+        from imswitch.imcontrol.view.stop_button import showStopStateOn
+        showStopStateOn(self.stopButton, state, message)
+
     def setRunning(self, running: bool, live: bool = False):
         self.runButton.setEnabled(not running)
         self.stopButton.setEnabled(running)

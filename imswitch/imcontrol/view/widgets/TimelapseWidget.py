@@ -539,6 +539,11 @@ class TimelapseWidget(Widget):
         self._running = bool(running)
         self._applyEnabled()
 
+    def setStopState(self, state, message: str = '') -> None:
+        """The common Stop's stage on Stop (docs/gui.rst, "Stop")."""
+        from imswitch.imcontrol.view.stop_button import showStopStateOn
+        showStopStateOn(self.stopButton, state, message)
+
     def setProgress(self, done: int, total: int) -> None:
         total = max(0, int(total))
         done = max(0, min(int(done), total)) if total else 0

@@ -21,6 +21,7 @@ from qtpy.QtCore import QObject, QTimer
 from qtpy.QtWidgets import QMessageBox
 
 from ..basecontrollers import ImConWidgetController
+from .._common_stop import CommonStopMember
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.EtSnoutyPaths import getEtSnoutyPath
 from imswitch.imcontrol.model.managers import LeasePurpose
@@ -111,6 +112,15 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         sys.path.append(self._widget.transformDir)
         self._ensureEtSnoutyFolders()
 
+        # The common Stop (docs/gui.rst, "Stop"). EtSnouty's own stop ends the
+        # experiment and never aborts the slow scan it triggered; that scan is
+        # a scan run of its own, nested under EtSnouty, and finishes (first
+        # click) or stops now (second click) by its own stages. EtSnouty
+        # itself has no unit: graceful == now.
+        self._commonStop = CommonStopMember(
+            self, 'EtSnouty', requestNow=self._stopForCommonStop, unit=None,
+            drives=True,
+            alive=lambda: bool(self.__dict__.get('_experimentActive', False)))
         self._widget.initiateButton.clicked.connect(self.initiate)
         self._widget.loadPipelineButton.clicked.connect(self.loadPipeline)
         self._widget.recordBinaryMaskButton.clicked.connect(self.initiateBinaryMask)
@@ -208,13 +218,28 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         ):
             os.makedirs(folder, exist_ok=True)
 
+    def _stopForCommonStop(self):
+        if self.__dict__.get('_experimentActive', False) or self.__running:
+            self.__dict__['_commonStopping'] = True
+            try:
+                self.initiate()
+            finally:
+                self.__dict__['_commonStopping'] = False
+        return True
+
     def initiate(self):
         """Start or stop an EtSnouty experiment."""
-        if not (
-            self.__dict__.get('_experimentActive', False)
-            or self.__running
-        ):
+        active = self.__dict__.get('_experimentActive', False) or self.__running
+        if active and not self.__dict__.get('_commonStopping', False):
+            # Its Stop is the common Stop of every panel.
+            self._commonStop.clicked(fallback=self._stopForCommonStop)
+            return
+        if not active:
             if self.__dict__.get('_closed', False):
+                return
+            refusal = self._commonStop.refusal('The EtSnouty experiment')
+            if refusal:
+                self.__logger.warning(refusal)
                 return
             self._stopRequested = False
             self.resetParamVals()
@@ -295,10 +320,12 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
             self._widget.initiateButton.setText('Stop')
             self._experimentActive = True
             self.__running = True
+            self._commonStop.begin(parent=None)
 
         else:
             self._stopRequested = True
             self._experimentActive = False
+            self._endCommonStop()
             self._commChannel.sigInitiateEtSnouty.emit(False)
 
             if self.ClockWidefield:
@@ -377,6 +404,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
     def _stopAfterSmartModeFailure(self):
         self._stopRequested = True
         self._experimentActive = False
+        self._endCommonStop()
         self._commChannel.sigInitiateEtSnouty.emit(False)
         if self.ClockWidefield:
             self._safeDisconnect(
@@ -397,6 +425,11 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self._widget.initiateButton.setText('Initiate')
         self.resetParamVals()
         self.resetRunParams()
+
+    def _endCommonStop(self):
+        member = self.__dict__.get('_commonStop')
+        if member is not None:
+            member.end()
 
     def scanEnded(self):
         if not self._acceptTriggeredScanEnded():
@@ -710,6 +743,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         elif not self._widget.endlessScanCheck.isChecked():
             self._stopRequested = True
             self._experimentActive = False
+            self._endCommonStop()
             self.updateScatter([], clear=True)
             self._widget.initiateButton.setText('Initiate')
             self._commChannel.sigToggleBlockScanWidget.emit(True)
@@ -1028,6 +1062,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self._closed = True
         self._stopRequested = True
         self._experimentActive = False
+        self._endCommonStop()
         commChannel = self.__dict__.get('_commChannel')
         if commChannel is not None:
             if self.__dict__.get('ClockWidefield', False):

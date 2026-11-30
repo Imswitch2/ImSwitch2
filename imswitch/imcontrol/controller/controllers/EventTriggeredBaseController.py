@@ -73,6 +73,7 @@ from imswitch.imcontrol.model.EventTriggeredSession import (
 )
 
 from ..basecontrollers import ImConWidgetController
+from .._common_stop import CommonStopMember
 from .SmartModeRoleMixin import SmartModeRoleMixin
 
 
@@ -222,6 +223,15 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         # / self.__transformCoeffs.  Keep those references warm.
         self._transformCoeffs = np.zeros(20)
 
+        # The common Stop (docs/gui.rst, "Stop"). This modality's own stop
+        # (stopExperiment) already lets a triggered scan in flight finish and
+        # saves it -- it has no immediate stop for that scan -- so graceful ==
+        # now: the experiment ends, the scan in flight completes.
+        self._commonStop = CommonStopMember(
+            self, getattr(self, 'MODALITY_LABEL', None) or 'Event-triggered experiment',
+            requestNow=self._stopForCommonStop, unit=None,
+            alive=self._commonStopAlive)
+
         # UI signals
         self._widget.initiateButton.clicked.connect(self.initiate)
         self._widget.loadPipelineButton.clicked.connect(self.loadPipeline)
@@ -322,9 +332,15 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         """Start (or stop) an event-triggered experiment."""
         if (self.__dict__.get('_experimentActive', False)
                 or self._state.running):
-            self.stopExperiment(resetParams=True)
+            # Its Stop is the common Stop of every panel.
+            self._commonStop.clicked(
+                fallback=lambda: self.stopExperiment(resetParams=True))
             return
         if self.__dict__.get('_closed', False):
+            return
+        refusal = self._commonStop.refusal(f'The {self.MODALITY_LABEL} experiment')
+        if refusal:
+            self._set_status('error', refusal)
             return
 
         self._stopRequested = False
@@ -355,6 +371,7 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
             self._set_status('detecting')
             self._experimentActive = True
             self._state.running = True
+            self._commonStop.begin(parent=None)
         except Exception as e:
             self._logger.error(
                 f'Failed to initiate {self.MODALITY_LABEL} experiment: {e}',
@@ -388,6 +405,33 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
             # detector finish barriers are actually complete. If none is in
             # flight, terminal cleanup can happen now.
             self._finishTriggeredScanRunIfIdle()
+            self._endCommonStopIfDrained()
+
+    def _stopForCommonStop(self) -> bool:
+        if (self.__dict__.get('_experimentActive', False)
+                or self._state.running):
+            self.stopExperiment(resetParams=True)
+        return True
+
+    def _commonStopAlive(self) -> bool:
+        """Running, or its triggered scan still draining."""
+        if self.__dict__.get('_experimentActive', False):
+            return True
+        state = self.__dict__.get('_state')
+        if state is not None and getattr(state, 'running', False):
+            return True
+        coordinator = self.__dict__.get('_scanCoordinator')
+        try:
+            return coordinator is not None and (
+                coordinator.tokenForOwner(self) is not None
+                or coordinator.runForOwner(self) is not None)
+        except Exception:
+            return False
+
+    def _endCommonStopIfDrained(self) -> None:
+        member = self.__dict__.get('_commonStop')
+        if member is not None and not self._commonStopAlive():
+            member.end()
 
     def closeEvent(self) -> bool:
         """Stop safely and report whether the owned scan barrier has drained."""
@@ -1760,6 +1804,8 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
                 finally:
                     self._triggeredScanCompletionPublishing = False
                     self._disconnectNidaqCompletionSignalsIfIdle()
+                    # A stopped experiment's last scan has drained.
+                    self._endCommonStopIfDrained()
 
         def publishTerminalOnControllerThread():
             invoke = getattr(
@@ -1972,6 +2018,7 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         finally:
             self._state.busy = False
             self._state.frame = 0
+            self._endCommonStopIfDrained()
             if self._eventSaver is not None and self._eventSaver.failure:
                 self._stopAfterSaveFailure()
             else:

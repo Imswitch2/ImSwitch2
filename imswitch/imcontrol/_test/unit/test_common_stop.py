@@ -503,6 +503,7 @@ def test_tiling_finishes_its_tile_and_ends(monkeypatch):
         ctrl._widget = SimpleNamespace(
             setStopState=lambda state, message='': shown.append((state, message)))
         ctrl._closed = False
+        ctrl._refreshTargets = lambda: None              # dev: the target overlay
         ctrl.sigOverviewUpdated = ctrl.sigProgressUpdated = ctrl.sigRunningChanged = \
             SimpleNamespace(emit=lambda *a: None)
         ctrl.sigCellTargetingEnabled = ctrl.sigRegistrationSummary = \
