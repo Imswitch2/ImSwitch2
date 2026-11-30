@@ -682,6 +682,15 @@ LIVE and SCAN have separate preset namespaces. Selecting a preset loads it
 immediately in the visible context; **More…** contains update, save-as,
 save-to, rename, delete and clear-selection actions.
 
+A laser that does not answer at start-up does not take the panel with it.  If
+switching it off or setting its minimum power fails, the error is logged naming
+the laser, its row is greyed out with the reason as tooltip, it is listed in
+the hardware notice and in Hardware status, and the other lasers work as
+usual.  A laser whose switch-off failed is shown as "state unknown", never as
+off.  Commands to a greyed-out laser are refused.  Reconnecting it from
+Hardware status brings its controls back; on shutdown ImSwitch still tries to
+switch every laser off, including that one.
+
 Which lasers participate in an acquisition still comes from the scan
 configuration.  While a scan is running the entire LaserWidget is read-only.
 Scan-owned Live paths are suppressed before handoff, use their configured
