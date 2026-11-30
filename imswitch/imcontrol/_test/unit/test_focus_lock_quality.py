@@ -561,3 +561,23 @@ def test_with_the_option_an_advisory_failure_holds_after_two_frames():
     engine.observe(f, 150.0)
     assert engine.lockedFrame(f, 150.0, 0.2) == 'hold' and engine.supervisor.state == flq.HOLDING
     assert engine.supervisor.lastReasons == ('correlation',)
+
+
+def test_a_frame_with_nothing_in_it_gives_a_position_not_nan():
+    """Seen on a rig with the focus camera on its mock: an all-zero frame has
+    no centre of mass, the position came back NaN, and the trace plot raised
+    on every repaint."""
+    import importlib
+    import numpy as np
+
+    module = importlib.import_module(
+        'imswitch.imcontrol.controller.controllers.FocusLockController')
+    centre = module.ProcessDataThread._spotCentre
+
+    empty = np.zeros((40, 12))
+    assert centre(empty, empty) == 19.5                    # the middle of the window
+    flat = np.full((40, 12), 7.0)                          # light, but no spot
+    assert np.isfinite(centre(flat, flat))
+    spot = np.zeros((40, 12))
+    spot[9:12, 4:8] = 100.0
+    assert centre(spot, spot) == 10.0                      # a real spot is unaffected

@@ -7,6 +7,20 @@ Unreleased
 
 **Changes**
 
+- **Focus lock: settings behind the gear; gains with a unit.**  The gear
+  next to *Stop Cam* opens one non-modal settings window with *Calibration*
+  (From, To, Calib, See calib), *Hold and relock* and *Options* (Two foci,
+  Change focus Z actuator…).  The main panel keeps Lock, Stop Cam, the state
+  line with Re-lock, kp, ki, *Pause during scans*, the trace and the image,
+  and says whether a calibration exists.  The *Hold and relock* toggle is gone
+  (``setRobustnessExpanded`` opens or closes the settings window).  kp and ki
+  now show their units: without a calibration nm/px and nm/(px·update), signed
+  as before; with one, positive fractions of the measured Z error (kp: 1 = the
+  whole error at once; ki: per update), a wrong-signed loop shown negative and
+  in red.  Nothing changes in the loop: the gains it uses, the setup file's
+  ``piKp``/``piKi`` and the scripting API are as before.  Simulated only; not
+  yet tried on a rig.
+
 - **Focus lock: hold on movement, not on the image; no threshold learning.**
   The trust tests are split into *blocking* (``signal``, ``clipped``,
   ``saturation``, ``stale``, ``jump``) and *advisory* (``intensity``,

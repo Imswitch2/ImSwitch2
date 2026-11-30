@@ -335,6 +335,39 @@ def has_calibration(pxPerUm: Optional[float]) -> bool:
     return pxPerUm is not None and math.isfinite(pxPerUm) and abs(pxPerUm) >= 1e-6
 
 
+#: The PI is built as ``PI(setPoint, PI_GAIN_SCALE, kp, ki, ...)``: the numbers in
+#: the panel's kp/ki boxes (and ``piKp``/``piKi`` in the setup file) are multiplied
+#: by this to get the loop's gains in µm per px. They are therefore nm/px for kp
+#: and nm/px per update (one ``1/updateFreq`` tick) for ki.
+PI_GAIN_SCALE = 0.001
+
+
+def gain_to_display(gain: float, pxPerUm: Optional[float]) -> float:
+    """Panel number for a stored gain (panel units: nm/px, nm/px per update).
+
+    With a calibration (``pxPerUm``, signed): the gain in the loop's own units
+    times the slope, i.e. the fraction of the measured Z error corrected. It is
+    positive when the gain pushes toward the setpoint and negative when it
+    pushes away. Without one, the stored number unchanged."""
+    if not has_calibration(pxPerUm):
+        return float(gain)
+    return float(gain) * PI_GAIN_SCALE * float(pxPerUm)
+
+
+def gain_from_display(shown: float, pxPerUm: Optional[float]) -> float:
+    """Inverse of :func:`gain_to_display`: the stored gain for a panel number."""
+    if not has_calibration(pxPerUm):
+        return float(shown)
+    return float(shown) / (PI_GAIN_SCALE * float(pxPerUm))
+
+
+def gain_points_away(gain: float, pxPerUm: Optional[float]) -> bool:
+    """Whether a gain would push Z away from the setpoint (needs a calibration:
+    a correct gain has the sign of the slope, because the loop moves Z by
+    gain x (setpoint - position) and the position changes by slope x Z)."""
+    return has_calibration(pxPerUm) and gain_to_display(gain, pxPerUm) < 0.0
+
+
 def jump_limit_px(maxJumpUm: float, pxPerUm: Optional[float], fallbackPx: float = 5.0) -> float:
     """The jump limit in camera rows: ``maxJumpUm`` x the calibration slope
     (px per µm); ``fallbackPx`` without a usable calibration."""

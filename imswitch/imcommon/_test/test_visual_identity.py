@@ -133,3 +133,61 @@ def test_every_embedded_viewer_is_made_the_way_the_viewer_class_accepts():
             for name in re.findall(r'(\w+)\s*=', arguments):
                 assert name in accepted, f'{path.name}: EmbeddedNapari({arguments})'
     assert calls >= 2
+
+
+def _visibleTexts(widget):
+    from qtpy import QtWidgets
+    return [label.text() for label in widget.findChildren(QtWidgets.QLabel)
+            if label.isVisible() and label.text()]
+
+
+def _oldStyleWelcome(parent):
+    """A welcome widget built the way older napari releases did: a plain
+    vertical layout of labels, no named logo label, held inside an overlay."""
+    from qtpy import QtWidgets
+
+    class QtWelcomeWidget(QtWidgets.QWidget):
+        def __init__(self, parent):
+            super().__init__(parent)
+            box = QtWidgets.QVBoxLayout(self)
+            box.addWidget(QtWidgets.QLabel('napari'))
+            inner = QtWidgets.QHBoxLayout()
+            inner.addWidget(QtWidgets.QLabel('Did you know?'))
+            box.addLayout(inner)
+
+    overlay = QtWidgets.QWidget(parent)
+    QtWidgets.QVBoxLayout(overlay).addWidget(QtWelcomeWidget(overlay))
+    return overlay
+
+
+@pytest.mark.parametrize('structure', ['current napari', 'older napari'])
+def test_the_empty_viewer_shows_the_imswitch_mark_whatever_napari_builds(qapp, qtbot, structure):
+    """Seen on a rig: napari's own welcome screen stayed, because the styling
+    looked for one internal label of one napari release and gave up."""
+    from types import SimpleNamespace
+    from qtpy import QtWidgets
+    from imswitch.imcommon.view.guitools.viewer_theme import styleViewerWelcome
+
+    host = QtWidgets.QWidget()
+    qtbot.addWidget(host)
+    host.resize(700, 500)
+    if structure == 'current napari':
+        from napari._qt.widgets.qt_welcome import QtWelcomeWidget
+        welcome = QtWelcomeWidget(host)
+    else:
+        welcome = _oldStyleWelcome(host)
+    welcome.resize(700, 500)
+    styleViewerWelcome(SimpleNamespace(_qt_viewer=SimpleNamespace(_welcome_widget=welcome)),
+                       ('my_setup.json', 'Detectors  ·  Camera'))
+    host.show()
+    welcome.show()
+    qapp.processEvents()
+    assert _visibleTexts(welcome) == ['ImSwitch²', 'my_setup.json', 'Detectors  ·  Camera']
+
+
+def test_a_viewer_without_a_welcome_screen_is_not_an_error(qapp):
+    from types import SimpleNamespace
+    from imswitch.imcommon.view.guitools.viewer_theme import styleViewerWelcome
+
+    styleViewerWelcome(SimpleNamespace(_qt_viewer=None))          # logs, does not raise
+    styleViewerWelcome(SimpleNamespace(_qt_viewer=SimpleNamespace(_welcome_widget=object())))

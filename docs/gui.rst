@@ -858,20 +858,49 @@ detected on a camera; sample movement along z maps to lateral
 displacement of the spot.  The widget tracks the spot centroid and
 drives a PI controller against the connected z-positioner to
 counter-act drift.  **Lock** holds the spot at the position it has when
-pressed; **kp** and **ki** are the PI gains, **Two foci** handles a double
-reflection, and **Pause during scans** (on by default) suspends the lock while
-a scan drives the focus axis.  **From (µm)** / **To (µm)** and **Calib** run a
-calibration of spot position against Z, **See calib** shows the curve, and
-the **Camera** tab holds the focus camera's settings.
+pressed; **kp** and **ki** are the PI gains (see below) and **Pause during
+scans** (on by default) suspends the lock while a scan drives the focus axis.
+Under the panel's buttons a small grey line says whether a calibration exists
+(*Calibrated: 20 px/µm* or *No calibration*), because the units of the gains,
+the µm limits and **Re-lock** depend on it.  The **Camera** tab holds the
+focus camera's settings.
+
+What is set up once lives behind the gear (⚙) next to **Stop Cam**, in one
+window that stays open beside the panel until closed (a window rather than a
+popup, because a popup closes at the first click outside it and calibrating
+takes a while):
+
+* **Calibration**: **From (µm)** / **To (µm)** and **Calib** run a calibration
+  of spot position against Z, **See calib** shows the curve, and the field
+  below shows the result.
+* **Hold and relock**: the settings and **Re-engage previous lock** described
+  in :ref:`focuslock-hold-relock`.
+* **Options**: **Two foci** (a double reflection) and **Change focus Z
+  actuator…**.
 
 The trace sits above the camera image of the spot, both across the full width
 of the panel; drag the handle between them to give either more room (the
 image keeps its aspect ratio).  The row under **Lock** is always visible: the
 lock state, the confidence, the reason when the lock is holding or lost, and
-**Re-lock**.  The **Hold and relock** toggle beside it (collapsed by default)
-reveals the settings and **Re-engage previous lock** described in
-:ref:`focuslock-hold-relock`; :ref:`focuslock-rules` says in a few lines when
-the lock corrects, holds, gives up and relocks.
+**Re-lock**.  :ref:`focuslock-rules` says in a few lines when the lock
+corrects, holds, gives up and relocks.
+
+**The gains.**  The loop moves Z by ``kp × Δerror + ki × error`` per update
+(one tick of the *updateFreq* of the setup; an update that comes late
+integrates proportionally more), with the error the setpoint minus the spot position
+in camera pixels, and the setup file's ``piKp`` / ``piKi`` and the
+boxes are multiplied by 0.001 to give µm.  So the numbers are **nm/px** (kp)
+and **nm/px per update** (ki).  Without a calibration the boxes show exactly
+these, signed (a negative number reverses the direction).  With a calibration
+(slope in px/µm) they show the same gains relative to it: **kp** is the
+fraction of the measured Z error the loop corrects (1 = the whole error at
+once) and **ki** the fraction added at every update, both positive when the
+loop pushes toward the setpoint, whichever way the calibration slopes.  A gain
+with the wrong sign for the calibration is shown negative, in red, and is not
+changed.  Making or removing a calibration only changes what the boxes show;
+the gains the loop uses stay as they were, and typing in a box converts back
+(``nm/px = shown ÷ (0.001 × slope)``).  The gains are not part of the saved
+lock state; the setup file's values are used at start.
 
 A status label shows the lock state: *Locked*, *Suspended (scan)*
 while a scan owns the focus axis, *Reacquiring…* while it waits for the focus
@@ -889,7 +918,7 @@ The rules in short
 ~~~~~~~~~~~~~~~~~~
 
 Every focus-camera frame is judged the same way.  The settings named here are
-in the **Hold and relock** box; the default is in brackets, and limits marked
+in **Hold and relock** in the settings window (gear); the default is in brackets, and limits marked
 *fixed* are not settings.
 
 **While locked**

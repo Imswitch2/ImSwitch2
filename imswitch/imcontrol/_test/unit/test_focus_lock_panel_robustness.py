@@ -54,32 +54,75 @@ def _settingsWidgets(widget):
             widget.searchBox, widget.searchRangeEdit, widget.reengageButton)
 
 
-def test_hold_and_relock_settings_are_collapsed_by_default(qtbot):
+def _setupOnceWidgets(widget):
+    return (widget.calibFromEdit, widget.calibToEdit, widget.focusCalibButton,
+            widget.calibCurveButton, widget.calibrationDisplay, widget.twoFociBox)
+
+
+def test_set_up_once_controls_are_behind_the_gear_not_on_the_main_panel(qtbot):
     widget = _shown(qtbot)
-    assert not widget.robustnessToggle.isChecked()
-    assert widget.robustnessToggle.arrowType() == QtCore.Qt.RightArrow
-    for control in _settingsWidgets(widget):
+    # (deliberate change: there is no "Hold and relock" toggle on the main panel any more)
+    assert not hasattr(widget, 'robustnessToggle')
+    assert not widget.settingsDialog.isVisible() and not widget.robustnessExpanded()
+    for control in _settingsWidgets(widget) + _setupOnceWidgets(widget):
         assert not control.isVisible()
-    # What the operator needs at a glance stays.
-    for control in (widget.lockButton, widget.lockStateLabel, widget.confidenceLabel,
-                    widget.relockButton, widget.robustnessToggle):
+        assert widget.settingsDialog.isAncestorOf(control)
+    # What the operator needs while running stays.
+    for control in (widget.lockButton, widget.cameraAcqButton, widget.focusActuatorButton,
+                    widget.lockStateLabel, widget.confidenceLabel, widget.relockButton,
+                    widget.kpEdit, widget.kiEdit, widget.ScanBlock,
+                    widget.calibrationSummaryLabel, widget.focusLockGraph, widget.webcamGraph):
         assert control.isVisible()
+        assert not widget.settingsDialog.isAncestorOf(control)
 
 
-def test_toggle_shows_and_hides_the_settings(qtbot):
+def test_the_gear_opens_one_settings_window_with_three_groups(qtbot):
     widget = _shown(qtbot)
-    widget.robustnessToggle.click()
-    assert widget.robustnessExpanded()
-    assert widget.robustnessToggle.arrowType() == QtCore.Qt.DownArrow
-    for control in _settingsWidgets(widget):
+    widget.focusActuatorButton.click()
+    assert widget.settingsDialog.isVisible() and widget.robustnessExpanded()
+    assert not widget.settingsDialog.isModal()
+    for control in _settingsWidgets(widget) + _setupOnceWidgets(widget):
         assert control.isVisible()
-    widget.robustnessToggle.click()
+    groups = {box.title(): box for box in widget.settingsDialog.findChildren(QtWidgets.QGroupBox)}
+    assert set(groups) == {'Calibration', 'Hold and relock', 'Options'}
+    for control in (widget.calibFromEdit, widget.calibToEdit, widget.focusCalibButton,
+                    widget.calibCurveButton, widget.calibrationDisplay):
+        assert groups['Calibration'].isAncestorOf(control)
+    for control in _settingsWidgets(widget):
+        assert groups['Hold and relock'].isAncestorOf(control)
+    assert groups['Options'].isAncestorOf(widget.twoFociBox)
+    # the gear's old menu entry is a button of the Options group and still triggers the action
+    fired = []
+    widget.changeFocusActuatorAction.triggered.connect(lambda *_: fired.append(1))
+    widget.changeFocusActuatorButton.click()
+    assert fired and groups['Options'].isAncestorOf(widget.changeFocusActuatorButton)
+    widget.focusActuatorButton.click()                  # the gear toggles
+    assert not widget.settingsDialog.isVisible()
+    widget.setRobustnessExpanded(True)
+    assert widget.robustnessExpanded() and widget.reengageButton.isVisible()
+    widget.setRobustnessExpanded(False)
     assert not widget.robustnessExpanded()
-    for control in _settingsWidgets(widget):
-        assert not control.isVisible()
+    widget.settingsDialog.close()
 
 
-def test_relock_and_reason_visible_when_lost_or_holding_while_collapsed(qtbot):
+def test_the_settings_window_keeps_icons_on_its_buttons(qtbot):
+    widget = _shown(qtbot)
+    for button in (widget.lockButton, widget.cameraAcqButton, widget.focusCalibButton,
+                   widget.calibCurveButton):
+        assert not button.icon().isNull(), button.text()
+
+
+def test_the_main_panel_says_whether_there_is_a_calibration(qtbot):
+    widget = _shown(qtbot)
+    assert widget.calibrationSummaryLabel.text() == 'No calibration'
+    widget.setCalibrationSlope(-20.0)
+    assert widget.calibrationSummaryLabel.text() == 'Calibrated: 20 px/µm'
+    for bad in (None, 0.0, float('nan'), 1e-9):
+        widget.setCalibrationSlope(bad)
+        assert widget.calibrationSummaryLabel.text() == 'No calibration'
+
+
+def test_relock_and_reason_visible_when_lost_or_holding_with_settings_closed(qtbot):
     widget = _shown(qtbot)
     assert widget.reasonLabel.text() == ''
     widget.setLockState('holding')
@@ -123,8 +166,20 @@ def test_panel_fits_a_narrow_dock_without_horizontal_scrolling(qtbot):
     assert widget.minimumSizeHint().width() <= 420
     assert not [bar for bar in widget.findChildren(QtWidgets.QScrollBar)
                 if bar.isVisible()]
-    widget.robustnessToggle.click()
+    widget.focusActuatorButton.click()
     assert widget.minimumSizeHint().width() <= 420
+    widget.settingsDialog.close()
+
+
+def test_the_panel_is_no_wider_than_before_at_any_layout(qtbot):
+    """Before this change the narrow layout needed 335 px and the wide one 510 px."""
+    narrow = _shown(qtbot, 420, 900)
+    wide = _shown(qtbot, 700, 500)
+    assert narrow.minimumSizeHint().width() <= 335
+    assert wide.minimumSizeHint().width() <= 510
+    assert not [bar for bar in wide.findChildren(QtWidgets.QScrollBar)
+                if bar.isVisible() and bar.orientation() == QtCore.Qt.Horizontal
+                and not wide.settingsDialog.isAncestorOf(bar)]
 
 
 def test_image_keeps_aspect_and_fills_its_area(qtbot):
@@ -140,7 +195,7 @@ def test_image_keeps_aspect_and_fills_its_area(qtbot):
     assert rect.width() <= 640 * 1.1 or rect.height() <= 480 * 1.1
 
 
-def test_new_hold_controls_are_in_the_collapsed_box_with_their_defaults(qtbot):
+def test_new_hold_controls_are_in_the_settings_window_with_their_defaults(qtbot):
     widget = _shown(qtbot, 420, 900)
     for control in (widget.badFramesEdit, widget.maxJumpEdit, widget.holdOnImageBox):
         assert not control.isVisible()
@@ -153,10 +208,11 @@ def test_new_hold_controls_are_in_the_collapsed_box_with_their_defaults(qtbot):
     assert not widget.holdOnImageBox.isChecked()
     assert 'larger than this' in widget.maxJumpEdit.toolTip()
     assert not hasattr(widget, 'learnBox')
-    widget.robustnessToggle.click()
+    widget.focusActuatorButton.click()
     for control in (widget.badFramesEdit, widget.maxJumpEdit, widget.holdOnImageBox):
         assert control.isVisible()
     assert widget.minimumSizeHint().width() <= 420
+    widget.settingsDialog.close()
 
 
 def test_max_jump_is_in_px_without_a_calibration_and_switches(qtbot):
