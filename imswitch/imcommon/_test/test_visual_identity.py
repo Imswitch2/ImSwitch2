@@ -60,18 +60,28 @@ def test_the_application_icon_survives_an_embedded_napari_viewer(qapp):
     """napari makes its own logo the application icon when it builds a window
     and when its theme changes; embedded, that showed in every ImSwitch title
     bar and on the taskbar."""
-    from types import SimpleNamespace
-    from imswitch.imcommon.view.guitools.naparitools import EmbeddedNapari
+    from imswitch.imcommon.view.guitools.stylesheet import (
+        applicationIcon, applyApplicationIcon, configEditorIcon)
 
+    def key(icon):
+        return icon.pixmap(64, 64).toImage()
+
+    ours = key(applicationIcon())
+    assert not applicationIcon().isNull() and not configEditorIcon().isNull()
+    assert key(configEditorIcon()) != ours          # the gear
     before = qapp.windowIcon()
     try:
-        qapp.setWindowIcon(QtGui.QIcon())            # what napari's window leaves behind
-        qtWindow = SimpleNamespace(_get_window_icon=lambda: 'napari-logo.svg')
-        EmbeddedNapari._keepApplicationIcon(SimpleNamespace(window=SimpleNamespace(_qt_window=qtWindow)))
-        assert not qapp.windowIcon().isNull()
-        # ... and what napari asks its window for from then on is ours.
-        assert qtWindow._get_window_icon().replace('\\', '/').endswith('icons/imswitch.svg')
+        applyApplicationIcon(qapp)
+        assert key(qapp.windowIcon()) == ours
+        # What napari does, the way napari does it (a call on the instance):
+        qapp.setWindowIcon(instrumentIcon('camera'))
+        assert key(qapp.windowIcon()) == ours
     finally:
+        try:
+            del qapp.setWindowIcon
+            del qapp._imswitchIconPinned
+        except AttributeError:
+            pass
         qapp.setWindowIcon(before)
 
 

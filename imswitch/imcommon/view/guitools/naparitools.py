@@ -127,19 +127,11 @@ class EmbeddedNapari(napari.Viewer):
     feature to protect certain layers from being removed when added using
     the add_image method. """
 
-    def _keepApplicationIcon(self):
-        """napari makes its logo the *application* icon when it builds its
-        window and again whenever its theme changes; embedded, that puts the
-        napari logo on every ImSwitch title bar and on the taskbar. Its
-        window is told the ImSwitch symbol instead, and the icon is put back."""
-        from pathlib import Path
-        from imswitch.imcommon.model import dirtools
+    @staticmethod
+    def _keepApplicationIcon():
+        """Put the ImSwitch icon back: napari's window made its own logo the
+        application icon while it was built (see applyApplicationIcon)."""
         from .stylesheet import applyApplicationIcon
-
-        symbol = Path(dirtools.DataFileDirs.Root) / 'icons' / 'imswitch.svg'
-        qtWindow = getattr(self.window, '_qt_window', None)
-        if qtWindow is not None and symbol.is_file():
-            qtWindow._get_window_icon = lambda: str(symbol)
         applyApplicationIcon()
 
     def __init__(self, *args, show=False, setupSummary=None, **kwargs):

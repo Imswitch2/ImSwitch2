@@ -4618,6 +4618,8 @@ class MainWindow(QMainWindow):
     def __init__(self, start_folder: str = "", parent=None):
         super().__init__(parent)
         self.setWindowTitle("ImSwitch Config Studio")
+        from imswitch.imcommon.view.guitools.stylesheet import configEditorIcon
+        self.setWindowIcon(configEditorIcon())
         self.resize(1280, 780)
         self._data: dict = {}
         self._path: str = ""
@@ -6664,6 +6666,10 @@ def dark_theme(app, palette):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.view.guitools.stylesheet import (
+        applyApplicationIdentity, configEditorIcon)
+    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 
     # Apply dark theme with comprehensive styling

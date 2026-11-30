@@ -13,32 +13,58 @@ from imswitch.imcommon.model import dirtools
 APP_USER_MODEL_ID = 'ImSwitch2.ImSwitch2'
 
 
+def _dataIcon(name: str) -> QtGui.QIcon:
+    """An icon from the application data folder: the ``.ico`` with all its
+    sizes where Qt can read it, else the 256 px ``.png``."""
+    root = dirtools.DataFileDirs.Root
+    icon = QtGui.QIcon(os.path.join(root, f'{name}.ico'))
+    if icon.isNull() or not icon.availableSizes():
+        icon = QtGui.QIcon(os.path.join(root, f'{name}.png'))
+    return icon
+
+
 def applicationIcon() -> QtGui.QIcon:
     """The ImSwitch window and taskbar icon."""
-    return QtGui.QIcon(os.path.join(dirtools.DataFileDirs.Root, 'icon.png'))
+    return _dataIcon('icon')
+
+
+def configEditorIcon() -> QtGui.QIcon:
+    """The Config Studio's window icon: the ImSwitch icon with a gear."""
+    return _dataIcon('config_editor_icon')
 
 
 def applyApplicationIcon(app: QtWidgets.QApplication = None) -> None:
-    """Give the application the ImSwitch icon.
+    """Give the application the ImSwitch icon, and keep it.
 
-    Called when the application is prepared and again after an embedded
-    napari viewer was made: napari sets its own logo as the application icon
-    whenever it builds a window, which then shows in every title bar and in
-    the taskbar.
+    napari makes its own logo the *application* icon whenever it builds a
+    window and whenever its theme changes; with a viewer embedded, the napari
+    logo then shows in every ImSwitch title bar and in the taskbar. After
+    this call a later ``app.setWindowIcon(...)`` from Python sets the ImSwitch
+    icon again, whatever it was given. A window that wants its own icon sets
+    it on itself (the Config Studio does).
     """
     app = app or QtWidgets.QApplication.instance()
-    if app is not None:
-        app.setWindowIcon(applicationIcon())
+    if app is None:
+        return
+    icon = applicationIcon()
+    QtWidgets.QApplication.setWindowIcon(icon)
+    if not getattr(app, '_imswitchIconPinned', False):
+        try:
+            app.setWindowIcon = lambda _icon=None: QtWidgets.QApplication.setWindowIcon(
+                applicationIcon())
+            app._imswitchIconPinned = True
+        except Exception:
+            pass        # a binding that refuses the attribute: icon set once
 
 
-def applyApplicationIdentity() -> None:
+def applyApplicationIdentity(appId: str = APP_USER_MODEL_ID) -> None:
     """On Windows, give the process its own taskbar identity (once, before the
     first window is shown); a no-op elsewhere."""
     if os.name != 'nt':
         return
     try:
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(appId)
     except Exception:
         pass
 
