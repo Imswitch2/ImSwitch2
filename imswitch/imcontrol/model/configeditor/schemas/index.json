@@ -2,19 +2,19 @@
   "coverage": {
     "alias_spellings": 9,
     "constrained": 57,
-    "docs_agree": 211,
-    "docs_documented": 211,
-    "keys": 292,
+    "docs_agree": 213,
+    "docs_documented": 213,
+    "keys": 294,
     "managers": 72,
     "none_default_only": 59,
     "none_only": 16,
-    "optional": 228,
+    "optional": 231,
     "reads_any": 68,
     "refs": 15,
-    "required": 64,
-    "typed_by_code": 140,
-    "typed_with_docs": 236,
-    "typed_with_examples": 181,
+    "required": 63,
+    "typed_by_code": 143,
+    "typed_with_docs": 238,
+    "typed_with_examples": 183,
     "uncertain": 0,
     "unresolved_reads": 0,
     "with_keys": 68,
@@ -267,8 +267,8 @@
         "DetectorManager"
       ],
       "overridden": true,
-      "properties": 4,
-      "required": 2
+      "properties": 6,
+      "required": 1
     },
     "HamamatsuSLMdviManager": {
       "category": "slms",

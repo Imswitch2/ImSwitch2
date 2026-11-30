@@ -465,6 +465,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             if name not in self.allParams:
                 continue
             detector = self._master.detectorsManager[name]
+            self._widget.updateDetectorLabel(name, detector.model)
             # Pure readback: nothing travels back to the new backend.
             self.updateParamsFromDetector(detector=detector, blockSignals=True)
             if name == current:
