@@ -14,6 +14,9 @@ from imswitch.imcontrol.model import (
 )
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable
+from imswitch.imcontrol.model.stop_coordinator import (
+    request_common_stop, stop_coordinator_of,
+)
 from imswitch.imcontrol.model.monalisa_profiles import (
     MoNaLISAProfileBinding,
     MoNaLISAProfileDefinition,
@@ -1686,9 +1689,12 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         # In Simple, Stop ends screening and leaves the acquisition camera ready
         # for a frame-triggered scan. This supports the direct workflow
         # Live -> Stop -> Recording/Scan timelapse without another camera click.
-        # While an acquisition owns the hardware, Stop ends it now, as it does
-        # in every panel (plan scan-stop-now, Lenny 2026-10-18).
-        if self._onSimplePage() and self._isBusy():
+        # While an acquisition owns the hardware -- or a recorded timelapse
+        # waits for its next timepoint -- Stop is the common Stop of every
+        # panel (docs/gui.rst, "Stop"): first click after the current
+        # timepoint/frame, second click now.
+        if self._onSimplePage() and (
+                self._isBusy() or self.__dict__.get('_recordedSeriesActive', False)):
             self._onPanelStopClicked()
             return
         if self._onSimplePage():
@@ -1713,22 +1719,38 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         return super()._onStopClicked()
 
     def _onScanStopClicked(self):
-        """Gracefully stop a recorded timelapse after the current point."""
+        """The ACQUIRE row's STOP: the common Stop (docs/gui.rst, "Stop").
+        The first click ends a recorded timelapse after the current
+        timepoint (that timepoint's last frame is recorded and the file
+        closed); a second click stops it now. Without anything registered
+        with the common Stop it is the timelapse's own graceful stop."""
         if not self._onSimplePage():
             return
         if not self.__dict__.get('_recordedSeriesActive', False):
             return
-        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
-        stop = getattr(workflow, 'stop_scan_series', None)
-        if callable(stop) and stop(self):
+
+        def seriesStop():
+            workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+            stop = getattr(workflow, 'stop_scan_series', None)
+            if callable(stop) and stop(self):
+                self._view.showMessage(
+                    'Stopping timelapse; the current scan will finish if one is running.'
+                )
+                return
             self._view.showMessage(
-                'Stopping timelapse; the current scan will finish if one is running.'
+                'Could not stop the active recorded acquisition series.',
+                error=True,
             )
+
+        stage = request_common_stop(self._commChannel, fallback=seriesStop)
+        coordinator = stop_coordinator_of(self._commChannel)
+        if coordinator is None or stage == 'idle':
             return
-        self._view.showMessage(
-            'Could not stop the active recorded acquisition series.',
-            error=True,
-        )
+        state = coordinator.state()
+        if state.stage == 'graceful':
+            self._view.showMessage(f'{state.message}\u2026 Click STOP again to stop now.')
+        elif state.stage == 'now':
+            self._view.showMessage(state.message + '.', error=state.failed)
 
     def _onScanRejected(self, reason):
         super()._onScanRejected(reason)
