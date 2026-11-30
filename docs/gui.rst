@@ -23,6 +23,63 @@ panel…** (see :ref:`adding-panels`).
    :doc:`how-to/auto-screenshots`.
 
 
+.. _common-stop:
+
+Stop
+====
+
+Every **Stop** in ImControl -- a scan panel's, the SimpleMoNaLISA panel's two
+**STOP** buttons, **REC** clicked while recording, the Tiling panel's -- is the
+same Stop, and it stops whatever is running, whichever panel it is on:
+
+* **The first click stops gracefully.**  Each running activity finishes the
+  unit it is in, so that what it acquired is valid, and then starts nothing
+  further: a scan finishes its frame (no repeat, no further sequence part; a
+  MoNaLISA auto-axial follow-up of that frame still runs, the volume being the
+  unit), a scan timelapse finishes its timepoint -- its scan and its writer --
+  and closes its file, tiling finishes the tile it is acquiring and ends as a
+  stopped run, a camera timelapse writes the timepoint being captured.  The
+  Stop button says what it is waiting for -- *Stopping after this timepoint…
+  (click again to stop now)* -- and stays clickable.  A timelapse waiting
+  between timepoints has nothing to finish and ends at once.
+* **A second click stops now**, exactly as Stop always did: the scan in progress
+  is ended at once and its unfinished frame dropped (lasers to their off level,
+  scanners back where the scan started), a recording ends with the frames it
+  has, marked ``stopped_early``.  The button then reads *Stopping…* and takes
+  no further click until the devices are at rest; if that stop fails it reads
+  *Stop failed* and can be clicked again.
+
+The other panels with a Stop take part too.  The **Timelapse** panel's unit is
+the timepoint: its recording, scan or tiling (nested under it) finishes that
+timepoint, and no further one starts.  The **Smart Pipeline** panel finishes
+the action in flight (a triggered scan, a move) and starts nothing further, not
+even the rest of that action's chain.  **Lifetime** finishes the scan it is
+acquiring (accumulation and Live end there); a card diagnostic is not an
+acquisition and Stop cancels it as before.  **Live reconstruction** stops the
+way unticking *Live* does (what was received is reconstructed); a run that
+follows a scan ends with that scan.  **etSTED** / **etMonalisa** and
+**EtSnouty** end their experiment on the first click: their own stop never
+aborted the triggered scan in flight, which finishes (first click) or stops now
+(second click) as a scan of its own.
+
+An activity that has no unit to finish -- a *Number of frames*, *Time* or
+*Run until STOP* recording, which keeps the frames it has -- is stopped at once
+by the first click.  On the TriggerScope the board finishes the scan it is
+running in either case (it has no abort command); the raster panel's second
+click is its force stop, which ends the scan in ImSwitch2 and disarms the
+lasers.  If the graceful stop of an activity fails, the stop escalates to the
+immediate one and the log says why.
+
+While a stop is pending nothing new starts: a scan, a recording or a tiling run
+started then is refused, and the refusal names what is being stopped
+(*The scan was not started: stopping Recording after this timepoint is in
+progress.*).  Scripts use the same Stop: ``api.imcontrol.stopAcquisition()``
+(graceful, then now on a second call), ``stopAcquisition(now=True)``, and
+``getStopState()``; see :doc:`scripting`.  A panel added later takes part by
+registering its activity with the stop coordinator
+(``imswitch/imcontrol/model/stop_coordinator.py``).
+
+
 Detector Settings
 =================
 
@@ -61,6 +118,10 @@ Recording modes:
 * **Timelapse scan** – repeat the scan the given number of times, waiting
   **Freq [s]** after each scan before starting the next.
 * **Run until STOP** – record until you press **REC** again (the default).
+
+**REC** clicked while recording is the common Stop (see :ref:`common-stop`): a
+timelapse ends after its current timepoint, with REC reading *Stopping after
+this timepoint… (click again to stop now)*; a second click ends it now.
 
 Both timelapse modes save each timepoint to its own file unless **Save all
 timepoints in a single file** is ticked.  A single-file timelapse needs HDF5
@@ -1346,7 +1407,7 @@ Those checkboxes change only laser enable state; power stays editable in the
 Laser widget. **Live**, **Stop** and **Acquire** stay together in the top action
 row. Live keeps the existing camera acquisition running but switches the Readout
 camera to internal trigger, Stop switches off only the screening lasers (while
-Acquire runs, Stop ends the acquisition at once, as in every scan panel), and
+Acquire runs, Stop is the common Stop of every panel, see :ref:`common-stop`), and
 Acquire uses external frame trigger plus the normal scan powers. The Live action
 is disabled for coupled laser-power setups. **Setup…** opens persistent setup
 editing, including detector-derived FOV/readout policies and slider ranges.
@@ -1370,14 +1431,16 @@ second (line) and third (slice) scan axis; a positioner not chosen for any
 dimension is moved to its **Center** before the scan starts.  **Run Scan**
 starts one scan and is greyed out while it runs; with **Repeat** ticked the scan
 starts again each time it ends, until **Repeat** is unticked.  **Stop** (beside
-**Run Scan**, enabled while a scan runs) ends it at once: every laser line goes
-to its off level, a laser's analog power to its off, and the scanners return to
-where the scan started, no faster than their positioners' ``vel_max`` and
-``acc_max`` allow (a positioner that declares neither stays where the stop
-found it, and the log says so).  The frame in progress is dropped; a recording
-keeps the frames completed before it and its file says it stopped early
-(``recording:completion_outcome``).  Unticking **Repeat** instead lets the scan
-in progress finish.  **Save Scan** and
+**Run Scan**, enabled while a scan runs) is the common Stop (see
+:ref:`common-stop`): the first click lets the frame in progress finish and
+starts no further one; a second click ends the scan at once: every laser line
+goes to its off level, a laser's analog power to its off, and the scanners
+return to where the scan started, no faster than their positioners'
+``vel_max`` and ``acc_max`` allow (a positioner that declares neither stays
+where the stop found it, and the log says so).  The frame in progress is then
+dropped; a recording keeps the frames completed before it and its file says it
+stopped early (``recording:completion_outcome``).  Unticking **Repeat** instead
+lets the scan in progress finish.  **Save Scan** and
 **Load Scan** write and read the panel's settings as a JSON file, by default in
 the ``imcontrol_scans`` folder of the user directory.
 
@@ -1535,6 +1598,11 @@ drives the stage, and it is what cell targeting operates on.
 See :doc:`tiling` for the controls in detail, cell detection, illumination
 correction, multi-detector runs, the saved output and the controller API.
 
+**Stop** is the common Stop (see :ref:`common-stop`): the tile being acquired
+is finished and saved, then the run ends -- stage back at the origin, mosaic
+and manifest written with ``completed: false``; a second click also stops that
+tile's scan now, and the tile is dropped.
+
 Without a ``tiling`` section in the setup file the dock reads *Tiling is not
 configured* and offers **Configure…**; the panel can also be added to a
 running session with **View → Add panel…** (see :ref:`adding-panels`).
@@ -1613,9 +1681,10 @@ if a triggered camera's exposure plus readout is longer than the dwell, in which
 case the camera drops triggers.
 
 **Repeat** starts the scan again each time it finishes.  While a scan runs,
-**Stop after scan** ends the repeats once the board finishes the current scan;
-the button then reads **Force stop / disarm**, which ends the scan in ImSwitch2
-and disarms the lasers, although the board may still be scanning.
+**Stop after scan** is the common Stop (see :ref:`common-stop`): it ends the
+repeats once the board finishes the current scan; the second click is the
+force stop, which ends the scan in ImSwitch2 and disarms the lasers, although
+the board may still be scanning.
 
 A scan recording expects one frame per pixel of the first two axes from each
 detector that has a Start/End row.  Scripts can use

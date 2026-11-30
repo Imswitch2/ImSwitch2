@@ -68,6 +68,7 @@ from imswitch.imcontrol.view.widgets.LiveReconWidget import (
     MODE_FREE,
     MODE_SCAN,
 )
+from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -153,6 +154,15 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         self._run: Optional[_LiveRun] = None
         self._lastJobName: Optional[str] = None
         self._pendingRestart = False
+        # The common Stop (docs/gui.rst, "Stop"), for each run: graceful =
+        # the panel's own graceful stop (_stopRun(graceful=True): what was
+        # received is reconstructed); a free-running run also switches Live
+        # off, as unticking it does; a run that follows a scan ends with that
+        # scan, which finishes its frame. Now = _stopRun(graceful=False).
+        self._commonStop = CommonStopMember(
+            self, 'Live reconstruction', unit='stack',
+            requestGraceful=self._stopRunGracefully, requestNow=self._stopRunNow,
+            alive=lambda: self.__dict__.get('_run') is not None)
         self._bus = None
         self._live = None
         self._heldResult = None
@@ -475,6 +485,11 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         if reconstructor is None:
             self._widget.setStatusText('Select a reconstructor first')
             return False
+        if mode == MODE_FREE:
+            refusal = commonStopOf(self).refusal('Live reconstruction')
+            if refusal:
+                self._widget.setStatusText(refusal)
+                return False
         if mode == MODE_FREE and getattr(reconstructor, 'requires_frame_stacks', False):
             self._widget.setStatusText(
                 f'{getattr(reconstructor, "name", self._activeId)} needs whole scan '
@@ -503,6 +518,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         if mode == MODE_SCAN:
             run.scanDims, run.scanStepSizes = self._scanGeometry()
         self._run = run
+        commonStopOf(self).begin(parent=None)
         self._lastJobName = name
         self._heldResult = None
         self._dropRawStack()
@@ -528,6 +544,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
                 exc_info=True,
             )
             self._run = None
+            commonStopOf(self).end()
             self._releaseLease(run.leaseHandle)
             self._widget.setStatusText(f'Could not prepare the live reconstruction: {exc}')
             return False
@@ -544,6 +561,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             started = False
         if not started:
             self._run = None
+            commonStopOf(self).end()
             try:
                 source.close()
             finally:
@@ -702,9 +720,25 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             self._logger.error(f'Live reconstruction failed to release its detector lease: {exc}',
                                exc_info=True)
 
+    def _stopRunGracefully(self) -> bool:
+        run = self._run
+        if run is None:
+            return True
+        if run.mode == MODE_FREE:
+            self.setLiveEnabled(False)     # = _stopRun(graceful=True)
+        return True
+
+    def _stopRunNow(self) -> bool:
+        run = self._run
+        if run is not None and run.mode == MODE_FREE and self._liveEnabled:
+            self.setLiveEnabled(False)
+        self._stopRun(graceful=False)
+        return True
+
     def _onRunFinished(self) -> None:
         run = self._run
         self._run = None
+        commonStopOf(self).end()
         self._statusTimer.stop()
         if run is not None:
             if run.started:

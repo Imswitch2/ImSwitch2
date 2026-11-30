@@ -383,6 +383,9 @@ class Engine:
         self._epoch = 0
         self._tick = 0
         self._stop = threading.Event()
+        # The common Stop's graceful stage: the chain in flight completes, no
+        # new one starts, then this is called (stop_after_chain).
+        self._after_chain: Callable[[], None] | None = None
         self._state: dict[str, dict] = {}
         self._gates: dict[str, _GateState] = {}
         self._pending: _Pending | None = None
@@ -453,6 +456,7 @@ class Engine:
             self._epoch += 1
             self._tick = 0
             self._stop.clear()
+            self._after_chain = None
             self._state = {}
             self._gates = {step.id: _GateState() for step in self.workflow.steps if isinstance(step, Gate)}
             self._pending = None
@@ -531,6 +535,20 @@ class Engine:
                 pending.completion.abort()
             except Exception:
                 pass
+
+    def stop_after_chain(self, stop: Callable[[], None]) -> bool:
+        """The graceful stop (the common Stop's first click): the action in
+        flight -- a triggered scan, a move -- completes, nothing further
+        starts (neither the rest of its chain nor a new chain), then
+        ``stop()`` is called on the thread that settles it. Without an action
+        in flight ``stop()`` is called at once. Returns True if it was called
+        now."""
+        with self._lock:
+            self._after_chain = stop
+            idle = self._pending is None
+        if idle:
+            stop()
+        return idle
 
     def _drain(self) -> None:
         """After the loop: wait, bounded, for a pending action to end, write
@@ -673,6 +691,11 @@ class Engine:
                         # The first action, in file order, whose inputs the
                         # tick has starts the chain (a suppressed one is passed).
                         chain_started = True
+                        if self._after_chain is not None:
+                            # Stopping after the chain in flight: none new.
+                            result.dropped_action = step.id
+                            self.log.append(tick, now, step.id, "dropped-stopping")
+                            continue
                         if self._pending is not None:
                             self.summary.dropped_busy += 1
                             result.dropped_action = step.id
@@ -1007,6 +1030,17 @@ class Engine:
         values = pending.values
         values[f"{pending.step.id}.{DONE_PORT}"] = Event(True, dict(result) if isinstance(result, dict) else
                                                           {"result": _plain(result)}, name=pending.step.id)
+        after_chain = self._after_chain
+        if after_chain is not None:
+            # Stopping gracefully: the action that was in flight is done, and
+            # nothing further starts (a start would be refused anyway while
+            # the common Stop is pending).
+            self.log.append(pending.tick, now, "pipeline", "stopped-after-action")
+            try:
+                after_chain()
+            except Exception as exc:  # noqa: BLE001 - the stop must not break this thread
+                self.log.append(pending.tick, now, "pipeline", "stop-failed", error=str(exc))
+            return
         # the next action of the chain whose inputs the chain has
         for index in range(pending.chain_index + 1, len(self._chain)):
             step = self._chain[index]

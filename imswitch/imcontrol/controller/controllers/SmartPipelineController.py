@@ -21,6 +21,7 @@ from imswitch.imcontrol.model.smartpipeline.run import (
 from imswitch.imcontrol.model.smartpipeline.calibrations import CalibrationError, load_calibrations
 from imswitch.imcontrol.model.smartpipeline.designer import pipeline_catalog
 from ..basecontrollers import ImConWidgetController
+from .._common_stop import CommonStopMember, commonStopOf
 
 _pipelinesFolderPath = os.path.join(dirtools.UserFileDirs.Root, 'smart_pipelines')
 _calibrationsFolderPath = os.path.join(dirtools.UserFileDirs.Root, 'calibrations')
@@ -92,7 +93,17 @@ class SmartPipelineController(ImConWidgetController):
         self._widget.sigReloadClicked.connect(self.reload)
         self._widget.sigDesignClicked.connect(self.openDesigner)
         self._widget.sigArmClicked.connect(self.arm)
-        self._widget.sigStopClicked.connect(self.stop)
+        # Its Stop is the common Stop (docs/gui.rst, "Stop"): graceful = the
+        # action in flight (a triggered scan, a move) completes and nothing
+        # further starts; now = this panel's Stop as it was, which aborts the
+        # action in flight.
+        self._commonStop = CommonStopMember(
+            self, 'Smart pipeline', unit='action',
+            requestGraceful=self._stopAfterChain, requestNow=self._stopNow,
+            drives=True, alive=self._runIsActive,
+            show=getattr(self._widget, 'setStopState', None))
+        self._widget.sigStopClicked.connect(
+            lambda: commonStopOf(self).clicked(fallback=self.stop))
         self._widget.sigSaveLogClicked.connect(self.saveLog)
         self._widget.sigModeChanged.connect(lambda _mode: (self._saveState(), self._updateButtons()))
         for name, slot in (('sigParameterEdited', self.setParameter),
@@ -511,6 +522,12 @@ class SmartPipelineController(ImConWidgetController):
     def arm(self):
         if self._run is not None and self._run.state in (ARMED, RUNNING, STOPPING):
             return
+        refusal = commonStopOf(self).refusal('The pipeline')
+        if refusal:
+            # Nothing starts while the common Stop is stopping something.
+            self._widget.setIssues([f'not armed: {refusal}'])
+            self._widget.setStatus('not armed')
+            return
         if self._document is None or self._issues:
             self._updateButtons()
             return
@@ -600,6 +617,8 @@ class SmartPipelineController(ImConWidgetController):
             recorder.archive = self._startArchive(run, document, source, recorder, transforms, log)
         self._commChannel.sigUpdateImage.connect(source.on_image)
         self._showOverlay(True)
+        # Before it starts: an action started on arm nests under it.
+        commonStopOf(self).begin(parent=None)
         run.start()
         self._statusTimer.start()
         self._updateButtons()
@@ -1241,6 +1260,21 @@ class SmartPipelineController(ImConWidgetController):
         run.stop()
         self._updateButtons()
 
+    def _runIsActive(self):
+        run = self.__dict__.get('_run')
+        return run is not None and run.state in (ARMED, RUNNING, STOPPING)
+
+    def _stopAfterChain(self):
+        run = self._run
+        if run is not None:
+            run.stop_after_chain()
+            self._updateButtons()
+        return True
+
+    def _stopNow(self):
+        self.stop()
+        return True
+
     def _onRunFinished(self, run):
         # worker thread: the run's records are completed here (the region
         # file, the summary), then the GUI thread takes over
@@ -1257,6 +1291,7 @@ class SmartPipelineController(ImConWidgetController):
     def _finishRun(self, run):
         if run is not self._run:
             return
+        commonStopOf(self).end()
         source = self._source
         if source is not None:
             try:

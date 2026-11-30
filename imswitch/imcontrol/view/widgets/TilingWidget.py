@@ -993,6 +993,22 @@ class TilingWidget(Widget):
             spin.setEnabled(not running)
         self.buildOverviewCheck.setEnabled(not running)
         self.focusPauseCheck.setEnabled(not running)
+        self.setStopState('idle')
+
+    def setStopState(self, state, message: str = '') -> None:
+        """What Stop says about the common Stop: ``'graceful'`` (a stop
+        after the current tile is pending; ``message`` is the text, and the
+        button takes the second click that stops now), ``'stopping'`` (now:
+        no second click) or ``'idle'``."""
+        if state == 'graceful':
+            self.stopButton.setText(
+                message or 'Stopping after this tile\u2026 (click again to stop now)')
+            self.stopButton.setEnabled(True)
+        elif state == 'stopping':
+            self.stopButton.setText('Stopping\u2026')
+            self.stopButton.setEnabled(False)
+        else:
+            self.stopButton.setText('Stop')
 
     def _matchTileCounts(self, value: int) -> None:
         """Hold the counts equal while the lock is on, without recursing."""

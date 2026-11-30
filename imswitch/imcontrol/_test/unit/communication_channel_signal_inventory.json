@@ -155,6 +155,10 @@
     "args": []
   },
   {
+    "name": "sigStopStateChanged",
+    "args": []
+  },
+  {
     "name": "sigRunScan",
     "args": [
       "bool",
