@@ -271,7 +271,8 @@ class TilingWidget(Widget):
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
         self.startButton = guitools.BetterPushButton('Start Tiling', icon=instrumentIcon('tiles'))
-        self.stopButton = guitools.BetterPushButton('Stop')
+        self.stopButton = guitools.BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.setEnabled(False)
         self.navigateToggle = QtWidgets.QCheckBox('Navigate on click')
         self.navigateToggle.setToolTip(

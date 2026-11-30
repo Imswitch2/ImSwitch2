@@ -138,18 +138,18 @@ class PluginStoreDialog(QtWidgets.QDialog):
         box.setContentsMargins(2, 2, 2, 2)
         box.setSpacing(4)
 
-        def add(label, slot):
-            button = QtWidgets.QPushButton(label)
+        def add(label, symbol, slot):
+            button = QtWidgets.QPushButton(label, icon=instrumentIcon(symbol))
             button.clicked.connect(slot)
             box.addWidget(button)
 
         if status == store.NOT_INSTALLED:
-            add("Install", lambda: self._install(entry))
+            add("Install", "plugin-add", lambda: self._install(entry))
         elif status == store.UPDATE_AVAILABLE:
-            add("Update", lambda: self._install(entry))
-            add("Uninstall", lambda: self._uninstall(entry))
+            add("Update", "refresh", lambda: self._install(entry))
+            add("Uninstall", "trash", lambda: self._uninstall(entry))
         elif status in (store.UP_TO_DATE, store.ORPHAN):
-            add("Uninstall", lambda: self._uninstall(entry))
+            add("Uninstall", "trash", lambda: self._uninstall(entry))
         elif status == store.INCOMPATIBLE:
             label = QtWidgets.QLabel("—")
             label.setToolTip(

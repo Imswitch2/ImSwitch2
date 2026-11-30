@@ -1287,6 +1287,10 @@ stage from well to well.  ``WellPlate`` in ``availableWidgets`` loads it
 ``forPositioning`` set (see :doc:`devices/positioners`).  Clicking a well does
 not move the stage yet: it only writes the well's name to the debug log.
 
+.. image:: ./images/auto/WellPlateWidget.png
+   :alt: Well plate selector with 96 labeled wells.
+   :width: 460px
+
 .. warning::
 
    Do not enable this panel on a working microscope yet.  When ImSwitch2

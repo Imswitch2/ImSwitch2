@@ -612,7 +612,9 @@ class ProfileWidget(QtWidgets.QWidget):
         self.plot.setLabel("left", y_label)
 
     def _makeModeButton(self, text: str, mode: str, checked: bool = False, tooltip: str = ""):
-        button = QtWidgets.QPushButton(text)
+        symbols = {"pan": "pan", "line": "line", "rectangle": "roi",
+                   "zprofile": "stack", "timetrace": "graph"}
+        button = QtWidgets.QPushButton(text, icon=instrumentIcon(symbols[mode]))
         button.setCheckable(True)
         button.setProperty("profileMode", mode)
         button.setChecked(checked)

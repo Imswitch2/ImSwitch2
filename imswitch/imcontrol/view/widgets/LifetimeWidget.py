@@ -339,7 +339,8 @@ class LifetimeWidget(Widget):
         self.liveButton = QtWidgets.QPushButton('Live ▶')
         self.liveButton.setCheckable(True)
         self.liveButton.toggled.connect(self.sigLiveToggled)
-        self.stopButton = QtWidgets.QPushButton('Stop')
+        self.stopButton = QtWidgets.QPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(self.sigStop)
         for button in (self.runButton, self.liveButton, self.stopButton):
             self._footer.addWidget(button)

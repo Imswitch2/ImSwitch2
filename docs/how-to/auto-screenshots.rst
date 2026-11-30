@@ -312,3 +312,9 @@ layer colormaps and contrast limits remain under the viewer's control.
    :alt: ImSwitch instrument, acquisition, processing, file and navigation symbols.
    :target: ../_images/midnight-symbols.svg
    :width: 100%
+
+.. figure:: ../images/midnight-controls.png
+   :alt: Well selector, exposure fields, laser sliders and scan actions rendered in Qt.
+   :width: 100%
+
+   A Qt component study using the application stylesheet and the 96-well plate widget.

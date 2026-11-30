@@ -78,3 +78,28 @@ QPushButton#plateWell:hover, QPushButton#plateWell:focus {
     background-color: #375B79; border: 2px solid #ACCBDB;
 }
 QPushButton#plateWell:pressed { background-color: #112338; }
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 12px; height: 12px;
+    border: 1px solid #7691A5; background-color: #102335;
+}
+QCheckBox::indicator { border-radius: 3px; }
+QRadioButton::indicator { border-radius: 7px; }
+QCheckBox::indicator:checked {
+    image: url("@symbols/apply.svg"); background-color: #375B79;
+}
+QCheckBox::indicator:indeterminate {
+    image: url("@symbols/remove.svg"); background-color: #375B79;
+}
+QRadioButton::indicator:checked {
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                               stop:0 #EEECE5, stop:0.53 #EEECE5, stop:0.65 #375B79, stop:1 #375B79);
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #C4DCEB; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color: #415669; }
+QSlider::groove:vertical { width: 4px; border-radius: 2px; background-color: #284155; }
+QSlider::handle:vertical {
+    height: 12px; margin: 0 -4px; border-radius: 6px;
+    background-color: #EEECE5; border: 1px solid #A5B8C6;
+}
+QSlider::handle:vertical:disabled { background-color: #697E8E; }

@@ -947,9 +947,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._step_menu(menu, node.step_id)
 
     def _step_menu(self, menu: QtWidgets.QMenu, step_id: str) -> None:
-        for text, slot in (("Run to here", lambda: self.run_to(step_id)),
-                           ("Re-run from here", lambda: self.rerun_from(step_id))):
-            menu.addAction(text).triggered.connect(lambda _c=False, s=slot: s())
+        for text, symbol, slot in (("Run to here", "step", lambda: self.run_to(step_id)),
+                                   ("Re-run from here", "refresh", lambda: self.rerun_from(step_id))):
+            menu.addAction(instrumentIcon(symbol), text).triggered.connect(lambda _c=False, s=slot: s())
         held = self.session.result(self.document, step_id, source_root=self._source_root()) is not None
         view = menu.addAction("Show output in viewer")
         view.setEnabled(held)
@@ -1055,7 +1055,7 @@ class MainWindow(QtWidgets.QMainWindow):
         elif failed:
             text, name = f"✕  Stopped at '{failed[0]}'", "chipWarn"
         elif outdated:
-            text, name = f"{len(outdated)} step{'s' if len(outdated) != 1 else ''} outdated", "chipWarn"
+            text, name = f"↻  {len(outdated)} step{'s' if len(outdated) != 1 else ''} outdated", "chipWarn"
         else:
             text, name = f"✓  Ready to run · {steps} step{'s' if steps != 1 else ''}", "chipOk"
         self._set_chip(text, name)

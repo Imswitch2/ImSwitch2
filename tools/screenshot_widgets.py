@@ -432,6 +432,8 @@ def _populate_ulenses(w) -> None:
 
 
 POPULATORS = {
+    "FlipMirrorWidget": lambda widget: widget.addFlipMirror("Detection path", {0: "Bypass", 1: "Mirror"}),
+    "WellPlateWidget": lambda widget: widget.add_plate_view("Mock stage"),
     "LaserWidget": _populate_laser,
     "PositionerWidget": _populate_positioner,
     "ScanWidgetBase": _populate_scan,

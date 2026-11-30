@@ -74,7 +74,8 @@ def getBaseStyleSheet():
         }}
     '''
     skin = Path(dirtools.DataFileDirs.Root) / 'midnight.qss'
-    return baseStyleSheet + skin.read_text(encoding='utf-8')
+    symbols = (skin.parent / 'icons').as_posix()
+    return baseStyleSheet + skin.read_text(encoding='utf-8').replace('@symbols', symbols)
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

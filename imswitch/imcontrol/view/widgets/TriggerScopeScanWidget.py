@@ -63,7 +63,8 @@ class TriggerScopeScanWidget(Widget):
 
         self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
         self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
 
         autoStartRecLabel = QtWidgets.QLabel('Auto-start REC')
         autoStartRecLabel.setAlignment(QtCore.Qt.AlignRight)

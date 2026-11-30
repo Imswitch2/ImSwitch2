@@ -39,8 +39,8 @@ class SuperScanWidget(Widget):
         self.scanInLiveviewWar.setInformativeText(
             "You need to be in liveview to scan")
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('open-folder'))
 
         self.scanDims = []
 

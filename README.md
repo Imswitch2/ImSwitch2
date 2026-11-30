@@ -1,7 +1,10 @@
 <div align="center">
 
 <!-- Absolute URL: this README is also the PyPI project page, where a relative path is a broken image. -->
-<a href="#"><img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="Imswitch2 logo" width="320"/></a>
+<picture>
+  <source srcset="docs/images/imswitch2_logo.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="ImSwitch²" width="320"/>
+</picture>
 
 <!-- 80-second tour.  Leave the bare URL below exactly as it is: an uploaded attachment URL is
      the only form GitHub expands into a player.  Wrapping it in a markdown link leaves a link,
@@ -23,7 +26,12 @@ https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
 [![codecov](https://codecov.io/gh/<org>/<repo>/branch/main/graph/badge.svg)](https://codecov.io/gh/<org>/<repo>)
 -->
 
-<!-- TODO: hero screenshot of the GUI in action.  Suggested: 1200×680 px, docs/images/hero.png. -->
+<picture>
+  <source srcset="docs/images/midnight-microscope.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/midnight-microscope.png" alt="ImControl with the Midnight Porcelain napari viewer displaying a quantitative phase image" width="960"/>
+</picture>
+
+<sub>ImControl with a simulated microscope and the public-domain cell-in-saline image from scikit-image.</sub>
 
 </div>
 

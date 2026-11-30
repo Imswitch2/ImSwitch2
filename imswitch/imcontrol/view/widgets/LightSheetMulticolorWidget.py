@@ -37,7 +37,8 @@ class LightSheetMulticolorWidget(Widget):
         self.autoStopRecLabel.setAlignment(QtCore.Qt.AlignRight)
         autoStopRecLabel = self.autoStopRecLabel
         self.autoStopRec = QtWidgets.QCheckBox()
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
 
         self.scrollContainer = QtWidgets.QGridLayout()
         self.scrollContainer.setContentsMargins(0, 0, 0, 0)

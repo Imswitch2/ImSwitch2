@@ -36,7 +36,8 @@ class TriggerScopeLSXYRWidget(Widget):
         autoStopRecLabel = QtWidgets.QLabel('Auto-stop REC')
         autoStopRecLabel.setAlignment(QtCore.Qt.AlignRight)
         self.autoStopRec = QtWidgets.QCheckBox()
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
 
         self.scrollContainer = QtWidgets.QGridLayout()
         self.scrollContainer.setContentsMargins(0, 0, 0, 0)

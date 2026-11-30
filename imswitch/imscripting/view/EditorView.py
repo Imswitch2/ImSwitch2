@@ -182,7 +182,8 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.resetSessionButton.clicked.connect(self.sigResetSessionClicked)
         topContainer.addWidget(self.resetSessionButton, 0)
 
-        self.stopButton = BetterPushButton('Stop')
+        self.stopButton = BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(
             lambda: self.sigStopClicked.emit()
         )

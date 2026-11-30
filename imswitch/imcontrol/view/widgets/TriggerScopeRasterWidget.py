@@ -42,7 +42,8 @@ class TriggerScopeRasterWidget(Widget):
         self.pxParameters = {}
         self.pxParValues = {}
 
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
         self.abortScanBtn = guitools.BetterPushButton('Stop after scan', icon=instrumentIcon('halt'))
         self.abortScanBtn.setEnabled(False)
         self.abortScanBtn.setToolTip(
