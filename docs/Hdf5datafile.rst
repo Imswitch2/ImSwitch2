@@ -234,6 +234,16 @@ acquisition itself:
 * ``num_timepoints``, ``lapse_index``, ``single_lapse_file`` and, where
   set, ``lapse_interval_s`` and ``planned_start_time``, for lapses; ImProcess
   uses them to put a lapse back together (:ref:`improcess-time-lapse`)
+* for a lapse that a graceful Stop (:ref:`common-stop`) ended before its last
+  timepoint, every item it recorded also carries the lapse's own outcome in
+  the same vocabulary: ``lapse_completion_outcome = "stopped_early"``,
+  ``actual_timepoints`` (how many it recorded, beside the planned
+  ``num_timepoints``) and ``stop_kind = "graceful"``.  Each of those items is
+  complete -- its ``completion_outcome`` stays ``complete`` -- so the lapse is
+  valid, only shorter.  A lapse stopped now, aborted or failed carries no
+  lapse outcome: its last item says ``stopped_early`` itself, or the recording
+  failed.  Zarr stores the same attributes; an OME-TIFF item carries them in
+  its ImSwitch ``MapAnnotation``.
 
 A detector that delivered no frame at all leaves a file or store without
 ``data``; its root then carries ``recording:detector_name``,

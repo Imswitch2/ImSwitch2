@@ -555,6 +555,10 @@ def _ome_map_annotation_attrs(file: tiff.TiffFile, image_index: int) -> dict[str
                 # Left out, this came back as text and the strict count parser
                 # rejected the very field that says frames were thrown away.
                 "recording:discarded_frames",
+                # A time lapse's plan and what it recorded
+                # (acquisition_metadata.normalize_lapse_outcome).
+                "recording:num_timepoints",
+                "recording:actual_timepoints",
             }:
                 try:
                     annotations[key] = int(value)

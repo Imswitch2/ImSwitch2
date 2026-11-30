@@ -675,6 +675,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._awaitingScanSourceArm = False
             self._scanStartOwnedByScanSource = False
             self._recordingOperationActive = True
+            # Every point's manager session, for the lapse-level outcome a
+            # gracefully stopped lapse adds to its items at its end.
+            self._lapseGenerations = []
+            self._lapseStoppedGracefully = False
             RecordingController._registerStopParticipant(self)
             self._recordingManagerGeneration = None
             self._recordingFailureHandled = False
@@ -922,6 +926,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
             self.recording = True
         else:
+            # REC off is the immediate stop: whatever a graceful stop asked
+            # before, the lapse did not end gracefully.
+            self._lapseStoppedGracefully = False
             if (
                 self.recMode == RecMode.CameraLapse
                 and self.lapseCurrent != -1
@@ -1069,6 +1076,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         ``stopped_early`` -- instead of failing it; a lapse does not go on
         (plan scan-stop-now, Lenny 2026-10-18)."""
         self.stopRequested = True
+        self._lapseStoppedGracefully = False     # stopped now, not gracefully
         timer = self.__dict__.get('timer')
         self.timer = None
         if timer is not None:
@@ -1764,6 +1772,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 generation, bool
             ):
                 self._recordingManagerGeneration = generation
+                self.__dict__.setdefault('_lapseGenerations', []).append(generation)
             else:
                 managerGeneration = getattr(
                     self._master.recordingManager,
@@ -3160,6 +3169,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         # Read before the flags below are cleared: the series' end callback is
         # told whether the series failed and why.
         seriesFailed = bool(self.__dict__.get('_recordingFailedCurrent', False))
+        try:
+            RecordingController._markGracefullyStoppedLapse(self, failed=seriesFailed)
+        except Exception:
+            # Best effort: the outcome of the files never blocks this terminal.
+            pass
         self._seriesEndOutcome = (
             seriesFailed,
             str(self.__dict__.get('_lastRecordingFailure', '') or '')
@@ -4501,6 +4515,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if self.__dict__.get('stopRequested', False):
             return True
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         # A single-shot retry timer that already fired stays referenced while
         # its point runs, so "a timer exists" does not mean "between points";
@@ -4554,6 +4569,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return True
 
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         if timer is not None:
             self.timer = None
@@ -4610,6 +4626,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         starts; waiting between timepoints, the lapse ends now -- the same
         end REC-off gives it then."""
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         self.timer = None
         if timer is not None:
@@ -4629,6 +4646,55 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     # ------------------------------------------------------------------
     # The common Stop (docs/gui.rst, "Stop")
     # ------------------------------------------------------------------
+
+    def _markGracefullyStoppedLapse(self, *, failed: bool) -> None:
+        """A timelapse ended by a graceful stop (the common Stop's first
+        stage, a series' own Stop) before its last timepoint: its items say
+        so. Every recorded timepoint is complete; the lapse records
+        ``recording:lapse_completion_outcome = stopped_early`` with the
+        timepoints it has (``recording:actual_timepoints``) beside the plan
+        (``recording:num_timepoints``) and ``recording:stop_kind = graceful``
+        (acquisition_metadata.normalize_lapse_outcome). A lapse stopped now,
+        aborted or failed is not marked: its own outcomes already say it."""
+        from imswitch.imcommon.model.acquisition_metadata import (
+            LAPSE_ACTUAL_KEY, LAPSE_OUTCOME_KEY, LAPSE_STOP_KIND_KEY,
+            STOP_KIND_GRACEFUL,
+        )
+        graceful = bool(self.__dict__.get('_lapseStoppedGracefully', False))
+        self._lapseStoppedGracefully = False
+        generations = list(self.__dict__.get('_lapseGenerations') or ())
+        self._lapseGenerations = []
+        if (not graceful or failed
+                or getattr(self, 'recMode', None) not in (RecMode.ScanLapse, RecMode.CameraLapse)):
+            return
+        planned = int(self.__dict__.get('lapseTotal') or 0)
+        actual = len(generations)
+        if not generations or actual >= planned:
+            return      # it had already recorded its last timepoint
+        attrs = {
+            LAPSE_OUTCOME_KEY: 'stopped_early',
+            LAPSE_ACTUAL_KEY: actual,
+            LAPSE_STOP_KIND_KEY: STOP_KIND_GRACEFUL,
+        }
+        from imswitch.imcontrol.model.managers.recording_annotation import (
+            annotate_recorded_item,
+        )
+        manager = self._master.recordingManager
+        for generation in generations:
+            try:
+                locators = manager.payloadLocators(generation)
+            except Exception:
+                locators = {}
+            for locator in locators.values():
+                try:
+                    annotate_recorded_item(locator.path, locator.group, attrs)
+                except Exception:
+                    self.__logger.error(
+                        f'Could not mark {locator.path} as a timelapse stopped '
+                        f'after {actual} of {planned} timepoints', exc_info=True)
+        self.__logger.info(
+            f'Timelapse stopped by the user after {actual} of {planned} '
+            'timepoints; its files say so (recording:lapse_completion_outcome).')
 
     def _stopUnitForMode(self):
         return {
