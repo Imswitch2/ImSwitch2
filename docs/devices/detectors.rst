@@ -288,7 +288,7 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - Meaning
    * - ``cameraListIndex``
      - int or str
-     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"mock"`` forces simulation even when an identity is supplied.
+     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when a configured model matches no single camera; never in place of a configured serial number that is not found. ``"mock"`` forces simulation even when an identity is supplied.
    * - ``cameraModel``
      - str
      - Optional exact DCAM model name, e.g. ``"C13440-20CU"``.
@@ -310,12 +310,35 @@ Both identity fields default to an empty string (disabled). At startup and
 reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
 If one or both identity fields are set, it requires a unique match of all
 supplied fields (case-insensitive, with surrounding whitespace ignored).
-Missing, ambiguous or unreadable identities produce a warning and use the
-configured list index instead, if supplied. With no fallback index, or if
-opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
-check the log and physical assignment before acquiring data. DCAM may expose a
-bus-specific ID rather than a serial on some models. The fallback policy above
-applies to startup and individual reconnects.
+What happens when the identity does not match depends on what was configured:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - Configured
+     - If no single camera matches
+   * - ``cameraSerialNumber`` (with or without a model or an index)
+     - The camera is **not** opened by its list index: the camera at that
+       index may be a different one, and its frames would be recorded under
+       this detector's name. The detector starts on the reported mock (the
+       usual fallback) and Hardware Status says why. The same holds when the
+       driver cannot report camera IDs at all, because the serial cannot be
+       checked.
+   * - ``cameraModel`` only, with ``cameraListIndex``
+     - A warning is logged and the camera at the list index is opened.
+       Hardware Status shows *Camera list index (fallback)* and asks to verify
+       the physical camera before acquiring.
+   * - ``cameraModel`` only, no index
+     - The usual mock fallback.
+
+If opening the selected camera fails, the usual mock fallback applies. DCAM
+may expose a bus-specific ID rather than a serial on some models; the
+configured value is compared with whatever the camera reports, with or without
+the ``S/N:`` prefix. These rules apply to startup and to individual
+reconnects. ``scripts/diagnostics/hamamatsu_cam_order.py`` (Windows, with
+ImSwitch closed) prints each connected camera's list index, model and camera
+ID, which is what to put in these fields.
 
 With multiple real-intended Hamamatsu detectors configured, Reconnect in
 Hardware Status asks for confirmation and then closes all of their backends,
@@ -323,8 +346,9 @@ resets DCAM once and restores the current runtime camera settings. Stop live
 acquisition, scans and recording before doing this. Explicit mock cameras are
 excluded. Cameras are assigned uniquely: configured identity first (serial
 before model-only), then the last successfully connected serial remembered
-in memory, then an unclaimed configured index only when no reliable previous
-serial exists. A model-only match must not substitute a different known serial.
+in memory, then an unclaimed configured index only when neither a configured
+nor a reliable previous serial exists: a detector whose configured serial is
+not found gets the mock, never the camera at its index. A model-only match must not substitute a different known serial.
 Missing cameras or unresolved conflicts fall back to mock; successful peers
 remain connected. No configuration is written, and acquisition remains stopped.
 Single-real-camera recovery retains the existing individual reconnect path.
