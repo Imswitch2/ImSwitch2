@@ -17,6 +17,9 @@ The rule, as an operator sees it
   shape; a detector with a layer that is *not* in the scan becomes
   **stale**: its layer keeps only the plane it shows (no slider left over)
   and is drawn at half its opacity. It is not deleted.
+  The exception is a camera that is streaming its own live view at that
+  moment: its frames keep coming, so it stays as it is. A camera whose live
+  view was stopped is not streaming and becomes stale like the others.
 * A stale layer comes back to full strength with the detector's next frame.
   It goes only when the user removes it (Remove stale) or when the setup
   says to remove stale layers automatically (``viewer.removeStaleLayers``).
@@ -87,6 +90,8 @@ class DetectorRecord:
     scale: Optional[tuple] = None
     plane: Optional[tuple] = None
     geometry: Any = None
+    #: When its last frame reached the viewer (the model's clock); None: never.
+    lastFrameAt: Optional[float] = None
     #: Display properties to give the layer when it is created again after a
     #: removal (colormap, contrast_limits, gamma, opacity, blending, visible).
     display: dict = dataclasses.field(default_factory=dict)
@@ -102,6 +107,13 @@ class FollowState:
     on: bool = True
     offByUser: bool = False
 
+
+#: A camera counts as streaming its own live view while its last frame is no
+#: older than this (seconds). One that has stopped -- live view off, or
+#: unticked under "Acquire with" -- is made stale by a scan it is not in,
+#: like any other detector; one with a longer exposure than this is dimmed
+#: for a moment and comes back with its next frame.
+STREAMING_GRACE_S = 2.0
 
 #: Total size of locked images above which locking warns (MiB).
 DEFAULT_SNAPSHOT_WARN_MB = 1024
@@ -171,6 +183,7 @@ class LiveLayerModel:
         inScan = (self.runActive and self._participants is not None
                   and record.name in self._participants)
         record.state = LayerState.PARTICIPATING if inScan else LayerState.LIVE
+        record.lastFrameAt = self._clock()
         record.shape = None if shape is None else tuple(int(v) for v in shape)
         record.scale = None if scale is None else tuple(float(v) for v in scale)
         record.plane = None if plane is None else tuple(int(v) for v in plane)
@@ -210,7 +223,8 @@ class LiveLayerModel:
                 continue
             if record.state is LayerState.STALE:
                 continue
-            if record.state is LayerState.LIVE and not record.scanDriven:
+            if (record.state is LayerState.LIVE and not record.scanDriven
+                    and (self.layerPerDetector or self._isStreaming(record))):
                 # A camera streaming its own live view is not made stale by
                 # a scan it is not in: its frames keep coming.
                 continue
@@ -225,6 +239,13 @@ class LiveLayerModel:
             else:
                 actions.append(LayerAction('mark_stale', name))
         return actions
+
+    def _isStreaming(self, record) -> bool:
+        """ Whether frames of this detector are arriving now, judged by the
+        age of its last one (see STREAMING_GRACE_S). """
+        if record.lastFrameAt is None:
+            return False
+        return (self._clock() - record.lastFrameAt) <= STREAMING_GRACE_S
 
     def runEnded(self) -> list:
         self.runActive = False

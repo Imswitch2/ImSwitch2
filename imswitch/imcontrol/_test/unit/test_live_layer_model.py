@@ -162,3 +162,33 @@ def test_an_unknown_detector_is_handled():
     model = _model()
     assert _kinds(model.frame('Extra', shape=(8, 8))) == [('create', 'Extra')]
     assert LayerAction('create', 'Extra') in model.removeStale() + [LayerAction('create', 'Extra')]
+
+
+def test_a_camera_whose_live_view_was_stopped_goes_stale_and_comes_back_with_a_frame():
+    """Seen on a rig: live view stopped, the camera unticked, a scan run --
+    and the camera's layer stayed as if it were streaming."""
+    from imswitch.imcontrol.model.live_layers import LiveLayerModel, STREAMING_GRACE_S
+
+    now = [100.0]
+    model = LiveLayerModel({'Camera': False, 'APDred': True}, clock=lambda: now[0])
+    model.frame('Camera', shape=(64, 64))                 # free-running live view
+    now[0] += STREAMING_GRACE_S + 5                       # ... stopped a while ago
+    model.runStarting()
+    actions = _kinds(model.iterationParticipants(['APDred']))
+    assert ('mark_stale', 'Camera') in actions
+    assert model.state('Camera') is LayerState.STALE
+
+    assert _kinds(model.frame('Camera', shape=(64, 64))) == [('unmark_stale', 'Camera')]
+    assert model.state('Camera') is not LayerState.STALE
+
+
+def test_a_camera_still_streaming_within_the_grace_time_is_left_alone():
+    from imswitch.imcontrol.model.live_layers import LiveLayerModel, STREAMING_GRACE_S
+
+    now = [100.0]
+    model = LiveLayerModel({'Camera': False, 'APDred': True}, clock=lambda: now[0])
+    model.frame('Camera', shape=(64, 64))
+    now[0] += STREAMING_GRACE_S / 2
+    model.runStarting()
+    assert ('mark_stale', 'Camera') not in _kinds(model.iterationParticipants(['APDred']))
+    assert model.state('Camera') is LayerState.LIVE
