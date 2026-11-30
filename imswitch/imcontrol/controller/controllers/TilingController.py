@@ -1231,7 +1231,11 @@ class TilingController(ImConWidgetController):
         lock). The lock is not paused for the moves in this mode."""
         if mode == MODE_TRIGGERED:
             return None
-        focus = getattr(self._commChannel, '_focusLock', None)
+        # Looking for a lock must never be what stops a tiling.
+        try:
+            focus = getattr(self._commChannel, '_focusLock', None)
+        except Exception:
+            return None
         if (focus is None or not callable(getattr(focus, 'resumeFocusLock', None))
                 or not callable(getattr(focus, 'focusLockState', None))):
             return None
