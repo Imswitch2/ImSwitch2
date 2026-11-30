@@ -16,10 +16,11 @@ menu exposes it as a control or adds it to one; a bypassed step says what it
 passes through, with *Stop bypassing*.
 """
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from __future__ import annotations
 
 from pathlib import Path
+
+from imswitch.imcommon.view.brand import instrumentIcon
 from types import SimpleNamespace
 
 from qtpy import QtCore, QtWidgets
