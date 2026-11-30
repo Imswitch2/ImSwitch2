@@ -109,3 +109,27 @@ def test_the_live_view_button_is_mint_while_live(qapp, qtbot):
         assert fill() == idle
     finally:
         qapp.setStyleSheet(style)
+
+
+def test_every_embedded_viewer_is_made_the_way_the_viewer_class_accepts():
+    """ImControl's image panel and ImProcess's reconstruction view both pass
+    ``setupSummary`` to the embedded viewer; a viewer class that does not take
+    it stops that module from loading (seen on a rig as ImProcess failing
+    inside the full application)."""
+    import inspect
+    import re
+    from pathlib import Path
+    import imswitch
+    from imswitch.imcommon.view.guitools.naparitools import EmbeddedNapari
+
+    accepted = set(inspect.signature(EmbeddedNapari.__init__).parameters)
+    root = Path(imswitch.__file__).parent
+    calls = 0
+    for path in root.rglob('*.py'):
+        if '_test' in path.parts:
+            continue
+        for arguments in re.findall(r'EmbeddedNapari\(([^)]*)\)', path.read_text(encoding='utf-8')):
+            calls += 1
+            for name in re.findall(r'(\w+)\s*=', arguments):
+                assert name in accepted, f'{path.name}: EmbeddedNapari({arguments})'
+    assert calls >= 2
