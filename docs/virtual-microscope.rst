@@ -1,0 +1,348 @@
+******************
+Virtual microscope
+******************
+
+Without hardware, ImSwitch's simulated detectors look at a **virtual
+microscope**: a specimen, lit by the lasers as the experiment switches them,
+imaged by a modality and read by a detector with its noise. It lives in
+``imswitch.imcontrol.model.virtual_microscope``, a package of its own (plain
+numpy and scipy, no Qt, no device managers), so the same specimen and the same
+physics serve every mock detector, scripts and tests. A detector manager
+attaches it through its ``mockSample`` manager property; :doc:`mock-infrastructure`
+lists which mocks exist and how they are switched on.
+
+.. contents::
+   :local:
+   :depth: 2
+
+What it simulates
+=================
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 22 60
+
+   * - Modality
+     - Detector
+     - Model
+   * - Confocal
+     - ``APDManager``, ``PMTManager`` (``"modality": "confocal"``, the default)
+     - Gaussian excitation PSF (``psfFwhmUm``), saturating as I / (I + I_sat)
+       and widening with it, a pinhole that rejects defocused planes, dark
+       counts, dead time.
+   * - STED
+     - ``APDManager``, ``PMTManager`` (``"modality": "sted"``)
+     - pySTED's physics, reimplemented: saturating pulsed excitation, a vortex
+       donut with a residual zero, gated depletion, anti-Stokes excitation,
+       a pinhole, and bleaching under the donut (below).
+   * - MoNaLISA / parallel RESOLFT
+     - ``HamamatsuManager`` (mock)
+     - A foci lattice fixed on the camera, a stage-scanned, reversibly
+       switchable specimen; ON/OFF/readout doses from the scan's TTLs
+       (:doc:`mock-infrastructure`).
+   * - Widefield
+     - ``AVManager`` (mock; ``"modality": "widefield"``, the default)
+     - Detection PSF from the NA and the dye's emission (Zhang et al. 2007),
+       widened by the pixel; defocus spreads the light without losing it.
+   * - Structured illumination
+     - ``AVManager`` (``"sim"``)
+     - A sinusoidal pattern fixed to the camera stepping through phases and
+       angles, one per frame.
+   * - Single-molecule localisation
+     - ``AVManager`` (``"smlm"``)
+     - Single molecules drawn from the specimen that blink, come back with
+       activation light and bleach.
+   * - Light sheet
+     - ``AVManager`` (``"lightsheet"``)
+     - A Gaussian sheet lights only the planes near focus.
+
+The specimen
+============
+
+A specimen is one or more **channels** -- the stains -- each a map of
+fluorophores per texel on a common grid in µm, with the dye that stains it and
+the height of its plane, plus a map of which structure dominates each texel.
+Detectors that name the same specimen image the same object: in the shipped
+STED demo the camera and the APD see the same cell.
+
+Presets
+-------
+
+``"preset"`` (with ``"seed"``) draws one procedurally on a 60 µm field at
+25 nm: ``cells`` (the default), ``filaments``, ``beads`` and ``resolution``
+(see :doc:`mock-infrastructure`).
+
+Shipped samples
+---------------
+
+``"image": "<name>"`` picks a realistic sample instead. ImSwitch ships three,
+procedural phantoms whose geometry was guided by published microscopy, kept
+as geometry and labelled when they are built, at the texel the modality needs,
+with no PSF baked in:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 50 38
+
+   * - Name
+     - What it is
+     - Guided by
+   * - ``vimentin``
+     - A polarized fibroblast's vimentin: 529 filaments (long, wavy and
+       bundled at the rear and around the nucleus, short in the lamella),
+       antibody-labelled on a 15 nm shell; cytoplasm and nucleus labelled.
+       44.4 x 35.2 µm, 20 nm texels, ATTO 647N.
+     - Terriac et al., *Cells* 6, 2 (2017); Helfand et al., *Mol. Biol.
+       Cell* 22, 1274 (2011).
+   * - ``tubulin``
+     - A COS-7-like cell's microtubules: 365 tracks from a perinuclear
+       organising region, labelled on a 23 nm shell; the nucleus free of
+       them. 44.4 x 35.2 µm, 20 nm texels, ATTO 647N.
+     - COS-7 tubulin images (Molecular Expressions; D. Malide, NIH);
+       Descloux et al., *Nat. Methods* 16, 918 (2019).
+   * - ``omp25``
+     - A U2OS-like cell's 105 mitochondria as branched tubes of varying
+       radius in 3-D, their outer membrane labelled (rsEGFP2-Omp25), in
+       planes 0.25 µm apart around focus. 35.8 µm square, 25 nm texels.
+     - Masullo et al., *Nat. Commun.* 9, 3281 (2018); Minet et al.,
+       *Nat. Commun.* (2026).
+
+No experimental pixels or traces were used. Each sample's folder in
+``imswitch/_data/virtual_samples`` has its README with the full credits; its
+manifest records the measurements of the sample's own reference rendering,
+which the tests reproduce: under the reference's Gaussian PSF (82 nm for
+vimentin, 55 nm for tubulin) isolated filaments have its apparent widths
+(about 87 and 72 nm). ``tools/build_virtual_samples.py`` rebuilds them from
+the archives in ``examples/virtual_samples``.
+
+Your own samples
+----------------
+
+A sample is a JSON manifest in the ``virtual_samples`` folder of the ImSwitch
+user folder (``ImSwitchConfig/virtual_samples``), looked up by name before
+the shipped ones; ``"image"`` can also be a path. Its stains are images or
+geometry:
+
+.. code-block:: json
+
+    {
+      "description": "Actin rings along an axon (STED-like ground truth).",
+      "source": "Where it comes from, with references.",
+      "pixelSizeUm": 0.02,
+      "tile": false,
+      "channels": [
+        {"name": "actin", "file": "axon_actin.png", "fluorophore": "ATTO647N"},
+        {"name": "tubulin", "file": "axon.png", "component": "green",
+         "fluorophore": "AF488", "brightness": 0.6, "blackLevel": 0.05,
+         "gamma": 1.0, "zUm": 0.0}
+      ],
+      "labels": {"file": "compartments.png", "names": ["none", "cytoplasm"]}
+    }
+
+* An image is read as **fluorophore density**: it should be the structure as
+  labelled, sharp -- not a micrograph of it, which already carries a PSF and
+  noise the virtual microscope would add again. ``component`` picks a colour
+  of a colour image (``red``, ``green``, ``blue``, ``gray`` -- the default,
+  or an index), so one RGB image can carry several stains; ``blackLevel`` is
+  subtracted, ``gamma`` applied; ``brightness`` sets the stains' ratio (each
+  peaks at its brightness under the default PSF); ``zUm`` places its plane.
+* A **geometry** stain is labelled when the specimen is built:
+  ``{"geometry": {"file": "lines.npz", "kind": "filaments",
+  "shellRadiusUm": 0.023, "labelsPerUm": 260}}`` (centre lines; labels on a
+  shell, Poisson in number, gamma in brightness) or ``"kind": "tubes"``
+  (axes with radius and height, ``x, y, z, r``; labels on the surface of the
+  union of an object's tubes, ``labelsPerUm2``, binned into planes of
+  ``planeSpacingUm``). Geometry needs the manifest's ``fieldUm``
+  ([width, height]); x runs right and y down from the field's top-left
+  corner. ``.npz`` files hold one array per filament, or ``points`` and
+  ``lengths``.
+* ``tile`` repeats the specimen, so a field larger than the image is not
+  empty; ``centerUm`` moves it; a bare image without a manifest is one stain
+  at the block's ``pixelSizeUm`` (default 20 nm).
+* ``labels`` (optional) is a map of compartments; where a stain is, its label
+  is the stain.
+
+In a ``mockSample`` block, ``pixelSizeUm`` renders a geometry sample at
+another texel (finer for STED), ``seed`` draws another labelling, and
+``centerUm`` and ``tile`` override the manifest.
+
+Fluorophores
+============
+
+A stain's dye (``"fluorophore"`` in the manifest, or the block's
+``"fluorophore"`` for a preset) decides which lasers excite it -- by its
+absorption at the laser's wavelength, the laser manager's ``wavelength`` or
+the block's ``wavelengthNm`` -- and what share of its emission the detector's
+``detectionBandNm`` collects. The library has ``DAPI``, ``AF488``, ``EGFP``,
+``rsEGFP2``, ``AF568``, ``ATTO647N`` and ``AF647``; ``generic`` (the presets'
+default) is excited by every laser and seen by every detector. Spectra are
+modelled: an asymmetric Gaussian absorption, an emission that rises as a
+Gaussian and falls off exponentially to the red (the tail a STED laser
+depletes in). A manifest can describe its own dyes (``"fluorophores":
+{"MyDye": {"like": "ATTO647N", "emissionNm": 700}}``).
+
+STED
+====
+
+``"modality": "sted"`` on an APD or PMT. The physics is pySTED's (Bilodeau et
+al., "Development of AI-assisted microscopy frameworks through realistic
+simulation with pySTED", *Nat. Mach. Intell.* 6, 1197 (2024)), reimplemented
+from its equations (pySTED's code is CC-BY-4.0 and Cython; it takes seconds a
+frame):
+
+* excitation per pulse ``p_exc = 1 - exp(-sigma_abs phi_ex T)``: it
+  saturates;
+* depletion with ``zeta = I_sted / I_s``, ``I_s = hc / (tau lambda_sted
+  sigma_ste)``, through the gated fluorescence share of Leutenegger, Eggeling
+  and Hell (*Opt. Express* 18, 26417 (2010)) that pySTED uses;
+* a vortex donut (Debye integral) with a ``zeroResidual`` (1 %) at its centre,
+  a pinhole of ``pinholeAu`` (0.7 Airy units), anti-Stokes excitation by the
+  STED light;
+* bleaching (Oracz et al., *Sci. Rep.* 7, 11354 (2017), as in pySTED):
+  ``k = k1 I_sted^b`` from the excited state, plus a share of every
+  excitation (``bleach_per_excitation``; pySTED leaves it out). The dwell at
+  each beam position is convolved with the bleach-rate profile on a 40 nm
+  grid, so the donut bleaches the lines it passes before they are read, and
+  each frame sees what the last one left. ``"stedBleaching": false`` turns
+  it off.
+
+With pySTED's fitted ATTO 647N, 635 nm excitation and 750 nm depletion, this
+gives 205 nm confocal and 58 nm at 150 mW, as pySTED reports. Keys:
+``depletion`` (the STED lasers), ``depletionPowerMw`` (power at the sample at
+full range, 350), ``excitationPowerUw`` (20), ``excitationNm``,
+``depletionNm``, ``emissionNm`` (default: the lasers' and the dye's),
+``na`` (1.4), ``refractiveIndex`` (1.518), ``stedPulsePs`` (400),
+``repetitionRateMHz`` (40), ``zeroResidual`` (0.01), ``gateDelayNs`` (0.75),
+``gateWidthNs`` (8), ``pinholeAu`` (0.7), ``fluorophore`` (``ATTO647N``, for a
+stain without STED constants), ``antiStokes`` (true).
+
+Each power setting's effective PSF is computed once (a few ms), applied to
+the specimen by FFT and cached; a scan at one setting costs what a confocal
+scan does. The diffuse autofluorescence is depleted with the rest; a STED
+scan has no scatter background unless ``scatterBackground`` asks for one.
+
+Camera modalities
+=================
+
+``AVManager``'s mock camera images the specimen when its ``mockSample``
+block is set. The field is the camera's -- its ROI times the *Camera pixel
+size* parameter -- centred on the optical axis; the ``stage`` moves the
+specimen under it:
+
+.. code-block:: json
+
+    "mockSample": {
+      "image": "tubulin",
+      "modality": "widefield",
+      "stage": {"x": ["Mock XY Stage", "X"], "y": ["Mock XY Stage", "Y"]},
+      "excitation": ["640 (EXC)"],
+      "peakCounts": 1500
+    }
+
+``stage`` is a positioner name (its X, Y and Z axes) or per axis
+``["<positioner>", "<axis>"(, <µm per unit>)]``; the camera reads where it
+is from what the positioner controller publishes, so moving the stage in the
+Positioner widget or from a script moves the image. ``excitation`` lasers
+light it as the Laser widget sets them (without them it is always lit);
+``peakCounts`` (2000) is the counts of the brightest structure in focus at
+full power in a 100 ms exposure, scaled by the camera's exposure. Common keys:
+``na``, ``refractiveIndex``, ``emissionNm``, ``psfFwhmUm``,
+``illuminationFwhmUm`` (a Gaussian illumination spot), ``scatterBackground``,
+``bleachHalfLifeS``, ``fluorophore``, ``detectionBandNm``, ``focusUm``.
+
+* **widefield** -- out-of-focus planes blur but keep their photons: no
+  sectioning.
+* **sim** -- ``simPeriodUm`` (default 1.15 lambda_ex / 2NA), ``simAngles``
+  (3), ``simPhases`` (3), ``simModulation`` (0.9), ``simAngleOffsetDeg``.
+  The pattern is fixed to the camera; each frame takes the next phase, then
+  the next angle. The image of pattern times specimen is computed as
+  ``V0 + m Re(exp(i(k.r + phi)) E_k)``, ``E_k`` the specimen under the PSF
+  times ``exp(-i k.u)``: one cached view per angle, no FFT per frame.
+* **smlm** -- ``smlmMolecules`` (200 000) molecules drawn from the density;
+  they start on (as in dSTORM), the ``excitation`` light switches them off
+  (``on_frames``), they return slowly (``dark_frames``) or faster with the
+  ``activation`` lasers, and bleach after some cycles; each on molecule is a
+  Poisson spot of ``photons`` (the dye's ``Blinking``: ``AF647`` after
+  Dempsey et al. 2011, rates as in the SMLM Challenge 2016 simulator of Sage
+  et al., *Nat. Methods* 16, 387 (2019)), on ``smlmBackground``.
+* **lightsheet** -- ``sheetFwhmUm`` (2 µm at the waist; it widens along x
+  over its Rayleigh range), ``sheetWavelengthNm``; the detection is focused
+  on the sheet.
+
+The camera's noise: ``cameraType`` (``scmos``, ``emccd``, ``ccd``),
+``quantumEfficiency`` (1), ``offsetCounts`` (100), ``readNoiseCounts`` (1.5),
+``countsPerElectron`` (1), ``emGain`` (1; gamma-distributed per electron,
+the EMCCD excess noise), ``darkCurrent``, ``fullWellElectrons``,
+``bitDepth`` (16) and ``pixelVariation`` (an sCMOS's per-pixel offset, read
+noise and gain, seeded: the same hot pixels every run; Huang et al.,
+*Nat. Methods* 10, 653 (2013)). ``mockRandomSeed`` seeds it.
+
+Shipped setups and demos
+========================
+
+* ``python -m imswitch.demo sted`` -- ``sted_mock_setup.json``: galvos, an
+  APD in STED mode and a widefield camera on the ``vimentin`` cell; a 640 nm
+  excitation and a 775 nm STED laser with analog power lines. Raise the STED
+  laser and the image sharpens from about 205 nm to about 60 nm and dims, and
+  the donut bleaches what it scans.
+* ``python -m imswitch.demo confocal`` -- the confocal point-scanning mock.
+* ``python -m imswitch.demo monalisa`` -- the MoNaLISA camera on the
+  ``omp25`` mitochondria (rsEGFP2), in planes with a 412 nm axial response
+  (``axialFwhmUm``).
+* ``python -m imswitch.demo widefield`` -- the ``tubulin`` cell on a camera
+  whose field follows the XY stage.
+* The default no-hardware setup: its mock camera sees the ``cells`` its APD
+  scans, moved by ``Mock X`` and ``Mock Y``.
+
+From a script
+=============
+
+.. code-block:: python
+
+    from imswitch.imcontrol.model.virtual_microscope.camera import render, FrameState
+    frame = render('vimentin', shape=(512, 512), pixel_um=0.065, modality='sim',
+                   state=FrameState(index=4), noise=True, seed=1, na=1.4)
+
+    from imswitch.imcontrol.model.virtual_microscope.sted import StedOptics
+    StedOptics.from_property({'depletion': ['775']}).resolution_nm(p_sted=0.5)
+
+What is left out
+================
+
+* PSFs are scalar Debye profiles and Gaussians, not vectorial or aberrated;
+  the donut is the scalar vortex focus.
+* Defocus is per plane: a specimen is a stack of 2-D planes, not a volume.
+* STED bleaching survival is applied at the beam position, not per molecule
+  under the PSF (pySTED thins integer molecules); between two power settings
+  the PSF is quantised to 3 % in power.
+* Camera bleaching is per frame and spread evenly over the lit field.
+* SMLM molecules blink once per frame (no sub-frame on-times); SIM patterns
+  are two-beam (2-D SIM), ideal sinusoids.
+* Spectra are modelled curves, not measured ones.
+
+References
+==========
+
+* Bilodeau, A. et al. Development of AI-assisted microscopy frameworks through
+  realistic simulation with pySTED. *Nat. Mach. Intell.* 6, 1197-1215 (2024).
+  doi:10.1038/s42256-024-00903-w
+* Leutenegger, M., Eggeling, C. & Hell, S. W. Analytical description of STED
+  microscopy performance. *Opt. Express* 18, 26417 (2010).
+* Oracz, J. et al. Photobleaching in STED nanoscopy and its dependence on the
+  photon flux applied for reversible silencing of the fluorophore. *Sci. Rep.*
+  7, 11354 (2017).
+* Zhang, B., Zerubia, J. & Olivo-Marin, J.-C. Gaussian approximations of
+  fluorescence microscope point-spread function models. *Appl. Opt.* 46,
+  1819 (2007).
+* Masullo, L. A. et al. Enhanced photon collection enables four dimensional
+  fluorescence nanoscopy of living systems. *Nat. Commun.* 9, 3281 (2018).
+* Sage, D. et al. Super-resolution fight club: assessment of 2D and 3D
+  single-molecule localization microscopy software. *Nat. Methods* 16, 387
+  (2019).
+* Dempsey, G. T. et al. Evaluation of fluorophores for optimal performance
+  in localization-based super-resolution imaging. *Nat. Methods* 8, 1027
+  (2011).
+* Huang, F. et al. Video-rate nanoscopy using sCMOS camera-specific
+  single-molecule localization algorithms. *Nat. Methods* 10, 653 (2013).
+* Hirsch, M. et al. A stochastic model for electron multiplication
+  charge-coupled devices. *PLoS ONE* 8, e53671 (2013).

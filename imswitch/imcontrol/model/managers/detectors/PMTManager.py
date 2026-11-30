@@ -28,7 +28,7 @@ from ._trajectory_measure import (
     TrajectoryDetectorMixin, TrajectoryMeasurement, is_trajectory, run_trajectory,
 )
 from ._mock_optics import (
-    Bleaching, LaserStates, PointScanOptics, PointScanSignal, unlit_message,
+    LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
 from ._mock_sample import MockSample
 
@@ -153,10 +153,7 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
         self._mock_optics = PointScanOptics.from_property(mockSampleProperty)
         # The lasers' set state (read-only; see APDManager).
         self._mock_laser_states = LaserStates()
-        self._mock_bleaching = (
-            Bleaching(self._mock_optics.bleach_half_life_s)
-            if self._mock_optics.bleach_half_life_s else None
-        )
+        self._mock_bleaching = self._mock_optics.make_bleaching(self._mock_sample)
         if self._mock_sample is not None:
             self._mock_signal_volts = float(mockSampleProperty.get("signalVolts", 1.0))
             self._mock_photons_per_sample = float(

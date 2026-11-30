@@ -241,6 +241,17 @@ def _load(path: Path, key, pixel_size_um, center_um, tile, seed=0) -> Specimen:
     pixel = DEFAULT_PIXEL_UM if pixel is None else float(pixel)
     if not pixel > 0:
         raise ValueError(f'virtual sample {path.name}: "pixelSizeUm" must be positive')
+    customDyes = meta.get('fluorophores')
+    if customDyes:
+        from .fluorophores import Fluorophore, register
+        if not isinstance(customDyes, Mapping):
+            raise ValueError(f'virtual sample {path.name}: "fluorophores" is '
+                             f'{{"<name>": {{"like": ..., ...}}}}')
+        for dyeName, spec in customDyes.items():
+            try:
+                register(Fluorophore.from_mapping(str(dyeName), spec))
+            except (TypeError, ValueError) as error:
+                raise ValueError(f'virtual sample {path.name}: {error}') from None
     images = {}
     arrays, names, dyes, heights, groups, brightness = [], [], [], [], [], []
     field = meta.get('fieldUm')

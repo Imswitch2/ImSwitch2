@@ -24,8 +24,9 @@ from ._live_display import LiveDisplayThrottle
 from ._read_ahead import ReadAhead, raster_samples_consumed, read_ahead_samples
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._mock_optics import (
-    Bleaching, LaserStates, PointScanOptics, PointScanSignal, unlit_message,
+    LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
+from imswitch.imcontrol.model.virtual_microscope.detection import dead_time
 from ._mock_sample import MockSample
 from ._visit_order import VisitOrder
 from ._trajectory_measure import (
@@ -159,10 +160,7 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         self._mock_laser_states = LaserStates()
         # Bleaching lasts as long as the detector: a region scanned again
         # comes back dimmer.
-        self._mock_bleaching = (
-            Bleaching(self._mock_optics.bleach_half_life_s)
-            if self._mock_optics.bleach_half_life_s else None
-        )
+        self._mock_bleaching = self._mock_optics.make_bleaching(self._mock_sample)
 
         self._frameCount = 0
         self._scanWorker = None
@@ -1699,12 +1697,16 @@ class ScanWorker(Worker):
         max_per_sample = max(1, int(np.ceil(self._manager._mock_photon_count_max / frac)))
         if self._mock_signal is not None:
             # Dark counts do not depend on the light.
+            optics = self._manager._mock_optics
+            rate = self._manager._detection_samplerate
             mean_per_sample = (
                 mean_per_sample * self._mock_signal(
                     int(self._samples_read if start is None else start), datalen)
-                + self._manager._mock_optics.dark_count_rate
-                / self._manager._detection_samplerate
+                + optics.dark_count_rate / rate
             )
+            if optics.dead_time_s:
+                # A single-photon detector misses what arrives while it is dead.
+                mean_per_sample = dead_time(mean_per_sample * rate, optics.dead_time_s) / rate
         increments = self._rng.poisson(mean_per_sample, size=datalen).astype(np.int64)
         increments = np.clip(increments, 0, max_per_sample)
         base = self._last_value if base is None else base

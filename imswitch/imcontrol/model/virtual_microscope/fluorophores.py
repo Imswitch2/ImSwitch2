@@ -227,9 +227,14 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
 _custom: Dict[str, Fluorophore] = {}
 
 
+def _key(name) -> str:
+    """A dye name as looked up: case, spaces and hyphens do not matter."""
+    return str(name).strip().lower().replace(' ', '').replace('-', '')
+
+
 def register(fluorophore: Fluorophore) -> Fluorophore:
     """Add a dye (a manifest's own) to the lookup."""
-    _custom[fluorophore.name.lower()] = fluorophore
+    _custom[_key(fluorophore.name)] = fluorophore
     return fluorophore
 
 
@@ -239,8 +244,8 @@ def get(name: Optional[str]) -> Fluorophore:
         return GENERIC
     if isinstance(name, Fluorophore):
         return name
-    key = str(name).strip().lower().replace(' ', '').replace('-', '')
-    for table in (_custom, {k.lower(): v for k, v in LIBRARY.items()}):
+    key = _key(name)
+    for table in (_custom, {_key(k): v for k, v in LIBRARY.items()}):
         found = table.get(key)
         if found is not None:
             return found

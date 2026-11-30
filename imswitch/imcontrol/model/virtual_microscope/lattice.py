@@ -142,6 +142,9 @@ class MockLattice:
     #: the diffraction limit).
     excitation_sigma_um: float = 0.2 / FWHM_PER_SIGMA
     rayleigh_um: float = RAYLEIGH_UM
+    #: Axial response of a focus for a specimen in planes, FWHM µm (the
+    #: Omp25 sample's reference model: 412 nm).
+    axial_fwhm_um: float = 0.412
     excitation: Tuple[Laser, ...] = ()
     switching: Optional[Switching] = None
     bleach_half_life_s: Optional[float] = None
@@ -153,9 +156,9 @@ class MockLattice:
         """The camera's ``mockSample`` manager property; None when absent.
 
         Takes the point-scan keys (``axes``, ``seed``, ``preset``, ``zAxis``,
-        ``focusUm``) plus the optional ``latticePeriodUm``,
+        ``focusUm``, ``image``) plus the optional ``latticePeriodUm``,
         ``latticeAngleDeg``, ``spotSigmaUm``, ``excitationFwhmUm``,
-        ``rayleighRangeUm``, ``peakCounts``, ``offsetCounts``,
+        ``rayleighRangeUm``, ``axialFwhmUm``, ``peakCounts``, ``offsetCounts``,
         ``readNoiseCounts``, ``excitation`` (with ``saturationPower`` and
         ``scatterBackground``), ``switching`` and ``bleachHalfLifeS``.
         """
@@ -175,6 +178,7 @@ class MockLattice:
             excitation_sigma_um=(cls.excitation_sigma_um if fwhm is None
                                  else float(fwhm) / FWHM_PER_SIGMA),
             rayleigh_um=float(value.get('rayleighRangeUm', cls.rayleigh_um)),
+            axial_fwhm_um=float(value.get('axialFwhmUm', cls.axial_fwhm_um)),
             excitation=parse_lasers(value.get('excitation'), 'excitation'),
             switching=Switching.from_property(value.get('switching')),
             bleach_half_life_s=parse_bleach_half_life(value),
@@ -237,6 +241,16 @@ class MockLattice:
                                     / self.period_um ** 2)
         return sigma, peak
 
+    def view_of(self, conditions: FrameConditions):
+        """(sigma, peak, plane weights) of the view a frame reads. For a
+        specimen in planes the axial response picks what is in focus, and the
+        focus itself does not widen."""
+        weights = self.sample.specimen.axial_weights(conditions.z_um, self.axial_fwhm_um)
+        if weights is not None:
+            conditions = replace(conditions, z_um=0.0)
+        width, peak = self.effective_sigma_um(conditions)
+        return width, peak, weights
+
     def foci(self, x_um, y_um, conditions: FrameConditions = FrameConditions(),
              survival=None):
         """What the foci at sample points ``(x, y)`` collect.
@@ -247,8 +261,8 @@ class MockLattice:
         and the spot sigma on the camera, µm. ``survival``, when given, is
         the fraction of fluorophores bleaching left at each point.
         """
-        width, peak = self.effective_sigma_um(conditions)
-        view = self.sample.view(width)
+        width, peak, weights = self.view_of(conditions)
+        view = self.sample.view(width, weights)
         sigma = view.sigma_um           # the view's own, within 2 % of it
         x_um = np.asarray(x_um, dtype=float)
         y_um = np.asarray(y_um, dtype=float)
@@ -376,9 +390,9 @@ class MockLatticeFrames:
             self._conditions = conditions
             self._cursor = 0
         # Blur the sample for this scan's PSFs now, not on its first frame.
-        sigmas = {self.lattice.effective_sigma_um(c)[0] for c in conditions[:64]}
-        if sigmas:
-            threading.Thread(target=lambda: [self.lattice.sample.view(s) for s in sigmas],
+        views = {self.lattice.view_of(c)[::2] for c in conditions[:64]}
+        if views:
+            threading.Thread(target=lambda: [self.lattice.sample.view(s, w) for s, w in views],
                              daemon=True, name='mock-sample').start()
 
     def _render(self, shape, conditions, bleach=False) -> np.ndarray:

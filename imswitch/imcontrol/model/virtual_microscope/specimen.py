@@ -273,7 +273,10 @@ class Specimen:
     # -- data -----------------------------------------------------------
 
     def density(self, channel=None) -> np.ndarray:
-        """Fluorophores per texel of one channel, or of all together."""
+        """Fluorophores per texel of one channel, of all together, or of a
+        weighted sum (``channel`` a tuple of one weight per channel)."""
+        if isinstance(channel, tuple):
+            return self._weighted(channel)
         if channel is not None:
             return self.channels[self.channel_index(channel)].density
         if len(self.channels) == 1:
@@ -284,6 +287,33 @@ class Specimen:
                 total += c.density
             self._total = total
         return self._total
+
+    def _weighted(self, weights: Tuple[float, ...]) -> np.ndarray:
+        if len(weights) != len(self.channels):
+            raise ValueError(f'one weight per channel ({len(self.channels)}), not {len(weights)}')
+        cache = self.__dict__.setdefault('_weightedCache', OrderedDict())
+        with _cacheLock:
+            found = cache.get(weights)
+        if found is None:
+            found = np.zeros(self.shape, dtype=np.float32)
+            for w, c in zip(weights, self.channels):
+                if w:
+                    found += np.float32(w) * c.density
+            with _cacheLock:
+                cache[weights] = found
+                while len(cache) > 4:
+                    cache.popitem(last=False)
+        return found
+
+    def axial_weights(self, z_um: float, fwhm_um: float) -> Optional[Tuple[float, ...]]:
+        """Weights of the channels' planes for a focus at ``z_um`` with an
+        axial response of this FWHM (Gaussian); None for a single plane.
+        Rounded, so nearby foci share a view."""
+        if len(self.channels) == 1 or not fwhm_um:
+            return None
+        sigma = fwhm_um / FWHM_PER_SIGMA
+        return tuple(round(math.exp(-0.5 * ((c.z_um - z_um) / sigma) ** 2), 2)
+                     for c in self.channels)
 
     def labels(self) -> Tuple[np.ndarray, Tuple[str, ...]]:
         """The structure dominating each texel (uint8) and the structure names.
@@ -306,8 +336,11 @@ class Specimen:
         ``psf`` is a Gaussian sigma in µm (views within 2 % share), or a
         :class:`Kernel`. Cached for the process within a memory budget.
         """
-        index = None if channel is None or len(self.channels) == 1 else \
-            self.channel_index(channel)
+        if isinstance(channel, tuple):
+            index = ('weights',) + tuple(float(w) for w in channel)
+        else:
+            index = None if channel is None or len(self.channels) == 1 else \
+                self.channel_index(channel)
         if isinstance(psf, Kernel):
             key = (self.key, index, 'kernel', psf.key)
             sigma = None
@@ -321,7 +354,7 @@ class Specimen:
             if view is not None:
                 _views.move_to_end(key)
                 return view
-        density = self.density(index)
+        density = self.density(channel if isinstance(channel, tuple) else index)
         if sigma is None:
             view = _blur_kernel(density, self.texel_um, self.origin_um, psf, self.wrap)
         else:

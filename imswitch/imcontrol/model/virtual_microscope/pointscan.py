@@ -144,6 +144,7 @@ class _Stain:
     dye: dyes.Fluorophore
     weight: float                     # share of its emission the detector collects
     light: Optional[np.ndarray]       # excitation of this stain per scan sample
+    z_um: float = 0.0                 # height of its plane
 
 
 class PointScanSignal:
@@ -193,7 +194,7 @@ class PointScanSignal:
                 )
         # One generic stain seen whole: the original single-map computation.
         self._simple = (optics.sted is None and len(self._stains) == 1
-                        and self._stains[0].weight == 1.0
+                        and self._stains[0].weight == 1.0 and self._stains[0].z_um == 0
                         and self._stains[0].light is self._light)
 
     def _seen_stains(self, signalDict, states) -> List[_Stain]:
@@ -215,7 +216,7 @@ class PointScanSignal:
                     light = np.zeros(self._n, dtype=np.float32)
                     for (_, part, _), e in zip(parts, efficiencies):
                         light += np.float32(e) * part
-            stains.append(_Stain(None if single else k, k, dye, weight, light))
+            stains.append(_Stain(None if single else k, k, dye, weight, light, channel.z_um))
         return stains
 
     @property
@@ -247,15 +248,16 @@ class PointScanSignal:
                 for ex, st in self._sted_settings(stain, index):
                     self.sample.view(self._sted_kernel(stain, ex, st), stain.view_channel)
             return
-        sigma = np.full(self._n, self.optics.psf_sigma_um)
-        if self._z is not None:
-            sigma, _ = defocus(self._at(self._z, index), self.optics.psf_sigma_um,
-                               self.optics.rayleigh_um)
+        scanZ = self._at(self._z, index)
         for stain in self._stains:
-            width = sigma
+            width = np.full(self._n, self.optics.psf_sigma_um)
+            z = scanZ if not stain.z_um else (0.0 if scanZ is None else scanZ) - stain.z_um
+            if z is not None:
+                width, _ = defocus(np.broadcast_to(z, index.shape), self.optics.psf_sigma_um,
+                                   self.optics.rayleigh_um)
             light = self._at(stain.light, index)
             if light is not None and self.optics.physics is not None:
-                width = sigma * self.optics.physics.widening(light.astype(float))
+                width = width * self.optics.physics.widening(light.astype(float))
             for s in np.unique(np.round(width, 4)):
                 self.sample.view(float(s), stain.view_channel)
 
@@ -327,17 +329,23 @@ class PointScanSignal:
         light = self._at(self._light, index)
         light = None if light is None else light.astype(float)
         physics = self.optics.physics if light is not None else None
-        peak = 1.0
-        z = self._at(self._z, index)
-        if z is not None:
-            _, excitation = defocus(z, self.optics.psf_sigma_um, self.optics.rayleigh_um)
-            peak = excitation * excitation
+        scanZ = self._at(self._z, index)
         signal = np.zeros(count)
         emittedTotal = np.zeros(count)
         # Autofluorescence is a uniform layer: under a STED focus it is
         # depleted as the stains are (scaled by the effective PSF's area).
         area = None
         for stain in self._stains:
+            # Each plane is as far out of focus as the scan's z puts it.
+            z = scanZ
+            if stain.z_um:
+                z = (0.0 if scanZ is None else scanZ) - stain.z_um
+            peak = 1.0
+            if z is not None:
+                _, excitation = defocus(z, self.optics.psf_sigma_um, self.optics.rayleigh_um)
+                # The pinhole passes as much less of the defocused light as
+                # the excitation peak fell: the confocal peak falls as its square.
+                peak = excitation * excitation
             if self.optics.sted is not None:
                 part, stainArea = self._sted_stain(stain, index, x, y)
                 signal += stain.weight * peak * part
@@ -367,6 +375,7 @@ class PointScanSignal:
         sigma = np.full(index.size, self.optics.psf_sigma_um)
         if z is not None:
             sigma, _ = defocus(z, self.optics.psf_sigma_um, self.optics.rayleigh_um)
+            sigma = np.broadcast_to(sigma, index.shape)
         if physics is not None and light is not None:
             sigma = sigma * physics.widening(light)
         values = np.empty(index.size)

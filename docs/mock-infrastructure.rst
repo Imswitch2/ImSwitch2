@@ -173,12 +173,18 @@ A ``mockSample`` block in a detector's ``managerProperties`` (simulated
 NI-DAQ only; ignored against real hardware) makes the detector image one
 synthetic specimen, placed by the scan's own waveforms: the beam position of
 every APD/PMT sample, the stage position of every camera frame. The pieces
-are in ``imcontrol/model/managers/detectors/``: ``_mock_sample.py`` (the
-specimen), ``_mock_optics.py`` (what the scan's signals do to it, and the
-point-scan signal), ``_mock_lattice.py`` (the MoNaLISA camera).
+are the package ``imcontrol/model/virtual_microscope``: ``specimen.py`` and
+``presets.py`` (the specimen), ``illumination.py`` and ``photophysics.py``
+(what the scan's signals do to it), ``pointscan.py`` (the point-scan signal),
+``lattice.py`` (the MoNaLISA camera). :doc:`virtual-microscope` describes the
+package as a whole: realistic shipped samples and your own (``image``),
+fluorophores, STED, and the camera modalities of the mock ``AVManager``
+(widefield, SIM, SMLM, light sheet). This section is the point-scan and
+MoNaLISA detail. The old modules ``managers/detectors/_mock_*.py`` re-export
+it.
 
 **The specimen** is a map of fluorophores in µm (60 µm across, 25 nm texels),
-drawn from a ``preset``:
+drawn from a ``preset`` (or a realistic ``image`` sample, :doc:`virtual-microscope`):
 
 * ``cells`` (default) -- cells with membrane, cytoplasm, nucleus and nuclear
   envelope, microtubules from a centrosome, stress fibres, vesicles below

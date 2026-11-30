@@ -129,7 +129,6 @@ def label_tube_surfaces(paths: Sequence[np.ndarray], objects: Optional[np.ndarra
             continue
         vertices = np.concatenate(arms)
         owner = np.concatenate([np.full(len(a), j) for j, a in enumerate(arms)])
-        tree = cKDTree(vertices[:, :3])
         for j, arm in enumerate(arms):
             seg = np.linalg.norm(np.diff(arm[:, :3], axis=0), axis=1)
             radius = 0.5 * (arm[1:, 3] + arm[:-1, 3])
@@ -162,17 +161,13 @@ def label_tube_surfaces(paths: Sequence[np.ndarray], objects: Optional[np.ndarra
                 points.append(endPoints + endR[:, None] * direction)
             points = np.concatenate(points)
             # Drop labels inside another arm of this object: one membrane.
-            others = owner != j
-            if others.any() and len(arms) > 1:
-                near = tree.query_ball_point(points, r=float(vertices[others, 3].max()) + 0.05)
-                keep = np.ones(len(points), dtype=bool)
-                for i, hits in enumerate(near):
-                    hits = [h for h in hits if owner[h] != j]
-                    if hits:
-                        d = np.linalg.norm(vertices[hits, :3] - points[i], axis=1)
-                        if np.any(d < vertices[hits, 3] - 0.01):
-                            keep[i] = False
-                points = points[keep]
+            # (Inside: nearer to one of its axis vertices than that vertex's
+            # radius; the vertices are 44 nm apart, finer than any radius.)
+            others = np.flatnonzero(owner != j)
+            if others.size:
+                distance, nearest = cKDTree(vertices[others, :3]).query(points, k=4)
+                inside = np.any(distance < vertices[others[nearest], 3] - 0.01, axis=1)
+                points = points[~inside]
             points = points + rng.normal(0, jitter_um, points.shape)
             out.append(np.column_stack([points, _brightness(rng, len(points), brightness_shape)]))
     if not out:
@@ -234,7 +229,9 @@ def render(channel: Mapping, folder: Path, *, field_um: Tuple[float, float], tex
         _splat(grid, labels[hit, 0] / texel_um - 0.5, labels[hit, 1] / texel_um - 0.5,
                labels[hit, 3] * share[hit])
         planes.append((grid, k * spacing))
-    return planes
+    # A plane that only grazes the tips of a few tubes is noise, not a plane.
+    heaviest = max(float(g.sum()) for g, _ in planes)
+    return [(g, z) for g, z in planes if float(g.sum()) > 1e-3 * heaviest]
 
 
 __all__ = ['GEOMETRY_KINDS', 'label_filaments', 'label_tube_surfaces', 'object_ids',

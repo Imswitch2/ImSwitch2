@@ -50,6 +50,7 @@
    "96f6ba944ae56e25891aca5cc662de27463ec7f8d9ccd0593ff248675809559a",
    "a92d4b0426a6990ecc961c72a682b1acfc48d9a52ae89853542dd013dcca28f2",
    "ad87fbeae5a63cbba91b31904040dd4946101e81a706687cc247e7b14b6c8fc1",
+   "b48382f783041af95dc286325c213a6c0ad8d701effb520691287dd8adb01f98",
    "d18ea3dbe40a9483905ff09d1b8d8a09c7c4474ed063f25eaafcc1cbc8cb73cb",
    "d822b270ed49a9ff4d36d86bc485a0fd89dc5e3b760bdb6cdee5cb790651ba59"
   ],
@@ -145,7 +146,8 @@
   ],
   "imcontrol_setups/mock/monalisa/simple_monalisa_mock_scan_setup.json": [
    "3cbca1eef41665e1a3ed648cb0273c0477bf233d74ed14b7781e29b2b1e96316",
-   "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179"
+   "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
+   "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
   ],
   "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
    "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b"
@@ -164,6 +166,9 @@
    "1af0cd8a9fe6b39265ff5551c89781c78b4640b6807aa15c0836b57c3b87d238",
    "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece"
   ],
+  "imcontrol_setups/mock/point_scanning/sted_mock_setup.json": [
+   "70327dea05411b3c9b822a9e68d5ad8959719b1341f2d81a735391a400ea8fa8"
+  ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"
   ],
@@ -171,6 +176,7 @@
    "908c1cbaf501946741cd51ad23fa7f60ae34ea68422ea796c3229621bd6b25e7"
   ],
   "imcontrol_setups/mock/widefield/example_mock.json": [
+   "0fa55175ee5ef8fc3ae931fd7ff0324d9d79f3327aacf392207e85dcd147be7a",
    "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
    "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a"
   ],

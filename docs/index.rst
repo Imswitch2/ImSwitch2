@@ -172,6 +172,7 @@ see ``docs/design/ARCHITECTURE.md`` in the repository.
     adding-device-support
     scan-lifecycle
     mock-infrastructure
+    virtual-microscope
     no-hardware-validation
     how-to/wire-teensy
     how-to/add-pulse-generator-backend

@@ -268,16 +268,33 @@ class VirtualCamera:
                 1.0 if state.excitation is None else totalLight)
             photons = scale * (photons + background)
             if advance and self._bleaching is not None:
-                # The whole lit field bleaches, as much as it emits.
-                step = max(1, int(round(0.1 / self.pixel_um)))
-                light = totalLight if state.excitation is not None else 1.0
-                dose = state.exposure_s * light * (1.0 if illumination is None
-                                                   else illumination[::step, ::step])
-                self._bleaching.expose(X[::step, ::step], Y[::step, ::step],
-                                       np.broadcast_to(dose, X[::step, ::step].shape))
+                self._bleach_field(cx, cy, state, totalLight)
         if illumination is not None:
             photons = photons * illumination
         return photons
+
+    def _bleach_field(self, cx, cy, state: FrameState, totalLight: float) -> None:
+        """The whole lit field bleaches, as much as it emits: one dose per
+        cell of the bleaching grid inside the field."""
+        from .specimen import FIELD_HALF_UM
+        cell = self._bleaching.CELL_UM
+        stage = state.stage_um
+
+        def centres(c, offset):
+            lo = int(np.ceil((c[0] - offset + FIELD_HALF_UM) / cell))
+            hi = int(np.floor((c[-1] - offset + FIELD_HALF_UM) / cell))
+            return np.arange(lo, hi + 1) * cell - FIELD_HALF_UM
+
+        gx, gy = centres(cx, stage[0]), centres(cy, stage[1])
+        if gx.size == 0 or gy.size == 0:
+            return
+        GX, GY = np.meshgrid(gx, gy)
+        light = totalLight if state.excitation is not None else 1.0
+        dose = np.full(GX.shape, state.exposure_s * light)
+        if self.optics.illumination_fwhm_um:
+            s = self.optics.illumination_fwhm_um / FWHM_PER_SIGMA
+            dose *= np.exp(-0.5 * (((GX + stage[0]) / s) ** 2 + ((GY + stage[1]) / s) ** 2))
+        self._bleaching.expose(GX, GY, dose)
 
     def _channel(self, specimen: Specimen, k: int, dye, dz: float, X, Y, cx, state):
         """One stain's image, relative (1: the brightest structure in focus)."""

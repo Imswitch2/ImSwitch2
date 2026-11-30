@@ -23,12 +23,14 @@ class Demo:
 
 #: A demo whose setup this installation does not ship is not offered.
 DEMOS = (
-    Demo('widefield', 'Camera, stage and lasers: live view, snap, recording.',
+    Demo('widefield', 'Camera and stage on a virtual cell (tubulin): live view, snap, recording.',
          ('example_mock.json',)),
     # The two setups with a virtual sample: what is scanned shows structure.
-    Demo('monalisa', 'MoNaLISA: a camera and a scanned pattern on a virtual sample.',
+    Demo('monalisa', 'MoNaLISA: a scanned foci lattice on virtual rsEGFP2 mitochondria.',
          ('simple_monalisa_mock_scan_setup.json', 'mock_scan_monalisa_live.json')),
-    Demo('sted', 'Point scanning with galvos and APDs on a virtual sample.',
+    Demo('sted', 'STED: galvos, an APD and a 775 nm donut on a virtual vimentin cell.',
+         ('sted_mock_setup.json', 'simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
+    Demo('confocal', 'Confocal point scanning with galvos and an APD on a virtual sample.',
          ('simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
     Demo('etsted', 'Event-triggered STED: a widefield camera triggers scans.',
          ('etsted_advanced_mock_setup.json',)),
