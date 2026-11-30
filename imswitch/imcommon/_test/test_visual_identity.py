@@ -111,7 +111,6 @@ def test_the_live_view_button_is_mint_while_live(qapp, qtbot):
         qapp.setStyleSheet(style)
 
 
-<<<<<<< HEAD
 def test_every_embedded_viewer_is_made_the_way_the_viewer_class_accepts():
     """ImControl's image panel and ImProcess's reconstruction view both pass
     ``setupSummary`` to the embedded viewer; a viewer class that does not take
@@ -134,7 +133,8 @@ def test_every_embedded_viewer_is_made_the_way_the_viewer_class_accepts():
             for name in re.findall(r'(\w+)\s*=', arguments):
                 assert name in accepted, f'{path.name}: EmbeddedNapari({arguments})'
     assert calls >= 2
-=======
+
+
 def _visibleTexts(widget):
     from qtpy import QtWidgets
     return [label.text() for label in widget.findChildren(QtWidgets.QLabel)
@@ -191,4 +191,3 @@ def test_a_viewer_without_a_welcome_screen_is_not_an_error(qapp):
 
     styleViewerWelcome(SimpleNamespace(_qt_viewer=None))          # logs, does not raise
     styleViewerWelcome(SimpleNamespace(_qt_viewer=SimpleNamespace(_welcome_widget=object())))
->>>>>>> origin/design/midnight-porcelain
