@@ -84,6 +84,14 @@ Unreleased
 
 **Bug Fixes**
 
+- **Aborting one timepoint of a single-file Zarr lapse no longer deletes the
+  timepoints already recorded.**  Each later timepoint reopens the lapse's one
+  ``.zarr`` store and adds its own ``scan{N}`` group, but the Zarr abort path
+  removed every store the session had opened. An abort, or any writer failure
+  (a full disk, a failed write), at timepoint k therefore deleted timepoints 0
+  to k-1 with it. The abort now removes only what this session added: its own
+  ``scan{N}`` group in a store that already existed, and a store it created
+  itself. HDF5 lapse files were already kept.
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
   kept the DAQ busy for good: nothing retried the close, and Stop had no run
