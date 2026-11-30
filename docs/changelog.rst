@@ -87,6 +87,13 @@ Unreleased
 
 **Bug Fixes**
 
+- **A PI stage's absolute moves are in micrometres, like every other positioner.**
+  ``PIStageManager.setPosition`` took millimetres while its ``move``, its reported
+  ``position`` and all callers -- the ``setPositioner`` API, Tiling's click-to-move,
+  the measurement adapter -- use micrometres. A target such as 12000 µm was dropped
+  as out of range (logged only at debug level), and a small value such as 12 µm
+  drove the stage to 12 mm. The conversion to the controller's millimetres now
+  happens inside the manager.
 - **An IC4 Imaging Source camera that fails is reported and can be reconnected.** ``tis.camera-ic4`` fell back to its mock on any failure without telling anyone, and had no Reconnect, so a camera that was off at start-up, or unplugged later, stayed a mock until ImSwitch2 was restarted. The start-up fallback stays, but it is now an error in the start-up report, the hardware notice and Hardware status (with the requested serial and the driver's message), and Hardware status offers Reconnect: acquisition is stopped, the old camera closed, the camera reopened (the device list is enumerated afresh) and exposure, gain, trigger mode and region replayed. A camera lost while running (USB unplugged) turns the status to *IC4 TIS camera lost* once, without a silent swap to the mock. A camera whose open failed half-way no longer stays held by the half-open device. See :doc:`devices/plugins`.
 - **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 
