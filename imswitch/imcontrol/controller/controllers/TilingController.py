@@ -9,6 +9,11 @@ import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import APIExport
+from imswitch.imcontrol.model.stop_coordinator import (
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL, request_common_stop,
+    start_refusal,
+    stop_coordinator_of,
+)
 from imswitch.imcommon.algorithms.tile_mosaic import TileLink, solve_links
 from imswitch.imcommon.algorithms.detector_transform import (
     parse_detector_transform,
@@ -600,7 +605,10 @@ class TilingController(ImConWidgetController):
         )
 
         self._widget.sigStartTiling.connect(self.startTiling)
-        self._widget.sigStopTiling.connect(self.stopTiling)
+        self._widget.sigStopTiling.connect(self._onStopClicked)
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onCommonStopStateChanged)
         self._widget.sigClickOnOverview.connect(self._onOverviewClicked)
         self._widget.sigGoToTarget.connect(self.goToTarget)
         self._widget.sigRemoveTarget.connect(self.removeTarget)
@@ -843,6 +851,13 @@ class TilingController(ImConWidgetController):
                 self._stopRequested = False
         if busy:
             return
+        refusal = start_refusal(self._commChannel, 'Tiling')
+        if refusal:
+            # Nothing starts while the common Stop is stopping something.
+            with self._getActivityLock():
+                self._scanning = False
+            self._logger.warning(refusal)
+            return
         try:
             settings = self.snapshotRunSettings()
             if (not settings.build_overview and not settings.save_tiles
@@ -885,8 +900,10 @@ class TilingController(ImConWidgetController):
                 target=worker, args=args, kwargs=kwargs, daemon=True,
             )
             self._commChannel._tilingActive = True
+            self._registerStopParticipant()
             self._scanThread.start()
         except Exception as e:
+            self._endStopParticipant()
             self._commChannel._tilingActive = False
             with self._getActivityLock():
                 self._scanning = False
@@ -1083,12 +1100,21 @@ class TilingController(ImConWidgetController):
                 else 'A tiling run is already in progress.'
             )
             return TilingRunResult(False, False, reason)
+        refusal = start_refusal(self.__dict__.get('_commChannel'), 'Tiling')
+        if refusal:
+            # Nothing starts while the common Stop is stopping something.
+            with self._getActivityLock():
+                self._scanning = False
+                self._scanThread = None
+            return TilingRunResult(False, False, refusal)
 
         self._lastRunResult = None
         try:
             self._resetRunState(settings)
             # As startTiling does: blocks the focus-actuator switch meanwhile.
             self._commChannel._tilingActive = True
+            # A workflow's tiling (a timelapse of tilings) is nested under it.
+            self._registerStopParticipant(parent=STOP_PARENT_AUTO)
             self._workflowRun = True
             self.sigRunningChanged.emit(True)
             self.sigProgressUpdated.emit(0, settings.n_tiles)
@@ -1097,6 +1123,7 @@ class TilingController(ImConWidgetController):
             # themselves stay and are drawn again on the new one.
             self._refreshTargets()
         except Exception as e:
+            self._endStopParticipant()
             with self._getActivityLock():
                 self._scanning = False
                 self._scanThread = None
@@ -1132,7 +1159,9 @@ class TilingController(ImConWidgetController):
 
     @APIExport()
     def stopTiling(self) -> None:
-        """ Asks the running tiling run to stop. """
+        """ Asks the running tiling run to stop: the tile being acquired
+        is finished, no further one starts. (The common Stop of every panel
+        is ``stopAcquisition``.) """
         self._stopRequested = True
         self._cancelFocusResume()
 
@@ -1230,6 +1259,64 @@ class TilingController(ImConWidgetController):
                 f' ({reason}). The next tile tries again.')
         return {'tile_index': tileIndex, 'gx': gx, 'gy': gy, 'status': status,
                 'reason': reason}
+
+    # ------------------------------------------------------------------
+    # The common Stop (docs/gui.rst, "Stop")
+    # ------------------------------------------------------------------
+
+    def _onStopClicked(self) -> None:
+        """The panel's Stop: the common Stop (without a registered run, the
+        panel's own stopTiling as before)."""
+        try:
+            request_common_stop(self._commChannel, fallback=self.stopTiling)
+        except Exception:
+            self._logger.error('Stop failed', exc_info=True)
+
+    def _registerStopParticipant(self, parent=None) -> None:
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        self._endStopParticipant()
+        # Graceful: dev's stopTiling -- the tile being acquired (its scan,
+        # frames, save) completes, then the run ends through its own finally
+        # exactly as a Stop always did: focus relock cancelled, compensation
+        # Z returned, stage unwound to the origin, mosaic/manifest written
+        # with completed=False. Now: the same, and the tile scan in flight is
+        # stopped now by its own participant (nested under this one).
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            'Tiling', unit='tile',
+            requestGraceful=self._requestTilingStop,
+            requestNow=self._requestTilingStop,
+            parent=parent,
+            drives=True,
+            alive=lambda: bool(self.__dict__.get('_scanning', False)),
+        )
+
+    def _requestTilingStop(self) -> bool:
+        self.stopTiling()
+        return True
+
+    def _endStopParticipant(self) -> None:
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+
+    def _onCommonStopStateChanged(self) -> None:
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if getattr(self, '_closed', False):
+            return
+        if participant is not None and coordinator is not None and participant.stopping:
+            state = coordinator.state()
+            self.__dict__['_commonStopShown'] = True
+            if state.stage == STOP_GRACEFUL:
+                self._widget.setStopState('graceful', state.buttonText())
+            else:
+                self._widget.setStopState('stopping')
+            return
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            self._widget.setStopState('idle')
 
     def closeEvent(self) -> bool:
         """Request cancellation and wait briefly for owned workers.
@@ -1461,6 +1548,8 @@ class TilingController(ImConWidgetController):
                 self._scanning = False
                 self._scanThread = None
             self._commChannel._tilingActive = False
+            # Ended, however: the common Stop is done with this run.
+            self._endStopParticipant()
             if not self.__dict__.get('_closed', False):
                 self.sigRunningChanged.emit(False)
 
@@ -1843,6 +1932,13 @@ class TilingController(ImConWidgetController):
                             )
                 if gateFailure is not None:
                     runMessage = gateFailure
+                    break
+                if frame is None and self._stopRequested:
+                    # Stopped now: the tile in flight was dropped on purpose.
+                    self._logger.info(
+                        f'Tiling: stopped during tile {i + 1}/{n_tiles}; it is '
+                        'not kept'
+                    )
                     break
                 if frame is None:
                     self._logger.error(
@@ -2285,6 +2381,8 @@ class TilingController(ImConWidgetController):
                 self._scanThread = None
             if self.__dict__.get('_commChannel') is not None:
                 self._commChannel._tilingActive = False
+            # Ended, however: the common Stop is done with this run.
+            self._endStopParticipant()
             # Cross-thread emit — Qt's AutoConnection becomes QueuedConnection
             # because the sender (this background thread) lives in a different
             # thread than the receiver (widget on the GUI thread).  Previously

@@ -233,6 +233,21 @@ can decide whether to wait for the end of the recording
 ``tutorial/scanning/05_laser_power_series.py`` is this pattern in full,
 runnable on a mock setup.
 
+**The panels' Stop from a script.** ``api.imcontrol.stopAcquisition()`` is the
+Stop every panel has (:ref:`common-stop`): it stops whatever runs -- a scan, a
+recording, a timelapse, tiling. The first call lets each activity finish its
+unit (a frame, a timepoint, a tile) and start nothing further; a second call,
+or ``stopAcquisition(now=True)``, stops at once. It returns ``'graceful'``,
+``'now'``, or ``'idle'`` when nothing was running; ``getStopState()['stage']``
+is back to ``'idle'`` once everything it stopped has ended, and nothing can be
+started before that::
+
+    api.imcontrol.stopAcquisition()            # after the current timepoint
+    waitUntil(lambda: api.imcontrol.getStopState()['stage'] == 'idle', timeout=600)
+
+``stopRecording()`` and the scan's abort stay what they were: immediate stops
+of the recording or the scan alone.
+
 Reading and setting the microscope
 ==================================
 Every device the setup file declares can be read as well as set, so a

@@ -234,6 +234,18 @@ class TriggerScopeRasterWidget(Widget):
                 'Stop repeating after the TriggerScope finishes the current scan.'
             )
 
+    def setStopState(self, state, message=''):
+        """The common Stop on this panel's Stop: ``'graceful'`` (the
+        firmware finishes its scan; a second click force-stops) or
+        ``'idle'``."""
+        if state == 'graceful':
+            self.abortScanBtn.setText(
+                (message or 'Stopping after this scan\u2026 (click again to stop now)')
+                .replace('stop now', 'force stop'))
+            self.abortScanBtn.setEnabled(True)
+        else:
+            self.setAbortPending(self._abortPending)
+
     def setScanButtonChecked(self, checked):
         self.scanButton.setEnabled(not checked)
         self.scanButton.setCheckable(checked)

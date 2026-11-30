@@ -1002,6 +1002,7 @@ def test_from_simple_run_ends_stop_stops_and_the_preview_draws(rig, qtbot):
     qtbot.waitUntil(lambda: rig.scan.isRunning, timeout=10_000)
     assert w.stopButton.isEnabled() and not w.scanButton.isEnabled()
     w.stopButton.click()                                       # Stop stops
+    w.stopButton.click()                                       # (now, the second click)
     qtbot.waitUntil(lambda: bool(rig.ended), timeout=30_000)
     assert rig.scan._scanStopRequested and not w.stopButton.isEnabled()
 

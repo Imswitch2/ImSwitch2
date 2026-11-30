@@ -23,7 +23,9 @@ import pytest
 from qtpy import QtTest
 
 from imswitch.imcontrol._test.unit import test_scan_controller_advanced_orders as _ao
-from imswitch.imcontrol._test.unit._scan_stop_rig import GapProbe, install_daq, slow, wait_until
+from imswitch.imcontrol._test.unit._scan_stop_rig import (
+    GapProbe, install_daq, slow, stop_now, wait_until,
+)
 
 #: What a GUI-thread gap may be: well under every injected delay (>= 1 s).
 GUI_BOUND_S = 0.4
@@ -55,7 +57,7 @@ def _start(rig, daq=None, rest=None, log=None, **program):
 def _stop_and_measure(rig, stop=None, settleMs=400, timeoutS=30.0):
     probe = GapProbe(depth=6).start()
     started = time.monotonic()
-    (stop or rig.widget.stopButton.click)()
+    (stop or (lambda: stop_now(rig.widget.stopButton)))()
     assert wait_until(lambda: bool(rig.ended), timeoutS), 'the stopped run never ended'
     took = time.monotonic() - started
     QtTest.QTest.qWait(settleMs)
@@ -205,7 +207,7 @@ def test_a_second_stop_while_stopping_is_ignored_and_shows_stopping(rig):
     engine = rig.scan._engineForScans()
     abort = engine.abort
     engine.abort = lambda: (calls.append(1), abort())[1]
-    rig.widget.stopButton.click()
+    stop_now(rig.widget.stopButton)
     assert rig.scan._stopInFlight
     assert rig.widget.stopButton.text() == 'Stopping…' and not rig.widget.stopButton.isEnabled()
     assert not rig.widget.scanButton.isEnabled()
@@ -224,7 +226,7 @@ def test_start_straight_after_stop_is_refused_then_a_new_scan_runs(rig):
     _start(rig, daq=dict(ao=dict(stopS=0.8), do={}, timer={}))
     rejected = []
     rig.channel.sigScanRequestRejected.connect(rejected.append)
-    rig.widget.stopButton.click()
+    stop_now(rig.widget.stopButton)
     rig.scan.runScan()                          # the Run button's slot, in the same window
     assert rejected and 'still stopping' in rejected[-1]
     assert wait_until(lambda: bool(rig.ended), 20.0)
@@ -241,7 +243,7 @@ def test_stop_in_the_first_milliseconds_of_a_start(rig):
     install_daq(rig.master.nidaqManager, ao=dict(stopS=0.5), do={}, timer={})
     rig.ended.clear()
     rig.scan.runScanAdvanced()
-    rig.widget.stopButton.click()               # before the simulator has produced anything
+    stop_now(rig.widget.stopButton)             # before the simulator has produced anything
     assert wait_until(lambda: bool(rig.ended), 20.0)
     QtTest.QTest.qWait(300)
     assert rig.ended == [1]
@@ -265,7 +267,7 @@ def test_an_exception_in_the_stop_slot_is_logged_and_shown_not_raised(rig, caplo
         raise RuntimeError('the driver said no')
     original = engine.abort
     engine.abort = broken
-    rig.widget.stopButton.click()               # a raising Qt slot would abort the test run
+    stop_now(rig.widget.stopButton)             # a raising Qt slot would abort the test run
     assert 'The scan engine did not stop' in caplog.text
     assert rig.widget.stopButton.text() == 'Stop failed' and rig.widget.stopButton.isEnabled()
     assert 'the driver said no' in rig.widget.stopButton.toolTip()
