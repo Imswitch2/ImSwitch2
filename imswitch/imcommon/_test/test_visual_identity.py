@@ -191,3 +191,16 @@ def test_a_viewer_without_a_welcome_screen_is_not_an_error(qapp):
 
     styleViewerWelcome(SimpleNamespace(_qt_viewer=None))          # logs, does not raise
     styleViewerWelcome(SimpleNamespace(_qt_viewer=SimpleNamespace(_welcome_widget=object())))
+
+
+def test_shipped_panel_titles_render_a_specific_symbol(qapp):
+    from imswitch.imcommon.view.guitools.docks import panelIcon
+    from imswitch.imcontrol.model.panels import PANELS
+    from imswitch.improcess.model.runtime_tools import runtime_analysis_tool_specs
+
+    titles = {spec.displayName for spec in PANELS.values()}
+    titles.update(spec.title for spec in runtime_analysis_tool_specs('builtin').values())
+    fallback = panelIcon('Example external panel').pixmap(14, 14).toImage()
+    for title in sorted(titles):
+        image = panelIcon(title).pixmap(14, 14).toImage()
+        assert not image.isNull() and image != fallback, title

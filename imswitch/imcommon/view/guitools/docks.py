@@ -4,29 +4,60 @@ from pyqtgraph.dockarea import Dock
 from pyqtgraph.dockarea.Dock import DockLabel
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 
 
 _PANEL_SYMBOLS = {
     'Image Display': 'image', 'Image Controls': 'camera', 'Detector Settings': 'settings',
     'Viewer Tools': 'roi', 'Recording': 'record', 'Line Profile': 'line',
     'Positioner': 'stage', 'Rotator': 'rotate', 'Instruments': 'measure',
-    'Laser': 'laser', 'Laser Control': 'laser', 'Scan': 'sweep', 'Focus Lock': 'focus',
+    'Laser': 'laser', 'Laser Control': 'laser', 'Scan': 'sweep', 'Focus Lock': 'panels/focus-lock',
     'Log': 'list', 'Parameters': 'settings', 'Actions': 'play',
     'Directory watcher': 'open-folder', 'Multidata management': 'stack',
-    'Current data': 'image', 'Reconstruction': 'make-composite', 'Script Editor': 'code',
+    'Current data': 'image', 'Reconstruction': 'improcess/reconstruct', 'Script Editor': 'code',
     'Files': 'open-folder', 'Console (inspection)': 'code', 'Variables': 'number',
     'Output': 'list', 'Phase mask parameters': 'mask', 'Aberration correction parameters': 'optics',
+    'Console': 'code', 'Axial Alignment Tool': 'align', 'Rotational Alignment Tool': 'rotate',
+    'Alignment Tool': 'crosshair', 'uLenses Tool': 'microlenses', 'FFT Tool': 'panels/fft',
+    'Lifetime (FLIM / STED)': 'panels/lifetime', 'Bead Rec': 'beads', 'BFTimelapse': 'timer',
+    'File Watcher': 'open-folder', 'Tiling': 'tiles', 'SLM': 'mask', 'SLMs': 'split-pattern',
+    'EtSTED': 'donut', 'EtMonalisa': 'hex-pattern', 'Autofocus': 'focus', 'Stand': 'panels/stand',
+    'RotationScan': 'panels/rotation-scan', 'Motorized Correction Collar': 'panels/collar',
+    'Setup Modes': 'panels/setup-modes', 'BSC203 Stage': 'stage', 'Flip Mirrors': 'panels/flip-mirror',
+    'Light-Sheet Multicolor': 'improcess/channels', 'EtSnouty': 'panels/light-sheet',
+    'Setup Status': 'checklist', 'Well Plate': 'panels/well-plate',
+    'TriggerScope Raster Scan': 'panels/raster', 'TriggerScope pLS-RESOLFT': 'split-pattern',
+    'TriggerScope Galvo Detection': 'panels/galvo', 'TriggerScope pLS-RESOLFT Multicolor': 'channels',
+    'TriggerScope Scan': 'panels/trigger', 'TriggerScope LS-XY-RESOLFT': 'quad-pattern',
+    'Graph': 'improcess/graph', 'Profile': 'improcess/profile', 'Metadata': 'metadata',
+    'Results': 'improcess/results-table', 'ROI manager': 'improcess/roi-manager',
+    'ROI stats': 'improcess/roi-stats', 'PSF resolution': 'panels/psf', 'PSF Bead Selection': 'beads',
+    'Projection': 'improcess/projection', 'Segmentation': 'improcess/segmentation',
+    'Colocalization': 'panels/colocalization', 'Multicolor': 'improcess/register', 'FRC': 'panels/frc',
+    'Denoise': 'gaussian', 'Drift correction': 'align', 'SMLM drift correction': 'align',
+    'COMET drift correction': 'improcess/register', 'SMLM filter': 'panels/filter',
+    'SMLM group/link': 'connect', 'SMLM render': 'points', 'Convert type': 'number',
+    'Filter': 'panels/filter', 'Deconvolve (Richardson-Lucy)': 'panels/psf',
+    'Label morphology': 'brush', 'Python step': 'code', 'Math': 'image-calculator',
+    'Scale/Resize': 'expand', 'Subtract background': 'contrast-range',
+    'Table to localizations': 'points', 'Transform': 'rotate',
+    'Merge channels': 'improcess/merge-channels', 'Split channels': 'improcess/split-channels',
+    'Image calculator': 'improcess/image-calculator', 'Make composite': 'improcess/make-composite',
+    'Make RGB': 'improcess/make-rgb', 'Stack/Combine': 'improcess/stack-combine',
+    'Split stack': 'improcess/split-stack', 'Crop/Substack': 'improcess/crop-substack',
 }
 
 
-from imswitch.imcommon.view.brand import instrumentIcon
+def panelIcon(title: str) -> QtGui.QIcon:
+    """Use the same symbol in the panel chooser and its dock header."""
+    return instrumentIcon(_PANEL_SYMBOLS.get(title, 'panels/panel'))
 
 
 class _DockLabel(DockLabel):
     """Paint one compact header in either orientation, retaining dock drag and tab handling."""
 
     def __init__(self, name: str):
-        self._symbol = instrumentIcon(_PANEL_SYMBOLS.get(name, 'grid'))
+        self._symbol = panelIcon(name)
         super().__init__(name)
         self.setAccessibleName(name)
         self.setToolTip(name)
