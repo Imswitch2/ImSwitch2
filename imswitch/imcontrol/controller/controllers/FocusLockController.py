@@ -2874,7 +2874,15 @@ class ProcessDataThread(Thread):
                 return float((profile * rows).sum() / total)
         # Nothing rises above the background: fall back rather than divide by
         # zero, so a blocked or unlit camera degrades instead of raising.
-        return float(ndi.center_of_mass(window)[0])
+        window = np.asarray(window)
+        if window.size and float(np.abs(window).sum()) > 0.0:
+            position = float(ndi.center_of_mass(window)[0])
+            if np.isfinite(position):
+                return position
+        # An all-zero frame (a camera delivering nothing, a mock): there is no
+        # centre of mass at all. The middle of the window, not NaN -- NaN went
+        # into the trace and the plot raised on every repaint.
+        return (window.shape[0] - 1) / 2.0 if window.ndim and window.shape[0] else 0.0
 
     def grabCameraFrame(self):
         detectorManager = self._controller._master.detectorsManager[self._controller.camera]
