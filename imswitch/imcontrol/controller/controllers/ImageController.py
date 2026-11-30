@@ -47,8 +47,13 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._lastShape = self._master.detectorsManager.execOnCurrent(lambda c: c.shape)
         self._shouldResetView = False
 
+        liveNames = self._master.detectorsManager.getAllDeviceNames(
+            lambda c: c.forAcquisition
+        )
         self._widget.setLiveViewLayers(
-            self._master.detectorsManager.getAllDeviceNames(lambda c: c.forAcquisition)
+            liveNames,
+            {name: getattr(self._master.detectorsManager[name], 'colormap', None)
+             for name in liveNames},
         )
 
         # Connect CommunicationChannel signals
