@@ -68,7 +68,7 @@ from imswitch.imcontrol.view.widgets.LiveReconWidget import (
     MODE_FREE,
     MODE_SCAN,
 )
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -486,7 +486,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             self._widget.setStatusText('Select a reconstructor first')
             return False
         if mode == MODE_FREE:
-            refusal = self._commonStop.refusal('Live reconstruction')
+            refusal = commonStopOf(self).refusal('Live reconstruction')
             if refusal:
                 self._widget.setStatusText(refusal)
                 return False
@@ -518,7 +518,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         if mode == MODE_SCAN:
             run.scanDims, run.scanStepSizes = self._scanGeometry()
         self._run = run
-        self._commonStop.begin(parent=None)
+        commonStopOf(self).begin(parent=None)
         self._lastJobName = name
         self._heldResult = None
         self._dropRawStack()
@@ -544,7 +544,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
                 exc_info=True,
             )
             self._run = None
-            self._commonStop.end()
+            commonStopOf(self).end()
             self._releaseLease(run.leaseHandle)
             self._widget.setStatusText(f'Could not prepare the live reconstruction: {exc}')
             return False
@@ -561,7 +561,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             started = False
         if not started:
             self._run = None
-            self._commonStop.end()
+            commonStopOf(self).end()
             try:
                 source.close()
             finally:
@@ -738,7 +738,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
     def _onRunFinished(self) -> None:
         run = self._run
         self._run = None
-        self._commonStop.end()
+        commonStopOf(self).end()
         self._statusTimer.stop()
         if run is not None:
             if run.started:

@@ -49,6 +49,19 @@ same Stop, and it stops whatever is running, whichever panel it is on:
   no further click until the devices are at rest; if that stop fails it reads
   *Stop failed* and can be clicked again.
 
+The other panels with a Stop take part too.  The **Timelapse** panel's unit is
+the timepoint: its recording, scan or tiling (nested under it) finishes that
+timepoint, and no further one starts.  The **Smart Pipeline** panel finishes
+the action in flight (a triggered scan, a move) and starts nothing further, not
+even the rest of that action's chain.  **Lifetime** finishes the scan it is
+acquiring (accumulation and Live end there); a card diagnostic is not an
+acquisition and Stop cancels it as before.  **Live reconstruction** stops the
+way unticking *Live* does (what was received is reconstructed); a run that
+follows a scan ends with that scan.  **etSTED** / **etMonalisa** and
+**EtSnouty** end their experiment on the first click: their own stop never
+aborted the triggered scan in flight, which finishes (first click) or stops now
+(second click) as a scan of its own.
+
 An activity that has no unit to finish -- a *Number of frames*, *Time* or
 *Run until STOP* recording, which keeps the frames it has -- is stopped at once
 by the first click.  On the TriggerScope the board finishes the scan it is

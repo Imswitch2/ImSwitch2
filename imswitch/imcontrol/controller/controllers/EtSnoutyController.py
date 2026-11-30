@@ -21,7 +21,7 @@ from qtpy.QtCore import QObject, QTimer
 from qtpy.QtWidgets import QMessageBox
 
 from ..basecontrollers import ImConWidgetController
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.EtSnoutyPaths import getEtSnoutyPath
 from imswitch.imcontrol.model.managers import LeasePurpose
@@ -232,12 +232,12 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         active = self.__dict__.get('_experimentActive', False) or self.__running
         if active and not self.__dict__.get('_commonStopping', False):
             # Its Stop is the common Stop of every panel.
-            self._commonStop.clicked(fallback=self._stopForCommonStop)
+            commonStopOf(self).clicked(fallback=self._stopForCommonStop)
             return
         if not active:
             if self.__dict__.get('_closed', False):
                 return
-            refusal = self._commonStop.refusal('The EtSnouty experiment')
+            refusal = commonStopOf(self).refusal('The EtSnouty experiment')
             if refusal:
                 self.__logger.warning(refusal)
                 return
@@ -320,7 +320,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
             self._widget.initiateButton.setText('Stop')
             self._experimentActive = True
             self.__running = True
-            self._commonStop.begin(parent=None)
+            commonStopOf(self).begin(parent=None)
 
         else:
             self._stopRequested = True

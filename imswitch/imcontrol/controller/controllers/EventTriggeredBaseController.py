@@ -73,7 +73,7 @@ from imswitch.imcontrol.model.EventTriggeredSession import (
 )
 
 from ..basecontrollers import ImConWidgetController
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 from .SmartModeRoleMixin import SmartModeRoleMixin
 
 
@@ -333,12 +333,12 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
         if (self.__dict__.get('_experimentActive', False)
                 or self._state.running):
             # Its Stop is the common Stop of every panel.
-            self._commonStop.clicked(
+            commonStopOf(self).clicked(
                 fallback=lambda: self.stopExperiment(resetParams=True))
             return
         if self.__dict__.get('_closed', False):
             return
-        refusal = self._commonStop.refusal(f'The {self.MODALITY_LABEL} experiment')
+        refusal = commonStopOf(self).refusal(f'The {self.MODALITY_LABEL} experiment')
         if refusal:
             self._set_status('error', refusal)
             return
@@ -371,7 +371,7 @@ class EventTriggeredControllerBase(SmartModeRoleMixin, ImConWidgetController):
             self._set_status('detecting')
             self._experimentActive = True
             self._state.running = True
-            self._commonStop.begin(parent=None)
+            commonStopOf(self).begin(parent=None)
         except Exception as e:
             self._logger.error(
                 f'Failed to initiate {self.MODALITY_LABEL} experiment: {e}',

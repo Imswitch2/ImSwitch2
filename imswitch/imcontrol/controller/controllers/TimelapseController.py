@@ -53,7 +53,7 @@ from imswitch.imcontrol.view.widgets.TimelapseWidget import (
     KIND_TILING,
 )
 from ..basecontrollers import ImConWidgetController
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 from .._fresh_frame import FRESH_FRAME_TIMEOUT_S, grab_fresh_frame
 from .TilingController import _CLOSE_JOIN_TIMEOUT_S
 
@@ -223,7 +223,7 @@ class TimelapseController(ImConWidgetController):
             drives=True, alive=lambda: self.__dict__.get('_run') is not None,
             show=getattr(self._widget, 'setStopState', None))
         self._widget.sigStopTimelapse.connect(
-            lambda: self._commonStop.clicked(fallback=self.stopTimelapse))
+            lambda: commonStopOf(self).clicked(fallback=self.stopTimelapse))
         scanWorkflow = getattr(self._commChannel, 'scanWorkflow', None)
         signal = getattr(scanWorkflow, 'sigLaserScanStateChanged', None)
         if signal is not None:
@@ -272,7 +272,7 @@ class TimelapseController(ImConWidgetController):
         if self._run is not None:
             self._status('A timelapse is already running.', error=True)
             return
-        refusal = self._commonStop.refusal('The timelapse')
+        refusal = commonStopOf(self).refusal('The timelapse')
         if refusal:
             self._status(refusal, error=True)
             return
@@ -289,7 +289,7 @@ class TimelapseController(ImConWidgetController):
         run = _Run(plan)
         self._run = run
         # Before the recording or tiling it starts, which nest under it.
-        self._commonStop.begin(parent=None)
+        commonStopOf(self).begin(parent=None)
         self._widget.setRunning(True)
         self._widget.setProgress(0, plan.timepoints)
         try:
@@ -1116,7 +1116,7 @@ class TimelapseController(ImConWidgetController):
             run.leaseHandle = None
         if self._run is run:
             self._run = None
-            self._commonStop.end()
+            commonStopOf(self).end()
         if not self._closed:
             self._widget.setRunning(False)
             self._status(text, error=error)

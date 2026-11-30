@@ -21,7 +21,7 @@ from imswitch.imcontrol.model.smartpipeline.run import (
 from imswitch.imcontrol.model.smartpipeline.calibrations import CalibrationError, load_calibrations
 from imswitch.imcontrol.model.smartpipeline.designer import pipeline_catalog
 from ..basecontrollers import ImConWidgetController
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 
 _pipelinesFolderPath = os.path.join(dirtools.UserFileDirs.Root, 'smart_pipelines')
 _calibrationsFolderPath = os.path.join(dirtools.UserFileDirs.Root, 'calibrations')
@@ -103,7 +103,7 @@ class SmartPipelineController(ImConWidgetController):
             drives=True, alive=self._runIsActive,
             show=getattr(self._widget, 'setStopState', None))
         self._widget.sigStopClicked.connect(
-            lambda: self._commonStop.clicked(fallback=self.stop))
+            lambda: commonStopOf(self).clicked(fallback=self.stop))
         self._widget.sigSaveLogClicked.connect(self.saveLog)
         self._widget.sigModeChanged.connect(lambda _mode: (self._saveState(), self._updateButtons()))
         for name, slot in (('sigParameterEdited', self.setParameter),
@@ -522,7 +522,7 @@ class SmartPipelineController(ImConWidgetController):
     def arm(self):
         if self._run is not None and self._run.state in (ARMED, RUNNING, STOPPING):
             return
-        refusal = self._commonStop.refusal('The pipeline')
+        refusal = commonStopOf(self).refusal('The pipeline')
         if refusal:
             # Nothing starts while the common Stop is stopping something.
             self._widget.setIssues([f'not armed: {refusal}'])
@@ -618,7 +618,7 @@ class SmartPipelineController(ImConWidgetController):
         self._commChannel.sigUpdateImage.connect(source.on_image)
         self._showOverlay(True)
         # Before it starts: an action started on arm nests under it.
-        self._commonStop.begin(parent=None)
+        commonStopOf(self).begin(parent=None)
         run.start()
         self._statusTimer.start()
         self._updateButtons()
@@ -1291,7 +1291,7 @@ class SmartPipelineController(ImConWidgetController):
     def _finishRun(self, run):
         if run is not self._run:
             return
-        self._commonStop.end()
+        commonStopOf(self).end()
         source = self._source
         if source is not None:
             try:

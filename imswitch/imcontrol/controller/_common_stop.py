@@ -158,4 +158,34 @@ class CommonStopMember:
         return call
 
 
-__all__ = ['CommonStopMember']
+class _NoMember:
+    """What a controller without a member (a test shell) has: no refusal,
+    nothing registered, its own stop on a click."""
+
+    participant = None
+
+    def refusal(self, what):
+        return ''
+
+    def begin(self, parent=AUTO):
+        return None
+
+    def end(self):
+        pass
+
+    def clicked(self, fallback=None):
+        if fallback is not None:
+            fallback()
+        return None
+
+
+_NO_MEMBER = _NoMember()
+
+
+def commonStopOf(controller):
+    """``controller``'s :class:`CommonStopMember`, or a no-op stand-in."""
+    member = getattr(controller, '__dict__', {}).get('_commonStop')
+    return member if member is not None else _NO_MEMBER
+
+
+__all__ = ['CommonStopMember', 'commonStopOf']

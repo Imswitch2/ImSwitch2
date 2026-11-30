@@ -49,7 +49,7 @@ from imswitch.imcontrol.model.timeresolved import (
     pileup_fraction,
 )
 from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS
-from .._common_stop import CommonStopMember
+from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -831,7 +831,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         if self._widget.getMode() == 'Gated STED' and not self._gateSpecs():
             self._widget.setFooterStatus('Gated STED needs at least one gate', error=True)
             return False
-        refusal = self._commonStop.refusal('The lifetime run')
+        refusal = commonStopOf(self).refusal('The lifetime run')
         if refusal:
             self._widget.setFooterStatus(refusal, error=True)
             return False
@@ -845,7 +845,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         self._widget.setFooterStatus('running…')
         self._runActive = True
         # Before its first scan, which nests under it.
-        self._commonStop.begin(parent=None)
+        commonStopOf(self).begin(parent=None)
         self._worker.start()
         return True
 
@@ -903,7 +903,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
     def _onRunFinished(self, error):
         self._runActive = False
-        self._commonStop.end()
+        commonStopOf(self).end()
         if self._closed:
             return
         self._live = False
@@ -918,7 +918,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         """The panel's Stop: the common Stop during a Run or Live; a card
         diagnostic is cancelled by the panel's own stop."""
         if self.__dict__.get('_runActive', False):
-            self._commonStop.clicked(fallback=self._onStop)
+            commonStopOf(self).clicked(fallback=self._onStop)
         else:
             self._onStop()
 
