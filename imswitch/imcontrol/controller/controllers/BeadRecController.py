@@ -1470,6 +1470,18 @@ class BeadRecController(ImConWidgetController, StatefulComponentMixin):
                 self._warnedNoScanWidget = True
             return
 
+        if dims.size < 2 or stepSizes.size < 2:
+            # A scan over one axis (a line, a z-stack, a time series): there is
+            # no bead image to build from it. Said only when BeadRec is on --
+            # this runs at every scan start, whether or not it is in use.
+            if self.__dict__.get('running', False):
+                self._logger.warning(
+                    f'BeadRec needs a scan over two axes; this one has {dims.size}. '
+                    f'Keeping previous dims.'
+                )
+            self.parametersChanged = False
+            return
+
         # Use explicit axes 0 and 1 (X, Y) from getDimsScan
         if dims[0] <= 0 or dims[1] <= 0:
             self._logger.warning(
