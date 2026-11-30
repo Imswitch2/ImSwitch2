@@ -94,7 +94,7 @@ def test_run_works_on_first_start(rig, qtbot):
         QtTest.QTest.qWait(50)
     assert rig.rejections == [], rig.rejections
     assert rig.ended, 'the scan did not end'
-    image = np.array(rig.master.detectorsManager['Mock APD']._image, dtype=float)
+    image = np.array(rig.master.detectorsManager['Mock point detector']._image, dtype=float)
     assert image.ndim >= 2 and image.shape[-1] > 10 and image.shape[-2] > 10
     assert np.isfinite(image).all()
     assert image.std() > 0.05 * image.mean() > 0
