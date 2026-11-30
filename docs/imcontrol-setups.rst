@@ -19,7 +19,12 @@ shows them by their path relative to it, e.g.
 ``mock/point_scanning/simple_mock_setup.json``.  The default folder is
 pre-populated with the example setups, sorted the same way:
 
-* ``example_no_hardware.json`` at the top: the default, and the only one there
+* ``example_no_hardware.json`` at the top: the default, and the only one there.
+  Two mock cameras, mock rotators and stages, and a simulated point scanner
+  (``Galvo X``/``Galvo Y`` on the simulated NI-DAQ, the ``Mock APD`` imaging a
+  virtual sample, the ``Mock 488 laser``). Its Scan panel is the Advanced one
+  and opens with a 5 x 5 µm scan at 0.1 µm pixels and 20 µs dwell: press
+  **Run** and an image appears, with no hardware
 * ``mock/<modality>/``: hardware-free setups (``widefield``,
   ``point_scanning``, ``monalisa``, ``lightsheet``)
 * ``real/<modality>/``: setups of real microscopes to adapt (``widefield``,
