@@ -58,6 +58,13 @@ def main():
     attachLogFile(os.path.join(dirtools.UserFileDirs.Root, 'logs', 'imswitch.log'))
 
     logger.info(f'Starting ImSwitch {imswitch.__version__}')
+    try:
+        import pyqtgraph
+        from qtpy import QtCore
+        logger.info(f'Python {sys.version.split()[0]}, Qt {QtCore.qVersion()}, '
+                    f'pyqtgraph {pyqtgraph.__version__}')
+    except Exception:
+        pass
 
     app = prepareApp(scale=args.scale)
 

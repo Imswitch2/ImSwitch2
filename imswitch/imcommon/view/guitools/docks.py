@@ -73,6 +73,15 @@ class _DockLabel(DockLabel):
         painter.drawText(text_area, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, title)
 
 
+#: Diagnostics: ``IMSWITCH_PLAIN_DOCKS=1`` gives every dock pyqtgraph's own
+#: header instead of ours, to tell a layout problem of the header apart from
+#: one of the dock area.
+PLAIN_DOCKS_ENV = 'IMSWITCH_PLAIN_DOCKS'
+
+
 def titledDock(name: str, **kwargs) -> Dock:
     """Create a standard dock with a Midnight Porcelain title."""
+    import os
+    if os.environ.get(PLAIN_DOCKS_ENV, '').strip() not in ('', '0'):
+        return Dock(name, **kwargs)
     return Dock(name, label=_DockLabel(name), **kwargs)
