@@ -43,8 +43,10 @@ from .specimen import BACKGROUND, FWHM_PER_SIGMA, PSF_SIGMA_UM
 #: The point-scan modalities, by ``"modality"``.
 MODALITIES = ('confocal', 'sted')
 #: Detector samples handled at once when bleaching acts within a scan: the
-#: samples of a block see what earlier blocks bleached.
-_BLEACH_BLOCK = 4096
+#: samples of a block see what earlier blocks bleached. Under two lines of a
+#: typical STED scan, so a line sees the donut's pre-bleaching by the lines
+#: before it, not in steps of whole blocks.
+_BLEACH_BLOCK = 256
 
 
 @dataclass(frozen=True)
