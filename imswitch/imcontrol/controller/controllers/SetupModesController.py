@@ -14,6 +14,7 @@ from imswitch.imcontrol.model.workflows.smart_mode_workflow import (
     validate_smart_mode_config,
 )
 from ..basecontrollers import ImConWidgetController
+from ..setup_mode_bindings import scopeCaptureOptions
 
 
 class SetupModesController(ImConWidgetController):
@@ -406,11 +407,10 @@ class SetupModesController(ImConWidgetController):
             [] if creation else
             (self._includedComponentsForMode(selectedMode) if selectedMode else components)
         )
-        previousState = selectedMode.get('state') or {}
         captureOptions = {}
         for name in components:
             options = self._setupModeController.getSetupModeCaptureOptions(
-                name, previousState.get(name)
+                name, None
             )
             if options:
                 captureOptions[name] = options
@@ -507,7 +507,8 @@ class SetupModesController(ImConWidgetController):
             return
 
         summaries = self._buildUpdateSummaries(
-            savedMode, candidateSnapshot, captureOptions, stateScopes=stateScopes
+            savedMode, candidateSnapshot, captureOptions, stateScopes=stateScopes,
+            runtimeSnapshot=runtimeSnapshot,
         )
         warnings = candidateSnapshot.get("warnings") or []
         result = self._widget.showUpdateModeDialog(modeName, summaries, warnings)
@@ -1371,7 +1372,8 @@ class SetupModesController(ImConWidgetController):
         return summaries
 
     def _buildUpdateSummaries(
-        self, savedMode, snapshot, captureOptions, *, stateScopes=None
+        self, savedMode, snapshot, captureOptions, *, stateScopes=None,
+        runtimeSnapshot=None,
     ):
         """Build previews of what Update would *actually* change.
 
@@ -1397,7 +1399,9 @@ class SetupModesController(ImConWidgetController):
                 )
             )
         structuredDiff = self._setupModeController.diffModeComponentsStructured(
-            savedState, comparisonState
+            savedState, comparisonState,
+            **({'runtimeStateByComponent': runtimeSnapshot.get('state') or {},
+                'stateScopes': stateScopes} if runtimeSnapshot is not None else {}),
         )
 
         summaries = []
@@ -1418,13 +1422,22 @@ class SetupModesController(ImConWidgetController):
                 section.get('changed') for section in diff.get('sections') or []
             )):
                 continue
+            options = captureOptions.get(componentName)
+            scope = (stateScopes or {}).get(componentName) or {'kind': 'all'}
+            # Restrict binding choices to the controls actually captured in this
+            # candidate. This reads only the prepared state, never hardware.
+            present = None
+            if options and options.get('kind') == 'bindings':
+                present = self._setupModeController.getSetupModeCapturedItemIds(
+                    componentName, currentState[componentName])
+            options = scopeCaptureOptions(options, scope, presentItems=present)
             summaries.append({
                 'name': componentName,
                 'label': self._componentLabel(componentName),
                 'available': available,
                 'selected': available,
                 'diff': diff,
-                'captureOptions': captureOptions.get(componentName),
+                'captureOptions': options,
             })
         return summaries
 

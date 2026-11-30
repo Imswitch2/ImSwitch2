@@ -8,6 +8,11 @@ import numpy as np
 from imswitch.imcommon.model import APIExport, RestoreWarning
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.view import guitools as guitools
+from ..setup_mode_bindings import (
+    BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
+    resolveBinding, unavailableBindingSpec,
+    legacyBinding, legacyBindingView, editBinding, comparisonValues,
+)
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -1076,74 +1081,60 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
     def _roiPresetNames(self):
         return ['Full chip', *sorted(str(name) for name in self._setupInfo.rois)]
 
-    def _roiBindingForCapture(self, detectorName, captured, previous=None):
-        # Update preserves a chosen Follow binding, even if the current image
-        # geometry differs. The binding is edited explicitly in the Manager.
-        previousBinding = (previous or {}).get('roi_source')
-        if (isinstance(previousBinding, dict) and
-                previousBinding.get('kind') == 'follow'):
-            return copy.deepcopy(previousBinding)
-        # Existing fixed ROI remains fixed when recaptured with Update.
-        if (isinstance(previousBinding, dict) and
-                previousBinding.get('kind') == 'fixed'):
-            coords = self._roiCoordinates(captured)
-            return {'kind': 'fixed', 'coordinates': coords} if coords else None
-        mode = captured.get('frame_mode')
-        if mode in self._roiPresetNames():
-            # A stale GUI label must not convert non-matching hardware geometry
-            # into a Follow reference when a preset is captured.
-            detector = self._master.detectorsManager[detectorName]
-            try:
-                expected, _ = self._resolveROI(
-                    detector, {'kind': 'follow', 'preset': mode},
-                    binning=captured.get('binning'),
-                )
-                if expected == self._roiCoordinates(captured):
-                    return {'kind': 'follow', 'preset': mode}
-            except (ValueError, AttributeError, TypeError):
-                pass
+    def _roiBindingForCapture(self, detectorName, captured, previous=None, options=None):
         coords = self._roiCoordinates(captured)
-        return {'kind': 'fixed', 'coordinates': coords} if coords else None
+        prior = (previous or {}).get('roi_source')
+        if prior is not None:
+            prior = self._canonicalROI(prior)
+        kind = (options or {}).get('kind', prior['kind'] if prior else 'fixed')
+        if coords is None and kind != 'follow':
+            if options and prior is not None and prior['kind'] == 'follow':
+                raise ValueError(f'Current ROI for {detectorName} is unavailable')
+            return None
+        detector = self._master.detectorsManager[detectorName]
+        return captureBinding(coords, self._roiSpec(detector, captured.get('binning')),
+                              previousBinding=prior, **(options or {}))
+
+    @staticmethod
+    def _canonicalROI(source):
+        return legacyBinding(source, valueKey='coordinates', referenceKey='preset')
+
+    def _roiSpec(self, detector, binning=None):
+        def reference(name):
+            if name == 'Full chip':
+                return [0, 0, *detector.fullShape]
+            definition = self._setupInfo.rois.get(name)
+            if definition is None:
+                raise ReferenceUnavailable(f'ROI preset "{name}" is unavailable')
+            factor = int(binning if binning is not None else detector.binning)
+            return [int(4 * np.ceil(factor * value / 4)) for value in
+                    (definition.x, definition.y, definition.w, definition.h)]
+
+        def normalize(roi):
+            if (not isinstance(roi, (list, tuple)) or len(roi) != 4 or
+                    any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer))
+                        or not np.isfinite(v) or int(v) != v for v in roi)):
+                raise ValueError('ROI requires four finite integer coordinates')
+            x, y, width, height = [int(value) for value in roi]
+            fullWidth, fullHeight = map(int, detector.fullShape)
+            if x < 0 or y < 0 or width <= 0 or height <= 0 or \
+                    x + width > fullWidth or y + height > fullHeight:
+                raise ValueError(f'ROI ({x}, {y}, {width}, {height}) is outside '
+                                 f'{detector.name} sensor ({fullWidth} x {fullHeight})')
+            return [x, y, width, height]
+        return BindingSpec(reference, normalize)
 
     def _resolveROI(self, detector, roiSource, *, binning=None):
-        """Return sensor-pixel geometry and GUI label; never change hardware."""
-        if not isinstance(roiSource, dict):
-            raise ValueError('Missing ROI source')
-        kind = roiSource.get('kind')
-        if kind == 'fixed':
-            roi = roiSource.get('coordinates')
-            mode = 'Custom'
-        elif kind == 'follow':
-            mode = str(roiSource.get('preset') or '')
-            if mode == 'Full chip':
-                roi = [0, 0, *detector.fullShape]
-            else:
-                definition = self._setupInfo.rois.get(mode)
-                if definition is None:
-                    raise ValueError(f'ROI preset "{mode}" is unavailable')
-                # Named frame modes are in the same coordinate convention as
-                # Settings.updateFrame(): multiply by binning and round to 4.
-                factor = int(binning if binning is not None else detector.binning)
-                roi = [int(4 * np.ceil(factor * value / 4)) for value in
-                       (definition.x, definition.y, definition.w, definition.h)]
-        else:
-            raise ValueError(f'Unsupported ROI source "{kind}"')
-        if (not isinstance(roi, (list, tuple)) or len(roi) != 4 or
-                any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer))
-                    or not np.isfinite(v) or int(v) != v for v in roi)):
-            raise ValueError('ROI requires four finite integer coordinates')
-        x, y, width, height = [int(value) for value in roi]
-        fullWidth, fullHeight = (int(value) for value in detector.fullShape)
-        if x < 0 or y < 0 or width <= 0 or height <= 0 or \
-                x + width > fullWidth or y + height > fullHeight:
-            raise ValueError(
-                f'ROI ({x}, {y}, {width}, {height}) is outside '
-                f'{detector.name} sensor ({fullWidth} x {fullHeight})'
-            )
-        return [x, y, width, height], mode
+        binding = self._canonicalROI(roiSource)
+        effective = resolveBinding(binding, self._roiSpec(detector, binning))
+        if not effective.available:
+            raise ValueError(effective.reason)
+        mode = (binding['reference'] if binding['kind'] == 'follow' and not effective.warnings
+                else 'Custom')
+        return effective.value, mode, list(effective.warnings)
 
     def prepareSetupModeState(
-        self, fullState: dict, *, captureOptions=None, previousState=None
+        self, fullState: dict, *, captureOptions=None, previousState=None, _selectedItems=None
     ) -> dict:
         """Save a semantic ROI binding; leave startup snapshots unchanged."""
         state = copy.deepcopy(fullState or {})
@@ -1154,7 +1145,9 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             detector = self._master.detectorsManager[name]
             source = (self._roiBindingForCapture(
                 name, cameraState, previousDetectors.get(name),
-            ) if getattr(detector, 'croppable', False) else None)
+                (captureOptions or {}).get("bindings", {}).get(f"detector/{name}/roi"),
+            ) if (getattr(detector, 'croppable', False) and
+                  (_selectedItems is None or f'detector/{name}/roi' in _selectedItems)) else None)
             for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode'):
                 cameraState.pop(key, None)
             if source is not None:
@@ -1164,6 +1157,14 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         except Exception:
             pass
         return state
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        state = self.prepareSetupModeState(fullState, captureOptions=captureOptions,
+            previousState=previousState, _selectedItems=selectedItems)
+        if selectedItems is not None:
+            state = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+        return state, []
 
     @staticmethod
     def upgradeSetupModeUpdateScope(scope):
@@ -1205,7 +1206,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                     id=f'detector/{detectorName}/roi',
                     label='ROI', section=section,
                     description=f'Fixed ROI or Follow preset for "{detectorName}".',
-                    editor={'kind': 'roi', 'choices': presetChoices,
+                    editor={'kind': 'roi', 'binding': True, 'choices': presetChoices,
                             'fullShape': list(detector.fullShape)},
                 ))
             items.append(SetupModeStateItemSpec(
@@ -1234,7 +1235,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                 continue
             binding = camera.get('roi_source')
             if isinstance(binding, dict):
-                values[f'detector/{detectorName}/roi'] = copy.deepcopy(binding)
+                values[f'detector/{detectorName}/roi'] = legacyBindingView(
+                    self._canonicalROI(binding), valueKey='coordinates', referenceKey='preset')
             else:
                 # Legacy pre-semantic ROI state: available until Update replaces it.
                 coordinates = self._roiCoordinates(camera)
@@ -1248,43 +1250,41 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                 values[f'detector/{detectorName}/parameter/{parameterName}'] = copy.deepcopy(value)
         return values
 
-    def getSetupModeComparisonValues(self, savedState, liveState):
-        """Compare Follow to *current* preset geometry and hardware readback.
-
-        Comparing stored Follow references alone would falsely report Applied
-        after a ROI preset definition changed. This uses the already captured
-        raw hardware snapshot, never the GUI's requested crop fields.
-        """
-        wanted = self.getSetupModeStateItemValues(savedState)
-        actual = self.getSetupModeStateItemValues(liveState)
-        if 'current_detector' in wanted:
-            actual['current_detector'] = self._master.detectorsManager.getCurrentDetectorName()
-        for name, camera in ((savedState or {}).get('detectors') or {}).items():
-            item = f'detector/{name}/roi'
-            if item not in wanted:
-                continue
-            raw = ((liveState or {}).get('detectors') or {}).get(name)
-            if not isinstance(raw, dict):
-                actual.pop(item, None)
-                continue
-            detector = self._master.detectorsManager[name]
+    def getSetupModeBindingItems(self, state):
+        items = {}
+        for name, camera in ((state or {}).get('detectors') or {}).items():
+            source = camera.get('roi_source')
+            if source is None:
+                coordinates = self._roiCoordinates(camera)
+                if coordinates is None:
+                    continue
+                source = {'kind': 'fixed', 'value': coordinates}
             try:
-                source = camera.get('roi_source')
-                if source is not None:
-                    desired, mode = self._resolveROI(
-                        detector, source, binning=camera.get('binning', raw.get('binning')),
-                    )
-                else:
-                    desired = self._roiCoordinates(camera)
-                    mode = camera.get('frame_mode', 'Custom')
-                wanted[item] = {'coordinates': desired, 'frame_mode': mode}
-            except Exception as exc:
-                wanted[item] = {'unresolved': str(exc)}
-            actual[item] = {
-                'coordinates': self._roiCoordinates(raw),
-                'frame_mode': raw.get('frame_mode'),
-            }
-        return wanted, actual
+                detector = self._master.detectorsManager[name]
+                spec = self._roiSpec(detector, camera.get('binning'))
+            except KeyError:
+                spec = unavailableBindingSpec(f'Detector {name} is unavailable')
+            items[f'detector/{name}/roi'] = BindingItem(self._canonicalROI(source), spec)
+        return items
+
+    def getSetupModeObservedItemValues(self, rawState):
+        values = self.getSetupModeStateItemValues(rawState)
+        try:
+            values['current_detector'] = self._master.detectorsManager.getCurrentDetectorName()
+        except Exception:
+            values.pop('current_detector', None)
+        for name, camera in (rawState.get('detectors') or {}).items():
+            key = f'detector/{name}/roi'
+            values.pop(key, None)
+            coords = self._roiCoordinates(camera)
+            if coords is not None:
+                values[key] = coords
+        return values
+
+    def getSetupModeComparisonValues(self, savedState, liveState):
+        return comparisonValues(self.getSetupModeBindingItems(savedState),
+                                self.getSetupModeObservedItemValues(liveState),
+                                self.getSetupModeStateItemValues(savedState))
 
     def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
         patched = copy.deepcopy(state or {})
@@ -1301,9 +1301,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             name, _, _ = parsed
             if name not in available or not self._master.detectorsManager[name].croppable:
                 raise ValueError(f'Detector "{name}" cannot accept ROI settings')
-            self._resolveROI(self._master.detectorsManager[name], value)
             target = patched.setdefault('detectors', {}).setdefault(name, {})
-            target['roi_source'] = copy.deepcopy(value)
+            prior = target.get('roi_source')
+            target['roi_source'] = editBinding(self._canonicalROI(value),
+                self._roiSpec(self._master.detectorsManager[name], target.get('binning')),
+                previousBinding=self._canonicalROI(prior) if prior else None)
             for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode'):
                 target.pop(key, None)
         return patched
@@ -1464,15 +1466,16 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
                 try:
                     # Validate semantic ROI *before* mutating hardware. A
-                    # missing named preset must leave the camera unchanged.
+                    # missing reference without a valid fallback leaves the camera unchanged.
                     roiSource = detector_state.get('roi_source')
                     desiredROI = None
                     desiredMode = None
                     if roiSource is not None:
                         try:
-                            desiredROI, desiredMode = self._resolveROI(
+                            desiredROI, desiredMode, bindingWarnings = self._resolveROI(
                                 detector, roiSource, binning=detector_state.get('binning')
                             )
+                            warnings.extend(f'{detectorName}: {w}' for w in bindingWarnings)
                         except Exception as exc:
                             warnings.append(
                                 f'Could not resolve ROI for {detectorName}: {exc}'
@@ -1480,15 +1483,23 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                             continue
                     # 1. Binning, on this detector (crop sizes are relative to it)
                     binning = detector_state.get('binning')
+                    binningFailed = False
                     if binning is not None:
                         try:
                             detector.setBinning(int(binning))
+                            if roiSource is not None and int(detector.binning) != int(binning):
+                                raise RuntimeError('binning readback differs from requested value')
                         except Exception as e:
+                            binningFailed = True
                             warnings.append(f'Could not restore binning for {detectorName}: {e}')
 
-                    # 2. ROI, on this detector
+                    # 2. ROI, on this detector. A semantic binding was resolved
+                    # for the requested binning, not an unsuccessful readback.
                     roi = (desiredROI if roiSource is not None else
                            self._roiCoordinates(detector_state))
+                    if roiSource is not None and binningFailed:
+                        warnings.append(f'ROI for {detectorName} skipped because binning was not restored.')
+                        roi = None
                     roiSucceeded = False
                     roiWasApplied = False
                     if roi is not None:
@@ -1641,10 +1652,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             roi_source = detectorState.get('roi_source')
             summaries.append(f"  {detectorName}:")
             if isinstance(roi_source, dict):
-                if roi_source.get('kind') == 'follow':
-                    summaries.append(f"    ROI: Follow {roi_source.get('preset')}")
+                binding = self._canonicalROI(roi_source)
+                if binding['kind'] == 'follow':
+                    summaries.append(f"    ROI: Follow {binding['reference']}")
                 else:
-                    summaries.append(f"    ROI: Fixed {self._fmt(roi_source.get('coordinates'))} (Custom)")
+                    summaries.append(f"    ROI: Fixed {self._fmt(binding['value'])} (Custom)")
             elif frame_mode is not None:
                 summaries.append(f"    mode: {self._fmt(frame_mode)}")
             

@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
 from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
 from imswitch.imcontrol.controller.controllers.LaserController import LaserController
 from imswitch.imcontrol.model import LaserPowerContext, LaserPowerMode
@@ -10,6 +12,8 @@ class _Laser:
     def __init__(self, *, binary=False, units='mW'):
         self.isBinary = binary
         self.valueUnits = units
+        self.valueRangeMin = 0
+        self.valueRangeMax = 200
 
 
 class _Lasers:
@@ -168,7 +172,7 @@ def test_separated_snapshot_freezes_effective_scan_values():
 
     assert state['capturedPowerMode'] == 'separated'
     assert state['live']['included'] is False
-    assert state['scan']['powerBinding']['powers'] == {'405': 1.0, '488': 20.0}
+    assert state['scan']['powerBinding']['value'] == {'405': 1.0, '488': 20.0}
 
 
 def test_separated_scan_only_apply_never_touches_live():
@@ -340,7 +344,7 @@ def test_coupled_capture_records_coupled_mode_without_nested_live_scan():
     assert 'coupled' in state
     assert 'live' not in state
     assert 'scan' not in state
-    assert state['coupled']['powerBinding']['powers'] == {'405': 3.0, '488': 4.0}
+    assert state['coupled']['powerBinding']['value'] == {'405': 3.0, '488': 4.0}
 
 
 def test_separated_live_only_capture_marks_scan_not_included():
@@ -542,7 +546,7 @@ def test_missing_followed_preset_keeps_existing_fallback_during_update():
         options, {'405': 99.0, '488': 99.0}, LaserPowerContext.SCAN
     )
 
-    assert binding['fallbackPowers'] == {'405': 10.0, '488': 20.0}
+    assert binding['fallback'] == {'405': 10.0, '488': 20.0}
 
 
 def test_granular_live_and_scan_powers_do_not_restore_other_lasers():
@@ -595,3 +599,189 @@ def test_granular_laser_does_not_enable_after_failed_power_restore():
     assert any('bad setpoint' in text for text in warnings)
     assert any('kept OFF' in text for text in warnings)
     assert ('active', '405', True) not in controller._testCalls
+
+
+def test_follow_laser_compares_raw_setpoint_not_recaptured_preset():
+    from imswitch.imcontrol.controller.setup_mode_bindings import compareBinding, ComparisonStatus
+    controller = _controller()
+    controller._setupInfo.laserPresets = {'Imaging': {'488': {'value': 50.0}, '405': {'value': 10.0}}}
+    state = controller.prepareSetupModeState(_full_state(), captureOptions={
+        'powerMode': 'separated', 'sections': [
+            {'id': 'live', 'included': True, 'bindingKind': 'preset', 'presetName': 'Imaging'},
+            {'id': 'scan', 'included': False},
+        ]})
+    assert state['live']['powerBinding'] == {'kind': 'follow', 'reference': 'Imaging',
+                                            'fallback': {'405': 10.0, '488': 50.0}}
+    key = 'laser/488/live_power'
+    entry = controller.getSetupModeBindingItems(state)[key]
+    actual = controller.getSetupModeObservedItemValues(_full_state(p488=40.0))
+    assert compareBinding(entry.binding, actual[key], entry.spec).status == ComparisonStatus.MISMATCH
+    actual = controller.getSetupModeObservedItemValues(_full_state(p488=50.0))
+    assert compareBinding(entry.binding, actual[key], entry.spec).status == ComparisonStatus.MATCH
+    del controller._setupInfo.laserPresets['Imaging']
+    entry = controller.getSetupModeBindingItems(state)[key]
+    assert compareBinding(entry.binding, actual[key], entry.spec).status == ComparisonStatus.UNVERIFIED
+    powers, warnings = controller._resolveSetupModePowerBinding(state['live']['powerBinding'])
+    assert powers['488'] == 50.0 and warnings
+
+
+def test_new_laser_reference_does_not_inherit_another_presets_fallback():
+    controller = _controller()
+    controller._setupInfo.laserPresets = {'New': {'488': {'value': 70.0}}}
+    old = _separated_state(live=False, scan=True)
+    old['scan']['powerBinding'] = {'kind': 'follow', 'reference': 'Old',
+                                   'fallback': {'405': 99.0, '488': 10.0}}
+    candidate = controller.prepareSetupModeState(_full_state(), previousState=old, captureOptions={
+        'powerMode': 'separated', 'sections': [{'id': 'live', 'included': False},
+        {'id': 'scan', 'included': True, 'bindingKind': 'preset', 'presetName': 'New',
+         'fallbackPowers': {'405': 99.0, '488': 10.0}}]})
+    assert candidate['scan']['powerBinding']['fallback'] == {'405': 1.0, '488': 70.0}
+
+
+def test_coupled_whole_state_does_not_compare_dormant_scan_overrides():
+    controller = _controller(LaserPowerMode.COUPLED)
+    saved = controller.prepareSetupModeState(_full_state())
+    assert 'laser/488/scan_power' in controller.getSetupModeStateItemValues(saved)
+    assert 'laser/488/scan_power' not in controller.getSetupModeBindingItems(saved)
+    assert 'laser/488/scan_power' not in controller.getSetupModeExpectedItemValues(saved)
+
+
+def test_manager_grouped_binding_edit_preserves_other_laser_state():
+    controller = _controller(LaserPowerMode.SEPARATED)
+    controller._setupInfo.laserPresets = {'Imaging': {'context': 'live', 'powers': {'488': {'value': 40.0}}}}
+    controller.getLaserInfo = Mock(return_value={'min': 0, 'max': 100})
+    old = controller.prepareSetupModeState(_full_state(enabled=True))
+    rows = controller.getSetupModeFullBindingEditors(old)
+    assert set(rows) == {'power-binding/live', 'power-binding/scan'}
+    followed = controller.patchSetupModeFullBindingValues(old, {
+        'power-binding/live': {'kind': 'follow', 'reference': 'Imaging'}})
+    assert followed['live']['powerBinding'] == {
+        'kind': 'follow', 'reference': 'Imaging', 'fallback': {'405': 1.0, '488': 40.0}}
+    assert followed['scan'] == old['scan']
+    assert followed['live']['lasers'] == old['live']['lasers']
+    fixed = controller.patchSetupModeFullBindingValues(followed, {
+        'power-binding/live': {'kind': 'fixed', 'value': {'405': 1.0, '488': 30.0}}})
+    assert fixed['live']['powerBinding'] == {'kind': 'fixed', 'value': {'405': 1.0, '488': 30.0}}
+    assert not controller._testCalls
+
+
+def test_scoped_laser_capture_ignores_whole_component_follow_policy():
+    controller = _controller(LaserPowerMode.SEPARATED)
+    controller._setupInfo.laserPresets = {'Imaging': {'context': 'live', 'powers': {'488': {'value': 40.0}}}}
+    opts = {'powerMode': 'separated', 'sections': [
+        {'id': 'live', 'bindingKind': 'preset', 'presetName': 'Imaging'},
+        {'id': 'scan', 'included': False}]}
+    old = controller.prepareSetupModeState(_full_state(), captureOptions=opts)
+    state, warnings = controller.prepareScopedSetupModeState(_full_state(p488=25.0),
+        captureOptions=opts, previousState=old, selectedItems=['laser/488/live_power'])
+    assert not warnings
+    assert state['livePowers'] == {'488': 25.0}
+    assert state['scanPowers'] == {}
+    assert controller.getSetupModeFullBindingEditors(state) == {}
+
+
+def test_missing_reference_fallback_respects_current_device_limits():
+    controller = _controller()
+    state = _separated_state(live=True, scan=True, live_enabled=True)
+    for section in ('live', 'scan'):
+        state[section]['powerBinding'] = {'kind': 'follow', 'reference': 'deleted',
+                                          'fallback': {'405': 250.0, '488': 20.0}}
+    warnings = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('fallback' in warning for warning in warnings)
+    assert any('outside valid range' in warning for warning in warnings)
+    assert ('active', '405', False) in controller._testCalls
+    assert ('active', '405', True) not in controller._testCalls
+    assert ('value', '405', 250.0) not in controller._testCalls
+    assert ('scan', '405', 250.0) not in controller._testCalls
+    assert ('active', '488', True) in controller._testCalls
+    assert ('scan', '488', 20.0) in controller._testCalls
+
+
+def test_saved_binary_metadata_cannot_enable_replaced_analog_laser():
+    controller = _controller()
+    state = _separated_state(live=True, scan=False, live_enabled=True)
+    state['live']['lasers']['405']['isBinary'] = True
+    state['live']['powerBinding'] = {'kind': 'fixed', 'value': {'488': 2.0}}
+    warnings = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('binary capability' in warning for warning in warnings)
+    assert ('active', '405', False) in controller._testCalls
+    assert ('active', '405', True) not in controller._testCalls
+
+
+def test_follow_hazard_uses_current_units_not_stale_snapshot():
+    controller = _controller()
+    state = _separated_state(live=True, scan=False, live_enabled=True)
+    state['live']['lasers']['405']['valueUnits'] = '%'
+    state['live']['powerBinding'] = {'kind': 'follow', 'reference': 'deleted',
+                                     'fallback': {'405': 80.0, '488': 2.0}}
+    hazards = controller.getComponentStateHazards(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert [hazard['details']['laserName'] for hazard in hazards] == ['405']
+
+
+def test_stale_invalid_fallback_does_not_override_valid_reference():
+    controller = _controller()
+    controller._setupInfo.laserPresets = {'Imaging': {'405': {'value': 10.0}}}
+    binding = {'kind': 'follow', 'reference': 'Imaging', 'fallback': {'405': 'invalid'}}
+    assert controller._resolveSetupModePowerBinding(binding) == ({'405': 10.0}, [])
+    del controller._setupInfo.laserPresets['Imaging']
+    with pytest.raises(ValueError, match='finite number'):
+        controller._resolveSetupModePowerBinding(binding)
+
+
+def test_granular_zero_power_does_not_enable_emission():
+    controller = _controller()
+    state = {'granularLaserSetupModeVersion': 1, 'livePowers': {'405': 0.0},
+             'scanPowers': {}, 'enabled': {'405': True}}
+    controller.applySetupModeState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['laser/405/live_power', 'laser/405/enabled'])
+    assert ('active', '405', False) in controller._testCalls
+    assert ('active', '405', True) not in controller._testCalls
+
+
+def test_update_missing_legacy_reference_without_fallback_retains_binding():
+    controller = _controller()
+    state = _separated_state(live=True, scan=False)
+    state['live']['powerBinding'] = {'kind': 'preset', 'presetName': 'deleted'}
+    updated = controller.prepareSetupModeState(_full_state(p488=99.0), previousState=state)
+    assert updated['live']['powerBinding'] == {'kind': 'follow', 'reference': 'deleted'}
+    with pytest.raises(ValueError, match='unavailable'):
+        controller._resolveSetupModePowerBinding(updated['live']['powerBinding'])
+
+
+@pytest.mark.parametrize('changedSection', ['live', 'scan'])
+def test_update_preview_marks_only_changed_followed_laser_section(changedSection):
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+
+    controller = _controller()
+    controller._setupInfo.laserPresets = {
+        'Live': {'405': {'value': 1.0}, '488': {'value': 2.0}},
+        'Scan': {'405': {'value': 1.0}, '488': {'value': 20.0}},
+    }
+    raw = _full_state()
+    saved = controller.prepareSetupModeState(raw, captureOptions={
+        'powerMode': 'separated', 'sections': [
+            {'id': 'live', 'included': True, 'bindingKind': 'preset', 'presetName': 'Live'},
+            {'id': 'scan', 'included': True, 'bindingKind': 'preset', 'presetName': 'Scan'},
+        ]})
+    if changedSection == 'live':
+        raw['lasers']['488']['value'] = 3.0
+    else:
+        raw['scanPowers']['488'] = 30.0
+    options = controller.getSetupModeUpdateCaptureOptions(saved)
+    candidate = controller.prepareSetupModeState(raw, previousState=saved, captureOptions=options)
+    assert candidate[changedSection]['powerBinding'] == saved[changedSection]['powerBinding']
+    # Live also captures numerical laser metadata, so its definition diff may
+    # already be nonempty. Scan has no such metadata to reveal the mismatch.
+    if changedSection == 'scan':
+        assert candidate == saved
+    backend = SetupModeController.__new__(SetupModeController)
+    backend._logger = Mock()
+    backend._getModeAwareControllers = lambda: {'Laser': controller}
+    diff = backend.diffModeComponentsStructured({'Laser': saved}, {'Laser': candidate},
+        runtimeStateByComponent={'Laser': raw}, stateScopes={'Laser': {'kind': 'all'}})['Laser']
+    assert diff['changed']
+    assert [section['id'] for section in diff['sections'] if section['changed']] == [changedSection]
+    lines = next(section['lines'] for section in diff['sections'] if section['id'] == changedSection)
+    assert any('(expected)' in line for line in lines)
+    assert any('(current)' in line for line in lines)
+    assert not controller._testCalls

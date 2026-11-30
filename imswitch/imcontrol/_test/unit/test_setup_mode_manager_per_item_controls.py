@@ -149,3 +149,64 @@ def test_manager_rotator_binding_editor_preserves_deleted_id_and_switches_source
     source2.setCurrentIndex(source2.findData('fixed'))
     editor2.findChild(QtWidgets.QDoubleSpinBox).setValue(23.4)
     assert getter2() == {'kind': 'fixed', 'angleDeg': 23.4}
+
+
+def test_shared_binding_source_capture_and_missing_reference(qtbot):
+    from imswitch.imcontrol.view.widgets.SetupModeBindingEditor import addBindingSourceControls
+    widget = QtWidgets.QWidget()
+    qtbot.addWidget(widget)
+    layout = QtWidgets.QHBoxLayout(widget)
+    source, refs = addBindingSourceControls(layout, [{'value': 'a', 'label': 'A'}], capture=True)
+    assert source.currentData() == 'fixed'
+    assert refs.isHidden()
+    source.setCurrentIndex(source.findData('follow'))
+    assert not refs.isHidden()
+    assert refs.currentData() is None  # explicit reference selection required
+    refs.setCurrentIndex(refs.findData('a'))
+    assert refs.currentData() == 'a'
+    source2, refs2 = addBindingSourceControls(layout, [], kind='follow',
+                                             reference='deleted', capture=True)
+    assert source2.currentData() == 'follow'
+    assert refs2.currentData() == 'deleted'
+    assert refs2.currentText() == 'Unavailable: deleted'
+    source3, _ = addBindingSourceControls(layout, [], capture=True)
+    assert source3.findData('follow') == -1
+
+
+def test_manager_grouped_laser_uses_shared_source_editor(qtbot):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    power = {'kind': 'follow', 'reference': 'deleted', 'fallback': {'488': 40.0}}
+    editor, getter = widget._savedBindingEditor({'kind': 'power_binding', 'choices': [],
+                                               'fixedDefault': {'488': 40.0}}, power)
+    qtbot.addWidget(editor)
+    source, refs = editor.findChildren(QtWidgets.QComboBox)
+    assert refs.currentText() == 'Unavailable: deleted' and getter() == power
+    source.setCurrentIndex(source.findData('fixed'))
+    assert getter() == {'kind': 'fixed', 'value': {'488': 40.0}}
+
+
+def test_new_dialog_collects_only_group_owned_binding_rows(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    options = {'kind': 'bindings', 'items': [
+        {'id': 'roi1', 'label': 'Camera 1', 'kind': 'fixed', 'choices': [{'label': 'A', 'value': 'a'}]},
+        {'id': 'roi2', 'label': 'Camera 2', 'kind': 'fixed', 'choices': [{'label': 'B', 'value': 'b'}]},
+    ]}
+    def accept(dialog):
+        dialog.show()
+        QtWidgets.QApplication.processEvents()
+        combos = dialog.findChildren(QtWidgets.QComboBox)
+        sources = [combo for combo in combos if combo.findData('fixed') >= 0]
+        assert len(sources) == 2
+        assert [source.isVisible() for source in sources] == [True, False]
+        sources[0].setCurrentIndex(sources[0].findData('follow'))
+        refs = next(combo for combo in combos if combo.findData('a') >= 0)
+        refs.setCurrentIndex(refs.findData('a'))
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save).click()
+        return dialog.result()
+    monkeypatch.setattr(widget, '_execDialog', accept)
+    result = widget.showSaveModeDialog('New', '', '', ['Settings'], ['Settings'],
+        componentCaptureOptions={'Settings': options},
+        groupChoices={'general': {'Settings': {'allowed': True, 'scope': {'kind': 'items', 'items': ['roi1']}}}})
+    assert result['captureOptions'] == {'Settings': {'bindings': {'roi1': {'kind': 'follow', 'reference': 'a'}}}}

@@ -174,6 +174,7 @@ def test_selective_update_preserves_dormant_component_payload():
     }
     backend.listSetupModes.return_value = ["Mode"]
     backend.getSetupMode.return_value = saved_mode
+    backend.getSetupModeUpdateScopes.return_value = {'Scan': {'kind': 'all'}}
     backend.snapshotSetupModeRuntimeState.return_value = {
         "state": {"Scan": {"step": 2}},
         "warnings": [],
@@ -192,6 +193,11 @@ def test_selective_update_preserves_dormant_component_payload():
     controller.updateCurrentMode()
 
     backend.snapshotSetupModeRuntimeState.assert_called_once_with(["Scan"])
+    controller._buildUpdateSummaries.assert_called_once_with(
+        saved_mode, backend.prepareSetupModeStateSnapshot.return_value,
+        {'Scan': None}, stateScopes=backend.getSetupModeUpdateScopes.return_value,
+        runtimeSnapshot=backend.snapshotSetupModeRuntimeState.return_value,
+    )
     saved_args = backend.saveSetupModeFromState.call_args
     assert saved_args.args[0] == "Mode"
     assert saved_args.args[1] == {
@@ -553,3 +559,44 @@ def test_unified_manager_save_error_preserves_draft_for_retry():
     widget.showError.assert_called_once()
     widget.finishManagerDraft.assert_not_called()
     controller._refreshModeManager.assert_not_called()
+
+
+def test_update_preview_filters_binding_choices_without_showing_unchanged_components():
+    backend = Mock()
+    controller = _make_controller(Mock(), backend)
+    saved = {'includedComponents': ['Settings', 'Rotator'],
+             'state': {'Settings': {'roi1': 1, 'roi2': 2}, 'Rotator': {'angle': 10}}}
+    backend.mergeSetupModeComponentState.return_value = {'roi1': 3, 'roi2': 2}
+    backend.diffModeComponentsStructured.return_value = {
+        'Settings': {'changed': True, 'lines': ['ROI changed']},
+        'Rotator': {'changed': False, 'lines': []}}
+    backend.getSetupModeCapturedItemIds.return_value = {'roi1'}
+    options = {'kind': 'bindings', 'items': [{'id': 'roi1'}, {'id': 'roi2'}]}
+    preview = controller._buildUpdateSummaries(saved,
+        {'state': {'Settings': {'roi1': 3}, 'Rotator': {'angle': 10}}},
+        {'Settings': options, 'Rotator': options},
+        stateScopes={'Settings': {'kind': 'items', 'items': ['roi1']}})
+    assert [row['name'] for row in preview] == ['Settings']
+    assert preview[0]['captureOptions']['items'] == [{'id': 'roi1'}]
+
+
+def test_update_preview_forwards_original_snapshot_and_keeps_follow_choice():
+    backend = Mock()
+    controller = _make_controller(Mock(), backend)
+    saved = {'includedComponents': ['Settings'], 'state': {'Settings': {'roi': {
+        'kind': 'follow', 'reference': 'Main', 'fallback': [0, 0, 512, 512]}}}}
+    raw = {'state': {'Settings': {'roi': [0, 0, 256, 256]}}}
+    candidate = {'state': saved['state']}
+    scopes = {'Settings': {'kind': 'all'}}
+    options = {'Settings': {'kind': 'bindings', 'items': [
+        {'id': 'roi', 'kind': 'follow', 'reference': 'Main'}]}}
+    backend.getSetupModeCapturedItemIds.return_value = {'roi'}
+    backend.diffModeComponentsStructured.return_value = {
+        'Settings': {'changed': True, 'lines': ['ROI changed']}}
+    preview = controller._buildUpdateSummaries(saved, candidate, options,
+        stateScopes=scopes, runtimeSnapshot=raw)
+    backend.diffModeComponentsStructured.assert_called_once_with(
+        saved['state'], candidate['state'], runtimeStateByComponent=raw['state'],
+        stateScopes=scopes)
+    assert preview[0]['captureOptions'] == options['Settings']
+    assert preview[0]['selected']

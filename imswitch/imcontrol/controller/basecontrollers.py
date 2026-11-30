@@ -34,6 +34,7 @@ from imswitch.imcontrol.model.stop_coordinator import (
     request_common_stop, start_refusal, stop_coordinator_of,
 )
 from .setup_mode_diff import describe_state_changes
+from .setup_mode_bindings import bindingCaptureOptions
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcommon.model.gui_diagnostics import timedStep
 
@@ -348,6 +349,36 @@ class StatefulComponentMixin:
         """
         return {}
 
+    def getSetupModeBindingItems(self, state: dict):
+        """Opt in to shared effective-value comparison for this component.
+
+        Return a mapping of semantic item IDs to BindingItem (including saved
+        bindings whose references/readback are unavailable), or None to retain
+        legacy behavior. The mapping may be empty for a scope with only plain
+        settings. getSetupModeExpectedItemValues must expose the remaining
+        saved semantic controls; bindings override the values for their IDs. Adapters resolve in
+        the context of this saved state, not an unrelated mode's configuration.
+        """
+        return None
+
+    def getSetupModeExpectedItemValues(self, state: dict):
+        """Plain comparison controls; default to the Manager projection.
+
+        A binding-enabled component may omit metadata that it does not apply,
+        or expose additional applied settings not available as granular items.
+        BindingItems take precedence over this projection.
+        """
+        return self.getSetupModeStateItemValues(state)
+
+    def getSetupModeObservedItemValues(self, rawState: dict):
+        """Observed semantic values, never a prepared/captured Setup Mode.
+
+        Binding-enabled components must override this if raw state needs
+        special projection or hardware availability checks. Omit unreadable
+        items (including when a runtime value is not certified by hardware).
+        """
+        return self.getSetupModeStateItemValues(rawState)
+
     def patchSetupModeStateItemValues(
         self, state: dict, values: dict[str, object]
     ) -> dict:
@@ -363,11 +394,14 @@ class StatefulComponentMixin:
     def getSetupModeCaptureOptions(self, previousState: dict | None = None):
         """Return optional component-specific setup-mode capture metadata.
 
-        The default component contract has no extra capture choices. Components
-        such as Laser may override this to expose a small, component-owned
-        option schema to the setup-mode Save/Update UI.
+        Item descriptors explicitly opting into bindings use a shared schema.
+        Grouped components such as Laser may provide additional capture options.
         """
-        return None
+        items = self.getSetupModeStateItems()
+        if not any((item.editor or {}).get('binding') for item in items):
+            return None
+        previous = self.getSetupModeBindingItems(previousState) if previousState else None
+        return bindingCaptureOptions(items, previous)
 
     def prepareSetupModeState(
         self,

@@ -583,16 +583,16 @@ def test_setup_mode_rotator_capture_and_update(registry):
     assert raw['rotators']['HWP']['angleDeg'] == 10.05
     captured, warnings = ctrl.prepareScopedSetupModeState(raw)
     assert not warnings
-    assert captured['rotators']['HWP']['position_source'] == {'kind': 'follow', 'positionId': 'a'}
-    assert captured['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'angleDeg': -450.25}
+    assert captured['rotators']['HWP']['position_source'] == {'kind': 'fixed', 'value': 10.05}
+    assert captured['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'value': -450.25}
     assert all('angleDeg' not in row for row in captured['rotators'].values())
     mount.measured = 20
     manual.setNamedPositions({'b': position('B', 30)})
     manual.measured = 30
     updated, warnings = ctrl.prepareScopedSetupModeState(ctrl.getComponentState(), previousState=captured)
     assert not warnings
-    assert updated['rotators']['HWP']['position_source'] == captured['rotators']['HWP']['position_source']
-    assert updated['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'angleDeg': 30}
+    assert updated['rotators']['HWP']['position_source'] == {'kind': 'fixed', 'value': 20}
+    assert updated['rotators']['Manual']['position_source'] == {'kind': 'fixed', 'value': 30}
     assert not mount.moves and not manual.moves
 
 
@@ -639,7 +639,7 @@ def test_setup_mode_rotator_bindings_apply_and_compare(registry):
     mount.setNamedPositions({})
     warnings = ctrl.applyComponentState(state, applyMode=Mode.SETUP_MODE_APPLY)
     assert len(warnings) == 1 and 'unavailable' in warnings[0]
-    assert mount.moves[-1] == 11 and manual.moves == [-450.25, -450.25]
+    assert mount.moves[-1] == 10 and manual.moves == [-450.25, -450.25]
     wanted, actual = ctrl.getSetupModeComparisonValues(state, ctrl.getComponentState())
     assert 'rotator/HWP/position' in wanted and 'rotator/HWP/position' not in actual
 
@@ -655,7 +655,7 @@ def test_setup_mode_rotator_offline_edits_and_dormant_bindings(registry):
     changed = ctrl.patchSetupModeStateItemValues(state, {
         'rotator/HWP/position': {'kind': 'fixed', 'angleDeg': 3.25},
     })
-    assert changed['rotators']['HWP']['position_source'] == {'kind': 'fixed', 'angleDeg': 3.25}
+    assert changed['rotators']['HWP']['position_source'] == {'kind': 'fixed', 'value': 3.25}
     assert state['rotators']['HWP']['position_source']['kind'] == 'follow'
     merged = ctrl.mergeSetupModeState(state, changed, selectedParts=['rotator/HWP/position'])
     assert merged['rotators']['Manual'] == state['rotators']['Manual']
@@ -685,3 +685,25 @@ def test_fixed_verified_move_reservation_and_fallback(registry):
     mount.fallback = True
     with pytest.raises(RuntimeError, match='real hardware unavailable'):
         mount.moveToVerifiedAngle(10)
+
+
+def test_setup_mode_rotator_explicit_follow_and_fallback_lifecycle(registry):
+    from imswitch.imcontrol.controller.setup_mode_bindings import compareBinding, ComparisonStatus
+    ctrl, mount, _ = _setup_mode_rotators()
+    mount.measured = 35
+    item = 'rotator/HWP/position'
+    state, warnings = ctrl.prepareScopedSetupModeState(ctrl.getComponentState(),
+        selectedItems=[item], captureOptions={'bindings': {item: {'kind': 'follow', 'reference': 'a'}}})
+    assert not warnings
+    assert state['rotators']['HWP']['position_source'] == {'kind': 'follow', 'reference': 'a', 'fallback': 10}
+    mount.setNamedPositions({'a': position('A', 12)})
+    updated, warnings = ctrl.prepareScopedSetupModeState(ctrl.getComponentState(),
+        previousState=state, selectedItems=[item])
+    assert not warnings
+    assert updated['rotators']['HWP']['position_source']['fallback'] == 12
+    mount.setNamedPositions({})
+    again, warnings = ctrl.prepareScopedSetupModeState(ctrl.getComponentState(),
+        previousState=updated, selectedItems=[item])
+    assert warnings and again == updated
+    entry = ctrl.getSetupModeBindingItems(again)[item]
+    assert compareBinding(entry.binding, 12, entry.spec).status == ComparisonStatus.UNVERIFIED

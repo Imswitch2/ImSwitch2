@@ -13,6 +13,11 @@ from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.model.devices.status import (
     DeviceNotConnectedError, device_usable, not_connected_reason,
 )
+from ..setup_mode_bindings import (
+    BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
+    resolveBinding, unavailableBindingSpec,
+    legacyBinding, legacyBindingView, editBinding, comparisonValues,
+)
 from ..basecontrollers import (ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode,
                                SetupModeApplyPriority, SetupModeStateItemSpec)
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
@@ -359,7 +364,7 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                 items.append(SetupModeStateItemSpec(
                     id=self._itemId(name, 'position'), label=f'{name} — Position',
                     section='Positions', description='Fixed angle or follow the current calibration.',
-                    editor={'kind': 'scalar_binding', 'unit': '°', 'decimals': 9,
+                    editor={'kind': 'scalar_binding', 'binding': True, 'unit': '°', 'decimals': 9,
                             'minimum': -1e9, 'maximum': 1e9,
                             'choices': [{'label': p.label, 'value': key}
                                         for key, p in manager.getNamedPositions().items()]},
@@ -400,21 +405,32 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
 
     @staticmethod
     def _resolvePositionSource(manager, source):
-        if not _capabilities(manager).positionReadback:
-            raise ValueError('Position readback is unsupported')
-        if not isinstance(source, dict):
-            raise ValueError('Invalid position binding')
-        if source.get('kind') == 'follow':
-            key = source.get('positionId')
-            if not isinstance(key, str) or key not in manager.getNamedPositions():
-                raise ValueError(f'Named position {key!r} is unavailable')
-            return manager.getNamedPositions()[key].angleDeg
-        if source.get('kind') == 'fixed':
-            angle = source.get('angleDeg')
+        resolved = resolveBinding(RotatorController._canonicalPosition(source),
+                                  RotatorController._positionSpec(manager))
+        if not resolved.available:
+            raise ValueError(resolved.reason)
+        return resolved.value
+
+    @staticmethod
+    def _canonicalPosition(source):
+        return legacyBinding(source, valueKey='angleDeg', referenceKey='positionId')
+
+    @staticmethod
+    def _positionSpec(manager):
+        def reference(key):
+            if not _capabilities(manager).positionReadback:
+                raise ValueError('Position readback is unsupported')
+            positions = manager.getNamedPositions()
+            if key not in positions:
+                raise ReferenceUnavailable(f'Named position {key!r} is unavailable')
+            return positions[key].angleDeg
+        def normalize(angle):
+            if not _capabilities(manager).positionReadback:
+                raise ValueError('Position readback is unsupported')
             if isinstance(angle, bool) or not isinstance(angle, (int, float)) or not math.isfinite(angle):
                 raise ValueError('Fixed angle must be a finite number')
             return float(angle)
-        raise ValueError(f'Unknown position binding {source.get("kind")!r}')
+        return BindingSpec(reference, normalize, manager._withinTolerance)
 
     def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None):
         # Read-only semantic view used by the existing comparison machinery.
@@ -442,24 +458,22 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             prior = old.get(name, {}).get('position_source')
             if (selected is None or self._itemId(name, 'position') in selected) and (
                     _capabilities(manager).positionReadback or prior is not None):
-                if isinstance(prior, dict) and prior.get('kind') == 'follow':
-                    target['position_source'] = deepcopy(prior)
-                    try:
-                        self._resolvePositionSource(manager, prior)
-                    except (ValueError, KeyError, TypeError) as exc:
-                        warnings.append(f'Rotator "{name}": {exc}; retaining saved position.')
+                angle = row.get('angleDeg')
+                options = (captureOptions or {}).get('bindings', {}).get(self._itemId(name, 'position'), {})
+                previous = self._canonicalPosition(prior) if prior is not None else None
+                kind = options.get('kind', previous['kind'] if previous else 'fixed')
+                if kind == 'follow' or (isinstance(angle, (int, float)) and not isinstance(angle, bool) and math.isfinite(angle)):
+                    target['position_source'] = captureBinding(angle, self._positionSpec(manager),
+                                                              previousBinding=previous, **options)
+                    effective = resolveBinding(target['position_source'], self._positionSpec(manager))
+                    warnings.extend(f'Rotator "{name}": {w}' for w in effective.warnings)
+                    if not effective.available:
+                        warnings.append(f'Rotator "{name}": {effective.reason}')
                 else:
-                    angle = row.get('angleDeg')
-                    if isinstance(angle, (float, int)) and not isinstance(angle, bool) and math.isfinite(angle):
-                        key = (None if isinstance(prior, dict) and prior.get('kind') == 'fixed'
-                               else manager.matchNamedPosition(angle))
-                        target['position_source'] = ({'kind': 'follow', 'positionId': key} if key is not None
-                                                     else {'kind': 'fixed', 'angleDeg': float(angle)})
-                    else:
-                        warnings.append(f'Rotator "{name}": current physical angle unavailable; '
-                                        + ('retaining saved position.' if prior is not None else 'position not captured.'))
-                        if prior is not None:
-                            target['position_source'] = deepcopy(prior)
+                    warnings.append(f'Rotator "{name}": current physical angle unavailable; '
+                                    + ('retaining saved position.' if prior is not None else 'position not captured.'))
+                    if prior is not None:
+                        target['position_source'] = deepcopy(prior)
             if target:
                 result['rotators'][name] = target
         # Preserve historical bindings for absent devices on Update; no new target is invented.
@@ -476,7 +490,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         return result, warnings
 
     def getSetupModeStateItemValues(self, state):
-        return {self._itemId(name, kind): deepcopy(row[field])
+        return {self._itemId(name, kind): (legacyBindingView(self._canonicalPosition(row[field]),
+                    valueKey='angleDeg', referenceKey='positionId') if kind == 'position' else deepcopy(row[field]))
                 for name, row in ((state or {}).get('rotators') or {}).items()
                 for kind, field in self._ITEM_FIELDS.items() if field in row}
 
@@ -499,9 +514,9 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                 raise ValueError(f'Unknown rotator "{name}"')
             manager = known[name]
             if kind == 'position':
-                self._resolvePositionSource(manager, value)
-                value = ({'kind': 'follow', 'positionId': value['positionId']}
-                         if value['kind'] == 'follow' else {'kind': 'fixed', 'angleDeg': float(value['angleDeg'])})
+                prior = (patched.get('rotators') or {}).get(name, {}).get('position_source')
+                value = editBinding(self._canonicalPosition(value), self._positionSpec(manager),
+                                    previousBinding=self._canonicalPosition(prior) if prior else None)
             elif kind == 'step':
                 if (isinstance(value, bool) or not isinstance(value, (int, float))
                         or not math.isfinite(value) or not 0 <= value <= 1e9):
@@ -530,26 +545,26 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             return any(self._parseItem(item)[1] == 'position' for item in selectedItems)
         return any('position_source' in row for row in (state.get('rotators') or {}).values())
 
-    def getSetupModeComparisonValues(self, savedState, liveState):
-        wanted = self.getSetupModeStateItemValues(savedState)
-        actual = self.getSetupModeStateItemValues(liveState)
+    def getSetupModeBindingItems(self, state):
         known = dict(self._master.rotatorsManager)
-        raw = (liveState or {}).get('rotators') or {}
-        for item, value in list(wanted.items()):
-            name, kind = self._parseItem(item)
-            if kind != 'position':
-                continue
-            actual.pop(item, None)
-            try:
-                manager = known[name]
-                target = self._resolvePositionSource(manager, value)
-                wanted[item] = target
-                measured = raw.get(name, {}).get('angleDeg')
-                if isinstance(measured, (int, float)) and not isinstance(measured, bool) and math.isfinite(measured):
-                    actual[item] = target if manager._withinTolerance(measured, target) else measured
-            except (KeyError, ValueError, TypeError):
-                pass  # unresolved or missing device is unverified, not applied
-        return wanted, actual
+        return {self._itemId(name, 'position'): BindingItem(
+                    self._canonicalPosition(row['position_source']),
+                    self._positionSpec(known[name]) if name in known else
+                    unavailableBindingSpec(f'Rotator {name} is unavailable'))
+                for name, row in ((state or {}).get('rotators') or {}).items()
+                if 'position_source' in row}
+
+    def getSetupModeObservedItemValues(self, rawState):
+        values = self.getSetupModeStateItemValues(rawState)
+        for name, row in ((rawState or {}).get('rotators') or {}).items():
+            if 'angleDeg' in row:
+                values[self._itemId(name, 'position')] = row['angleDeg']
+        return values
+
+    def getSetupModeComparisonValues(self, savedState, liveState):
+        return comparisonValues(self.getSetupModeBindingItems(savedState),
+                                self.getSetupModeObservedItemValues(liveState),
+                                self.getSetupModeStateItemValues(savedState))
 
     def applySetupModeState(self, state, *, applyMode, selectedItems=None):
         if selectedItems is None:
@@ -582,12 +597,15 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY or 'position_source' not in row:
                 continue
             try:
-                binding = row['position_source']
-                target = self._resolvePositionSource(manager, binding)
-                if binding['kind'] == 'follow':
-                    manager.moveToNamedPosition(binding['positionId'])
+                binding = self._canonicalPosition(row['position_source'])
+                effective = resolveBinding(binding, self._positionSpec(manager))
+                if not effective.available:
+                    raise ValueError(effective.reason)
+                warnings.extend(f'Rotator "{name}": {w}' for w in effective.warnings)
+                if binding['kind'] == 'follow' and not effective.warnings:
+                    manager.moveToNamedPosition(binding['reference'])
                 else:
-                    manager.moveToVerifiedAngle(target)
+                    manager.moveToVerifiedAngle(effective.value)
             except Exception as e:
                 warnings.append(f'Failed to move rotator "{name}": {e}')
             finally:
@@ -604,12 +622,12 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         for name, row in sorted((state.get('rotators') or {}).items()):
             fields = []
             if 'position_source' in row:
-                source = row['position_source']
+                source = self._canonicalPosition(row['position_source'])
                 try:
                     manager = known[name]
                     angle = self._resolvePositionSource(manager, source)
                     if source['kind'] == 'follow':
-                        label = manager.getNamedPositions()[source['positionId']].label
+                        label = manager.getNamedPositions()[source['reference']].label
                         fields.append(f'Follow {label} ({angle:g}°)')
                     else:
                         fields.append(f'Fixed {angle:g}°')

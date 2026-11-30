@@ -2072,3 +2072,163 @@ def test_scalar_binding_saved_value_label_uses_current_preset_name(tmp_path, mon
     assert backend._formatSetupModeItemValue({'kind': 'follow', 'positionId': 'a'}, editor) == 'Follow Renamed'
     assert backend._formatSetupModeItemValue({'kind': 'follow', 'positionId': 'b'}, editor) == 'Unavailable preset: b'
     assert backend._formatSetupModeItemValue({'kind': 'fixed', 'angleDeg': -12.5}, editor) == 'Fixed · -12.5°'
+
+
+def test_opt_in_bindings_compare_raw_state_conflicts_and_revalidation(tmp_path, monkeypatch):
+    from math import isclose
+    from imswitch.imcontrol.controller.setup_mode_bindings import (
+        BindingItem, BindingSpec, ReferenceUnavailable, resolveBinding,
+    )
+
+    class BoundAngle(GranularSetupModeController):
+        def __init__(self):
+            super().__init__('Angle', {'position': 45.0, 'step': 1}, [], ['position', 'step'])
+            self.presets = {'A': 45.0}
+            self.captureCalls = 0
+
+        def getSetupModeBindingItems(self, state):
+            def resolve(ref):
+                if ref not in self.presets:
+                    raise ReferenceUnavailable(ref)
+                return self.presets[ref]
+            if 'position' not in state:
+                return {}
+            spec = BindingSpec(resolve, float, lambda a, b: isclose(a, b, abs_tol=.1))
+            return {'position': BindingItem(state['position'], spec)}
+
+        def getSetupModeObservedItemValues(self, raw):
+            return dict(raw)
+
+        def prepareSetupModeState(self, raw, **kwargs):
+            self.captureCalls += 1
+            raise AssertionError('Verification must not capture')
+
+        def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+            warnings = []
+            for item in selectedItems or state:
+                if item == 'position':
+                    entry = self.getSetupModeBindingItems(state)[item]
+                    result = resolveBinding(entry.binding, entry.spec)
+                    if not result.available:
+                        return [result.reason]
+                    self.state[item] = result.value
+                    warnings.extend(result.warnings)
+                else:
+                    self.state[item] = state[item]
+            return warnings
+
+    # make_controller installs a stub package; use the same core module class
+    # objects through structural hooks rather than an isinstance check.
+    angle = BoundAngle()
+    modes = make_controller(tmp_path, monkeypatch, {'Angle': angle})
+    modes.createSetupModeGroup('Other')
+    scope = {'Angle': {'kind': 'items', 'items': ['position']}}
+    modes.setSetupModeGroupOwnership('general', scope)
+    modes.setSetupModeGroupOwnership('other', scope)
+    follow = {'kind': 'follow', 'reference': 'A', 'fallback': 45.0}
+    fixed = {'kind': 'fixed', 'value': 45.05}
+    modes.saveSetupModeFromState('Follow', {'Angle': {'position': follow}},
+                                 includedComponents=['Angle'], selectedScopes=scope)
+    modes.saveSetupModeFromState('Fixed', {'Angle': {'position': fixed}},
+                                 includedComponents=['Angle'], selectedScopes=scope, groupId='other')
+    assert not modes.applySetupMode('Follow').warnings
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
+    assert modes.canSkipSetupModeReapply('Follow')
+    assert modes.getSetupModeApplyConflicts('Fixed') == []
+    # Unowned changes must not affect status or reapplication.
+    angle.state['step'] = 10
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
+    del angle.state['position']
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'unverified'
+    assert not modes.canSkipSetupModeReapply('Follow')
+    angle.state['position'] = 47
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'modified'
+    assert not modes.canSkipSetupModeReapply('Follow')
+    angle.presets['A'] = 47
+    assert modes.canSkipSetupModeReapply('Follow')
+    assert modes.getSetupModeApplyConflicts('Fixed')[0]['previous'] == 47
+    del angle.presets['A']
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'unverified'
+    assert not modes.canSkipSetupModeReapply('Follow')
+    assert modes.getSetupModeApplyConflicts('Fixed') == []
+    assert modes.applySetupMode('Follow').warnings
+    assert angle.state['position'] == 45
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'unverified'
+    assert angle.captureCalls == 0
+    assert modes.getSetupMode('Follow')['state']['Angle']['position'] == follow
+
+
+def test_manager_all_scope_binding_edit_does_not_change_ownership_or_hardware(tmp_path, monkeypatch):
+    class BindingController(GranularSetupModeController):
+        def getSetupModeStateItems(self):
+            return [{'id': 'position', 'label': 'Position', 'editor': {
+                'kind': 'scalar_binding', 'binding': True,
+                'choices': [{'label': 'Vertical', 'value': 'vertical'}]}},
+                {'id': 'step', 'label': 'Step', 'editor': {'kind': 'float'}}]
+
+    component = BindingController('Rotator', {'position': {'kind': 'fixed', 'angleDeg': 45.0},
+                                              'step': 5}, [], ['position', 'step'])
+    backend = make_controller(tmp_path, monkeypatch, {'Rotator': component})
+    backend.saveSetupMode('Angle', componentNames=['Rotator'])
+    rows = backend.getSetupModePresetControls('Angle')
+    assert [row['itemId'] for row in rows] == [None, 'position']
+    assert rows[1]['fullBinding'] and rows[1]['editable']
+    component.getComponentState = lambda: (_ for _ in ()).throw(AssertionError('no hardware read'))
+    args = dict(name='Angle', description='', shortcut='', requires={}, includedComponents=['Rotator'],
+                selectedScopes={'Rotator': {'kind': 'all'}})
+    saved = backend.saveSetupModePresetEdits('Angle', **args, itemValues=[{
+        'componentName': 'Rotator', 'itemId': 'position',
+        'value': {'kind': 'follow', 'positionId': 'vertical'}}])
+    assert saved['state']['Rotator']['position']['kind'] == 'follow'
+    assert saved['state']['Rotator']['step'] == 5
+    assert backend.getSetupModePresetScopes('Angle') == {'Rotator': {'kind': 'all'}}
+    assert component.state['position']['kind'] == 'fixed'
+    with pytest.raises(ValueError):
+        backend.saveSetupModePresetEdits('Angle', **args, itemValues=[{
+            'componentName': 'Rotator', 'itemId': 'step', 'value': 7}])
+    assert backend.getSetupMode('Angle') == saved
+
+
+@pytest.mark.parametrize('raw,scope,missing,expectedChanged', [
+    ({'position': 50}, {'kind': 'all'}, False, True),
+    ({'position': 45.05}, {'kind': 'all'}, False, False),
+    ({'position': 50}, {'kind': 'items', 'items': ['step']}, False, False),
+    ({'position': 50}, {'kind': 'items', 'items': ['position']}, False, True),
+    ({}, {'kind': 'all'}, False, False),
+    ({'position': 50}, {'kind': 'all'}, True, False),
+])
+def test_update_preview_compares_follow_to_raw_snapshot(
+    tmp_path, monkeypatch, raw, scope, missing, expectedChanged,
+):
+    from math import isclose
+    from imswitch.imcontrol.controller.setup_mode_bindings import (
+        BindingItem, BindingSpec, ReferenceUnavailable,
+    )
+
+    class BoundAngle(GranularSetupModeController):
+        def getSetupModeBindingItems(self, state):
+            def resolve(_ref):
+                if missing:
+                    raise ReferenceUnavailable('Preset deleted')
+                return 45.0
+            return {'position': BindingItem(state['position'], BindingSpec(
+                resolve, float, lambda a, b: isclose(a, b, abs_tol=.1)))}
+
+        def getSetupModeObservedItemValues(self, state):
+            return state
+
+        def getComponentState(self):
+            raise AssertionError('Preview must reuse the supplied runtime snapshot')
+
+    device = BoundAngle('Angle', {}, [], ['position', 'step'])
+    backend = make_controller(tmp_path, monkeypatch, {'Angle': device})
+    saved = {'Angle': {'position': {'kind': 'follow', 'reference': 'A', 'fallback': 45.0}}}
+    # The capture candidate deliberately retains the identical Follow binding.
+    diff = backend.diffModeComponentsStructured(saved, saved,
+        runtimeStateByComponent={'Angle': raw}, stateScopes={'Angle': scope})['Angle']
+    assert diff['changed'] is expectedChanged
+    if expectedChanged:
+        assert diff['lines'] == ['- Position: 45.0 (expected)', '+ Position: 50.0 (current)']
+    else:
+        assert diff['lines'] == []
+    assert saved['Angle']['position']['fallback'] == 45.0

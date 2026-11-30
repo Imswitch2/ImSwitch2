@@ -195,6 +195,13 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     controller._setupModeApplyPlan = lambda state: LaserController._setupModeApplyPlan(
         controller, state
     )
+    # Keep the real binding resolver and validation in these hardware-mocked
+    # tests. A Mock for any of these helpers masks the setup-mode contract.
+    for helper in ('_setupModePowerItems', '_normalizeSetupModePowers',
+                   '_setupModePresetPowers', '_validateSetupModeDevicePower'):
+        setattr(controller, helper, getattr(LaserController, helper).__get__(controller))
+    for helper in ('_canonicalPowerBinding', '_normalizeSetupModePower', '_legacyPowerBindingView'):
+        setattr(controller, helper, getattr(LaserController, helper))
     controller._resolveSetupModePowerBinding = lambda binding: LaserController._resolveSetupModePowerBinding(
         controller, binding
     )
@@ -759,7 +766,7 @@ def test_round_trip_state_persistence(laser_controller, mock_widget):
     assert state['lasers']['488nm']['value'] == 80.0
     assert state['lasers']['488nm']['enabled'] is True
     assert state['livePreset'] == 'TestPreset'
-    assert state['livePreset'] is None
+    assert state['currentPreset'] is None
     
     # Apply state in STARTUP_RESTORE mode should succeed without errors
     warnings = laser_controller.applyComponentState(state, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)

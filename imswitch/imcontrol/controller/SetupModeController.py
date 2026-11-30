@@ -13,6 +13,11 @@ from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.model.workflows.smart_mode_workflow import SMART_MICROSCOPY_ROLES
 
+from .setup_mode_bindings import (
+    ComparisonStatus, EffectiveValue, aggregateComparisons,
+    compareEffectiveValues, observeValue, resolveBinding,
+)
+
 from .basecontrollers import (
     ComponentStateApplyMode,
     SetupModeApplyPriority,
@@ -115,6 +120,12 @@ class SetupModeController:
                 controller = controllers.get(component)
                 if controller is None:
                     return False
+                saved = (mode.get('state') or {}).get(component) or {}
+                bindingItems = self._getBindingItems(controller, saved)
+                if bindingItems is not None and (
+                        scope.get('kind') == 'all' or
+                        set(bindingItems) & set(scope.get('items') or [])):
+                    return self.getSetupModeSelectionStatuses({groupId: name}).get(groupId) == 'applied'
                 predicate = getattr(type(controller), 'requiresSetupModeRevalidation', None)
                 if callable(predicate) and controller.requiresSetupModeRevalidation(
                         (mode.get('state') or {}).get(component) or {},
@@ -561,6 +572,35 @@ class SetupModeController:
             chosen[name] = {'kind': 'items', 'items': items}
         return chosen
 
+    def _fullBindingEditors(self, componentName, controller, state, specs=None, values=None):
+        """Saved bindings editable under All settings without changing ownership.
+
+        Grouped bindings may expose a different editor projection from granular
+        ownership (Laser). Only already-saved controls can appear here.
+        """
+        if controller is None or state is None:
+            return {}
+        grouped = getattr(type(controller), 'getSetupModeFullBindingEditors', None)
+        if callable(grouped):
+            return controller.getSetupModeFullBindingEditors(state)
+        specs = specs if specs is not None else {
+            item['id']: item for item in self.getSetupModeStateItems(componentName)}
+        if not any((spec.get('editor') or {}).get('binding') for spec in specs.values()):
+            return {}
+        values = values if values is not None else controller.getSetupModeStateItemValues(state)
+        return {itemId: {**spec, 'value': values[itemId]}
+                for itemId, spec in specs.items() if itemId in values and
+                (spec.get('editor') or {}).get('binding')}
+
+    def _patchFullBindingEditors(self, componentName, controller, state, values):
+        allowed = self._fullBindingEditors(componentName, controller, state)
+        if set(values) - set(allowed):
+            raise ValueError(f'{componentName}: only saved binding controls may be edited under All settings')
+        patch = getattr(type(controller), 'patchSetupModeFullBindingValues', None)
+        if callable(patch):
+            return controller.patchSetupModeFullBindingValues(state, values)
+        return controller.patchSetupModeStateItemValues(state, values)
+
     @APIExport()
     def getSetupModePresetControls(self, modeName, *, includeInactive=False):
         """Return structured Manager rows for the controls owned by a preset."""
@@ -606,32 +646,59 @@ class SetupModeController:
                     'editable': False,
                     'editor': None,
                 })
-                if not includeInactive and scope and scope.get('kind') == 'all':
-                    continue
             specs = {
                 item['id']: item for item in self.getSetupModeStateItems(componentName)
             }
+            full = bool(scope and scope.get('kind') == 'all')
+            if full and not includeInactive and not (
+                    callable(getattr(type(controller), 'getSetupModeFullBindingEditors', None)) or
+                    any((spec.get('editor') or {}).get('binding') for spec in specs.values())):
+                continue
             values = {}
             if controller is not None and componentState is not None:
                 try:
-                    values = controller.getSetupModeStateItemValues(componentState) or {}
+                    values = dict(controller.getSetupModeStateItemValues(componentState) or {})
                 except Exception:
                     self._logger.error(
                         f'Failed to read setup-mode item values for "{componentName}"'
                     )
                     self._logger.error(traceback.format_exc())
+            try:
+                fullEditors = self._fullBindingEditors(componentName, controller, componentState,
+                                                       specs, values) if full else {}
+            except Exception:
+                self._logger.warning('Cannot expose saved binding editors for %s', componentName,
+                                     exc_info=True)
+                fullEditors = {}
+            if full:
+                specs.update(fullEditors)
+                values.update({itemId: item['value'] for itemId, item in fullEditors.items()})
+            bindingItems = {}
+            if componentState is not None and any((spec.get('editor') or {}).get('binding')
+                                                   for spec in specs.values()):
+                try:
+                    bindingItems = controller.getSetupModeBindingItems(componentState) or {}
+                except Exception:
+                    self._logger.debug('Cannot read saved binding metadata for %s', componentName,
+                                       exc_info=True)
             allowedIds = (list(dict.fromkeys([*specs, *((scope or {}).get('items') or [])]))
                           if allowAll else list(groupScope.get('items') or []))
             for itemId in allowedIds:
-                selected = bool(scope and scope.get('kind') == 'items' and
-                                itemId in (scope.get('items') or []))
+                selected = bool((full and itemId in fullEditors) or
+                                (scope and scope.get('kind') == 'items' and
+                                 itemId in (scope.get('items') or [])))
                 if not includeInactive and not selected:
                     continue
                 spec = specs.get(itemId, {'id': itemId, 'label': itemId})
                 present = itemId in values
                 value = deepcopy(values.get(itemId)) if present else None
                 editor = deepcopy(spec.get('editor')) if spec.get('editor') else None
+                if editor and editor.get('binding') and itemId in bindingItems:
+                    binding = bindingItems[itemId].binding
+                    if 'fallback' in binding:
+                        editor['fixedDefault'] = deepcopy(binding['fallback'])
                 rows.append({
+                    'fullBinding': itemId in fullEditors,
                     'componentName': componentName,
                     'componentLabel': (spec.get('section') if componentName == 'Settings'
                                        and spec.get('section') not in (None, 'Detector selection')
@@ -755,11 +822,14 @@ class SetupModeController:
             componentName = edit.get('componentName')
             itemId = edit.get('itemId')
             scope = scopes.get(componentName) or {}
-            if (scope.get('kind') != 'items' or
-                    itemId not in (scope.get('items') or [])):
+            if scope.get('kind') == 'all' and historical.get(componentName, {}).get('kind') == 'all':
+                descriptor = self._fullBindingEditors(
+                    componentName, controllers.get(componentName), state.get(componentName)).get(itemId)
+            elif scope.get('kind') == 'items' and itemId in (scope.get('items') or []):
+                descriptor = next((spec for spec in self.getSetupModeStateItems(componentName)
+                                   if spec.get('id') == itemId), None)
+            else:
                 raise ValueError(f'Saved value {componentName}:{itemId} is outside group controls or not selected')
-            descriptor = next((spec for spec in self.getSetupModeStateItems(componentName)
-                               if spec.get('id') == itemId), None)
             if not descriptor or not descriptor.get('editor'):
                 raise ValueError(f'{componentName}:{itemId} does not support direct editing')
             edits.setdefault(componentName, {})[itemId] = deepcopy(edit.get('value'))
@@ -836,9 +906,13 @@ class SetupModeController:
 
         for name, values in edits.items():
             controller = controllers[name]
-            state[name] = controller.patchSetupModeStateItemValues(
-                deepcopy(state.get(name) or {}), values,
-            )
+            if scopes[name]['kind'] == 'all':
+                state[name] = self._patchFullBindingEditors(
+                    name, controller, deepcopy(state.get(name) or {}), values)
+            else:
+                state[name] = controller.patchSetupModeStateItemValues(
+                    deepcopy(state.get(name) or {}), values,
+                )
         for name, scope in scopes.items():
             if name not in state:
                 raise ValueError(f'Missing saved payload for {name}')
@@ -946,22 +1020,26 @@ class SetupModeController:
 
     @staticmethod
     def _formatSetupModeItemValue(value, editor=None):
-        if editor and editor.get('kind') == 'scalar_binding' and isinstance(value, dict):
-            if value.get('kind') == 'follow':
-                key = value.get('positionId')
-                label = next((str(c.get('label', key)) for c in editor.get('choices') or []
-                              if c.get('value') == key), None)
-                return f'Follow {label}' if label is not None else f'Unavailable preset: {key}'
-            if value.get('kind') == 'fixed':
-                return f"Fixed · {value.get('angleDeg')}{editor.get('unit', '')}"
+        kind = (editor or {}).get('kind')
+        if kind in ('scalar_binding', 'roi', 'power_binding') and isinstance(value, dict):
+            reference = value.get({'scalar_binding': 'positionId', 'roi': 'preset',
+                                   'power_binding': 'reference'}[kind])
+            fixed = value.get({'scalar_binding': 'angleDeg', 'roi': 'coordinates',
+                               'power_binding': 'value'}[kind])
+            choices = editor.get('choices') or []
+            if reference is not None:
+                label = next((str(c.get('label', reference)) for c in choices
+                              if c.get('value') == reference), None)
+                return f'Follow {label}' if label is not None else f'Unavailable preset: {reference}'
+            if isinstance(fixed, (tuple, list)):
+                fixedText = ', '.join(str(x) for x in fixed)
+            elif isinstance(fixed, dict):
+                fixedText = ', '.join(f'{name}: {power}' for name, power in fixed.items())
+            else:
+                fixedText = f"{fixed}{editor.get('unit', '')}"
+            return 'Fixed · ' + fixedText
         if editor and editor.get('unit') and isinstance(value, (float, int)) and not isinstance(value, bool):
             return f"{value:g}{editor['unit']}"
-        if editor and editor.get('kind') == 'roi' and isinstance(value, dict):
-            if value.get('kind') == 'follow':
-                return f"Follow {value.get('preset') or '(missing preset)'}"
-            if value.get('kind') == 'fixed':
-                coordinates = value.get('coordinates') or []
-                return 'Fixed · ' + ', '.join(str(x) for x in coordinates)
         if editor and editor.get('kind') == 'enum':
             for choice in editor.get('choices') or []:
                 if choice.get('value') == value:
@@ -1033,6 +1111,17 @@ class SetupModeController:
             )
             self._logger.error(traceback.format_exc())
             return None
+
+    def getSetupModeCapturedItemIds(self, componentName, state):
+        controller = self._getModeAwareControllers().get(componentName)
+        if controller is None:
+            return set()
+        try:
+            return set(controller.getSetupModeStateItemValues(state) or {})
+        except Exception:
+            self._logger.warning('Cannot determine captured items for %s', componentName,
+                                 exc_info=True)
+            return set()
 
     @APIExport()
     def getSetupModeUpdateCaptureOptions(self, componentName, previousState=None):
@@ -1442,6 +1531,49 @@ class SetupModeController:
             warningComponents=warningComponents,
         )
 
+    @staticmethod
+    def _getBindingItems(controller, state):
+        # Class lookup avoids treating arbitrary MagicMock attributes as opt-ins.
+        hook = getattr(type(controller), 'getSetupModeBindingItems', None)
+        return controller.getSetupModeBindingItems(state) if callable(hook) else None
+
+    @staticmethod
+    def _bindingControlValues(controller, state, scope, bindingItems):
+        """Resolve only owned semantic items, using the adapter's saved context."""
+        expected = getattr(type(controller), 'getSetupModeExpectedItemValues', None)
+        plain = (controller.getSetupModeExpectedItemValues(state) if callable(expected)
+                 else controller.getSetupModeStateItemValues(state)) or {}
+        keys = (set(plain) | set(bindingItems) if scope.get('kind') == 'all'
+                else set(scope.get('items') or []))
+        values = {}
+        for item in keys:
+            if item in bindingItems:
+                entry = bindingItems[item]
+                values[item] = (resolveBinding(entry.binding, entry.spec), entry.spec)
+            elif item in plain:
+                values[item] = (EffectiveValue(plain[item]), None)
+            else:
+                values[item] = (EffectiveValue(available=False, reason='Missing saved item'), None)
+        return values
+
+    def _bindingControlComparisons(self, controller, saved, raw, scope, bindingItems):
+        """Per-item comparisons shared by runtime status and Update previews."""
+        expected = self._bindingControlValues(controller, saved, scope, bindingItems)
+        observed = controller.getSetupModeObservedItemValues(raw) or {}
+        results = {}
+        for item, (target, spec) in expected.items():
+            if item not in observed:
+                actual = EffectiveValue(available=False, reason='Missing runtime readback')
+            else:
+                actual = observeValue(observed[item], spec)
+            options = {'valuesEqual': spec.valuesEqual} if spec else {}
+            results[item] = compareEffectiveValues(target, actual, **options)
+        return results
+
+    def _compareBindingControls(self, controller, saved, raw, scope, bindingItems):
+        return aggregateComparisons(self._bindingControlComparisons(
+            controller, saved, raw, scope, bindingItems).values())
+
     def _presetControlValues(self, mode):
         """Produce semantic values only where the component supports them.
 
@@ -1456,16 +1588,30 @@ class SetupModeController:
                 continue
             controller = self._getModeAwareControllers().get(componentName)
             values = {}
+            effective = None
             if controller is not None:
                 try:
-                    values = controller.getSetupModeStateItemValues(state) or {}
+                    bindingItems = self._getBindingItems(controller, state)
                 except Exception:
-                    values = {}
+                    # Failed opt-in metadata is unknown, not an opaque conflict.
+                    bindingItems = {}
+                    effective = {}
+                else:
+                    try:
+                        if bindingItems is not None:
+                            effective = {}
+                            effective = self._bindingControlValues(controller, state, scope, bindingItems)
+                            values = {item: target.value for item, (target, _) in effective.items()
+                                      if target.available}
+                        else:
+                            values = controller.getSetupModeStateItemValues(state) or {}
+                    except Exception:
+                        values = {}
             if scope.get('kind') == 'items':
                 values = {item: values[item] for item in scope.get('items') or []
                           if item in values}
             result[componentName] = {'scope': scope, 'values': values,
-                                     'payload': state}
+                                     'payload': state, 'effective': effective}
         return result
 
     def _differentSharedControls(self, earlier, later):
@@ -1480,7 +1626,21 @@ class SetupModeController:
             bItems = (set(bScope.get('items') or []) if bScope.get('kind') == 'items'
                       else set(b['values']))
             for item in sorted(aItems & bItems):
-                if item in a['values'] and item in b['values'] and a['values'][item] != b['values'][item]:
+                if item not in a['values'] or item not in b['values']:
+                    continue
+                if a['effective'] is not None or b['effective'] is not None:
+                    leftValue, leftSpec = (a['effective'] or {}).get(
+                        item, (EffectiveValue(a['values'][item]), None))
+                    rightValue, rightSpec = (b['effective'] or {}).get(
+                        item, (EffectiveValue(b['values'][item]), None))
+                    spec = rightSpec or leftSpec
+                    options = {'valuesEqual': spec.valuesEqual} if spec else {}
+                    differs = compareEffectiveValues(
+                        leftValue, rightValue, allowFallback=True, **options,
+                    ).status == ComparisonStatus.MISMATCH
+                else:
+                    differs = a['values'][item] != b['values'][item]
+                if differs:
                     differences.append({
                         'component': component, 'itemId': item,
                         'previous': deepcopy(a['values'][item]),
@@ -1489,6 +1649,7 @@ class SetupModeController:
             # No item-values contract: both whole-component snapshots still
             # provide a reliable exact comparison, but not an item-level diff.
             if (aScope.get('kind') == 'all' and bScope.get('kind') == 'all'
+                    and a['effective'] is None and b['effective'] is None
                     and not (a['values'] or b['values'])
                     and a['payload'] != b['payload']):
                 differences.append({'component': component, 'itemId': None,
@@ -1584,6 +1745,19 @@ class SetupModeController:
                         liveCache[componentName] = None
                 live = liveCache[componentName]
                 if live is None:
+                    unknown = True
+                    continue
+                # Opted-in components compare against raw readback, without
+                # calling capture or refreshing a saved fallback.
+                try:
+                    bindingItems = self._getBindingItems(controller, saved)
+                    if bindingItems is not None:
+                        status = self._compareBindingControls(
+                            controller, saved, live, scope, bindingItems)
+                        modified |= status == 'modified'
+                        unknown |= status == 'unverified'
+                        continue
+                except Exception:
                     unknown = True
                     continue
                 # Named-mode snapshots can contain semantic fields absent
@@ -1916,8 +2090,14 @@ class SetupModeController:
 
         return hazards
 
-    def diffModeComponentsStructured(self, oldStateByComponent, newStateByComponent):
-        """Return ordered component-owned Update previews."""
+    def diffModeComponentsStructured(self, oldStateByComponent, newStateByComponent, *,
+                                     runtimeStateByComponent=None, stateScopes=None):
+        """Return ordered component-owned Update previews.
+
+        The prepared candidate describes what would be saved. A preserved
+        Follow binding can hide real runtime changes from that definition diff;
+        when given the original snapshot, supplement it with verified mismatches.
+        """
         modeAwareControllers = self._getModeAwareControllers()
         oldStateByComponent = oldStateByComponent or {}
         newStateByComponent = newStateByComponent or {}
@@ -1942,6 +2122,14 @@ class SetupModeController:
                 diffs[componentName] = controller.describeSetupModeUpdate(
                     oldState, newState
                 )
+                if (runtimeStateByComponent is not None and oldState is not None
+                        and newState is not None
+                        and componentName in runtimeStateByComponent):
+                    self._addFollowUpdateDifferences(
+                        controller, oldState, runtimeStateByComponent[componentName],
+                        (stateScopes or {}).get(componentName) or {'kind': 'all'},
+                        diffs[componentName],
+                    )
             except Exception as e:
                 self._logger.error(
                     f'Failed to diff component "{componentName}": {e}'
@@ -1954,6 +2142,63 @@ class SetupModeController:
                     'notice': None,
                 }
         return diffs
+
+    def _addFollowUpdateDifferences(self, controller, saved, raw, scope, diff):
+        """Expose changed Follow values without changing the capture candidate.
+
+        Unverified readbacks (including fallback-only resolution) are not
+        definite differences. Ordinary definition diffs retain their existing
+        behavior, including legacy migration and other captured fields.
+        """
+        if raw is None:
+            return
+        try:
+            items = self._getBindingItems(controller, saved)
+            if not items:
+                return
+            followed = {item for item, entry in items.items()
+                        if entry.binding.get('kind') == 'follow'}
+            if scope.get('kind') != 'all':
+                followed.intersection_update(scope.get('items') or [])
+            if not followed:
+                return
+            comparisons = self._bindingControlComparisons(
+                controller, saved, raw,
+                {'kind': 'items', 'items': sorted(followed)}, items)
+            mismatches = {item: result for item, result in comparisons.items()
+                          if result.status == ComparisonStatus.MISMATCH}
+            if not mismatches:
+                return
+            # Descriptors supply user-facing labels/units, not comparison policy.
+            # A retired or unavailable descriptor should not hide a mismatch.
+            specs = {}
+            try:
+                for spec in controller.getSetupModeStateItems():
+                    if isinstance(spec, dict):
+                        specs[spec['id']] = spec
+                    else:
+                        specs[spec.id] = {'label': spec.label, 'section': spec.section,
+                                          'editor': spec.editor}
+            except Exception:
+                pass
+            sectionHook = getattr(type(controller), 'getSetupModeUpdateBindingSection', None)
+            sections = {section['id']: section for section in diff.get('sections') or []}
+            for item, result in mismatches.items():
+                spec = specs.get(item, {})
+                label = ' — '.join(filter(None, (spec.get('section'), spec.get('label')))) or item
+                editor = spec.get('editor')
+                expected = self._formatSetupModeItemValue(result.expected.value, editor)
+                actual = self._formatSetupModeItemValue(result.actual.value, editor)
+                lines = [f'- {label}: {expected} (expected)',
+                         f'+ {label}: {actual} (current)']
+                sectionId = (controller.getSetupModeUpdateBindingSection(item)
+                             if callable(sectionHook) else None)
+                target = sections.get(sectionId, diff)
+                target.setdefault('lines', []).extend(lines)
+                target['changed'] = True
+                diff['changed'] = True
+        except Exception as exc:
+            self._logger.warning(f'Could not compare followed values for Update: {exc}')
 
     def diffModeComponents(self, oldStateByComponent, newStateByComponent):
         """Compatibility textual diff API backed by the structured contract."""

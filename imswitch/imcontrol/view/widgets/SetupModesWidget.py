@@ -2,6 +2,8 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcontrol.view.guitools import BetterPushButton
 from .basewidgets import Widget
+from .SetupModeBindingEditor import addBindingSourceControls
+from ...controller.setup_mode_bindings import scopeCaptureOptions
 from ._toolbuttons import TRANSPARENT_TOOL_BUTTON_STYLE, makeReloadToolButton
 
 
@@ -309,7 +311,7 @@ class SetupModesWidget(Widget):
     def setModeStatuses(self, statuses, *, selectedNames=None, activeNames=None):
         """Refresh read-only status badges without rebuilding controls or drafts.
 
-        SLM notifications change the current state, not saved mode definitions;
+        Runtime notifications change the current state, not saved mode definitions;
         neither the preset list nor its inline editors should be recreated.
         """
         selectedNames = selectedNames or {}
@@ -1136,64 +1138,109 @@ class SetupModesWidget(Widget):
             self._managerRequirementCombos[groupId] = combo
         layout.addStretch(1)
 
-    def _scalarBindingEditor(self, spec, value, *, allowCapture=False):
-        """Fixed angle / Follow preset: one semantic value, never two controls."""
+    def _savedBindingEditor(self, spec, value, *, allowCapture=False):
+        """One source selector; component-specific fixed-value editors/adapters."""
         container = QtWidgets.QWidget()
         layout = QtWidgets.QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
-        source = QtWidgets.QComboBox()
-        if allowCapture:
-            source.addItem('Capture current', 'capture')
-        source.addItem('Fixed angle', 'fixed')
         initial = value if isinstance(value, dict) else {}
-        choices = QtWidgets.QComboBox()
-        for choice in spec.get('choices') or []:
-            choices.addItem(str(choice.get('label', choice.get('value'))), choice.get('value'))
-        if initial.get('kind') == 'follow':
-            key = initial.get('positionId')
-            index = choices.findData(key)
-            if index < 0:
-                choices.insertItem(0, f'Unavailable: {key}', key)
-                index = 0
-            choices.setCurrentIndex(index)
-        if choices.count():
-            source.addItem('Follow preset', 'follow')
-        angle = QtWidgets.QDoubleSpinBox()
-        angle.setDecimals(int(spec.get('decimals', 9)))
-        angle.setRange(float(spec.get('minimum', -1e9)), float(spec.get('maximum', 1e9)))
-        angle.setSuffix(spec.get('unit', '°'))
-        angle.setKeyboardTracking(False)
-        angle.setSingleStep(0.1)
-        if initial.get('kind') == 'fixed':
-            savedAngle = float(initial['angleDeg'])
-            # Preserve a previously authored multi-turn value rather than clamp it.
-            angle.setRange(min(angle.minimum(), savedAngle), max(angle.maximum(), savedAngle))
-            angle.setValue(savedAngle)
-        index = source.findData(initial.get('kind', 'capture' if allowCapture else 'fixed'))
-        if index >= 0:
-            source.setCurrentIndex(index)
-        layout.addWidget(source)
-        layout.addWidget(choices, 1)
-        layout.addWidget(angle, 1)
+        editorKind = spec.get('kind')
+        kind = initial.get('kind', 'fixed')
+        referenceKey = {'roi': 'preset', 'scalar_binding': 'positionId',
+                        'power_binding': 'reference'}[editorKind]
+        valueKey = {'roi': 'coordinates', 'scalar_binding': 'angleDeg',
+                    'power_binding': 'value'}[editorKind]
+        reference = initial.get(referenceKey)
+        fixed = initial.get(valueKey)
+        if fixed is None:
+            fixed = spec.get('fixedDefault')
+        choices = spec.get('choices') or []
+        if allowCapture and not initial:
+            kind = 'capture'
+        source, refs = addBindingSourceControls(
+            layout, choices, kind=kind, reference=reference, allowCapture=allowCapture)
+        fields = []
+        if editorKind == 'roi':
+            maxShape = spec.get('fullShape') or [65536, 65536]
+            coordinates = fixed if isinstance(fixed, (list, tuple)) and len(fixed) == 4 else [0, 0, *maxShape]
+            for index, title in enumerate(('X', 'Y', 'W', 'H')):
+                field = QtWidgets.QSpinBox()
+                field.setToolTip(f'{title} in sensor pixels')
+                field.setRange(0 if index < 2 else 1, max(1, int(maxShape[index % 2])))
+                field.setValue(int(coordinates[index]))
+                field.setMinimumWidth(48)
+                field.setMaximumWidth(78)
+                layout.addWidget(field)
+                fields.append(field)
+            def readFixed():
+                return [field.value() for field in fields]
+        elif editorKind == 'power_binding':
+            powers = fixed if isinstance(fixed, dict) else {}
+            labels = []
+            for name, power in powers.items():
+                label = QtWidgets.QLabel(str(name))
+                layout.addWidget(label)
+                labels.append(label)
+                number = QtWidgets.QDoubleSpinBox()
+                number.setDecimals(9)
+                number.setRange(min(0, float(power)), max(1e9, float(power)))
+                number.setKeyboardTracking(False)
+                number.setValue(float(power))
+                layout.addWidget(number, 1)
+                fields.append(number)
+            def readFixed():
+                return {name: (power if field.value() == round(float(power), field.decimals())
+                               else field.value())
+                        for (name, power), field in zip(powers.items(), fields)}
+            # A missing legacy reference may have no known fixed target at all.
+            # Do not offer a conversion to an empty/fabricated power snapshot.
+            if not fields and kind == 'follow':
+                source.model().item(source.findData('fixed')).setEnabled(False)
+        else:
+            number = QtWidgets.QDoubleSpinBox()
+            number.setDecimals(int(spec.get('decimals', 9)))
+            minimum, maximum = float(spec.get('minimum', -1e12)), float(spec.get('maximum', 1e12))
+            saved = float(fixed or 0)
+            number.setRange(min(minimum, saved), max(maximum, saved))
+            number.setSuffix(spec.get('unit', '°'))
+            number.setKeyboardTracking(False)
+            number.setSingleStep(0.1)
+            number.setValue(saved)
+            layout.addWidget(number, 1)
+            fields.append(number)
+            def readFixed():
+                if fixed is not None and number.value() == round(saved, number.decimals()):
+                    return fixed
+                return number.value()
 
-        def updateControls(*_):
-            choices.setVisible(source.currentData() == 'follow')
-            angle.setVisible(source.currentData() == 'fixed')
-        source.currentIndexChanged.connect(updateControls)
-        updateControls()
+        def sync(*_):
+            visible = source.currentData() == 'fixed'
+            for field in fields:
+                field.setVisible(visible)
+            if editorKind == 'power_binding':
+                for label in labels:
+                    label.setVisible(visible)
+        source.currentIndexChanged.connect(sync)
+        sync()
 
         def getValue():
-            kind = source.currentData()
-            if kind == 'capture':
+            selected = source.currentData()
+            if selected == 'capture':
                 return _CAPTURE_CURRENT_SETUP_VALUE
-            if kind == 'follow':
-                return {'kind': 'follow', 'positionId': choices.currentData()}
-            # Preserve the exact saved angle if unchanged (spinbox display may round).
-            if initial.get('kind') == 'fixed' and angle.value() == round(float(initial['angleDeg']), angle.decimals()):
+            if selected == 'follow':
+                if kind == 'follow' and refs.currentData() == reference:
+                    return dict(initial)
+                return {'kind': 'follow', referenceKey: refs.currentData()}
+            fixedValue = readFixed()
+            if kind == 'fixed' and initial and fixedValue == fixed:
                 return dict(initial)
-            return {'kind': 'fixed', 'angleDeg': angle.value()}
+            return {'kind': 'fixed', valueKey: fixedValue}
         return container, getValue
+
+    def _scalarBindingEditor(self, spec, value, *, allowCapture=False):
+        return self._savedBindingEditor({**spec, 'kind': 'scalar_binding'}, value,
+                                        allowCapture=allowCapture)
 
     def _managerValueEditor(self, row):
         spec = row.get('editor') or {}
@@ -1204,76 +1251,8 @@ class SetupModesWidget(Widget):
                 (row.get('componentName'), row.get('itemId')), value,
             )
         isNew = not row.get('valuePresent', False)
-        if kind == 'scalar_binding':
-            return self._scalarBindingEditor(spec, value, allowCapture=isNew)
-        if kind == 'roi':
-            # One semantic setting: choose Fixed coordinates or a dynamically
-            # resolved named ROI. A new setting can alternatively capture the
-            # camera's current ROI when Save changes is clicked.
-            container = QtWidgets.QWidget()
-            layout = QtWidgets.QHBoxLayout(container)
-            layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(3)
-            source = QtWidgets.QComboBox()
-            if isNew:
-                source.addItem('Capture current', 'capture')
-            source.addItem('Fixed', 'fixed')
-            source.addItem('Follow preset', 'follow')
-            source.setMinimumWidth(100)
-            layout.addWidget(source)
-            choices = QtWidgets.QComboBox()
-            for choice in spec.get('choices') or []:
-                choices.addItem(str(choice.get('label', choice.get('value'))),
-                                choice.get('value'))
-            choices.setMinimumWidth(100)
-            layout.addWidget(choices, 1)
-            maxShape = spec.get('fullShape') or [65536, 65536]
-            coords = []
-            initial = value if isinstance(value, dict) else {}
-            initialCoords = initial.get('coordinates') or [0, 0, *maxShape]
-            if not isinstance(initialCoords, (list, tuple)) or len(initialCoords) != 4:
-                initialCoords = [0, 0, *maxShape]
-            for i, title in enumerate(('X', 'Y', 'W', 'H')):
-                field = QtWidgets.QSpinBox()
-                field.setToolTip(f'{title} in sensor pixels')
-                field.setRange(0 if i < 2 else 1, max(1, int(maxShape[i % 2])))
-                field.setValue(int(initialCoords[i]))
-                field.setMinimumWidth(48)
-                field.setMaximumWidth(78)
-                layout.addWidget(field)
-                coords.append(field)
-            pending = (self._managerDraft.get('pendingItemValues', {}) if
-                       self._managerDraft is not None else {})
-            key = (row.get('componentName'), row.get('itemId'))
-            if key in pending and pending[key] != _CAPTURE_CURRENT_SETUP_VALUE:
-                initial = pending[key]
-            initialKind = initial.get('kind') if isinstance(initial, dict) else None
-            index = source.findData(initialKind if initialKind in ('fixed', 'follow')
-                                    else 'capture')
-            if index >= 0:
-                source.setCurrentIndex(index)
-            if initialKind == 'follow':
-                selected = choices.findData(initial.get('preset'))
-                if selected >= 0:
-                    choices.setCurrentIndex(selected)
-            elif initialKind == 'fixed':
-                for field, v in zip(coords, initial.get('coordinates') or []):
-                    field.setValue(int(v))
-            def updateControls():
-                kind = source.currentData()
-                choices.setVisible(kind == 'follow')
-                for field in coords:
-                    field.setVisible(kind == 'fixed')
-            source.currentIndexChanged.connect(lambda *_: updateControls())
-            updateControls()
-            def getROIValue():
-                kind = source.currentData()
-                if kind == 'capture':
-                    return _CAPTURE_CURRENT_SETUP_VALUE
-                if kind == 'follow':
-                    return {'kind': 'follow', 'preset': choices.currentData()}
-                return {'kind': 'fixed', 'coordinates': [field.value() for field in coords]}
-            return container, getROIValue
+        if kind in ('scalar_binding', 'roi', 'power_binding'):
+            return self._savedBindingEditor(spec, value, allowCapture=isNew)
         if kind in ('bool', 'enum'):
             control = QtWidgets.QComboBox()
             if isNew:
@@ -1646,7 +1625,8 @@ class SetupModesWidget(Widget):
                 scope = scopes.get(row.get('componentName'))
                 if scope is None:
                     continue
-                selected = ((scope.get('kind') == 'all' and row.get('itemId') is None)
+                selected = ((scope.get('kind') == 'all' and
+                             (row.get('itemId') is None or row.get('fullBinding')))
                             or (scope.get('kind') == 'items' and
                                 row.get('itemId') in (scope.get('items') or [])))
                 if selected:
@@ -1696,6 +1676,9 @@ class SetupModesWidget(Widget):
                                     control.valueChanged.connect(self._syncManagerDraftSaveEnabled)
                             for control in editor.findChildren(QtWidgets.QLineEdit):
                                 control.textChanged.connect(self._syncManagerDraftSaveEnabled)
+                if row.get('fullBinding') and draft['selectedScopes'].get(component, {}).get('kind') == 'all':
+                    self._sizeManagerEditRow(table, rowIndex, editor)
+                    continue
                 remove = QtWidgets.QToolButton()
                 remove.setText('x')
                 remove.setAutoRaise(True)
@@ -1736,11 +1719,11 @@ class SetupModesWidget(Widget):
         kind = editor.get("kind")
         current = row.get("value")
         title = f"Edit saved value — {row.get('itemLabel') or row.get('itemId')}"
-        if kind == 'scalar_binding':
+        if kind in ('scalar_binding', 'roi', 'power_binding'):
             dialog = QtWidgets.QDialog(self)
             dialog.setWindowTitle(title)
             layout = QtWidgets.QVBoxLayout(dialog)
-            control, getter = self._scalarBindingEditor(editor, current)
+            control, getter = self._savedBindingEditor(editor, current)
             layout.addWidget(control)
             buttons = QtWidgets.QDialogButtonBox(
                 QtWidgets.QDialogButtonBox.Save | QtWidgets.QDialogButtonBox.Cancel)
@@ -2079,6 +2062,37 @@ class SetupModesWidget(Widget):
         edit.setFont(font)
         edit.document().setDefaultFont(font)
 
+    def _bindingCaptureRows(self, parentLayout, options):
+        controls = {}
+        for item in options.get('items') or []:
+            row = QtWidgets.QWidget()
+            layout = QtWidgets.QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.addWidget(QtWidgets.QLabel(item['label']))
+            source, refs = addBindingSourceControls(
+                layout, item.get('choices') or [], kind=item.get('kind', 'fixed'),
+                reference=item.get('reference'), capture=True)
+            parentLayout.addWidget(row)
+            controls[item['id']] = {'row': row, 'source': source, 'preset': refs}
+        return controls
+
+    def _collectBindingCaptureRows(self, dialog, controls, *, validate=False):
+        result = {}
+        for itemId, control in controls.items():
+            if control['row'].isHidden():
+                continue
+            kind = control['source'].currentData()
+            value = {'kind': kind}
+            if kind == 'follow':
+                reference = control['preset'].currentData()
+                if not reference and validate:
+                    QtWidgets.QMessageBox.warning(dialog, 'Setup mode',
+                                                   f'Select a reference for {itemId}.')
+                    return None
+                value['reference'] = reference
+            result[itemId] = value
+        return {'bindings': result}
+
     def showSaveModeDialog(
             self, defaultName, defaultDescription, defaultShortcut,
             components, selectedComponents, componentCaptureOptions=None,
@@ -2146,7 +2160,16 @@ class SetupModesWidget(Widget):
             componentScopeLabels[component] = scopeLabel
 
             options = componentCaptureOptions.get(component) or {}
-            if options.get('kind') == 'power_bindings':
+            if options.get('kind') == 'bindings':
+                optionsWidget = QtWidgets.QWidget()
+                optionsLayout = QtWidgets.QVBoxLayout(optionsWidget)
+                optionsLayout.setContentsMargins(22, 0, 0, 4)
+                rows = self._bindingCaptureRows(optionsLayout, options)
+                check.toggled.connect(optionsWidget.setEnabled)
+                componentLayout.addWidget(optionsWidget)
+                captureControls[component] = {'metadata': options, 'items': rows,
+                                              'widget': optionsWidget}
+            elif options.get('kind') == 'power_bindings':
                 optionsWidget = QtWidgets.QWidget()
                 optionsLayout = QtWidgets.QVBoxLayout(optionsWidget)
                 optionsLayout.setContentsMargins(22, 0, 0, 4)
@@ -2172,26 +2195,12 @@ class SetupModesWidget(Widget):
                     sourceLayout.addWidget(QtWidgets.QLabel(
                         'Source:' if sectionCheck is not None else 'Power source:'
                     ))
-                    sourceCombo = QtWidgets.QComboBox()
-                    sourceCombo.addItem('Snapshot current powers', 'snapshot')
-                    sourceCombo.addItem('Follow preset', 'preset')
-                    requestedKind = section.get('bindingKind', 'snapshot')
-                    sourceIndex = sourceCombo.findData(requestedKind)
-                    sourceCombo.setCurrentIndex(max(0, sourceIndex))
-                    sourceLayout.addWidget(sourceCombo)
-
-                    presetCombo = QtWidgets.QComboBox()
-                    presetCombo.addItem('', None)
-                    for name in section.get('presetNames') or []:
-                        presetCombo.addItem(str(name), str(name))
-                    requestedPreset = section.get('presetName')
-                    if requestedPreset:
-                        presetIndex = presetCombo.findData(requestedPreset)
-                        if presetIndex < 0:
-                            presetCombo.addItem(str(requestedPreset), str(requestedPreset))
-                            presetIndex = presetCombo.count() - 1
-                        presetCombo.setCurrentIndex(presetIndex)
-                    sourceLayout.addWidget(presetCombo, 1)
+                    sourceCombo, presetCombo = addBindingSourceControls(
+                        sourceLayout, [{'label': name, 'value': name}
+                                       for name in section.get('presetNames') or []],
+                        kind=section.get('bindingKind', 'snapshot'),
+                        reference=section.get('presetName'), capture=True,
+                        fixedKind='snapshot', followKind='preset')
                     optionsLayout.addWidget(sourceRow)
 
                     def updatePresetVisibility(
@@ -2253,7 +2262,15 @@ class SetupModesWidget(Widget):
                 if component in captureControls:
                     optionWidget = captureControls[component].get('widget')
                     if optionWidget is not None:
+                        controls = captureControls[component]
+                        scoped = scopeCaptureOptions(controls['metadata'],
+                            choice.get('scope') or ({'kind': 'all'} if allowed else None))
+                        optionWidget.setVisible(bool(scoped) and allowed)
                         optionWidget.setEnabled(allowed and check.isChecked())
+                        if 'items' in controls:
+                            visibleIds = {item['id'] for item in (scoped or {}).get('items', [])}
+                            for itemId, control in controls['items'].items():
+                                control['row'].setVisible(itemId in visibleIds)
             groupHint.setText(
                 "Only group-permitted settings will be saved. "
                 "Configure group controls in the Manager to change this scope."
@@ -2275,7 +2292,15 @@ class SetupModesWidget(Widget):
             for component, controls in captureControls.items():
                 if not componentChecks[component].isChecked():
                     continue
+                if controls['widget'].isHidden():
+                    continue
                 metadata = controls['metadata']
+                if metadata.get('kind') == 'bindings':
+                    values = self._collectBindingCaptureRows(dialog, controls['items'], validate=validate)
+                    if values is None:
+                        return None
+                    collected[component] = values
+                    continue
                 sections = []
                 anyIncluded = False
                 for sectionMeta in metadata.get('sections', []):
@@ -2449,7 +2474,11 @@ class SetupModesWidget(Widget):
                 noticeLabel.setWordWrap(True)
                 bodyLayout.addWidget(noticeLabel)
 
-            if options.get('kind') == 'power_bindings':
+            if options.get('kind') == 'bindings':
+                addDiffLines(bodyLayout, diff.get('lines') or [], bool(diff.get('changed')))
+                rows = self._bindingCaptureRows(bodyLayout, options)
+                captureControls[componentName] = {'metadata': options, 'items': rows}
+            elif options.get('kind') == 'power_bindings':
                 powerMode = options.get('powerMode')
                 sectionDiffs = {
                     section.get('id'): section
@@ -2501,26 +2530,12 @@ class SetupModesWidget(Widget):
                     sourceLayout.addWidget(QtWidgets.QLabel(
                         'Source:' if separated else 'Power source:'
                     ))
-                    sourceCombo = QtWidgets.QComboBox()
-                    sourceCombo.addItem('Snapshot current powers', 'snapshot')
-                    sourceCombo.addItem('Follow preset', 'preset')
-                    requestedKind = section.get('bindingKind', 'snapshot')
-                    sourceIndex = sourceCombo.findData(requestedKind)
-                    sourceCombo.setCurrentIndex(max(0, sourceIndex))
-                    sourceLayout.addWidget(sourceCombo)
-
-                    presetCombo = QtWidgets.QComboBox()
-                    presetCombo.addItem('', None)
-                    for name in section.get('presetNames') or []:
-                        presetCombo.addItem(str(name), str(name))
-                    requestedPreset = section.get('presetName')
-                    if requestedPreset:
-                        presetIndex = presetCombo.findData(requestedPreset)
-                        if presetIndex < 0:
-                            presetCombo.addItem(str(requestedPreset), str(requestedPreset))
-                            presetIndex = presetCombo.count() - 1
-                        presetCombo.setCurrentIndex(presetIndex)
-                    sourceLayout.addWidget(presetCombo, 1)
+                    sourceCombo, presetCombo = addBindingSourceControls(
+                        sourceLayout, [{'label': name, 'value': name}
+                                       for name in section.get('presetNames') or []],
+                        kind=section.get('bindingKind', 'snapshot'),
+                        reference=section.get('presetName'), capture=True,
+                        fixedKind='snapshot', followKind='preset')
                     sectionLayout.addWidget(sourceRow)
 
                     def updateSourceState(
@@ -2593,6 +2608,12 @@ class SetupModesWidget(Widget):
                 if componentName not in selectedComponents:
                     continue
                 metadata = controls['metadata']
+                if metadata.get('kind') == 'bindings':
+                    values = self._collectBindingCaptureRows(dialog, controls['items'], validate=validate)
+                    if values is None:
+                        return None
+                    captureOptions[componentName] = values
+                    continue
                 sections = []
                 selectedSectionIds = []
                 for sectionMeta in metadata.get('sections') or []:

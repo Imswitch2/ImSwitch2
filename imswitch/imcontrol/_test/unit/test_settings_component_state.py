@@ -947,14 +947,14 @@ def test_update_preserves_follow_binding_and_recaptures_fixed_roi(cameras):
     }}}
     follow = controller.prepareSetupModeState(source, previousState=previousFollow)
     assert follow['detectors']['Camera1']['roi_source'] == {
-        'kind': 'follow', 'preset': 'Main',
+        'kind': 'follow', 'reference': 'Main',
     }
     previousFixed = {'detectors': {'Camera1': {
         'roi_source': {'kind': 'fixed', 'coordinates': [0, 0, 80, 80]},
     }}}
     fixed = controller.prepareSetupModeState(source, previousState=previousFixed)
     assert fixed['detectors']['Camera1']['roi_source'] == {
-        'kind': 'fixed', 'coordinates': [16, 20, 320, 240],
+        'kind': 'fixed', 'value': [16, 20, 320, 240],
     }
     assert 'frame_mode' not in fixed['detectors']['Camera1']
 
@@ -1017,11 +1017,93 @@ def test_roi_only_ignores_settings_update_all_detectors_checkbox(cameras):
     assert camera2.cropCalls() == []
 
 
-def test_new_setup_snapshot_full_chip_defaults_to_follow_sensor(cameras):
-    controller, _, _ = cameras
+def test_new_setup_snapshot_full_chip_defaults_to_fixed_sensor(cameras):
+    controller, camera, _ = cameras
     saved = controller.prepareSetupModeState(controller.getComponentState())
     assert saved['detectors']['Camera1']['roi_source'] == {
-        'kind': 'follow', 'preset': 'Full chip',
+        'kind': 'fixed', 'value': [0, 0, *camera.fullShape],
     }
     assert 'frame_mode' not in saved['detectors']['Camera1']
     assert 'x0' not in saved['detectors']['Camera1']
+
+
+def test_explicit_roi_follow_captures_reference_and_applies_deleted_preset_fallback(cameras):
+    from types import SimpleNamespace
+    from imswitch.imcontrol.controller.setup_mode_bindings import compareBinding, ComparisonStatus
+    controller, camera1, camera2 = cameras
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=8, y=12, w=320, h=240)
+    item = 'detector/Camera1/roi'
+    raw = controller.getComponentState()
+    state, warnings = controller.prepareScopedSetupModeState(raw, selectedItems=[item],
+        captureOptions={'bindings': {item: {'kind': 'follow', 'reference': 'Main'}}})
+    assert not warnings
+    binding = state['detectors']['Camera1']['roi_source']
+    assert binding == {'kind': 'follow', 'reference': 'Main', 'fallback': [8, 12, 320, 240]}
+    assert camera1.cropCalls() == camera2.cropCalls() == []
+    del controller._setupInfo.rois['Main']
+    warnings = controller.applySetupModeState(state, selectedItems=[item],
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('fallback' in str(w) for w in warnings)
+    assert camera1.cropCalls()[-1] == ('crop', 8, 12, 320, 240)
+    assert camera2.cropCalls() == []
+    assert controller.allParams['Camera1'].frameMode.value() == 'Custom'
+    entry = controller.getSetupModeBindingItems(state)[item]
+    assert compareBinding(entry.binding, [8, 12, 320, 240], entry.spec).status == ComparisonStatus.UNVERIFIED
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=8, y=12, w=320, h=240)
+    # Identical geometry matches even when the UI label is Custom.
+    assert compareBinding(entry.binding, controller.getSetupModeObservedItemValues(
+        controller.getComponentState())[item], entry.spec).status == ComparisonStatus.MATCH
+
+
+@pytest.mark.parametrize('refusal', ['raise', 'ignore'])
+def test_binding_crop_skipped_when_requested_binning_not_applied(cameras, refusal):
+    from types import SimpleNamespace
+    controller, camera1, camera2 = cameras
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=8, y=12, w=320, h=240)
+    def refuse(_value):
+        if refusal == 'raise':
+            raise RuntimeError('binning refused')
+    camera1.setBinning = refuse
+    state = {'detectors': {'Camera1': {'binning': 2, 'roi_source': {
+        'kind': 'follow', 'reference': 'Main', 'fallback': [16, 24, 640, 480]}}}}
+    warnings = controller.applySetupModeState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['detector/Camera1/binning', 'detector/Camera1/roi'])
+    assert any('binning was not restored' in str(w) for w in warnings)
+    assert camera1.cropCalls() == camera2.cropCalls() == []
+
+
+def test_update_preview_shows_changed_followed_roi_even_when_capture_preserves_it(cameras):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+
+    controller, camera1, camera2 = cameras
+    controller._setupInfo.rois['Main'] = SimpleNamespace(x=0, y=0, w=512, h=512)
+    item = 'detector/Camera1/roi'
+    scope = {'Settings': {'kind': 'items', 'items': [item]}}
+    saved, _ = controller.prepareScopedSetupModeState(controller.getComponentState(),
+        selectedItems=[item], captureOptions={'bindings': {
+            item: {'kind': 'follow', 'reference': 'Main'}}})
+    backend = SetupModeController.__new__(SetupModeController)
+    backend._logger = Mock()
+    backend._getModeAwareControllers = lambda: {'Settings': controller}
+    camera1.frameStart, camera1.shape = (0, 0), (256, 256)
+    raw = controller.getComponentState()
+    candidate, _ = controller.prepareScopedSetupModeState(raw,
+        selectedItems=[item], previousState=saved)
+    assert candidate == saved
+    diff = backend.diffModeComponentsStructured({'Settings': saved}, {'Settings': candidate},
+        runtimeStateByComponent={'Settings': raw}, stateScopes=scope)['Settings']
+    assert diff['changed']
+    assert any('512, 512 (expected)' in line for line in diff['lines'])
+    assert any('256, 256 (current)' in line for line in diff['lines'])
+    fixed, _ = controller.prepareScopedSetupModeState(raw, selectedItems=[item],
+        previousState=saved, captureOptions={'bindings': {item: {'kind': 'fixed'}}})
+    assert fixed['detectors']['Camera1']['roi_source'] == {
+        'kind': 'fixed', 'value': [0, 0, 256, 256]}
+    camera1.shape = (512, 512)
+    diff = backend.diffModeComponentsStructured({'Settings': saved}, {'Settings': candidate},
+        runtimeStateByComponent={'Settings': controller.getComponentState()},
+        stateScopes=scope)['Settings']
+    assert not diff['changed']
+    assert camera1.cropCalls() == camera2.cropCalls() == []
