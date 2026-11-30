@@ -311,7 +311,7 @@ class AnalysisWidget(Widget):
 class CoordTransformWidget(Widget):
     """ Pop-up widget for the coordinate transform between the two etMonalisa modalities. """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, setupSummary=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.loadLoResButton = guitools.BetterPushButton('Load low-res calibration image', icon=instrumentIcon('import'))
         self.loadHiResButton = guitools.BetterPushButton('Load high-res calibration image', icon=instrumentIcon('import'))
@@ -321,8 +321,8 @@ class CoordTransformWidget(Widget):
         self.autoCalibStatusLabel = QtWidgets.QLabel('')
         self.autoCalibStatusLabel.setWordWrap(True)
 
-        self.napariViewerLo = naparitools.EmbeddedNapari()
-        self.napariViewerHi = naparitools.EmbeddedNapari()
+        self.napariViewerLo = naparitools.EmbeddedNapari(setupSummary=setupSummary)
+        self.napariViewerHi = naparitools.EmbeddedNapari(setupSummary=setupSummary)
 
         # add points layers to the viewer
         self.pointsLayerLo = self.napariViewerLo.add_points(name="lo_points", symbol='ring', size=20, face_color='green', border_color='green')

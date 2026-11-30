@@ -218,6 +218,7 @@ class LaserWidget(Widget):
             initialPower=valueRange[0] if valueRange is not None else 0,
             frequencyRange=frequencyRange
         )
+        control.enableButton.setAccessibleName(f'{laserName} laser emission')
         control.sigEnableChanged.connect(
             lambda enabled: self.sigEnableChanged.emit(laserName, enabled)
         )
@@ -423,6 +424,26 @@ class LaserWidget(Widget):
         return False
 
 
+class _LaserEmissionSwitch(QtWidgets.QPushButton):
+    """Two-state switch for the live emission control."""
+
+    def __init__(self):
+        super().__init__('Off')
+        self.setObjectName('laserEmissionSwitch')
+        self.setCheckable(True)
+        self.setIconSize(QtCore.QSize(30, 18))
+        self.offIcon = instrumentIcon('laser-switch-off')
+        self.onIcon = instrumentIcon('laser-switch-on')
+        self.setIcon(self.offIcon)
+        self.toggled.connect(self.updateStateLabel)
+        self.setToolTip('Switch live laser emission on or off')
+        self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+
+    def updateStateLabel(self, active):
+        self.setText('On' if active else 'Off')
+        self.setIcon(self.onIcon if active else self.offIcon)
+
+
 class LaserModule(QtWidgets.QWidget):
     """ Module from LaserWidget to handle a single laser. """
 
@@ -561,11 +582,7 @@ class LaserModule(QtWidgets.QWidget):
 
             self.powerGrid.addWidget(self.modulationGroup, 2, 0, 1, 5)
                 
-        self.enableButton = guitools.BetterPushButton('ON')
-        self.enableButton.setIcon(instrumentIcon('laser'))
-        self.enableButton.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
-                                        QtWidgets.QSizePolicy.Expanding)
-        self.enableButton.setCheckable(True)
+        self.enableButton = _LaserEmissionSwitch()
 
         # Add elements to QHBoxLayout
         self.layout = QtWidgets.QHBoxLayout()
@@ -658,11 +675,9 @@ class LaserModule(QtWidgets.QWidget):
         if emitSignal:
             self.enableButton.setChecked(active)
         else:
-            self.enableButton.blockSignals(True)
-            try:
+            with QtCore.QSignalBlocker(self.enableButton):
                 self.enableButton.setChecked(active)
-            finally:
-                self.enableButton.blockSignals(False)
+                self.enableButton.updateStateLabel(active)
 
     def setActivatable(self, activatable):
         """ Sets whether the laser can be (de)activated by the user. """

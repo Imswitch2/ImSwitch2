@@ -179,6 +179,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         showLogPanel: bool = False,
         imageDisplay: str | None = None,
         *args,
+        setupSummary=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -349,6 +350,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         btnFrame.sigUpdate.connect(self.sigUpdate)
 
         self.reconstructionWidget = ReconstructionView(
+            setupSummary=setupSummary,
             showLayerControls=showNapariLayerControls,
             useNapariStormViewer=useNapariStormViewer,
         )

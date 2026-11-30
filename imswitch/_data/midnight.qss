@@ -35,6 +35,16 @@ QPushButton[scanAction="stop"]:enabled {
 QPushButton[scanAction="stop"]:hover:enabled { background-color: #89394F; }
 QPushButton[scanAction="stop"]:pressed:enabled { background-color: #642639; }
 
+QPushButton#laserEmissionSwitch { min-width: 52px; padding: 4px 8px; }
+QPushButton#laserEmissionSwitch:checked {
+    background-color: #8ADBB7; border-color: #75BDA0; color: #0B1929;
+}
+QPushButton#laserEmissionSwitch:checked:hover:enabled { background-color: #A2E3C6; }
+QPushButton#laserEmissionSwitch:checked:disabled {
+    background-color: #70978A; border-color: #587568; color: #102338;
+}
+QPushButton#laserEmissionSwitch:focus { border-color: #EEECE5; }
+
 QLineEdit, QAbstractSpinBox, QComboBox {
     background-color: #0D2031; border: 1px solid #3D566B; border-radius: 3px;
 }

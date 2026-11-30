@@ -8,6 +8,7 @@ from pyqtgraph.dockarea.Container import HContainer, VContainer
 from pyqtgraph.dockarea.DockArea import TempAreaWindow
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.model.setup_summary import viewerSetupSummary
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view import PickDatasetsDialog
 from imswitch.imcommon.view.LogWidget import LogWidget
@@ -203,6 +204,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
 
         self.viewSetupInfo = viewSetupInfo
+        self._setupSummary = viewerSetupSummary(options.setupFileName, viewSetupInfo)
 
         # Widget factory
         self.factory = widgets.WidgetFactory(options)
@@ -414,7 +416,9 @@ class ImConMainView(QtWidgets.QMainWindow):
 
         if 'Image' in enabledDockKeys:
             self.docks['Image'] = titledDock('Image Display', size=(1, 1))
-            self.widgets['Image'] = self.factory.createWidget(widgets.ImageWidget)
+            self.widgets['Image'] = self.factory.createWidget(
+                widgets.ImageWidget, setupSummary=self._setupSummary
+            )
             self.docks['Image'].addWidget(self.widgets['Image'])
             self.factory.setArgument('napariViewer', self.widgets['Image'].napariViewer)
 
@@ -829,7 +833,8 @@ class ImConMainView(QtWidgets.QMainWindow):
         widget = self.factory.createWidget(
             getattr(widgets, f'{widgetKey}Widget')
             if widgetKey != 'Scan' else
-            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}')
+            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}'),
+            **({'setupSummary': self._setupSummary} if widgetKey in ('EtSTED', 'EtMonalisa') else {})
         )
         self.widgets[widgetKey] = widget
         return widget
