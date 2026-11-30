@@ -85,6 +85,7 @@ class ReconstructionView(QtWidgets.QFrame):
     def __init__(
         self,
         *args,
+        setupSummary=None,
         showLayerControls: bool = True,
         useNapariStormViewer: bool = False,
         **kwargs,
@@ -94,7 +95,7 @@ class ReconstructionView(QtWidgets.QFrame):
 
         # Image Widget
         naparitools.addNapariGrayclipColormap()
-        self.napariViewer = naparitools.EmbeddedNapari()
+        self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
         self.napariViewer.dims.events.connect(self.dimsChanged)
         naparitools.NapariUpdateLevelsWidget.addToViewer(self.napariViewer)
 

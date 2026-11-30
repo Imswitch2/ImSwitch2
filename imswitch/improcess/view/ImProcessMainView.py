@@ -137,6 +137,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         showMulticolorPanel: bool = False,
         showLogPanel: bool = False,
         *args,
+        setupSummary=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -297,6 +298,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         btnFrame.sigUpdate.connect(self.sigUpdate)
 
         self.reconstructionWidget = ReconstructionView(
+            setupSummary=setupSummary,
             showLayerControls=showNapariLayerControls,
             useNapariStormViewer=useNapariStormViewer,
         )

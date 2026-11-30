@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from napari.utils.theme import available_themes, get_theme, register_theme
-from qtpy.QtWidgets import QLabel
+from qtpy.QtCore import Qt
+from qtpy.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from imswitch.imcommon.model.dirtools import DataFileDirs
 
@@ -23,7 +24,7 @@ def midnightViewerTheme() -> str:
     return name
 
 
-def styleViewerWelcome(window):
+def styleViewerWelcome(window, setupSummary=None):
     """Style napari's native drop target while its canvas is empty."""
     viewer = getattr(window, '_qt_viewer', None)
     welcome = getattr(viewer, '_welcome_widget', None)
@@ -32,15 +33,43 @@ def styleViewerWelcome(window):
     logo = welcome.findChild(QLabel, 'logo_silhouette')
     if logo is None:
         return
+    # Keep napari's overlay as the drop target. Its shortcut and tip labels
+    # are refreshed internally whenever the layer list becomes empty.
+    grid = welcome.layout()
+    for index in range(grid.count()):
+        widget = grid.itemAt(index).widget()
+        if widget is not None:
+            widget.hide()
+
+    panel = QWidget()
+    panel.setStyleSheet("background: transparent;")
+    panel.setAttribute(Qt.WA_TransparentForMouseEvents)
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(16, 8, 16, 8)
+    layout.setSpacing(6)
+    layout.addStretch()
     artwork = (Path(DataFileDirs.Root) / 'icons' / 'imswitch.svg').as_posix()
     logo.setFixedSize(88, 88)
     logo.setAccessibleName('ImSwitch²')
     logo.setStyleSheet(f'image: url("{artwork}"); background: transparent;')
-    caption = getattr(welcome, '_version_label', None)
-    if isinstance(caption, QLabel):
-        caption.setToolTip(caption.text())
-        caption.setText('ImSwitch²')
-        caption.setStyleSheet('color: #EEECE5; font-size: 24px; font-weight: 600;')
+    layout.addWidget(logo, alignment=Qt.AlignHCenter)
+    logo.show()
+    title = QLabel('ImSwitch²')
+    title.setStyleSheet('color: #EEECE5; font-size: 24px; font-weight: 600;')
+    layout.addWidget(title, alignment=Qt.AlignHCenter)
+
+    filename, details = setupSummary or ('No active setup', '')
+    for text, color in ((filename, '#EEECE5'), (details, '#B8CBD8')):
+        if text:
+            label = QLabel()
+            label.setTextFormat(Qt.PlainText)
+            label.setText(text)
+            label.setWordWrap(True)
+            label.setAlignment(Qt.AlignCenter)
+            label.setStyleSheet(f'background: transparent; color: {color}; font-size: 15px;')
+            layout.addWidget(label)
+    layout.addStretch()
+    grid.addWidget(panel, 0, 0)
     welcome.setStyleSheet(
         'QtWelcomeWidget { background-color: #0B1929; }'
         'QtWelcomeWidget[drag="true"] { background-color: #253F59; }'

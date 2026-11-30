@@ -127,12 +127,12 @@ class EmbeddedNapari(napari.Viewer):
     feature to protect certain layers from being removed when added using
     the add_image method. """
 
-    def __init__(self, *args, show=False, **kwargs):
+    def __init__(self, *args, show=False, setupSummary=None, **kwargs):
         super().__init__(*args, show=show, **kwargs)
 
         from .viewer_theme import midnightViewerTheme, styleViewerWelcome
         self.theme = midnightViewerTheme()
-        styleViewerWelcome(self.window)
+        styleViewerWelcome(self.window, setupSummary)
 
         # Monkeypatch layer removal methods
         oldDelitemIndices = self.layers._delitem_indices
