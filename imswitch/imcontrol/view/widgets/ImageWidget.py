@@ -5,7 +5,7 @@ import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.algorithms.transforms.conventions import pixel_matrix_to_world
-from imswitch.imcommon.model import shortcut
+from imswitch.imcommon.model import initLogger, shortcut
 from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.model.scan_frame import (

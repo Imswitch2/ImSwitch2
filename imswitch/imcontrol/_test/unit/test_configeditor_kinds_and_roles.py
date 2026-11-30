@@ -310,8 +310,9 @@ class TestRoleDiagnostics:
                 if device.get("managerName") == "MockPositionerManager" and device.get("forScanning"):
                     mocks += 1
             assert _codes(validate_setup_data(setup, registry), "role.") == [], name
-        # 13, plus mock_scan_monalisa_live.json's three.
-        assert mocks == 16
+        # 13, plus mock_scan_monalisa_live.json's three, minus the default
+        # setup's Mock X and Mock Y: it scans with its simulated galvos now.
+        assert mocks == 14
 
 
 class TestKindDiagnostics:
