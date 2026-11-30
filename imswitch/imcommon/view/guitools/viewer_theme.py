@@ -4,9 +4,12 @@ from pathlib import Path
 
 from napari.utils.theme import available_themes, get_theme, register_theme
 from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QLabel, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QGridLayout, QLabel, QVBoxLayout, QWidget
 
+from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.dirtools import DataFileDirs
+
+_logger = initLogger('viewer_theme')
 
 
 def midnightViewerTheme() -> str:
@@ -24,22 +27,75 @@ def midnightViewerTheme() -> str:
     return name
 
 
-def styleViewerWelcome(window, setupSummary=None):
-    """Style napari's native drop target while its canvas is empty."""
+def _welcomeWidgets(window):
+    """napari's welcome widget(s) of this window, whichever way this napari
+    version holds them: ``QtViewer._welcome_widget`` is the widget itself in
+    some releases and an overlay containing it in others."""
+    found = []
+
+    def consider(widget):
+        if widget is None or widget in found:
+            return
+        if type(widget).__name__ == 'QtWelcomeWidget':
+            found.append(widget)
+            return
+        finder = getattr(widget, 'findChildren', None)
+        if callable(finder):
+            for child in finder(QWidget):
+                if type(child).__name__ == 'QtWelcomeWidget' and child not in found:
+                    found.append(child)
+
     viewer = getattr(window, '_qt_viewer', None)
-    welcome = getattr(viewer, '_welcome_widget', None)
-    if welcome is None:
+    consider(getattr(viewer, '_welcome_widget', None))
+    if not found:
+        consider(viewer)
+        consider(getattr(window, '_qt_window', None))
+    return found
+
+
+def _hideLayoutWidgets(layout):
+    """Hide every widget a layout holds, in nested layouts too."""
+    if layout is None:
         return
-    logo = welcome.findChild(QLabel, 'logo_silhouette')
-    if logo is None:
-        return
-    # Keep napari's overlay as the drop target. Its shortcut and tip labels
-    # are refreshed internally whenever the layer list becomes empty.
+    for index in range(layout.count()):
+        item = layout.itemAt(index)
+        if item.widget() is not None:
+            item.widget().hide()
+        elif item.layout() is not None:
+            _hideLayoutWidgets(item.layout())
+
+
+def styleViewerWelcome(window, setupSummary=None):
+    """Put the ImSwitch mark on napari's drop target while its canvas is
+    empty. Never raises: a napari whose welcome screen is built differently
+    keeps its own, and the log says so."""
+    try:
+        welcomes = _welcomeWidgets(window)
+        for welcome in welcomes:
+            _styleWelcomeWidget(welcome, setupSummary)
+        if not welcomes:
+            _logger.warning('The empty-viewer mark could not be applied: this napari '
+                            f'({_napariVersion()}) has no welcome widget where it was looked for.')
+    except Exception as error:
+        _logger.warning(f'The empty-viewer mark could not be applied on napari '
+                        f'{_napariVersion()}: {type(error).__name__}: {error}')
+
+
+def _napariVersion():
+    try:
+        import napari
+        return napari.__version__
+    except Exception:
+        return 'unknown version'
+
+
+def _styleWelcomeWidget(welcome, setupSummary):
+    # Keep napari's overlay as the drop target; only what it shows changes.
+    # Its own labels stay hidden: napari refreshes their text, not their
+    # visibility, when the layer list becomes empty again.
     grid = welcome.layout()
-    for index in range(grid.count()):
-        widget = grid.itemAt(index).widget()
-        if widget is not None:
-            widget.hide()
+    _hideLayoutWidgets(grid)
+    logo = QLabel()
 
     panel = QWidget()
     panel.setStyleSheet("background: transparent;")
@@ -69,7 +125,12 @@ def styleViewerWelcome(window, setupSummary=None):
             label.setStyleSheet(f'background: transparent; color: {color}; font-size: 15px;')
             layout.addWidget(label)
     layout.addStretch()
-    grid.addWidget(panel, 0, 0)
+    if isinstance(grid, QGridLayout):
+        grid.addWidget(panel, 0, 0)
+    elif grid is not None:
+        grid.addWidget(panel)
+    else:
+        QVBoxLayout(welcome).addWidget(panel)
     welcome.setStyleSheet(
         'QtWelcomeWidget { background-color: #0B1929; }'
         'QtWelcomeWidget[drag="true"] { background-color: #253F59; }'
