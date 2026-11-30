@@ -380,6 +380,9 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             layerPerDetector=setting('layerPerDetector', False),
             removeStaleLayers=setting('removeStaleLayers', False),
             snapshotWarnMB=setting('snapshotWarnMB', DEFAULT_SNAPSHOT_WARN_MB),
+            # Whether a camera is acquiring now: live view on and the camera
+            # ticked under "Acquire with", or a recording using it.
+            isAcquiring=getattr(self._master.detectorsManager, 'isDetectorLeased', None),
         )
 
     def _onFollowToggled(self, on):

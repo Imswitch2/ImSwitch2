@@ -367,9 +367,8 @@ Which detectors have a live layer
   colours and levels, and is drawn at half its opacity.  A line in the log says
   what was dropped.  A free-running camera streaming its own live view is not
   made stale by a scan it is not in.
-  A camera whose live view was stopped (or that was unticked under *Acquire
-  with*) is not streaming -- its last frame is more than two seconds old --
-  and becomes stale like any other detector.
+  A camera whose live view was stopped, or that was unticked under *Acquire
+  with*, is not acquiring and becomes stale like any other detector.
 * A stale layer comes back to full strength with the detector's next frame.
   **Remove stale** (next to **Lock image**) deletes stale layers; a removed
   layer comes back, with its colours and levels, at the detector's next frame.

@@ -164,31 +164,41 @@ def test_an_unknown_detector_is_handled():
     assert LayerAction('create', 'Extra') in model.removeStale() + [LayerAction('create', 'Extra')]
 
 
-def test_a_camera_whose_live_view_was_stopped_goes_stale_and_comes_back_with_a_frame():
-    """Seen on a rig: live view stopped, the camera unticked, a scan run --
-    and the camera's layer stayed as if it were streaming."""
-    from imswitch.imcontrol.model.live_layers import LiveLayerModel, STREAMING_GRACE_S
+def test_a_camera_that_is_not_acquiring_goes_stale_and_comes_back_with_a_frame():
+    """Seen on a rig: live view stopped, the camera unticked under "Acquire
+    with", a scan run -- and the camera's layer stayed as if it were
+    streaming. Whether it is acquiring is what the detectors manager says."""
+    from imswitch.imcontrol.model.live_layers import LiveLayerModel
 
-    now = [100.0]
-    model = LiveLayerModel({'Camera': False, 'APDred': True}, clock=lambda: now[0])
+    acquiring = {'Camera'}
+    model = LiveLayerModel({'Camera': False, 'APDred': True},
+                           isAcquiring=lambda name: name in acquiring)
     model.frame('Camera', shape=(64, 64))                 # free-running live view
-    now[0] += STREAMING_GRACE_S + 5                       # ... stopped a while ago
+    acquiring.clear()                                     # live view off, or unticked
     model.runStarting()
-    actions = _kinds(model.iterationParticipants(['APDred']))
-    assert ('mark_stale', 'Camera') in actions
+    assert ('mark_stale', 'Camera') in _kinds(model.iterationParticipants(['APDred']))
     assert model.state('Camera') is LayerState.STALE
 
     assert _kinds(model.frame('Camera', shape=(64, 64))) == [('unmark_stale', 'Camera')]
     assert model.state('Camera') is not LayerState.STALE
 
 
-def test_a_camera_still_streaming_within_the_grace_time_is_left_alone():
-    from imswitch.imcontrol.model.live_layers import LiveLayerModel, STREAMING_GRACE_S
+def test_a_camera_that_is_acquiring_is_left_alone_however_slow_it_is():
+    from imswitch.imcontrol.model.live_layers import LiveLayerModel
 
-    now = [100.0]
-    model = LiveLayerModel({'Camera': False, 'APDred': True}, clock=lambda: now[0])
+    now = [0.0]
+    model = LiveLayerModel({'Camera': False, 'APDred': True}, clock=lambda: now[0],
+                           isAcquiring=lambda name: name == 'Camera')
     model.frame('Camera', shape=(64, 64))
-    now[0] += STREAMING_GRACE_S / 2
+    now[0] += 3600                                        # a very long exposure
     model.runStarting()
     assert ('mark_stale', 'Camera') not in _kinds(model.iterationParticipants(['APDred']))
     assert model.state('Camera') is LayerState.LIVE
+
+
+def test_the_image_controller_asks_the_detectors_manager():
+    import inspect
+    from imswitch.imcontrol.controller.controllers.ImageController import ImageController
+
+    assert "isAcquiring=getattr(self._master.detectorsManager, 'isDetectorLeased', None)" \
+        in inspect.getsource(ImageController._makeLiveLayerModel)

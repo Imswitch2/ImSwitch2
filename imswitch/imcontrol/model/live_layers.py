@@ -17,9 +17,10 @@ The rule, as an operator sees it
   shape; a detector with a layer that is *not* in the scan becomes
   **stale**: its layer keeps only the plane it shows (no slider left over)
   and is drawn at half its opacity. It is not deleted.
-  The exception is a camera that is streaming its own live view at that
-  moment: its frames keep coming, so it stays as it is. A camera whose live
-  view was stopped is not streaming and becomes stale like the others.
+  The exception is a camera that is acquiring at that moment (live view on
+  and the camera ticked under *Acquire with*, or a recording using it): its
+  frames keep coming, so it stays as it is. A camera whose live view was
+  stopped, or that was unticked, becomes stale like the others.
 * A stale layer comes back to full strength with the detector's next frame.
   It goes only when the user removes it (Remove stale) or when the setup
   says to remove stale layers automatically (``viewer.removeStaleLayers``).
@@ -90,8 +91,6 @@ class DetectorRecord:
     scale: Optional[tuple] = None
     plane: Optional[tuple] = None
     geometry: Any = None
-    #: When its last frame reached the viewer (the model's clock); None: never.
-    lastFrameAt: Optional[float] = None
     #: Display properties to give the layer when it is created again after a
     #: removal (colormap, contrast_limits, gamma, opacity, blending, visible).
     display: dict = dataclasses.field(default_factory=dict)
@@ -108,13 +107,6 @@ class FollowState:
     offByUser: bool = False
 
 
-#: A camera counts as streaming its own live view while its last frame is no
-#: older than this (seconds). One that has stopped -- live view off, or
-#: unticked under "Acquire with" -- is made stale by a scan it is not in,
-#: like any other detector; one with a longer exposure than this is dimmed
-#: for a moment and comes back with its next frame.
-STREAMING_GRACE_S = 2.0
-
 #: Total size of locked images above which locking warns (MiB).
 DEFAULT_SNAPSHOT_WARN_MB = 1024
 
@@ -125,7 +117,7 @@ class LiveLayerModel:
     def __init__(self, detectors: dict, *, layerPerDetector: bool = False,
                  removeStaleLayers: bool = False,
                  snapshotWarnMB: float = DEFAULT_SNAPSHOT_WARN_MB,
-                 clock=time.time):
+                 clock=time.time, isAcquiring=None):
         """``detectors``: acquisition detector name -> whether a scan drives it."""
         self.records = {str(name): DetectorRecord(str(name), bool(scanDriven))
                         for name, scanDriven in dict(detectors).items()}
@@ -137,6 +129,9 @@ class LiveLayerModel:
         self.snapshots: list[Snapshot] = []
         self._participants: Optional[frozenset] = None
         self._clock = clock
+        #: ``detector name -> bool``: whether it is acquiring now (see
+        #: _isStreaming); None when nobody can say.
+        self._isAcquiring = isAcquiring
         if self.layerPerDetector:
             for record in self.records.values():
                 record.state = LayerState.LIVE
@@ -183,7 +178,6 @@ class LiveLayerModel:
         inScan = (self.runActive and self._participants is not None
                   and record.name in self._participants)
         record.state = LayerState.PARTICIPATING if inScan else LayerState.LIVE
-        record.lastFrameAt = self._clock()
         record.shape = None if shape is None else tuple(int(v) for v in shape)
         record.scale = None if scale is None else tuple(float(v) for v in scale)
         record.plane = None if plane is None else tuple(int(v) for v in plane)
@@ -241,11 +235,16 @@ class LiveLayerModel:
         return actions
 
     def _isStreaming(self, record) -> bool:
-        """ Whether frames of this detector are arriving now, judged by the
-        age of its last one (see STREAMING_GRACE_S). """
-        if record.lastFrameAt is None:
-            return False
-        return (self._clock() - record.lastFrameAt) <= STREAMING_GRACE_S
+        """ Whether this detector is acquiring right now, as the detectors
+        manager says (live view on and the detector ticked under *Acquire
+        with*, or a recording using it). A model that was given no way to
+        ask assumes it is. """
+        if self._isAcquiring is None:
+            return True
+        try:
+            return bool(self._isAcquiring(record.name))
+        except Exception:
+            return True
 
     def runEnded(self) -> list:
         self.runActive = False
