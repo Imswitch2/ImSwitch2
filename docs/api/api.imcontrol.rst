@@ -1089,7 +1089,7 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
-   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 5.0, badFramesToHold: int = 2, maxJumpUm: float = 1.0, holdOnImageChange: bool = False, maxJumpPx: float = 5.0) -> None
+   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 60.0, badFramesToHold: int = 2, maxJumpUm: float = 1.0, holdOnImageChange: bool = False, maxJumpPx: float = 5.0) -> None
 
       Consecutive trustworthy frames needed to leave 'holding', how
       long to hold before giving up to 'lost', how many untrusted frames in

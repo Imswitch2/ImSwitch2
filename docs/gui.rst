@@ -873,7 +873,7 @@ next frame, so a single jump does not hold the lock.
 - If *Good frames* [5] frames in a row are usable, the lock is **Locked**
   again.  Here *No spot* and *Saturated* are judged slightly stricter (10 ×
   the noise, 1 %); the jump limit is unchanged.
-- If that has not happened within *Hold* [5 s], the lock is **Lost**.
+- If that has not happened within *Hold* [60 s], the lock is **Lost**.
 
 **While lost**  (Z does not move; setpoint and reference are kept)
 

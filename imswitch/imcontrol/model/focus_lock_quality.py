@@ -472,7 +472,11 @@ RELOCKING = 'relocking'
 @dataclass
 class SupervisorSettings:
     goodFramesToResume: int = 5     # consecutive trustworthy frames to leave holding
-    holdTimeoutS: float = 5.0       # holding longer than this -> lost
+    #: Holding longer than this -> lost. A minute: while holding nothing moves
+    #: and the setpoint is kept, so waiting costs nothing, whereas *lost* ends
+    #: the lock until someone (or the tiling) relocks it. A long stage move or
+    #: dirt passing under the spot must not end an unattended run.
+    holdTimeoutS: float = 60.0
     badFramesToHold: int = 2        # consecutive untrusted frames to enter holding
     maxJumpUm: float = 1.0          # spot movement (as Z) beyond what the last correction explains
     maxJumpPx: float = 5.0          # the same limit in rows, used while there is no calibration

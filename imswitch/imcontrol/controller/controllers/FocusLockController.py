@@ -1882,7 +1882,7 @@ class FocusLockController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def setFocusLockHoldSettings(self, goodFramesToResume: int = 5,
-                                 holdTimeoutS: float = 5.0, badFramesToHold: int = 2,
+                                 holdTimeoutS: float = 60.0, badFramesToHold: int = 2,
                                  maxJumpUm: float = 1.0, holdOnImageChange: bool = False,
                                  maxJumpPx: float = 5.0) -> None:
         """ Consecutive trustworthy frames needed to leave 'holding', how
