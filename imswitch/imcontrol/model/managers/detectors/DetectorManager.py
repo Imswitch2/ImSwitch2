@@ -382,7 +382,9 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.__forAcquisition = detectorInfo.forAcquisition
         self.__forFocusLock = detectorInfo.forFocusLock
-        self.__colormap = detectorInfo.colormap
+        # getattr: a detector description from a plugin or an older caller may
+        # not carry the field.
+        self.__colormap = getattr(detectorInfo, 'colormap', None)
         if not detectorInfo.forAcquisition and not detectorInfo.forFocusLock:
             raise ValueError('At least one of forAcquisition and forFocusLock must be set in'
                              ' DetectorInfo.')
