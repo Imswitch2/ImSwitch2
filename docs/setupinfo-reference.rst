@@ -1550,7 +1550,7 @@ See the bundled example configurations in
 
 * ``example_no_hardware.json`` — the default: mock cameras, rotators and
   stages plus a simulated galvo/APD point scanner on the ``Advanced`` panel
-  (``Galvo X``/``Galvo Y``, ``Mock APD`` with a ``mockSample``, ``Mock 488 laser``);
+  (``Galvo X``/``Galvo Y``, ``Mock point detector`` with a ``mockSample``, ``Mock 488 laser``);
   no physical hardware
 * ``example_mock.json`` — minimal mock camera + positioner
 * ``example_monalisa.json`` — MoNaLISA (parallelized RESOLFT) microscope:

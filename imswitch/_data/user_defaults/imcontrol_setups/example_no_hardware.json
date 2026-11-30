@@ -34,7 +34,7 @@
             "forAcquisition": true,
             "forFocusLock": false
         },
-        "Mock APD": {
+        "Mock point detector": {
             "managerName": "APDManager",
             "managerProperties": {
                 "ctrInputLine": "Dev1/ctr0",
