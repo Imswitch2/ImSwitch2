@@ -456,6 +456,12 @@ class RecordingWidget(Widget):
         for detectorName, detectorModel in detectorModels.items():
             self.detectorList.addItem(f'{detectorModel} ({detectorName})', detectorName)
 
+    def updateDetectorLabel(self, detectorName, detectorModel):
+        """Refresh the label without replacing the item or its selection state."""
+        index = self.detectorList.findData(detectorName)
+        if index >= 0:
+            self.detectorList.setItemText(index, f'{detectorModel} ({detectorName})')
+
     def setLasersList(self, laserModels):
         for laserName, _ in laserModels.items():
             self.lasersList.addItem(f'{laserName}', laserName)

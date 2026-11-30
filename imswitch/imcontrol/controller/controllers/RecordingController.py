@@ -366,8 +366,35 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         )
         self._refreshScanFilenameSuffixPreview()
 
+        self._deviceLifecycleListener = None
+        lifecycleService = getattr(self._master, 'deviceLifecycleService', None)
+        if lifecycleService is not None:
+            self._deviceLifecycleListener = self._deviceLifecycleChanged
+            lifecycleService.addListener(self._deviceLifecycleListener)
+
         # Register for unified state persistence (canonical name)
         getWidgetStatePersistence().register('Recording', self)
+
+    def _deviceLifecycleChanged(self, result):
+        """Lifecycle results arrive on the worker thread, including failures."""
+        names = tuple(
+            device_id.name
+            for device_id in getattr(result, 'affected_device_ids', ())
+            if getattr(device_id, 'kind', None) == 'detector'
+        )
+        if names:
+            self._invokeOnControllerThreadIfNeeded(
+                lambda: self._refreshReconnectedDetectorLabels(names)
+            )
+
+    def _refreshReconnectedDetectorLabels(self, names):
+        if self.__dict__.get('_shutdownRequested', False):
+            return
+        detectors = self._master.detectorsManager
+        known = set(detectors.getAllDeviceNames())
+        for name in names:
+            if name in known and detectors[name].forAcquisition:
+                self._widget.updateDetectorLabel(name, detectors[name].model)
 
     def openFolder(self):
         """ Opens current folder in File Explorer. """
@@ -3341,6 +3368,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return self.shutdownComplete()
 
         self._shutdownRequested = True
+        listener = self.__dict__.get('_deviceLifecycleListener')
+        if listener is not None:
+            self._master.deviceLifecycleService.removeListener(listener)
+            self._deviceLifecycleListener = None
         self.stopRequested = True
         self._recordingCycleTerminalHandled = False
         timer = self.__dict__.get('timer')

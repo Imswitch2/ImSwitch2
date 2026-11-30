@@ -1,4 +1,4 @@
-from qtpy import QtCore
+from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.model.devices import DeviceLifecycleAction
 
@@ -17,15 +17,17 @@ class _LifecycleWorker(QtCore.QThread):
     sigCompleted = QtCore.Signal(object)
     sigFailed = QtCore.Signal(str)
 
-    def __init__(self, lifecycleService, hardware_id, action=DeviceLifecycleAction.RECONNECT):
+    def __init__(self, lifecycleService, hardware_id, action=DeviceLifecycleAction.RECONNECT, *, confirmed_shared_recovery=False):
         super().__init__()
         self._lifecycleService = lifecycleService
         self._hardwareId = hardware_id
         self._action = DeviceLifecycleAction(action)
+        self._confirmedSharedRecovery = confirmed_shared_recovery
 
     def run(self):
         try:
-            result = getattr(self._lifecycleService, self._action.value)(self._hardwareId)
+            kwargs = {'confirmed_shared_recovery': True} if self._confirmedSharedRecovery else {}
+            result = getattr(self._lifecycleService, self._action.value)(self._hardwareId, **kwargs)
         except Exception as exc:
             self.sigFailed.emit(str(exc))
         else:
@@ -109,9 +111,27 @@ class HardwareStatusController(ImConWidgetController):
         if worker is not None and worker.isRunning():
             return
 
+        confirmed = False
+        group_query = getattr(lifecycleService, 'sharedReconnectDeviceIds', None)
+        group = group_query(hardware_id) if action is DeviceLifecycleAction.RECONNECT and callable(group_query) else ()
+        if group:
+            names = ', '.join(device.name for device in group)
+            answer = QtWidgets.QMessageBox.question(
+                self._widget, 'Reconnect Hamamatsu cameras?',
+                'Hamamatsu cameras share a DCAM session. Reconnecting requires temporarily '
+                'disconnecting and reconnecting all Hamamatsu cameras.\n\n'
+                f'Affected cameras: {names}\n\nCurrent camera settings will be restored where possible. '
+                'Acquisition must be stopped and will remain stopped.',
+                QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel,
+                QtWidgets.QMessageBox.Cancel,
+            )
+            if answer != QtWidgets.QMessageBox.Ok:
+                return
+            confirmed = True
         self._reconnectMessage = ""
         self._widget.setReconnectBusy(True, _BUSY_TEXT[action])
-        worker = _LifecycleWorker(lifecycleService, hardware_id, action)
+        worker = _LifecycleWorker(lifecycleService, hardware_id, action,
+                                  confirmed_shared_recovery=confirmed)
         self._reconnectWorker = worker
         worker.sigCompleted.connect(self._reconnectCompleted)
         worker.sigFailed.connect(

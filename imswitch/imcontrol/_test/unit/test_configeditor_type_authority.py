@@ -27,6 +27,7 @@ from imswitch.imcontrol.model.configeditor.schemas import (
 
 pytest.importorskip("PyQt5")
 
+from PyQt5.QtCore import Qt  # noqa: E402
 from PyQt5.QtTest import QTest  # noqa: E402
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLineEdit  # noqa: E402
 
@@ -716,3 +717,57 @@ class TestTemplateNestedContainers:
         applied = _round_trip(property_editor, "detectors", "cam",
                               {"managerName": "TISManager", "managerProperties": {"cameraListIndex": 0}})
         assert applied["managerProperties"] == {"cameraListIndex": 0, "tis": {}}
+
+
+def test_hamamatsu_identity_fields_round_trip_as_strings(property_editor):
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': {
+        'cameraListIndex': 0, 'hamamatsu': {},
+        'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123',
+    }}
+    assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
+    for key in ('cameraModel', 'cameraSerialNumber'):
+        assert ('props', key) in property_editor._field_widgets
+        assert ('raw_prop', key) not in property_editor._field_widgets
+    _type(property_editor._field_widgets[('props', 'cameraSerialNumber')], '00042')
+    assert _apply(property_editor)['managerProperties']['cameraSerialNumber'] == '00042'
+
+
+@pytest.mark.parametrize('selectors, valid', [
+    ({'cameraListIndex': 0}, True),
+    ({'cameraListIndex': 'mock'}, True),
+    ({'cameraModel': 'C13440-20CU'}, True),
+    ({'cameraSerialNumber': '00123'}, True),
+    ({'cameraListIndex': '', 'cameraSerialNumber': '00123'}, True),
+    ({'cameraListIndex': None, 'cameraModel': 'C13440-20CU'}, True),
+    ({'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123'}, True),
+    ({}, False),
+    ({'cameraListIndex': '', 'cameraModel': '  ', 'cameraSerialNumber': ''}, False),
+])
+def test_hamamatsu_requires_one_selector(property_editor, selectors, valid):
+    from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
+    schema = editor._plugin_schema_for_manager('HamamatsuManager')
+    props = {'hamamatsu': {}, **selectors}
+    assert (not validate_manager_properties(schema, props)) == valid
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': props}
+    assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
+    warning = property_editor._val_lbl.text()
+    assert ('at least one of Camera List Index' not in warning) == valid
+    assert 'Required: Camera List Index' not in warning
+    field = property_editor._field_defs[('props', 'cameraListIndex')]
+    assert not field['req']
+    if 'cameraListIndex' not in selectors:
+        assert not property_editor._field_widgets[('props', 'cameraListIndex')]._w.text()
+
+
+def test_hamamatsu_clear_index_in_editor(property_editor):
+    from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': {
+        'cameraListIndex': 0, 'cameraSerialNumber': '00123', 'hamamatsu': {},
+    }}
+    _round_trip(property_editor, 'detectors', 'cam', device)
+    fw = property_editor._field_widgets[('props', 'cameraListIndex')]
+    fw._w.selectAll()
+    QTest.keyClick(fw._w, Qt.Key_Backspace)
+    props = _apply(property_editor)['managerProperties']
+    assert props.get('cameraListIndex') in (None, '')
+    assert not validate_manager_properties(editor._plugin_schema_for_manager('HamamatsuManager'), props)

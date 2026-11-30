@@ -1,21 +1,76 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
+  "anyOf": [
+    {
+      "properties": {
+        "cameraListIndex": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "pattern": "\\S",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "required": [
+        "cameraListIndex"
+      ]
+    },
+    {
+      "properties": {
+        "cameraModel": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cameraModel"
+      ]
+    },
+    {
+      "properties": {
+        "cameraSerialNumber": {
+          "pattern": "\\S",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cameraSerialNumber"
+      ]
+    }
+  ],
   "properties": {
     "cameraListIndex": {
-      "description": "Index of the camera in the DCAM-enumerated list (0-based), or any string to force the mock fallback. Shipped setups use both; nothing narrower is accepted.",
+      "description": "Optional 0-based DCAM index, used directly or as fallback if identity matching fails. Leave empty for identity-only selection. Explicit mock strings force simulation.",
+      "examples": [
+        0
+      ],
       "type": [
         "integer",
-        "string"
+        "string",
+        "null"
       ],
       "x-imswitch-kind": [
         "integer",
         "string"
       ],
       "x-imswitch-source": [
-        "code:required",
-        "example:integer",
-        "example:string",
+        "code:default:string",
+        "code:optional(get)",
+        "override"
+      ]
+    },
+    "cameraModel": {
+      "description": "Optional exact DCAM model name, e.g. ``\"C13440-20CU\"``.",
+      "type": "string",
+      "x-imswitch-kind": "string",
+      "x-imswitch-source": [
+        "code:default:string",
+        "code:optional(get)",
         "override"
       ]
     },
@@ -25,6 +80,16 @@
       "x-imswitch-source": [
         "code:optional(get)",
         "example:number"
+      ]
+    },
+    "cameraSerialNumber": {
+      "description": "Optional DCAM camera ID/serial number, e.g. ``\"001234\"`` or ``\"S/N: 001234\"``. Use a string to preserve leading zeros.",
+      "type": "string",
+      "x-imswitch-kind": "string",
+      "x-imswitch-source": [
+        "code:default:string",
+        "code:optional(get)",
+        "override"
       ]
     },
     "hamamatsu": {
@@ -57,7 +122,6 @@
     }
   },
   "required": [
-    "cameraListIndex",
     "hamamatsu"
   ],
   "title": "HamamatsuManager managerProperties",

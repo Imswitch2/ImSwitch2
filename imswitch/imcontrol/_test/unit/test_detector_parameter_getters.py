@@ -197,3 +197,25 @@ def test_a_script_can_change_the_exposure_and_restore_it(settings, qtbot):
     assert outcome['during'] == 10
     assert outcome['after'] == 100
     assert detectorsManager.getDevice('Camera').parameters['exposure'].value == 100
+
+
+def test_detector_label_refresh_preserves_settings_selection(settings):
+    controller, _ = settings
+    widget = controller._widget
+    combo = widget.detectorList
+    combo.addItem('Other (Other)', 'Other')
+    original_index = combo.currentIndex()
+    original_data = combo.currentData()
+    changes = []
+    widget.sigDetectorChanged.connect(changes.append)
+
+    widget.updateDetectorLabel('Camera', 'MOCK (real camera not connected)')
+    widget.updateDetectorLabel('Other', 'C15440')
+    widget.updateDetectorLabel('Unknown', 'ignored')
+
+    assert combo.count() == 2
+    assert combo.itemText(combo.findData('Camera')) == 'MOCK (real camera not connected) (Camera)'
+    assert combo.itemText(combo.findData('Other')) == 'C15440 (Other)'
+    assert combo.currentIndex() == original_index
+    assert combo.currentData() == original_data
+    assert changes == []

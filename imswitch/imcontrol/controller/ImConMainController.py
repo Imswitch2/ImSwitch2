@@ -841,6 +841,14 @@ class ImConMainController(MainController):
         dialog.accept()
         self._restartAfterShutdown(setupChosen=True)
 
+    def _runtimeCameraIdentity(self, name):
+        """Config Studio consumes only cached identity, never camera commands."""
+        try:
+            manager = self.__masterController.detectorsManager[name]
+        except KeyError:
+            return None
+        return getattr(manager, 'currentCameraIdentity', None)
+
     def openConfigEditor(self):
         """ Open the Config Studio on this microscope's setup files.
 
@@ -860,6 +868,8 @@ class ImConMainController(MainController):
             editor = ConfigEditor(
                 start_folder=configfiletools.getSetupFilesDir(),
                 parent=self.__mainView,
+                runtime_setup_path=self.__activeSetupPath,
+                runtime_identity_provider=self._runtimeCameraIdentity,
             )
         except Exception as e:
             self.__logger.error(f'Failed to open the config editor: {e}', exc_info=True)
