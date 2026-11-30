@@ -6285,6 +6285,8 @@ class MainWindow(QMainWindow):
         # A name reused after a structural edit is not proof of physical identity.
         self._runtime_invalid_names = set()
         self.setWindowTitle("ImSwitch Config Studio")
+        from imswitch.imcommon.view.guitools.stylesheet import configEditorIcon
+        self.setWindowIcon(configEditorIcon())
         self.resize(1280, 780)
         self._data: dict = {}
         self._path: str = ""
@@ -8499,6 +8501,10 @@ def dark_theme(app, palette):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.view.guitools.stylesheet import (
+        applyApplicationIdentity, configEditorIcon)
+    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 
     # Apply dark theme with comprehensive styling
