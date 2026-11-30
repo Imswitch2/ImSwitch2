@@ -12,7 +12,11 @@ The Timelapse panel's "tiling" kind writes one folder per run::
 
 The manifest is rewritten after every timepoint, so an interrupted run lists
 fewer ``points`` than ``timepoints``; the rest are *missing*. A point whose
-tiling was stopped or failed is *incomplete*.
+tiling was stopped or failed is *incomplete*. A run that ended says how in
+``completion_outcome`` (``complete`` | ``stopped_early``), ``actual_timepoints``
+and, for a stop, ``stop_kind`` (``graceful``: the common Stop's first stage,
+``now``); a timelapse stopped early is the ``actual_timepoints`` it ran -- the
+planned ones after the stop are not missing points of it.
 
 This module is Qt-free and knows nothing about reconstructors:
 
@@ -94,6 +98,23 @@ class TimelapseTiling:
     started_utc: Optional[str]
     tiling_settings: Mapping[str, Any]
     points: Tuple[TimepointRecord, ...]
+    #: How the timelapse ended, from ``timelapse.json`` (the recordings'
+    #: vocabulary): ``completion_outcome`` ``complete`` | ``stopped_early``,
+    #: ``actual_timepoints`` run, ``stop_kind`` ``graceful`` (the common
+    #: Stop's first stage) or ``now``. ``None`` for a manifest written before
+    #: these were recorded, or by a run that has not ended.
+    completion_outcome: Optional[str] = None
+    actual_timepoints: Optional[int] = None
+    stop_kind: Optional[str] = None
+
+    @property
+    def stopped_after(self) -> Optional[int]:
+        """Timepoints run when the user stopped it gracefully, else None."""
+        if (self.completion_outcome == 'stopped_early' and self.stop_kind == 'graceful'
+                and self.actual_timepoints is not None
+                and 0 < self.actual_timepoints < self.planned):
+            return self.actual_timepoints
+        return None
 
     def counts(self) -> Dict[str, int]:
         out = {STATE_COMPLETE: 0, STATE_INCOMPLETE: 0, STATE_MISSING: 0}
@@ -108,6 +129,9 @@ class TimelapseTiling:
             parts.append(f'{counts[STATE_INCOMPLETE]} incomplete')
         if counts[STATE_MISSING]:
             parts.append(f'{counts[STATE_MISSING]} missing')
+        if self.completion_outcome == 'stopped_early' and self.actual_timepoints is not None:
+            how = 'by the user' if self.stop_kind == 'graceful' else 'now'
+            parts.append(f'stopped {how} after {self.actual_timepoints}')
         return ', '.join(parts)
 
 
@@ -171,10 +195,20 @@ def read_timelapse(path: Path | str) -> Optional[TimelapseTiling]:
     if planned < 1:
         return None
     root = manifest.parent
+    outcome = raw.get('completion_outcome')
+    outcome = outcome if outcome in ('complete', 'stopped_early') else None
+    actual = raw.get('actual_timepoints')
+    actual = actual if isinstance(actual, int) and not isinstance(actual, bool) and actual >= 0 else None
+    stop_kind = raw.get('stop_kind') if raw.get('stop_kind') in ('graceful', 'now') else None
+    # A timelapse stopped early is the timepoints it ran: those after the stop
+    # were never going to run, so they are not "missing" points of it.
+    listed = planned
+    if outcome == 'stopped_early' and actual is not None and 0 < actual < planned:
+        listed = actual
     interval = raw.get('interval_s')
     interval = float(interval) if isinstance(interval, (int, float)) and interval > 0 else None
     points: List[TimepointRecord] = []
-    for index in range(planned):
+    for index in range(listed):
         record = records.get(index)
         name = str((record or {}).get('folder') or _folder_name(index, planned))
         folder = root / name
@@ -203,6 +237,7 @@ def read_timelapse(path: Path | str) -> Optional[TimelapseTiling]:
         interval_s=interval, started_utc=str(started) if started else None,
         tiling_settings=dict(settings) if isinstance(settings, dict) else {},
         points=tuple(points),
+        completion_outcome=outcome, actual_timepoints=actual, stop_kind=stop_kind,
     )
 
 

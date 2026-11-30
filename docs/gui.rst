@@ -62,6 +62,12 @@ follows a scan ends with that scan.  **etSTED** / **etMonalisa** and
 aborted the triggered scan in flight, which finishes (first click) or stops now
 (second click) as a scan of its own.
 
+A timelapse ended by the first click says so in its files: every timepoint it
+recorded is complete, and its items (``recording:lapse_completion_outcome``,
+``recording:actual_timepoints``, ``recording:stop_kind``) or, for a timelapse of
+tilings, its ``timelapse.json`` record that it was stopped by the user after *M*
+of *N* timepoints, so ImProcess reads it as a valid series of *M*.
+
 An activity that has no unit to finish -- a *Number of frames*, *Time* or
 *Run until STOP* recording, which keeps the frames it has -- is stopped at once
 by the first click.  On the TriggerScope the board finishes the scan it is

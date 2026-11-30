@@ -13,6 +13,26 @@ WRITER_STATE_FINALIZED = "finalized"
 WRITER_STATE_UNKNOWN = "unknown"
 VALID_COMPLETION_OUTCOMES = frozenset({"complete", "stopped_early"})
 
+# A time lapse is stored one item per timepoint, and each item's own outcome
+# (``recording:completion_outcome`` with its frame and partition counts) says
+# whether *that timepoint* is complete. Whether the *lapse* ran all its
+# timepoints is a separate fact, recorded on its items with the same
+# vocabulary once the lapse has ended short of its plan:
+#: ``complete`` | ``stopped_early`` -- the lapse, not the item.
+LAPSE_OUTCOME_KEY = "recording:lapse_completion_outcome"
+#: Its plan: the lapse's timepoints (every item records it, from the start).
+LAPSE_PLANNED_KEY = "recording:num_timepoints"
+#: Timepoints the lapse recorded before it ended.
+LAPSE_ACTUAL_KEY = "recording:actual_timepoints"
+#: Why it ended early: ``graceful`` -- the common Stop's first stage: the
+#: timepoint in progress was finished, no further one started, so every
+#: recorded timepoint is complete and the lapse is valid, only shorter.
+#: A lapse stopped now, aborted or failed carries no stop kind: its last
+#: item says ``stopped_early`` itself, or the recording failed.
+LAPSE_STOP_KIND_KEY = "recording:stop_kind"
+STOP_KIND_GRACEFUL = "graceful"
+VALID_STOP_KINDS = frozenset({STOP_KIND_GRACEFUL})
+
 
 @dataclass(frozen=True)
 class RecordingLifecycleMarkers:
@@ -280,6 +300,11 @@ def normalize_recording_lifecycle(
                     )
                 )
     elif outcome == "stopped_early":
+        # A dataset is stopped_early only when it holds less than it planned.
+        # A complete timepoint of a lapse that was stopped gracefully after it
+        # stays "complete" here; the lapse's own shortfall is the separate
+        # LAPSE_OUTCOME_KEY (normalize_lapse_outcome), so this rule needs no
+        # exception for it.
         known_shortfall = False
         known_pair = False
         for name, planned, actual in count_pairs:
@@ -367,3 +392,71 @@ def normalize_recording_lifecycle(
         discarded_frames=discarded_frames,
         issues=tuple(issues),
     )
+
+
+@dataclass(frozen=True)
+class LapseOutcome:
+    """How a time lapse as a whole ended, from any one of its items."""
+
+    #: ``None`` (nothing recorded: read each item's own outcome),
+    #: ``complete`` or ``stopped_early``.
+    outcome: str | None = None
+    planned_timepoints: int | None = None
+    actual_timepoints: int | None = None
+    #: ``graceful`` or ``None``.
+    stop_kind: str | None = None
+    issues: tuple[LayoutIssue, ...] = ()
+
+    @property
+    def stopped_gracefully(self) -> bool:
+        """Stopped by the user after the timepoint in progress: the
+        ``actual_timepoints`` it holds are valid, the lapse is just shorter."""
+        return (
+            self.outcome == "stopped_early"
+            and self.stop_kind == STOP_KIND_GRACEFUL
+            and self.actual_timepoints is not None
+            and not any(issue.severity == "error" for issue in self.issues)
+        )
+
+
+def normalize_lapse_outcome(attrs: Mapping[str, Any]) -> LapseOutcome:
+    """The lapse-level outcome an item of a time lapse records, validated
+    with the rules :func:`normalize_recording_lifecycle` applies to one
+    dataset: ``complete`` means every planned timepoint was recorded,
+    ``stopped_early`` needs a known shortfall (actual < planned)."""
+    if not isinstance(attrs, Mapping):
+        raise TypeError("attrs must be a mapping")
+    attrs = flatten_acquisition_metadata(attrs)
+    issues: list[LayoutIssue] = []
+    outcome = _text(attrs.get(LAPSE_OUTCOME_KEY))
+    outcome = outcome.strip() or None if outcome is not None else None
+    planned = _read_count(attrs, LAPSE_PLANNED_KEY, issues, positive=True)
+    actual = _read_count(attrs, LAPSE_ACTUAL_KEY, issues, positive=False)
+    stop_kind = _text(attrs.get(LAPSE_STOP_KIND_KEY))
+    stop_kind = stop_kind.strip() or None if stop_kind is not None else None
+    if outcome is not None and outcome not in VALID_COMPLETION_OUTCOMES:
+        issues.append(LayoutIssue(
+            "error", "INVALID_COMPLETION_OUTCOME",
+            f"Unknown lapse completion outcome {outcome!r}", LAPSE_OUTCOME_KEY))
+    if stop_kind is not None and stop_kind not in VALID_STOP_KINDS:
+        issues.append(LayoutIssue(
+            "error", "INVALID_STOP_KIND", f"Unknown stop kind {stop_kind!r}",
+            LAPSE_STOP_KIND_KEY))
+    if outcome == "complete" and planned is not None and actual is not None \
+            and actual != planned:
+        issues.append(LayoutIssue(
+            "error", "COMPLETE_COUNT_MISMATCH",
+            f"Completed lapse has {actual} actual timepoints, expected {planned}",
+            LAPSE_ACTUAL_KEY))
+    if outcome == "stopped_early":
+        if actual is None or planned is None:
+            issues.append(LayoutIssue(
+                "warning", "EARLY_STOP_SHORTFALL_UNKNOWN",
+                "The lapse stopped early, but no planned/actual pair of "
+                "timepoints proves the shortfall", LAPSE_OUTCOME_KEY))
+        elif actual >= planned:
+            issues.append(LayoutIssue(
+                "error", "EARLY_STOP_COUNT_MISMATCH",
+                f"stopped_early lapse has {actual} actual timepoints, not fewer "
+                f"than the {planned} planned", LAPSE_ACTUAL_KEY))
+    return LapseOutcome(outcome, planned, actual, stop_kind, tuple(issues))

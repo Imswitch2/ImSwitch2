@@ -254,6 +254,11 @@ class SeriesInfo:
     issues: tuple[str, ...] = ()
     #: Members' headers were read (``False``: listed from a directory only).
     checked: bool = True
+    #: Stopped gracefully by the user after this many timepoints (``planned``
+    #: is still the plan): the series is valid, only shorter. ``None`` for
+    #: any other series -- one stopped now, aborted or failed shows that in
+    #: its members' states.
+    stopped_after: int | None = None
 
     def counts(self) -> dict[str, int]:
         out = {STATE_COMPLETE: 0, STATE_INCOMPLETE: 0, STATE_MISSING: 0}
@@ -267,6 +272,8 @@ class SeriesInfo:
         for state in (STATE_COMPLETE, STATE_INCOMPLETE, STATE_MISSING, STATE_UNKNOWN):
             if counts.get(state):
                 parts.append(f"{counts[state]} {state}")
+        if self.stopped_after is not None:
+            parts.append(f"stopped by the user after {self.stopped_after} of {self.planned}")
         return f"{self.name}: " + ", ".join(parts)
 
     def times_s(self) -> list[float | None]:
@@ -431,6 +438,7 @@ def _discover_tiling_timelapse(path: str, opened_as_series: bool) -> SeriesInfo 
         anchor=anchor, planned=series.planned, interval_s=series.interval_s,
         manifest=str(series.manifest), member_kind="tiling-manifest",
         opened_as_series=bool(opened_as_series or anchor is None),
+        stopped_after=series.stopped_after,
     )
 
 
@@ -451,6 +459,7 @@ def _discover_recording_lapse(path: str, dataset: str | None, *, deep: bool) -> 
             kind=KIND_RECORDING_LAPSE, name=index.name, members=members, anchor=anchor,
             planned=index.planned_count, interval_s=index.interval_s,
             detector=index.anchor_detector, checked=False,
+            stopped_after=index.stopped_after,
         )
     headers = ls.read_lapse_headers(index)
     belonging, _excluded = ls._members_of_this_lapse(index, headers)
@@ -459,6 +468,10 @@ def _discover_recording_lapse(path: str, dataset: str | None, *, deep: bool) -> 
     if not slots:
         return None
     last = max(slots)
+    if index.stopped_after is not None:
+        # As plan_time_lapse: the series is the timepoints it recorded.
+        last = index.stopped_after - 1
+        slots = {i: slot for i, slot in slots.items() if i <= last}
     actual = [by_index[i].started_at if i in by_index else None for i in range(last + 1)]
     planned = [by_index[i].planned_start if i in by_index else None for i in range(last + 1)]
 
@@ -489,6 +502,7 @@ def _discover_recording_lapse(path: str, dataset: str | None, *, deep: bool) -> 
         kind=KIND_RECORDING_LAPSE, name=index.name, members=tuple(members), anchor=anchor,
         planned=index.planned_count, interval_s=index.interval_s,
         detector=headers.detector, issues=issues,
+        stopped_after=index.stopped_after,
     )
 
 

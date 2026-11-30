@@ -2102,7 +2102,11 @@ points off the end of the stack. A point missing or incomplete in the middle
 of the lapse is always kept and marked, because every point sits at its
 recorded index: leaving one out would move every later point onto the wrong
 time. The stack ends at the last point recorded; points planned after a lapse
-was stopped are not in it.
+was stopped are not in it. A lapse stopped gracefully by the user
+(``recording:lapse_completion_outcome`` ``stopped_early`` with
+``recording:stop_kind`` ``graceful``) is read as the
+``recording:actual_timepoints`` it recorded -- all complete, no warning about
+missing points; the Results say it was stopped after *M* of *N*.
 
 Points that disagree on shape or data type -- an ROI or binning changed
 part-way -- are refused with a message naming the point, rather than stacked.

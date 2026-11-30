@@ -179,6 +179,10 @@ class _Run:
         self.thread: Optional[threading.Thread] = None
         self.cleanedUp = False
         self.message = ''
+        #: How the run ended, for its manifest: ``complete`` or
+        #: ``stopped_early``, with ``stopKind`` ``graceful`` / ``now``.
+        self.outcome: Optional[str] = None
+        self.stopKind = 'graceful'
 
 
 class TimelapseController(ImConWidgetController):
@@ -219,7 +223,7 @@ class TimelapseController(ImConWidgetController):
         self._commonStop = CommonStopMember(
             self, 'Timelapse', unit='timepoint',
             requestGraceful=self._stopForCommonStop,
-            requestNow=self._stopForCommonStop,
+            requestNow=self._stopNowForCommonStop,
             drives=True, alive=lambda: self.__dict__.get('_run') is not None,
             show=getattr(self._widget, 'setStopState', None))
         self._widget.sigStopTimelapse.connect(
@@ -313,6 +317,15 @@ class TimelapseController(ImConWidgetController):
 
     def _stopForCommonStop(self) -> bool:
         if self._run is not None:
+            self.stopTimelapse()
+        return True
+
+    def _stopNowForCommonStop(self) -> bool:
+        """The same stop; what the timepoint drives is stopped now by its
+        own participant. Remembered so the manifest says it was not graceful."""
+        run = self._run
+        if run is not None:
+            run.stopKind = 'now'
             self.stopTimelapse()
         return True
 
@@ -1023,10 +1036,14 @@ class TimelapseController(ImConWidgetController):
                     break
             else:
                 text = f'Done: {plan.timepoints}/{plan.timepoints} timepoints.'
+                run.outcome = 'complete'
+                self._writeManifest(run)
         except _Stopped:
             with run.wake:
                 done = run.done
             text = f'Stopped after {done}/{plan.timepoints} timepoints.'
+            run.outcome = 'stopped_early'
+            self._writeManifest(run)
         except Exception as error:
             self._logger.error('Timelapse of tilings failed', exc_info=True)
             text, isError = f'Failed: {error}', True
@@ -1049,6 +1066,14 @@ class TimelapseController(ImConWidgetController):
             'tiling_settings': _manifestTilingSettings(run.tilingSettings),
             'points': list(run.points),
         }
+        if getattr(run, 'outcome', None) is not None:
+            # How it ended, in the recordings' vocabulary: the timepoints it
+            # ran, and for a stop whether the user stopped it gracefully (the
+            # tiling in progress was finished up to its current tile) or now.
+            payload['completion_outcome'] = run.outcome
+            payload['actual_timepoints'] = len(run.points)
+            if run.outcome == 'stopped_early':
+                payload['stop_kind'] = getattr(run, 'stopKind', 'graceful')
         try:
             (run.folder / _MANIFEST_NAME).write_text(
                 json.dumps(payload, indent=2), encoding='utf-8')
