@@ -74,7 +74,7 @@ class PositionerWidget(Widget):
         self.pars['FineModeButton'].setChecked(True)
 
         stepModeStyle = """
-        QPushButton { padding: 2px 10px; border: 1px solid rgba(255,255,255,60); }
+        QPushButton { padding: 2px 6px; border: 1px solid rgba(255,255,255,60); }
         QPushButton#fineModeBtn { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
         QPushButton#coarseModeBtn { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
         QPushButton:hover { border: 1px solid rgba(255,255,255,120); }
@@ -95,19 +95,21 @@ class PositionerWidget(Widget):
         stepModeLayout.addWidget(self.pars['CoarseModeButton'], 1)
         self.pars['CoarseModeButton'].clicked.connect(lambda: self.sigStepModeChanged.emit(True))
         self.pars['FineModeButton'].clicked.connect(lambda: self.sigStepModeChanged.emit(False))
-        stepModeContainerLayout.addStretch(1)
         stepModeContainerLayout.addWidget(self.pars['StepModeWidget'], 1)
-        self.grid.addWidget(self.pars['StepModeContainer'], 0, 5)
+        # One shared Fine/Coarse state for the whole panel, centred over the
+        # step columns it governs (Fine over the step field, Coarse over its
+        # preview).
+        self.grid.addWidget(self.pars['StepModeContainer'], 0, 4, 1, 2)
 
         self.pars['ReferenceButton'] = guitools.BetterPushButton('Reference…')
         self.pars['ReferenceButton'].setIcon(instrumentIcon('stage'))
         self.pars['ReferenceButton'].setVisible(False)
         self.pars['ReferenceButton'].setEnabled(False)
-        self.grid.addWidget(self.pars['ReferenceButton'], 0, 4, alignment=QtCore.Qt.AlignRight)
+        self.grid.addWidget(self.pars['ReferenceButton'], 0, 1, 1, 3, alignment=QtCore.Qt.AlignRight)
         self.pars['ReferenceButton'].clicked.connect(self.sigReferenceClicked.emit)
 
         self.pars['SettingsButton'] = guitools.BetterPushButton('Settings', icon=instrumentIcon('settings'))
-        self.grid.addWidget(self.pars['SettingsButton'], 0, 6, alignment=QtCore.Qt.AlignRight)
+        self.grid.addWidget(self.pars['SettingsButton'], 0, 6, 1, 3, alignment=QtCore.Qt.AlignRight)
         self.pars['SettingsButton'].clicked.connect(self.sigSettingsClicked.emit)
 
     def addJoystick(self, pName):
@@ -127,24 +129,35 @@ class PositionerWidget(Widget):
             self.pars['Position' + parNameSuffix] = QtWidgets.QLabel(f'<strong>{0:.2f} {unit}</strong>')
             self.pars['UpButton' + parNameSuffix] = guitools.BetterPushButton('+')
             self.pars['DownButton' + parNameSuffix] = guitools.BetterPushButton('-')
+            # "Fine Step" is the header toggle's job now; the label stays (it
+            # greys with the mode) but takes no cell.
             self.pars['FineStepLabel' + parNameSuffix] = QtWidgets.QLabel('Fine Step')
+            self.pars['FineStepLabel' + parNameSuffix].setVisible(False)
             self.pars['StepEdit' + parNameSuffix] = QtWidgets.QLineEdit('25' if positionerName == 'Stage' else '0.05')
+            self.pars['StepEdit' + parNameSuffix].setToolTip('Fine step')
+            self.pars['StepEdit' + parNameSuffix].setMinimumWidth(48)
+            # The unit is the suffix of the step field, not a column.
+            self.pars['StepUnit' + parNameSuffix] = QtWidgets.QLabel(f' {unit}')
             self.pars['StepValuesWidget' + parNameSuffix] = QtWidgets.QWidget()
             stepValuesLayout = QtWidgets.QHBoxLayout(self.pars['StepValuesWidget' + parNameSuffix])
             stepValuesLayout.setContentsMargins(0, 0, 0, 0)
-            stepValuesLayout.setSpacing(6)
-            self.pars['CoarseStepPreview' + parNameSuffix] = QtWidgets.QLabel()
-            self.pars['StepUnit' + parNameSuffix] = QtWidgets.QLabel(f' {unit}')
+            stepValuesLayout.setSpacing(2)
             stepValuesLayout.addWidget(self.pars['StepEdit' + parNameSuffix], 1)
-            stepValuesLayout.addWidget(self.pars['CoarseStepPreview' + parNameSuffix], 1)
+            stepValuesLayout.addWidget(self.pars['StepUnit' + parNameSuffix])
+            self.pars['CoarseStepPreview' + parNameSuffix] = QtWidgets.QLabel()
+            self.pars['CoarseStepPreview' + parNameSuffix].setToolTip('Coarse step')
+            self.pars['Position' + parNameSuffix].setMinimumWidth(
+                self.pars['Position' + parNameSuffix].fontMetrics().horizontalAdvance(f'-0000.00 {unit}') + 8)
+            self.pars['Position' + parNameSuffix].setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
 
+            # One row per axis, the same columns for every positioner:
+            # name | position (with unit) | + | - | fine step (unit) | coarse step | speed...
             self.grid.addWidget(self.pars['Label' + parNameSuffix], self.numPositioners, 0)
             self.grid.addWidget(self.pars['Position' + parNameSuffix], self.numPositioners, 1)
             self.grid.addWidget(self.pars['UpButton' + parNameSuffix], self.numPositioners, 2)
             self.grid.addWidget(self.pars['DownButton' + parNameSuffix], self.numPositioners, 3)
-            self.grid.addWidget(self.pars['FineStepLabel' + parNameSuffix], self.numPositioners, 4)
-            self.grid.addWidget(self.pars['StepValuesWidget' + parNameSuffix], self.numPositioners, 5)
-            self.grid.addWidget(self.pars['StepUnit' + parNameSuffix], self.numPositioners, 6)
+            self.grid.addWidget(self.pars['StepValuesWidget' + parNameSuffix], self.numPositioners, 4)
+            self.grid.addWidget(self.pars['CoarseStepPreview' + parNameSuffix], self.numPositioners, 5)
 
             self.pars['UpButton' + parNameSuffix].clicked.connect(
                 lambda *args, axis=axis: self.sigStepUpClicked.emit(positionerName, axis)
@@ -163,10 +176,17 @@ class PositionerWidget(Widget):
                 self.pars['ButtonSpeedEnter'] = guitools.BetterPushButton('Enter', icon=instrumentIcon('apply'))
                 self.pars['SpeedEdit'] = QtWidgets.QLineEdit('1000')
                 self.pars['SpeedUnit'] = QtWidgets.QLabel(f' {unit}/s')
-                self.grid.addWidget(self.pars['Speed'], self.numPositioners, 7)
-                self.grid.addWidget(self.pars['SpeedEdit'], self.numPositioners, 10)
-                self.grid.addWidget(self.pars['SpeedUnit'], self.numPositioners, 11)
-                self.grid.addWidget(self.pars['ButtonSpeedEnter'], self.numPositioners, 12)
+                speedHost = QtWidgets.QWidget()
+                speedLayout = QtWidgets.QHBoxLayout(speedHost)
+                speedLayout.setContentsMargins(0, 0, 0, 0)
+                speedLayout.setSpacing(2)
+                speedLayout.addWidget(self.pars['SpeedEdit'], 1)
+                speedLayout.addWidget(self.pars['SpeedUnit'])
+                self.pars['SpeedEdit'].setMinimumWidth(48)
+                self.pars['SpeedHost'] = speedHost
+                self.grid.addWidget(self.pars['Speed'], self.numPositioners, 6)
+                self.grid.addWidget(speedHost, self.numPositioners, 7)
+                self.grid.addWidget(self.pars['ButtonSpeedEnter'], self.numPositioners, 8)
                 self.pars['ButtonSpeedEnter'].clicked.connect(lambda *args: self.sigsetSpeedClicked.emit())
 
             self.numPositioners += 1
@@ -475,6 +495,7 @@ class PositionerWidget(Widget):
                 suffix = self._getParNameSuffix(positionerName, axis)
                 self.pars['FineStepLabel' + suffix].setStyleSheet(fineStyle)
                 self.pars['StepEdit' + suffix].setStyleSheet(fineStyle)
+                self.pars['StepUnit' + suffix].setStyleSheet(fineStyle)
                 self.pars['CoarseStepPreview' + suffix].setStyleSheet(coarseStyle)
 
     def _formatStepValue(self, value):

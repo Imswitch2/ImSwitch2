@@ -1134,6 +1134,14 @@ a scan or via this widget.  The widget shows current positions and
 provides step controls; the scripting module exposes the same
 functions for automated routines.
 
+Each axis is one row: its name, the position with its unit (*12.50 µm*), the
+**+** and **-** buttons, the **fine step** (unit beside the field) and the
+resulting **coarse step**.  The **Fine** / **Coarse** switch above the step
+columns is one setting for the whole panel: it decides which of the two the
+**+** and **-** buttons and the keyboard jog shortcuts move by, and the
+*Positioner: toggle coarse/fine* shortcut flips it.  A positioner with a speed
+setting shows it at the end of its row.
+
 .. image:: ./images/auto/PositionerWidget.png
    :align: center
    :width: 454px
@@ -1434,7 +1442,12 @@ Every variant has one row per positioner with ``forScanning: true``: **Size
 (µm)**, **Step size (µm)**, **Center (µm)** and the resulting **Pixels (#)**.
 The dimension selectors on the right set which positioner is the first (pixel),
 second (line) and third (slice) scan axis; a positioner not chosen for any
-dimension is moved to its **Center** before the scan starts.  **Run Scan**
+dimension is moved to its **Center** before the scan starts.  The Advanced
+variant adds an **Order** column (forward, serpentine, interleaved; see
+:doc:`advanced-scanning`) on setups that scan with the ``BetaScanDesigner``;
+on any other scan designer the column is not shown and every axis scans
+forward (a saved scan that names another order is loaded as forward, with a
+line in the log).  **Run Scan**
 starts one scan and is greyed out while it runs; with **Repeat** ticked the scan
 starts again each time it ends, until **Repeat** is unticked.  **Stop** (beside
 **Run Scan**, enabled while a scan runs) is the common Stop (see

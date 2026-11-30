@@ -7,6 +7,20 @@ Unreleased
 
 **Changes**
 
+- **Advanced scan: no Order column where it cannot work.**  Orders other
+  than forward are only played by the ``BetaScanDesigner``.  On any other scan
+  designer the column (header and cells) is now hidden instead of greyed out;
+  every axis scans forward, and a saved scan naming another order loads as
+  forward with one log line per axis.  With the Beta designer nothing changes.
+  Nothing sent to hardware changes.
+
+- **Positioner panel: one row, no unit column, Fine and Coarse apart.**  The
+  unit is now the suffix of the step (and speed) field instead of a column of
+  its own, the *Fine Step* label is gone (the Fine / Coarse switch sits over
+  the fine-step and coarse-step columns, still one shared setting), and the
+  panel uses 9 grid columns instead of 13.  All widget attributes, signals
+  and shortcuts are unchanged.
+
 - **Focus lock: settings behind the gear; gains with a unit.**  The gear
   next to *Stop Cam* opens one non-modal settings window with *Calibration*
   (From, To, Calib, See calib), *Hold and relock* and *Options* (Two foci,
