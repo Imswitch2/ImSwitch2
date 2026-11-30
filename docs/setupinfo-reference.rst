@@ -501,7 +501,7 @@ hands its designers a fixed set of parameters.  The shipped setups use:
   ``SimpleMoNaLISA`` cloak uses the same Advanced frontend/backend with
   ``BetaScanDesigner`` + ``AdvancedScanTTLCycleDesigner``.
 
-**Example** (Base scan, from ``example_no_hardware.json``):
+**Example** (Base scan, as the old ``example_no_hardware.json`` had it):
 
 .. code-block:: json
 
@@ -1556,7 +1556,10 @@ Complete examples
 See the bundled example configurations in
 ``~/ImSwitchConfig/imcontrol_setups/`` (created on first launch):
 
-* ``example_no_hardware.json`` — mock devices, no physical hardware
+* ``example_no_hardware.json`` — the default: mock cameras, rotators and
+  stages plus a simulated galvo/APD point scanner on the ``Advanced`` panel
+  (``Galvo X``/``Galvo Y``, ``Mock point detector`` with a ``mockSample``, ``Mock 488 laser``);
+  no physical hardware
 * ``example_mock.json`` — minimal mock camera + positioner
 * ``example_monalisa.json`` — MoNaLISA (parallelized RESOLFT) microscope:
   two Hamamatsu cameras, stage scanning with ``BetaScanDesigner`` on the

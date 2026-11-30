@@ -10,7 +10,11 @@ named by its path relative to the folder, e.g.
 mock/point_scanning/simple_mock_setup.json.
 
 example_no_hardware.json   The default: preselected on a first start, and the
-                           only setup at the top. Runs without hardware.
+                           only setup at the top. Runs without hardware: two
+                           mock cameras, rotators and stages, and a simulated
+                           point scanner (galvo X/Y, an APD imaging a virtual
+                           sample, one laser) on the Advanced Scan panel, which
+                           opens with a scan you can Run as it stands.
 
 mock/<modality>/           Hardware-free setups: simulated cameras, stages,
                            lasers and NI-DAQ, for trying ImSwitch and for tests.
