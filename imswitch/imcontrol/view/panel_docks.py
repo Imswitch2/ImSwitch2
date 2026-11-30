@@ -15,7 +15,7 @@ from typing import Optional
 
 from pyqtgraph.dockarea import Dock
 from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.imcommon.view.guitools.docks import titledDock
+from imswitch.imcommon.view.guitools.docks import panelIcon, titledDock
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.model import panels
@@ -282,6 +282,7 @@ class AddPanelDialog(QtWidgets.QDialog):
             status = (self._ACTION_TEXT[availability.action] if availability.possible
                       else availability.reason)
             item = QtWidgets.QTreeWidgetItem([spec.displayName, status])
+            item.setIcon(0, panelIcon(spec.displayName))
             item.setData(0, QtCore.Qt.UserRole, spec.key)
             tip = availability.reason or status
             item.setToolTip(0, tip)
