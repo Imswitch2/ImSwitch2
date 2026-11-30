@@ -74,11 +74,23 @@ def styleViewerWelcome(window, setupSummary=None):
         for welcome in welcomes:
             _styleWelcomeWidget(welcome, setupSummary)
         if not welcomes:
-            _logger.warning('The empty-viewer mark could not be applied: this napari '
-                            f'({_napariVersion()}) has no welcome widget where it was looked for.')
+            _warnOnce(
+                f'The ImSwitch mark on the empty viewer needs napari 0.7.1 or newer: this '
+                f'napari ({_napariVersion()}) draws its welcome screen inside the canvas, '
+                f'where it cannot be replaced. Update with: pip install -U "napari>=0.7.1,<0.8"')
     except Exception as error:
-        _logger.warning(f'The empty-viewer mark could not be applied on napari '
-                        f'{_napariVersion()}: {type(error).__name__}: {error}')
+        _warnOnce(f'The empty-viewer mark could not be applied on napari '
+                  f'{_napariVersion()}: {type(error).__name__}: {error}')
+
+
+_warned = set()
+
+
+def _warnOnce(message):
+    """Every embedded viewer runs into the same thing: say it once."""
+    if message not in _warned:
+        _warned.add(message)
+        _logger.warning(message)
 
 
 def _napariVersion():
