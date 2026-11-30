@@ -130,8 +130,9 @@ class EmbeddedNapari(napari.Viewer):
     def __init__(self, *args, show=False, **kwargs):
         super().__init__(*args, show=show, **kwargs)
 
-        from .viewer_theme import midnightViewerTheme
+        from .viewer_theme import midnightViewerTheme, styleViewerWelcome
         self.theme = midnightViewerTheme()
+        styleViewerWelcome(self.window)
 
         # Monkeypatch layer removal methods
         oldDelitemIndices = self.layers._delitem_indices
