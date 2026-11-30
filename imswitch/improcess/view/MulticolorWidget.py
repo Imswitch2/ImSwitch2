@@ -8,6 +8,7 @@ import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.analysis.multicolor import (
     alignment_summary,
     apply_alignment,
@@ -137,7 +138,7 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.findBeadsButton.setToolTip(
             "Step 1 (descriptor_3d): detect beads per channel and mark them in the viewer"
         )
-        self.registerButton = QtWidgets.QPushButton("Register", icon=instrumentIcon('calibrate'))
+        self.registerButton = QtWidgets.QPushButton("Register", icon=improcessIcon('register'))
         self.registerButton.setToolTip(
             "Step 2: compute the alignment (reuses found beads when parameters match)"
         )

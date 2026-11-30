@@ -74,13 +74,24 @@ _FALLBACK_STANDARDS = {
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
 }
 
+# Panel commands that have their own artwork in addition to the toolbar actions.
+_PANEL_SYMBOLS = {
+    "append-table", "detach-slice", "measure-dx", "measure-results", "measure-roi",
+    "measure-stack", "overlay-curves", "reconstruct", "reconstruct-batch", "register",
+    "update-placement",
+}
+
 _QTAWESOME_MISSING_WARNED = False
 _QTAWESOME_ICON_WARNED: set[str] = set()
 
 
 def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
     """Return a semantic toolbar icon, falling back to Qt built-ins."""
-    icon_name = IMPROCESS_ICON_NAMES.get(str(action_id))
+    icon_name = IMPROCESS_ICON_NAMES.get(action_id)
+    if icon_name or action_id in _PANEL_SYMBOLS:
+        symbol = instrumentIcon(f"improcess/{action_id}")
+        if not symbol.isNull():
+            return symbol
     if icon_name:
         symbol = instrumentIcon(str(action_id))
         if not symbol.isNull():

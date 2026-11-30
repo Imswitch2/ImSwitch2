@@ -12,6 +12,7 @@ import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.naparitools import NapariROISetOverlay
 from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 from imswitch.improcess.analysis.roi_frame_adapter import world_to_data
@@ -290,7 +291,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
             "Record the slice each ROI was drawn on. Off by default, as in "
             "ImageJ, where an ROI applies to every slice."
         )
-        self.removeSliceInfoButton = QtWidgets.QPushButton("Remove Slice Info", icon=instrumentIcon('trash'))
+        self.removeSliceInfoButton = QtWidgets.QPushButton("Remove Slice Info", icon=improcessIcon("detach-slice"))
         self.removeSliceInfoButton.setToolTip(
             "Detach every ROI from the slice it was drawn on"
         )
@@ -302,21 +303,21 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.measurementsButton.setToolTip(
             "Choose which measurements are taken (ImageJ's Set Measurements)"
         )
-        self.measureButton = QtWidgets.QPushButton("Measure", icon=instrumentIcon('measure'))
+        self.measureButton = QtWidgets.QPushButton("Measure", icon=improcessIcon("measure-roi"))
         self.measureButton.setToolTip(
             "Push the selected ROI — or every ROI, if none is selected — to "
             "the Results table"
         )
-        self.multiMeasureButton = QtWidgets.QPushButton("Multi Measure", icon=instrumentIcon('measure'))
+        self.multiMeasureButton = QtWidgets.QPushButton("Multi Measure", icon=improcessIcon("measure-stack"))
         self.multiMeasureButton.setToolTip(
             "Measure every ROI on every slice of a stack axis"
         )
-        self.multiPlotButton = QtWidgets.QPushButton("Multi Plot", icon=instrumentIcon('graph'))
+        self.multiPlotButton = QtWidgets.QPushButton("Multi Plot", icon=improcessIcon("overlay-curves"))
         self.multiPlotButton.setToolTip(
             "Plot the last Multi Measure: one curve per ROI along the stack axis"
         )
         self.multiPlotButton.setEnabled(False)
-        self.acrossResultsButton = QtWidgets.QPushButton("Across Results", icon=instrumentIcon('export'))
+        self.acrossResultsButton = QtWidgets.QPushButton("Across Results", icon=improcessIcon("measure-results"))
         self.acrossResultsButton.setToolTip(
             "Measure this ROI set on every loaded result, gated by spatial "
             "compatibility"

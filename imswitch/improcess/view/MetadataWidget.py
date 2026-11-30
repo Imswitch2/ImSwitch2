@@ -12,6 +12,7 @@ import json
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.model.metadata_tree import (
     DEFAULT_LIMITS,
     KIND_ARRAY,
@@ -114,7 +115,7 @@ class MetadataWidget(QtWidgets.QWidget):
         self.exportButton = QtWidgets.QPushButton("Export...", icon=instrumentIcon('export'))
         self.exportButton.setToolTip("Save the whole metadata tree as JSON or CSV")
         self.exportButton.clicked.connect(self._onExport)
-        self.pushButton = QtWidgets.QPushButton("To Results", icon=instrumentIcon('export'))
+        self.pushButton = QtWidgets.QPushButton("To Results", icon=improcessIcon("append-table"))
         self.pushButton.setToolTip("Send the visible metadata entries to the Results table")
         self.pushButton.clicked.connect(self.pushToResults)
 

@@ -11,6 +11,7 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.analysis.segmentation import SegmentationAnalysis, segment_image
 from imswitch.improcess.layer_selection import active_image_layer
@@ -114,8 +115,8 @@ class SegmentationWidget(QtWidgets.QWidget):
 
         self.prefixEdit = QtWidgets.QLineEdit("Seg")
 
-        self.runButton = QtWidgets.QPushButton("Segment", icon=instrumentIcon('segmentation'))
-        self.addRoisButton = QtWidgets.QPushButton("Add ROIs", icon=instrumentIcon('roi'))
+        self.runButton = QtWidgets.QPushButton("Segment", icon=improcessIcon('segmentation'))
+        self.addRoisButton = QtWidgets.QPushButton("Add ROIs", icon=improcessIcon('roi-manager'))
         self.addRoisButton.setToolTip("Add segmented component masks to ROI Manager")
         self.exportCsvButton = QtWidgets.QPushButton("Export CSV", icon=instrumentIcon('export'))
         self.exportCsvButton.setToolTip("Export the last segmentation region table as CSV")

@@ -63,6 +63,20 @@ def test_every_toolbar_action_has_a_scalable_symbol(qapp):
         assert not icons_module.instrumentIcon(action).pixmap(16, 16).isNull(), action
 
 
+def test_operation_artwork_is_used_at_toolbar_size(qapp):
+    actions = icons_module._PANEL_SYMBOLS | {
+        "split-channels", "merge-channels", "make-composite", "make-rgb",
+    }
+    images = []
+    for action in sorted(actions):
+        artwork = icons_module.instrumentIcon(f"improcess/{action}").pixmap(16, 16)
+        assert not artwork.isNull(), action
+        image = improcessIcon(action).pixmap(16, 16).toImage()
+        assert image == artwork.toImage(), action
+        assert image not in images, action
+        images.append(image)
+
+
 def test_improcess_icon_returns_qicon(qtbot):
     widget = QtWidgets.QWidget()
     qtbot.addWidget(widget)

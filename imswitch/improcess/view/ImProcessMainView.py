@@ -2301,11 +2301,12 @@ class BtnFrame(QtWidgets.QFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=instrumentIcon('workflow'))
+        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=improcessIcon('reconstruct'))
         self.reconCurrBtn.clicked.connect(self.sigReconstuctCurrent)
-        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=instrumentIcon('import'))
+        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=improcessIcon('quick-load-data'))
         self.quickLoadDataBtn.clicked.connect(self.sigQuickLoadData)
-        self.updateBtn = BetterPushButton('Update reconstruction', icon=instrumentIcon('refresh'))
+        self.updateBtn = BetterPushButton('Update reconstruction', icon=improcessIcon('update-placement'))
+        self.updateBtn.setToolTip("Update the active result using retained extraction data")
         self.updateBtn.clicked.connect(self.sigUpdate)
 
         self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction', icon=instrumentIcon('cancel'))
@@ -2325,6 +2326,8 @@ class BtnFrame(QtWidgets.QFrame):
             QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
         )
         self.reconMultiBtn.setText('Reconstruct multidata')
+        self.reconMultiBtn.setIcon(improcessIcon('reconstruct-batch'))
+        self.reconMultiBtn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         # Explicit menu (rather than QToolButton.addAction) so a disabled
         # 'Consolidate' entry can explain itself through its tooltip.
