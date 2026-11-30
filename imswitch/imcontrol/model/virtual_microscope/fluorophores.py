@@ -1,0 +1,273 @@
+"""Fluorophores: their spectra and photophysics.
+
+A specimen channel names its dye; the dye decides which lasers excite it and
+how well (:meth:`Fluorophore.excitation_efficiency`), what share of its
+emission a detector's band collects (:meth:`Fluorophore.detected_fraction`),
+how it is depleted by STED light (``sigma_ste_m2``, ``lifetime_ns``), how it
+bleaches (``bleach_k1``, ``bleach_b``, ``bleach_per_excitation``), whether it
+switches (RESOLFT) and how it blinks (SMLM).
+
+Spectra are modelled, not tabulated: absorption is an asymmetric Gaussian
+around its peak, tailing far to the blue and dropping fast to the red;
+emission rises as a narrow Gaussian and falls off exponentially to the red
+(the vibronic tail a STED laser depletes in) -- what the overlap of a laser
+line or a filter band with a dye needs at the few-percent level. Cross-sections are
+from extinction coefficients (sigma = 1000 ln(10) epsilon / N_A).
+
+The STED and bleaching constants of ``ATTO647N`` are pySTED's, fitted to real
+acquisitions (Bilodeau et al., Nat. Mach. Intell. 6, 1197 (2024),
+doi:10.1038/s42256-024-00903-w; the gym-sted defaults), on the bleaching model
+of Oracz et al., Sci. Rep. 7, 11354 (2017). ``EGFP``'s are pySTED's library
+defaults. The other values are typical literature values (FPbase, the dye
+makers' data sheets) to within some percent; the SMLM blinking of ``AF647``
+follows Dempsey et al., Nat. Methods 8, 1027 (2011).
+
+``generic`` (no spectra) is excited by every laser alike and seen by every
+detector: what the virtual sample always was.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, fields, replace
+from typing import Dict, Mapping, Optional, Sequence, Tuple
+
+import numpy as np
+
+#: Avogadro's number, 1/mol.
+_AVOGADRO = 6.02214076e23
+
+
+def cross_section_m2(extinction_per_m_cm: float) -> float:
+    """Absorption cross-section, m^2, from a molar extinction coefficient,
+    1/(M cm)."""
+    return 1000.0 * math.log(10.0) * float(extinction_per_m_cm) / _AVOGADRO * 1e-4
+
+
+@dataclass(frozen=True)
+class Blinking:
+    """Single-molecule blinking under the readout light (SMLM).
+
+    Per camera frame at full readout power: a molecule that is on switches
+    off with rate ``1 / on_frames``; one that is off comes back with rate
+    ``1 / dark_frames`` (faster with activation light, ``activation_gain``
+    times at full activation power); it bleaches after ``events`` on
+    periods on average. ``photons`` is the photons it emits per frame while
+    on, at full readout power.
+    """
+
+    on_frames: float = 3.0
+    dark_frames: float = 3000.0
+    events: float = 15.0
+    photons: float = 1500.0
+    activation_gain: float = 30.0
+
+
+@dataclass(frozen=True)
+class Fluorophore:
+    """A dye or fluorescent protein (``None`` fields: not modelled)."""
+
+    name: str
+    #: Absorption and emission peaks, nm; None: flat (``generic``).
+    excitation_nm: Optional[float] = None
+    emission_nm: Optional[float] = None
+    #: Molar extinction coefficient at the absorption peak, 1/(M cm).
+    extinction: float = 80000.0
+    quantum_yield: float = 0.8
+    lifetime_ns: float = 3.0
+    #: Absorption cross-section at the peak, m^2 (default from ``extinction``).
+    sigma_abs_m2: Optional[float] = None
+    #: Stimulated-emission cross-section at ``sted_reference_nm``, m^2.
+    sigma_ste_m2: Optional[float] = None
+    sted_reference_nm: Optional[float] = None
+    #: Vibrational relaxation of the ground state, ps (pySTED's tau_vib).
+    vibrational_ps: float = 1.0
+    #: Bleaching rate under STED light, k = k0 I + k1 I^b (I in W/m^2), from
+    #: the excited state (Oracz et al. 2017).
+    bleach_k0: float = 0.0
+    bleach_k1: float = 0.0
+    bleach_b: float = 1.0
+    #: Probability that an excitation bleaches the molecule (photon budget:
+    #: about quantum_yield / bleach_per_excitation photons before it dies).
+    bleach_per_excitation: float = 2e-6
+    #: Reversibly switchable (RESOLFT): which wavelengths switch it on / off.
+    switch_on_nm: Optional[float] = None
+    switch_off_nm: Optional[float] = None
+    blinking: Optional[Blinking] = None
+    #: Widths of the modelled spectra, nm: absorption (Gaussian sigma to the
+    #: blue, to the red); emission (Gaussian sigma to the blue, decay length
+    #: of the exponential tail to the red).
+    excitation_width_nm: Tuple[float, float] = (35.0, 14.0)
+    emission_width_nm: Tuple[float, float] = (12.0, 30.0)
+
+    # -- spectra --------------------------------------------------------
+
+    @property
+    def is_generic(self) -> bool:
+        return self.excitation_nm is None
+
+    @property
+    def absorption_m2(self) -> float:
+        """Absorption cross-section at the absorption peak, m^2."""
+        if self.sigma_abs_m2 is not None:
+            return float(self.sigma_abs_m2)
+        return cross_section_m2(self.extinction)
+
+    def excitation_efficiency(self, wavelength_nm: Optional[float]) -> float:
+        """Absorption at this wavelength relative to the peak (1 for the
+        generic dye, or a laser of unknown wavelength)."""
+        if self.excitation_nm is None or wavelength_nm is None:
+            return 1.0
+        return float(_band(wavelength_nm, self.excitation_nm, *self.excitation_width_nm))
+
+    def emission(self, wavelength_nm) -> np.ndarray:
+        """Emission spectrum at these wavelengths, peak 1."""
+        if self.emission_nm is None:
+            return np.ones_like(np.asarray(wavelength_nm, dtype=float))
+        return _band(np.asarray(wavelength_nm, dtype=float), self.emission_nm,
+                     *self.emission_width_nm, red_tail=True)
+
+    def detected_fraction(self, band_nm: Optional[Sequence[float]]) -> float:
+        """Share of the emission inside a detection band ``(low, high)`` nm."""
+        if band_nm is None or self.emission_nm is None:
+            return 1.0
+        low, high = (float(v) for v in band_nm)
+        grid = np.arange(self.emission_nm - 8 * self.emission_width_nm[0],
+                         self.emission_nm + 8 * self.emission_width_nm[1], 0.5)
+        spectrum = self.emission(grid)
+        inside = (grid >= low) & (grid <= high)
+        return float(spectrum[inside].sum() / spectrum.sum())
+
+    def sted_cross_section(self, wavelength_nm: Optional[float]) -> Optional[float]:
+        """Stimulated-emission cross-section at this wavelength, m^2: the
+        reference value scaled by the emission spectrum there."""
+        if self.sigma_ste_m2 is None:
+            return None
+        if wavelength_nm is None or self.sted_reference_nm is None or self.emission_nm is None:
+            return float(self.sigma_ste_m2)
+        here = float(self.emission(wavelength_nm))
+        there = float(self.emission(self.sted_reference_nm))
+        return float(self.sigma_ste_m2) * (here / there if there > 0 else 0.0)
+
+    def absorption_at(self, wavelength_nm: Optional[float]) -> float:
+        """Absorption cross-section at a wavelength, m^2."""
+        return self.absorption_m2 * self.excitation_efficiency(wavelength_nm)
+
+    # -- construction ---------------------------------------------------
+
+    @classmethod
+    def from_mapping(cls, name: str, value: Mapping) -> 'Fluorophore':
+        """A dye described in a manifest: ``{"excitationNm": 650, ...}``
+        (camelCase of the fields; ``like`` starts from a library dye)."""
+        base = get(value['like']) if value.get('like') else cls(name)
+        names = {f.name: f.name for f in fields(cls)}
+        camel = {''.join(p.title() if i else p for i, p in enumerate(n.split('_'))): n
+                 for n in names}
+        kw = {}
+        for key, item in value.items():
+            if key == 'like':
+                continue
+            attr = camel.get(key, names.get(key))
+            if attr is None or attr == 'name':
+                raise ValueError(f'fluorophore {name!r}: no property {key!r}')
+            if attr == 'blinking' and isinstance(item, Mapping):
+                item = Blinking(**{camel_to_snake(k): float(v) for k, v in item.items()})
+            elif attr.endswith('width_nm'):
+                item = tuple(float(v) for v in item)
+            elif item is not None and attr != 'blinking':
+                item = float(item)
+            kw[attr] = item
+        return replace(base, name=str(name), **kw)
+
+
+def camel_to_snake(text: str) -> str:
+    out = []
+    for ch in str(text):
+        if ch.isupper():
+            out.append('_')
+        out.append(ch.lower())
+    return ''.join(out).lstrip('_')
+
+
+def _band(wavelength, peak, blue, red, red_tail=False):
+    wavelength = np.asarray(wavelength, dtype=float)
+    d = wavelength - peak
+    if red_tail:
+        return np.where(d < 0, np.exp(-0.5 * (d / blue) ** 2), np.exp(-np.maximum(d, 0) / red))
+    width = np.where(d < 0, blue, red)
+    return np.exp(-0.5 * (d / width) ** 2)
+
+
+GENERIC = Fluorophore('generic')
+
+#: The library, by name (case does not matter when looking one up).
+LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
+    GENERIC,
+    Fluorophore('DAPI', 358, 461, extinction=27000, quantum_yield=0.58, lifetime_ns=2.8,
+                excitation_width_nm=(25, 14), emission_width_nm=(20, 40)),
+    Fluorophore('AF488', 499, 520, extinction=71000, quantum_yield=0.92, lifetime_ns=4.1),
+    Fluorophore('EGFP', 488, 507, extinction=55900, quantum_yield=0.60, lifetime_ns=2.6,
+                # pySTED's library defaults for the STED of a green dye
+                sigma_abs_m2=3e-20, sigma_ste_m2=1e-21, sted_reference_nm=575,
+                bleach_k1=1.3e-15, bleach_b=1.4, bleach_per_excitation=1e-5),
+    Fluorophore('rsEGFP2', 478, 503, extinction=61300, quantum_yield=0.30, lifetime_ns=2.0,
+                switch_on_nm=405, switch_off_nm=488, bleach_per_excitation=1e-5),
+    Fluorophore('AF568', 578, 603, extinction=91300, quantum_yield=0.69, lifetime_ns=3.6),
+    Fluorophore('ATTO647N', 646, 664, extinction=150000, quantum_yield=0.65, lifetime_ns=3.5,
+                # pySTED / gym-sted, fitted to acquisitions: sigma_abs at 635 nm
+                # (the peak value follows from the modelled spectrum)
+                sigma_abs_m2=3.2e-21 / math.exp(-0.5 * (11 / 35.0) ** 2),
+                sigma_ste_m2=3.0e-22, sted_reference_nm=750,
+                bleach_k1=2.9e-16, bleach_b=1.66, bleach_per_excitation=1e-6),
+    Fluorophore('AF647', 650, 665, extinction=239000, quantum_yield=0.33, lifetime_ns=1.0,
+                blinking=Blinking(on_frames=3.0, dark_frames=3000.0, events=15.0,
+                                  photons=1500.0, activation_gain=30.0)),
+)}
+
+_custom: Dict[str, Fluorophore] = {}
+
+
+def register(fluorophore: Fluorophore) -> Fluorophore:
+    """Add a dye (a manifest's own) to the lookup."""
+    _custom[fluorophore.name.lower()] = fluorophore
+    return fluorophore
+
+
+def get(name: Optional[str]) -> Fluorophore:
+    """A dye by name (None: the generic dye)."""
+    if name is None:
+        return GENERIC
+    if isinstance(name, Fluorophore):
+        return name
+    key = str(name).strip().lower().replace(' ', '').replace('-', '')
+    for table in (_custom, {k.lower(): v for k, v in LIBRARY.items()}):
+        found = table.get(key)
+        if found is not None:
+            return found
+    aliases = {'alexa488': 'AF488', 'alexafluor488': 'AF488', 'alexa568': 'AF568',
+               'alexa647': 'AF647', 'alexafluor647': 'AF647', 'atto647n': 'ATTO647N',
+               'gfp': 'EGFP'}
+    if key in aliases:
+        return LIBRARY[aliases[key]]
+    raise ValueError(f'no fluorophore {name!r}; known: {", ".join(sorted(LIBRARY))}')
+
+
+__all__ = ['Blinking', 'Fluorophore', 'GENERIC', 'LIBRARY', 'cross_section_m2', 'get',
+           'register']
+
+
+# Copyright (C) 2020-2026 ImSwitch developers
+# This file is part of ImSwitch.
+#
+# ImSwitch is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# ImSwitch is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.

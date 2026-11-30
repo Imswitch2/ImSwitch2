@@ -50,7 +50,7 @@ from typing import Iterable, List, Mapping, Optional, Sequence
 
 import numpy as np
 
-from .specimen import Specimen, cached_specimen
+from .specimen import Specimen, _default_peak, cached_specimen
 
 #: The folder name, in the user files folder and in the shipped data.
 SUBDIR = 'virtual_samples'
@@ -203,10 +203,11 @@ def _shape_channel(values: np.ndarray, black: float, gamma: float) -> np.ndarray
 
 
 def load(path, *, pixel_size_um: Optional[float] = None, center_um=None,
-         tile: Optional[bool] = None) -> Specimen:
+         tile: Optional[bool] = None, seed: int = 0) -> Specimen:
     """The specimen a manifest or an image file describes (cached).
 
-    ``pixel_size_um``, ``center_um`` and ``tile`` override the manifest.
+    ``pixel_size_um``, ``center_um`` and ``tile`` override the manifest;
+    ``seed`` draws another labelling of a geometry specimen.
     """
     path = Path(path).resolve()
     try:
@@ -214,11 +215,12 @@ def load(path, *, pixel_size_um: Optional[float] = None, center_um=None,
     except OSError as error:
         raise ValueError(f'virtual sample {path}: {error}') from None
     key = ('image', str(path), stamp, pixel_size_um,
-           None if center_um is None else tuple(float(v) for v in center_um), tile)
-    return cached_specimen(key, lambda: _load(path, key, pixel_size_um, center_um, tile))
+           None if center_um is None else tuple(float(v) for v in center_um), tile, int(seed))
+    return cached_specimen(key, lambda: _load(path, key, pixel_size_um, center_um, tile,
+                                              int(seed)))
 
 
-def _load(path: Path, key, pixel_size_um, center_um, tile) -> Specimen:
+def _load(path: Path, key, pixel_size_um, center_um, tile, seed=0) -> Specimen:
     if path.suffix.lower() == '.json':
         try:
             meta = json.loads(path.read_text(encoding='utf-8'))
@@ -240,10 +242,33 @@ def _load(path: Path, key, pixel_size_um, center_um, tile) -> Specimen:
     if not pixel > 0:
         raise ValueError(f'virtual sample {path.name}: "pixelSizeUm" must be positive')
     images = {}
-    arrays, names, dyes, heights, brightness = [], [], [], [], []
+    arrays, names, dyes, heights, groups, brightness = [], [], [], [], [], []
+    field = meta.get('fieldUm')
     for k, channel in enumerate(channels):
-        if not isinstance(channel, Mapping) or not channel.get('file'):
-            raise ValueError(f'virtual sample {path.name}: channel {k} needs a "file"')
+        if not isinstance(channel, Mapping) or not (channel.get('file')
+                                                    or channel.get('geometry')):
+            raise ValueError(f'virtual sample {path.name}: channel {k} needs a "file" or '
+                             f'a "geometry"')
+        name = str(channel.get('name', f'channel {k}'))
+        if channel.get('geometry'):
+            if field is None or len(field) != 2:
+                raise ValueError(f'virtual sample {path.name}: a geometry channel needs the '
+                                 f'manifest\'s "fieldUm": [<width>, <height>]')
+            from . import geometry
+            try:
+                planes = geometry.render(channel, path.parent,
+                                         field_um=(float(field[0]), float(field[1])),
+                                         texel_um=pixel, seed=seed)
+            except (KeyError, ValueError) as error:
+                raise ValueError(f'virtual sample {path.name}: channel {name}: {error}') from None
+            for values, z in planes:
+                arrays.append(values)
+                names.append(name if len(planes) == 1 else f'{name} z={z:+.2f} µm')
+                dyes.append(channel.get('fluorophore'))
+                heights.append(float(channel.get('zUm', 0.0)) + z)
+                groups.append(k)
+                brightness.append(float(channel.get('brightness', 1.0)))
+            continue
         file = (path.parent / str(channel['file'])).resolve()
         if file not in images:
             if not file.is_file():
@@ -256,6 +281,7 @@ def _load(path: Path, key, pixel_size_um, center_um, tile) -> Specimen:
         names.append(str(channel.get('name', file.stem if len(channels) == 1 else f'channel {k}')))
         dyes.append(channel.get('fluorophore'))
         heights.append(float(channel.get('zUm', 0.0)))
+        groups.append(k)
         brightness.append(float(channel.get('brightness', 1.0)))
     shapes = {a.shape for a in arrays}
     if len(shapes) != 1:
@@ -266,15 +292,67 @@ def _load(path: Path, key, pixel_size_um, center_um, tile) -> Specimen:
         for dye in dyes:
             if dye is not None:
                 fluorophore(dye)                 # an unknown dye is named now
+    # Each manifest channel peaks at its brightness under the default PSF;
+    # the planes of one keep their ratios.
+    for group in sorted(set(groups)):
+        members = [i for i, g in enumerate(groups) if g == group]
+        total = arrays[members[0]] if len(members) == 1 else np.sum(
+            [arrays[i] for i in members], axis=0)
+        peak = _default_peak(total, pixel)
+        if peak > 0:
+            for i in members:
+                arrays[i] = arrays[i] * np.float32(brightness[i] / peak)
     center = center_um if center_um is not None else meta.get('centerUm', (0.0, 0.0))
     wrap = bool(meta.get('tile', False)) if tile is None else bool(tile)
     # Image rows run down; the specimen's y runs up the rows too (row 0 at
     # the smallest y), as the camera frames and scan images show it.
-    return Specimen.from_arrays(
-        arrays, pixel, names=names, fluorophores=dyes, z_um=heights, brightness=brightness,
+    specimen = Specimen.from_arrays(
+        arrays, pixel, names=names, fluorophores=dyes, z_um=heights, normalise=False,
         center_um=tuple(center), wrap=wrap, key=key,
         description=str(meta.get('description', '')), source=str(meta.get('source', '')),
     )
+    if meta.get('labels'):
+        _attach_labels(specimen, meta['labels'], path, pixel, groups,
+                       [str(c.get('name', f'channel {k}')) for k, c in enumerate(channels)])
+    return specimen
+
+
+def _attach_labels(specimen: Specimen, spec, path: Path, pixel: float, groups, stains) -> None:
+    """The manifest's compartment map as the specimen's structure labels:
+    each compartment by name, and where a stain is, the stain."""
+    if not isinstance(spec, Mapping) or not spec.get('file'):
+        raise ValueError(f'virtual sample {path.name}: "labels" is {{"file": ..., '
+                         f'"names": [...]}}')
+    file = (path.parent / str(spec['file'])).resolve()
+    if not file.is_file():
+        raise ValueError(f'virtual sample {path.name}: no label image {spec["file"]!r}')
+    if file.suffix.lower() in ('.tif', '.tiff'):
+        import tifffile
+        raw = np.asarray(tifffile.imread(str(file)))
+    else:
+        from PIL import Image
+        with Image.open(file) as image:
+            raw = np.asarray(image)
+    if raw.ndim == 3:
+        raw = raw[..., 0]
+    names = [str(n) for n in spec.get('names', ())]
+    count = int(raw.max()) + 1
+    names = (names + [f'region {i}' for i in range(len(names), count)])[:count]
+    names[0] = 'none'
+    rows, cols = specimen.shape
+    labelPixel = float(spec.get('pixelSizeUm', pixel))
+    r = np.minimum(((np.arange(rows) + 0.5) * pixel / labelPixel).astype(np.intp),
+                   raw.shape[0] - 1)
+    c = np.minimum(((np.arange(cols) + 0.5) * pixel / labelPixel).astype(np.intp),
+                   raw.shape[1] - 1)
+    labels = raw[np.ix_(r, c)].astype(np.uint8)
+    for group in sorted(set(groups)):
+        total = np.sum([ch.density for ch, g in zip(specimen.channels, groups) if g == group],
+                       axis=0)
+        names.append(stains[group])
+        labels[total > 0.05 * float(total.max() or 1.0)] = len(names) - 1
+    specimen.label_map = labels
+    specimen.structure_names = tuple(names)
 
 
 def write_manifest(path, channels: Sequence[Mapping], pixel_size_um: float, **extra) -> Path:

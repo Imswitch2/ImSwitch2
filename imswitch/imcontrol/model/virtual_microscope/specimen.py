@@ -354,11 +354,13 @@ class Specimen:
                     fluorophores: Sequence[Optional[str]] = (),
                     z_um: Sequence[float] = (), brightness: Sequence[float] = (),
                     center_um=(0.0, 0.0), wrap: bool = False, key: Hashable = None,
-                    description: str = '', source: str = '') -> 'Specimen':
+                    description: str = '', source: str = '',
+                    normalise: bool = True) -> 'Specimen':
         """A specimen from 2-D arrays (one per channel, same shape).
 
         Values are relative fluorophore densities; each channel is scaled to
-        peak at its ``brightness`` (default 1) under the default PSF.
+        peak at its ``brightness`` (default 1) under the default PSF, unless
+        ``normalise`` is False (the arrays are taken as scaled).
         ``center_um`` is where the array's centre lies.
         """
         if isinstance(densities, np.ndarray) and densities.ndim == 2:
@@ -376,10 +378,11 @@ class Specimen:
                   float(center_um[1]) - 0.5 * (rows - 1) * texel_um)
         channels = []
         for k, array in enumerate(arrays):
-            peak = _default_peak(array, texel_um, wrap)
-            scale = (float(brightness[k]) if k < len(brightness) else 1.0)
-            if peak > 0:
-                array = array * np.float32(scale / peak)
+            if normalise:
+                peak = _default_peak(array, texel_um, wrap)
+                scale = (float(brightness[k]) if k < len(brightness) else 1.0)
+                if peak > 0:
+                    array = array * np.float32(scale / peak)
             channels.append(Channel(
                 name=str(names[k]) if k < len(names) else f'channel {k}',
                 density=array.astype(np.float32, copy=False),

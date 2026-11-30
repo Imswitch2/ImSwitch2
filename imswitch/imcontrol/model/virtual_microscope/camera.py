@@ -1,0 +1,492 @@
+"""Camera modalities: widefield, structured illumination, single-molecule
+localisation and light sheet.
+
+A camera images the field around the optical axis; the stage moves the
+specimen under it (:class:`.illumination.Stage`, read from what the
+positioner controller publishes), so the sample point under a pixel is the
+pixel's position minus the stage's. Each stain is excited by the
+``excitation`` lasers as they are set (on/off, power, the dye's absorption
+at their wavelength), imaged through the detection PSF and read with the
+camera's noise (:class:`.detection.CameraNoise`).
+
+* ``widefield`` -- the detection PSF (Zhang et al. 2007, from ``na`` and
+  the emission wavelength, or ``psfFwhmUm``) widened by the pixel; a plane
+  out of focus is blurred by the cone of light (:func:`.psf.geometric_defocus`)
+  but keeps its photons -- widefield has no optical sectioning.
+* ``sim`` -- the field lit by a sinusoidal pattern,
+  ``1 + m cos(2 pi k.r + phi)``, fixed to the camera, stepping through
+  ``simPhases`` phases at each of ``simAngles`` angles, one per frame. The
+  image of a pattern times the specimen is computed without an FFT per
+  frame: ``V0(r) + m Re(exp(i(k.r + phi)) E_k(r))``, ``E_k`` the specimen
+  under the PSF times ``exp(-i k.u)`` (one cached complex view per angle).
+* ``smlm`` -- the stain as single molecules (drawn from its density) that
+  blink: on, off (``on_frames``), back (``dark_frames``, faster with the
+  ``activation`` lasers) and bleached after some cycles
+  (:class:`.fluorophores.Blinking`; Sage et al., Nat. Methods 16, 387
+  (2019); Dempsey et al., Nat. Methods 8, 1027 (2011)). Molecules start on,
+  as in dSTORM, and the readout light drives them off.
+* ``lightsheet`` -- a Gaussian sheet (``sheetFwhmUm`` thick at its waist,
+  widening along x over its Rayleigh range) lights only the planes near
+  focus: out-of-focus planes are dimmed by the sheet, not blurred in.
+
+:class:`VirtualCamera` is the frame source a mock camera draws from;
+:func:`render` renders one noise-free frame for a script.
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+from dataclasses import dataclass, field
+from typing import Mapping, Optional, Tuple
+
+import numpy as np
+
+from . import fluorophores as dyes
+from .detection import CameraNoise
+from .illumination import (
+    Laser, LaserStates, PositionerStates, Stage, laser_part, laser_wavelength, parse_lasers,
+)
+from .photophysics import Bleaching, parse_bleach_half_life
+from .psf import geometric_defocus, widefield_sigma
+from .sample import MockSample
+from .specimen import BACKGROUND, FWHM_PER_SIGMA, Kernel, Specimen
+
+#: The camera modalities, by ``"modality"``.
+CAMERA_MODALITIES = ('widefield', 'sim', 'smlm', 'lightsheet')
+#: Frames with an exposure of this many seconds collect ``peakCounts``.
+REFERENCE_EXPOSURE_S = 0.1
+
+
+@dataclass(frozen=True)
+class CameraOptics:
+    """The camera side of a ``mockSample`` block.
+
+    ``modality`` (``widefield``, ``sim``, ``smlm``, ``lightsheet``), ``na``
+    (1.4), ``refractiveIndex`` (1.518), ``emissionNm`` (the dye's, else
+    520), ``psfFwhmUm`` (overrides the PSF from ``na``), ``peakCounts``
+    (photons of the brightest structure in focus at full excitation, per
+    pixel, in a 100 ms exposure; 2000), ``excitation`` and ``activation``
+    lasers, ``illuminationFwhmUm`` (a Gaussian illumination of this width
+    centred on the camera; flat when absent), ``scatterBackground``,
+    ``bleachHalfLifeS``, ``fluorophore``, ``detectionBandNm``, ``stage``,
+    ``focusUm``, the camera's noise (:class:`.detection.CameraNoise`) and
+    each modality's own keys (``sim*``, ``smlm*``, ``sheet*``).
+    """
+
+    modality: str = 'widefield'
+    na: float = 1.4
+    n: float = 1.518
+    emission_nm: Optional[float] = None
+    psf_fwhm_um: Optional[float] = None
+    peak_counts: float = 2000.0
+    excitation: Tuple[Laser, ...] = ()
+    activation: Tuple[Laser, ...] = ()
+    illumination_fwhm_um: Optional[float] = None
+    scatter: float = 0.0
+    bleach_half_life_s: Optional[float] = None
+    fluorophore: Optional[str] = None
+    detection_band_nm: Optional[Tuple[float, float]] = None
+    stage: Optional[Stage] = None
+    focus_um: float = 0.0
+    noise: CameraNoise = field(default_factory=CameraNoise)
+    sim_period_um: Optional[float] = None
+    sim_angles: int = 3
+    sim_phases: int = 3
+    sim_modulation: float = 0.9
+    sim_angle_offset_deg: float = 0.0
+    smlm_molecules: int = 200000
+    smlm_background: float = 15.0
+    sheet_fwhm_um: float = 2.0
+    sheet_wavelength_nm: float = 488.0
+
+    @classmethod
+    def from_property(cls, value: Mapping, seed=None) -> 'CameraOptics':
+        value = value or {}
+        modality = str(value.get('modality', 'widefield')).lower()
+        if modality not in CAMERA_MODALITIES:
+            raise ValueError(f'mockSample "modality" of a camera is one of '
+                             f'{", ".join(CAMERA_MODALITIES)}, not {modality!r}')
+        keys = {'na': 'na', 'refractiveIndex': 'n', 'emissionNm': 'emission_nm',
+                'psfFwhmUm': 'psf_fwhm_um', 'peakCounts': 'peak_counts',
+                'illuminationFwhmUm': 'illumination_fwhm_um', 'scatterBackground': 'scatter',
+                'focusUm': 'focus_um', 'simPeriodUm': 'sim_period_um',
+                'simModulation': 'sim_modulation', 'simAngleOffsetDeg': 'sim_angle_offset_deg',
+                'smlmBackground': 'smlm_background', 'sheetFwhmUm': 'sheet_fwhm_um',
+                'sheetWavelengthNm': 'sheet_wavelength_nm'}
+        kw = {attr: float(value[key]) for key, attr in keys.items() if value.get(key) is not None}
+        for key, attr in (('simAngles', 'sim_angles'), ('simPhases', 'sim_phases'),
+                          ('smlmMolecules', 'smlm_molecules')):
+            if value.get(key) is not None:
+                kw[attr] = int(value[key])
+        band = value.get('detectionBandNm')
+        if band is not None:
+            if len(band) != 2 or float(band[0]) >= float(band[1]):
+                raise ValueError('mockSample "detectionBandNm" is [<low nm>, <high nm>]')
+            kw['detection_band_nm'] = (float(band[0]), float(band[1]))
+        if value.get('fluorophore') is not None:
+            dyes.get(value['fluorophore'])
+            kw['fluorophore'] = str(value['fluorophore'])
+        optics = cls(
+            modality=modality,
+            excitation=parse_lasers(value.get('excitation'), 'excitation'),
+            activation=parse_lasers(value.get('activation'), 'activation'),
+            bleach_half_life_s=parse_bleach_half_life(value),
+            stage=Stage.from_property(value.get('stage')),
+            noise=CameraNoise.from_property(value, seed=seed),
+            **kw,
+        )
+        if not 0 < optics.na < optics.n or optics.peak_counts < 0:
+            raise ValueError('mockSample "na" must be positive and below "refractiveIndex", '
+                             '"peakCounts" not negative')
+        if optics.sim_angles < 1 or optics.sim_phases < 1 or not 0 <= optics.sim_modulation <= 1:
+            raise ValueError('mockSample "simAngles" and "simPhases" are at least 1, '
+                             '"simModulation" 0 to 1')
+        if optics.sheet_fwhm_um <= 0 or optics.smlm_molecules < 0:
+            raise ValueError('mockSample "sheetFwhmUm" must be positive')
+        return optics
+
+    def psf_sigma_um(self, dye: dyes.Fluorophore) -> float:
+        """The in-focus detection PSF sigma for this dye, µm."""
+        if self.psf_fwhm_um is not None:
+            return self.psf_fwhm_um / FWHM_PER_SIGMA
+        emission = self.emission_nm or dye.emission_nm or 520.0
+        return widefield_sigma(emission * 1e-3, self.na, self.n)
+
+
+@dataclass(frozen=True)
+class FrameState:
+    """What a frame sees: where the stage is, the light on each laser, which
+    frame of a sequence it is, and for how long it is exposed."""
+
+    stage_um: Tuple[float, float, float] = (0.0, 0.0, 0.0)
+    exposure_s: float = REFERENCE_EXPOSURE_S
+    index: int = 0
+    #: Relative intensity of each excitation / activation laser (None: on).
+    excitation: Optional[Tuple[float, ...]] = None
+    activation: Optional[Tuple[float, ...]] = None
+
+
+class VirtualCamera:
+    """Frames of a specimen on a camera (the source a mock camera draws from).
+
+    ``frame(shape)`` renders the next frame at the stage position and laser
+    settings read now from ``positioners`` and ``lasers`` (read-only views of
+    what the controllers publish); ``expected(shape, state)`` renders a
+    noise-free frame for any :class:`FrameState`.
+    """
+
+    def __init__(self, sample: MockSample, optics: CameraOptics, pixel_um: float,
+                 seed=None, lasers: Optional[LaserStates] = None,
+                 positioners: Optional[PositionerStates] = None):
+        self.sample = sample
+        self.optics = optics
+        self.pixel_um = float(pixel_um)
+        self.lasers = lasers
+        self.positioners = positioners
+        self._rng = np.random.default_rng(seed)
+        self._lock = threading.Lock()
+        self._index = 0
+        self._bleaching = (Bleaching(optics.bleach_half_life_s)
+                           if optics.bleach_half_life_s else None)
+        self._molecules = None
+
+    # -- what the instrument does now -----------------------------------
+
+    def current_state(self, exposure_s: float = REFERENCE_EXPOSURE_S) -> FrameState:
+        stage = (PositionerStates().stage_um(None) if self.positioners is None
+                 else self.positioners.stage_um(self.optics.stage))
+
+        def light(lasers):
+            if not lasers:
+                return None
+            return tuple(float(laser_part({}, laser, 1, True, self.lasers)[0])
+                         for laser in lasers)
+
+        return FrameState(stage_um=stage, exposure_s=float(exposure_s), index=self._index,
+                          excitation=light(self.optics.excitation),
+                          activation=light(self.optics.activation))
+
+    def frame(self, shape, exposure_s: float = REFERENCE_EXPOSURE_S) -> np.ndarray:
+        """The next frame (with noise), as the instrument is set now."""
+        with self._lock:
+            state = self.current_state(exposure_s)
+            photons = self.expected(shape, state, advance=True)
+            self._index += 1
+            return self.optics.noise.read(photons, self._rng, exposure_s)
+
+    # -- rendering ------------------------------------------------------
+
+    def _stain_light(self, dye: dyes.Fluorophore, levels) -> float:
+        if levels is None:
+            return 1.0
+        total = 0.0
+        for laser, level in zip(self.optics.excitation, levels):
+            total += level * dye.excitation_efficiency(laser_wavelength(laser, self.lasers))
+        return total
+
+    def _coordinates(self, shape, stage_um):
+        rows, cols = (int(v) for v in shape)
+        cx = (np.arange(cols) - 0.5 * (cols - 1)) * self.pixel_um
+        cy = (np.arange(rows) - 0.5 * (rows - 1)) * self.pixel_um
+        return cx, cy, cx - stage_um[0], cy - stage_um[1]
+
+    def _illumination(self, cx, cy):
+        fwhm = self.optics.illumination_fwhm_um
+        if not fwhm:
+            return None
+        s = fwhm / FWHM_PER_SIGMA
+        return (np.exp(-0.5 * (cy / s) ** 2)[:, None] * np.exp(-0.5 * (cx / s) ** 2)[None, :])
+
+    def expected(self, shape, state: FrameState = FrameState(), advance: bool = False):
+        """Mean photons per pixel of a frame (no camera noise)."""
+        optics = self.optics
+        specimen = self.sample.specimen
+        cx, cy, sx, sy = self._coordinates(shape, state.stage_um)
+        rows, cols = len(cy), len(cx)
+        X, Y = np.meshgrid(sx, sy)
+        illumination = self._illumination(cx, cy)
+        scale = optics.peak_counts * state.exposure_s / REFERENCE_EXPOSURE_S
+        if optics.modality == 'smlm':
+            photons = self._smlm(specimen, X, Y, state, scale, advance)
+        else:
+            photons = np.zeros((rows, cols))
+            totalLight = 0.0
+            for k, channel in enumerate(specimen.channels):
+                dye = dyes.get(channel.fluorophore or optics.fluorophore)
+                light = self._stain_light(dye, state.excitation)
+                weight = dye.detected_fraction(optics.detection_band_nm)
+                totalLight = max(totalLight, light)
+                if light <= 0 or weight <= 0:
+                    continue
+                dz = channel.z_um + state.stage_um[2] - optics.focus_um
+                image = self._channel(specimen, k, dye, dz, X, Y, cx, state)
+                photons += (light * weight) * image
+            if self._bleaching is not None:
+                photons *= self._bleaching.survival(X, Y)
+            background = (BACKGROUND + optics.scatter) * (
+                1.0 if state.excitation is None else totalLight)
+            photons = scale * (photons + background)
+            if advance and self._bleaching is not None:
+                # The whole lit field bleaches, as much as it emits.
+                step = max(1, int(round(0.1 / self.pixel_um)))
+                light = totalLight if state.excitation is not None else 1.0
+                dose = state.exposure_s * light * (1.0 if illumination is None
+                                                   else illumination[::step, ::step])
+                self._bleaching.expose(X[::step, ::step], Y[::step, ::step],
+                                       np.broadcast_to(dose, X[::step, ::step].shape))
+        if illumination is not None:
+            photons = photons * illumination
+        return photons
+
+    def _channel(self, specimen: Specimen, k: int, dye, dz: float, X, Y, cx, state):
+        """One stain's image, relative (1: the brightest structure in focus)."""
+        optics = self.optics
+        index = None if len(specimen.channels) == 1 else k
+        sigma0 = math.hypot(optics.psf_sigma_um(dye), self.pixel_um / math.sqrt(12.0))
+        if optics.modality == 'lightsheet':
+            # The sheet: thicker away from its waist (along x), and dimmer
+            # off its centre plane; the detection is focused on the sheet.
+            w0 = optics.sheet_fwhm_um / 1.1774
+            z_r = math.pi * w0 * w0 * optics.n / (optics.sheet_wavelength_nm * 1e-3)
+            w = w0 * np.sqrt(1.0 + (cx / z_r) ** 2)
+            sheet = (w0 / w) * np.exp(-2.0 * dz * dz / (w * w))
+            sigma = float(geometric_defocus(sigma0, dz, optics.na, optics.n))
+            view = specimen.view(sigma, index)
+            return view.sample(X, Y) * (sigma0 / sigma) ** 2 * sheet[None, :]
+        sigma = float(geometric_defocus(sigma0, dz, optics.na, optics.n))
+        if optics.modality == 'sim':
+            return self._sim(specimen, index, sigma, sigma0, X, Y, state)
+        view = specimen.view(sigma, index)
+        # Peak-normalised view to photons per pixel: a defocused emitter
+        # keeps its photons, spread over a wider spot.
+        return view.sample(X, Y) * (sigma0 / sigma) ** 2
+
+    # -- SIM ------------------------------------------------------------
+
+    def sim_pattern(self, index: int) -> Tuple[float, float, float]:
+        """(angle rad, period µm, phase rad) of frame ``index``."""
+        optics = self.optics
+        phase = (index % optics.sim_phases) * 2 * math.pi / optics.sim_phases
+        angle = ((index // optics.sim_phases) % optics.sim_angles) * math.pi / optics.sim_angles
+        angle += math.radians(optics.sim_angle_offset_deg)
+        period = optics.sim_period_um
+        if period is None:
+            wavelength = next((laser_wavelength(laser, self.lasers)
+                               for laser in optics.excitation
+                               if laser_wavelength(laser, self.lasers)), None) or 488.0
+            period = 1.15 * wavelength * 1e-3 / (2 * optics.na)
+        return angle, float(period), phase
+
+    def _sim(self, specimen, index, sigma, sigma0, X, Y, state):
+        angle, period, phase = self.sim_pattern(state.index)
+        kx = 2 * math.pi / period * math.cos(angle)
+        ky = 2 * math.pi / period * math.sin(angle)
+        plain = specimen.view(sigma, index).sample(X, Y)
+        q = round(math.log(sigma / 0.1) / math.log(1.02))
+
+        def make(texel):
+            half = max(1, int(math.ceil(4 * sigma / texel)))
+            d = np.arange(-half, half + 1) * texel
+            ux, uy = d[None, :], d[:, None]
+            g = np.exp(-0.5 * (ux * ux + uy * uy) / (sigma * sigma))
+            return g * np.exp(-1j * (kx * ux + ky * uy))
+
+        envelope = specimen.view(Kernel(key=('sim', round(kx, 4), round(ky, 4), q), make=make,
+                                        extent_um=4 * sigma), index)
+        # The pattern is fixed to the camera: in sample coordinates it moves
+        # with the stage.
+        stage = state.stage_um
+        carrier = np.exp(1j * (kx * (X + stage[0]) + ky * (Y + stage[1]) + phase))
+        modulated = np.real(carrier * envelope.sample(X, Y))
+        return (plain + self.optics.sim_modulation * modulated) * (sigma0 / sigma) ** 2
+
+    # -- SMLM -----------------------------------------------------------
+
+    def _smlm_molecules(self, specimen: Specimen):
+        if self._molecules is None:
+            rng = np.random.default_rng(self.sample.seed + 7919)
+            xs, ys, which = [], [], []
+            total = sum(float(c.density.sum()) for c in specimen.channels) or 1.0
+            for k, channel in enumerate(specimen.channels):
+                density = channel.density
+                n = int(round(self.optics.smlm_molecules * float(density.sum()) / total))
+                if n == 0:
+                    continue
+                flat = density.ravel().astype(np.float64)
+                pick = rng.choice(flat.size, size=n, p=flat / flat.sum())
+                r, c = np.divmod(pick, density.shape[1])
+                xs.append(specimen.origin_um[0] + (c + rng.uniform(-0.5, 0.5, n))
+                          * specimen.texel_um)
+                ys.append(specimen.origin_um[1] + (r + rng.uniform(-0.5, 0.5, n))
+                          * specimen.texel_um)
+                which.append(np.full(n, k))
+            x = np.concatenate(xs) if xs else np.zeros(0)
+            self._molecules = {
+                'x': x, 'y': np.concatenate(ys) if ys else np.zeros(0),
+                'channel': np.concatenate(which) if which else np.zeros(0, int),
+                'state': np.ones(x.size, dtype=np.int8),        # 1 on, 0 off, -1 bleached
+            }
+        return self._molecules
+
+    def _smlm(self, specimen, X, Y, state, scale, advance):
+        optics = self.optics
+        mol = self._smlm_molecules(specimen)
+        rows, cols = X.shape
+        photons = np.full((rows, cols), optics.smlm_background * state.exposure_s
+                          / REFERENCE_EXPOSURE_S)
+        if mol['x'].size == 0:
+            return photons
+        dye_of = [dyes.get(c.fluorophore or optics.fluorophore or 'AF647')
+                  for c in specimen.channels]
+        dye_of = [d if d.blinking is not None else dyes.get('AF647') for d in dye_of]
+        readout = np.array([self._stain_light(d, state.excitation) for d in dye_of])
+        activation = 0.0 if state.activation is None else sum(state.activation)
+        x0, y0 = X[0, 0], Y[0, 0]
+        p = self.pixel_um
+        inside = ((mol['x'] >= x0 - 3 * p) & (mol['x'] <= X[0, -1] + 3 * p)
+                  & (mol['y'] >= y0 - 3 * p) & (mol['y'] <= Y[-1, 0] + 3 * p))
+        on = inside & (mol['state'] == 1)
+        if on.any():
+            k = mol['channel'][on]
+            blink = [d.blinking for d in dye_of]
+            emitted = np.array([b.photons for b in blink])[k] * readout[k] \
+                * state.exposure_s / REFERENCE_EXPOSURE_S
+            counts = self._rng.poisson(emitted)
+            sigma = math.hypot(optics.psf_sigma_um(dye_of[0]), p / math.sqrt(12.0))
+            photons += splat_gaussians(rows, cols, (mol['x'][on] - x0) / p,
+                                       (mol['y'][on] - y0) / p, counts, sigma / p)
+        if advance:
+            self._smlm_step(mol, dye_of, readout, activation)
+        return photons
+
+    def _smlm_step(self, mol, dye_of, readout, activation):
+        """One frame of blinking for every molecule."""
+        rng = self._rng
+        k = mol['channel']
+        blink = [d.blinking for d in dye_of]
+        on_frames = np.array([b.on_frames for b in blink])[k]
+        dark = np.array([b.dark_frames for b in blink])[k]
+        events = np.array([b.events for b in blink])[k]
+        gain = np.array([b.activation_gain for b in blink])[k]
+        light = readout[k]
+        state = mol['state']
+        u = rng.random(state.size)
+        isOn = state == 1
+        isOff = state == 0
+        offRate = light / on_frames
+        bleachRate = light / (on_frames * events)
+        leave = 1.0 - np.exp(-(offRate + bleachRate))
+        goes = isOn & (u < leave)
+        bleached = goes & (rng.random(state.size) < bleachRate / np.maximum(offRate + bleachRate,
+                                                                            1e-12))
+        state[goes] = 0
+        state[bleached] = -1
+        back = 1.0 - np.exp(-(1.0 + gain * activation) / dark)
+        state[isOff & (u < back)] = 1
+
+
+def splat_gaussians(rows: int, cols: int, cx, cy, amplitude, sigma_px: float) -> np.ndarray:
+    """Gaussian spots (total ``amplitude`` photons each, pixel-integrated
+    approximately) at fractional pixel positions ``(cx, cy)``."""
+    out = np.zeros(rows * cols)
+    if len(cx) == 0:
+        return out.reshape(rows, cols)
+    r = max(1, int(math.ceil(3 * sigma_px)))
+    d = np.arange(-r, r + 1, dtype=np.float64)
+    c0 = np.rint(cx).astype(np.int64)
+    r0 = np.rint(cy).astype(np.int64)
+    gx = np.exp(-0.5 * ((d[None, :] - (cx - c0)[:, None]) / sigma_px) ** 2)
+    gy = np.exp(-0.5 * ((d[None, :] - (cy - r0)[:, None]) / sigma_px) ** 2)
+    norm = gx.sum(axis=1) * gy.sum(axis=1)
+    weights = (np.asarray(amplitude, float) / np.maximum(norm, 1e-12))[:, None, None] \
+        * gy[:, :, None] * gx[:, None, :]
+    rr = r0[:, None, None] + d.astype(np.int64)[None, :, None]
+    cc = c0[:, None, None] + d.astype(np.int64)[None, None, :]
+    rr, cc = np.broadcast_arrays(rr, cc)
+    ok = (rr >= 0) & (rr < rows) & (cc >= 0) & (cc < cols)
+    np.add.at(out, (rr[ok] * cols + cc[ok]), np.broadcast_to(weights, rr.shape)[ok])
+    return out.reshape(rows, cols)
+
+
+def render(sample, *, shape=(512, 512), pixel_um: float = 0.1, modality: str = 'widefield',
+           state: FrameState = FrameState(), noise: bool = False, seed=None,
+           **options) -> np.ndarray:
+    """One frame of a specimen, for a script.
+
+    ``sample`` is a :class:`.sample.MockSample`, a ``mockSample`` block, or a
+    preset or virtual-sample name; ``options`` are ``mockSample`` keys
+    (``na``, ``excitation``, ``simPeriodUm``, ...).
+    """
+    if isinstance(sample, str):
+        from .specimen import PRESETS
+        sample = {'preset': sample} if sample in PRESETS else {'image': sample}
+    if isinstance(sample, Mapping):
+        sample = MockSample.from_property(dict(sample), require_axes=False)
+    optics = CameraOptics.from_property(dict(options, modality=modality), seed=seed)
+    camera = VirtualCamera(sample, optics, pixel_um, seed=seed)
+    photons = camera.expected(shape, state, advance=modality == 'smlm')
+    if not noise:
+        return photons
+    return optics.noise.read(photons, np.random.default_rng(seed), state.exposure_s)
+
+
+__all__ = ['CAMERA_MODALITIES', 'CameraOptics', 'FrameState', 'REFERENCE_EXPOSURE_S',
+           'VirtualCamera', 'render', 'splat_gaussians']
+
+
+# Copyright (C) 2020-2026 ImSwitch developers
+# This file is part of ImSwitch.
+#
+# ImSwitch is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# ImSwitch is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.

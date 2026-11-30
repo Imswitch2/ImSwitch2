@@ -101,7 +101,7 @@ class MockSample:
         if self.image is not None:
             from . import images
             return images.load(images.resolve(self.image), pixel_size_um=self.pixel_size_um,
-                               center_um=self.center_um, tile=self.tile)
+                               center_um=self.center_um, tile=self.tile, seed=self.seed)
         return preset_specimen(self.preset, self.seed)
 
     def density(self, channel=None) -> np.ndarray:

@@ -6,21 +6,45 @@ waveforms put the beam (``axes``, ``zAxis``), which lasers light the sample
 and how strongly (:mod:`.illumination`) -- into the relative brightness under
 the beam at every detector sample, with saturation and photobleaching
 (:mod:`.photophysics`).
+
+Two modalities (``"modality"``):
+
+* ``confocal`` (the default) -- a Gaussian excitation PSF (``psfFwhmUm``),
+  saturating as I / (I + I_sat) and widening with it, a pinhole that rejects
+  defocused light;
+* ``sted`` -- pulsed STED with a vortex donut (:mod:`.sted`, pySTED's
+  physics): the ``depletion`` lasers' power, from the scan or as set, sets
+  the effective PSF and how fast the donut bleaches.
+
+A specimen with several stains (:mod:`.specimen`, :mod:`.images`) is seen
+stain by stain: each laser excites a stain as well as its dye absorbs at the
+laser's wavelength, and the detector collects the share of its emission in
+``detectionBandNm`` (:mod:`.fluorophores`). The generic dye of the presets
+is excited by every laser and seen by every detector, as before.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Optional, Tuple
+from typing import List, Mapping, Optional, Tuple
 
 import numpy as np
 
-from .illumination import Laser, LaserStates, axis_um, laser_light, parse_lasers
+from . import fluorophores as dyes
+from .illumination import (
+    Laser, LaserStates, axis_um, laser_light, laser_part, laser_wavelength, parse_lasers,
+)
 from .photophysics import (
     RAYLEIGH_UM, Bleaching, Photophysics, defocus, parse_bleach_half_life,
 )
 from .sample import MockSample
 from .specimen import BACKGROUND, FWHM_PER_SIGMA, PSF_SIGMA_UM
+
+#: The point-scan modalities, by ``"modality"``.
+MODALITIES = ('confocal', 'sted')
+#: Detector samples handled at once when bleaching acts within a scan: the
+#: samples of a block see what earlier blocks bleached.
+_BLEACH_BLOCK = 4096
 
 
 @dataclass(frozen=True)
@@ -31,7 +55,11 @@ class PointScanOptics:
     (lasers that excite the sample; all light when absent) with its
     :class:`Photophysics` (``saturationPower``, ``scatterBackground``),
     ``bleachHalfLifeS`` (none: no bleaching) and ``darkCountRate`` (counts
-    per second, APD only; default 0).
+    per second, APD only; default 0). ``modality`` (``confocal`` or ``sted``,
+    with its :class:`.sted.StedOptics`), ``fluorophore`` (the dye of a
+    specimen that names none), ``detectionBandNm`` (``[low, high]``: the
+    emission the detector collects; all when absent) and ``deadTimeNs``
+    (APD dead time, default 0).
     """
 
     psf_sigma_um: float = PSF_SIGMA_UM
@@ -40,24 +68,82 @@ class PointScanOptics:
     bleach_half_life_s: Optional[float] = None
     dark_count_rate: float = 0.0
     physics: Optional[Photophysics] = None
+    modality: str = 'confocal'
+    sted: Optional[object] = None
+    fluorophore: Optional[str] = None
+    detection_band_nm: Optional[Tuple[float, float]] = None
+    dead_time_s: float = 0.0
 
     @classmethod
     def from_property(cls, value) -> 'PointScanOptics':
         if not isinstance(value, Mapping):
             return cls()
         fwhm = value.get('psfFwhmUm')
+        modality = str(value.get('modality', 'confocal')).lower()
+        if modality not in MODALITIES:
+            raise ValueError(f'mockSample "modality" of a point detector is one of '
+                             f'{", ".join(MODALITIES)}, not {modality!r}')
+        sted = None
+        if modality == 'sted':
+            from .sted import StedOptics
+            sted = StedOptics.from_property(value)
+        band = value.get('detectionBandNm')
+        if band is not None:
+            if len(band) != 2 or float(band[0]) >= float(band[1]):
+                raise ValueError('mockSample "detectionBandNm" is [<low nm>, <high nm>]')
+            band = (float(band[0]), float(band[1]))
+        dye = value.get('fluorophore')
+        if dye is not None:
+            dyes.get(dye)                   # an unknown dye is named at start-up
         optics = cls(
             psf_sigma_um=PSF_SIGMA_UM if fwhm is None else float(fwhm) / FWHM_PER_SIGMA,
             rayleigh_um=float(value.get('rayleighRangeUm', RAYLEIGH_UM)),
             excitation=parse_lasers(value.get('excitation'), 'excitation'),
             bleach_half_life_s=parse_bleach_half_life(value),
             dark_count_rate=float(value.get('darkCountRate', 0.0)),
-            physics=Photophysics.from_property(value),
+            physics=_physics(value, modality),
+            modality=modality,
+            sted=sted,
+            fluorophore=None if dye is None else str(dye),
+            detection_band_nm=band,
+            dead_time_s=float(value.get('deadTimeNs', 0.0)) * 1e-9,
         )
         if optics.psf_sigma_um <= 0 or optics.rayleigh_um <= 0 or optics.dark_count_rate < 0:
             raise ValueError('mockSample "psfFwhmUm" and "rayleighRangeUm" must be positive '
                              'and "darkCountRate" not negative')
+        if optics.dead_time_s < 0:
+            raise ValueError('mockSample "deadTimeNs" must not be negative')
         return optics
+
+    def make_bleaching(self, sample: Optional[MockSample]):
+        """The bleaching state a detector keeps for its life (None: none)."""
+        if self.sted is not None and self.sted.bleaching and sample is not None:
+            from .sted import StedBleaching
+            specimen = sample.specimen
+            return StedBleaching(specimen.extent_um, channels=len(specimen.channels))
+        if self.bleach_half_life_s:
+            return Bleaching(self.bleach_half_life_s)
+        return None
+
+
+def _physics(value, modality):
+    """The block's photophysics; a STED scan has no scatter background unless
+    it asks for one (its autofluorescence is depleted with the rest)."""
+    physics = Photophysics.from_property(value)
+    if physics is not None and modality == 'sted' and value.get('scatterBackground') is None:
+        physics = Photophysics(saturation=physics.saturation, scatter=0.0)
+    return physics
+
+
+@dataclass
+class _Stain:
+    """One channel of the specimen as this scan sees it."""
+
+    view_channel: Optional[int]       # None: the whole specimen (one channel)
+    index: int
+    dye: dyes.Fluorophore
+    weight: float                     # share of its emission the detector collects
+    light: Optional[np.ndarray]       # excitation of this stain per scan sample
 
 
 class PointScanSignal:
@@ -74,8 +160,7 @@ class PointScanSignal:
 
     def __init__(self, sample: MockSample, optics: PointScanOptics, signalDict,
                  samples_per_scan_sample: int, detector_rate_hz: float,
-                 bleaching: Optional[Bleaching] = None,
-                 states: Optional[LaserStates] = None):
+                 bleaching=None, states: Optional[LaserStates] = None):
         self.sample = sample
         self.optics = optics
         self._per = max(1, int(samples_per_scan_sample))
@@ -92,6 +177,46 @@ class PointScanSignal:
             self._n = max(self._n, self._z.size)
         self._light = (laser_light(signalDict, optics.excitation, self._n, states=states)
                        if self._n else None)
+        self._stains: List[_Stain] = []
+        self._depletion = None
+        self._wavelengths = (None, None)
+        if self._n:
+            self._stains = self._seen_stains(signalDict, states)
+            if optics.sted is not None:
+                self._depletion = laser_light(signalDict, optics.sted.depletion, self._n,
+                                              states=states)
+                self._wavelengths = (
+                    next((w for w in (laser_wavelength(laser, states)
+                                      for laser in optics.excitation) if w), None),
+                    next((w for w in (laser_wavelength(laser, states)
+                                      for laser in optics.sted.depletion) if w), None),
+                )
+        # One generic stain seen whole: the original single-map computation.
+        self._simple = (optics.sted is None and len(self._stains) == 1
+                        and self._stains[0].weight == 1.0
+                        and self._stains[0].light is self._light)
+
+    def _seen_stains(self, signalDict, states) -> List[_Stain]:
+        specimen = self.sample.specimen
+        optics = self.optics
+        parts = None
+        stains = []
+        single = len(specimen.channels) == 1
+        for k, channel in enumerate(specimen.channels):
+            dye = dyes.get(channel.fluorophore or optics.fluorophore)
+            weight = dye.detected_fraction(optics.detection_band_nm)
+            light = self._light
+            if light is not None and not dye.is_generic:
+                if parts is None:
+                    parts = [(laser, laser_part(signalDict, laser, self._n, True, states),
+                              laser_wavelength(laser, states)) for laser in optics.excitation]
+                efficiencies = [dye.excitation_efficiency(w) for _, _, w in parts]
+                if any(e != 1.0 for e in efficiencies):
+                    light = np.zeros(self._n, dtype=np.float32)
+                    for (_, part, _), e in zip(parts, efficiencies):
+                        light += np.float32(e) * part
+            stains.append(_Stain(None if single else k, k, dye, weight, light))
+        return stains
 
     @property
     def usable(self) -> bool:
@@ -103,28 +228,49 @@ class PointScanSignal:
         """Whether no excitation light reaches the sample in this scan."""
         return self._light is not None and not np.any(self._light > 0)
 
+    def _at(self, array, index):
+        return None if array is None else array[np.minimum(index, array.size - 1)]
+
+    # ------------------------------------------------------------------
+
     def prebuild(self) -> None:
         """Build the sample's views this scan will look at (one per distinct
-        PSF width, as ``__call__`` takes them). The first view of a sample takes
-        about a second; done when the scan is armed, it is not paid inside the
-        run, where a Stop would have to wait for it. Cached for the process."""
+        PSF width, or STED setting, as ``__call__`` takes them). The first
+        view of a sample takes about a second; done when the scan is armed,
+        it is not paid inside the run, where a Stop would have to wait for it.
+        Cached for the process."""
         if not self._n:
             return
         index = np.arange(self._n)
-        light = None
-        if self._light is not None:
-            light = self._light[np.minimum(index, self._light.size - 1)].astype(float)
+        if self.optics.sted is not None:
+            for stain in self._stains:
+                for ex, st in self._sted_settings(stain, index):
+                    self.sample.view(self._sted_kernel(stain, ex, st), stain.view_channel)
+            return
         sigma = np.full(self._n, self.optics.psf_sigma_um)
         if self._z is not None:
-            sigma, _ = defocus(self._z[np.minimum(index, self._z.size - 1)],
-                               self.optics.psf_sigma_um, self.optics.rayleigh_um)
-        if light is not None and self.optics.physics is not None:
-            sigma = sigma * self.optics.physics.widening(light)
-        for width in np.unique(np.round(sigma, 4)):
-            self.sample.view(float(width))
+            sigma, _ = defocus(self._at(self._z, index), self.optics.psf_sigma_um,
+                               self.optics.rayleigh_um)
+        for stain in self._stains:
+            width = sigma
+            light = self._at(stain.light, index)
+            if light is not None and self.optics.physics is not None:
+                width = sigma * self.optics.physics.widening(light.astype(float))
+            for s in np.unique(np.round(width, 4)):
+                self.sample.view(float(s), stain.view_channel)
 
     def __call__(self, start: int, count: int) -> np.ndarray:
         count = int(count)
+        if self._simple:
+            return self._call_simple(start, count)
+        if self._bleaching is not None and count > _BLEACH_BLOCK:
+            # Blocks, so the samples of one see what earlier ones bleached.
+            return np.concatenate([
+                self._call_general(start + offset, min(_BLEACH_BLOCK, count - offset))
+                for offset in range(0, count, _BLEACH_BLOCK)])
+        return self._call_general(start, count)
+
+    def _positions(self, start, count):
         index = np.arange(int(start), int(start) + count) // self._per
         coords = []
         for positions in self._xy:
@@ -132,7 +278,10 @@ class PointScanSignal:
                 coords.append(np.zeros(count))
             else:
                 coords.append(positions[np.minimum(index, positions.size - 1)])
-        x, y = coords
+        return index, coords[0], coords[1]
+
+    def _call_simple(self, start: int, count: int) -> np.ndarray:
+        index, x, y = self._positions(start, count)
         light = None
         if self._light is not None:
             light = self._light[np.minimum(index, self._light.size - 1)].astype(float)
@@ -173,6 +322,124 @@ class PointScanSignal:
             self._bleaching.expose(x, y, np.broadcast_to(self._dt * emitted, x.shape))
         return signal
 
+    def _call_general(self, start: int, count: int) -> np.ndarray:
+        index, x, y = self._positions(start, count)
+        light = self._at(self._light, index)
+        light = None if light is None else light.astype(float)
+        physics = self.optics.physics if light is not None else None
+        peak = 1.0
+        z = self._at(self._z, index)
+        if z is not None:
+            _, excitation = defocus(z, self.optics.psf_sigma_um, self.optics.rayleigh_um)
+            peak = excitation * excitation
+        signal = np.zeros(count)
+        emittedTotal = np.zeros(count)
+        # Autofluorescence is a uniform layer: under a STED focus it is
+        # depleted as the stains are (scaled by the effective PSF's area).
+        area = None
+        for stain in self._stains:
+            if self.optics.sted is not None:
+                part, stainArea = self._sted_stain(stain, index, x, y)
+                signal += stain.weight * peak * part
+                area = stainArea if area is None else area
+                continue
+            if stain.weight <= 0:
+                continue
+            part, emitted = self._confocal_stain(stain, index, x, y, z, physics)
+            signal += stain.weight * peak * part
+            emittedTotal += peak * emitted
+        lit = 1.0 if light is None else light
+        if area is not None:
+            signal += BACKGROUND * area * lit
+            if physics is not None:
+                signal += physics.scatter * lit
+        elif physics is not None:
+            signal += physics.background(light)
+        else:
+            signal += BACKGROUND * lit
+        if self.optics.sted is None and isinstance(self._bleaching, Bleaching):
+            self._bleaching.expose(x, y, self._dt * emittedTotal / max(len(self._stains), 1))
+        return signal
+
+    def _confocal_stain(self, stain: _Stain, index, x, y, z, physics):
+        light = self._at(stain.light, index)
+        light = None if light is None else light.astype(float)
+        sigma = np.full(index.size, self.optics.psf_sigma_um)
+        if z is not None:
+            sigma, _ = defocus(z, self.optics.psf_sigma_um, self.optics.rayleigh_um)
+        if physics is not None and light is not None:
+            sigma = sigma * physics.widening(light)
+        values = np.empty(index.size)
+        sigmas, which = np.unique(np.round(sigma, 4), return_inverse=True)
+        for k, s in enumerate(sigmas):
+            hit = which == k
+            values[hit] = self.sample.view(float(s), stain.view_channel).sample(x[hit], y[hit])
+        if isinstance(self._bleaching, Bleaching):
+            values *= self._bleaching.survival(x, y)
+        if light is None:
+            return values, np.ones(index.size)
+        emitted = physics.emission(light) if physics is not None else light
+        return emitted * values, emitted
+
+    # -- STED -----------------------------------------------------------
+
+    def _sted_settings(self, stain: _Stain, index):
+        """The quantised (excitation, depletion) settings of these samples."""
+        ex = self._at(stain.light, index)
+        ex = np.ones(index.size) if ex is None else ex.astype(float)
+        st = self._at(self._depletion, index)
+        st = np.zeros(index.size) if st is None else st.astype(float)
+        pairs = np.stack([_quantise_array(ex), _quantise_array(st)], axis=1)
+        return [tuple(int(v) for v in p) for p in np.unique(pairs, axis=0)]
+
+    def _sted_kernel(self, stain: _Stain, ex: int, st: int):
+        sted = self.optics.sted
+        dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
+        return sted.kernel(dye, sted.wavelengths(dye, *self._wavelengths), ex, st)
+
+    def _sted_stain(self, stain: _Stain, index, x, y):
+        """One stain's STED signal, and the effective PSF's relative area."""
+        sted = self.optics.sted
+        dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
+        wavelengths = sted.wavelengths(dye, *self._wavelengths)
+        ex = self._at(stain.light, index)
+        ex = np.ones(index.size) if ex is None else ex.astype(float)
+        st = self._at(self._depletion, index)
+        st = np.zeros(index.size) if st is None else st.astype(float)
+        exIndex = _quantise_array(ex)
+        stIndex = _quantise_array(st)
+        values = np.zeros(index.size)
+        area = np.zeros(index.size)
+        pairs = np.stack([exIndex, stIndex], axis=1)
+        settings, which = np.unique(pairs, axis=0, return_inverse=True)
+        which = np.asarray(which).ravel()
+        bleaching = self._bleaching if not isinstance(self._bleaching, Bleaching) else None
+        survival = None if bleaching is None else bleaching.survival(stain.index, x, y)
+        for k, (ei, si) in enumerate(settings):
+            if sted.level(int(ei)) == 0 and sted.level(int(si)) == 0:
+                continue
+            hit = which == k
+            view = self.sample.view(sted.kernel(dye, wavelengths, int(ei), int(si)),
+                                    stain.view_channel)
+            values[hit] = view.sample(x[hit], y[hit])
+            area[hit] = sted.relative_area(dye, wavelengths, int(ei), int(si))
+            if bleaching is not None and self._dt:
+                bleaching.expose(stain.index, x[hit], y[hit], self._dt,
+                                 sted.bleach_kernel(dye, wavelengths, int(ei), int(si),
+                                                    bleaching.cell_um))
+        if survival is not None:
+            values *= survival
+        return values, area
+
+
+def _quantise_array(values: np.ndarray) -> np.ndarray:
+    """Power fractions -> STED kernel indices (``StedOptics.quantise``)."""
+    from .sted import POWER_QUANTUM
+    out = np.full(values.shape, -10 ** 6, dtype=np.int64)
+    lit = values > 1e-6
+    out[lit] = np.rint(np.log(values[lit]) / np.log(POWER_QUANTUM)).astype(np.int64)
+    return out
+
 
 def unlit_message(lasers) -> str:
     """What the mock tells a user whose scan lights nothing."""
@@ -183,7 +450,7 @@ def unlit_message(lasers) -> str:
             f'channel power) to see the sample.')
 
 
-__all__ = ['PointScanOptics', 'PointScanSignal', 'unlit_message']
+__all__ = ['MODALITIES', 'PointScanOptics', 'PointScanSignal', 'unlit_message']
 
 
 # Copyright (C) 2020-2026 ImSwitch developers
