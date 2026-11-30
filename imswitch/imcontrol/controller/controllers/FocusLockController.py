@@ -1543,8 +1543,7 @@ class FocusLockController(ImConWidgetController):
         """
         target = self.setPointSignal if setPoint is None else setPoint
         try:
-            kp = float(self._widget.kpEdit.text())
-            ki = float(self._widget.kiEdit.text())
+            kp, ki = self._panelGains(self._widget)
         except (ValueError, AttributeError):
             self._logger.warning(
                 'Focus lock could not read its PI gains while re-engaging; '
@@ -1994,6 +1993,9 @@ class FocusLockController(ImConWidgetController):
         if not callable(setter):
             return
         engine = self._lockEngine()
+        slopeSetter = getattr(widget, 'setCalibrationSlope', None)
+        if callable(slopeSetter):
+            slopeSetter(engine.pxPerUm)      # the gain boxes and the status switch units
         setter(dataclasses.asdict(engine.supervisorSettings), dataclasses.asdict(engine.limits),
                storedAvailable=bool(self.__dict__.get('_storedLockAvailable', False)),
                calibrated=flq.has_calibration(engine.pxPerUm))
@@ -2033,6 +2035,17 @@ class FocusLockController(ImConWidgetController):
             self._logger.error(
                 'Failed to display the focus-lock state', exc_info=True
             )
+
+    @staticmethod
+    def _panelGains(widget):
+        """The PI gains in the units the loop is built with (``PI(..., 0.001, kp, ki)``:
+        nm/px and nm/px per update), whatever the panel shows. With a calibration the
+        panel shows normalised gains; its ``internalGains`` converts them back.
+        Raises ValueError for text that is not a number, as reading the boxes did."""
+        reader = getattr(widget, 'internalGains', None)
+        if callable(reader):
+            return reader()
+        return float(widget.kpEdit.text()), float(widget.kiEdit.text())
 
     def gainsChanged(self):
         """Editing kp/ki drops an *active* lock so the new gains take effect.
@@ -2336,8 +2349,7 @@ class FocusLockController(ImConWidgetController):
         """Fresh PI on the kept setpoint: no windup, no derivative kick."""
         widget = self.__dict__.get('_widget')
         try:
-            kp = float(widget.kpEdit.text())
-            ki = float(widget.kiEdit.text())
+            kp, ki = self._panelGains(widget)
         except (ValueError, AttributeError):
             pi = self.__dict__.get('pi')
             kp = getattr(pi, 'kp', 0.0) / 0.001 if pi is not None else 0.0
@@ -2554,8 +2566,7 @@ class FocusLockController(ImConWidgetController):
 
     def lockFocus(self, zpos):
         if not self.locked:
-            kp = float(self._widget.kpEdit.text())
-            ki = float(self._widget.kiEdit.text())
+            kp, ki = self._panelGains(self._widget)
             self.pi = PI(self.setPointSignal, 0.001, kp, ki,
                          nominalDt=self.focusTime / 1000.0)
             self._lastPIUpdate = None

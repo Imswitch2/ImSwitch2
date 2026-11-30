@@ -5,6 +5,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.framework import Signal
 
 from imswitch.imcontrol.model.focus_lock_quality import ADVISORY_TESTS as _ADVISORY_TESTS
+from imswitch.imcontrol.model import focus_lock_quality as _flq
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
@@ -19,7 +20,7 @@ _MIN_GRAPH_HEIGHT = 110
 _MIN_IMAGE_WIDTH = 100
 _MIN_IMAGE_HEIGHT = 80
 _MIN_EDIT_WIDTH = 40
-#: From this width the calibration and gain controls use two rows, not four.
+#: From this width the gain controls share one row instead of two.
 _WIDE_WIDTH = 640
 _WIDE_HYSTERESIS = 40  # px either side: wider than any scroll bar
 _IMAGE_SHARE = 0.5  # of the height left once the controls have theirs
@@ -35,13 +36,24 @@ class FocusLockWidget(Widget):
         super().__init__(*args, **kwargs)
 
         # Focus lock
+        # The boxes show the gains in the units that suit the moment: the loop's
+        # own (nm/px, signed) without a calibration, normalised and positive with
+        # one. The loop's gains are kept here as numbers in its own units and are
+        # what :meth:`internalGains` returns; see :meth:`setCalibrationSlope`.
         self.kpEdit = QtWidgets.QLineEdit('1')
         self.kpLabel = QtWidgets.QLabel('kp')
+        self.kpUnitLabel = QtWidgets.QLabel()
         self.kiEdit = QtWidgets.QLineEdit('0')
         self.kiLabel = QtWidgets.QLabel('ki')
+        self.kiUnitLabel = QtWidgets.QLabel()
+        self._gainSlope = None          # px per µm of the calibration, None without
+        self._kpInternal, self._kiInternal = 1.0, 0.0
+        self._syncingGains = False
+        self.kpEdit.textChanged.connect(self._onGainEdited)
+        self.kiEdit.textChanged.connect(self._onGainEdited)
+        self.calibrationSummaryLabel = QtWidgets.QLabel('No calibration')
 
         self.lockButton = guitools.BetterPushButton('Lock')
-        self.lockButton.setIcon(instrumentIcon('lock'))
         self.lockButton.setIcon(instrumentIcon('lock'))
         self.lockButton.setCheckable(True)
         self.lockButton.setSizePolicy(QtWidgets.QSizePolicy.Expanding,
@@ -91,14 +103,15 @@ class FocusLockWidget(Widget):
         self.calibCurveButton = guitools.BetterPushButton('See calib', icon=instrumentIcon('graph'))
         self.focusActuatorButton = QtWidgets.QToolButton()
         self.focusActuatorButton.setText('⚙')
-        self.focusActuatorButton.setToolTip('Focus lock settings (including Z actuator)')
+        self.focusActuatorButton.setToolTip('Focus lock settings (calibration, hold and '
+                                            'relock, options, Z actuator)')
         self.focusActuatorButton.setAutoRaise(True)
-        self.focusActuatorMenu = QtWidgets.QMenu(self.focusActuatorButton)
-        self.changeFocusActuatorAction = self.focusActuatorMenu.addAction(
-            'Change focus Z actuator…'
-        )
-        self.focusActuatorButton.setMenu(self.focusActuatorMenu)
-        self.focusActuatorButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        # What the gear's menu offered. The action stays (the controller connects to
+        # it); the settings window has a button that triggers it.
+        self.changeFocusActuatorAction = QtWidgets.QAction('Change focus Z actuator…', self)
+        self.changeFocusActuatorButton = guitools.BetterPushButton('Change focus Z actuator…')
+        # (a bound method of the action, not a lambda over self: no reference cycle)
+        self.changeFocusActuatorButton.clicked.connect(self.changeFocusActuatorAction.trigger)
         self.calibrationDisplay = QtWidgets.QLineEdit('No calibration')
         self.calibrationDisplay.setReadOnly(True)
         self.focusCalibrationWindow = FocusCalibrationWindow()
@@ -157,24 +170,28 @@ class FocusLockWidget(Widget):
         buttonRow.addWidget(self.focusActuatorButton)
         focusLayout.addLayout(buttonRow)
 
-        # Rows 2-3: state, why, Re-lock, and the toggle for the rarely needed
-        # settings. Always visible, so Re-lock is there exactly when needed.
+        # Rows 2-3: state, why and Re-lock. Always visible, so Re-lock is there
+        # exactly when needed.
         focusLayout.addLayout(self._buildStatusLine())
 
-        # Collapsed by default; see :meth:`setRobustnessExpanded`.
-        self.robustnessBox = self._buildRobustnessBox()
-        self.robustnessBox.setVisible(False)
-        focusLayout.addWidget(self.robustnessBox)
+        # Everything that is set up once lives in the settings window behind the
+        # gear: calibration, hold and relock, options.
+        self.settingsDialog = self._buildSettingsDialog()
+        self.focusActuatorButton.clicked.connect(self._toggleSettings)
 
-        # Calibration and gains: one grid so the columns line up.
+        # The gains and the scan option: one grid so the columns line up.
         controls = QtWidgets.QGridLayout()
         controls.setHorizontalSpacing(_SPACING)
         controls.setVerticalSpacing(_SPACING)
         right = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
-        for label in (self.calibFromLabel, self.calibToLabel, self.kpLabel, self.kiLabel):
+        for label in (self.kpLabel, self.kiLabel):
             label.setAlignment(right)
-        for edit in (self.calibFromEdit, self.calibToEdit, self.kpEdit, self.kiEdit):
+        for edit in (self.kpEdit, self.kiEdit):
             edit.setMinimumWidth(_MIN_EDIT_WIDTH)
+        self.calibrationSummaryLabel.setStyleSheet('color: gray;')
+        self.calibrationSummaryLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                                   QtWidgets.QSizePolicy.Preferred)
+        self._showGains()
         self._controlsGrid = controls
         self._controlsWide = None
         self._layoutControls(False)
@@ -257,7 +274,7 @@ class FocusLockWidget(Widget):
             QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
 
     def _buildStatusLine(self):
-        """State, confidence, the reason and Re-lock, plus the settings toggle."""
+        """State, confidence, the reason and Re-lock."""
         self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                           QtWidgets.QSizePolicy.Preferred)
         self.lockStateLabel.setWordWrap(True)
@@ -277,22 +294,11 @@ class FocusLockWidget(Widget):
             'Step Z back toward the kept setpoint in bounded steps (needs a '
             'calibration), then lock again.')
         self.relockButton.setEnabled(False)
-        self.robustnessToggle = QtWidgets.QToolButton()
-        self.robustnessToggle.setText('Hold and relock')
-        self.robustnessToggle.setToolTip(
-            'Show the hold / relock settings and Re-engage previous lock.')
-        self.robustnessToggle.setCheckable(True)
-        self.robustnessToggle.setChecked(False)
-        self.robustnessToggle.setAutoRaise(True)
-        self.robustnessToggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.robustnessToggle.setArrowType(QtCore.Qt.RightArrow)
-        self.robustnessToggle.toggled.connect(self._onRobustnessToggled)
 
         line = QtWidgets.QHBoxLayout()
         line.setSpacing(_SPACING)
         line.addWidget(self.lockStateLabel, 1)
         line.addWidget(self.relockButton)
-        line.addWidget(self.robustnessToggle)
         detail = QtWidgets.QHBoxLayout()
         detail.setSpacing(_SPACING)
         detail.addWidget(self.confidenceLabel)
@@ -304,65 +310,250 @@ class FocusLockWidget(Widget):
         return column
 
     def _layoutControls(self, wide):
-        """Calibration and gains: four short rows narrow, two rows in a wide dock."""
+        """Gains and scan option: two short rows plus one narrow, one row in a wide dock."""
         if wide == self._controlsWide:
             return
         self._controlsWide = wide
         grid = self._controlsGrid
-        widgets = (self.calibFromLabel, self.calibFromEdit, self.calibToLabel,
-                   self.calibToEdit, self.kpLabel, self.kpEdit, self.kiLabel,
-                   self.kiEdit, self.focusCalibButton, self.calibCurveButton,
-                   self.calibrationDisplay, self.ScanBlock, self.twoFociBox)
+        widgets = (self.kpLabel, self.kpEdit, self.kpUnitLabel, self.kiLabel, self.kiEdit,
+                   self.kiUnitLabel, self.ScanBlock, self.calibrationSummaryLabel)
         for widget in widgets:
             grid.removeWidget(widget)
         for column in range(9):
             grid.setColumnStretch(column, 0)
         if wide:
             cells = {
-                self.calibFromLabel: (0, 0, 1), self.calibFromEdit: (0, 1, 1),
-                self.calibToLabel: (0, 2, 1), self.calibToEdit: (0, 3, 1),
-                self.kpLabel: (0, 4, 1), self.kpEdit: (0, 5, 1),
-                self.kiLabel: (0, 6, 1), self.kiEdit: (0, 7, 1),
-                self.focusCalibButton: (0, 8, 1),
-                self.calibrationDisplay: (1, 0, 4), self.ScanBlock: (1, 4, 3),
-                self.twoFociBox: (1, 7, 1), self.calibCurveButton: (1, 8, 1),
+                self.kpLabel: (0, 0, 1), self.kpEdit: (0, 1, 1), self.kpUnitLabel: (0, 2, 1),
+                self.kiLabel: (0, 3, 1), self.kiEdit: (0, 4, 1), self.kiUnitLabel: (0, 5, 1),
+                self.ScanBlock: (0, 6, 1), self.calibrationSummaryLabel: (1, 0, 7),
             }
-            stretch = (1, 3, 5, 7)
+            stretch = (1, 4)
         else:
             cells = {
-                self.calibFromLabel: (0, 0, 1), self.calibFromEdit: (0, 1, 1),
-                self.calibToLabel: (0, 2, 1), self.calibToEdit: (0, 3, 1),
-                self.focusCalibButton: (0, 4, 1),
-                self.kpLabel: (1, 0, 1), self.kpEdit: (1, 1, 1),
-                self.kiLabel: (1, 2, 1), self.kiEdit: (1, 3, 1),
-                self.calibCurveButton: (1, 4, 1),
-                self.calibrationDisplay: (2, 0, 5), self.ScanBlock: (3, 0, 3),
-                self.twoFociBox: (3, 3, 2),
+                self.kpLabel: (0, 0, 1), self.kpEdit: (0, 1, 1), self.kpUnitLabel: (0, 2, 1),
+                self.kiLabel: (1, 0, 1), self.kiEdit: (1, 1, 1), self.kiUnitLabel: (1, 2, 1),
+                self.ScanBlock: (2, 0, 3), self.calibrationSummaryLabel: (3, 0, 3),
             }
-            stretch = (1, 3)
+            stretch = (1,)
         for widget, (row, column, span) in cells.items():
             grid.addWidget(widget, row, column, 1, span)
         for column in stretch:
             grid.setColumnStretch(column, 1)
 
-    def _onRobustnessToggled(self, checked):
-        self.robustnessToggle.setArrowType(
-            QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow)
-        self.robustnessBox.setVisible(bool(checked))
-        if not self._splitterUserSized:
-            QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
+    # ---- gains: shown per calibration, kept in the loop's units ----------------
+
+    @staticmethod
+    def _formatGain(value):
+        return f'{float(value):.6g}'
+
+    def setCalibrationSlope(self, slope):
+        """Tell the panel the calibration (signal px per Z µm, signed; None, 0 or NaN for
+        none). Switches the gain boxes and the calibration status; the gains
+        themselves (what :meth:`internalGains` returns) do not change."""
+        try:
+            slope = float(slope) if slope is not None else None
+        except (TypeError, ValueError):
+            slope = None
+        if not _flq.has_calibration(slope):
+            slope = None
+        self._gainSlope = slope
+        self._showGains()
+        if slope is None:
+            self.calibrationSummaryLabel.setText('No calibration')
+            self.calibrationSummaryLabel.setToolTip(
+                'No calibration: gains are in the loop\'s own units, Max jump in px, and '
+                'Re-lock cannot step Z. Open the settings (gear) and run Calib.')
+        else:
+            self.calibrationSummaryLabel.setText(f'Calibrated: {abs(slope):.4g} px/µm')
+            self.calibrationSummaryLabel.setToolTip(
+                f'Spot position changes by {slope:.4g} px per µm of Z. Gains are shown '
+                'relative to it; Re-lock and the µm limits use it.')
+
+    def calibrationSlope(self):
+        return self._gainSlope
+
+    def _gainDisplayed(self, internal):
+        return _flq.gain_to_display(internal, self._gainSlope)
+
+    def _showGains(self):
+        """Fill the boxes for the present calibration. Changing the units must not
+        look like an edit, so nothing is emitted."""
+        self._syncingGains = True
+        try:
+            for edit, internal in ((self.kpEdit, self._kpInternal),
+                                   (self.kiEdit, self._kiInternal)):
+                blocked = edit.blockSignals(True)
+                try:
+                    edit.setText(self._formatGain(self._gainDisplayed(internal)))
+                finally:
+                    edit.blockSignals(blocked)
+        finally:
+            self._syncingGains = False
+        self._updateGainMarks()
+
+    def _updateGainMarks(self):
+        """Units, tooltips and the wrong-sign marking; the typed text is left alone."""
+        slope = self._gainSlope
+        if slope is None:
+            self.kpUnitLabel.setText('nm/px')
+            self.kiUnitLabel.setText('nm/(px·update)')
+            kpTip = ('Proportional gain: Z correction per pixel of spot error. The loop moves '
+                     'Z by kp × 0.001 µm per px, so the unit is nm/px. The sign sets the '
+                     'direction. With a calibration it is shown as a fraction of the '
+                     'measured Z error.')
+            kiTip = ('Integral gain: Z correction per pixel of error added at each update '
+                     '(nm per px per update). With a calibration it is shown as a fraction '
+                     'of the measured Z error per update.')
+        else:
+            self.kpUnitLabel.setText('× error')
+            self.kiUnitLabel.setText('× error/update')
+            kpTip = ('1 = correct the whole measured error at once. Relative to the '
+                     f'calibration ({abs(slope):.4g} px/µm); the sign is taken from it.')
+            kiTip = ('Fraction of the measured Z error added to the correction at each '
+                     'update (1 = the whole error every update).')
+        for edit, label, base, internal in (
+                (self.kpEdit, self.kpUnitLabel, kpTip, self._kpInternal),
+                (self.kiEdit, self.kiUnitLabel, kiTip, self._kiInternal)):
+            away = _flq.gain_points_away(internal, slope)
+            tip = base
+            if away:
+                tip = ('WRONG SIGN: this gain pushes Z away from the setpoint (the '
+                       'calibration says the loop needs the opposite sign). It is shown '
+                       'negative and has not been changed.\n') + base
+            edit.setToolTip(tip)
+            label.setToolTip(tip)
+            if bool(edit.property('wrongSign')) != away:
+                edit.setProperty('wrongSign', away)
+                edit.setStyleSheet('QLineEdit { color: red; }' if away else '')
+
+    def _onGainEdited(self, *_):
+        """The user typed a gain: keep it in the loop's units."""
+        if self._syncingGains:
+            return
+        for edit, name in ((self.kpEdit, '_kpInternal'), (self.kiEdit, '_kiInternal')):
+            try:
+                shown = float(edit.text())
+            except ValueError:
+                continue
+            setattr(self, name, _flq.gain_from_display(shown, self._gainSlope))
+        self._updateGainMarks()
+
+    def internalGains(self):
+        """``(kp, ki)`` as the loop takes them (panel numbers of an uncalibrated
+        panel: nm/px and nm/px per update), whatever the boxes show. Raises
+        ValueError when a box holds no number."""
+        float(self.kpEdit.text())
+        float(self.kiEdit.text())
+        return float(self._kpInternal), float(self._kiInternal)
+
+    # ---- settings window --------------------------------------------------------
+
+    def _buildSettingsDialog(self):
+        """One non-modal window for what is set up once: calibration, hold and
+        relock, options. A window rather than a popup because a popup closes at the
+        first click outside it (calibrating takes a while and the graph is watched
+        meanwhile) and a collapsible block would take the graph's height; owned by
+        the panel, so it follows it and is gone with it."""
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle('Focus lock settings')
+        dialog.setModal(False)
+        dialog.setWindowFlag(QtCore.Qt.Tool, True)
+        dialog.setSizeGripEnabled(True)
+        self.calibrationBox = self._buildCalibrationBox()
+        self.robustnessBox = self._buildRobustnessBox()
+        self.optionsBox = self._buildOptionsBox()
+        content = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(content)
+        column.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
+        column.setSpacing(_SPACING * 2)
+        for box in (self.calibrationBox, self.robustnessBox, self.optionsBox):
+            column.addWidget(box)
+        column.addStretch(1)
+        scroll = QtWidgets.QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        scroll.setWidget(content)
+        outer = QtWidgets.QVBoxLayout(dialog)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(scroll)
+        self._settingsContent = content
+        self._settingsPlaced = False
+        return dialog
+
+    def _buildCalibrationBox(self):
+        box = QtWidgets.QGroupBox('Calibration')
+        grid = QtWidgets.QGridLayout(box)
+        grid.setHorizontalSpacing(_SPACING)
+        grid.setVerticalSpacing(_SPACING)
+        right = QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter
+        for label in (self.calibFromLabel, self.calibToLabel):
+            label.setAlignment(right)
+        for edit in (self.calibFromEdit, self.calibToEdit):
+            edit.setMinimumWidth(_MIN_EDIT_WIDTH)
+        grid.addWidget(self.calibFromLabel, 0, 0)
+        grid.addWidget(self.calibFromEdit, 0, 1)
+        grid.addWidget(self.calibToLabel, 0, 2)
+        grid.addWidget(self.calibToEdit, 0, 3)
+        grid.addWidget(self.focusCalibButton, 1, 0, 1, 2)
+        grid.addWidget(self.calibCurveButton, 1, 2, 1, 2)
+        grid.addWidget(self.calibrationDisplay, 2, 0, 1, 4)
+        for column in (1, 3):
+            grid.setColumnStretch(column, 1)
+        return box
+
+    def _buildOptionsBox(self):
+        box = QtWidgets.QGroupBox('Options')
+        column = QtWidgets.QVBoxLayout(box)
+        column.setSpacing(_SPACING)
+        column.addWidget(self.twoFociBox)
+        column.addWidget(self.changeFocusActuatorButton)
+        return box
+
+    def openSettings(self):
+        """Show the settings window (first time: under the gear, on screen)."""
+        dialog = self.settingsDialog
+        if not self._settingsPlaced:
+            self._settingsPlaced = True
+            hint = self._settingsContent.sizeHint()
+            width, height = hint.width() + 24, hint.height() + 4
+            try:
+                available = self.screen().availableGeometry()
+                height = min(height, max(300, available.height() - 80))
+            except Exception:
+                available = None
+            dialog.resize(width, height)
+            gear = self.focusActuatorButton
+            point = gear.mapToGlobal(QtCore.QPoint(gear.width() - width, gear.height()))
+            if available is not None:
+                point.setX(max(available.left(), min(point.x(), available.right() - width)))
+                point.setY(max(available.top(), min(point.y(), available.bottom() - height)))
+            dialog.move(point)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def closeSettings(self):
+        self.settingsDialog.hide()
+
+    def _toggleSettings(self, *_):
+        if self.settingsDialog.isVisible():
+            self.closeSettings()
+        else:
+            self.openSettings()
 
     def setRobustnessExpanded(self, expanded):
-        """Show or hide the hold / relock settings (collapsed by default)."""
-        self.robustnessToggle.setChecked(bool(expanded))
+        """Show or hide the settings window (which holds the hold / relock settings)."""
+        if expanded:
+            self.openSettings()
+        else:
+            self.closeSettings()
 
     def robustnessExpanded(self):
-        return self.robustnessToggle.isChecked()
+        return self.settingsDialog.isVisible()
 
     def _buildRobustnessBox(self):
-        """Hold / relock settings and Re-engage; shown on demand."""
-        box = QtWidgets.QFrame()
-        box.setFrameShape(QtWidgets.QFrame.StyledPanel)
+        """Hold / relock settings and Re-engage, a group of the settings window."""
+        box = QtWidgets.QGroupBox('Hold and relock')
         grid = QtWidgets.QGridLayout(box)
         grid.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
         grid.setHorizontalSpacing(_SPACING)
@@ -689,10 +880,21 @@ class FocusLockWidget(Widget):
             self.cameraAcqButton.setText('Start Cam')
 
     def setKp(self, kp):
-        self.kpEdit.setText(str(kp))
+        """Set the proportional gain in the loop's units (the setup file's ``piKp``)."""
+        self._setGain(self.kpEdit, '_kpInternal', kp)
 
     def setKi(self, ki):
-        self.kiEdit.setText(str(ki))
+        """Set the integral gain in the loop's units (the setup file's ``piKi``)."""
+        self._setGain(self.kiEdit, '_kiInternal', ki)
+
+    def _setGain(self, edit, name, value):
+        setattr(self, name, float(value))
+        self._syncingGains = True        # the edit is not echoed back as a user edit
+        try:
+            edit.setText(self._formatGain(self._gainDisplayed(float(value))))
+        finally:
+            self._syncingGains = False
+        self._updateGainMarks()
 
     def setLockState(self, state):
         """Show the lifecycle state, so the button never stands alone.
