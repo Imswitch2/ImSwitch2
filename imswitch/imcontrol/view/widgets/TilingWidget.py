@@ -6,6 +6,7 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.view.guitools.imagetools import bestLevels
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
 from imswitch.imcontrol.view import guitools
@@ -744,8 +745,9 @@ class TilingWidget(Widget):
 
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.startButton = guitools.BetterPushButton('Start Tiling')
-        self.stopButton = guitools.BetterPushButton('Stop')
+        self.startButton = guitools.BetterPushButton('Start Tiling', icon=instrumentIcon('tiles'))
+        self.stopButton = guitools.BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.setEnabled(False)
         # One chooser rather than two checkboxes: a click cannot both drive
         # the stage and mark a target, so the choices are exclusive.

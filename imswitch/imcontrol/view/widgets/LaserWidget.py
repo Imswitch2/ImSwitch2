@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -108,7 +109,7 @@ class LaserWidget(Widget):
         )
         self.scanEditingLabel.hide()
 
-        self.resumeLiveButton = QtWidgets.QPushButton('↶ Resume Live')
+        self.resumeLiveButton = QtWidgets.QPushButton('↶ Resume Live', icon=instrumentIcon('play'))
         self.resumeLiveButton.setToolTip(
             'Restore the Live illumination state from before the last scan.'
         )
@@ -131,15 +132,7 @@ class LaserWidget(Widget):
         # Reload deliberately reuses the normal preset-load signal so there is
         # only one controller path for applying a selected preset.
         self.reloadPresetButton = QtWidgets.QToolButton()
-        self.reloadPresetButton.setIcon(
-            self.style().standardIcon(
-                getattr(
-                    QtWidgets.QStyle,
-                    'SP_BrowserReload',
-                    QtWidgets.QStyle.SP_ArrowRight,
-                )
-            )
-        )
+        self.reloadPresetButton.setIcon(instrumentIcon('refresh'))
         self.reloadPresetButton.setAutoRaise(True)
         self.reloadPresetButton.setFixedSize(22, 22)
         self.reloadPresetButton.setToolTip('Reload selected preset')
@@ -569,6 +562,7 @@ class LaserModule(QtWidgets.QWidget):
             self.powerGrid.addWidget(self.modulationGroup, 2, 0, 1, 5)
                 
         self.enableButton = guitools.BetterPushButton('ON')
+        self.enableButton.setIcon(instrumentIcon('laser'))
         self.enableButton.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
                                         QtWidgets.QSizePolicy.Expanding)
         self.enableButton.setCheckable(True)

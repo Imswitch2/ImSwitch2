@@ -1,6 +1,7 @@
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -31,8 +32,8 @@ class TriggerScopeRasterWidget(Widget):
         self.scannerLabel = QtWidgets.QLabel('Raster scanner')
         self.scannerLabel.setStyleSheet('font-size: 14pt; font-weight: bold')
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
 
         self.seqTimePar = QtWidgets.QLineEdit('10')  # ms
 
@@ -41,8 +42,9 @@ class TriggerScopeRasterWidget(Widget):
         self.pxParameters = {}
         self.pxParValues = {}
 
-        self.scanButton = guitools.BetterPushButton('Run Scan')
-        self.abortScanBtn = guitools.BetterPushButton('Stop after scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
+        self.abortScanBtn = guitools.BetterPushButton('Stop after scan', icon=instrumentIcon('halt'))
         self.abortScanBtn.setEnabled(False)
         self.abortScanBtn.setToolTip(
             'Stop repeating after the TriggerScope finishes the current scan.'

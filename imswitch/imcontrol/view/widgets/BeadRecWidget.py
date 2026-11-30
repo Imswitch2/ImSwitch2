@@ -2,6 +2,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets, QtGui
 from datetime import datetime
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcommon.view.guitools.JsonEditorDialog import JsonEditorDialog
 from imswitch.imcontrol.view import guitools
@@ -144,7 +145,7 @@ class BeadRecWidget(Widget):
             tick.hide()
         self.cwidget.addItem(self.hist, row=1, col=2)
 
-        self.roiButton = guitools.BetterPushButton('Show ROI')
+        self.roiButton = guitools.BetterPushButton('Show ROI', icon=instrumentIcon('roi'))
         self.roiButton.setCheckable(True)
         self.runButton = QtWidgets.QCheckBox('Run')
         self.scaleButton = QtWidgets.QCheckBox('Scale')
@@ -162,11 +163,11 @@ class BeadRecWidget(Widget):
         # unidirectional raster, rotate (90 deg steps) + flip H/V covers every
         # possible orientation. self._rotation is kept in {0, 90, 180, 270}.
         self._rotation = 0
-        self.rotateButton = guitools.BetterPushButton('Rotate 0°')
+        self.rotateButton = guitools.BetterPushButton('Rotate 0°', icon=instrumentIcon('rotate'))
         self.flipHButton = QtWidgets.QCheckBox('Flip H')
         self.flipVButton = QtWidgets.QCheckBox('Flip V')
-        self.saveRecBtn = guitools.BetterPushButton('Save Rec')
-        self.loadImgBtn = guitools.BetterPushButton('Load')
+        self.saveRecBtn = guitools.BetterPushButton('Save Rec', icon=instrumentIcon('save'))
+        self.loadImgBtn = guitools.BetterPushButton('Load', icon=instrumentIcon('open-folder'))
         self.fitModelCombo = QtWidgets.QComboBox()
         self.fitModelCombo.addItem("Gaussian 2D", "gaussian2d")
         self.fitModelCombo.addItem("Donut r²·Gaussian", "donut_r2_gaussian")
@@ -174,8 +175,8 @@ class BeadRecWidget(Widget):
         self.fitModelCombo.addItem("Sine 1D (angled)", "sine1d")
         self.fitModelCombo.addItem("Sine 2D", "sine2d")
         self.fitModelCombo.addItem("Legacy donut", "legacy_donut")
-        self.runFitBtn = guitools.BetterPushButton('Run fit')
-        self.prmBtn = guitools.BetterPushButton("Analysis Parameters")
+        self.runFitBtn = guitools.BetterPushButton('Run fit', icon=instrumentIcon('play'))
+        self.prmBtn = guitools.BetterPushButton("Analysis Parameters", icon=instrumentIcon('settings'))
         self.statusLabel = _StatusLabel("Idle")
         self.progressBar = QtWidgets.QProgressBar()
         self.progressBar.setRange(0, 1)
@@ -235,10 +236,10 @@ class BeadRecWidget(Widget):
         listLayout.addWidget(self.imageListWidget)
 
         self.buttonLayout = QtWidgets.QVBoxLayout()
-        self.addImageBtn = guitools.BetterPushButton("Add Current")
-        self.removeImageBtn = guitools.BetterPushButton("Remove")
-        self.clearListBtn = guitools.BetterPushButton("Clear All")
-        self.saveAllBtn = guitools.BetterPushButton("Save All")
+        self.addImageBtn = guitools.BetterPushButton("Add Current", icon=instrumentIcon('add'))
+        self.removeImageBtn = guitools.BetterPushButton("Remove", icon=instrumentIcon('trash'))
+        self.clearListBtn = guitools.BetterPushButton("Clear All", icon=instrumentIcon('clear'))
+        self.saveAllBtn = guitools.BetterPushButton("Save All", icon=instrumentIcon('save'))
 
         self.buttonLayout.addWidget(self.addImageBtn)
         self.buttonLayout.addWidget(self.removeImageBtn)

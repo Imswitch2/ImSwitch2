@@ -21,6 +21,7 @@ leaves it alone. Each row's context menu offers *Expose as control…* or
 
 from __future__ import annotations
 
+from imswitch.imcommon.view.brand import instrumentIcon
 import json
 import numbers
 
@@ -72,7 +73,7 @@ class ParamForm(QtWidgets.QWidget):
         self._problem_label.setWordWrap(True)
         self._problem_label.setStyleSheet("color: #d9822b;")
         self._problem_label.hide()
-        self._reset = QtWidgets.QPushButton("Reset all to defaults")
+        self._reset = QtWidgets.QPushButton("Reset all to defaults", icon=instrumentIcon('reset'))
         self._reset.clicked.connect(self.reset_all)
         self._exposed_note = QtWidgets.QLabel(
             "Exposed parameters (⇄) keep their control's value; reset them in the Controls panel "

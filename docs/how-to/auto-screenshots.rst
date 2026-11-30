@@ -288,3 +288,33 @@ On a headless Linux machine, PyQt5 still needs the system libraries listed
 under ``apt_packages`` in ``.readthedocs.yaml`` (``libgl1``, ``libegl1``,
 ``libxkbcommon0`` and others), even on the ``offscreen`` platform, and the
 mock-setup pass needs a display.
+
+Visual reference
+================
+
+The approved Midnight Porcelain artboard shows the lens-in-square mark,
+Instrument Sans typography, and instrument symbols at interface size.
+Use the navy surfaces and denim selection for navigation, mint for Run,
+and Bordeaux for Stop. Keep a text label beside each acquisition action.
+
+.. image:: ../images/midnight-porcelain-artboard.png
+   :alt: Midnight Porcelain design reference with camera, laser, XY stage and focus symbols.
+   :width: 100%
+
+The editable symbols ship in ``imswitch/_data/icons/``. The actual Qt
+widget captures above follow the installed application theme.
+
+The embedded napari viewer uses the same navy panels and eggshell icons.
+Its theme is registered by ImSwitch for its own viewers. Black canvas,
+layer colormaps and contrast limits remain under the viewer's control.
+
+.. image:: ../images/midnight-symbols.svg
+   :alt: ImSwitch instrument, acquisition, processing, file and navigation symbols.
+   :target: ../_images/midnight-symbols.svg
+   :width: 100%
+
+.. figure:: ../images/midnight-controls.png
+   :alt: Well selector, exposure fields, laser sliders and scan actions rendered in Qt.
+   :width: 100%
+
+   A Qt component study using the application stylesheet and the 96-well plate widget.

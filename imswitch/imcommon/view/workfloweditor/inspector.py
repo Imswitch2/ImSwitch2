@@ -16,6 +16,7 @@ menu exposes it as a control or adds it to one; a bypassed step says what it
 passes through, with *Stop bypassing*.
 """
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from __future__ import annotations
 
 from pathlib import Path
@@ -344,7 +345,7 @@ class Inspector(QtWidgets.QScrollArea):
         path_edit.editingFinished.connect(lambda: self._edit(
             "Change the recording", lambda: self._document.set_source(sid, path=path_edit.text().strip() or None),
             structural=True))
-        browse = QtWidgets.QPushButton("Browse…")
+        browse = QtWidgets.QPushButton("Browse…", icon=instrumentIcon('open-folder'))
         browse.clicked.connect(self._browse_source)
         path_layout.addWidget(self.path_edit, 1)
         path_layout.addWidget(browse)
@@ -412,7 +413,7 @@ class Inspector(QtWidgets.QScrollArea):
             row.addWidget(QtWidgets.QLabel(
                 f"Within {len(rois)} ROI(s), {restriction.get('mode', '?')}"
                 + (" (by reference: cannot run)" if restriction.get("by_reference") else "")), 1)
-            clear = QtWidgets.QPushButton("Clear")
+            clear = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
             clear.clicked.connect(lambda: self._edit("Clear the ROI restriction",
                                                      lambda: self._document.set_restriction(self._step_id, None),
                                                      structural=True))
@@ -517,7 +518,7 @@ class Inspector(QtWidgets.QScrollArea):
         layout.addLayout(row)
         buttons = QtWidgets.QHBoxLayout()
         if getattr(self._document.catalog, "snippets", None) is not None:
-            load = QtWidgets.QPushButton("Load snippet…")
+            load = QtWidgets.QPushButton("Load snippet…", icon=instrumentIcon('open-folder'))
             load.setToolTip("Replace the code and ports with a saved snippet (ImSwitch ships a few recipes)")
             load.clicked.connect(self._load_snippet)
             buttons.addWidget(load)

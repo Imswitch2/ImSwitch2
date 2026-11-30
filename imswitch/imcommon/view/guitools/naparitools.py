@@ -26,6 +26,7 @@ from matplotlib.figure import Figure
 
 import matplotlib.pyplot as plt
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .imagetools import minmaxLevels
 
 
@@ -264,6 +265,9 @@ class EmbeddedNapari(ProtectedLayersMixin, napari.Viewer):
     def __init__(self, *args, show=False, **kwargs):
         super().__init__(*args, show=show, **kwargs)
 
+        from .viewer_theme import midnightViewerTheme
+        self.theme = midnightViewerTheme()
+
         # Monkeypatch layer removal methods
         self._installLayerProtection()
 
@@ -353,7 +357,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         super().__init__(napariViewer)
 
         # Auto levels button
-        self.updateLevelsButton = QtWidgets.QPushButton('Auto levels')
+        self.updateLevelsButton = QtWidgets.QPushButton('Auto levels', icon=instrumentIcon('contrast-range'))
         self.updateLevelsButton.clicked.connect(self._on_update_levels)
 
         # Manual min/max inputs
@@ -363,7 +367,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         self._maxInput.setPlaceholderText('Max')
         self._minInput.setFixedWidth(80)
         self._maxInput.setFixedWidth(80)
-        self._applyButton = QtWidgets.QPushButton('Set range')
+        self._applyButton = QtWidgets.QPushButton('Set range', icon=instrumentIcon('contrast-range'))
         self._applyButton.clicked.connect(self._on_apply_range)
 
         minMaxRow = QtWidgets.QHBoxLayout()
@@ -442,11 +446,11 @@ class NapariResetViewWidget(NapariBaseWidget):
         super().__init__(napariViewer)
 
         # Reset buttons and line edit
-        self.resetViewButton = QtWidgets.QPushButton('Reset view')
+        self.resetViewButton = QtWidgets.QPushButton('Reset view', icon=instrumentIcon('reset-view'))
         self.resetViewButton.clicked.connect(self._on_reset_view)
-        self.resetOrderButton = QtWidgets.QPushButton('Reset axis order')
+        self.resetOrderButton = QtWidgets.QPushButton('Reset axis order', icon=instrumentIcon('reset'))
         self.resetOrderButton.clicked.connect(self._on_reset_axis_order)
-        self.setOrderButton = QtWidgets.QPushButton('Set axis order')
+        self.setOrderButton = QtWidgets.QPushButton('Set axis order', icon=instrumentIcon('workflow'))
         self.setOrderButton.clicked.connect(self._on_set_axis_order)
         self.setOrderLineEdit = QtWidgets.QLineEdit('0,1')
 
@@ -654,8 +658,8 @@ class NapariSumImageWidget(NapariBaseWidget):
         # Add buttons and edit fields
         self.detector = QtWidgets.QLineEdit('Live: APDred')
         self.step_deg = QtWidgets.QLineEdit('10')
-        self.resetPlotButton = QtWidgets.QPushButton('Reset plot')
-        self.updatePlotButton = QtWidgets.QPushButton('Update plot')
+        self.resetPlotButton = QtWidgets.QPushButton('Reset plot', icon=instrumentIcon('reset'))
+        self.updatePlotButton = QtWidgets.QPushButton('Update plot', icon=instrumentIcon('graph'))
         self.updatePlotButton.clicked.connect(self._plot_sum)
         self.resetPlotButton.clicked.connect(self._reset_plot)
 

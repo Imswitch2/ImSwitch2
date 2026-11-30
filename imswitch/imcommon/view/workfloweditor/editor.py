@@ -23,6 +23,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.workfloweditor import Catalog, DocumentError, WorkflowDocument
 from imswitch.imcommon.model.workfloweditor.folders import workflows_directory
 from imswitch.imcommon.model.workfloweditor.graph import ancestors
@@ -69,15 +70,52 @@ _SUFFIXES = (".yaml", ".yml", ".json")
 _STYLE = """
 QToolBar#wfToolbar { spacing: 4px; padding: 4px 8px; }
 QToolBar#wfToolbar QToolButton { padding: 4px 9px; border-radius: 5px; }
-QToolBar#wfToolbar QToolButton#runButton { background: #2f7d55; border: 1px solid #3c9a6e; color: white;
+QToolBar#wfToolbar QToolButton#runButton { background: #8ADBB7; border: 1px solid #75BDA0; color: #0B1929;
   font-weight: bold; padding: 4px 14px; }
+QToolBar#wfToolbar QToolButton#stopButton:enabled { background: #742D43; color: #EEECE5; }
 QToolBar#wfToolbar QToolButton#runButton:disabled { background: #2b3f35; color: #9fb3a8; }
-QToolBar#wfToolbar QToolButton:checked { background: #34407a; border: 1px solid #6666cc; color: white; }
+QToolBar#wfToolbar QToolButton:checked { background: #375B79; border: 1px solid #7698B2; color: #EEECE5; }
 QToolButton#chipOk { background: #1d3a2c; color: #8fe0b2; border: 1px solid #2f6a4b; border-radius: 10px; padding: 3px 10px; }
 QToolButton#chipWarn { background: #3d2c17; color: #f5c48a; border: 1px solid #7a5420; border-radius: 10px; padding: 3px 10px; }
 QToolButton#chipBusy { background: #16283a; color: #9fd0f5; border: 1px solid #2a5a85; border-radius: 10px; padding: 3px 10px; }
 QLabel#wfTitle { font-weight: bold; font-size: 11pt; padding: 0 8px; }
 """
+
+
+_ACTION_ICONS = {
+    "new": "document",
+    "open": "open-folder",
+    "save": "save",
+    "save_as": "save",
+    "close": "cancel",
+    "undo": "undo",
+    "redo": "redo",
+    "delete": "trash",
+    "duplicate": "duplicate",
+    "copy": "duplicate",
+    "cut": "cut",
+    "paste": "paste",
+    "select_all": "roi",
+    "fit": "reset-view",
+    "tidy": "align",
+    "zoom_in": "zoom-in",
+    "zoom_out": "zoom-out",
+    "quick_add": "add",
+    "frame": "roi",
+    "shortcuts": "keyboard",
+    "graph": "workflow",
+    "list": "list",
+    "validate": "checklist",
+    "run": "run",
+    "run_to": "step",
+    "rerun": "refresh",
+    "cancel": "stop",
+    "write_files": "export",
+    "auto_run": "refresh",
+    "run_publish": "export",
+    "run_on_results": "play",
+    "reload": "plugin-reload",
+}
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -216,7 +254,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_running(False)
 
     def _action(self, name, text, slot, shortcut=None, tip="", *, checkable=False, context=None) -> QtWidgets.QAction:
-        act = QtWidgets.QAction(text, self)
+        act = QtWidgets.QAction(instrumentIcon(_ACTION_ICONS[name]), text, self)
         act.setCheckable(checkable)
         if checkable:
             act.toggled.connect(lambda checked: slot(checked))
@@ -276,16 +314,16 @@ class MainWindow(QtWidgets.QMainWindow):
         group.addAction(self._actions["graph"])
         group.addAction(self._actions["list"])
         a("validate", "Check", self.validate_now, "F7", "List everything that would stop the run")
-        a("run", "▶  Run", self.run, "F5",
+        a("run", "Run", self.run, "F5",
           "Run every step that is not up to date; results stay in the editor (Pin adds one to the list)")
-        a("run_to", "▶|  Run to selected", self.run_to_selected, "F6",
+        a("run_to", "Run to selected", self.run_to_selected, "F6",
           "Run the selected step and what it needs; what is up to date comes from the cache")
-        a("rerun", "↻  Re-run from selected", self.rerun_from_selected, None,
+        a("rerun", "Re-run from selected", self.rerun_from_selected, None,
           "Forget the selected step's results and everything after it, and run to it again")
-        a("cancel", "■  Stop", self.cancel_run, "Esc", "Stop the running workflow")
-        a("write_files", "⤓  Write files", self.set_write_files, None,
+        a("cancel", "Stop", self.cancel_run, "Esc", "Stop the running workflow")
+        a("write_files", "Write files", self.set_write_files, None,
           "Off: runs keep results in memory and Save steps only say what they would write", checkable=True)
-        a("auto_run", "⟳  Auto-run", self.set_auto_run, None,
+        a("auto_run", "Auto-run", self.set_auto_run, None,
           f"Re-run outdated steps a moment after each edit, when they took less than {AUTO_RUN_BUDGET_S:g} s last "
           "time", checkable=True)
         a("run_publish", "Run and add every result to the list…", self.run_and_publish, None,
@@ -326,6 +364,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bar = self.addToolBar("Workflow")
         bar.setObjectName("wfToolbar")
         bar.setMovable(False)
+        bar.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.toolbar = bar
         self._title = QtWidgets.QLabel("workflow")
         self._title.setObjectName("wfTitle")
@@ -345,6 +384,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bar.widgetForAction(self._actions["run"]).setObjectName("runButton")
         bar.addAction(self._actions["run_to"])
         bar.addAction(self._actions["cancel"])
+        bar.widgetForAction(self._actions["cancel"]).setObjectName("stopButton")
         bar.addAction(self._actions["auto_run"])
         bar.addAction(self._actions["write_files"])
         self._toolbar_run_slot = bar.addSeparator()
@@ -965,9 +1005,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._step_menu(menu, node.step_id)
 
     def _step_menu(self, menu: QtWidgets.QMenu, step_id: str) -> None:
-        for text, slot in (("▶|  Run to here", lambda: self.run_to(step_id)),
-                           ("↻  Re-run from here", lambda: self.rerun_from(step_id))):
-            menu.addAction(text).triggered.connect(lambda _c=False, s=slot: s())
+        for text, symbol, slot in (("Run to here", "step", lambda: self.run_to(step_id)),
+                                   ("Re-run from here", "refresh", lambda: self.rerun_from(step_id))):
+            menu.addAction(instrumentIcon(symbol), text).triggered.connect(lambda _c=False, s=slot: s())
         held = self.session.result(self.document, step_id, source_root=self._source_root()) is not None
         view = menu.addAction("Show output in viewer")
         view.setEnabled(held)
@@ -1476,18 +1516,18 @@ class MainWindow(QtWidgets.QMainWindow):
             layout.addWidget(label)
             row = QtWidgets.QHBoxLayout()
             layout.addLayout(row)
-            choose = QtWidgets.QPushButton("Run on a file…")
+            choose = QtWidgets.QPushButton("Run on a file…", icon=instrumentIcon('play'))
             choose.setToolTip("Choose a recording to run this workflow on, in this session")
             choose.clicked.connect(lambda: self._choose_binding(step_id))
             row.addWidget(choose)
             recording = host.currentRecording() if callable(getattr(host, "currentRecording", None)) else None
-            open_button = QtWidgets.QPushButton("Use the open recording")
+            open_button = QtWidgets.QPushButton("Use the open recording", icon=instrumentIcon('import'))
             open_button.setEnabled(recording is not None)
             open_button.setToolTip(f"Run on {recording[0]}" if recording else "No recording with a file is open in ImProcess")
             open_button.clicked.connect(lambda: recording and self.bind_source(step_id, recording[0], recording[1]))
             row.addWidget(open_button)
             if bound:
-                unbind = QtWidgets.QPushButton("Unbind")
+                unbind = QtWidgets.QPushButton("Unbind", icon=instrumentIcon('disconnect'))
                 unbind.clicked.connect(lambda: self.bind_source(step_id, None))
                 row.addWidget(unbind)
             consumers = [s.id for s in self.document.steps if isinstance(s, Reconstruct)
@@ -1504,7 +1544,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                      f"<b>{getattr(result, 'name', 'result')}</b> and is not run.")
             label.setWordWrap(True)
             layout.addWidget(label)
-            unbind = QtWidgets.QPushButton("Reconstruct again")
+            unbind = QtWidgets.QPushButton("Reconstruct again", icon=instrumentIcon('refresh'))
             unbind.clicked.connect(lambda: self.bind_result(step_id, None))
             layout.addWidget(unbind)
         content.show()          # with everything in it: shown now, not by a queued event

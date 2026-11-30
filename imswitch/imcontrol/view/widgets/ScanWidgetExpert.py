@@ -41,6 +41,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.scan_program import visits
 from imswitch.imcontrol.model.scan_program.program import Motion
 from imswitch.imcontrol.model.scan_program.serialize import FORMAT, program_from_dict
@@ -234,8 +235,8 @@ class _RowTable(QtWidgets.QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.itemChanged.connect(lambda _item: self._edited())
         buttons = QtWidgets.QHBoxLayout()
-        self.addButton = QtWidgets.QPushButton('Add')
-        self.removeButton = QtWidgets.QPushButton('Remove')
+        self.addButton = QtWidgets.QPushButton('Add', icon=instrumentIcon('add'))
+        self.removeButton = QtWidgets.QPushButton('Remove', icon=instrumentIcon('trash'))
         self.upButton = QtWidgets.QPushButton('Up')
         self.downButton = QtWidgets.QPushButton('Down')
         for button in (self.addButton, self.removeButton, self.upButton, self.downButton):
@@ -932,7 +933,7 @@ QLabel#expertChip {{
     border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 8px; padding: 1px 8px; }}
 QFrame#expertLoop {{ border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 6px; }}
 QFrame#expertInspector {{ background-color: rgba(128, 128, 128, 0.12); border-radius: 6px; }}
-QPushButton#expertRun {{ background-color: #185FA5; color: white; font-weight: bold;
+QPushButton#expertRun {{ background-color: #8ADBB7; color: #0B1929; font-weight: bold;
     padding: 4px 18px; border-radius: 4px; }}
 QPushButton#expertRun:disabled {{ background-color: #444441; color: #B4B2A9; }}
 QToolButton::menu-indicator {{ image: none; width: 0px; }}
@@ -1098,7 +1099,7 @@ class ScanWidgetExpert(SuperScanWidget):
         self.report = QtWidgets.QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setMinimumHeight(0)
-        self.plotButton = QtWidgets.QPushButton('Show preview')
+        self.plotButton = QtWidgets.QPushButton('Show preview', icon=instrumentIcon('preview'))
         self.plotButton.setToolTip('Draw what every device does, from the same compile the '
                                    'run uses.')
         self.plotButton.clicked.connect(self.sigPlotClicked)

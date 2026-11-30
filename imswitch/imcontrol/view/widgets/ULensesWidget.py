@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcommon.algorithms.grid_localization import (
     LOCALIZATION_DEFAULTS, LOCALIZATION_PARAMETER_INFO,
@@ -31,9 +32,9 @@ class ULensesWidget(NapariHybridWidget):
             '(including imported images) for offline localization.'
         )
 
-        self.ulensesButton = guitools.BetterPushButton('uLenses')
+        self.ulensesButton = guitools.BetterPushButton('uLenses', icon=instrumentIcon('microlenses'))
         self.ulensesCheck = QtWidgets.QCheckBox('Show uLenses')
-        self.localizeBtn = guitools.BetterPushButton('Auto Localize')
+        self.localizeBtn = guitools.BetterPushButton('Auto Localize', icon=instrumentIcon('beads'))
         self.gridSettingsButton = guitools.BetterPushButton('Grid settings…')
         self._gridLocalizationSettings = dict(LOCALIZATION_DEFAULTS)
         self._gridLocalizationSettings.update({

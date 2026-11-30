@@ -14,6 +14,8 @@ The view keeps its own small hooks (``addPanel``, ``removePanel``,
 from typing import Optional
 
 from pyqtgraph.dockarea import Dock
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools.docks import titledDock
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.model import panels
@@ -53,7 +55,7 @@ class NotConfiguredPanel(QtWidgets.QWidget):
         layout.addWidget(self.message)
         self.configureButton = None
         if spec.runtimeLoadable:
-            self.configureButton = QtWidgets.QPushButton('Configure…')
+            self.configureButton = QtWidgets.QPushButton('Configure…', icon=instrumentIcon('settings'))
             self.configureButton.clicked.connect(lambda: self.sigConfigure.emit(self.key))
             row = QtWidgets.QHBoxLayout()
             row.addWidget(self.configureButton)
@@ -177,7 +179,7 @@ def addPanelDock(view, key: str, widget) -> Dock:
     spec = panels.panelSpec(key)
     _, info = dockInfoFor(view, key)
     name = info.name if info is not None else (spec.displayName if spec else key)
-    dock = Dock(name, size=(1, 1))
+    dock = titledDock(name, size=(1, 1))
     dock.addWidget(widget)
     position, anchor = _placement(view, key)
     view.dockArea.addDock(dock, position, anchor)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 
 SIMPLE = 'simple'
@@ -37,8 +38,12 @@ class ScanCloakView(QtWidgets.QWidget):
         self.liveBox.setToolTip('Repeat the scan until Stop.')
         self.liveBox.toggled.connect(self.sigLiveToggled)
         self.startButton = QtWidgets.QPushButton('Start')
+        self.startButton.setProperty('scanAction', 'run')
+        self.startButton.setIcon(instrumentIcon('run'))
         self.startButton.clicked.connect(self.sigStartClicked)
         self.stopButton = QtWidgets.QPushButton('Stop')
+        self.stopButton.setProperty('scanAction', 'stop')
+        self.stopButton.setIcon(instrumentIcon('stop'))
         self.stopButton.setToolTip('Stop the scan now: its unfinished frame is dropped.')
         self.stopButton.setEnabled(False)
         self.stopButton.clicked.connect(self.sigStopClicked)
@@ -202,8 +207,8 @@ class ScanCloakPanel(Widget):
         self.saveButton.setToolTip('Save this scan; it also opens in the Advanced panel.')
         self.loadButton.clicked.connect(self.backend.sigLoadScanClicked)
         self.saveButton.clicked.connect(self.backend.sigSaveScanClicked)
-        self.simpleButton = QtWidgets.QPushButton('Simple')
-        self.advancedButton = QtWidgets.QPushButton('Advanced')
+        self.simpleButton = QtWidgets.QPushButton('Simple', icon=instrumentIcon('list'))
+        self.advancedButton = QtWidgets.QPushButton('Advanced', icon=instrumentIcon('settings'))
         self.simpleButton.setToolTip('The simple panel.')
         self.advancedButton.setToolTip('The full Advanced scan panel, on the same scan.')
         group = QtWidgets.QButtonGroup(self)

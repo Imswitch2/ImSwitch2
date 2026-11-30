@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.improcess.model.content_summary import describe_result
@@ -176,9 +177,9 @@ class ReconstructionView(QtWidgets.QFrame):
         # selection — so it needs its own signal.
         self.reconList.itemSelectionChanged.connect(self.sigSelectionChanged)
         self.reconList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        removeReconBtn = guitools.BetterPushButton('Remove current')
+        removeReconBtn = guitools.BetterPushButton('Remove current', icon=instrumentIcon('trash'))
         removeReconBtn.clicked.connect(self.removeRecon)
-        removeAllReconBtn = guitools.BetterPushButton('Remove all')
+        removeAllReconBtn = guitools.BetterPushButton('Remove all', icon=instrumentIcon('trash'))
         removeAllReconBtn.clicked.connect(self.removeAllRecon)
 
         # Set initial states

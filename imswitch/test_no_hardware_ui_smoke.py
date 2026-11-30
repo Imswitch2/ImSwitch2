@@ -128,6 +128,16 @@ def _install_gui_dependency_stubs(*, matplotlib=True):
     colormaps_module.AVAILABLE_COLORMAPS = {}
     utils_module.colormaps = colormaps_module
     utils_module.Colormap = lambda **kwargs: types.SimpleNamespace(**kwargs)
+    theme_module = types.ModuleType('napari.utils.theme')
+    themes = {'dark': types.SimpleNamespace(model_dump=lambda: {'id': 'dark'})}
+    theme_module.available_themes = lambda: list(themes)
+    theme_module.get_theme = themes.__getitem__
+
+    def register_theme(name, palette, source):
+        themes[name] = types.SimpleNamespace(model_dump=palette.copy)
+
+    theme_module.register_theme = register_theme
+    utils_module.theme = theme_module
     translations_module = types.ModuleType('napari.utils.translations')
     translations_module.trans = types.SimpleNamespace(_=lambda text: text)
     utils_module.translations = translations_module
@@ -240,6 +250,7 @@ def _install_gui_dependency_stubs(*, matplotlib=True):
     stubs = {
         'napari': napari_module,
         'napari.utils': utils_module,
+        'napari.utils.theme': theme_module,
         'napari.utils.colormaps': colormaps_module,
         'napari.utils.translations': translations_module,
         'vispy': vispy_module,

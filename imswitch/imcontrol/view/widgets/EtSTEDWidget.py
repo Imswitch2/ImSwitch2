@@ -1,5 +1,6 @@
 import os
 #from inspect import signature
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 
 import pyqtgraph as pg
@@ -100,21 +101,21 @@ class EtSTEDWidget(Widget):
         self.param_names = list()
         self.param_edits = list()
 
-        self.initiateButton = guitools.BetterPushButton('Initiate etSTED')
+        self.initiateButton = guitools.BetterPushButton('Initiate etSTED', icon=instrumentIcon('play'))
         self.initiateButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline')
+        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline', icon=instrumentIcon('open-folder'))
         self.statusLabel = QtWidgets.QLabel('Idle')
         self.statusLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.statusMessageLabel = QtWidgets.QLabel('')
         self.statusMessageLabel.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         
-        self.coordTransfCalibButton = guitools.BetterPushButton('Transform calibration')
+        self.coordTransfCalibButton = guitools.BetterPushButton('Transform calibration', icon=instrumentIcon('calibrate'))
         self.coordTransfCalibButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask')
+        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask', icon=instrumentIcon('record'))
         self.recordBinaryMaskButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.loadScanParametersButton = guitools.BetterPushButton('Load scan parameters')
-        self.setUpdatePeriodButton = guitools.BetterPushButton('Set update period')
-        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock')
+        self.loadScanParametersButton = guitools.BetterPushButton('Load scan parameters', icon=instrumentIcon('open-folder'))
+        self.setUpdatePeriodButton = guitools.BetterPushButton('Set update period', icon=instrumentIcon('timer'))
+        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock', icon=instrumentIcon('unlock'))
 
         self.loadScanParametersStatus = QtWidgets.QTextEdit('')
         self.loadScanParametersStatus.setEnabled(False)
@@ -423,11 +424,11 @@ class CoordTransformWidget(Widget):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.loadLoResButton = guitools.BetterPushButton('Load low-res calibration image')
-        self.loadHiResButton = guitools.BetterPushButton('Load high-res calibration image')
-        self.autoCalibButton = guitools.BetterPushButton('Auto-detect && match beads')
-        self.saveCalibButton = guitools.BetterPushButton('Save calibration')
-        self.resetCoordsButton = guitools.BetterPushButton('Reset coordinates')
+        self.loadLoResButton = guitools.BetterPushButton('Load low-res calibration image', icon=instrumentIcon('import'))
+        self.loadHiResButton = guitools.BetterPushButton('Load high-res calibration image', icon=instrumentIcon('import'))
+        self.autoCalibButton = guitools.BetterPushButton('Auto-detect && match beads', icon=instrumentIcon('beads'))
+        self.saveCalibButton = guitools.BetterPushButton('Save calibration', icon=instrumentIcon('save'))
+        self.resetCoordsButton = guitools.BetterPushButton('Reset coordinates', icon=instrumentIcon('crosshair'))
         self.autoCalibStatusLabel = QtWidgets.QLabel('')
         self.autoCalibStatusLabel.setWordWrap(True)
 

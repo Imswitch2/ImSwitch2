@@ -1,7 +1,23 @@
 import os
+from pathlib import Path
 
 import qdarkstyle
 from qdarkstyle import DarkPalette
+from qtpy import QtGui, QtWidgets
+
+from imswitch.imcommon.model import dirtools
+
+
+def applyApplicationStyle(app: QtWidgets.QApplication) -> None:
+    """Apply the bundled typeface and control palette to an application."""
+    font_id = QtGui.QFontDatabase.addApplicationFont(
+        os.path.join(dirtools.DataFileDirs.Root, 'fonts', 'InstrumentSans.ttf')
+    )
+    if font_id >= 0:
+        font = app.font()
+        font.setFamily(QtGui.QFontDatabase.applicationFontFamilies(font_id)[0])
+        app.setFont(font)
+    app.setStyleSheet(getBaseStyleSheet())
 
 
 def getBaseStyleSheet():
@@ -13,6 +29,15 @@ def getBaseStyleSheet():
 
         QWidget {{
             font-size: 10px;
+            color: #EEECE5;
+            background-color: #0B1929;
+            selection-background-color: #375B79;
+            selection-color: #EEECE5;
+        }}
+
+        QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView, QMenu, QToolBar,
+        QPushButton, QToolButton, QTabBar::tab {{
+            background-color: #11263B;
         }}
 
         QComboBox {{
@@ -22,23 +47,6 @@ def getBaseStyleSheet():
 
         QPushButton {{
             min-width: 20px;
-        }}
-
-        QPushButton:disabled {{
-            color: #788D9C;
-        }}
-
-        QPushButton:checked {{
-            background-color: #2B333D;
-            border: 2px solid #1464A0;
-        }}
-
-        QPushButton:pressed {{
-            background-color: #262E38;
-        }}
-
-        QScrollArea QWidget QPushButton:disabled {{
-            background-color: {DarkPalette.COLOR_BACKGROUND_4};
         }}
 
         QSplitter {{
@@ -65,7 +73,9 @@ def getBaseStyleSheet():
             min-width: 128px;
         }}
     '''
-    return baseStyleSheet
+    skin = Path(dirtools.DataFileDirs.Root) / 'midnight.qss'
+    symbols = (skin.parent / 'icons').as_posix()
+    return baseStyleSheet + skin.read_text(encoding='utf-8').replace('@symbols', symbols)
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

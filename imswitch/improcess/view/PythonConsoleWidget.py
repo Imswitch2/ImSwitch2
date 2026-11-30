@@ -14,6 +14,7 @@ from __future__ import annotations
 from pyqtgraph.console import ConsoleWidget
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import routeThisThreadsOutputTo
 from imswitch.imcommon.view.guitools import PythonCodeEditor
 from imswitch.improcess.processors.python_step.context import ScriptError
@@ -62,11 +63,11 @@ class PythonConsoleWidget(QtWidgets.QWidget):
         self.console.output.document().setDefaultFont(font)
         self.console.repl.sigCommandEntered.connect(lambda *_args: self.sigCommandStarting.emit())
 
-        self.runButton = QtWidgets.QPushButton("Run")
+        self.runButton = QtWidgets.QPushButton("Run", icon=instrumentIcon('play'))
         self.runButton.setToolTip(
             "Run the selected lines, or all the code, in the console below (Ctrl+Enter)"
         )
-        self.sendButton = QtWidgets.QPushButton("Send to Python step")
+        self.sendButton = QtWidgets.QPushButton("Send to Python step", icon=instrumentIcon('code'))
         self.sendButton.setToolTip(
             "Put this code in a Python step, which records it with its results and can replay it"
         )

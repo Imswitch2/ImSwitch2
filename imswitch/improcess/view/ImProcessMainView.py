@@ -3,6 +3,8 @@ import os
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.dockarea import Dock, DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.parametertree import Parameter, ParameterTree
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -507,7 +509,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._runtimeAnalysisToolIds: set[str] = set()
 
         # --- Left column: parameters + buttons + data tabs ---
-        parametersDock = Dock('Parameters', size=(2, 5))
+        parametersDock = titledDock('Parameters', size=(2, 5))
         parametersDock.addWidget(parameterFrame)
         self.dockArea.addDock(parametersDock, 'left')
         self.docks['Parameters'] = parametersDock
@@ -515,7 +517,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         if not showParameterPanel:
             parametersDock.hide()
 
-        actionsDock = Dock('Actions', size=(2, 1))
+        actionsDock = titledDock('Actions', size=(2, 1))
         actionsDock.addWidget(btnFrame)
         self.dockArea.addDock(actionsDock, 'bottom', parametersDock)
         self.docks['Actions'] = actionsDock
@@ -526,21 +528,21 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # able to tell "hidden because this plugin cannot stream" from
         # "hidden because the config switched the panel off".
         self._showFileWatcherPanel = bool(showFileWatcherPanel)
-        self.directoryWatcherDock = Dock('Directory watcher', size=(2, 3))
+        self.directoryWatcherDock = titledDock('Directory watcher', size=(2, 3))
         self.directoryWatcherDock.addWidget(self.directoryWatcherFrame)
         self.dockArea.addDock(self.directoryWatcherDock, 'bottom', actionsDock)
         self.docks['Directory watcher'] = self.directoryWatcherDock
         if not showFileWatcherPanel:
             self.directoryWatcherDock.hide()
 
-        self.multiDataDock = Dock('Multidata management', size=(2, 3))
+        self.multiDataDock = titledDock('Multidata management', size=(2, 3))
         self.multiDataDock.addWidget(self.multiDataFrame)
         self.dockArea.addDock(self.multiDataDock, 'above', self.directoryWatcherDock)
         self.docks['Multidata management'] = self.multiDataDock
         if not showMultiDataPanel:
             self.multiDataDock.hide()
 
-        self.currentDataDock = Dock('Current data', size=(2, 3))
+        self.currentDataDock = titledDock('Current data', size=(2, 3))
         self.currentDataDock.addWidget(self.dataFrame)
         self.dockArea.addDock(self.currentDataDock, 'above', self.multiDataDock)
         self.docks['Current data'] = self.currentDataDock
@@ -548,7 +550,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             self.currentDataDock.hide()
 
         # --- Center: reconstruction view ---
-        reconstructionDock = Dock('Reconstruction', size=(6, 9))
+        reconstructionDock = titledDock('Reconstruction', size=(6, 9))
         reconstructionDock.addWidget(self.reconstructionWidget)
         self.dockArea.addDock(reconstructionDock, 'right')
         self.docks['Reconstruction'] = reconstructionDock
@@ -580,7 +582,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         for title, widget in analysisPanels:
             if widget is None:
                 continue
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=(3, 3))
             dock.addWidget(widget)
             if prevAnalysisDock is None:
                 self.dockArea.addDock(dock, 'right', reconstructionDock)
@@ -600,7 +602,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # when hidden: it costs an empty text view, and a standalone bundle has
         # no console behind it -- on macOS the log would otherwise be
         # unreachable.  The records it shows were buffered long before this.
-        logDock = Dock('Log', size=(6, 3))
+        logDock = titledDock('Log', size=(6, 3))
         self.logWidget = LogWidget()
         logDock.addWidget(self.logWidget)
         self.dockArea.addDock(logDock, 'bottom')
@@ -1180,7 +1182,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             return None
 
         try:
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=(3, 3))
             dock.addWidget(widget)
             anchor = self._runtimeAnalysisDockAnchor
             if anchor is None:
@@ -2456,14 +2458,15 @@ class BtnFrame(QtWidgets.QFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.reconCurrBtn = BetterPushButton('Reconstruct current')
+        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=improcessIcon('reconstruct'))
         self.reconCurrBtn.clicked.connect(self.sigReconstuctCurrent)
-        self.quickLoadDataBtn = BetterPushButton('Quick load data')
+        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=improcessIcon('quick-load-data'))
         self.quickLoadDataBtn.clicked.connect(self.sigQuickLoadData)
-        self.updateBtn = BetterPushButton('Update reconstruction')
+        self.updateBtn = BetterPushButton('Update reconstruction', icon=improcessIcon('update-placement'))
+        self.updateBtn.setToolTip("Update the active result using retained extraction data")
         self.updateBtn.clicked.connect(self.sigUpdate)
 
-        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction')
+        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction', icon=instrumentIcon('cancel'))
         self.cancelReconstructionBtn.clicked.connect(
             self.sigCancelReconstruction
         )
@@ -2480,6 +2483,8 @@ class BtnFrame(QtWidgets.QFrame):
             QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
         )
         self.reconMultiBtn.setText('Reconstruct multidata')
+        self.reconMultiBtn.setIcon(improcessIcon('reconstruct-batch'))
+        self.reconMultiBtn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         # Explicit menu (rather than QToolButton.addAction) so a disabled
         # 'Consolidate' entry can explain itself through its tooltip.

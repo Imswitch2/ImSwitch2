@@ -142,6 +142,13 @@ five always-visible toolbars — *File tools*, *Image*, *Image operations*,
 *Tools* and *Plugins* — for operations that should be available regardless
 of the active reconstructor.
 
+.. figure:: images/improcess-controls.png
+   :alt: ImProcess controls for files, reconstruction, display, image operations and measurement
+
+   The split and merge arrows show the direction channels travel. Separate
+   colored layers represent an editable composite, while a single frame
+   with three bands represents an RGB image.
+
 The **File** menu loads data (*Quick load data…*, *Virtual load data…*),
 saves results (see :ref:`improcess-saving`), and exports and runs workflows
 (*Export workflow of current result…*, *Run workflow…*, *Run workflow on
