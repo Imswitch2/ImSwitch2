@@ -48,6 +48,18 @@ _PANEL_SYMBOLS = {
 }
 
 
+#: Panels and tools that exist only on the integration branch so far. They
+#: borrow the closest existing symbol until each has one drawn for it.
+_PANEL_SYMBOLS.update({
+    'Timelapse': 'timer', 'Script Runner': 'code', 'Smart Pipeline': 'workflow',
+    'Live Reconstruction': 'improcess/reconstruct', 'Transform Calibration': 'align',
+    'Bead FWHM': 'beads', 'Spot count': 'points', 'Tile spots': 'tiles',
+    'ROI dF/F': 'improcess/roi-stats', 'Region properties': 'improcess/measure-roi',
+    'Pick point': 'crosshair', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
+    'etSTED analysis pipeline': 'donut',
+})
+
+
 def panelIcon(title: str) -> QtGui.QIcon:
     """Use the same symbol in the panel chooser and its dock header."""
     return instrumentIcon(_PANEL_SYMBOLS.get(title, 'panels/panel'))
