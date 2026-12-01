@@ -653,3 +653,548 @@ def test_zero_relock_correlation_persists_and_preserves_step_bounds():
     assert flq.plan_relock_step(100, 10, 0, float('nan'), limits).stepUm == 0.5
     assert flq.plan_relock_step(100, 10, 2.8, -0.5, limits).stepUm == pytest.approx(0.2)
     assert flq.plan_relock_step(100, 10, 3.0, 0, limits).reason == 'excursion limit reached'
+
+
+def test_relock_diagnostics_horizontal_clipping_with_zero_correlation(rng, reference):
+    engine = flq.FocusLockEngine()
+    engine.setPoint = 150.0
+    engine.pxPerUm = 10.0
+    engine.reference = reference
+    engine.limits.minCorrelation = 0.0
+    engine.beginRelock(1.0, timeoutS=2.0)
+    f = features(raw(spot(155.0, col=5.0), rng), reference)
+    assert f.clippedEdges == ('col-start',)
+    assert engine.relockFrame(f, f.centroid, 1.1).action == 'wait'
+    trace = engine.relockDiagnostics()
+    row = trace['frames'][-1]
+    assert row['peakCol'] < 10
+    assert row['frameShape'] == (H, W)
+    assert row['clippedEdges'] == ['col-start']
+    assert 'clipped' in row['enterReasons']
+    assert row['measuredPx'] is None
+    assert trace['minCorrelation'] == 0.0
+    assert trace['moveCount'] == 0
+    assert engine.relockFrame(f, f.centroid, 4.0).action == 'fail'
+    assert engine.relockDiagnostics()['frames'][-1]['reason'] == 'relock timed out'
+    json.dumps(engine.relockDiagnostics(), allow_nan=False)
+
+
+def test_relock_diagnostics_zero_correlation_measures_and_tracks_moves():
+    engine = _engine_with_reference()
+    engine.limits.minCorrelation = 0.0
+    engine.beginRelock(1.0)
+    f = _f(centroid=155.0, peakPosition=155.0, correlation=0.1)
+    move = engine.relockFrame(f, 154.0, 1.1)
+    assert move.action == 'move'
+    engine.noteRelockMove(move.stepUm)
+    d = engine.relockDiagnostics()
+    assert d['frames'][0]['measuredPx'] == 154.0
+    assert d['moveCount'] == 1
+    assert d['peakExcursionUm'] == pytest.approx(abs(move.stepUm))
+    assert d['frames'][0]['correlation'] == 0.1
+    json.dumps(d, allow_nan=False)
+
+
+def _recovery_engine(*, slope=20., correlation=0., steps=8, step=0.5, attempts=3, tolerance=0.):
+    engine = _engine_with_reference()
+    engine.pxPerUm = slope
+    engine.limits = flq.RelockLimits(maxStepUm=1., maxExcursionUm=7.,
+        minCorrelation=correlation, settleFrames=2, recoveryEnabled=True,
+        recoveryStepUm=step, recoveryMaxSteps=steps, recoveryMaxAttempts=attempts,
+        recoveryTolerancePercent=tolerance)
+    engine.beginRelock(1.0)
+    return engine
+
+
+@pytest.mark.parametrize('row,slope', [(12., -40.), (12., 40.), (288., -40.), (288., 40.)])
+@pytest.mark.parametrize('tolerance', [0., 10.])
+def test_directed_recovery_real_clipped_spot_relocks(rng, reference, row, slope, tolerance):
+    engine = _recovery_engine(slope=slope, tolerance=tolerance)
+    engine.reference = reference
+    start_row = row
+    actions = []
+    for i in range(90):
+        f = features(raw(spot(row), rng), reference)
+        engine.observe(f, f.centroid)
+        d = engine.relockFrame(f, f.centroid, 1.1 + i * .1)
+        actions.append(d)
+        if d.action == 'move':
+            row += slope * d.stepUm
+            engine.noteRelockMove(d.stepUm)
+        elif d.action in ('success', 'fail'):
+            break
+    assert actions[0].reason == 'recovery: clipped'
+    assert actions[0].stepUm * slope * (150 - start_row) > 0
+    assert actions[-1].action == 'success'
+    assert abs(row - 150) < 1.1
+    assert not f.clipped
+    trace = engine.relockDiagnostics()
+    assert any(frame['recoveryProgressPx'] > 0 for frame in trace['frames']
+               if frame['recoveryProgressPx'] is not None)
+    if tolerance == 0.:
+        assert sum(a.reason == 'recovery: repeat' for a in actions) >= 1
+    assert any(frame['recoveryHandoff'] for frame in trace['frames'])
+    json.dumps(trace, allow_nan=False)
+
+
+@pytest.mark.parametrize('edges', [('col-start',), ('row-start', 'col-end'), (),
+                                    ('row-start', 'row-end'), ('row-end',)])
+def test_directed_recovery_does_not_guess_at_incompatible_clipping(edges):
+    engine = _recovery_engine()
+    d = engine.relockFrame(_f(centroid=10., clipped=True, clippedEdges=edges), 10., 1.1)
+    assert d.action == 'wait' and d.stepUm == 0.
+
+
+def test_directed_recovery_at_setpoint_but_low_correlation_does_not_lock():
+    engine = _recovery_engine(correlation=.7)
+    d = engine.relockFrame(_f(correlation=.1), 150., 1.1)
+    assert d.action == 'fail' and 'still untrusted' in d.reason
+
+
+def test_directed_recovery_no_calibration_no_move():
+    engine = _recovery_engine(slope=None)
+    d = engine.relockFrame(_f(centroid=10., clipped=True, clippedEdges=('row-start',)), 10., 1.1)
+    assert d.action == 'fail' and d.stepUm == 0.
+
+
+def test_directed_recovery_missing_spot_uses_existing_optional_search():
+    engine = _recovery_engine()
+    engine.limits.searchEnabled = True
+    d = engine.relockFrame(_f(peakAboveBackground=0), float('nan'), 1.1)
+    assert d.action == 'move' and d.reason.startswith('search ')
+    assert engine.relock['recovery'].steps == 0
+
+
+@pytest.mark.parametrize('settings', [{'recoveryStepUm': 0.}, {'recoveryStepUm': float('nan')},
+                                      {'recoveryMaxSteps': 0}, {'recoveryMaxSteps': -1},
+                                      {'recoveryMaxAttempts': 0}, {'recoveryMaxAttempts': -1}])
+def test_directed_recovery_invalid_limits(settings):
+    with pytest.raises(ValueError):
+        flq.limits_from_dict(settings)
+
+
+def test_directed_recovery_never_confirms_missing_features_with_enabled_correlation():
+    engine = _recovery_engine(correlation=.7)
+    for i in range(10):
+        d = engine.relockFrame(None, 150., 1.1 + i * .1)
+        assert d.action == 'wait' and engine.relock['good'] == 0
+
+
+@pytest.mark.parametrize('row', [12., 288.])
+def test_directed_recovery_real_spot_recovers_reference_correlation(rng, reference, row):
+    engine = _recovery_engine(slope=-40., correlation=.7)
+    engine.reference = reference
+    for i in range(90):
+        f = features(raw(spot(row), rng), reference)
+        engine.observe(f, f.centroid)
+        d = engine.relockFrame(f, f.centroid, 1.1 + i * .1)
+        if d.action == 'move':
+            row += engine.pxPerUm * d.stepUm
+            engine.noteRelockMove(d.stepUm)
+        elif d.action in ('success', 'fail'):
+            break
+    assert d.action == 'success'
+    assert abs(row - 150) < 1.1
+    assert f.correlation >= .7
+
+
+def _finish_recovery_plan(engine, initial, intermediate, endpoint, *, decision=None, t=1.1):
+    """Issue each move, then provide the endpoint only after final settling."""
+    if decision is None:
+        decision = engine.relockFrame(initial, initial.centroid, t)
+    moves = []
+    attempt = engine.relock['recovery'].attempts if engine.relock else 0
+    while (decision.action == 'move' and decision.reason.startswith('recovery:')
+           and engine.relock['recovery'].attempts == attempt):
+        moves.append(decision.stepUm)
+        engine.noteRelockMove(decision.stepUm)
+        done = abs(engine.relock['recovery'].plan.endUm - engine.offsetFromGoodUm) < 1e-9
+        f = endpoint if done else (intermediate[(len(moves) - 1) % len(intermediate)] if intermediate else _f())
+        signal = f.centroid if f is not None else float('nan')
+        for _ in range(engine.limits.settleFrames):
+            t += .1
+            assert engine.relockFrame(f, signal, t).reason == 'step settling'
+        t += .1
+        decision = engine.relockFrame(f, signal, t)
+        assert len(moves) <= engine.limits.recoveryMaxSteps
+    return moves, decision, t
+
+
+@pytest.mark.parametrize('slope', [-40., 40.])
+@pytest.mark.parametrize('correlation', [0., .7])
+def test_endpoint_recovery_ignores_all_intermediate_localizations(slope, correlation):
+    engine = _recovery_engine(slope=slope, correlation=correlation)
+    initial = _f(centroid=20., clipped=True, clippedEdges=('row-start',))
+    # These frames would previously cause premature handoff, reversal or failure.
+    observations = [_f(centroid=3., clipped=True, clippedEdges=('row-start',)),
+                    _f(centroid=295.), None, _f(saturatedFraction=.5),
+                    _f(centroid=150.), _f(clipped=True, clippedEdges=('col-start',))]
+    endpoint = _f(centroid=145., correlationPosition=145., peakPosition=145.)
+    moves, d, _ = _finish_recovery_plan(engine, initial, observations, endpoint)
+    assert len(moves) == 7
+    assert moves == pytest.approx([130. / slope / 7] * 7)
+    assert d.reason == 'recovery: repeat' and d.stepUm == pytest.approx(5. / slope)
+    trace = engine.relockDiagnostics()['frames']
+    assert not trace[-1]['recoveryHandoff']
+    assert trace[-1]['recoveryAttempts'] == 2
+    assert trace[-1]['recoveryOverallProgressPx'] == 125.
+    assert trace[-1]['recoveryRemainingUm'] == pytest.approx(5. / slope)
+    assert all(f['enterTrusted'] is None for f in trace[1:-1] if f['action'] == 'move')
+    assert all(f['recoveryOverallProgressPx'] is None for f in trace[1:-1])
+    json.dumps(engine.relockDiagnostics(), allow_nan=False)
+
+
+@pytest.mark.parametrize('ncc,corrpos', [(.1, 150.), (.99, 150.), (float('nan'), float('nan'))])
+def test_endpoint_recovery_low_or_inconsistent_correlation(ncc, corrpos):
+    engine = _recovery_engine(slope=40., correlation=.7)
+    initial = _f(centroid=90., correlation=ncc, correlationPosition=corrpos, peakPosition=90.)
+    moves, d, _ = _finish_recovery_plan(engine, initial, [_f(centroid=150.)], _f())
+    assert moves == pytest.approx([.5, .5, .5])
+    assert d.action == 'wait' and d.reason.startswith('confirming')
+    assert engine.relockDiagnostics()['frames'][-1]['recoveryHandoff']
+
+
+@pytest.mark.parametrize('row', [10., 5., 295.])
+def test_endpoint_recovery_rejects_insufficient_improvement_and_restores(row):
+    engine = _recovery_engine(slope=40.)
+    engine.offsetFromGoodUm = .3
+    initial = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    moves, d, _ = _finish_recovery_plan(engine, initial, [_f()], _f(centroid=row))
+    assert sum(moves) == pytest.approx(3.5)
+    assert d.action == 'fail' and d.stepUm == pytest.approx(-3.5)
+    assert d.reason == 'recovery: endpoint did not approach setpoint'
+    engine.noteRestored(d.stepUm)
+    assert engine.offsetFromGoodUm == pytest.approx(.3)
+
+
+@pytest.mark.parametrize('endpoint', [None, _f(peakAboveBackground=0.), _f(saturatedFraction=.5),
+                                      _f(clipped=True, clippedEdges=('row-start',))])
+def test_endpoint_recovery_rejects_untrusted_final_frame(endpoint):
+    engine = _recovery_engine(slope=40.)
+    initial = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    moves, d, _ = _finish_recovery_plan(engine, initial, [None], endpoint)
+    assert sum(moves) == pytest.approx(3.5)
+    assert d.action == 'fail' and d.stepUm == pytest.approx(-3.5)
+    assert d.reason == 'recovery: endpoint spot untrusted'
+
+
+@pytest.mark.parametrize('limit,steps,reason', [(3., 8, 'Max ΔZ'), (7., 2, 'step budget')])
+def test_endpoint_recovery_refuses_entire_overlimit_plan(limit, steps, reason):
+    engine = _recovery_engine(slope=40., steps=steps)
+    engine.limits.maxExcursionUm = limit
+    engine.offsetFromGoodUm = .3
+    f = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    d = engine.relockFrame(f, 10., 1.1)
+    assert d.action == 'fail' and d.stepUm == 0.
+    assert reason in d.reason
+    assert engine.relockDiagnostics()['moveCount'] == 0
+
+
+def test_endpoint_recovery_refuses_end_outside_excursion():
+    engine = _recovery_engine(slope=40.)
+    engine.offsetFromGoodUm = 4.
+    f = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    d = engine.relockFrame(f, 10., 1.1)
+    assert d.action == 'fail' and d.stepUm == 0.
+    assert 'Max ΔZ' in d.reason
+
+
+def test_endpoint_recovery_settings_roundtrip_and_snapshot():
+    engine = _recovery_engine(slope=40., steps=3, step=.2, attempts=5)
+    new = flq.FocusLockEngine()
+    new.applyStoredSettings(engine.toState())
+    assert new.limits.recoveryEnabled and new.limits.recoveryMaxSteps == 3
+    assert new.limits.recoveryStepUm == .2
+    assert new.limits.recoveryMaxAttempts == 5
+    assert flq.limits_from_dict({}).recoveryMaxAttempts == 3
+    engine.limits.recoveryMaxAttempts = 1
+    assert engine.relock['recovery'].policy.maxAttempts == 5
+    assert not flq.limits_from_dict({}).recoveryEnabled
+    engine.limits.recoveryEnabled = False
+    engine.limits.recoveryStepUm = .9
+    move = engine.relockFrame(_f(centroid=130., clipped=True, clippedEdges=('row-start',)), 130., 1.1)
+    assert move.stepUm == pytest.approx(.5 / 3)
+
+
+def test_endpoint_recovery_does_not_validate_stale_final_frame():
+    engine = _recovery_engine(slope=40.)
+    f = _f(centroid=130., clipped=True, clippedEdges=('row-start',))
+    d = engine.relockFrame(f, 130., 1.1)
+    assert d.stepUm == .5
+    engine.noteRelockMove(d.stepUm)
+    engine.staleCount = 1
+    for t in (1.2, 1.3):
+        assert engine.relockFrame(_f(), 150., t).reason == 'step settling'
+    assert engine.relockFrame(_f(), 150., 1.4).action == 'wait'
+    assert engine.relock['recovery'].active
+    engine.staleCount = 0
+    assert engine.relockFrame(_f(), 150., 1.5).reason.startswith('confirming')
+    assert not engine.relock['recovery'].active
+
+
+def test_endpoint_recovery_timeout_restores_start():
+    engine = _recovery_engine(slope=40.)
+    engine.offsetFromGoodUm = .3
+    f = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    d = engine.relockFrame(f, 10., 1.1)
+    engine.noteRelockMove(d.stepUm)
+    d2 = engine.relockFrame(f, 10., 12.)
+    assert d2.action == 'fail' and d2.reason == 'relock timed out'
+    assert d2.stepUm == pytest.approx(-d.stepUm)
+
+
+def test_endpoint_recovery_live_safety_limit_stops_plan():
+    engine = _recovery_engine(slope=40.)
+    f = _f(centroid=10., clipped=True, clippedEdges=('row-start',))
+    move = engine.relockFrame(f, 10., 1.1)
+    engine.noteRelockMove(move.stepUm)
+    engine.limits.maxStepUm = .25
+    for t in (1.2, 1.3):
+        assert engine.relockFrame(f, 10., t).reason == 'step settling'
+    d = engine.relockFrame(f, 10., 1.4)
+    assert d.action == 'fail' and d.stepUm == -.5
+    assert d.reason == 'recovery: planned move exceeds current limits'
+
+
+def test_endpoint_recovery_does_not_create_second_plan():
+    engine = _recovery_engine(slope=40.)
+    initial = _f(centroid=130., clipped=True, clippedEdges=('row-start',))
+    moves, d, t = _finish_recovery_plan(engine, initial, [], _f())
+    assert moves == [.5] and d.reason.startswith('confirming')
+    d = engine.relockFrame(initial, 130., t + .1)
+    assert d.action == 'wait' and d.reason == 'spot not found'
+    assert engine.relock['recovery'].steps == 1
+
+
+@pytest.mark.parametrize('slope', [-40., 40.])
+@pytest.mark.parametrize('correlation', [0., .7])
+def test_repeat_recovery_three_endpoints_then_normal_confirmation(slope, correlation):
+    engine = _recovery_engine(slope=slope, correlation=correlation)
+    initial = _f(centroid=20., clipped=True, clippedEdges=('row-start',))
+    # First endpoint is still clipped, second has recovered localization but
+    # is outside tolerance. Neither should hand over to normal relock yet.
+    first = _f(centroid=60., clipped=True, clippedEdges=('row-start',), correlation=.1)
+    second = _f(centroid=140., correlationPosition=140., peakPosition=140.)
+    moves1, d, t = _finish_recovery_plan(engine, initial, [None, _f()], first)
+    assert d.reason == 'recovery: repeat'
+    assert sum(moves1) == pytest.approx(130. / slope)
+    moves2, d, t = _finish_recovery_plan(engine, first, [_f(centroid=1.)], second, decision=d, t=t)
+    # Give this synthetic series sufficient physical excursion budget for all three plans.
+    assert d.reason == 'recovery: repeat'
+    assert sum(moves2) == pytest.approx(90. / slope)
+    moves3, d, t = _finish_recovery_plan(engine, second, [], _f(), decision=d, t=t)
+    assert sum(moves3) == pytest.approx(10. / slope)
+    assert d.reason.startswith('confirming')
+    assert engine.relock['recovery'].attempts == 3
+    assert engine.relock['recovery'].steps == len(moves1 + moves2 + moves3)
+    for _ in range(engine.supervisorSettings.goodFramesToResume - 1):
+        t += .1
+        d = engine.relockFrame(_f(), 150., t)
+    assert d.action == 'success'
+    assert engine.relockDiagnostics()['frames'][-1]['recoveryAttempts'] == 3
+
+
+@pytest.mark.parametrize('endpoint,attempts,reason', [
+    (90., 2, 'maximum attempts reached'),
+    (20., 3, 'endpoint did not approach setpoint'),
+])
+def test_repeat_recovery_failure_restores_original_start(endpoint, attempts, reason):
+    engine = _recovery_engine(slope=40., attempts=attempts)
+    engine.offsetFromGoodUm = .3
+    initial = _f(centroid=50., clipped=True, clippedEdges=('row-start',))
+    first = _f(centroid=80.)
+    moves1, d, t = _finish_recovery_plan(engine, initial, [], first)
+    assert d.reason == 'recovery: repeat'
+    moves2, d, t = _finish_recovery_plan(engine, first, [], _f(centroid=endpoint), decision=d, t=t)
+    assert d.action == 'fail' and reason in d.reason
+    assert d.stepUm == pytest.approx(-sum(moves1 + moves2))
+    engine.noteRestored(d.stepUm)
+    assert engine.offsetFromGoodUm == pytest.approx(.3)
+
+
+def test_repeat_recovery_refuses_second_plan_outside_total_excursion():
+    engine = _recovery_engine(slope=40.)
+    engine.limits.maxExcursionUm = 4.
+    initial = _f(centroid=20., clipped=True, clippedEdges=('row-start',))
+    moves, d, t = _finish_recovery_plan(engine, initial, [], _f(centroid=60.))
+    assert d.action == 'fail' and 'Max ΔZ' in d.reason
+    assert d.stepUm == pytest.approx(-sum(moves))
+
+
+def test_repeat_recovery_any_positive_progress_below_tolerance_is_enough():
+    engine = _recovery_engine(slope=40.)
+    initial = _f(centroid=100., clipped=True, clippedEdges=('row-start',))
+    moves, d, t = _finish_recovery_plan(engine, initial, [], _f(centroid=100.1))
+    assert d.reason == 'recovery: repeat'
+    assert engine.relock['recovery'].attempts == 2
+
+
+def test_repeat_recovery_max_attempts_one_restores_even_if_improving():
+    engine = _recovery_engine(slope=40., attempts=1)
+    initial = _f(centroid=100., clipped=True, clippedEdges=('row-start',))
+    moves, d, _ = _finish_recovery_plan(engine, initial, [], _f(centroid=140.))
+    assert d.action == 'fail' and 'maximum attempts reached' in d.reason
+    assert d.stepUm == pytest.approx(-sum(moves))
+
+
+def test_repeat_recovery_second_plan_timeout_restores_whole_series():
+    engine = _recovery_engine(slope=40.)
+    engine.offsetFromGoodUm = .3
+    initial = _f(centroid=100., clipped=True, clippedEdges=('row-start',))
+    moves, d, _ = _finish_recovery_plan(engine, initial, [], _f(centroid=120.))
+    assert d.reason == 'recovery: repeat'
+    trace = engine.relockDiagnostics()['frames'][-1]
+    assert trace['recoveryEvaluatedAttempt'] == 1 and trace['recoveryAttempts'] == 2
+    engine.noteRelockMove(d.stepUm)
+    total = sum(moves) + d.stepUm
+    d = engine.relockFrame(None, float('nan'), 12.)
+    assert d.action == 'fail' and d.reason == 'relock timed out'
+    assert d.stepUm == pytest.approx(-total)
+
+
+def test_repeat_recovery_second_endpoint_perpendicular_clipping_fails():
+    engine = _recovery_engine(slope=40.)
+    initial = _f(centroid=100., clipped=True, clippedEdges=('row-start',))
+    moves, d, _ = _finish_recovery_plan(engine, initial, [],
+        _f(centroid=140., clipped=True, clippedEdges=('col-start',)))
+    assert d.action == 'fail' and 'clipping not correctable' in d.reason
+    assert d.stepUm == pytest.approx(-sum(moves))
+
+
+@pytest.mark.parametrize('percent', [-1., 101., float('nan'), float('inf')])
+def test_planned_recovery_invalid_relative_tolerance(percent):
+    with pytest.raises(ValueError, match='recoveryTolerancePercent'):
+        flq.limits_from_dict({'recoveryTolerancePercent': percent})
+
+
+def test_planned_recovery_legacy_defaults_and_persistence():
+    old = flq.limits_from_dict({'recoveryEnabled': True, 'recoveryMaxAttempts': 4})
+    assert old.recoveryTolerancePercent == 10. and not old.recoveryAutoAfterHold
+    engine = flq.FocusLockEngine()
+    engine.limits = flq.limits_from_dict({'recoveryEnabled': True,
+        'recoveryAutoAfterHold': True, 'recoveryTolerancePercent': 12.5})
+    fresh = flq.FocusLockEngine()
+    fresh.applyStoredSettings(engine.toState())
+    assert fresh.limits.recoveryAutoAfterHold
+    assert fresh.limits.recoveryTolerancePercent == 12.5
+
+
+def test_planned_recovery_relative_tolerance_fixed_across_attempts():
+    engine = _recovery_engine(slope=40., tolerance=10.)
+    initial = _f(centroid=50., clipped=True, clippedEdges=('row-start',))
+    first = _f(centroid=120., peakPosition=120., correlationPosition=120.)
+    moves, d, t = _finish_recovery_plan(engine, initial, [], first)
+    assert d.reason == 'recovery: repeat'
+    assert engine.relock['recovery'].tolerancePx == 10.
+    # Changing the widget affects the next relock, not this active series.
+    engine.limits.recoveryTolerancePercent = 0.
+    second = _f(centroid=142., peakPosition=142., correlationPosition=142.)
+    moves2, d, t = _finish_recovery_plan(engine, first, [], second, decision=d, t=t)
+    assert d.action == 'move' and not d.reason.startswith('recovery:')
+    trace = engine.relockDiagnostics()['frames'][-1]
+    assert trace['recoveryHandoff'] and trace['recoveryAttempts'] == 2
+    assert trace['recoveryTolerancePx'] == 10.
+    assert trace['recoveryResidualFraction'] == pytest.approx(.08)
+    assert abs(d.stepUm) == pytest.approx(.2)
+    # Fine relock still must reach its independent 1 px tolerance.
+    assert engine.mode == flq.RELOCKING
+
+
+def test_planned_recovery_tolerance_floor():
+    engine = _recovery_engine(slope=40., tolerance=10.)
+    initial = _f(centroid=145., clipped=True, clippedEdges=('row-start',))
+    endpoint = _f(centroid=149.2, peakPosition=149.2, correlationPosition=149.2)
+    moves, d, _ = _finish_recovery_plan(engine, initial, [], endpoint)
+    assert d.reason.startswith('confirming')
+    assert engine.relockDiagnostics()['frames'][-1]['recoveryTolerancePx'] == 1.
+
+
+def test_relative_tolerance_does_not_accept_unusable_correlation():
+    engine = _recovery_engine(slope=40., correlation=.7, tolerance=10.)
+    initial = _f(centroid=50., clipped=True, clippedEdges=('row-start',))
+    endpoint = _f(centroid=145., correlation=.1, correlationPosition=145., peakPosition=145.)
+    moves, d, _ = _finish_recovery_plan(engine, initial, [], endpoint)
+    assert d.reason == 'recovery: repeat'
+    assert not engine.relockDiagnostics()['frames'][-1]['recoveryHandoff']
+
+
+@pytest.mark.parametrize('enabled,auto,calibrated,visible,expected', [
+    (True, True, True, True, 'recovery'),
+    (False, True, True, True, 'lost'),
+    (True, False, True, True, 'lost'),
+    (True, True, False, True, 'lost'),
+    (True, True, True, False, 'lost'),
+])
+def test_auto_recovery_only_on_eligible_hold_timeout(enabled, auto, calibrated, visible, expected):
+    engine = _engine_with_reference()
+    engine.pxPerUm = 40. if calibrated else None
+    engine.limits = flq.RelockLimits(maxStepUm=1., maxExcursionUm=7.,
+        minCorrelation=0., recoveryEnabled=enabled, recoveryAutoAfterHold=auto,
+        searchEnabled=True)
+    engine.setHoldSettings(5, 1.)
+    f = _f(centroid=20., clipped=True, clippedEdges=('row-start',)) if visible else None
+    signal = 20. if visible else float('nan')
+    assert engine.lockedFrame(f, signal, 0.) == 'hold'
+    assert engine.lockedFrame(f, signal, .1) == 'hold'
+    assert engine.lockedFrame(f, signal, .9) == 'hold'
+    assert engine.lockedFrame(f, signal, 1.2) == expected
+    if expected == 'recovery':
+        assert engine.mode == flq.RELOCKING
+        assert engine.relockDiagnostics()['trigger'] == 'hold timeout'
+        d = engine.relockFrame(f, signal, 1.3)
+        assert d.action == 'move' and d.reason == 'recovery: clipped'
+    else:
+        assert engine.lost and engine.relock is None
+
+
+def test_auto_recovery_missing_first_frame_does_not_start_blind_search():
+    engine = _engine_with_reference()
+    engine.pxPerUm = 40.
+    engine.limits = flq.RelockLimits(recoveryEnabled=True, recoveryAutoAfterHold=True,
+                                   searchEnabled=True)
+    engine.beginRelock(1., trigger='hold timeout')
+    d = engine.relockFrame(None, float('nan'), 1.1)
+    assert d.action == 'fail' and not d.stepUm
+    assert engine.lost
+
+
+def test_auto_recovery_trusted_off_target_spot_still_plans_full_move():
+    engine = _engine_with_reference()
+    engine.pxPerUm = 40.
+    engine.limits = flq.RelockLimits(maxStepUm=1., maxExcursionUm=7.,
+        recoveryEnabled=True, recoveryAutoAfterHold=True, minCorrelation=0.)
+    engine.beginRelock(1., trigger='hold timeout')
+    d = engine.relockFrame(_f(centroid=100.), 100., 1.1)
+    assert d.action == 'move' and d.reason == 'recovery: hold timeout'
+    assert engine.relock['recovery'].plan.travelUm == pytest.approx(1.25)
+
+
+
+def test_failed_fine_relock_after_handoff_restores_recovery_origin():
+    engine = _recovery_engine(slope=40., tolerance=10.)
+    engine.offsetFromGoodUm = .3
+    initial = _f(centroid=50., clipped=True, clippedEdges=('row-start',))
+    endpoint = _f(centroid=145., peakPosition=145., correlationPosition=145.)
+    moves, d, _ = _finish_recovery_plan(engine, initial, [], endpoint)
+    assert d.action == 'move' and not d.reason.startswith('recovery:')
+    engine.noteRelockMove(d.stepUm)
+    moved = sum(moves) + d.stepUm
+    assert engine.relockOverdue(12.)
+    d = engine.relockFrame(None, float('nan'), 12.)
+    assert d.action == 'fail' and d.stepUm == pytest.approx(-moved)
+    engine.noteRestored(d.stepUm)
+    assert engine.offsetFromGoodUm == pytest.approx(.3)
+
+
+def test_auto_recovery_never_interrupts_successful_hold_resume():
+    engine = _engine_with_reference()
+    engine.pxPerUm = 40.
+    engine.limits.recoveryEnabled = engine.limits.recoveryAutoAfterHold = True
+    engine.setHoldSettings(2, 1.)
+    f = _f(centroid=20., clipped=True, clippedEdges=('row-start',))
+    engine.lockedFrame(f, 20., 0.)
+    engine.lockedFrame(f, 20., .1)
+    assert engine.mode == flq.HOLDING
+    assert engine.lockedFrame(_f(), 150., .2) == 'hold'
+    assert engine.lockedFrame(_f(), 150., .3) == 'resume'
+    assert engine.mode == flq.LOCKED and engine.relock is None

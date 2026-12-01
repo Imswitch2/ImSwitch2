@@ -14,6 +14,7 @@ from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model import focus_lock_quality as flq
 from imswitch.imcontrol.model.managers import LeasePurpose
+from imswitch.imcontrol.model.resources import get_resource_registry, positioner_key
 from imswitch.imcontrol.view import guitools
 from ..basecontrollers import ImConWidgetController, _missingDevices
 
@@ -86,6 +87,8 @@ class FocusLockController(ImConWidgetController):
         self.__processDataThread = None
         self.__focusCalibThread = None
         self.timer = None
+        self._actuatorPositionTimer = None
+        self._actuatorScanDepth = 0
         self._shutdownComplete = False
         self._focusLeaseLock = threading.Lock()
         self._focusCalibrationActive = False
@@ -167,6 +170,7 @@ class FocusLockController(ImConWidgetController):
         )
         self._widget.focusCalibButton.clicked.connect(self.focusCalibrationStart)
         self._widget.calibCurveButton.clicked.connect(self.showCalibrationCurve)
+        self._widget.actuatorResetButton.clicked.connect(self._resetActuatorPosition)
         self._widget.changeFocusActuatorAction.triggered.connect(
             self._chooseFocusActuator
         )
@@ -181,6 +185,8 @@ class FocusLockController(ImConWidgetController):
             self.scanActuatorsResolved
         )
         self._commChannel.sigScanEnded.connect(self.scanLockFocus)
+        self._commChannel.sigScanStarting.connect(self._actuatorScanStarting)
+        self._commChannel.sigScanEnded.connect(self._actuatorScanEnded)
         # Announce ourselves so acquisition orchestrators (tiling above all)
         # can gate the next tile on the lock actually holding again.
         self._commChannel.registerFocusLock(self)
@@ -222,6 +228,12 @@ class FocusLockController(ImConWidgetController):
         self.timer = Timer()
         self.timer.timeout.connect(self.update)
         self.startTime = perf_counter()
+
+        # Monitoring is independent of the focus camera and correction loop.
+        self._actuatorPositionTimer = Timer()
+        self._actuatorPositionTimer.timeout.connect(self._refreshActuatorPosition)
+        self._actuatorPositionTimer.start(300)
+        self._refreshActuatorPosition()
 
         # Preserve the historical startup behaviour: the focus camera starts
         # acquiring immediately. It is now an explicit runtime resource that
@@ -273,6 +285,8 @@ class FocusLockController(ImConWidgetController):
                 ('sigScanStarting', self.scanUnlockFocus),
                 ('sigScanActuatorsResolved', self.scanActuatorsResolved),
                 ('sigScanEnded', self.scanLockFocus),
+                ('sigScanStarting', self._actuatorScanStarting),
+                ('sigScanEnded', self._actuatorScanEnded),
             ):
                 signal = getattr(comm, signalName, None)
                 if signal is not None:
@@ -281,12 +295,13 @@ class FocusLockController(ImConWidgetController):
                     except Exception:
                         pass
 
-        timer = self.__dict__.get('timer')
-        if timer is not None:
-            try:
-                timer.stop()
-            except Exception:
-                pass
+        for timerName in ('timer', '_actuatorPositionTimer'):
+            timer = self.__dict__.get(timerName)
+            if timer is not None:
+                try:
+                    timer.stop()
+                except Exception:
+                    pass
 
         processThread = self.__dict__.get(
             '_FocusLockController__processDataThread'
@@ -1768,6 +1783,8 @@ class FocusLockController(ImConWidgetController):
             return                       # superseded or cancelled meanwhile
         state = self.focusLockState()
         engine = self._lockEngine()
+        if engine.relock is None:
+            engine.clearRelockDiagnostics()
         if state == STATE_LOCKED:
             self._completeResume('locked')
             return
@@ -1801,7 +1818,8 @@ class FocusLockController(ImConWidgetController):
         seconds, then steps Z back toward the kept setpoint in bounded steps
         (see the relock limits) and re-engages the loop. Blocks until done,
         at most about ``settleS + timeoutS`` seconds. Returns ``'locked'``,
-        ``'failed'`` (Z back at the last good position, state ``'lost'``),
+        ``'failed'`` (state ``'lost'``; ordinary failure restores the last good Z,
+        directed recovery failure restores its starting Z when possible),
         ``'unlocked'`` (no lock was wanted) or ``'cancelled'``
         (cancelFocusLockResume). Call it from a script or worker thread, not
         from the GUI thread. """
@@ -1871,6 +1889,9 @@ class FocusLockController(ImConWidgetController):
         snap = self._lockEngine().publish(self.focusLockState())
         snap['relockLimits'] = dataclasses.asdict(self._lockEngine().limits)
         snap['hold'] = dataclasses.asdict(self._lockEngine().supervisorSettings)
+        snap['relockDiagnostics'] = self._lockEngine().relockDiagnostics()
+        snap['resumeReason'] = self.getFocusLockResumeReason()
+        snap['swapImageAxes'] = bool(getattr(getattr(self.__dict__.get('_setupInfo'), 'focusLock', None), 'swapImageAxes', False))
         return snap
 
     def getFocusLockStatusSnapshot(self) -> dict:
@@ -1904,20 +1925,45 @@ class FocusLockController(ImConWidgetController):
                                  tolerancePx: float = 1.0, timeoutS: float = 10.0,
                                  searchEnabled: bool = False,
                                  searchRangeUm: float = 2.0,
-                                 minCorrelation: Optional[float] = None) -> None:
+                                 minCorrelation: Optional[float] = None,
+                                 recoveryEnabled: Optional[bool] = None,
+                                 recoveryStepUm: Optional[float] = None,
+                                 recoveryMaxSteps: Optional[int] = None,
+                                 recoveryMaxAttempts: Optional[int] = None,
+                                 recoveryTolerancePercent: Optional[float] = None,
+                                 recoveryAutoAfterHold: Optional[bool] = None) -> None:
         """ Relock safety limits: largest Z step (µm), largest total distance
         from the last good Z (µm), error at which the loop takes over (px),
         relock timeout (s), and the optional bounded Z search when the spot
         is not on the camera (off by default). Minimum relock correlation
         is 0..1; 0 uses the normal focus signal without correlation checks
-        during relock. None keeps the existing threshold. Refuses invalid values. """
+        during relock. Directed recovery optionally moves a visible clipped or
+        poorly correlated spot toward the saved setpoint in fixed planned
+        corrections, repeating on endpoint improvement up to recoveryMaxAttempts.
+        recoveryTolerancePercent is the allowed residual error as a percentage
+        of the initial series error (floored by tolerancePx). recoveryAutoAfterHold
+        optionally starts recovery after hold timeout, with a visible spot and
+        valid calibration. Recovery settings apply to the next relock; None keeps the existing
+        optional values. Refuses invalid values. """
         engine = self._lockEngine()
         limits = dataclasses.replace(
             engine.limits, maxStepUm=float(maxStepUm), maxExcursionUm=float(maxExcursionUm),
             tolerancePx=float(tolerancePx), timeoutS=float(timeoutS),
             searchEnabled=bool(searchEnabled), searchRangeUm=float(searchRangeUm),
             minCorrelation=(engine.limits.minCorrelation if minCorrelation is None
-                            else float(minCorrelation)))
+                            else float(minCorrelation)),
+            recoveryEnabled=(engine.limits.recoveryEnabled if recoveryEnabled is None
+                             else bool(recoveryEnabled)),
+            recoveryStepUm=(engine.limits.recoveryStepUm if recoveryStepUm is None
+                            else float(recoveryStepUm)),
+            recoveryMaxSteps=(engine.limits.recoveryMaxSteps if recoveryMaxSteps is None
+                              else recoveryMaxSteps),
+            recoveryMaxAttempts=(engine.limits.recoveryMaxAttempts if recoveryMaxAttempts is None
+                                 else recoveryMaxAttempts),
+            recoveryTolerancePercent=(engine.limits.recoveryTolerancePercent if recoveryTolerancePercent is None
+                                      else float(recoveryTolerancePercent)),
+            recoveryAutoAfterHold=(engine.limits.recoveryAutoAfterHold if recoveryAutoAfterHold is None
+                                   else bool(recoveryAutoAfterHold)))
         engine.limits = limits.validate()
         self._syncRobustnessControls()
         self._saveLockState()
@@ -2014,7 +2060,13 @@ class FocusLockController(ImConWidgetController):
             self.setFocusLockRelockLimits(
                 values['maxStepUm'], values['maxExcursionUm'], values['tolerancePx'],
                 values['timeoutS'], values['searchEnabled'], values['searchRangeUm'],
-                minCorrelation=values.get('minCorrelation'))
+                minCorrelation=values.get('minCorrelation'),
+                recoveryEnabled=values.get('recoveryEnabled'),
+                recoveryStepUm=values.get('recoveryStepUm'),
+                recoveryMaxSteps=values.get('recoveryMaxSteps'),
+                recoveryMaxAttempts=values.get('recoveryMaxAttempts'),
+                recoveryTolerancePercent=values.get('recoveryTolerancePercent'),
+                recoveryAutoAfterHold=values.get('recoveryAutoAfterHold'))
         except (ValueError, KeyError) as error:
             self._logger.warning(f'Focus lock settings refused: {error}')
             self._syncRobustnessControls()
@@ -2248,6 +2300,16 @@ class FocusLockController(ImConWidgetController):
             return
         result = processThread.takeResult()
         if result is None:
+            engine = self.__dict__.get('_flEngine')
+            if engine is not None and engine.mode == flq.RELOCKING:
+                trace = engine._relockTraceMeta
+                trace['ticksWithoutEstimate'] = trace.get('ticksWithoutEstimate', 0) + 1
+                # Non-blocking (widget and automatic) relocks must also time
+                # out when the camera stops delivering estimates. Never pace
+                # a recovery move with a synthetic frame before the deadline.
+                if self.locked and not self._focusCalibrationActive and engine.relockOverdue(perf_counter()):
+                    self._relockTick(None, float('nan'))
+                    self._publishRobustness()
             # No estimate has completed since the last tick — either the camera
             # has not produced a frame yet, or the worker is still busy. Skip
             # rather than block the GUI thread waiting for it.
@@ -2322,6 +2384,12 @@ class FocusLockController(ImConWidgetController):
             self._logger.info('Focus lock: frames trustworthy again; correcting.')
             self._restartLoop(engine.setPoint if engine.setPoint is not None
                               else getattr(self.__dict__.get('pi'), 'setPoint', signal))
+        elif action == 'recovery':
+            # The engine has opened one bounded relock after a hold timeout.
+            # No fresh setpoint, PI update or scripting resume is initiated.
+            self._lastPIUpdate = None
+            self._clearPendingCorrection()
+            self._logger.info('Focus lock: hold timed out; starting planned recovery.')
         elif action == 'lost':
             self._enterLost(engine.lostReason)
         else:
@@ -2409,16 +2477,19 @@ class FocusLockController(ImConWidgetController):
         elif decision.action == 'fail':
             if decision.stepUm:
                 try:
-                    self.movePositioner(decision.stepUm)   # back to the last good Z
+                    self.movePositioner(decision.stepUm)   # restore requested by the engine
                     engine.noteRestored(decision.stepUm)
                 except Exception as error:
-                    self._logger.error(f'Focus lock: could not return to the last good '
+                    engine._relockTraceMeta['restoreError'] = str(error)
+                    self._logger.error(f'Focus lock: could not restore '
                                        f'Z after a failed relock: {error}')
             self._finishRelock(False, decision.reason)
         self._publishFocusLockState()
 
     def _finishRelock(self, success, reason, *, exc=False):
         engine = self._lockEngine()
+        engine._relockTraceMeta.update(result='locked' if success else 'failed',
+                                       finalReason=reason)
         if success:
             self.locked = True
             self._setLockButton(checked=True)
@@ -2663,6 +2734,7 @@ class FocusLockController(ImConWidgetController):
             return
         if (self.focusLockState() not in (STATE_UNLOCKED, STATE_LOST)
                 or self.__dict__.get('_scanSuspendDepth', 0)
+                or self._actuatorScanActive()
                 or self.__dict__.get('_focusCalibrationActive', False)
                 or bool(getattr(self.__focusCalibThread, 'isRunning', lambda: False)())
                 or getattr(self._commChannel, '_tilingActive', False)):
@@ -2690,7 +2762,91 @@ class FocusLockController(ImConWidgetController):
         self._widget.calibCurveButton.setEnabled(False)
         self._updateActuatorButtonTooltip()
         self._publishFocusLockState()
+        self._refreshActuatorPosition()
         self._logger.info('Focus lock Z actuator changed to %s for this session', name)
+
+    def _actuatorScanStarting(self):
+        # Independent of the optional Pause during scans focus-lock policy.
+        self._actuatorScanDepth += 1
+        self._refreshActuatorPosition()
+
+    def _actuatorScanEnded(self):
+        self._actuatorScanDepth = max(0, self._actuatorScanDepth - 1)
+        self._refreshActuatorPosition()
+
+    def _actuatorScanActive(self):
+        return bool(self.__dict__.get('_actuatorScanDepth', 0))
+
+    def _actuatorResetTarget(self, manager, axis):
+        # Only a configured single-axis analog reference is a known safe
+        # reset convention here. Other reference implementations can HOME
+        # multiple axes (e.g. GRBL), which is not a focus actuator reset.
+        if axis not in manager.axes or len(manager.axes) != 1:
+            return None
+        try:
+            voltage = float(manager.defaultReferenceVoltage)
+            target = float(manager.defaultReferencePosition)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return target if np.isfinite(voltage) and np.isfinite(target) else None
+
+    def _actuatorResetBlockReason(self, manager, axis):
+        if self._shutdownComplete:
+            return 'Focus lock is closing.'
+        if self._actuatorScanActive() or getattr(self._commChannel, '_tilingActive', False):
+            return 'Finish scanning or tiling first.'
+        if self.focusLockState() != STATE_UNLOCKED:
+            return 'Unlock focus first.'
+        if (self._focusCalibrationActive
+                or bool(getattr(self.__focusCalibThread, 'isRunning', lambda: False)())):
+            return 'Finish focus calibration first.'
+        if not manager.isAvailable or not manager.isUsable:
+            return 'Focus actuator unavailable.'
+        if self._actuatorResetTarget(manager, axis) is None:
+            return 'No supported default analog reference is configured.'
+        return None
+
+    def _refreshActuatorPosition(self):
+        """Display-only refresh from the same cache as PositionerController."""
+        if self._shutdownComplete:
+            return
+        manager = self._master.positionersManager[self.positioner]
+        axis = self._focusAxisName()
+        reason = self._actuatorResetBlockReason(manager, axis)
+        target = self._actuatorResetTarget(manager, axis)
+        # Keep the last displayed position during a hardware scan; its
+        # waveform is not represented by individual tracked commands.
+        if not self._actuatorScanActive():
+            position = None
+            if manager.isAvailable and manager.isUsable:
+                try:
+                    value = float(manager.getTrackedPosition()[axis])
+                    if np.isfinite(value):
+                        position = value
+                except (KeyError, TypeError, ValueError):
+                    pass
+            self._widget.setActuatorPosition(self.positioner, axis, position)
+        self._widget.setActuatorResetState(target, reason)
+
+    def _resetActuatorPosition(self):
+        """Explicitly return an unlocked analog actuator to its reference."""
+        manager = self._master.positionersManager[self.positioner]
+        axis = self._focusAxisName()
+        reason = self._actuatorResetBlockReason(manager, axis)
+        if reason is not None:
+            self._refreshActuatorPosition()
+            return
+        try:
+            # reference() itself is not covered by the manager's move/setPosition
+            # resource guard, and NI-DAQ reference calls _setPosition directly.
+            with get_resource_registry().command(positioner_key(self.positioner),
+                                                 label='Focus actuator reset'):
+                manager.reference(axis=axis)
+        except Exception as error:
+            self._logger.error('Focus actuator reset failed', exc_info=True)
+            self._widget.showActuatorResetError(str(error))
+        finally:
+            self._refreshActuatorPosition()
 
     def _resolvePositionerAxis(self):
         """Resolve which axis to use for focus-lock movements."""

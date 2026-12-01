@@ -1005,7 +1005,8 @@ next frame, so a single jump does not hold the lock.
 - If *Good frames* [5] frames in a row are usable, the lock is **Locked**
   again.  Here *No spot* and *Saturated* are judged slightly stricter (10 ×
   the noise, 1 %); the jump limit is unchanged.
-- If that has not happened within *Hold* [60 s], the lock is **Lost**.
+- If that has not happened within *Hold* [60 s], the lock is **Lost**,
+  unless optional automatic planned recovery starts a bounded relock.
 
 **While lost**  (Z does not move; setpoint and reference are kept)
 
@@ -1023,13 +1024,40 @@ next frame, so a single jump does not hold the lock.
   relock. At 0, relocking uses the normal calibrated focus signal instead of
   the correlation position and skips correlation-based quality checks during
   relock. Other quality checks, travel limits and normal PI-loop checks remain.
-- If the spot is within *Tolerance* [1 px] of the setpoint, the lock is
+- If the spot is within *Relock tolerance* [1 px] of the setpoint, the lock is
   **Locked**.
 - If Z would have to move more than *Max ΔZ* [3 µm] from the last good
   position, or *Timeout* [10 s] passes, Z goes back to the last good position
-  and the lock is **Lost** again.
+  and the lock is **Lost** again (an active directed recovery returns to its
+  own starting Z).
 - If the spot is not on the camera and *Z search* [off] is ticked, Z is first
   searched within ± its range [2 µm] around the last good position.
+
+**Planned recovery (experimental)** (separate group in Focus Lock settings)
+
+- *Enable planned recovery* [off]: for a visible spot clipped at one end of
+  the focus-sensitive axis or with unreliable reference correlation, calculate
+  the full Z correction from the centroid and signed calibration. Refuse it
+  before moving if it exceeds shared *Max ΔZ* or cannot fit within *Max steps*
+  [8] equal increments of at most *Recovery step* [0.5 µm] and ordinary
+  *Step*. Camera frames pace movement and settling; intermediate image features
+  do not change the trajectory.
+- *Tolerance* [10%]: allowed residual error relative to the initial absolute
+  centroid error of the entire recovery series, floored by *Relock tolerance*.
+  A fresh endpoint inside this threshold with a usable spot hands over to fine
+  relock, not directly to PI feedback. If the endpoint is improving but not yet
+  usable or close enough, repeat from its new position (unless already within
+  fine tolerance with an untrusted spot). *Max attempts* [3] counts complete
+  corrections including the first; *Max steps* is per correction.
+- *Automatically recover after hold timeout* [off]: requires planned recovery,
+  a valid calibration and a visible, unsaturated, fresh spot. Starts one bounded
+  relock at hold timeout, without a blind Z search. Never starts while paused
+  or lost. A subsequent hold after a successful lock is a new event.
+- No improvement, invalid endpoint signal, incompatible clipping or exhausted
+  limits fail recovery. Restore the Z before the first correction, even if fine
+  relock subsequently fails, subject to the existing safety limits. *Max ΔZ*
+  and *Timeout* apply across the whole relock. Recovery options are snapshotted
+  at the beginning of each relock; shared movement limits remain live.
 
 **While paused**  (*Pause during scans*, or the tiling during a stage move)
 

@@ -80,7 +80,7 @@ def test_set_up_once_controls_are_behind_the_gear_not_on_the_main_panel(qtbot):
         assert not widget.settingsDialog.isAncestorOf(control)
 
 
-def test_the_gear_opens_one_settings_window_with_three_groups(qtbot):
+def test_the_gear_opens_one_settings_window_with_four_groups(qtbot):
     widget = _shown(qtbot)
     widget.focusActuatorButton.click()
     assert widget.settingsDialog.isVisible() and widget.robustnessExpanded()
@@ -88,12 +88,16 @@ def test_the_gear_opens_one_settings_window_with_three_groups(qtbot):
     for control in _settingsWidgets(widget) + _setupOnceWidgets(widget):
         assert control.isVisible()
     groups = {box.title(): box for box in widget.settingsDialog.findChildren(QtWidgets.QGroupBox)}
-    assert set(groups) == {'Calibration', 'Hold and relock', 'Options'}
+    assert set(groups) == {'Calibration', 'Hold and relock', 'Planned recovery (experimental)', 'Options'}
     for control in (widget.calibFromEdit, widget.calibToEdit, widget.focusCalibButton,
                     widget.calibCurveButton, widget.calibrationDisplay):
         assert groups['Calibration'].isAncestorOf(control)
     for control in _settingsWidgets(widget):
         assert groups['Hold and relock'].isAncestorOf(control)
+    for control in (widget.recoveryBox, widget.recoveryAutoBox, widget.recoveryStepEdit,
+                    widget.recoveryMaxStepsEdit, widget.recoveryMaxAttemptsEdit,
+                    widget.recoveryToleranceEdit):
+        assert groups['Planned recovery (experimental)'].isAncestorOf(control)
     assert groups['Options'].isAncestorOf(widget.twoFociBox)
     # the gear's old menu entry is a button of the Options group and still triggers the action
     fired = []
@@ -306,3 +310,56 @@ def test_the_control_layout_does_not_flip_at_its_threshold():
         for width in (threshold + 8, threshold - 8) * 3:
             panel._controlsWide = wants(panel, width)
             assert panel._controlsWide is start
+
+
+def test_actuator_position_row_stays_visible_and_fits_narrow_dock(qtbot):
+    widget = _shown(qtbot, 420, 900)
+    assert widget.actuatorPositionLabel.isVisible()
+    assert widget.actuatorResetButton.isVisible()
+    assert not widget.actuatorResetButton.isEnabled()
+    widget.setActuatorPosition('FocusPiezoDAC', 'Z', 12.345)
+    assert 'FocusPiezoDAC (Z)' in widget.actuatorPositionLabel.text()
+    assert '12.35 µm' in widget.actuatorPositionLabel.text()
+    widget.setActuatorResetState(10., None)
+    assert widget.actuatorResetButton.isEnabled()
+    assert '10.00 µm' in widget.actuatorResetButton.toolTip()
+    widget.setActuatorResetState(10., 'Unlock focus first.')
+    assert not widget.actuatorResetButton.isEnabled()
+    assert widget.actuatorResetButton.toolTip() == 'Unlock focus first.'
+    widget.setActuatorPosition('LongFocusActuatorNameForNarrowDock', 'Z', None)
+    assert widget.minimumSizeHint().width() <= 335
+
+
+def test_directed_recovery_settings_are_editable_and_sync_without_echo(qtbot):
+    widget = FocusLockWidget(options=None)
+    qtbot.addWidget(widget)
+    emitted = []
+    widget.sigRobustnessSettingsChanged.connect(emitted.append)
+    hold = dataclasses.asdict(flq.SupervisorSettings())
+    limits = dataclasses.asdict(flq.RelockLimits())
+    widget.setRobustnessSettings(hold, limits)
+    assert not emitted and not widget.recoveryBox.isChecked()
+    assert not widget.recoveryStepEdit.isEnabled()
+    assert not widget.recoveryAutoBox.isEnabled()
+    assert widget.recoveryToleranceEdit.value() == 10.
+    widget.recoveryBox.setChecked(True)
+    widget.recoveryStepEdit.setValue(.25)
+    widget.recoveryMaxStepsEdit.setValue(12)
+    assert widget.recoveryMaxAttemptsEdit.value() == 3
+    widget.recoveryMaxAttemptsEdit.setValue(4)
+    widget.recoveryToleranceEdit.setValue(15.)
+    widget.recoveryAutoBox.setChecked(True)
+    assert emitted[-1]['recoveryEnabled']
+    assert emitted[-1]['recoveryStepUm'] == .25
+    assert emitted[-1]['recoveryMaxSteps'] == 12
+    assert emitted[-1]['recoveryMaxAttempts'] == 4
+    assert emitted[-1]['recoveryTolerancePercent'] == 15.
+    assert emitted[-1]['recoveryAutoAfterHold']
+    emitted.clear()
+    widget.setRobustnessSettings(hold, dict(limits, recoveryEnabled=True,
+                                           recoveryStepUm=.4, recoveryMaxSteps=6, recoveryMaxAttempts=2))
+    assert not emitted and widget.recoveryStepEdit.value() == .4
+    assert widget.recoveryMaxStepsEdit.value() == 6
+    assert widget.recoveryMaxAttemptsEdit.value() == 2
+    assert widget.recoveryToleranceEdit.value() == 10.
+    assert not widget.recoveryAutoBox.isChecked()

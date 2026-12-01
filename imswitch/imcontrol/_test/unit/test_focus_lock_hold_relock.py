@@ -329,3 +329,62 @@ def test_relock_correlation_setting_persists_and_legacy_api_keeps_it(rig, monkey
     with pytest.raises(ValueError, match='minCorrelation'):
         ctrl.setFocusLockRelockLimits(minCorrelation=-0.1)
     assert ctrl._lockEngine().limits.minCorrelation == 0.0
+
+
+def test_directed_recovery_runtime_api_and_persistence(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=-40.)
+    rig.lock()
+    ctrl = rig.ctrl
+    ctrl.setFocusLockRelockLimits(1., 7., 1., 10., False, 2., minCorrelation=0.,
+                                 recoveryEnabled=True, recoveryStepUm=.5, recoveryMaxSteps=8, recoveryMaxAttempts=4,
+                                 recoveryTolerancePercent=12.5, recoveryAutoAfterHold=True)
+    fresh = Rig(monkeypatch, calibrated=False)
+    fresh.ctrl._loadStoredLockSettings()
+    assert fresh.ctrl._lockEngine().limits.recoveryEnabled
+    assert fresh.ctrl._lockEngine().limits.recoveryStepUm == .5
+    assert fresh.ctrl._lockEngine().limits.recoveryMaxSteps == 8
+    assert fresh.ctrl._lockEngine().limits.recoveryMaxAttempts == 4
+    assert fresh.ctrl._lockEngine().limits.recoveryTolerancePercent == 12.5
+    assert fresh.ctrl._lockEngine().limits.recoveryAutoAfterHold
+    # The legacy API call must not discard the new options.
+    ctrl.setFocusLockRelockLimits(1., 7., 1., 10., False, 2.)
+    assert ctrl._lockEngine().limits.recoveryEnabled
+    assert ctrl._lockEngine().limits.recoveryMaxAttempts == 4
+    assert ctrl._lockEngine().limits.minCorrelation == 0.
+
+
+
+def test_auto_recovery_controller_relocks_after_hold_timeout(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=40.)
+    engine = rig.lock()
+    engine.setHoldSettings(5, .5)
+    rig.ctrl.setFocusLockRelockLimits(1., 7., 1., 10., minCorrelation=0.,
+        recoveryEnabled=True, recoveryAutoAfterHold=True, recoveryMaxSteps=10)
+    rig.zFocus += 3.4  # spot near row 14, clipped
+    states = rig.frames(65)
+    assert 'holding' in states and 'relocking' in states
+    assert states[-1] == 'locked'
+    assert engine.relockDiagnostics()['trigger'] == 'hold timeout'
+    assert abs(rig.spotRow() - rig.row0) < 1.5
+
+
+def test_auto_recovery_controller_never_starts_while_paused(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=40.)
+    engine = rig.lock()
+    engine.limits.recoveryEnabled = engine.limits.recoveryAutoAfterHold = True
+    engine.setHoldSettings(5, .5)
+    engine.pause()
+    rig.zFocus += 3.4
+    z = rig.z
+    assert set(rig.frames(20)) == {'paused'}
+    assert rig.z == z
+
+
+def test_nonblocking_relock_times_out_without_camera_estimates(rig):
+    engine = rig.lock()
+    engine.beginRelock(rig.clock.t, timeoutS=.5, trigger='hold timeout')
+    rig.clock.t += 1.
+    # Previous OneShot has already been consumed; update receives no estimate.
+    FocusLockController.update(rig.ctrl)
+    assert rig.state() == 'lost'
+    assert engine.relockDiagnostics()['finalReason'] == 'relock timed out'

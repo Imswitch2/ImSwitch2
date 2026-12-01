@@ -42,6 +42,7 @@ def _controller():
     ctrl.locked = False
     ctrl.aboutToLock = False
     ctrl._scanSuspendDepth = 0
+    ctrl._actuatorScanDepth = 0
     ctrl._focusCalibrationActive = False
     ctrl._reacquireFailed = False
     ctrl._pendingMove = 0.1
@@ -64,6 +65,7 @@ def _controller():
     ctrl._reacquireDone = SimpleNamespace(set=lambda: None)
     ctrl._logger = SimpleNamespace(info=lambda *a, **k: None)
     ctrl._publishFocusLockState = lambda: None
+    ctrl._refreshActuatorPosition = lambda: None
     return ctrl
 
 
@@ -82,7 +84,7 @@ def test_switch_keeps_hardware_still_and_uses_runtime_selection():
 
 
 def test_switch_disallowed_while_locked_tiling_or_calibrating():
-    for flag in ('locked', '_scanSuspendDepth', '_focusCalibrationActive'):
+    for flag in ('locked', '_scanSuspendDepth', '_actuatorScanDepth', '_focusCalibrationActive'):
         ctrl = _controller()
         setattr(ctrl, flag, True)
         with pytest.raises(RuntimeError):
