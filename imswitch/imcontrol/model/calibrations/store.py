@@ -1,5 +1,6 @@
 """The global calibration store: one folder of record files, shared by every
-setup on this computer (``<ImSwitchConfig>/calibrations``).
+setup on this computer (``<ImSwitchConfig>/calibrations``), and its ``sim``
+subfolder of simulated calibrations for the no-hardware setups' mock lasers.
 
 One file per record, ``<laser>_<wavelength>nm_<where>_<date>_<id suffix>.calib.json``.
 The name is chosen once, when the record is added, for people browsing the
@@ -28,6 +29,11 @@ from .record import (
 )
 
 SUFFIX = '.calib.json'
+#: A subfolder of simulated calibrations -- the ones ImSwitch ships for the
+#: mock lasers of its no-hardware setups. They resolve by id like any other,
+#: but are marked ``simulated``, so the Calibrations window offers them only
+#: to simulated lasers and never lists them for real ones.
+SIMULATED_SUBDIR = 'sim'
 
 
 def default_store_root() -> Path:
@@ -42,6 +48,8 @@ def default_store_root() -> Path:
 class StoredCalibration:
     record: Calibration
     path: Path
+    #: From the ``sim`` subfolder: made up for a simulated laser.
+    simulated: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,7 +79,9 @@ class CalibrationStore:
         if not root.is_dir():
             return records, unreadable
         seen = {}
-        for path in sorted(root.glob('*' + SUFFIX)):
+        files = [(path, False) for path in sorted(root.glob('*' + SUFFIX))]
+        files += [(path, True) for path in sorted((root / SIMULATED_SUBDIR).glob('*' + SUFFIX))]
+        for path, simulated in files:
             try:
                 record = Calibration.from_json(path.read_text(encoding='utf-8'))
             except (OSError, CalibrationError) as exc:
@@ -83,7 +93,7 @@ class CalibrationStore:
                           f'ignored'))
                 continue
             seen[record.id] = path
-            records.append(StoredCalibration(record, path))
+            records.append(StoredCalibration(record, path, simulated))
         return records, unreadable
 
     def list(self) -> List[StoredCalibration]:

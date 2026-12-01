@@ -1,13 +1,13 @@
 {
   "schema": "imswitch.calibration",
   "schemaVersion": 1,
-  "id": "sim-488exc-monalisa-demo",
+  "id": "sim-405on-monalisa-demo",
   "kind": "laser_power",
   "device": {
-    "name": "488 (EXC)",
-    "wavelengthNm": 488.0,
+    "name": "405 (ON)",
+    "wavelengthNm": 405.0,
     "managerClass": "NidaqLaserManager",
-    "identifier": "simulated"
+    "identifier": "analog Dev1/ao4"
   },
   "input": {
     "quantity": "drive",
@@ -23,7 +23,7 @@
   ],
   "extrapolation": "refuse",
   "measuredAt": "sample (simulated)",
-  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo readout: 240 W/cm2 over a 40 x 40 um field at full range (published rsEGFP2 MoNaLISA readout).",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo ON switching: 650 W/cm2 over a 40 x 40 um field at full range, as in published rsEGFP2 MoNaLISA protocols (0.5 ms ON).",
   "provenance": {
     "created": "2026-12-01T00:00:00+00:00",
     "tool": "virtual microscope (simulated calibration)",
@@ -34,7 +34,7 @@
     "header": {},
     "comments": []
   },
-  "contentHash": "sha256:350b37024ae3418b6cbf82257229dcff43afab9fe22f0fca69ade9916d460580",
+  "contentHash": "sha256:c8c7c732fb73819f43784b94ca44ec4d336d03460b8edb02d55566c7b8bc2fce",
   "data": {
     "columns": [
       "drive_V",
@@ -42,16 +42,16 @@
     ],
     "table": [
       [0.0, 0.0],
-      [0.5, 0.384],
-      [1.0, 0.768],
-      [1.5, 1.152],
-      [2.0, 1.536],
-      [2.5, 1.92],
-      [3.0, 2.304],
-      [3.5, 2.688],
-      [4.0, 3.072],
-      [4.5, 3.456],
-      [5.0, 3.84]
+      [0.5, 1.04],
+      [1.0, 2.08],
+      [1.5, 3.12],
+      [2.0, 4.16],
+      [2.5, 5.2],
+      [3.0, 6.24],
+      [3.5, 7.28],
+      [4.0, 8.32],
+      [4.5, 9.36],
+      [5.0, 10.4]
     ]
   }
 }

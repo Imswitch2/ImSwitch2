@@ -1,13 +1,13 @@
 {
   "schema": "imswitch.calibration",
   "schemaVersion": 1,
-  "id": "sim-640exc-sted-demo",
+  "id": "sim-488exc-monalisa-demo",
   "kind": "laser_power",
   "device": {
-    "name": "640 (EXC)",
-    "wavelengthNm": 640.0,
+    "name": "488 (EXC)",
+    "wavelengthNm": 488.0,
     "managerClass": "NidaqLaserManager",
-    "identifier": "simulated"
+    "identifier": "analog Dev1/ao5"
   },
   "input": {
     "quantity": "drive",
@@ -23,7 +23,7 @@
   ],
   "extrapolation": "refuse",
   "measuredAt": "sample (simulated)",
-  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STED demo excitation: 20 uW at full range (pySTED's range, Bilodeau et al. 2024).",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo readout: 240 W/cm2 over a 40 x 40 um field at full range (published rsEGFP2 MoNaLISA readout).",
   "provenance": {
     "created": "2026-12-01T00:00:00+00:00",
     "tool": "virtual microscope (simulated calibration)",
@@ -34,7 +34,7 @@
     "header": {},
     "comments": []
   },
-  "contentHash": "sha256:a05467bf12fad5d827e2fa487e2bc214b4ddb0b1d5e0099dde4558cbe691d753",
+  "contentHash": "sha256:350b37024ae3418b6cbf82257229dcff43afab9fe22f0fca69ade9916d460580",
   "data": {
     "columns": [
       "drive_V",
@@ -42,16 +42,16 @@
     ],
     "table": [
       [0.0, 0.0],
-      [0.5, 0.002],
-      [1.0, 0.004],
-      [1.5, 0.006],
-      [2.0, 0.008],
-      [2.5, 0.01],
-      [3.0, 0.012],
-      [3.5, 0.014],
-      [4.0, 0.016],
-      [4.5, 0.018],
-      [5.0, 0.02]
+      [0.5, 0.384],
+      [1.0, 0.768],
+      [1.5, 1.152],
+      [2.0, 1.536],
+      [2.5, 1.92],
+      [3.0, 2.304],
+      [3.5, 2.688],
+      [4.0, 3.072],
+      [4.5, 3.456],
+      [5.0, 3.84]
     ]
   }
 }

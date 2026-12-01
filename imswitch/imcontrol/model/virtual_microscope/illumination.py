@@ -162,7 +162,8 @@ def find_calibration(calibration_id: str) -> Optional[LaserCalibration]:
     for folder in calibration_folders():
         if not folder.is_dir():
             continue
-        for path in sorted(folder.glob('*.calib.json')):
+        # The store's own records, then its simulated ones (``sim``).
+        for path in sorted(folder.glob('*.calib.json')) + sorted(folder.glob('sim/*.calib.json')):
             try:
                 record = json.loads(path.read_text(encoding='utf-8'))
             except (OSError, ValueError):

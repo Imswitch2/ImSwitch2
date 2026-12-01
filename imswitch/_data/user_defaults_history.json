@@ -22,6 +22,21 @@
   "calibrations/sim-775sted-sted-demo.calib.json": [
    "297c409c67d9a85696e9bbcd5a0268e8dde70a3eda857ecc42c6ccbaa4a21768"
   ],
+  "calibrations/sim/sim-405on-monalisa-demo.calib.json": [
+   "5b952261939604d9c854bd2d826279a8461682d91059c2de345fb7e863e0daba"
+  ],
+  "calibrations/sim/sim-488exc-monalisa-demo.calib.json": [
+   "7814c9e3601a246c987905d6c78d560a8ee7384caed467ecd8edb28bf1a807ba"
+  ],
+  "calibrations/sim/sim-488off-monalisa-demo.calib.json": [
+   "f489aa8a3b07ac475551b77c3b2f6211f6972692e524a6d454a947aa04dfb3d7"
+  ],
+  "calibrations/sim/sim-640exc-sted-demo.calib.json": [
+   "1624b572dc93bb52a7767100d63f5cf74dc4b3a2658c6332d8dcea5dcfeb44ec"
+  ],
+  "calibrations/sim/sim-775sted-sted-demo.calib.json": [
+   "81bd91277ffc51b3a6dda173e412fa0206ff9b334fe4c6eda53e60496135711c"
+  ],
   "config/modules.json": [
    "8cb776b27450be6f10a9d2b7e86d0d0c60096569c6e9212c68837873e37f81d1",
    "b330c1f9840d42ab579415826a4363febb58925b9d0dee054c0bdaf517902840"
@@ -192,6 +207,7 @@
   "imcontrol_setups/mock/monalisa/simple_monalisa_mock_scan_setup.json": [
    "30acf9ead09fd1a5806e34776ea06c7da36154a6e46e979c007edaa516840d1d",
    "3cbca1eef41665e1a3ed648cb0273c0477bf233d74ed14b7781e29b2b1e96316",
+   "5fa264995d139a0286dcfbb6432dabf7cfad3737a48139b80ac35bed008acdd6",
    "8e574e3c89787e695f87e224c821d147e83b9614429df4d45952ae6a7d89a12b",
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
    "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
@@ -220,7 +236,8 @@
   "imcontrol_setups/mock/point_scanning/sted_mock_setup.json": [
    "450a141133b194c18834be60e67bf14b7fae640f8930a6b22103864e9463c6c1",
    "70327dea05411b3c9b822a9e68d5ad8959719b1341f2d81a735391a400ea8fa8",
-   "75d49bcb2f52676f35a7f485a6a026f36ba4c6e1d341c0aa0bf8c544c758b1e4"
+   "75d49bcb2f52676f35a7f485a6a026f36ba4c6e1d341c0aa0bf8c544c758b1e4",
+   "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"

@@ -305,10 +305,12 @@ power it gives, times the ``efficiency`` the block gives it.
 it: a drive is the power the calibration gives at it, so a non-linear
 calibration is followed, and a physical model takes its watts from it. The
 shipped demo setups' lasers have simulated calibrations, shipped in
-``imswitch/_data/user_defaults/calibrations`` and copied into the store at
-start-up, so they can be looked up like any other (*Hardware ->
-Calibrations...* where ImSwitch has that window, which also shows the Laser
-widget's value as a percentage of the calibrated power):
+``imswitch/_data/user_defaults/calibrations/sim`` and copied into the
+store's ``sim`` subfolder (``ImSwitchConfig/calibrations/sim``) at start-up.
+They resolve by id like any calibration, so the Laser widget runs on them,
+but *Hardware -> Calibrations...* offers them only to simulated lasers and
+never lists them for a real setup, so they cannot be mistaken for a
+measurement:
 
 .. list-table::
    :header-rows: 1

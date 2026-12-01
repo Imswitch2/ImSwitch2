@@ -7,7 +7,7 @@
     "name": "775 (STED)",
     "wavelengthNm": 775.0,
     "managerClass": "NidaqLaserManager",
-    "identifier": "simulated"
+    "identifier": "analog Dev1/ao5"
   },
   "input": {
     "quantity": "drive",
