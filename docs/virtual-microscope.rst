@@ -65,7 +65,7 @@ A specimen is one or more **channels** -- the stains -- each a map of
 fluorophores per texel on a common grid in µm, with the dye that stains it and
 the height of its plane, plus a map of which structure dominates each texel.
 Detectors that name the same specimen image the same object: in the shipped
-STED demo the camera and the APD see the same cell.
+etSTED demo the camera and the APD see the same cell and beads.
 
 Presets
 -------

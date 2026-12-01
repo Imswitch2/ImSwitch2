@@ -333,8 +333,8 @@ def test_the_sted_demo_scans_vimentin_with_a_donut():
     optics = PointScanOptics.from_property(apd)
     assert optics.modality == 'sted' and optics.sted.depletion[0].name in setup['lasers']
     assert setup['lasers'][optics.sted.depletion[0].name]['wavelength'] == 775
-    camera = setup['detectors']['Camera']['managerProperties']['mockSample']
-    assert camera['image'] == apd['image'] == 'vimentin'
+    assert apd['image'] == 'vimentin'
+    assert list(setup['detectors']) == ['APD']        # STED alone: the camera is etSTED's
     assert demo.findDemo('confocal') is not None
 
 

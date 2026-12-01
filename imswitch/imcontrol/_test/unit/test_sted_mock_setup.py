@@ -1,7 +1,6 @@
 """The shipped STED mock (``sted_mock_setup.json``) in the running stack:
 an overview scan through the SimplePointScan panel images the vimentin cell
-on the simulated APD in STED mode, and the mock camera's live view shows the
-same cell."""
+on the simulated APD in STED mode."""
 import json
 
 import numpy as np
@@ -13,7 +12,7 @@ from .test_simple_point_scan_controller import Rig
 SETUP = 'imswitch/_data/user_defaults/imcontrol_setups/mock/point_scanning/sted_mock_setup.json'
 
 
-def test_the_sted_overview_images_the_cell_and_the_camera_sees_it(qtbot):
+def test_the_sted_overview_images_the_cell(qtbot):
     text = open(SETUP, encoding='utf-8').read()
     setup = json.loads(text)
     rig = Rig(text)
@@ -37,10 +36,6 @@ def test_the_sted_overview_images_the_cell_and_the_camera_sees_it(qtbot):
         assert image.std() > 0
         assert np.corrcoef(image.ravel(), expected.ravel())[0, 1] > 0.5
 
-        camera = rig.master.detectorsManager['Camera']
-        assert camera.imagesVirtualSample
-        live = camera.getLatestFrame().astype(float)
-        assert live.std() > 3 and live.max() > live.mean() + 5 * live.std() ** 0.5
     finally:
         rig.close()
 
