@@ -251,8 +251,11 @@ def test_the_paths_agree_on_the_same_sample(bead):
     lattice = MockLattice.from_property(prop)
     for fraction in (0.1, 0.6):
         point = _point_signal(bead, fraction, prop)[0]
-        focus, *_ = lattice.foci([bead[0]], [bead[1]], FrameConditions(readout=fraction))
-        assert focus[0] == pytest.approx(point, rel=0.02)
+        conditions = FrameConditions(readout=fraction)
+        focus, *_ = lattice.foci([bead[0]], [bead[1]], conditions)
+        # The focus's background is the frame's flat haze; the point scan
+        # collects it under the beam.
+        assert focus[0] + lattice.background(conditions) == pytest.approx(point, rel=0.02)
 
 
 def test_the_live_camera_shows_the_readout_laser_as_set():

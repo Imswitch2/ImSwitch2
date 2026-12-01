@@ -23,7 +23,7 @@
   ],
   "extrapolation": "refuse",
   "measuredAt": "sample (simulated)",
-  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo readout: 240 W/cm2 over a 40 x 40 um field at full range (published rsEGFP2 MoNaLISA readout).",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo readout: up to 2.4 kW/cm2 over a 40 x 40 um field at full range; published rsEGFP2 MoNaLISA protocols read out at about 240 W/cm2 for 1 ms -- 10 %.",
   "provenance": {
     "created": "2026-12-01T00:00:00+00:00",
     "tool": "virtual microscope (simulated calibration)",
@@ -34,24 +34,57 @@
     "header": {},
     "comments": []
   },
-  "contentHash": "sha256:350b37024ae3418b6cbf82257229dcff43afab9fe22f0fca69ade9916d460580",
   "data": {
     "columns": [
       "drive_V",
       "power_mW"
     ],
     "table": [
-      [0.0, 0.0],
-      [0.5, 0.384],
-      [1.0, 0.768],
-      [1.5, 1.152],
-      [2.0, 1.536],
-      [2.5, 1.92],
-      [3.0, 2.304],
-      [3.5, 2.688],
-      [4.0, 3.072],
-      [4.5, 3.456],
-      [5.0, 3.84]
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.5,
+        3.84
+      ],
+      [
+        1.0,
+        7.68
+      ],
+      [
+        1.5,
+        11.52
+      ],
+      [
+        2.0,
+        15.36
+      ],
+      [
+        2.5,
+        19.2
+      ],
+      [
+        3.0,
+        23.04
+      ],
+      [
+        3.5,
+        26.88
+      ],
+      [
+        4.0,
+        30.72
+      ],
+      [
+        4.5,
+        34.56
+      ],
+      [
+        5.0,
+        38.4
+      ]
     ]
-  }
+  },
+  "contentHash": "sha256:7bbb75e11e82b76642cf72ac59644d0c349a368cc773883dc2ba54572b242754"
 }

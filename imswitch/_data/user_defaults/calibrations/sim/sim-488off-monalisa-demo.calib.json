@@ -23,7 +23,7 @@
   ],
   "extrapolation": "refuse",
   "measuredAt": "sample (simulated)",
-  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo OFF standing waves: 650 W/cm2 over a 40 x 40 um field at full range (1-1.5 ms OFF in published protocols).",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo OFF standing waves: up to 5 kW/cm2 over a 40 x 40 um field at full range; published rsEGFP2 MoNaLISA protocols switch off at about 650-750 W/cm2 for 2 ms -- about 15 %.",
   "provenance": {
     "created": "2026-12-01T00:00:00+00:00",
     "tool": "virtual microscope (simulated calibration)",
@@ -34,24 +34,57 @@
     "header": {},
     "comments": []
   },
-  "contentHash": "sha256:c8c7c732fb73819f43784b94ca44ec4d336d03460b8edb02d55566c7b8bc2fce",
   "data": {
     "columns": [
       "drive_V",
       "power_mW"
     ],
     "table": [
-      [0.0, 0.0],
-      [0.5, 1.04],
-      [1.0, 2.08],
-      [1.5, 3.12],
-      [2.0, 4.16],
-      [2.5, 5.2],
-      [3.0, 6.24],
-      [3.5, 7.28],
-      [4.0, 8.32],
-      [4.5, 9.36],
-      [5.0, 10.4]
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.5,
+        8.0
+      ],
+      [
+        1.0,
+        16.0
+      ],
+      [
+        1.5,
+        24.0
+      ],
+      [
+        2.0,
+        32.0
+      ],
+      [
+        2.5,
+        40.0
+      ],
+      [
+        3.0,
+        48.0
+      ],
+      [
+        3.5,
+        56.0
+      ],
+      [
+        4.0,
+        64.0
+      ],
+      [
+        4.5,
+        72.0
+      ],
+      [
+        5.0,
+        80.0
+      ]
     ]
-  }
+  },
+  "contentHash": "sha256:b12dda1ef423bb783ac2e90d5a1da1102de77187c7e98044724007968c03bfda"
 }

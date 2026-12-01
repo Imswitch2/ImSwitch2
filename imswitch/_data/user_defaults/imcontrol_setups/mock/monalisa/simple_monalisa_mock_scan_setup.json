@@ -1,5 +1,5 @@
 {
-  "__comment__": "Hardware-free visual/test setup for the SimpleMoNaLISA cloak. The real scan backend is Advanced with BetaScanDesigner; scan.cloak selects SimpleMoNaLISA. Simulated NI-DAQ axes and binary lasers let the scan design run without hardware. The camera is a mock Hamamatsu: it has the 'Trigger source' the cloak switches between Live (internal) and acquisition (external frame trigger), reports a readout time, and takes one frame per camera TTL of the simulated scan. Its mockSample block makes each frame show the shipped 'omp25' virtual sample (the outer membrane of a U2OS-like cell's mitochondria, rsEGFP2-Omp25, in planes around focus, as in Masullo et al. 2018) under a 0.72 um square foci lattice (the profile's uLens period; 9.6 px at the 75 nm camera pixel, in the range real MoNaLISA recordings have and the pattern finder looks in), placed from the X/Y scan waveforms at 5 um/V, so a scan over one period reconstructs to the sample. The sample is reversibly switchable: 405 (ON) switches it on, the 488 (OFF) pulses switch it off around the foci and 488 (EXC) reads it out, all from the scan's TTLs, so the RESOLFT mode reconstructs to about 80 nm and the confocal mode (no OFF step) to about 200 nm. Record, then reconstruct with the monalisa reconstructor. The three lasers have simulated analog power lines (0-5 V): an acquisition fires them at the profile's full power, and their power acts on their own step on the Advanced page (OFF power sets the resolution, readout power the signal, which saturates while the background grows). Live shows the sample under 488 (EXC) as set in the Laser widget; it starts off and at 0 V. rsEGFP2 is a negative switcher, and the mock switches it: in the live view the 488 (EXC) readout alone switches the sample off within a few frames (down to its 7 % residual); switch 405 (ON) on as well to keep it on. Every switching cycle of a scan fatigues it a little (about 2100 cycles to half). The three lasers carry simulated power calibrations (calibrationId; records in ImSwitchConfig/calibrations/sim, offered for these simulated lasers in Hardware > Calibrations and never for real ones), from published rsEGFP2 MoNaLISA protocols over a 40 x 40 um field: 405 (ON) and 488 (OFF) up to 650 W/cm2 (10.4 mW), 488 (EXC) up to 240 W/cm2 (3.8 mW). The switching rates themselves stay per ms at full range.",
+  "__comment__": "Hardware-free visual/test setup for the SimpleMoNaLISA cloak. The real scan backend is Advanced with BetaScanDesigner; scan.cloak selects SimpleMoNaLISA. Simulated NI-DAQ axes and binary lasers let the scan design run without hardware. The camera is a mock Hamamatsu: it has the 'Trigger source' the cloak switches between Live (internal) and acquisition (external frame trigger), reports a readout time, and takes one frame per camera TTL of the simulated scan. Its mockSample block makes each frame show the shipped 'omp25' virtual sample (the outer membrane of a U2OS-like cell's mitochondria, rsEGFP2-Omp25, in planes around focus, as in Masullo et al. 2018) under a 0.72 um square foci lattice (the profile's uLens period; 9.6 px at the 75 nm camera pixel, in the range real MoNaLISA recordings have and the pattern finder looks in), placed from the X/Y scan waveforms at 5 um/V, so a scan over one period reconstructs to the sample. The sample is reversibly switchable: 405 (ON) switches it on, the 488 (OFF) pulses switch it off around the foci and 488 (EXC) reads it out, all from the scan's TTLs, so the RESOLFT mode reconstructs to about 80 nm and the confocal mode (no OFF step) to about 200 nm. Record, then reconstruct with the monalisa reconstructor. The three lasers have simulated analog power lines (0-5 V): an acquisition fires them at the profile's full power, and their power acts on their own step on the Advanced page (OFF power sets the resolution, readout power the signal, which saturates while the background grows). Live shows the sample under 488 (EXC) as set in the Laser widget; it starts off and at 0 V. rsEGFP2 is a negative switcher, and the mock switches it: in the live view the 488 (EXC) readout alone switches the sample off within a few frames (down to its 7 % residual); switch 405 (ON) on as well to keep it on. Every switching cycle of a scan fatigues it a little (about 2100 cycles to half). The three lasers carry simulated power calibrations (calibrationId; records in ImSwitchConfig/calibrations/sim, offered for these simulated lasers in Hardware > Calibrations and never for real ones), strong lasers over a 40 x 40 um field: 405 (ON) up to 2 kW/cm2 (32 mW), 488 (OFF) up to 5 kW/cm2 (80 mW), 488 (EXC) up to 2.4 kW/cm2 (38.4 mW); the rsEGFP2 switching rates follow from them (SMIS's model). The scans take each laser at the power the Laser widget sets (simpleMoNaLISA laserPower: widget; the lasers start at 0): published rsEGFP2 MoNaLISA settings are about ON 30 %, OFF 15 %, readout 10 % (the Laser widget sets calibrated lasers in percent of their power).",
   "detectors": {
     "Camera": {
       "analogChannel": null,
@@ -35,7 +35,9 @@
               "488 (OFF)"
             ]
           },
-          "image": "omp25"
+          "image": "omp25",
+          "peakCounts": 60000,
+          "scatterBackground": 0.02
         }
       },
       "forAcquisition": true,
@@ -219,7 +221,8 @@
             }
           }
         }
-      }
+      },
+      "laserPower": "widget"
     }
   },
   "nidaq": {

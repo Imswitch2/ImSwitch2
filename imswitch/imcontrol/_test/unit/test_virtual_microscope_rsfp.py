@@ -109,6 +109,38 @@ def test_switching_cycles_fatigue_the_sample_where_the_on_spots_fall():
     assert np.mean([c.cycles for c in confocal]) < 0.5
 
 
+def test_a_scan_nobody_records_still_fatigues_and_bleaches_the_sample():
+    """A time-lapse looked at but not recorded did not fatigue the sample:
+    its frames were rendered only when taken (reported 2026-12-01). Frames
+    the camera was triggered for let their light act when the next scan is
+    set -- as much as if they had been taken, to the grid's rounding."""
+    lattice = _lattice(fluorophore='rsEGFP2', fatigueCycles=20, bleachHalfLifeS=0.01)
+    conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
+    shape = (96, 96)
+    taken = MockLatticeFrames(lattice, 0.075, seed=0)
+    taken.setScan(None, conditions=conditions)
+    taken.nextFrames(len(conditions), shape)
+    looked = MockLatticeFrames(lattice, 0.075, seed=0)
+    looked.setScan(None, conditions=conditions)
+    looked.liveFrame(shape)                          # the camera's size, as shown
+    looked.triggered(len(conditions))
+    assert looked.fatigue.survival(np.array([0.0]), np.array([0.0]))[0] == 1.0
+    looked.setScan(None, conditions=conditions)      # the next time point
+    looked.settle()                                  # (in the background)
+    x = np.linspace(-2.5, 2.5, 120)
+    y = 0.37 * x
+    for part in ('fatigue', 'bleaching'):
+        a = getattr(taken, part).survival(x, y)
+        b = getattr(looked, part).survival(x, y)
+        assert a.mean() < 0.95                       # it did act
+        assert np.abs(a - b).max() < 0.05, part
+    # The next scan sets again without counting those frames twice.
+    before = looked.fatigue.survival(x, y)
+    looked.setScan(None, conditions=conditions)
+    looked.settle()
+    np.testing.assert_allclose(looked.fatigue.survival(x, y), before)
+
+
 def test_the_live_view_switches_off_under_the_readout_and_back_on_with_405():
     lattice = _lattice(fluorophore='rsEGFP2')
     lasers = FakeLasers(**{'488 (EXC)': 1.0, '405 (ON)': 0.0, '488 (OFF)': 0.0})
@@ -144,23 +176,26 @@ def _demo_lasers(**fractions):
 
 
 def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
-    """The demo's lasers are calibrated to published rsEGFP2 MoNaLISA
-    intensities (ON 650, OFF 650, readout 240 W/cm^2 over a 40 um field):
-    the model gives the rates a scan runs with, matched to the protocol's
-    pulses -- 1 ms ON saturates, 2 ms OFF is ~12 e-folds, a 1 ms readout
-    reads ~90 % of what is on."""
+    """The demo's lasers are calibrated as strong lasers are (2, 5 and 2.4
+    kW/cm^2 over a 40 um field at full range): the model gives the rates a
+    scan runs with, and at the published rsEGFP2 MoNaLISA settings -- ON at
+    30 %, OFF at 15 %, readout at 10 % -- the protocol's pulses match the
+    dye: 1 ms ON saturates, 2 ms OFF is ~12 e-folds, a 1 ms readout reads
+    ~88 % of what is on. At full power the readout switches off within
+    0.05 ms."""
     shipped = json.loads(SETUP.read_text(encoding='utf-8'))
     lattice = MockLattice.from_property(
         shipped['detectors']['Camera']['managerProperties']['mockSample'])
     _, states = _demo_lasers(**{'405 (ON)': 1.0, '488 (OFF)': 1.0, '488 (EXC)': 1.0})
     switching = lattice.switching_for(states)
     model = dyes.get('rsEGFP2').rsfp
-    assert switching.on_per_ms == pytest.approx(model.on_rate(405, 650), rel=1e-3)
-    assert switching.off_per_ms == pytest.approx(model.off_rate(488, 650), rel=1e-3)
-    assert switching.readout_per_ms == pytest.approx(model.off_rate(488, 240), rel=1e-3)
-    assert switching.on_per_ms > 20                       # 1 ms ON: fully on
-    assert 10 < 2 * switching.off_per_ms < 14             # 2 ms OFF
-    assert 0.85 < 1 - np.exp(-switching.readout_per_ms) < 0.92
+    assert switching.on_per_ms == pytest.approx(model.on_rate(405, 2000), rel=1e-3)
+    assert switching.off_per_ms == pytest.approx(model.off_rate(488, 5000), rel=1e-3)
+    assert switching.readout_per_ms == pytest.approx(model.off_rate(488, 2400), rel=1e-3)
+    assert 0.3 * switching.on_per_ms > 20                       # 1 ms ON: fully on
+    assert 10 < 2 * 0.15 * switching.off_per_ms < 14            # 2 ms OFF
+    assert 0.85 < 1 - np.exp(-0.1 * switching.readout_per_ms) < 0.92
+    assert switching.readout_per_ms > 20                        # full power
     assert 'SMIS' in lattice.describe_switching(states)
     # A rate the block sets is kept; without calibrations, the block's rates.
     tuned = MockLattice.from_property({

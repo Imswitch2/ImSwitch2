@@ -455,6 +455,12 @@ Key fields:
   semantic ``READOUT`` illumination step, is clamped to a minimum of 1 ms, and
   is edited from **Setup…** rather than from the profile or run controls.
 
+  ``laserPower`` says where a scan's laser power comes from: ``"full"`` (the
+  default) drives a laser on an analog channel at the top of its range during
+  the scan; ``"widget"`` leaves every laser at the power the Laser widget sets
+  and only switches it -- as a laser set over its own interface (a Cobolt) is
+  anyway.
+
   ``ulensPeriodPolicy`` is ``"fixed"`` or ``"per_profile"``. Fixed setups use
   the setup-level ``ulensPeriodUm``. Per-profile setups require each usable
   profile to define ``ulensPeriodUm``. Modes never redefine the period. Lateral

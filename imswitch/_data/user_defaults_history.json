@@ -23,13 +23,16 @@
    "297c409c67d9a85696e9bbcd5a0268e8dde70a3eda857ecc42c6ccbaa4a21768"
   ],
   "calibrations/sim/sim-405on-monalisa-demo.calib.json": [
-   "5b952261939604d9c854bd2d826279a8461682d91059c2de345fb7e863e0daba"
+   "5b952261939604d9c854bd2d826279a8461682d91059c2de345fb7e863e0daba",
+   "df7d091f9a3b76840694c23cf21e32d43f0f0c7333db54bc541ebda2ffc08534"
   ],
   "calibrations/sim/sim-488exc-monalisa-demo.calib.json": [
-   "7814c9e3601a246c987905d6c78d560a8ee7384caed467ecd8edb28bf1a807ba"
+   "7814c9e3601a246c987905d6c78d560a8ee7384caed467ecd8edb28bf1a807ba",
+   "e497c9c0e7a5f1f92a4465062ccedd732c987c2a585f3c4db656ed6fb7047b08"
   ],
   "calibrations/sim/sim-488off-monalisa-demo.calib.json": [
-   "f489aa8a3b07ac475551b77c3b2f6211f6972692e524a6d454a947aa04dfb3d7"
+   "f489aa8a3b07ac475551b77c3b2f6211f6972692e524a6d454a947aa04dfb3d7",
+   "2caaece1a623f88256b071edc3fb234df0479b49e3fe9a57f068efc443ff08e8"
   ],
   "calibrations/sim/sim-640exc-sted-demo.calib.json": [
    "1624b572dc93bb52a7767100d63f5cf74dc4b3a2658c6332d8dcea5dcfeb44ec"
@@ -53,10 +56,12 @@
    "e28df790eab9fad24bc96df33d9d01afda470339fc9730b370aaf21077c13cee"
   ],
   "imcontrol_scans/monalisa_demo_confocal.json": [
-   "2b95e1daa3cbcbf09934e82f2243264b3f397cb59be41aae0fffd837f3826618"
+   "2b95e1daa3cbcbf09934e82f2243264b3f397cb59be41aae0fffd837f3826618",
+   "2452ae95f41e22b7b9791e9b9f084b77b63eed334a55f6d780e28ca0128898cf"
   ],
   "imcontrol_scans/monalisa_demo_resolft.json": [
-   "36f1536b878d8d2523c2c05f3c9cec2f29858ed3fcd07de4eb6ed01472d2e897"
+   "36f1536b878d8d2523c2c05f3c9cec2f29858ed3fcd07de4eb6ed01472d2e897",
+   "2671cae94e7df3033999b9b91b3a84d7ef82ef40a8044cac8591c2b971d83a5f"
   ],
   "imcontrol_setups/bead_psf_processor.json": [
    "3b6e309534e83cb40f49d753de90022ae433d9d95eedc88a561f57e877b917b8"
@@ -217,7 +222,8 @@
    "8e574e3c89787e695f87e224c821d147e83b9614429df4d45952ae6a7d89a12b",
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
    "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25",
-   "430ded75af6c425b9d81b9a5727050b501724b1ead4841c559545b28c9992e4b"
+   "430ded75af6c425b9d81b9a5727050b501724b1ead4841c559545b28c9992e4b",
+   "94df9761dae5fddf3af842e0bfe484780c93b5c2d0829162fd5104fc34801fde"
   ],
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",

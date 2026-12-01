@@ -268,6 +268,10 @@ class MockHamamatsu:
             return
         with self._mock_trigger_lock:
             self._mock_pending_frames += n
+        # Exposed frames light the sample, taken or not.
+        triggered = getattr(self.mock_frame_source, 'triggered', None)
+        if callable(triggered):
+            triggered(n)
 
     def getModelInfo(self):
         ''' Returns the model of the camera

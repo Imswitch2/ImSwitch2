@@ -126,10 +126,10 @@
       ]
     },
     "linestep_power_enabled": {
-      "488 (OFF)": true,
-      "405 (ON)": true,
-      "488 (EXC)": true,
-      "Camera": true
+      "488 (OFF)": false,
+      "405 (ON)": false,
+      "488 (EXC)": false,
+      "Camera": false
     },
     "intra_pixel_positioner_movement": false,
     "positioner_target_device": [],

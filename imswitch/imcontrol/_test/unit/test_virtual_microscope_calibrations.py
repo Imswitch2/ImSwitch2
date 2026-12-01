@@ -22,8 +22,8 @@ from imswitch.imcontrol.model.virtual_microscope.sample import MockSample
 from .test_virtual_microscope_camera import SETUPS
 
 SHIPPED = {'sim-640exc-sted-demo': 20e-6, 'sim-775sted-sted-demo': 0.35,
-           'sim-405on-monalisa-demo': 650 * (40e-4) ** 2, 'sim-488off-monalisa-demo': 650 * (40e-4) ** 2,
-           'sim-488exc-monalisa-demo': 240 * (40e-4) ** 2}
+           'sim-405on-monalisa-demo': 2000 * (40e-4) ** 2, 'sim-488off-monalisa-demo': 5000 * (40e-4) ** 2,
+           'sim-488exc-monalisa-demo': 2400 * (40e-4) ** 2}
 
 
 def _record(cid, table, unit='mW'):

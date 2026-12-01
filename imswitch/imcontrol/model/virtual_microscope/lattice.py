@@ -495,6 +495,77 @@ class MockLattice:
         return fx - conditions.stage_um[0], fy - conditions.stage_um[1], seconds
 
 
+    def scan_light(self, shape, pixel_um, frames, cell_um: float):
+        """The light of many frames at once, for bleaching and fatigue:
+        ``(bleach, fatigue)``, each ``(x, y, dose)`` on a grid of ``cell_um``
+        or None. Every frame lights the same pattern around every focus,
+        shifted by its stage position; summed once around one focus (on the
+        grid, rounded) and added at every focus, a scan of hundreds of
+        frames costs about one frame's exposure."""
+        fx, fy = self.foci_um(shape, pixel_um)
+        if fx.size == 0 or not frames:
+            return None, None
+
+        from .specimen import FIELD_HALF_UM
+        gx, gy = (fx + FIELD_HALF_UM) / cell_um, (fy + FIELD_HALF_UM) / cell_um
+        base_x, base_y = np.floor(gx), np.floor(gy)
+        # Foci of a lattice sit at a few offsets within a grid cell; grouped by
+        # it (to a tenth of a cell), each point is rounded to the grid once.
+        quant = 10
+        qx = np.rint((gx - base_x) * quant).astype(np.int64)
+        qy = np.rint((gy - base_y) * quant).astype(np.int64)
+        group = qy * (quant + 1) + qx
+
+        def spread(rel_x, rel_y, dose):
+            """Sum ``dose`` at positions relative to a focus, on the grid, for
+            each group of foci, and put it at every focus of the group."""
+            keep = dose > 0
+            if not np.any(keep):
+                return None
+            rx, ry, w = rel_x[keep] / cell_um, rel_y[keep] / cell_um, dose[keep]
+            xs, ys, ds = [], [], []
+            for g in np.unique(group):
+                members = np.flatnonzero(group == g)
+                ox, oy = qx[members[0]] / quant, qy[members[0]] / quant
+                ix = np.rint(ox + rx).astype(np.int64)
+                iy = np.rint(oy + ry).astype(np.int64)
+                width = ix.max() - ix.min() + 1
+                total = np.bincount((iy - iy.min()) * width + (ix - ix.min()), w)
+                used = np.flatnonzero(total)
+                ux, uy = used % width + ix.min(), used // width + iy.min()
+                xs.append(((base_x[members, None] + ux[None, :]) * cell_um - FIELD_HALF_UM).ravel())
+                ys.append(((base_y[members, None] + uy[None, :]) * cell_um - FIELD_HALF_UM).ravel())
+                ds.append(np.broadcast_to(total[used], (members.size, used.size)).ravel())
+            return np.concatenate(xs), np.concatenate(ys), np.concatenate(ds)
+
+        stage_x = np.array([c.stage_um[0] for c in frames])
+        stage_y = np.array([c.stage_um[1] for c in frames])
+        seconds = np.array([c.readout_s * self.effective_sigma_um(c)[1] * c.on_fraction
+                            for c in frames])
+        bleach = spread(-stage_x, -stage_y, seconds)
+        fatigue = None
+        if self.fatigue_cycles:
+            step = cell_um
+            sigma = self.excitation_sigma_um * 405.0 / 488.0
+            reach = int(np.ceil(3 * sigma / step))
+            d = np.arange(-reach, reach + 1) * step
+            ox, oy = (v.ravel() for v in np.meshgrid(d, d))
+            spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / sigma ** 2)
+            parts = []
+            for c, sx, sy in zip(frames, stage_x, stage_y):
+                if c.zeta > 0 and c.on_dose > 0:
+                    cycled = (1.0 - self.residual) * (1.0 - np.exp(-c.on_dose * spot))
+                elif c.cycles > 0:
+                    cycled = c.cycles * spot
+                else:
+                    continue
+                parts.append((ox - sx, oy - sy, cycled / self.fatigue_cycles))
+            if parts:
+                fatigue = spread(np.concatenate([p[0] for p in parts]),
+                                 np.concatenate([p[1] for p in parts]),
+                                 np.concatenate([p[2] for p in parts]))
+        return bleach, fatigue
+
     def fatigue_exposure(self, shape, pixel_um, conditions: FrameConditions):
         """Sample points a frame's switching cycled, and by how many half-lives
         of fatigue: around each focus, as its ON spot switched them on. With
@@ -598,6 +669,48 @@ class MockLatticeFrames:
         self._liveOn = 1.0
         #: OFF dose at the OFF maxima the live light has left (0: none).
         self._liveZeta = 0.0
+        #: Frames of this scan the camera was triggered for, and how many of
+        #: them have let their light act (a frame taken does as it is
+        #: rendered; the others when the next scan is set).
+        self._triggered = 0
+        self._lit = 0
+        self._shape = None
+
+    def triggered(self, n) -> None:
+        """The camera was triggered ``n`` times: those frames were exposed,
+        and their light acts on the sample whether or not they are taken."""
+        with self._lock:
+            self._triggered += max(0, int(n))
+
+    def _light_untaken(self) -> None:
+        """Let the light of the frames triggered but not taken act (in one
+        pass, a second or so for a large camera, in the background): a scan
+        looked at, not recorded, still bleaches and fatigues the sample for
+        the next one."""
+        with self._lock:
+            frames = self._conditions[self._lit:min(self._triggered, len(self._conditions))]
+            self._lit = max(self._lit, min(self._triggered, len(self._conditions)))
+            shape = self._shape
+        if not frames or shape is None or (self.bleaching is None and self.fatigue is None):
+            return
+        pixel_um = self.pixelUm
+
+        def light():
+            bleach, fatigue = self.lattice.scan_light(shape, pixel_um, frames, Bleaching.CELL_UM)
+            if bleach is not None and self.bleaching is not None:
+                self.bleaching.expose(*bleach)
+            if fatigue is not None and self.fatigue is not None:
+                self.fatigue.expose(*fatigue)
+
+        self.settle()
+        self._lighting = threading.Thread(target=light, daemon=True, name='mock-lattice-light')
+        self._lighting.start()
+
+    def settle(self, timeout_s: float = 30.0) -> None:
+        """Wait until the light of the last scan's untaken frames has acted."""
+        thread = getattr(self, '_lighting', None)
+        if thread is not None:
+            thread.join(timeout_s)
 
     def setScan(self, positions_um, pixel_um=None, conditions=None) -> None:
         """The frames of the next scan: ``conditions`` per trigger, or just
@@ -606,11 +719,14 @@ class MockLatticeFrames:
             positions = np.asarray(positions_um, dtype=float).reshape(-1, 2)
             conditions = [FrameConditions(stage_um=(float(x), float(y))) for x, y in positions]
         conditions = list(conditions)
+        self._light_untaken()               # the last scan's frames nobody took
         with self._lock:
             if pixel_um is not None:
                 self.pixelUm = float(pixel_um)
             self._conditions = conditions
             self._cursor = 0
+            self._triggered = 0
+            self._lit = 0
         # Blur the sample for this scan's PSFs now, not on its first frame.
         views = {self.lattice.view_of(c)[::2] for c in conditions[:64]}
         if views:
@@ -619,6 +735,7 @@ class MockLatticeFrames:
 
     def _render(self, shape, conditions, bleach=False) -> np.ndarray:
         lattice = self.lattice
+        self._shape = tuple(int(v) for v in shape)
         survival = (self.bleaching if self.fatigue is None
                     else _Survival(self.bleaching, self.fatigue))
         photons = lattice.expected_photons(shape, self.pixelUm, conditions, survival)
@@ -646,6 +763,8 @@ class MockLatticeFrames:
                 if scanned:
                     conditions = self._conditions[self._cursor]
                     self._cursor += 1
+                    # Its light acts as it is rendered (below).
+                    self._lit = max(self._lit, self._cursor)
                     self._rest = FrameConditions(stage_um=conditions.stage_um,
                                                  z_um=conditions.z_um)
                 else:

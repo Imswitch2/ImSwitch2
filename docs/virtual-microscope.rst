@@ -271,10 +271,13 @@ laser with a power calibration the rate at full range is the model's at its
 calibrated intensity -- its power over the lit field, ``illuminatedFieldUm``
 (40 µm square), taken as the intensity at the pattern's maxima (the foci,
 the OFF maxima), as published MoNaLISA protocols state theirs. The demo's
-lasers then give ON 33/ms (405 nm, 650 W/cm²), OFF 5.7/ms (488 nm,
-650 W/cm²) and readout 2.1/ms (488 nm, 240 W/cm²): a 1 ms ON pulse switches
-everything on, the 2 ms OFF pulse is 11 e-folds, a 1 ms readout reads ~88 %
-of what is on -- the protocol's pulses, matched to the dye. The camera logs
+lasers are strong (below): at full range ON 101/ms, OFF 44/ms and readout
+21/ms. At the published settings -- ON 30 % (600 W/cm²), OFF 15 %
+(750 W/cm²), readout 10 % (240 W/cm²), set in the Laser widget -- a 1 ms ON
+pulse switches everything on, the 2 ms OFF pulse is 13 e-folds, a 1 ms
+readout reads ~88 % of what is on: the protocol's pulses, matched to the
+dye. At full readout the emitters are read out within 0.05 ms -- the same
+photons per cycle on ten times the background. The camera logs
 the rates a scan runs with, and from where. ``onPerMs``, ``offPerMs`` and
 ``readoutPerMs`` in the block win over the model; a dye without a model, or
 a laser without a calibration, runs on them (defaults 5, 5 and 0.3).
@@ -356,17 +359,20 @@ measurement:
      - 350 mW
      - STED demo depletion (the top of pySTED's range)
    * - ``sim-405on-monalisa-demo``
-     - 10.4 mW
-     - 650 W/cm² over a 40 x 40 µm field, MoNaLISA ON switching
+     - 32 mW
+     - 2 kW/cm² over a 40 x 40 µm field, MoNaLISA ON switching (used at ~30 %)
    * - ``sim-488off-monalisa-demo``
-     - 10.4 mW
-     - 650 W/cm² over the field, MoNaLISA OFF standing waves
+     - 80 mW
+     - 5 kW/cm² over the field, MoNaLISA OFF standing waves (~15 %)
    * - ``sim-488exc-monalisa-demo``
-     - 3.8 mW
-     - 240 W/cm² over the field, MoNaLISA readout
+     - 38.4 mW
+     - 2.4 kW/cm² over the field, MoNaLISA readout (~10 %)
 
-The MoNaLISA intensities are those of published rsEGFP2 MoNaLISA protocols;
-with rsEGFP2's switching model they set the switching rates (above). Without a calibration the
+The MoNaLISA lasers are calibrated as strong lasers, with the published
+rsEGFP2 MoNaLISA intensities at a fraction of their range; the demo's scans
+take each laser at the power the Laser widget sets (``simpleMoNaLISA``
+``laserPower: widget``; they start at 0), and with rsEGFP2's switching
+model the powers set the switching rates (above). Without a calibration the
 block says what full range is where the physics needs a power: for STED
 ``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
 is armed the detector logs what its settings give, and from where::

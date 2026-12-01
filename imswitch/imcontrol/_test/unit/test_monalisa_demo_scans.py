@@ -28,6 +28,39 @@ def test_the_resolft_scan_is_the_one_the_demo_opens_with(rig):
     assert _parameters(shipped) == _parameters(rig.scan.getComponentState())
 
 
+def test_the_demo_scans_at_the_laser_widgets_powers(rig):
+    """The demo's lasers are set as a MoNaLISA's are, in the Laser widget
+    (simpleMoNaLISA laserPower: widget): the scan switches them but drives
+    no laser's power -- it drove every one at full range, whatever the
+    Laser widget said (reported 2026-12-01)."""
+    from imswitch.imcontrol.model.laser_power import LaserScanPowerControl
+    state = rig.scan.getComponentState()
+    digital = state['digitalParameterDict']
+    assert not any(digital['linestep_power_enabled'].values())
+    states = rig.scan._laserScanStateFromParameters(digital)
+    for name in ('405 (ON)', '488 (OFF)', '488 (EXC)'):
+        assert states[name].active_for_scan
+        assert states[name].power_control is LaserScanPowerControl.DIRECT
+
+
+def test_by_default_a_simple_monalisa_scan_drives_its_lasers_at_full_range():
+    from imswitch.imcontrol.model.simple_monalisa_scan import (
+        MoNaLISALimits, default_plan, plan_to_dicts,
+    )
+    from imswitch.imcontrol.view import ViewSetupInfo
+    setup = ViewSetupInfo.from_json(open(
+        'imswitch/_data/user_defaults/imcontrol_setups/mock/monalisa/'
+        'simple_monalisa_mock_scan_setup.json').read())
+    assert MoNaLISALimits.from_setup(setup).laser_power == 'widget'
+    import dataclasses
+    plain = {k: v for k, v in setup.scan.simpleMoNaLISA.items() if k != 'laserPower'}
+    setup = dataclasses.replace(setup, scan=dataclasses.replace(setup.scan, simpleMoNaLISA=plain))
+    limits = MoNaLISALimits.from_setup(setup)
+    assert limits.laser_power == 'full'
+    _, digital = plan_to_dicts(default_plan(limits), limits)
+    assert all(digital['linestep_power_enabled'].values())
+
+
 @pytest.mark.parametrize('page', ['simple', 'advanced'])
 def test_the_shipped_scans_load_on_either_page(rig, page):
     rig.scan.setScanPage(page)
