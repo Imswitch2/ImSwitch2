@@ -108,8 +108,12 @@ class StandaMotor():
     #    x_sync_out_settings.SyncOutFlags = 17  # (0x01 (enabled) + 0x10 (on motion start))
     #    _ = pyximc.lib.set_sync_out_settings(self._device_id, x_sync_out_settings)
 
-    def get_pos(self):
-        self.wait_for_stop(interval=10)
+    def get_pos(self, wait=True, timeout_s=None):
+        """ Position in degrees. ``wait``: first wait (bounded, see
+        wait_for_stop) until the motor has stopped; without it the position
+        is read as it is now, which never blocks. """
+        if wait:
+            self.wait_for_stop(interval=10, timeout_s=timeout_s)
         x_pos = pyximc.get_position_t()
         _ = pyximc.lib.get_position(self._device_id, byref(x_pos))
         pos_deg = self.dist_translate_inv(x_pos.Position, x_pos.uPosition)
@@ -125,8 +129,49 @@ class StandaMotor():
         #self.__logger.debug(f'Position absolute {pos_move} deg / {d_move} st, {d_move_u} ust')
         pyximc.lib.command_move(self._device_id, d_move, d_move_u)
 
-    def wait_for_stop(self, interval=100):
-        pyximc.lib.command_wait_for_stop(self._device_id, interval)
+    #: Longest wait for a move to end, seconds. libximc's own
+    #: ``command_wait_for_stop`` has no limit: a motor left rotating, waiting
+    #: on its sync input, or a controller that keeps reporting "moving" held
+    #: the calling thread -- the GUI thread, at start-up -- for good.
+    STOP_TIMEOUT_S = 30.0
+
+    def is_moving(self):
+        """ True / False from the controller's status; None when the status
+        cannot be read. """
+        try:
+            status = pyximc.status_t()
+            result = pyximc.lib.get_status(self._device_id, byref(status))
+            if result != pyximc.Result.Ok:
+                return None
+            # MvCmdSts bit 0x80: a movement command is running; MoveSts bit
+            # 0x01: the motor is moving.
+            return bool((status.MvCmdSts & 0x80) or (status.MoveSts & 0x01))
+        except Exception:
+            return None
+
+    def wait_for_stop(self, interval=100, timeout_s=None):
+        """ Wait until the motor has stopped, at most ``timeout_s`` seconds
+        (default STOP_TIMEOUT_S), polling its status every ``interval`` ms.
+        Returns True when it has stopped, False when it is still moving at the
+        deadline or its status cannot be read (logged; never blocks for
+        longer). """
+        import time
+        timeout_s = self.STOP_TIMEOUT_S if timeout_s is None else float(timeout_s)
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        pause = max(0.001, float(interval) / 1000.0)
+        while True:
+            moving = self.is_moving()
+            if moving is False:
+                return True
+            if moving is None:
+                self.__logger.warning(
+                    'Standa motor: the status could not be read; not waiting for a stop.')
+                return False
+            if time.monotonic() >= deadline:
+                self.__logger.warning(
+                    f'Standa motor still moving after {timeout_s:g} s; not waiting longer.')
+                return False
+            time.sleep(pause)
 
     def set_zero_pos(self):
         pyximc.lib.command_zero(self._device_id)
@@ -208,8 +253,14 @@ class MockStandaMotor():
     def close(self):
         pass
 
-    def get_pos(self):
+    def get_pos(self, wait=True, timeout_s=None):
         return 0
+
+    def is_moving(self):
+        return False
+
+    def wait_for_stop(self, interval=100, timeout_s=None):
+        return True
 
     def moverel(self, d_move_deg):
         pass
