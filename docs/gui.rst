@@ -46,8 +46,13 @@ Either during a scan or in free-running mode, the recording section
 collects images from the selected detectors and saves them.
 
 **Detector(s) to capture** chooses what is recorded: *Current detector at
-start*, or, on setups with more than one detector, *All acquisition
-detectors* or *Specific detector(s)*.  With several detectors, **Save
+start*, or, on setups with more than one detector, *Auto (detectors that are
+acquiring)*, *All acquisition detectors* or *Specific detector(s)*.  *Auto*
+saves only the detectors that deliver data: those holding an acquisition
+lease (live view with that detector ticked under *Acquire with*, or a scan or
+recording using it); with live view off, those ticked under *Acquire with*;
+failing both, the current detector.  It is resolved once when the recording
+starts and kept until it ends.  With several detectors, **Save
 recordings in a single file** writes them into one file instead of one file
 per detector.
 

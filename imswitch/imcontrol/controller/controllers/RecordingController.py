@@ -151,6 +151,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._scanLifecycleEndedObserved = False
         self._recordingScanSource = None
         self._recordingOperationActive = False
+        self._autoDetectorChoice = None
         self._recordingManagerGeneration = None
         self._recordingGenerationBeforeOperation = None
         self._recordingFailureHandled = False
@@ -557,6 +558,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._awaitingScanSourceArm = False
             self._scanStartOwnedByScanSource = False
             self._recordingOperationActive = True
+            # Auto detector mode is resolved once per recording (below).
+            self._autoDetectorChoice = None
             self._recordingManagerGeneration = None
             self._recordingFailureHandled = False
             self._recordingFailureAwaitingScanEnd = False
@@ -626,6 +629,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     )
 
                 detectorsBeingCaptured = self.getDetectorNamesToCapture()
+                autoChoice = self.__dict__.get('_autoDetectorChoice')
+                if autoChoice is not None:
+                    self.__logger.info(
+                        f'Recording detectors (Auto): '
+                        f'{", ".join(autoChoice[0])} -- {autoChoice[1]}.'
+                    )
 
                 self.recordingArgs = {
                     'detectorNames': detectorsBeingCaptured,
@@ -2950,6 +2959,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._awaitingScanSourceArm = False
         self._scanStartOwnedByScanSource = False
         self._recordingOperationActive = False
+        self._autoDetectorChoice = None
         self._recordingManagerGeneration = None
         self._recordingGenerationBeforeOperation = None
         self._recordingFailureAwaitingScanEnd = False
@@ -3403,7 +3413,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def detectorChanged(self):
         detectorMode = self._widget.getDetectorMode()
         self._widget.setSpecificDetectorListVisible(detectorMode == -3)
-        self._widget.setMultiDetectorSingleFileVisible(detectorMode in [-2, -3])
+        self._widget.setMultiDetectorSingleFileVisible(
+            detectorMode in [-2, -3, -4]
+        )
 
     def getDetectorNamesToCapture(self):
         """ Returns a list of which detectors the user has selected to be captured. """
@@ -3422,6 +3434,46 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
         elif detectorMode == -3:  # A specific detector
             return self._widget.getSelectedSpecificDetectors()
+        elif detectorMode == -4:  # Auto: the detectors that are acquiring
+            # Resolved once per recording: once the recording has leased its
+            # detectors, the leases no longer say what the user had running.
+            running = self.__dict__.get('_recordingOperationActive', False)
+            choice = self.__dict__.get('_autoDetectorChoice')
+            if running and choice is not None:
+                return list(choice[0])
+            choice = self._resolveAutoDetectors()
+            if running:
+                self._autoDetectorChoice = choice
+            return list(choice[0])
+
+    def _resolveAutoDetectors(self):
+        """ Auto detector mode: ``(names, rule)`` of the acquisition
+        detectors that deliver data, in the detectors manager's order. The
+        rule is the first that gives a detector: (1) those holding an
+        acquisition lease, (2) those ticked under "Acquire with", (3) the
+        current detector. Never empty. """
+        manager = self._master.detectorsManager
+        available = list(manager.execOnAll(
+            lambda c: c.name, condition=lambda c: c.forAcquisition
+        ).values())
+
+        try:
+            leased = [n for n in available if manager.isDetectorLeased(n)]
+        except Exception:
+            leased = []
+        if leased:
+            return leased, 'they hold an acquisition lease'
+
+        try:
+            selected = set(manager.getSelectedDetectors())
+            ticked = [n for n in available if n in selected]
+        except Exception:
+            ticked = []
+        if ticked:
+            return ticked, 'live view is off; ticked under "Acquire with"'
+
+        return ([manager.getCurrentDetectorName()],
+                'nothing acquiring or ticked; the current detector')
     
     def _scanFilenameSuffixFromSource(self, source):
         getter = getattr(source, 'getRecordingFilenameSuffix', None)
@@ -4149,7 +4201,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def setDetectorToRecord(self, detectorName: Union[List[str], str, int],
                             multiDetectorSingleFile: bool = False) -> None:
         """ Sets which detectors to record. One can also pass -1 as the
-        argument to record the current detector, or -2 to record all detectors.
+        argument to record the current detector, -2 to record all detectors, or
+        -4 for Auto: only the detectors that are acquiring (holding an
+        acquisition lease, else those ticked under "Acquire with", else the
+        current detector).
         """
         if isinstance(detectorName, int):
             self._widget.setDetectorMode(detectorName)
