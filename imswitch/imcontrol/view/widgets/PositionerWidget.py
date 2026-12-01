@@ -225,7 +225,10 @@ class PositionerWidget(Widget):
     def updatePosition(self, positionerName, axis, position):
         parNameSuffix = self._getParNameSuffix(positionerName, axis)
         unit = self._positionUnits.get(parNameSuffix, 'µm')
-        self.pars['Position' + parNameSuffix].setText(f'<strong>{position:.2f} {unit}</strong>')
+        label = self.pars['Position' + parNameSuffix]
+        text = f'<strong>{position:.2f} {unit}</strong>'
+        if label.text() != text:
+            label.setText(text)
 
     def setReferenceAxesStatus(self, referenceAxes):
         self._referenceAxes = list(referenceAxes)
