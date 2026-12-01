@@ -473,6 +473,15 @@ class RecordingWidget(Widget):
         self.detectorModeList.addItem('Current detector at start', -1)
 
         if len(detectorModels) > 1:
+            self.detectorModeList.addItem(
+                'Auto (detectors that are acquiring)', -4)
+            self.detectorModeList.setItemData(
+                self.detectorModeList.count() - 1,
+                'Saves the detectors that are acquiring now: those live view '
+                'or a scan is using. With live view off, the detectors '
+                'ticked under "Acquire with"; failing that, the current '
+                'detector.',
+                QtCore.Qt.ToolTipRole)
             self.detectorModeList.addItem('All acquisition detectors', -2)
             self.detectorModeList.addItem('Specific detector(s)', -3)
 
@@ -496,8 +505,9 @@ class RecordingWidget(Widget):
     def setDetectorMode(self, detectorMode):
         """ Sets the detector capture mode. The value -1  corresponds to
         "current detector at start", the value -2 corresponds to "all
-        acquisition detectors", and the value -3 corresponds to "specific
-        detector(s)". """
+        acquisition detectors", the value -3 corresponds to "specific
+        detector(s)", and the value -4 corresponds to "Auto (detectors that
+        are acquiring)". """
         for i in range(self.detectorModeList.count()):
             if self.detectorModeList.itemData(i) == detectorMode:
                 self.detectorModeList.setCurrentIndex(i)
