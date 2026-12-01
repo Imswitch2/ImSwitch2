@@ -568,6 +568,8 @@ the plotted curves themselves, both as CSV.
    :align: center
    :width: 500px
 
+.. _gui-lifetime:
+
 Lifetime (FLIM / STED)
 ----------------------
 
@@ -580,7 +582,27 @@ next to Scan); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
 when an older setup file loads, with a log line asking for the edit.
 
 * **Detector** and **Mode** -- the time-resolved detector the panel follows
-  and the view: **FLIM**, **Tau STED** or **Signals**.
+  and the view: **FLIM**, **Tau STED** or **Signals**. With several
+  time-resolved detectors on one card (the two-colour FLIM setup), the panel
+  keeps the last result of **every** one while it runs: the products of a
+  detector that is not selected are only cached (nothing is drawn and no
+  layer touched), and choosing it shows its decay, phasor, lifetime
+  histogram (its own pooled sample too), STED marker and viewer layers at
+  once, with no measurement running or needed. The detector you leave loses
+  its viewer layers (they are redrawn when you return); a detector that has
+  produced nothing yet shows the empty panel. Run, Save and the settings
+  always use the selected detector.
+* **Show all detectors** (next to the detector, only with more than one
+  time-resolved detector; off by default) -- the decay and the lifetime
+  histogram plots show one curve per detector, in the detector's colormap
+  colour when it has a simple one (green, red, blue, cyan, magenta, yellow;
+  else a fixed colour-blind-friendly cycle, by position in the list), with a
+  legend; the selected detector's curve is thicker and on top. Each curve
+  uses its own time axis, so detectors with different bin widths or windows
+  overlay correctly, and they follow the scan live at the panel's usual
+  refresh. The fit text, phasor readout, gate table, STED marker, t0,
+  settings and viewer layers stay on the selected detector. Unticking it
+  restores the single-detector plots.
 * **Decay** (always shown) -- the photon-arrival histogram summed over the
   valid pixels of the last ready frame, in forward time whatever the
   card's direction, with the IRF peak (red), the background level (dotted)
