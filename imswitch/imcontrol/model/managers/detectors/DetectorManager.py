@@ -382,6 +382,9 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.__forAcquisition = detectorInfo.forAcquisition
         self.__forFocusLock = detectorInfo.forFocusLock
+        # getattr: a detector description from a plugin or an older caller may
+        # not carry the field.
+        self.__colormap = getattr(detectorInfo, 'colormap', None)
         if not detectorInfo.forAcquisition and not detectorInfo.forFocusLock:
             raise ValueError('At least one of forAcquisition and forFocusLock must be set in'
                              ' DetectorInfo.')
@@ -547,6 +550,11 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
     def forFocusLock(self) -> bool:
         """ Whether the detector is used for focus lock. """
         return self.__forFocusLock
+
+    @property
+    def colormap(self) -> Optional[str]:
+        """ Colormap the live image starts with; ``None`` means ``grayclip``. """
+        return self.__colormap
 
     @property
     def isScanDriven(self) -> bool:

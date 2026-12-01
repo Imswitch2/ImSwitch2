@@ -229,7 +229,7 @@ class TestMaterialize:
         assert props["cameraSerial"]["nullable"] is True
         assert props["cameraSerial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
-            "analogChannel", "digitalLine", "forAcquisition", "forFocusLock",
+            "analogChannel", "colormap", "digitalLine", "forAcquisition", "forFocusLock",
             "preparation", "ttlActiveLevel",
             # Every device can be declared transient (device-reconnect-2.0 P-2).
             "transient", "connectOnStartup",
