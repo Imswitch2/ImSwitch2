@@ -1060,6 +1060,12 @@ fingerprint (dataset, shape, dtype, size, modification time, attribute
 digest, tiling manifest) and stops on a mismatch; ``--allow-drift`` turns
 that into a warning, and the report then says it was a run, not a replay.
 
+The source record also carries the recording's own metadata in full
+(``attrs`` and what the container keeps beside them; see
+:ref:`improcess-saved-result-contents`). Replay ignores it: it is neither a
+parameter nor part of the fingerprint comparison, and an exported workflow
+does not contain it.
+
 Files written before the graph existed carry only the linear
 ``processing_history`` (schema 0). Replay builds the best workflow it can —
 an unbound source, a view-only reconstruction if none was recorded, the

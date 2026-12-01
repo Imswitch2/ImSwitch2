@@ -108,6 +108,24 @@ Unreleased
 
 **Bug Fixes**
 
+- **ImProcess: a result carries the complete metadata of the recording it
+  was made from.**  A saved result had the pixel size, axes and the
+  provenance of every step, but none of the recording's own attributes
+  (``ScanStage:*``, ``Laser:*``, ``Detector:*``, the acquisition layout):
+  the provenance kept a path and a digest, so moving or deleting the
+  recording lost its scan settings.  The provenance's source record now
+  holds them in full and with their types (``attrs``, plus the root and
+  group attributes and the TIFF description they do not include, every
+  point of a time lapse, a tiling run's manifest), in every saved format
+  (OME-TIFF, HDF5, Zarr, the ``.provenance.json`` companion), across save
+  and reload.  ``source_metadata()`` reads them back, and the Metadata
+  panel shows them under *Provenance → Recording metadata*.  They are not
+  copied onto the result's own attributes, which after a crop or merge
+  they would misdescribe.  Older files load and replay as before; an
+  older ImSwitch reads the new files, but refuses one whose provenance
+  exceeds its 8 MiB limit (a recording with attributes of millions of
+  values).  See :ref:`improcess-saved-result-contents`.
+
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
   kept the DAQ busy for good: nothing retried the close, and Stop had no run

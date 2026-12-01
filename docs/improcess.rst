@@ -378,6 +378,76 @@ a workflow (see :doc:`improcess-workflows`).  A step that ran once per
 timepoint is still one step in the record, with ``iterated_over`` saying
 over what (:ref:`improcess-provenance-loops`).
 
+.. _improcess-saved-result-contents:
+
+What a saved result contains
+----------------------------
+
+A saved result holds:
+
+* its **pixels**;
+* its **axes, scales and units** (OME metadata, ``element_size_um``, NGFF
+  ``multiscales``);
+* the **provenance of every step** that made it, as above;
+* the **complete metadata of each original recording** it was made from.
+
+The last one means a result keeps its recording's settings — the
+``ScanStage:*`` step sizes and lengths, ``Laser:*``, ``Detector:*``, the
+acquisition layout, every attribute ImControl wrote (see
+:doc:`Hdf5datafile`) — even when the recording itself is moved or deleted.
+They sit in the provenance's *source* record, one per recording, so a
+result made from two recordings carries both, separately, and a chain of
+steps on one recording carries it once:
+
+* ``attrs`` — the attributes as ImProcess reads them (for HDF5 and Zarr the
+  file's root attributes overlaid by the dataset's, with a detector group's
+  ``metadata/`` flattened in; for a TIFF its OME pixel and annotation
+  attributes), complete and with their types: arrays keep their dtype and
+  shape, bytes stay bytes, numpy scalars stay numpy scalars. Their digest is
+  the fingerprint's ``attrs_digest``, so the stored copy can be checked
+  against it;
+* ``file_attrs`` — HDF5/Zarr root attributes that a dataset attribute of
+  the same name hides in ``attrs``; for a TIFF the first page's text tags
+  (``ImageDescription`` holds the OME-XML or ImageJ header);
+* ``group_attrs`` — the attributes of the groups above the array (a
+  detector group's ``ome_xml``/``ome``, a ``scanN`` group);
+* ``lapse`` — a time lapse opened as one source: the opened point's
+  metadata and every point the run read, each as what differs from it;
+* ``manifest_document`` — a tiling run: its ``tiles.json`` manifest (the
+  tiles' own files are named there, their attributes are not copied).
+
+They travel wherever the provenance does: the OME-XML description of an
+OME-TIFF, the ``provenance`` attribute of an HDF5 file or Zarr group, the
+``<name>.provenance.json`` companion for CSV and other formats without a
+metadata slot. Nothing is truncated or summarised; a recording with an
+attribute of 10\ :sup:`5` values adds a few megabytes to each file, an
+ordinary ImControl recording some 10 KB. When a saved result is loaded
+back into ImProcess, processed and saved again, the first file's record
+(with the recording's metadata in it) is part of the new source's
+attributes, so nothing is lost across save and reload either.
+
+To read it, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists each recording with its attributes (it says
+when a file was written before ImSwitch kept them). From Python:
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   for node_id, recording in source_metadata(read_provenance("cell_3_blur.ome.tif")).items():
+       print(recording["path"], recording["attrs"]["ScanStage:axis_step_size"])
+
+``source_metadata`` takes a result, a graph or a document and returns the
+original values (arrays as arrays, bytes as bytes); a recording reached
+through a saved file that was loaded back says so in ``via``.
+
+These keys are deliberately **not** copied onto the result's own
+attributes or metadata. They describe the recording; after a crop, a
+projection, a deskew or a merge they no longer describe the result, and a
+reader that found ``ScanStage:axis_length`` on a cropped image would take
+it at its word.
+
 Results list vs. napari layers
 ===============================
 

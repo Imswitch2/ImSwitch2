@@ -584,8 +584,9 @@ def _source_path_of(data_obj, kind: str):
     return str(path) if path else None
 
 
-def describe_source(data_obj) -> dict:
-    """What a replay needs to find and verify the raw data.
+def describe_source(data_obj, *, metadata: bool = True) -> dict:
+    """What a replay needs to find and verify the raw data, and what the
+    recording said about itself.
 
     The fingerprint is cheap on purpose (no pixel hashing): dataset shape and
     dtype, the file's size and modification time, and a digest of the
@@ -596,6 +597,16 @@ def describe_source(data_obj) -> dict:
     (see :func:`source_kind_of`); a memory or live source without a path is
     described as far as it goes and the reconstruction node is marked
     non-replayable by the caller.
+
+    With ``metadata`` (the default) the description also carries the
+    recording's own metadata, complete and losslessly encoded
+    (:func:`encode_metadata`): ``attrs`` -- exactly the attributes
+    ``attrs_digest`` is computed over -- and, where the container has them,
+    ``file_attrs``, ``group_attrs``, ``lapse`` and ``manifest_document``
+    (see :func:`recording_metadata`). A result made from the recording keeps
+    them when the recording is moved or deleted. Never a pixel is read.
+    ``fingerprint_of`` asks for ``metadata=False``: a replay compares
+    fingerprints only.
     """
     kind = source_kind_of(data_obj)
     path = _source_path_of(data_obj, kind)
@@ -640,7 +651,9 @@ def describe_source(data_obj) -> dict:
         if attrs:
             fingerprint["attrs_digest"] = attrs_digest(attrs)
     except Exception:
-        pass
+        attrs = None
+    if metadata:
+        description.update(recording_metadata(data_obj, attrs))
     manifest = getattr(data_obj, "sourceFingerprint", None)
     if manifest:
         fingerprint["manifest"] = manifest if isinstance(manifest, (str, int, float)) else str(manifest)
@@ -685,6 +698,478 @@ def _full_json(value: Any) -> Any:
     if isinstance(value, float) and not np.isfinite(value):
         return str(value)
     return value
+
+
+# --------------------------------------------------------------------------
+# the recording's own metadata, carried in the source description
+# --------------------------------------------------------------------------
+
+#: Keys of a source description that hold the recording's metadata (as
+#: :func:`encode_metadata` wrote it). Everything else in the description is
+#: what a replay reads; these are never parameters and never compared.
+SOURCE_METADATA_KEYS = ("attrs", "file_attrs", "group_attrs", "lapse", "manifest_document")
+
+#: Largest recording metadata a graph read from a file may carry, counted
+#: apart from :data:`MAX_PAYLOAD_BYTES` (which bounds the rest of the graph):
+#: a recording with a long position list must not make the provenance of
+#: every result made from it unreadable.
+MAX_SOURCE_METADATA_BYTES = 64 * 1024 * 1024
+
+#: Largest JSON manifest (a tiling run's ``tiles.json``) copied into the
+#: description. A larger one is named, not copied.
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+
+_METADATA_MARKERS = {
+    frozenset({"__ndarray__", "dtype", "shape"}),
+    frozenset({"__ndarray_b64__", "dtype", "shape"}),
+    frozenset({"__ndarray_objects__", "shape"}),
+    frozenset({"__scalar__"}),
+    frozenset({"__bytes__"}),
+    frozenset({"__float__"}),
+    frozenset({"__tuple__"}),
+    frozenset({"__set__"}),
+    frozenset({"__dict__"}),
+    frozenset({"__str__", "type"}),
+}
+
+
+def _float_elements(value: Any) -> Any:
+    """A ``tolist()`` with every non-finite float written as its name."""
+    if isinstance(value, list):
+        return [_float_elements(item) for item in value]
+    if isinstance(value, float) and not np.isfinite(value):
+        return str(value)
+    return value
+
+
+def encode_metadata(value: Any) -> Any:
+    """``value`` as JSON that :func:`decode_metadata` turns back into it exactly.
+
+    For a recording's attributes, which are whatever h5py, zarr or tifffile
+    returned: numpy scalars keep their dtype, arrays their dtype (byte order
+    included) and shape, bytes stay bytes, tuples tuples, and a non-finite
+    float is not written as a bare ``NaN`` that strict JSON readers refuse.
+    Unlike :func:`encode_strict` nothing is refused and nothing is limited in
+    size -- this is a record, not a parameter -- and the one thing that has no
+    exact form (an object no container should hold, an h5py reference) is
+    written as its text with its type, which is also what
+    :func:`attrs_digest` hashed for it.
+    """
+    if isinstance(value, np.generic):
+        # Before the Python types: ``np.float64`` is a ``float`` and
+        # ``np.str_`` a ``str``, and both would lose their dtype.
+        return {"__scalar__": encode_metadata(np.asarray(value))}
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, float):
+        return float(value) if np.isfinite(value) else {"__float__": str(value)}
+    if isinstance(value, (bytes, bytearray)):
+        return {"__bytes__": bytes(value).hex()}
+    if isinstance(value, np.ndarray):
+        return _encode_array(value)
+    if isinstance(value, dict):
+        if all(isinstance(key, str) and not _is_marker_key(key) for key in value):
+            return {key: encode_metadata(item) for key, item in value.items()}
+        return {"__dict__": [[encode_metadata(key), encode_metadata(item)] for key, item in value.items()]}
+    if isinstance(value, tuple):
+        return {"__tuple__": [encode_metadata(item) for item in value]}
+    if isinstance(value, list):
+        return [encode_metadata(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return {"__set__": [encode_metadata(item) for item in value]}
+    if hasattr(value, "keys") and hasattr(value, "__getitem__"):
+        return encode_metadata(dict(value))
+    return {"__str__": str(value), "type": type(value).__name__}
+
+
+def _encode_array(value: np.ndarray) -> dict:
+    shape = [int(size) for size in value.shape]
+    kind = value.dtype.kind
+    if kind in "biu" or (kind == "f" and value.dtype.itemsize <= 8):
+        # Python's float holds float16/32/64 exactly; a longdouble goes as bytes.
+        return {"__ndarray__": _float_elements(value.tolist()), "dtype": value.dtype.str, "shape": shape}
+    if kind == "U":
+        return {"__ndarray__": value.tolist(), "dtype": value.dtype.str, "shape": shape}
+    if kind == "O":
+        # Element by element and flat: a variable-length string array from
+        # h5py is an object array of str, and its elements may themselves be
+        # lists, which a nested ``tolist`` could not tell from the shape.
+        return {"__ndarray_objects__": [encode_metadata(item) for item in value.ravel().tolist()],
+                "shape": shape}
+    import base64
+    from numpy.lib.format import dtype_to_descr
+
+    return {
+        "__ndarray_b64__": base64.b64encode(np.ascontiguousarray(value).tobytes()).decode("ascii"),
+        "dtype": dtype_to_descr(value.dtype),
+        "shape": shape,
+    }
+
+
+def _tuples(value: Any) -> Any:
+    if isinstance(value, list):
+        return tuple(_tuples(item) for item in value)
+    return value
+
+
+def decode_metadata(value: Any) -> Any:
+    """Inverse of :func:`encode_metadata`."""
+    if isinstance(value, list):
+        return [decode_metadata(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    keys = frozenset(value)
+    if keys not in _METADATA_MARKERS:
+        return {key: decode_metadata(item) for key, item in value.items()}
+    if "__ndarray__" in keys:
+        return np.asarray(value["__ndarray__"], dtype=np.dtype(value["dtype"])).reshape(value["shape"])
+    if "__ndarray_objects__" in keys:
+        items = [decode_metadata(item) for item in value["__ndarray_objects__"]]
+        array = np.empty(len(items), dtype=object)
+        for index, item in enumerate(items):
+            array[index] = item
+        return array.reshape(value["shape"])
+    if "__ndarray_b64__" in keys:
+        import base64
+        from numpy.lib.format import descr_to_dtype
+
+        descr = value["dtype"]
+        dtype = descr_to_dtype(descr if isinstance(descr, str) else [_tuples(field) for field in descr])
+        raw = base64.b64decode(value["__ndarray_b64__"])
+        return np.frombuffer(raw, dtype=dtype).reshape(value["shape"]).copy()
+    if "__scalar__" in keys:
+        return decode_metadata(value["__scalar__"])[()]
+    if "__bytes__" in keys:
+        return bytes.fromhex(value["__bytes__"])
+    if "__float__" in keys:
+        return float(value["__float__"])
+    if "__tuple__" in keys:
+        return tuple(decode_metadata(item) for item in value["__tuple__"])
+    if "__set__" in keys:
+        return {decode_metadata(item) for item in value["__set__"]}
+    if "__dict__" in keys:
+        return {decode_metadata(key): decode_metadata(item) for key, item in value["__dict__"]}
+    return value["__str__"]
+
+
+def _encoded_text(value: Any) -> str:
+    return json.dumps(encode_metadata(value), sort_keys=True, ensure_ascii=False)
+
+
+def _not_carried(mapping, attrs) -> dict:
+    """The entries of ``mapping`` that ``attrs`` does not already carry unchanged.
+
+    A ``DataObj``'s ``attrs`` merge the file's root attributes under the
+    dataset's: a root key appears there unless a dataset key of the same
+    name shadows it. Recording the root again in full would carry the same
+    values twice -- and, for a file ImProcess wrote, its whole provenance
+    twice, doubling with every save and reload.
+    """
+    attrs = attrs if isinstance(attrs, dict) else {}
+    out = {}
+    for key, value in dict(mapping).items():
+        if key in attrs:
+            try:
+                if _encoded_text(attrs[key]) == _encoded_text(value):
+                    continue
+            except Exception:
+                pass
+        out[str(key)] = value
+    return out
+
+
+#: Page tags of a TIFF that carry text a writer chose to put there. The
+#: ``ImageDescription`` is where OME-XML, ImageJ's header and an ImProcess
+#: result's provenance live; none of these is in a TIFF source's ``attrs``.
+_TIFF_TEXT_TAGS = (
+    "ImageDescription", "Software", "DateTime", "Artist", "HostComputer",
+    "Make", "Model", "DocumentName", "PageName",
+)
+
+
+def _container_metadata(data_obj, attrs) -> dict:
+    """File- and group-level metadata of an open container that ``attrs`` lacks."""
+    handle = getattr(data_obj, "_file", None)
+    if handle is None:
+        return {}
+    out: dict[str, Any] = {}
+    import h5py
+    import tifffile
+
+    from imswitch.improcess.model.image_sources import is_zarr_group
+
+    if isinstance(handle, tifffile.TiffFile):
+        page = handle.pages[0]
+        tags = {}
+        for name in _TIFF_TEXT_TAGS:
+            tag = page.tags.get(name)
+            if tag is not None and tag.value not in (None, "", b""):
+                tags[f"tiff:{name}"] = tag.value
+        if tags:
+            out["file_attrs"] = encode_metadata(tags)
+        return out
+    if not (isinstance(handle, h5py.Group) or is_zarr_group(handle)):
+        return out
+    root = _not_carried(handle.attrs, attrs)
+    if root:
+        out["file_attrs"] = encode_metadata(root)
+    image = getattr(data_obj, "_resolvedImage", None)
+    array_path = str(getattr(image, "array_path", "") or "").strip("/")
+    groups: dict[str, Any] = {}
+    parts = array_path.split("/")[:-1]
+    for depth in range(1, len(parts) + 1):
+        group_path = "/".join(parts[:depth])
+        try:
+            group_attrs = _not_carried(handle[group_path].attrs, attrs)
+        except Exception:
+            continue
+        if group_attrs:
+            groups[group_path] = group_attrs
+    if groups:
+        out["group_attrs"] = encode_metadata(groups)
+    return out
+
+
+def _lapse_metadata(data_obj) -> dict:
+    """A time lapse: the anchor's metadata and every member the run read.
+
+    Members are written as what differs from the anchor (``attrs_changed``,
+    ``attrs_removed``), which is lossless and keeps a 2000-point lapse whose
+    points differ in three keys from carrying the same settings 2000 times.
+    """
+    index = getattr(data_obj, "sourceMetadata", None)
+    if index is None or not hasattr(index, "anchor_attrs"):
+        return {}
+    anchor_attrs = dict(index.anchor_attrs)
+    record: dict[str, Any] = {
+        "storage": str(index.storage),
+        "root": str(index.root),
+        "planned_count": int(index.planned_count),
+        "anchor": {"path": str(index.anchor.path), "dataset": index.anchor.dataset,
+                   "lapse_index": int(index.anchor_index), "detector": str(index.anchor_detector)},
+        "anchor_attrs": anchor_attrs,
+    }
+    headers = getattr(data_obj, "lapseHeaders", None)
+    if headers is None:
+        try:
+            candidates = index.channel().candidates
+        except Exception:
+            candidates = ()
+        record["members"] = [{"path": str(ref.path), "dataset": ref.dataset} for ref in candidates]
+        record["members_read"] = False
+        return {"lapse": encode_metadata(record)}
+    members = []
+    anchor_text = {key: _encoded_text(value) for key, value in anchor_attrs.items()}
+    for header in headers.headers:
+        member_attrs = dict(getattr(header, "attrs", None) or {})
+        changed = {
+            key: value for key, value in member_attrs.items()
+            if key not in anchor_text or anchor_text[key] != _encoded_text(value)
+        }
+        members.append({
+            "path": str(header.ref.path), "dataset": header.dataset,
+            "lapse_index": header.lapse_index,
+            "attrs_changed": changed,
+            "attrs_removed": sorted(key for key in anchor_attrs if key not in member_attrs),
+        })
+    record["detector"] = str(headers.detector)
+    record["members"] = members
+    record["members_read"] = True
+    record["unreadable"] = [
+        {"path": str(failure.ref.path), "dataset": failure.ref.dataset, "reason": failure.reason}
+        for failure in headers.failures
+    ]
+    return {"lapse": encode_metadata(record)}
+
+
+def _manifest_metadata(data_obj) -> dict:
+    """A source opened from a JSON manifest (a tiling run's ``tiles.json``)."""
+    path = getattr(data_obj, "dataPath", None)
+    if not path or not str(path).lower().endswith(".json") or not os.path.isfile(str(path)):
+        return {}
+    if os.path.getsize(str(path)) > MAX_MANIFEST_BYTES:
+        return {"manifest_document": {"__str__": f"{path} is larger than {MAX_MANIFEST_BYTES} bytes; not copied",
+                                      "type": "omitted"}}
+    with open(str(path), "r", encoding="utf-8") as handle:
+        return {"manifest_document": encode_metadata(json.load(handle))}
+
+
+def recording_metadata(data_obj, attrs=None) -> dict:
+    """The recording's metadata for the source description (encoded).
+
+    * ``attrs`` -- the source's attributes as ImProcess reads them (for HDF5
+      and Zarr the file's root attributes, overlaid by the dataset's, with a
+      structured detector group's ``metadata/`` subtree flattened in; for a
+      TIFF the series' OME pixel and annotation attributes), in full. This is
+      exactly what ``fingerprint["attrs_digest"]`` hashes.
+    * ``file_attrs`` -- HDF5/Zarr: root attributes ``attrs`` does not carry
+      unchanged (shadowed by a dataset attribute of the same name); TIFF: the
+      first page's text tags (``ImageDescription`` holds OME-XML or ImageJ's
+      header), which ``attrs`` does not carry.
+    * ``group_attrs`` -- the attributes of each group between the root and the
+      array (a detector group's ``ome_xml``/``ome``, a ``scanN`` group), by
+      path, where ``attrs`` lacks them.
+    * ``lapse`` -- a time lapse: anchor metadata and each member's (see
+      :func:`_lapse_metadata`).
+    * ``manifest_document`` -- a source opened from a JSON manifest: its content.
+
+    No pixel is read. A part that cannot be read is left out rather than
+    stopping the reconstruction; ``attrs`` is always written (empty for a
+    source that has none), so a reader can tell "recorded, nothing there"
+    from a file written before this existed.
+    """
+    if attrs is None:
+        try:
+            attrs = getattr(data_obj, "attrs", None)
+        except Exception:
+            attrs = None
+    out: dict[str, Any] = {}
+    try:
+        out["attrs"] = encode_metadata(dict(attrs or {}))
+    except Exception:
+        # Not "recorded, empty": left out, so a reader says it was not recorded.
+        pass
+    parts = [lambda: _container_metadata(data_obj, attrs), lambda: _manifest_metadata(data_obj)]
+    if str(getattr(data_obj, "sourceKind", "")) == "time-lapse":
+        parts.append(lambda: _lapse_metadata(data_obj))
+    for part in parts:
+        try:
+            out.update(part())
+        except Exception:
+            pass
+    return out
+
+
+def source_attrs_verified(description: dict) -> bool | None:
+    """Whether the recorded ``attrs`` hash to the recorded ``attrs_digest``.
+
+    ``None`` when there is nothing to compare (no ``attrs`` recorded, or no
+    digest -- a source without attributes has none).
+    """
+    if not isinstance(description, dict) or "attrs" not in description:
+        return None
+    digest = (description.get("fingerprint") or {}).get("attrs_digest")
+    attrs = decode_metadata(description["attrs"])
+    if not digest:
+        return None if not attrs else False
+    return attrs_digest(attrs) == digest
+
+
+def _graph_from(obj) -> dict | None:
+    if isinstance(obj, dict):
+        if isinstance(obj.get("nodes"), dict):
+            return obj
+        inner = obj.get("graph")
+        return inner if isinstance(inner, dict) else None
+    graph = getattr(obj, "graph", None)
+    if isinstance(graph, dict):
+        return graph
+    return graph_of(obj)
+
+
+def source_nodes(obj) -> list[tuple[str, dict]]:
+    """``(node id, source description)`` of every source node in ``obj``'s graph."""
+    graph = _graph_from(obj)
+    if not graph:
+        return []
+    return [
+        (str(node_id), dict(node.get("source") or {}))
+        for node_id, node in (graph.get("nodes") or {}).items()
+        if isinstance(node, dict) and node.get("op") == "source"
+    ]
+
+
+def _decoded_record(description: dict) -> dict:
+    entry: dict[str, Any] = {
+        "name": description.get("name") or "",
+        "path": description.get("path"),
+        "dataset": description.get("dataset"),
+        "kind": description.get("kind") or "file",
+        "attrs": decode_metadata(description.get("attrs") or {}),
+        "attrs_verified": source_attrs_verified(description),
+    }
+    for key in SOURCE_METADATA_KEYS[1:]:
+        if key in description:
+            entry[key] = decode_metadata(description[key])
+    lapse = entry.get("lapse")
+    if isinstance(lapse, dict) and lapse.get("members_read"):
+        anchor = dict(lapse.get("anchor_attrs") or {})
+        for member in lapse.get("members") or []:
+            attrs = {key: value for key, value in anchor.items()
+                     if key not in set(member.get("attrs_removed") or ())}
+            attrs.update(member.get("attrs_changed") or {})
+            member["attrs"] = attrs
+    return entry
+
+
+def _embedded_graphs(entry: dict) -> list[dict]:
+    """Provenance graphs a source file itself carries (a result ImProcess saved)."""
+    from imswitch.improcess.model.provenance_io import (
+        _document_from_ome_xml,
+        _document_from_payload,
+    )
+
+    candidates = []
+    for mapping in (entry.get("attrs"), entry.get("file_attrs")):
+        if isinstance(mapping, dict) and PROVENANCE_KEY in mapping:
+            candidates.append(("payload", {PROVENANCE_KEY: mapping[PROVENANCE_KEY]}))
+    description = (entry.get("file_attrs") or {}).get("tiff:ImageDescription")
+    if isinstance(description, bytes):
+        description = description.decode("utf-8", errors="replace")
+    if isinstance(description, str):
+        candidates.append(("xml" if description.lstrip().startswith("<") else "payload", description))
+    graphs = []
+    for form, payload in candidates:
+        try:
+            document = _document_from_ome_xml(payload) if form == "xml" else _document_from_payload(payload)
+            if document is not None and isinstance(document.graph, dict):
+                graphs.append(validate_graph(document.graph))
+        except Exception:
+            continue
+    return graphs
+
+
+def source_metadata(obj, *, follow_saved_files: bool = True) -> dict[str, dict]:
+    """The recorded metadata of every recording ``obj`` was made from.
+
+    ``obj`` is a result, a graph, or a :class:`~.save_protocol.ProvenanceDocument`
+    (``read_provenance(path)`` gives one for any saved file). Returns
+    ``{source node id: {"name", "path", "dataset", "kind", "attrs", ...}}``
+    with the original Python values restored -- arrays as arrays with their
+    dtype, bytes as bytes, numpy scalars as numpy scalars -- plus
+    ``file_attrs``, ``group_attrs``, ``lapse`` (each member's ``attrs``
+    rebuilt) and ``manifest_document`` where recorded, and
+    ``attrs_verified`` (the stored copy against the recorded digest).
+
+    A source recorded before this existed has no entry: a graph written by
+    an older ImSwitch gives ``{}``.
+
+    A source that was itself a result ImProcess saved (a file loaded back and
+    processed further) carries that file's provenance among its attributes;
+    with ``follow_saved_files`` the recordings *it* was made from are listed
+    too, once each, with ``via`` naming the saved file(s) in between.
+    """
+    out: dict[str, dict] = {}
+    _collect_sources(_graph_from(obj), out, (), follow_saved_files)
+    return out
+
+
+def _collect_sources(graph, out: dict, via: tuple, follow: bool, depth: int = 0) -> None:
+    if not isinstance(graph, dict) or depth > 32:
+        return
+    for node_id, description in source_nodes(graph):
+        if "attrs" not in description or node_id in out:
+            continue
+        entry = _decoded_record(description)
+        if via:
+            entry["via"] = list(via)
+        out[node_id] = entry
+        if follow:
+            for embedded in _embedded_graphs(entry):
+                _collect_sources(embedded, out, (*via, str(entry.get("path") or entry.get("name") or node_id)),
+                                 follow, depth + 1)
 
 
 _SOURCE_NODE_ATTR = "_provenance_source_node"
@@ -999,6 +1484,26 @@ def derive_history(graph: dict) -> list[dict]:
 # validation of graphs we did not build in this process
 # --------------------------------------------------------------------------
 
+def _source_metadata_bytes(nodes: dict) -> int:
+    """Bytes the recordings' metadata takes in the JSON of ``nodes``.
+
+    Measured as each value's own JSON plus its ``"key": `` and a separator,
+    so subtracting it from the whole graph's size leaves what the graph
+    would be without it.
+    """
+    total = 0
+    for node in nodes.values():
+        if not isinstance(node, dict) or node.get("op") != "source":
+            continue
+        description = node.get("source")
+        if not isinstance(description, dict):
+            continue
+        for key in SOURCE_METADATA_KEYS:
+            if key in description:
+                total += len(json.dumps({key: description[key]}, ensure_ascii=False, default=str).encode("utf-8"))
+    return total
+
+
 def validate_graph(graph: Any) -> dict:
     """Check a graph read from a file; returns it, or raises :class:`ProvenanceError`.
 
@@ -1017,8 +1522,16 @@ def validate_graph(graph: Any) -> dict:
     if len(nodes) > MAX_NODES:
         raise ProvenanceError(f"provenance has {len(nodes)} nodes; the limit is {MAX_NODES}")
     payload = len(json.dumps(graph, ensure_ascii=False, default=str).encode("utf-8"))
-    if payload > MAX_PAYLOAD_BYTES:
-        raise ProvenanceError(f"provenance is {payload} bytes; the limit is {MAX_PAYLOAD_BYTES}")
+    # The recordings' own metadata is bounded on its own: it is as large as
+    # the recording made it, and a long position list must not make the rest
+    # of the record unreadable.
+    recorded = _source_metadata_bytes(nodes)
+    if recorded > MAX_SOURCE_METADATA_BYTES:
+        raise ProvenanceError(
+            f"provenance carries {recorded} bytes of recording metadata; the limit is {MAX_SOURCE_METADATA_BYTES}"
+        )
+    if payload - recorded > MAX_PAYLOAD_BYTES:
+        raise ProvenanceError(f"provenance is {payload - recorded} bytes; the limit is {MAX_PAYLOAD_BYTES}")
 
     for node_id, node in nodes.items():
         if not isinstance(node_id, str) or not isinstance(node, dict):
@@ -1078,6 +1591,14 @@ __all__ = [
     "MAX_ARRAY_ELEMENTS",
     "MAX_NODES",
     "MAX_PAYLOAD_BYTES",
+    "MAX_SOURCE_METADATA_BYTES",
+    "SOURCE_METADATA_KEYS",
+    "decode_metadata",
+    "encode_metadata",
+    "recording_metadata",
+    "source_attrs_verified",
+    "source_metadata",
+    "source_nodes",
     "NotEncodable",
     "OPS",
     "PROVENANCE_KEY",
