@@ -484,3 +484,140 @@ def test_a_tiling_run_records_its_manifest(tmp_path):
     description = describe_source(data_obj)
     assert decode_metadata(description["manifest_document"]) == content
     assert decode_metadata(description["attrs"]) == {}
+
+
+# -- save and reload, again and again --------------------------------------------------
+
+def _realistic_recording(path):
+    """~12 KB of attributes in ImControl's shape: an Advanced scan's ScanStage and
+    ScanTTL keys (JSON-encoded maps, as HDF5Storer writes what h5py cannot hold),
+    lasers, positioners, detectors, the acquisition layout and ``recording:*``."""
+    from imswitch.imcommon.model.acquisition_layout import ACQUISITION_LAYOUT_SCHEMA, encode_acquisition_layout
+    from imswitch.imcontrol.controller.controllers._acquisition_layout_source import build_advanced_scan_layouts
+
+    lasers, devices = ("405", "488", "561"), ("405", "488", "561", "APD")
+    attrs = {
+        "ScanStage:axis_length": np.array([20.0, 20.0, 0.0]), "ScanStage:axis_step_size": np.array([0.1, 0.1, 1.0]),
+        "ScanStage:axis_centerpos": np.array([0.0, 0.0, 0.0]), "ScanStage:axis_startpos": np.array([[0.0], [0.0], [0.0]]),
+        "ScanStage:axis_order": "X,Y,Z", "ScanStage:sequence_time": np.float64(1e-5), "ScanStage:img_dims": np.array([200, 200]),
+        "ScanStage:scan_devices": np.array(["X", "Y", "Z"], dtype=h5py.string_dtype()),
+        "ScanStage:scan_schedule": "json:" + json.dumps({
+            "policy": {"id": "advanced-compatible-v1", "contents": {"rounding": {"step": "nearest", "grid_s": 1e-5}}},
+            "grid_s": 1e-5, "approach_s": 1e-3,
+            "changes": [{"quantity": "event_edges", "where": f"{d} ttl start", "requested_s": 1.5e-5, "realized_s": 2e-5}
+                        for d in devices],
+            "sources": [{"quantity": "timing grid", "value": 1e-5, "unit": "s", "source": "scan.sampleRate (100000 Hz)"}] * 30}),
+        "ScanStage:x_positions_um": np.linspace(-10.0, 10.0, 200),
+        "ScanTTL:target_device": np.array(list(devices), dtype=h5py.string_dtype()),
+        "ScanTTL:sequence_time": np.float64(1e-5),
+    }
+    for key in ("TTL_start", "TTL_end", "pulse_starts_s", "pulse_ends_s", "linestep_enable", "linestep_power_percent"):
+        attrs[f"ScanTTL:{key}"] = "json:" + json.dumps({d: [[0.0, 1.5e-5, 3e-5]] for d in devices})
+    for name in lasers:
+        attrs.update({f"Laser:{name}:Value": 12.5, f"Laser:{name}:Enabled": False, f"Laser:{name}:ValueUnits": "V",
+                      f"Laser:{name}:ValueRangeMin": 0, f"Laser:{name}:ValueRangeMax": 200})
+    for axis in "XYZ":
+        attrs[f"Positioner:{axis}:{axis}:Position"] = np.float64(0.0)
+    attrs.update({"Detector:APD:Model": "APDManager", "Detector:APD:Pixel size": np.array([1.0, 0.1, 0.1]),
+                  "Detector:APD:Binning": 1, "Detector:APD:ROI": np.array([0, 0, 200, 200])})
+    layout = build_advanced_scan_layouts(
+        {"img_dims": [200, 200], "img_axes_phys": ["x", "y"], "pixel_sizes": [0.1, 0.1], "n_linesteps": 2},
+        ("APD",), scan_source="ScanControllerAdvanced",
+        detector_masks={"APD": [True, True]}, pulse_counts_by_condition={"APD": [1, 1]})["APD"]
+    attrs.update({"AcquisitionLayout:schema": ACQUISITION_LAYOUT_SCHEMA,
+                  "AcquisitionLayout:json": encode_acquisition_layout(layout),
+                  "recording:detector_name": "APD", "recording:completion_outcome": "complete",
+                  "acquisition:start_time": "2026-12-01T10:00:00+00:00", "writing": False, "axes": "TYX"})
+    with h5py.File(path, "w") as handle:
+        data = handle.create_group("APD").create_dataset(
+            "data", data=np.random.default_rng(0).integers(0, 1000, (2, 32, 32)).astype(np.uint16))
+        for key, value in attrs.items():
+            data.attrs[key] = value
+    return Path(path)
+
+
+def _stored_bytes(fmt, receipt):
+    """What a save wrote, without pixel chunks whose compression varies per cycle."""
+    if fmt == "csv":
+        return receipt.files[1].stat().st_size                      # the companion
+    if fmt == "zarr":
+        return sum(f.stat().st_size for f in Path(receipt.primary).rglob("zarr.json"))
+    return receipt.primary.stat().st_size
+
+
+@pytest.mark.parametrize("fmt,cycles", [("hdf5", 8), ("tiff", 8), ("zarr", 5), ("csv", 5)])
+def test_save_and_reload_cycles_grow_linearly_and_keep_the_recording_once(registry, tmp_path, fmt, cycles):
+    raw = _realistic_recording(tmp_path / "rec.hdf5")
+    expected = _as_read(raw)
+    assert 8_000 < len(json.dumps(encode_metadata(expected))) < 20_000          # ~12 KB, as recorded
+    carrier = "hdf5" if fmt == "csv" else fmt
+    source, primaries, stored, documents = raw, [], [], []
+    for cycle in range(cycles):
+        extra = (_MEAN,) if fmt == "csv" else ()
+        workflow = Workflow("w", [
+            Source("raw", path=str(source)),
+            Reconstruct("view", "view-only", inputs=["raw"]),
+            Process("blur", "filter", {"method": "gaussian", "radius": 1.0}, inputs=["view"]),
+            Save("out", input="blur", fmt=carrier),
+            *extra, *((Save("csv", input="mean", fmt="csv"),) if extra else ()),
+        ])
+        with run(workflow, registry=registry, out_dir=tmp_path / str(cycle)) as report:
+            receipts = {receipt.fmt: receipt for receipt in report.receipts}
+        primaries.append(receipts[carrier].primary)
+        stored.append(_stored_bytes(fmt, receipts[fmt]))
+        measured = receipts[fmt].primary
+        documents.append(len(read_provenance(measured).to_json().encode("utf-8")))
+        source = receipts[carrier].primary
+
+    for sizes in (stored, documents):
+        increments = [b - a for a, b in zip(sizes, sizes[1:])]
+        assert increments[-1] <= 1.5 * increments[1], (fmt, sizes, increments)
+        # One cycle adds its own two steps and the intermediate file's own
+        # small source record: ~4-7 KB measured. Escaped nesting added
+        # 5, 7, 11, 19, 35, 67, 130 KB.
+        assert sizes[-1] - sizes[0] <= (cycles - 1) * 10_000, (fmt, sizes)
+
+    final = read_provenance(measured)
+    entries = source_metadata(final)
+    originals = [entry for entry in entries.values() if entry["path"] == str(raw)]
+    assert len(originals) == 1
+    original = originals[0]
+    _assert_identical(original["attrs"], expected)
+    assert original["attrs_verified"] is True
+    assert original["via"] == [str(path) for path in reversed(primaries[:-1])]
+    # Stored once, unescaped: the key appears once in the whole document.
+    assert final.to_json().count("AcquisitionLayout:json") == 1
+    assert all(entry["attrs_verified"] is not False for entry in entries.values())
+    assert all(entry.get("file_attrs_verified") is not False for entry in entries.values())
+
+
+def test_json_and_xml_carriers_are_stored_as_structure_and_decode_exactly():
+    document = json.dumps({"schema": 1, "graph": {"nodes": {"s": {"source": {"attrs": {"x": {"__bytes__": "00"}}}}}}},
+                          ensure_ascii=False)
+    encoded = encode_metadata({"provenance": document, "µ": json.dumps({"a": "µ" * 80})})
+    assert set(encoded["provenance"]) == {"__json_text__", "ascii"}
+    assert encoded["µ"]["ascii"] is True
+    xml = ('<?xml version="1.0"?><OME><Image><Description>'
+           + document.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+           + "</Description></Image></OME>")
+    wrapped = encode_metadata(xml)
+    assert set(wrapped) == {"__xml_text__"} and "__json_text__" in wrapped["__xml_text__"]["text"]
+    back = decode_metadata(json.loads(json.dumps({"p": encoded["provenance"], "x": wrapped})))
+    assert back == {"p": document, "x": xml}
+    # Text that a re-dump would not reproduce stays text.
+    odd = '{"a":1,  "b": [' + ", ".join(["2"] * 40) + "]}"
+    assert encode_metadata(odd) == odd
+    # A JSON object holding markers (a Zarr result's provenance) is kept verbatim.
+    zarr_like = {"graph": {"nodes": {"s": {"attrs": {"v": {"__ndarray__": [1], "dtype": "<i8", "shape": [1]}}}}}}
+    assert encode_metadata(zarr_like) == {"__json__": zarr_like}
+    assert decode_metadata(encode_metadata(zarr_like)) == zarr_like
+
+
+def test_a_longdouble_attribute_gets_a_digest_and_round_trips():
+    third, two_thirds = np.longdouble(1) / 3, np.longdouble(2) / 3
+    digest = attrs_digest({"x": third})
+    assert digest == attrs_digest({"x": np.longdouble(1) / 3})
+    assert digest != attrs_digest({"x": two_thirds}) and digest != attrs_digest({"x": float(third)})
+    back = decode_metadata(json.loads(json.dumps(encode_metadata({"x": third}))))
+    assert type(back["x"]) is np.longdouble and back["x"] == third
+    assert attrs_digest(back) == digest

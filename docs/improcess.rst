@@ -424,7 +424,19 @@ attribute of 10\ :sup:`5` values adds a few megabytes to each file, an
 ordinary ImControl recording some 10 KB. When a saved result is loaded
 back into ImProcess, processed and saved again, the first file's record
 (with the recording's metadata in it) is part of the new source's
-attributes, so nothing is lost across save and reload either.
+attributes, so nothing is lost across save and reload either.  It is kept
+as structure, not as text inside text: an attribute holding JSON (the
+``provenance`` and ``processing_history`` of a saved result) is stored as
+the JSON it holds whenever that writes back to exactly the same text, and
+an OME-XML description as the XML around it plus the JSON inside it.  The
+recording's metadata is therefore stored once, unescaped, however many
+times a result is saved and reloaded, and each cycle adds only its own
+steps and the saved file's own small record (about 4 KB).  Decoding gives
+back the exact original text: ``attrs`` is checked against the
+fingerprint's digest, and an OME-XML description, which no digest covers,
+against the length and SHA-256 recorded with it (``attrs_verified``,
+``file_attrs_verified``).  A Zarr result stores its provenance as JSON
+text, like HDF5; files that stored it as an object read as before.
 
 To read it, select the result and open the Metadata panel: **Provenance →
 Recording metadata** lists each recording with its attributes (it says

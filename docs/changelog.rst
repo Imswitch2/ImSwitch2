@@ -118,7 +118,9 @@ Unreleased
   group attributes and the TIFF description they do not include, every
   point of a time lapse, a tiling run's manifest), in every saved format
   (OME-TIFF, HDF5, Zarr, the ``.provenance.json`` companion), across save
-  and reload.  ``source_metadata()`` reads them back, and the Metadata
+  and reload (stored once, so a file grows by the same few kilobytes per
+  save-and-reload cycle; a Zarr result now stores its provenance as JSON
+  text, like HDF5).  ``source_metadata()`` reads them back, and the Metadata
   panel shows them under *Provenance → Recording metadata*.  They are not
   copied onto the result's own attributes, which after a crop or merge
   they would misdescribe.  Older files load and replay as before; an

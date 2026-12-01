@@ -694,7 +694,18 @@ def _full_json(value: Any) -> Any:
         # string would hash b"\xff" and b"\xfe" the same.
         return {"__bytes__": bytes(value).hex()}
     if isinstance(value, np.generic):
-        return _full_json(value.item())
+        item = value.item()
+        if isinstance(item, np.generic):
+            # ``np.longdouble`` (and any scalar Python has no type for)
+            # returns itself from ``item()``: hash its dtype and its shortest
+            # exact text instead of recursing forever. Not its bytes: an
+            # 80-bit long double sits in 16 with 6 bytes of padding garbage.
+            if value.dtype.kind == "f":
+                text = np.format_float_scientific(value, unique=True)
+            else:
+                text = repr(value)
+            return {"__npscalar__": value.dtype.str, "value": text}
+        return _full_json(item)
     if isinstance(value, float) and not np.isfinite(value):
         return str(value)
     return value
@@ -730,7 +741,120 @@ _METADATA_MARKERS = {
     frozenset({"__set__"}),
     frozenset({"__dict__"}),
     frozenset({"__str__", "type"}),
+    frozenset({"__json__"}),
+    frozenset({"__json_text__", "ascii"}),
+    frozenset({"__xml_text__"}),
 }
+
+#: Shortest string worth checking for an embedded JSON document.
+_JSON_TEXT_MIN = 64
+
+
+def _plain_json(value: Any) -> bool:
+    """Whether ``value`` is JSON as ``json.loads`` returns it, exactly.
+
+    Only such a value can be stored verbatim and come back identical:
+    ``dict`` with ``str`` keys, ``list``, ``str``, ``int``, finite ``float``,
+    ``bool`` and ``None`` -- no tuple, no numpy, no subclass.
+    """
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        kind = type(item)
+        if kind is dict:
+            for key, child in item.items():
+                if type(key) is not str:
+                    return False
+                stack.append(child)
+        elif kind is list:
+            stack.extend(item)
+        elif kind is float:
+            if not np.isfinite(item):
+                return False
+        elif item is not None and kind not in (str, int, bool):
+            return False
+    return True
+
+
+def _has_marker_key(value: Any) -> bool:
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if isinstance(key, str) and _is_marker_key(key):
+                    return True
+                stack.append(child)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
+
+
+def _json_text_marker(text: str) -> dict | None:
+    """``text`` as the JSON it holds, when that reproduces it byte for byte.
+
+    A saved result reloaded as a source carries its own provenance as JSON
+    text (an HDF5 ``provenance`` attribute, a ``processing_history``, a TIFF
+    description). Stored as a string, every save-and-reload cycle would
+    escape the level below once more and the record would grow
+    exponentially; stored as the object, each level is an object inside an
+    object. Only taken when ``json.dumps`` with the writers' settings gives
+    back exactly ``text``, so :func:`decode_metadata` returns the identical
+    string and the attribute digest still verifies.
+    """
+    if len(text) < _JSON_TEXT_MIN or text[0] not in "{[" or text[-1] not in "}]":
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    if not _plain_json(parsed):
+        return None
+    for ascii_only in (False, True):
+        if json.dumps(parsed, ensure_ascii=ascii_only) == text:
+            return {"__json_text__": parsed, "ascii": ascii_only}
+    return None
+
+
+#: How XML writers escape element text: ``xml.sax.saxutils.escape`` with
+#: these extra entities. tifffile writes ``&quot;``.
+_XML_ESCAPES = ({}, {'"': "&quot;"}, {'"': "&quot;", "'": "&apos;"})
+_XML_DESCRIPTION = None
+
+
+def _xml_text_marker(text: str) -> dict | None:
+    """An OME-XML text whose ``Description`` holds JSON, stored structurally.
+
+    The text before and after the description is kept as it is; the
+    description itself as :func:`_json_text_marker`. Taken only when
+    re-escaping the decoded description reproduces the original bytes, so
+    decoding returns ``text`` exactly.
+    """
+    global _XML_DESCRIPTION
+    if "Description" not in text or not text.lstrip().startswith("<"):
+        return None
+    import re
+    from xml.sax.saxutils import escape, unescape
+
+    if _XML_DESCRIPTION is None:
+        _XML_DESCRIPTION = re.compile(r"<(?:\w+:)?Description(?:\s[^>]*)?>(.*?)</(?:\w+:)?Description>", re.S)
+    for match in _XML_DESCRIPTION.finditer(text):
+        raw = match.group(1)
+        inner = unescape(raw, {"&quot;": '"', "&apos;": "'"})
+        marker = _json_text_marker(inner)
+        if marker is None:
+            continue
+        for index, entities in enumerate(_XML_ESCAPES):
+            if escape(inner, entities) == raw:
+                return {"__xml_text__": {
+                    "head": text[:match.start(1)], "tail": text[match.end(1):],
+                    "text": marker, "escape": index,
+                    # What the decoded text must hash to: a carrier outside
+                    # ``attrs`` has no attribute digest to be checked against.
+                    "length": len(text),
+                    "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                }}
+    return None
 
 
 def _float_elements(value: Any) -> Any:
@@ -762,7 +886,8 @@ def encode_metadata(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, str):
-        return str(value)
+        value = str(value)
+        return _json_text_marker(value) or _xml_text_marker(value) or value
     if isinstance(value, float):
         return float(value) if np.isfinite(value) else {"__float__": str(value)}
     if isinstance(value, (bytes, bytearray)):
@@ -770,6 +895,11 @@ def encode_metadata(value: Any) -> Any:
     if isinstance(value, np.ndarray):
         return _encode_array(value)
     if isinstance(value, dict):
+        if _has_marker_key(value) and _plain_json(value):
+            # JSON that already holds markers -- a provenance document a
+            # Zarr result carries as an object -- verbatim, once: encoding it
+            # again would wrap every marker inside it on every reload.
+            return {"__json__": value}
         if all(isinstance(key, str) and not _is_marker_key(key) for key in value):
             return {key: encode_metadata(item) for key, item in value.items()}
         return {"__dict__": [[encode_metadata(key), encode_metadata(item)] for key, item in value.items()]}
@@ -839,6 +969,16 @@ def decode_metadata(value: Any) -> Any:
         dtype = descr_to_dtype(descr if isinstance(descr, str) else [_tuples(field) for field in descr])
         raw = base64.b64decode(value["__ndarray_b64__"])
         return np.frombuffer(raw, dtype=dtype).reshape(value["shape"]).copy()
+    if "__json__" in keys:
+        return json.loads(json.dumps(value["__json__"]))           # a copy, verbatim
+    if "__json_text__" in keys:
+        return json.dumps(value["__json_text__"], ensure_ascii=bool(value["ascii"]))
+    if "__xml_text__" in keys:
+        from xml.sax.saxutils import escape
+
+        part = value["__xml_text__"]
+        inner = decode_metadata(part["text"])
+        return part["head"] + escape(inner, _XML_ESCAPES[int(part["escape"])]) + part["tail"]
     if "__scalar__" in keys:
         return decode_metadata(value["__scalar__"])[()]
     if "__bytes__" in keys:
@@ -852,6 +992,14 @@ def decode_metadata(value: Any) -> Any:
     if "__dict__" in keys:
         return {decode_metadata(key): decode_metadata(item) for key, item in value["__dict__"]}
     return value["__str__"]
+
+
+def _encode_mapping(mapping) -> Any:
+    """An attribute mapping, kept a mapping (its values encoded one by one)."""
+    mapping = dict(mapping)
+    if all(isinstance(key, str) and not _is_marker_key(key) for key in mapping):
+        return {key: encode_metadata(value) for key, value in mapping.items()}
+    return encode_metadata(mapping)
 
 
 def _encoded_text(value: Any) -> str:
@@ -908,13 +1056,13 @@ def _container_metadata(data_obj, attrs) -> dict:
             if tag is not None and tag.value not in (None, "", b""):
                 tags[f"tiff:{name}"] = tag.value
         if tags:
-            out["file_attrs"] = encode_metadata(tags)
+            out["file_attrs"] = _encode_mapping(tags)
         return out
     if not (isinstance(handle, h5py.Group) or is_zarr_group(handle)):
         return out
     root = _not_carried(handle.attrs, attrs)
     if root:
-        out["file_attrs"] = encode_metadata(root)
+        out["file_attrs"] = _encode_mapping(root)
     image = getattr(data_obj, "_resolvedImage", None)
     array_path = str(getattr(image, "array_path", "") or "").strip("/")
     groups: dict[str, Any] = {}
@@ -1027,7 +1175,7 @@ def recording_metadata(data_obj, attrs=None) -> dict:
             attrs = None
     out: dict[str, Any] = {}
     try:
-        out["attrs"] = encode_metadata(dict(attrs or {}))
+        out["attrs"] = _encode_mapping(attrs or {})
     except Exception:
         # Not "recorded, empty": left out, so a reader says it was not recorded.
         pass
@@ -1055,6 +1203,30 @@ def source_attrs_verified(description: dict) -> bool | None:
     if not digest:
         return None if not attrs else False
     return attrs_digest(attrs) == digest
+
+
+def _carriers_verified(encoded: Any) -> bool | None:
+    """Whether every XML carrier in ``encoded`` decodes to the text it hashed.
+
+    ``None`` when there is none (plain values decode exactly by construction).
+    """
+    results = []
+    stack = [encoded]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            if set(item) == {"__xml_text__"}:
+                part = item["__xml_text__"]
+                text = decode_metadata(item)
+                results.append(
+                    len(text) == part.get("length")
+                    and hashlib.sha256(text.encode("utf-8")).hexdigest() == part.get("sha256")
+                )
+            elif set(item) not in ({"__json__"}, {"__json_text__", "ascii"}):
+                stack.extend(item.values())
+    return all(results) if results else None
 
 
 def _graph_from(obj) -> dict | None:
@@ -1093,6 +1265,8 @@ def _decoded_record(description: dict) -> dict:
     for key in SOURCE_METADATA_KEYS[1:]:
         if key in description:
             entry[key] = decode_metadata(description[key])
+    if "file_attrs" in description:
+        entry["file_attrs_verified"] = _carriers_verified(description["file_attrs"])
     lapse = entry.get("lapse")
     if isinstance(lapse, dict) and lapse.get("members_read"):
         anchor = dict(lapse.get("anchor_attrs") or {})
