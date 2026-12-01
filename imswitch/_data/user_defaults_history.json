@@ -55,6 +55,12 @@
   "imcontrol_etsted/transform_pipelines/poly3.py": [
    "e28df790eab9fad24bc96df33d9d01afda470339fc9730b370aaf21077c13cee"
   ],
+  "imcontrol_scans/etsted_demo_overview.json": [
+   "37630594cfd80dca38f6c349980c7718032abb9cc765a0a8a419580f35096c19"
+  ],
+  "imcontrol_scans/etsted_demo_sted_closeup.json": [
+   "dba915c182803c0af52db4a11e750ac5a70323b2c9d40cc8cf8707530f7359d8"
+  ],
   "imcontrol_scans/monalisa_demo_confocal.json": [
    "2b95e1daa3cbcbf09934e82f2243264b3f397cb59be41aae0fffd837f3826618",
    "2452ae95f41e22b7b9791e9b9f084b77b63eed334a55f6d780e28ca0128898cf"
@@ -228,7 +234,8 @@
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",
    "86227b8496ec2a5ea6934f06b600a713a0e1730098a7d53126d3472de1839e04",
-   "bc58437fdf4c0ba362b2f869a168a39c3b3e47daffc264526085b5158a1d9878"
+   "bc58437fdf4c0ba362b2f869a168a39c3b3e47daffc264526085b5158a1d9878",
+   "a8b86e1f04ea3a194f70fd6b1a8c6634b33b624df2bc240e407927959eff8f65"
   ],
   "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
    "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b"

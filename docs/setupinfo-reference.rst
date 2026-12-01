@@ -417,6 +417,11 @@ Key fields:
   `scanEngines`_; omitted, the NI-DAQ. The Advanced and SimplePointScan panels
   build sampled waveforms and need a streaming engine; a name the setup does
   not have stops the setup from loading.
+* ``defaultScan``: a saved scan (a file the Scan panel's **Save** writes) the
+  Scan panel opens with when it has no scan of its own saved for this setup:
+  a file name in the user's ``imcontrol_scans`` folder (then the shipped
+  one), or a path; omitted, the panel's own defaults. A scan saved for the
+  setup wins over it. The etSTED demo opens on ``etsted_demo_overview.json``.
 * ``simplePointScan``: Optional options for the ``SimplePointScan`` panel; every key is optional:
 
   * ``objectiveNA``: sets the pixel slider's finest end to the confocal Nyquist pixel, shortest selected wavelength / (8 · NA);

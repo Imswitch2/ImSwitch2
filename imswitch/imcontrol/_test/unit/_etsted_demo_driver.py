@@ -37,6 +37,12 @@ def main(out):
     lasers.setLaserActive('775 (STED)', False)
     scan = controller.controllers['Scan']
     params = scan.getScanParameters()
+    opened = params['digitalParameterDict']
+    files['opened_with'] = {
+        'axis_length': params['analogParameterDict']['axis_length'][:2],
+        'axis_step_size': params['analogParameterDict']['axis_step_size'][:2],
+        'lines_on': sorted(n for n, on in (opened.get('linestep_enable') or {}).items() if any(on)),
+    }
     params['analogParameterDict'].update({k: list(v) for k, v in SCAN.items()})
     # The overview reads the lasers as set (no laser lines in the scan).
     digital = params['digitalParameterDict']

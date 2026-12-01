@@ -647,6 +647,12 @@ class ScanInfo:
     state until the user creates one. Run defaults include ``defaultScanType``,
     ``defaultLateralStepUm``, ``defaultZScanLengthUm`` and ``defaultZStepUm``. """
 
+    defaultScan: Optional[str] = None
+    """ A saved scan (a scan file, as the Scan panel's Save writes it) the
+    Scan panel opens with when it has no scan of its own saved for this
+    setup: a file name in the user's ``imcontrol_scans`` folder (then the
+    shipped one), or a path. ``null``/omitted: the panel's own defaults. """
+
 
 
 @dataclass(frozen=True)

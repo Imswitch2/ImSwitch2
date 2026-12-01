@@ -2076,9 +2076,10 @@ by two arms:
 **The whole experiment, with the Smart Pipeline:**
 
 #. **Register the arms on the beads.**  Switch 488 (EXC) on and snap the
-   camera (Recording panel, HDF5); switch it off, 640 (EXC) on (775 off) and
-   record a confocal scan of the camera's field (e.g. 25.6 µm at 0.1 µm,
-   *Scan once*, HDF5).  In the Transform Calibration panel load the camera
+   camera (Recording panel, HDF5); then record the confocal scan the Scan
+   panel opens with (*Scan once*, HDF5): a 40 x 40 µm overview of the whole
+   cell at 0.1 µm with only the 640 nm line on (``etsted_demo_overview.json``,
+   the setup's ``scan.defaultScan``; the galvos reach +-25 µm).  In the Transform Calibration panel load the camera
    file as the **Moving** image and the scan recording as the **Reference**
    (**File…**, not *Snap*: the scan slot must read *Y, X in µm*), method
    *Beads*, and save as ``cam_to_scan``: it finds the rotation and shift of
@@ -2098,9 +2099,11 @@ by two arms:
 **With the EtSTED panel** (the classic route):
 
 #. **Lasers.**  In the Laser panel set 488 (EXC) to a non-zero power.
-#. **Scan.**  Set the scan the events should get in the Scan panel (a small
-   X x Y scan with the APD ticked; 640 and 775 on for STED), but do not
-   press Start.
+#. **Scan.**  Set the scan the events should get in the Scan panel: **Load
+   Scan** ``etsted_demo_sted_closeup.json`` (2 x 2 µm at 20 nm, the 640 and
+   775 nm lines on, 775 at 50 %: 175 mW), but do not press Start.  The panel
+   recentres the scan it holds on each event, so a large one (the overview)
+   would run out of the galvos' range near the field's edge.
 #. **EtSTED panel.**  Press **Load scan parameters** (the box summarises the
    scan).  Pick the *dff_event* analysis pipeline and press **Load pipeline**;
    the six fields are its parameters (see the header of

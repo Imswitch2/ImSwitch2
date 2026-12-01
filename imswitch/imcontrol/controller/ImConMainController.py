@@ -349,6 +349,10 @@ class ImConMainController(MainController):
         self.__guiLayoutStateAdapter = _GuiLayoutStateAdapter(self.__mainView)
         getWidgetStatePersistence().register('GuiLayout', self.__guiLayoutStateAdapter)
 
+        # The setup's default scan (scan.defaultScan), before the saved
+        # states: a scan saved for this setup wins over it.
+        self._applyDefaultScan()
+
         # Auto-restore widget states after all controllers are ready
         try:
             restoreWarnings = []
@@ -386,6 +390,30 @@ class ImConMainController(MainController):
             self._thread.started.connect(self._serverWorker.run)
             self._thread.finished.connect(self._serverWorker.stop)
             self._thread.start()
+
+    def _applyDefaultScan(self):
+        """Open the Scan panel on the setup's ``scan.defaultScan``: a file in
+        the user's ``imcontrol_scans`` folder, else the shipped one, or a
+        path. Logged and skipped when it cannot be read."""
+        name = getattr(getattr(self.__setupInfo, 'scan', None), 'defaultScan', None)
+        scan = self.controllers.get('Scan')
+        if not name or scan is None or not callable(getattr(scan, 'loadScanParamsFromFile', None)):
+            return
+        from imswitch.imcommon.model import dirtools
+        name = os.path.expanduser(str(name))
+        candidates = [name] if os.path.isabs(name) else [
+            os.path.join(folder, 'imcontrol_scans', name + suffix)
+            for folder in (dirtools.UserFileDirs.Root, dirtools.DataFileDirs.UserDefaults)
+            for suffix in ('', '.json')]
+        path = next((c for c in candidates if os.path.isfile(c)), None)
+        if path is None:
+            self.__logger.warning(f'The setup\'s default scan {name!r} was not found '
+                                  f'(looked in {", ".join(candidates)}).')
+            return
+        try:
+            scan.loadScanParamsFromFile(path)
+        except Exception as error:
+            self.__logger.warning(f'The setup\'s default scan {path} could not be loaded: {error}')
 
     def _armStartupReferenceDialog(self):
         positionerController = self.controllers.get('Positioner')

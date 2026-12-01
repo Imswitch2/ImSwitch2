@@ -1,0 +1,144 @@
+{
+  "controller": "ScanControllerAdvanced",
+  "scanWidgetType": "Advanced",
+  "analogParameterDict": {
+    "target_device": [
+      "X",
+      "Y",
+      "Z"
+    ],
+    "axis_length": [
+      2.0,
+      2.0,
+      1.0
+    ],
+    "axis_step_size": [
+      0.02,
+      0.02,
+      1.0
+    ],
+    "axis_centerpos": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "axis_startpos": [
+      [
+        0.0
+      ],
+      [
+        0.0
+      ],
+      [
+        0.0
+      ]
+    ],
+    "scan_dim_target_device": [
+      "X",
+      "Y",
+      "None"
+    ],
+    "sequence_time": 2e-05,
+    "phase_delay": 0.0
+  },
+  "digitalParameterDict": {
+    "target_device": [
+      "488 (EXC)",
+      "640 (EXC)",
+      "775 (STED)"
+    ],
+    "n_linesteps": 1,
+    "Nx": 100,
+    "Ny": 100,
+    "linestep_enable": {
+      "488 (EXC)": [
+        false
+      ],
+      "640 (EXC)": [
+        true
+      ],
+      "775 (STED)": [
+        true
+      ]
+    },
+    "pulse_starts_s": {
+      "488 (EXC)": [
+        [
+          0.0
+        ]
+      ],
+      "640 (EXC)": [
+        [
+          0.0
+        ]
+      ],
+      "775 (STED)": [
+        [
+          0.0
+        ]
+      ]
+    },
+    "pulse_ends_s": {
+      "488 (EXC)": [
+        [
+          2e-05
+        ]
+      ],
+      "640 (EXC)": [
+        [
+          2e-05
+        ]
+      ],
+      "775 (STED)": [
+        [
+          2e-05
+        ]
+      ]
+    },
+    "sequence_time": 2e-05,
+    "advanced_mode": true,
+    "linestep_power_percent": {
+      "488 (EXC)": [
+        100.0
+      ],
+      "640 (EXC)": [
+        100.0
+      ],
+      "775 (STED)": [
+        50.0
+      ]
+    },
+    "linestep_power_enabled": {
+      "488 (EXC)": true,
+      "640 (EXC)": true,
+      "775 (STED)": true
+    },
+    "intra_pixel_positioner_movement": false,
+    "positioner_target_device": [],
+    "positioner_linestep_enable": {},
+    "positioner_movement_starts_s": {},
+    "positioner_movement_ends_s": {},
+    "positioner_step_size_um": {},
+    "advanced_program_mode": "timing",
+    "advanced_sequence_rows": [
+      []
+    ],
+    "line_program_devices_enabled": false,
+    "advanced_device_lock_master": {
+      "488 (EXC)": false,
+      "640 (EXC)": false,
+      "775 (STED)": false
+    },
+    "advanced_device_lock_target": {}
+  },
+  "positionersScan": [
+    "X",
+    "Y",
+    "None"
+  ],
+  "mode": {
+    "repeatEnabled": false,
+    "progressEnabled": true
+  },
+  "timingPolicy": "advanced-compatible-v1"
+}
