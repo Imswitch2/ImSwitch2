@@ -1017,6 +1017,11 @@ next frame, so a single jump does not hold the lock.
   the lock lost (and again before each next tile while it stays lost), see
   :doc:`tiling`.  Nothing else relocks a lost lock.
 
+In either **Holding** or **Lost**, **Clear lock** abandons the current lock
+and its saved setpoint and reference for this actuator. It returns to **Unlocked**
+without moving Z, and retains calibration, PI gains and settings. Unlike an
+ordinary unlock, the cleared lock cannot be re-engaged from the saved state.
+
 **While relocking**  (needs the calibration)
 
 - Z is stepped toward the setpoint, at most *Step* [0.5 µm] at a time.

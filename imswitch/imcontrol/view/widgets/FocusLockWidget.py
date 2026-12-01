@@ -170,8 +170,7 @@ class FocusLockWidget(Widget):
         buttonRow.addWidget(self.focusActuatorButton)
         focusLayout.addLayout(buttonRow)
 
-        # Rows 2-3: state, why and Re-lock. Always visible, so Re-lock is there
-        # exactly when needed.
+        # Rows 2-3: state, why and lock recovery / clearing actions.
         focusLayout.addLayout(self._buildStatusLine())
 
         # Everything that is set up once lives in the settings window behind the
@@ -307,7 +306,7 @@ class FocusLockWidget(Widget):
             QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
 
     def _buildStatusLine(self):
-        """State, confidence, the reason and Re-lock."""
+        """State, confidence, the reason and recovery / clearing actions."""
         self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                           QtWidgets.QSizePolicy.Preferred)
         self.lockStateLabel.setWordWrap(True)
@@ -327,11 +326,17 @@ class FocusLockWidget(Widget):
             'Step Z back toward the kept setpoint in bounded steps (needs a '
             'calibration), then lock again.')
         self.relockButton.setEnabled(False)
+        self.clearLockButton = guitools.BetterPushButton('Clear lock')
+        self.clearLockButton.setToolTip(
+            'Abandon the held or lost lock and forget its saved setpoint and spot '
+            'reference without moving Z. Keep calibration, gains and settings.')
+        self.clearLockButton.setEnabled(False)
 
         line = QtWidgets.QHBoxLayout()
         line.setSpacing(_SPACING)
         line.addWidget(self.lockStateLabel, 1)
         line.addWidget(self.relockButton)
+        line.addWidget(self.clearLockButton)
         detail = QtWidgets.QHBoxLayout()
         detail.setSpacing(_SPACING)
         detail.addWidget(self.confidenceLabel)
@@ -836,7 +841,11 @@ class FocusLockWidget(Widget):
             text = ''
         if self.reasonLabel.text() != text:
             self.reasonLabel.setText(text)
+        self._setLockActions(state)
+
+    def _setLockActions(self, state):
         self.relockButton.setEnabled(state in ('lost', 'holding', 'paused'))
+        self.clearLockButton.setEnabled(state in ('lost', 'holding'))
 
     def setFocusCameraSettings(self, detectorName, detectorModel, detectorParameters,
                                detectorActions, supportedBinnings, roiInfos,
@@ -1023,6 +1032,7 @@ class FocusLockWidget(Widget):
         text, colour = self._LOCK_STATE_DISPLAY.get(state, (state, 'gray'))
         self.lockStateLabel.setText(text)
         self.lockStateLabel.setStyleSheet(f'color: {colour};')
+        self._setLockActions(state)
 
     _LOCK_STATE_DISPLAY = {
         'unlocked': ('Unlocked', 'gray'),

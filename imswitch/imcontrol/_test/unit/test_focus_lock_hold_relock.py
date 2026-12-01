@@ -388,3 +388,43 @@ def test_nonblocking_relock_times_out_without_camera_estimates(rig):
     FocusLockController.update(rig.ctrl)
     assert rig.state() == 'lost'
     assert engine.relockDiagnostics()['finalReason'] == 'relock timed out'
+
+
+@pytest.mark.parametrize('state', ['holding', 'lost'])
+def test_clear_lock_forgets_setpoint_and_saved_reference_without_moving(rig, state):
+    engine = rig.lock()
+    engine.setHoldSettings(5, .5)
+    rig.frames(2 if state == 'holding' else 10, amp=0)
+    assert rig.state() == state
+    ctrl = rig.ctrl
+    z, moves = rig.z, list(rig.moves)
+    # The current actuator's settings must be retained, and other entries untouched.
+    flq.save_lock_state('sim-setup', 'other', {'setPoint': 42.})
+    ctrl._widget.focusLockGraph.lineLock = object()
+    ctrl._onClearLockClicked()
+    assert rig.state() == 'unlocked'
+    assert not ctrl._widget.lockButton.isChecked()
+    assert ctrl._widget.lockButton.label == 'Lock'
+    assert ctrl._widget.focusLockGraph.lineLock is None
+    assert not ctrl._widget.quality[-1]['reasons']
+    assert engine.setPoint is None and engine.reference is None
+    assert engine.pxPerUm == rig.pxPerUm
+    assert ctrl.__dict__.get('pi') is None and ctrl.lockPosition is None
+    assert not ctrl._storedLockAvailable
+    saved = flq.load_lock_state('sim-setup', 'Z')
+    assert saved['setPoint'] is None and saved['reference'] is None
+    assert saved['pxPerUm'] == rig.pxPerUm and saved['hold']['holdTimeoutS'] == .5
+    assert flq.load_lock_state('sim-setup', 'other')['setPoint'] == 42.
+    with pytest.raises(RuntimeError, match='no stored setpoint'):
+        ctrl.reengagePreviousFocusLock()
+    assert set(rig.frames(10)) == {'unlocked'}
+    assert rig.z == z and rig.moves == moves
+    rig.lock()
+    assert rig.state() == 'locked' and engine.setPoint is not None
+
+
+def test_clear_lock_action_does_not_clear_active_lock(rig):
+    engine = rig.lock()
+    setpoint = engine.setPoint
+    rig.ctrl._onClearLockClicked()
+    assert rig.state() == 'locked' and engine.setPoint == setpoint

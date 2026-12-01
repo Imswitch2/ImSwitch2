@@ -2036,6 +2036,7 @@ class FocusLockController(ImConWidgetController):
         if getattr(widget, 'relockButton', None) is None:
             return
         widget.relockButton.clicked.connect(self._onRelockClicked)
+        widget.clearLockButton.clicked.connect(self._onClearLockClicked)
         widget.reengageButton.clicked.connect(self._onReengageClicked)
         widget.sigRobustnessSettingsChanged.connect(self._onRobustnessSettingsEdited)
 
@@ -2074,6 +2075,10 @@ class FocusLockController(ImConWidgetController):
     def _onRelockClicked(self):
         if self.focusLockState() in (STATE_LOST, STATE_HOLDING, STATE_PAUSED):
             self.startRelock()
+
+    def _onClearLockClicked(self):
+        if self.focusLockState() in (STATE_HOLDING, STATE_LOST):
+            self.unlockFocus(forget=True)
 
     def _onReengageClicked(self):
         try:
@@ -2144,8 +2149,8 @@ class FocusLockController(ImConWidgetController):
         except Exception:
             pass
 
-    def unlockFocus(self):
-        if self.locked:
+    def unlockFocus(self, *, forget=False):
+        if self.locked or forget:
             self.locked = False
             self._lastPIUpdate = None
             self._clearPendingCorrection()
@@ -2155,18 +2160,31 @@ class FocusLockController(ImConWidgetController):
         self._removeLockLine()
         # An explicit unlock also abandons a reacquisition in flight, and stops
         # the scan handler from re-engaging a lock the user has since dropped.
-        # It also ends holding / lost / paused / relocking (setpoint and
-        # reference stay stored for an explicit "re-engage previous lock").
+        # It also ends holding / lost / paused / relocking. Ordinary unlock
+        # keeps the setpoint and reference; Clear lock explicitly forgets them.
         engine = self.__dict__.get('_flEngine')
         if engine is not None:
             wasRelocking = engine.mode == flq.RELOCKING
-            engine.disengage()
-            if wasRelocking:
+            engine.disengage(forget=forget)
+            if wasRelocking and not forget:
                 self._completeResume('failed', 'unlocked by the user')
         self._suspendedLock = False
         self._preScanSetPoint = None
         self._reacquireFailed = False
+        if forget:
+            self.__dict__.pop('pi', None)
+            self.lockPosition = None
+            self._completeResume('unlocked')
+            sync = self._resumeSyncState()
+            with sync['lock']:
+                sync['reason'] = ''
+            # Replace only this actuator's saved lock with settings-only state.
+            self._storedLockAvailable = False
+            self._saveLockState()
+            self._syncRobustnessControls()
         self._endReacquire()
+        if forget:
+            self._publishRobustness()
 
     def toggleFocus(self):
         if not self.focusCameraAcquisitionActive():

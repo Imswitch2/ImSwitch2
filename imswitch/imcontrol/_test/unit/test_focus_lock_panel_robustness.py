@@ -363,3 +363,14 @@ def test_directed_recovery_settings_are_editable_and_sync_without_echo(qtbot):
     assert widget.recoveryMaxAttemptsEdit.value() == 2
     assert widget.recoveryToleranceEdit.value() == 10.
     assert not widget.recoveryAutoBox.isChecked()
+
+
+def test_clear_lock_is_available_only_when_holding_or_lost(qtbot):
+    widget = _shown(qtbot, 420, 900)
+    assert widget.clearLockButton.isVisible()
+    assert not widget.settingsDialog.isAncestorOf(widget.clearLockButton)
+    for state in ('unlocked', 'locked', 'holding', 'lost', 'paused', 'relocking',
+                  'suspended', 'reacquiring', 'reacquire-failed', 'unlocked'):
+        widget.setLockState(state)
+        assert widget.clearLockButton.isEnabled() == (state in ('holding', 'lost'))
+    assert widget.minimumSizeHint().width() <= 335

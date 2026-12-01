@@ -891,13 +891,18 @@ class FocusLockEngine:
         self.setPoint = float(setPoint)
         self._resetLoop()
 
-    def disengage(self):
-        """User unlock: nothing is held or lost any more. Reference, setpoint
-        and calibration stay for an explicit re-engage."""
-        self.lost = False
+    def disengage(self, *, forget=False):
+        """User unlock; optionally forget the lock instead of keeping it for
+        explicit re-engage. Calibration and settings are independent of it."""
         self.lostReason = ''
-        self.relock = None
         self._resetLoop()
+        if forget:
+            self.setPoint = None
+            self.reference = None
+            self.lastVerdict = None
+            self.lastRelockResult = ''
+            self.clearRelockDiagnostics()
+            self._snapshot = {}
 
     def _resetLoop(self):
         self.offsetFromGoodUm = 0.0

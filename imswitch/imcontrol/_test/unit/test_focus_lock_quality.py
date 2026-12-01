@@ -1198,3 +1198,35 @@ def test_auto_recovery_never_interrupts_successful_hold_resume():
     assert engine.lockedFrame(_f(), 150., .2) == 'hold'
     assert engine.lockedFrame(_f(), 150., .3) == 'resume'
     assert engine.mode == flq.LOCKED and engine.relock is None
+
+
+def test_clear_lock_forgets_lock_but_keeps_calibration_settings_and_live_frame():
+    engine = _engine_with_reference()
+    engine.limits.recoveryEnabled = True
+    engine.beginRelock(1.)
+    frame = _f(centroid=130., correlationPosition=130., peakPosition=130.)
+    engine.observe(frame, 130.)
+    engine.relockFrame(frame, 130., 1.1)
+    engine.lastRelockResult = 'failed: previous relock'
+    engine.markLost('relock failed')
+    limits, hold = engine.limits, engine.supervisorSettings
+    engine.disengage(forget=True)
+    assert engine.setPoint is None and engine.reference is None
+    assert not engine.lost and not engine.lostReason and engine.relock is None
+    assert engine.lastVerdict is None and not engine.lastRelockResult
+    assert not engine.relockDiagnostics()['frames']
+    assert engine.offsetFromGoodUm == 0.
+    assert engine.pxPerUm == 20. and engine.limits is limits
+    assert engine.supervisorSettings is hold and engine.lastFeatures is frame
+    state = engine.toState()
+    assert state['setPoint'] is None and state['reference'] is None
+    assert state['limits']['recoveryEnabled']
+
+
+def test_ordinary_disengage_keeps_the_lock_for_reengage():
+    engine = _engine_with_reference()
+    reference = engine.reference
+    engine.markLost('test failure')
+    engine.disengage()
+    assert not engine.lost and engine.setPoint == 150.
+    assert engine.reference is reference
