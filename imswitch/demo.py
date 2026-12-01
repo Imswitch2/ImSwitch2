@@ -36,8 +36,6 @@ DEMOS = (
          ('etsted_advanced_mock_setup.json',)),
     Demo('flim', 'Point scanning with a simulated time tagger: lifetime imaging.',
          ('galvo_flim_mock_scan_setup.json',)),
-    Demo('lightsheet', 'Light sheet (Snouty) with setup modes and smart modes.',
-         ('example_snouty_smart_modes.json',)),
 )
 
 

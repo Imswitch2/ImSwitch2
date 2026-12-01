@@ -52,6 +52,12 @@
   "imcontrol_etsted/transform_pipelines/poly3.py": [
    "e28df790eab9fad24bc96df33d9d01afda470339fc9730b370aaf21077c13cee"
   ],
+  "imcontrol_scans/monalisa_demo_confocal.json": [
+   "2b95e1daa3cbcbf09934e82f2243264b3f397cb59be41aae0fffd837f3826618"
+  ],
+  "imcontrol_scans/monalisa_demo_resolft.json": [
+   "36f1536b878d8d2523c2c05f3c9cec2f29858ed3fcd07de4eb6ed01472d2e897"
+  ],
   "imcontrol_setups/bead_psf_processor.json": [
    "3b6e309534e83cb40f49d753de90022ae433d9d95eedc88a561f57e877b917b8"
   ],
@@ -210,7 +216,8 @@
    "5fa264995d139a0286dcfbb6432dabf7cfad3737a48139b80ac35bed008acdd6",
    "8e574e3c89787e695f87e224c821d147e83b9614429df4d45952ae6a7d89a12b",
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
-   "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
+   "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25",
+   "430ded75af6c425b9d81b9a5727050b501724b1ead4841c559545b28c9992e4b"
   ],
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",
@@ -237,7 +244,8 @@
    "450a141133b194c18834be60e67bf14b7fae640f8930a6b22103864e9463c6c1",
    "70327dea05411b3c9b822a9e68d5ad8959719b1341f2d81a735391a400ea8fa8",
    "75d49bcb2f52676f35a7f485a6a026f36ba4c6e1d341c0aa0bf8c544c758b1e4",
-   "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
+   "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb",
+   "6fa4e2b21dfa983992359cff6a174dc9592075b719d8f0a366655bc5bce48b36"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"

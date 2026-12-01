@@ -161,6 +161,34 @@ def test_mock_camera_draws_triggered_frames_in_scan_order():
     assert np.corrcoef(live.ravel(), expected.ravel())[0, 1] > 0.9
 
 
+def test_a_triggered_camera_shows_its_newest_triggered_frame():
+    """The camera's latest frame during a scan is the newest frame its
+    triggers exposed, lit by the scan's pulses -- not a look at the sample
+    between them, where the lasers are off (a MoNaLISA scan looked dark in
+    the live view; reported 2026-12-01). Looking does not take the frames."""
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', SHAPE[1])
+    camera.setPropertyValue('subarray_vsize', SHAPE[0])
+    lattice = _lattice(excitation=['488'])
+    source = MockLatticeFrames(lattice, PIXEL_UM, seed=1)
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 2)
+    lit = FrameConditions(stage_um=(0.36, 0.0), readout=1.0)
+    source.setScan([], conditions=[FrameConditions(stage_um=(0.0, 0.0), readout=1.0), lit])
+    assert source.latestFrame(SHAPE) is None          # before any trigger: none
+    camera.mockTrigger(2)
+    latest = camera.getLast()
+    expected = lattice.expected_counts(SHAPE, PIXEL_UM, conditions=lit)
+    assert np.corrcoef(latest.ravel(), expected.ravel())[0, 1] > 0.9
+    frames, _ = camera.getFrames()                      # every frame, in order
+    assert len(frames) == 2
+    first = lattice.expected_counts(SHAPE, PIXEL_UM, conditions=source._conditions[0])
+    assert np.corrcoef(frames[0].ravel(), first.ravel())[0, 1] > 0.9
+    # Taken: the newest is still the last one exposed.
+    assert np.corrcoef(camera.getLast().ravel(), expected.ravel())[0, 1] > 0.9
+
+
 def test_mock_readout_time_is_seconds_and_follows_the_roi_height():
     camera = MockHamamatsu()
     assert camera.getPropertyValue('timing_readout_time')[0] == pytest.approx(0.01)

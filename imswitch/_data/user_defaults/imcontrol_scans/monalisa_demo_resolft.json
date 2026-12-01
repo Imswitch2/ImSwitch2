@@ -1,0 +1,241 @@
+{
+  "controller": "ScanControllerSimpleMoNaLISA",
+  "scanWidgetType": "Advanced",
+  "analogParameterDict": {
+    "target_device": [
+      "X",
+      "Y",
+      "Z"
+    ],
+    "axis_length": [
+      0.72,
+      0.72,
+      1.0
+    ],
+    "axis_step_size": [
+      0.04,
+      0.04,
+      1.0
+    ],
+    "axis_centerpos": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "axis_startpos": [
+      [
+        0.0
+      ],
+      [
+        0.0
+      ],
+      [
+        0.0
+      ]
+    ],
+    "scan_dim_target_device": [
+      "X",
+      "Y",
+      "None"
+    ],
+    "sequence_time": 0.0103,
+    "phase_delay": 0.0
+  },
+  "digitalParameterDict": {
+    "target_device": [
+      "488 (OFF)",
+      "405 (ON)",
+      "488 (EXC)",
+      "Camera"
+    ],
+    "n_linesteps": 1,
+    "Nx": 18,
+    "Ny": 18,
+    "linestep_enable": {
+      "488 (OFF)": [
+        true
+      ],
+      "405 (ON)": [
+        true
+      ],
+      "488 (EXC)": [
+        true
+      ],
+      "Camera": [
+        true
+      ]
+    },
+    "pulse_starts_s": {
+      "488 (OFF)": [
+        [
+          0.0012000000000000001
+        ]
+      ],
+      "405 (ON)": [
+        [
+          0.0001
+        ]
+      ],
+      "488 (EXC)": [
+        [
+          0.0033
+        ]
+      ],
+      "Camera": [
+        [
+          0.0033
+        ]
+      ]
+    },
+    "pulse_ends_s": {
+      "488 (OFF)": [
+        [
+          0.0032
+        ]
+      ],
+      "405 (ON)": [
+        [
+          0.0011
+        ]
+      ],
+      "488 (EXC)": [
+        [
+          0.0043
+        ]
+      ],
+      "Camera": [
+        [
+          0.0043
+        ]
+      ]
+    },
+    "sequence_time": 0.0103,
+    "advanced_mode": true,
+    "linestep_power_percent": {
+      "488 (OFF)": [
+        100.0
+      ],
+      "405 (ON)": [
+        100.0
+      ],
+      "488 (EXC)": [
+        100.0
+      ],
+      "Camera": [
+        100.0
+      ]
+    },
+    "linestep_power_enabled": {
+      "488 (OFF)": true,
+      "405 (ON)": true,
+      "488 (EXC)": true,
+      "Camera": true
+    },
+    "intra_pixel_positioner_movement": false,
+    "positioner_target_device": [],
+    "positioner_linestep_enable": {},
+    "positioner_movement_starts_s": {},
+    "positioner_movement_ends_s": {},
+    "positioner_step_size_um": {},
+    "advanced_program_mode": "timing",
+    "advanced_sequence_rows": [
+      []
+    ],
+    "line_program_devices_enabled": true,
+    "advanced_device_lock_master": {
+      "488 (OFF)": false,
+      "405 (ON)": false,
+      "488 (EXC)": false,
+      "Camera": false
+    },
+    "advanced_device_lock_target": {}
+  },
+  "positionersScan": [
+    "X",
+    "Y",
+    "None"
+  ],
+  "mode": {
+    "repeatEnabled": false,
+    "progressEnabled": true
+  },
+  "timingPolicy": "advanced-compatible-v1",
+  "cloak": {
+    "type": "SimpleMoNaLISA",
+    "page": "simple",
+    "monalisa": {
+      "schemaVersion": 1,
+      "profileId": "default",
+      "modeId": "resolft",
+      "profileFingerprint": "f9200def89b57f2002c6fa024cea7ba408cfdcbbc6c5429c5bc9d8aae98b08f1",
+      "profileSnapshot": {
+        "label": "Default",
+        "defaultMode": "resolft",
+        "steps": [
+          {
+            "id": "on",
+            "label": "ON",
+            "role": "on",
+            "ttlDevices": [
+              "405 (ON)"
+            ],
+            "defaultDurationMs": 1.0,
+            "durationEditable": true
+          },
+          {
+            "id": "off",
+            "label": "OFF",
+            "role": "off",
+            "ttlDevices": [
+              "488 (OFF)"
+            ],
+            "defaultDurationMs": 2.0,
+            "durationEditable": true
+          },
+          {
+            "id": "readout",
+            "label": "Readout",
+            "role": "readout",
+            "ttlDevices": [
+              "488 (EXC)",
+              "Camera"
+            ],
+            "defaultDurationMs": 1.0,
+            "durationEditable": false
+          }
+        ],
+        "modes": {
+          "resolft": {
+            "label": "RESOLFT",
+            "enabledSteps": [
+              "on",
+              "off",
+              "readout"
+            ]
+          },
+          "confocal": {
+            "label": "Confocal",
+            "enabledSteps": [
+              "on",
+              "readout"
+            ]
+          }
+        },
+        "scanExtentSource": "ulens",
+        "lateralGeometryMode": "coupled"
+      },
+      "acquisitionContext": {
+        "sampleRateHz": 100000.0,
+        "interPulseDelayMs": 0.1,
+        "readoutPulseTimeMs": 1.0,
+        "cameraReadoutTimeMs": 6.0,
+        "cameraReadoutSource": "setup default",
+        "ulens": {
+          "effectivePeriodUm": 0.72,
+          "sourceKind": "setup",
+          "sourceId": "simpleMoNaLISA.ulensPeriodUm"
+        }
+      }
+    }
+  }
+}

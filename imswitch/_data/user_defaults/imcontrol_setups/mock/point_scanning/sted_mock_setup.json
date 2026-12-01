@@ -159,7 +159,6 @@
     "Recording",
     "Image",
     "Laser",
-    "Positioner",
     "Scan"
   ],
   "processing": {

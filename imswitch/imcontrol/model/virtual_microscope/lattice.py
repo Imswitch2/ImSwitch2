@@ -566,6 +566,18 @@ class MockLatticeFrames:
             frames.append(self._render(shape, conditions, bleach=scanned))
         return frames
 
+    def latestFrame(self, shape, pending: int = 0) -> Optional[np.ndarray]:
+        """The newest frame the scan has triggered, as a camera shows its
+        latest frame: ``pending`` triggers have come since the frames were
+        last taken (:meth:`nextFrames`). Rendered for a look -- it neither
+        takes the frame nor lets its light act again; None before any."""
+        with self._lock:
+            index = min(self._cursor + max(0, int(pending)), len(self._conditions)) - 1
+            if index < 0:
+                return None
+            conditions = self._conditions[index]
+        return self._render(shape, conditions)
+
     def liveFrame(self, shape, advance: bool = False, exposure_s=None) -> np.ndarray:
         """A live frame; ``advance`` lets its light switch the emitters (a
         frame the camera took, not a look at the last one)."""

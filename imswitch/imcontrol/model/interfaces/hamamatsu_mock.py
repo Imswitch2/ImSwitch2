@@ -241,8 +241,21 @@ class MockHamamatsu:
 
     def getLast(self):
         frame_x, frame_y = self.frame_x, self.frame_y
-        if self.mock_frame_source is not None:
-            return self._mock_live_frame(self.mock_frame_source, (frame_y, frame_x))
+        source = self.mock_frame_source
+        if source is not None:
+            latest = getattr(source, 'latestFrame', None)
+            if int(self.properties.get('trigger_source', 1)) != 1 and callable(latest):
+                # Triggered by a scan: the latest frame is the newest one the
+                # triggers exposed (lit by the scan's pulses), not a look at
+                # the sample between them -- the lasers are off there, and a
+                # MoNaLISA scan looked dark (reported 2026-12-01). getFrames
+                # still takes every frame, in order.
+                with self._mock_trigger_lock:
+                    pending = self._mock_pending_frames
+                frame = latest((frame_y, frame_x), pending)
+                if frame is not None:
+                    return frame
+            return self._mock_live_frame(source, (frame_y, frame_x))
         hc_data = HMockCamData(frame_x * frame_y, self.mock_data_max_value)
         return np.reshape(hc_data.getData(), (frame_y, frame_x))
 
