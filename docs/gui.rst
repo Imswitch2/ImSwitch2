@@ -2078,9 +2078,13 @@ by two arms:
 #. **Register the arms on the beads.**  Switch 488 (EXC) on and snap the
    camera (Recording panel, HDF5); switch it off, 640 (EXC) on (775 off) and
    record a confocal scan of the camera's field (e.g. 25.6 µm at 0.1 µm,
-   *Scan once*, HDF5).  In the Transform Calibration panel, method *Beads*,
-   give the two files and save as ``cam_to_scan``: it finds the rotation and
-   shift of the camera (about 30 beads pair up).
+   *Scan once*, HDF5).  In the Transform Calibration panel load the camera
+   file as the **Moving** image and the scan recording as the **Reference**
+   (**File…**, not *Snap*: the scan slot must read *Y, X in µm*), method
+   *Beads*, and save as ``cam_to_scan``: it finds the rotation and shift of
+   the camera (about 30 beads pair up).  A transform fitted against the
+   APD's live image instead ends in APD pixels and cannot drive a scan; see
+   *Which transform does a scan need?* under :ref:`transform-calibration`.
 #. **The cell.**  The confocal recording is also the overview the pipeline
    segments the cell from (smoothed until the filaments merge into the cell's
    area, thresholded, holes filled, beads dropped by size).
@@ -2660,6 +2664,29 @@ Calibration** on any setup (``TransformCalibration`` in a setup's
 ``availableWidgets`` docks it at startup; without the Image panel the
 calibrations from files still work, only live *Snap* and *Apply* are off).
 It replaces the former **Hardware → Camera → scan calibration…** window.
+
+*Which transform does a scan need?* A transform is labelled with where its
+points come from and where they land. A pipeline's ``run-scan`` step moves
+the scanner, so it takes points that land in the scanner's micrometres
+(``scanner:galvo``); a stage move takes ``stage:<name>``. Where a fit lands
+is decided by the **Reference** image:
+
+* a **scan recording** written by the Recording panel (HDF5 or Zarr) carries
+  the scan's geometry -- axes, step, centre -- so the fit maps camera pixels
+  into scan micrometres: ``detector:<camera>`` → ``scanner:galvo``. This is
+  the one a scan needs;
+* a **Snap** of the point detector's live image, or a plain image file
+  (TIFF, NPY, PNG), brings only pixels, so the fit maps pixels to pixels:
+  ``detector:<camera>`` → ``detector:<reference>``. It is right for laying
+  one image over the other and for two cameras, and it cannot drive a scan:
+  a pixel of the scan image is a place only through the geometry of the scan
+  that made it.
+
+A pipeline that names a pixels-to-pixels transform before ``run-scan`` is
+refused when it is checked, with ``'<step>' writes 'detector:<name>', but
+'run-scan' takes 'scanner:galvo'``. The remedy is not to edit the frame name
+but to fit again with a scan recording as the Reference (steps below); the
+Reference slot then reads *Y, X in µm* instead of *pixels*.
 
 The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
 *Transform* (model, fit, result, checks) → *Save / use*.
