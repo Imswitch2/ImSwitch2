@@ -59,7 +59,9 @@ from typing import Mapping, Optional, Tuple
 
 import numpy as np
 
-from .illumination import Laser, LaserStates, axis_um, laser_light, parse_lasers
+from .illumination import (
+    Laser, LaserStates, axis_um, laser_light, laser_wavelength, parse_lasers,
+)
 from .photophysics import (
     RAYLEIGH_UM, Bleaching, Photophysics, defocus, parse_bleach_half_life,
 )
@@ -76,6 +78,11 @@ CAMERA_SATURATION = 0.3
 #: Readout of a frame that collects ``peakCounts`` (the shipped profile's
 #: 1 ms); a longer readout collects more, as many photons as it reads.
 REFERENCE_READOUT_S = 1e-3
+#: Side of the field the lasers light, µm (``illuminatedFieldUm``): a
+#: calibrated laser's power over it is the intensity at the pattern's maxima
+#: (the foci, the OFF maxima) -- the intensities published MoNaLISA
+#: protocols state, which their pulse lengths are matched to.
+ILLUMINATED_FIELD_UM = 40.0
 
 
 @dataclass(frozen=True)
@@ -85,7 +92,9 @@ class Switching:
     Rates are per ms of light at full laser range: ``onPerMs`` switches on
     at an ON focus, ``offPerMs`` is the OFF pattern's dose rate at its
     maxima, and ``readoutPerMs`` switches off at a readout focus while
-    reading out.
+    reading out. For a dye with a switching state model (rsEGFP2) and
+    calibrated lasers, a rate the block does not set is the model's at the
+    laser's calibrated intensity (:meth:`MockLattice.switching_for`).
     """
 
     on: Tuple[Laser, ...]
@@ -93,6 +102,8 @@ class Switching:
     on_per_ms: float = 5.0
     off_per_ms: float = 5.0
     readout_per_ms: float = 0.3
+    #: The rates the block sets itself (``on``, ``off``, ``readout``).
+    given: Tuple[str, ...] = ()
 
     @classmethod
     def from_property(cls, value) -> Optional['Switching']:
@@ -106,6 +117,8 @@ class Switching:
             on_per_ms=float(value.get('onPerMs', cls.on_per_ms)),
             off_per_ms=float(value.get('offPerMs', cls.off_per_ms)),
             readout_per_ms=float(value.get('readoutPerMs', cls.readout_per_ms)),
+            given=tuple(role for role, key in (('on', 'onPerMs'), ('off', 'offPerMs'),
+                                               ('readout', 'readoutPerMs')) if key in value),
         )
         if min(switching.on_per_ms, switching.off_per_ms, switching.readout_per_ms) < 0:
             raise ValueError('mockSample "switching" rates must not be negative')
@@ -168,6 +181,11 @@ class MockLattice:
     residual: float = 0.0
     #: Switching cycles that lose half the emitters (RSFP fatigue); None: none.
     fatigue_cycles: Optional[float] = None
+    #: The switchable dye's state model (rsEGFP2: SMIS's), for switching
+    #: rates from calibrated lasers; None: the ``switching`` rates as given.
+    rsfp: Optional[object] = None
+    #: Side of the lit field, µm (``illuminatedFieldUm``).
+    field_um: float = ILLUMINATED_FIELD_UM
     _foci_cache: dict = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
@@ -181,8 +199,10 @@ class MockLattice:
         ``readNoiseCounts``, ``excitation`` (with ``saturationPower`` and
         ``scatterBackground``), ``switching`` and ``bleachHalfLifeS``. With
         ``switching``, ``switchingResidual`` and ``fatigueCycles`` default to
-        the switchable dye's (rsEGFP2: 7 %, 2100 cycles), ``fluorophore``
-        naming the dye of a specimen that names none.
+        the switchable dye's (rsEGFP2: 2.5 %, about 2000 cycles), ``fluorophore``
+        naming the dye of a specimen that names none; its switching rates come
+        from its state model at the lasers' calibrated intensities over
+        ``illuminatedFieldUm`` (40 µm) where they are calibrated.
         """
         sample = MockSample.from_property(value)
         if sample is None:
@@ -223,7 +243,12 @@ class MockLattice:
             fatigue = value.get('fatigueCycles',
                                 dye.fatigue_cycles if dye is not None else None)
             lattice = replace(lattice, residual=float(residual or 0.0),
-                              fatigue_cycles=None if not fatigue else float(fatigue))
+                              fatigue_cycles=None if not fatigue else float(fatigue),
+                              rsfp=getattr(dye, 'rsfp', None),
+                              field_um=float(value.get('illuminatedFieldUm',
+                                                       ILLUMINATED_FIELD_UM)))
+            if lattice.field_um <= 0:
+                raise ValueError('mockSample "illuminatedFieldUm" must be positive')
             if not 0 <= lattice.residual < 1 or (lattice.fatigue_cycles is not None
                                                   and lattice.fatigue_cycles <= 0):
                 raise ValueError('mockSample "switchingResidual" is 0 to 1 and '
@@ -235,6 +260,47 @@ class MockLattice:
         if lattice.read_noise_counts < 0:
             raise ValueError('mockSample "readNoiseCounts" must not be negative')
         return lattice
+
+    def switching_for(self, states: Optional[LaserStates] = None) -> Optional[Switching]:
+        """The switching rates for the lasers as they are: a rate the block
+        does not set is the dye's state model's (:class:`.RsfpStates`) at its
+        lasers' calibrated intensity at full range -- their power over the lit
+        field -- where every laser of that step has a calibration."""
+        switching = self.switching
+        if switching is None or self.rsfp is None or states is None:
+            return switching
+        rates = {}
+        for role, lasers, rate in (('on', switching.on, self.rsfp.on_rate),
+                                   ('off', switching.off, self.rsfp.off_rate),
+                                   ('readout', self.excitation, self.rsfp.off_rate)):
+            if role in switching.given or not lasers:
+                continue
+            perLaser = [self._rate_at_full(laser, states, rate) for laser in lasers]
+            if all(r is not None for r in perLaser):
+                rates[f'{role}_per_ms'] = sum(perLaser) / len(perLaser)
+        return replace(switching, **rates) if rates else switching
+
+    def _rate_at_full(self, laser: Laser, states, rate) -> Optional[float]:
+        calibrate = getattr(states, 'calibration', None)
+        calibration = calibrate(laser.name) if callable(calibrate) else None
+        wavelength = laser_wavelength(laser, states)
+        if calibration is None or not calibration.max_power_w or not wavelength:
+            return None
+        intensity_w_cm2 = calibration.max_power_w / (self.field_um * 1e-4) ** 2
+        return float(rate(wavelength, intensity_w_cm2))
+
+    def describe_switching(self, states: Optional[LaserStates] = None) -> Optional[str]:
+        """The switching rates a scan runs with, and where they come from."""
+        switching = self.switching_for(states)
+        if switching is None:
+            return None
+        source = ("the dye's switching model (SMIS) at the lasers' calibrated intensities "
+                  f"over {self.field_um:g} um" if switching != self.switching
+                  else 'mockSample "switching"')
+        return (f'Virtual MoNaLISA switching at full laser range: ON {switching.on_per_ms:.3g}/ms, '
+                f'OFF {switching.off_per_ms:.3g}/ms at the OFF maxima, readout '
+                f'{switching.readout_per_ms:.3g}/ms ({source}); {self.residual:.1%} stays on '
+                f'under the OFF light.')
 
     @property
     def off_period(self) -> float:
@@ -486,8 +552,9 @@ class MockLatticeFrames:
     (if they are on) switch them back, from where the last live frame left
     them -- with only the readout laser on, the sample goes dark within a
     few frames, down to the switching residual; with the ON laser on as
-    well it settles where the two balance. The OFF lasers are not used in
-    the live view.
+    well it settles where the two balance. The OFF lasers switch off all but
+    the zeros of their pattern, at the foci: the spots narrow and dim, as
+    far as the ON light lets them (it switches back what they switch off).
     """
 
     #: Exposure of a live frame when the camera does not say, s.
@@ -511,6 +578,8 @@ class MockLatticeFrames:
         #: Share of the emitters on at a focus between live frames (dark-
         #: adapted, an RSFP like rsEGFP2 is on).
         self._liveOn = 1.0
+        #: OFF dose at the OFF maxima the live light has left (0: none).
+        self._liveZeta = 0.0
 
     def setScan(self, positions_um, pixel_um=None, conditions=None) -> None:
         """The frames of the next scan: ``conditions`` per trigger, or just
@@ -594,15 +663,28 @@ class MockLatticeFrames:
         if light is None:
             return replace(rest, exposure_s=exposure)
         readout = float(light[0])
-        switching = self.lattice.switching
+        switching = self.lattice.switching_for(self.states)
         if switching is None:
             return replace(rest, readout=readout, exposure_s=exposure)
         exposure_ms = 1e3 * exposure
         on = laser_light({}, switching.on, 1, unswitched_on=False, states=self.states)
+        off = laser_light({}, switching.off, 1, unswitched_on=False, states=self.states)
         physics = self.lattice.physics
         emitted = float(physics.emission(readout)) if physics is not None else readout
         k_on = switching.on_per_ms * float(on[0]) if on is not None else 0.0
         k_off = switching.readout_per_ms * emitted
+        # The OFF pattern's dose at its maxima grows with its light, and the
+        # ON light switches back what it switched off: d(zeta)/dt = k_pattern
+        # - k_on zeta, settling at k_pattern / k_on (around a zero the
+        # two-state balance k_on / (k_on + k_pattern g) is exp(-zeta g) to
+        # first order). The focus itself sits at a zero.
+        k_pattern = switching.off_per_ms * float(off[0]) if off is not None else 0.0
+        zeta0 = self._liveZeta
+        if k_on * exposure_ms > 1e-9:
+            settled = k_pattern / k_on
+            zeta = settled + (zeta0 - settled) * math.exp(-k_on * exposure_ms)
+        else:
+            zeta = zeta0 + k_pattern * exposure_ms
         start = self._liveOn
         k = k_on + k_off
         if k * exposure_ms > 1e-9:
@@ -614,9 +696,10 @@ class MockLatticeFrames:
             mean = end = start
         if advance:
             self._liveOn = end
+            self._liveZeta = zeta
         residual = self.lattice.residual
         return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean,
-                       exposure_s=exposure)
+                       zeta=0.5 * (zeta0 + zeta), exposure_s=exposure)
 
 
 def _edges(ttl):
@@ -674,7 +757,7 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
     if z is not None:
         z = z[rises] - lattice.sample.focus_um
     readout = laser_light(signalDict, lattice.excitation, n, states=states)
-    switching = lattice.switching
+    switching = lattice.switching_for(states)
     on = off = None
     if switching is not None:
         # A switching pulse the scan does not fire did not happen.

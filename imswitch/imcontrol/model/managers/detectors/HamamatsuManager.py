@@ -405,6 +405,10 @@ class HamamatsuManager(DetectorManager):
         lattice = self._mockFrames.lattice
         if conditions and lattice.excitation and not any(c.readout > 0 for c in conditions):
             self.__logger.warning(unlit_message(lattice.excitation))
+        elif conditions and lattice.switching is not None:
+            description = lattice.describe_switching(self._mockFrames.states)
+            if description:
+                self.__logger.info(description)
         self._mockFrames.setScan([], pixel_um=self.pixelSizeUm[-1],
                                  conditions=conditions or [])
 

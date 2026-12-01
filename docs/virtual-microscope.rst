@@ -247,24 +247,43 @@ is, in the frame-to-frame scheme of the scan: the ON pulses (405 nm) switch
 emitters on (``onPerMs``), the OFF standing waves switch off all but the
 foci (``offPerMs``: the OFF dose sets the resolution), and the readout
 (488 nm) switches off what it reads (``readoutPerMs``) -- a negative
-switcher's photon budget: rsEGFP2 emits about 18 photons per cycle (its
-fluorescence yield over its off-switching yield, 0.30 / 1.65 %; Grotjohann
-et al., eLife 1, e00248 (2012)) -- one or two of them detected -- so more
-readout power or a longer readout soon stops adding signal while the
-background keeps growing. The rates are the instrument's (per ms at full
-laser range), not computed from cross-sections, so that budget is not
-enforced: ``readoutPerMs`` sets how fast the readout uses it up. Readout
-light outside the camera's exposure is not counted. A switchable dye adds:
+switcher's photon budget: rsEGFP2 emits about 20 photons per cycle (its
+fluorescence yield over its off-switching yield, 0.32 / 1.58 %) -- one or
+two of them detected -- so more readout power or a longer readout soon stops
+adding signal while the background keeps growing. Readout light outside the
+camera's exposure is not counted.
+
+**Rates from the dye's switching model.** rsEGFP2 carries the state model of
+SMIS (Bourgeois, *Commun. Biol.* 6, 53 (2023); its rsEGFP2 parameters after
+Woodhouse et al. 2020 and Adam et al. 2022): a fluorescent state in pH
+exchange with a protonated one, two off states (*trans* and a second dark
+one) that absorb at 405 nm (and slightly at 488 nm) and switch back, with
+the extinction coefficients and switching yields of the library. For a
+laser with a power calibration the rate at full range is the model's at its
+calibrated intensity -- its power over the lit field, ``illuminatedFieldUm``
+(40 µm square), taken as the intensity at the pattern's maxima (the foci,
+the OFF maxima), as published MoNaLISA protocols state theirs. The demo's
+lasers then give ON 33/ms (405 nm, 650 W/cm²), OFF 5.7/ms (488 nm,
+650 W/cm²) and readout 2.1/ms (488 nm, 240 W/cm²): a 1 ms ON pulse switches
+everything on, the 2 ms OFF pulse is 11 e-folds, a 1 ms readout reads ~88 %
+of what is on -- the protocol's pulses, matched to the dye. The camera logs
+the rates a scan runs with, and from where. ``onPerMs``, ``offPerMs`` and
+``readoutPerMs`` in the block win over the model; a dye without a model, or
+a laser without a calibration, runs on them (defaults 5, 5 and 0.3).
+A switchable dye adds:
 
 * **switching contrast** -- the OFF light leaves ``switchingResidual`` of the
   emitters on everywhere it falls (back-switching by the OFF light and
   off-state fluorescence): that share reads as the confocal focus, under the
-  RESOLFT one. rsEGFP2: 7 %.
+  RESOLFT one. rsEGFP2: 2.5 %, the model's photostationary share under
+  488 nm alone (its off states absorb a little at 488 nm and switch back);
+  7-8 % has been reported in cells, rising with the OFF power.
 * **fatigue** -- every ON pulse that switches back what the OFF light
   switched off is a cycle, and ``fatigueCycles`` of them lose half the
   emitters. With an OFF step, everything the ON light switches back on was
   off, so a point at ON intensity g (the 405 nm spot) is cycled
-  1 - exp(-dose g) times a frame. rsEGFP2: about 2100 cycles; one
+  1 - exp(-dose g) times a frame. rsEGFP2: about 2000 cycles (the model's
+  bleaching yield over the photons a cycle absorbs; Grotjohann et al.: 2100); one
   12 x 12-step scan cycles each point about 18 times, so a time-lapse loses
   half its signal in some 120 scans. The readout decays the ON state to the
   residual, in a scan as in the live view.
@@ -272,8 +291,11 @@ light outside the camera's exposure is not counted. A switchable dye adds:
   emitters off and the ON lasers, if they are on, switch them back, from
   where the last live frame left them: with the 488 nm readout alone the
   sample goes dark within a few frames (down to the residual); with the
-  405 nm laser on as well it settles where the two balance. A frame the
-  display only looks at again does not switch anything.
+  405 nm laser on as well it settles where the two balance. The OFF lasers
+  switch off all but the zeros of their pattern, at the foci: the spots
+  narrow and dim, as far as the ON light lets them (it switches back what the
+  OFF light switched off; with both on, the OFF dose settles at their
+  ratio). A frame the display only looks at again does not switch anything.
 
 The shipped ``omp25`` sample is rsEGFP2, so the MoNaLISA demo has all
 three; ``switchingResidual`` and ``fatigueCycles`` in the block override the
@@ -336,8 +358,7 @@ measurement:
      - 240 W/cm² over the field, MoNaLISA readout
 
 The MoNaLISA intensities are those of published rsEGFP2 MoNaLISA protocols;
-the lattice's switching rates stay per ms at full range, so there the
-calibrations inform rather than drive the model. Without a calibration the
+with rsEGFP2's switching model they set the switching rates (above). Without a calibration the
 block says what full range is where the physics needs a power: for STED
 ``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
 is armed the detector logs what its settings give, and from where::
@@ -448,10 +469,13 @@ What is left out
 * SMLM molecules blink once per frame (no sub-frame on-times); SIM patterns
   are two-beam (2-D SIM), ideal sinusoids.
 * Spectra are modelled curves, not measured ones.
-* RSFP switching rates are the instrument's, per ms at full laser range, not
-  computed from cross-sections and intensities; fatigue has no initial drop;
-  positive switchers are not modelled; the MoNaLISA live view ignores the OFF
-  lasers.
+* RSFP switching rates come from the dye's state model only for calibrated
+  lasers, at the intensity of the pattern's maxima (a uniform power over the
+  lit field); otherwise they are the block's, per ms at full range. The
+  state model's pH exchange is taken at equilibrium, its thermal return and
+  the 405 nm light's own off-switching are left out; fatigue has no initial
+  drop; positive switchers are not modelled. In the live view the OFF
+  pattern's narrowing is the two-state balance around its zeros.
 
 References
 ==========
@@ -477,6 +501,15 @@ References
   (2011).
 * Grotjohann, T. et al. rsEGFP2 enables fast RESOLFT nanoscopy of living
   cells. *eLife* 1, e00248 (2012).
+* Bourgeois, D. Single molecule imaging simulations with advanced
+  fluorophore photophysics. *Commun. Biol.* 6, 53 (2023) -- SMIS, whose
+  rsEGFP2 state model (GPL-3.0) the switching rates follow.
+* Woodhouse, J. et al. Photoswitching mechanism of a fluorescent protein
+  revealed by time-resolved crystallography and transient absorption
+  spectroscopy. *Nat. Commun.* 11, 741 (2020).
+* Adam, V. et al. Rational control of off-state heterogeneity in a
+  photoswitchable fluorescent protein provides switching contrast
+  enhancement. *ChemPhysChem* 23, e202200192 (2022).
 * Huang, F. et al. Video-rate nanoscopy using sCMOS camera-specific
   single-molecule localization algorithms. *Nat. Methods* 10, 653 (2013).
 * Hirsch, M. et al. A stochastic model for electron multiplication

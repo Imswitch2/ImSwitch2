@@ -2,12 +2,16 @@
 
 rsEGFP2 (Grotjohann et al., eLife 2012) is a negative switcher: 405 nm
 switches it on, the 488 nm light that reads it switches it off again after
-some 18 photons, the OFF light leaves a residual (7-8 %), and switching
-fatigues it (about 2100 cycles to half). Checked here: the dye's constants
-reach the lattice, the residual brings the confocal image back under the
-RESOLFT one, cycles fatigue where the ON spots fall, and the live view
-switches the sample off under the readout light and back on with 405 nm.
+some 20 photons, the OFF light leaves a residual, and switching fatigues it
+(about 2000 cycles to half). Its switching is SMIS's state model (Bourgeois,
+Commun. Biol. 2023): checked here against the rates and the residual that
+model gives, the rates a scan runs with from the demo lasers' calibrations,
+the residual bringing the confocal image back under the RESOLFT one, cycles
+fatiguing where the ON spots fall, and the live view switching the sample
+off under the readout light, back on with 405 nm and narrowing its spots
+under the OFF light.
 """
+from types import SimpleNamespace
 import json
 from pathlib import Path
 
@@ -15,6 +19,7 @@ import numpy as np
 import pytest
 
 from imswitch.imcontrol.model.virtual_microscope import fluorophores as dyes
+from imswitch.imcontrol.model.virtual_microscope.illumination import LaserStates
 from imswitch.imcontrol.model.virtual_microscope.lattice import (
     FrameConditions, MockLattice, MockLatticeFrames, trigger_conditions,
 )
@@ -35,18 +40,29 @@ def _lattice(**extra):
 def test_rsegfp2_carries_its_switching_photophysics():
     dye = dyes.get('rsEGFP2')
     assert dye.is_switchable and not dyes.get('AF647').is_switchable
-    assert dye.photons_per_cycle == pytest.approx(0.30 / 0.0165)     # ~18
-    assert (dye.switching_residual, dye.fatigue_cycles) == (0.07, 2100.0)
+    assert dye.photons_per_cycle == pytest.approx(0.32 / 0.0158)     # ~20
+    model = dye.rsfp
+    # SMIS's rsEGFP2: off-switching 1.58 % per absorbed photon (Grotjohann
+    # 2012: 1.65 %), so about 9/ms at 1 kW/cm^2 of 488 nm; 405 nm switches
+    # it back some five times faster; the 488 nm light alone leaves 2.5 % on
+    # (the off states absorb a little at 488 nm and switch back).
+    assert model.off_rate(488, 1000) == pytest.approx(8.8, rel=0.03)
+    assert model.on_rate(405, 1000) == pytest.approx(50, rel=0.05)
+    assert model.residual(488) == pytest.approx(0.025, abs=0.002)
+    assert dye.switching_residual == pytest.approx(model.residual(488), abs=1e-4)
+    assert 1500 < dye.fatigue_cycles < 2500                          # Grotjohann: ~2100
 
 
 def test_the_dye_sets_the_lattice_switching_and_the_block_can_override_it():
     shipped = json.loads(SETUP.read_text(encoding='utf-8'))
     lattice = MockLattice.from_property(
         shipped['detectors']['Camera']['managerProperties']['mockSample'])
-    assert (lattice.residual, lattice.fatigue_cycles) == (0.07, 2100.0)       # omp25: rsEGFP2
+    rsegfp2 = dyes.get('rsEGFP2')
+    expected = (rsegfp2.switching_residual, rsegfp2.fatigue_cycles)
+    assert (lattice.residual, lattice.fatigue_cycles) == expected          # omp25: rsEGFP2
     assert (_lattice().residual, _lattice().fatigue_cycles) == (0.0, None)    # generic dye
     named = _lattice(fluorophore='rsEGFP2')
-    assert (named.residual, named.fatigue_cycles) == (0.07, 2100.0)
+    assert (named.residual, named.fatigue_cycles) == expected
     tuned = _lattice(fluorophore='rsEGFP2', switchingResidual=0.02, fatigueCycles=500)
     assert (tuned.residual, tuned.fatigue_cycles) == (0.02, 500.0)
     # Without switching there is nothing to fatigue.
@@ -85,7 +101,7 @@ def test_switching_cycles_fatigue_the_sample_where_the_on_spots_fall():
         source.nextFrames(len(conditions), (96, 96))
     left = source.fatigue.survival(x, 0.4 * x)
     # ~18 cycles a point per 12 x 12 scan (144 ON spots of a saturating dose
-    # over a lattice cell, 7 % of the emitters never off): two scans are
+    # over a lattice cell, a few % of the emitters never off): two scans are
     # ~1.8 half-lives of 20 cycles.
     assert 0.2 < left.mean() < 0.4
     # Without an OFF step (confocal mode) the foci barely cycle.
@@ -112,6 +128,77 @@ def test_the_live_view_switches_off_under_the_readout_and_back_on_with_405():
     recovered = [level(True) for _ in range(12)]
     assert recovered[-1] > 0.8
     assert source.liveFrame(shape, advance=True, exposure_s=0.005).dtype == np.uint16
+
+
+def _demo_lasers(**fractions):
+    """The MoNaLISA demo's lasers, set to ``fractions`` of their range, with
+    their simulated calibrations (``calibrationId``) and wavelengths."""
+    ids = {'405 (ON)': ('sim-405on-monalisa-demo', 405), '488 (OFF)': ('sim-488off-monalisa-demo', 488),
+           '488 (EXC)': ('sim-488exc-monalisa-demo', 488)}
+    lasers = FakeLasers(**fractions)
+    managers = {name: SimpleNamespace(isBinary=False, valueRangeMin=0.0, valueRangeMax=5.0,
+                                      usesCalibrationLookup=lambda: False, wavelength=nm,
+                                      getProperty=lambda key, cid=cid: cid)
+                for name, (cid, nm) in ids.items()}
+    return lasers, LaserStates(lasers, managers)
+
+
+def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
+    """The demo's lasers are calibrated to published rsEGFP2 MoNaLISA
+    intensities (ON 650, OFF 650, readout 240 W/cm^2 over a 40 um field):
+    the model gives the rates a scan runs with, matched to the protocol's
+    pulses -- 1 ms ON saturates, 2 ms OFF is ~12 e-folds, a 1 ms readout
+    reads ~90 % of what is on."""
+    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
+    lattice = MockLattice.from_property(
+        shipped['detectors']['Camera']['managerProperties']['mockSample'])
+    _, states = _demo_lasers(**{'405 (ON)': 1.0, '488 (OFF)': 1.0, '488 (EXC)': 1.0})
+    switching = lattice.switching_for(states)
+    model = dyes.get('rsEGFP2').rsfp
+    assert switching.on_per_ms == pytest.approx(model.on_rate(405, 650), rel=1e-3)
+    assert switching.off_per_ms == pytest.approx(model.off_rate(488, 650), rel=1e-3)
+    assert switching.readout_per_ms == pytest.approx(model.off_rate(488, 240), rel=1e-3)
+    assert switching.on_per_ms > 20                       # 1 ms ON: fully on
+    assert 10 < 2 * switching.off_per_ms < 14             # 2 ms OFF
+    assert 0.85 < 1 - np.exp(-switching.readout_per_ms) < 0.92
+    assert 'SMIS' in lattice.describe_switching(states)
+    # A rate the block sets is kept; without calibrations, the block's rates.
+    tuned = MockLattice.from_property({
+        **shipped['detectors']['Camera']['managerProperties']['mockSample'],
+        'switching': {**SWITCHING, 'offPerMs': 3.0}})
+    assert tuned.switching_for(states).off_per_ms == 3.0
+    assert tuned.switching_for(states).on_per_ms == pytest.approx(switching.on_per_ms)
+    assert lattice.switching_for(FakeLasers(**{'405 (ON)': 1.0}).states()) == lattice.switching
+    assert _lattice().switching_for(states) == _lattice().switching          # no model
+
+
+def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back():
+    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
+    lattice = MockLattice.from_property(
+        shipped['detectors']['Camera']['managerProperties']['mockSample'])
+    lasers, states = _demo_lasers(**{'488 (EXC)': 0.2, '405 (ON)': 0.0, '488 (OFF)': 0.0})
+    source = MockLatticeFrames(lattice, 0.075, seed=0, states=states)
+
+    def frame():
+        return source._live(FrameConditions(), 0.002, True)
+
+    assert frame().zeta == 0.0
+    lasers.levels['488 (OFF)']['value'] = 5.0           # OFF on: the spots narrow
+    zetas = [frame().zeta for _ in range(4)]
+    assert all(b > a for a, b in zip(zetas, zetas[1:])) and zetas[-1] > 20
+    narrow, _ = lattice.effective_sigma_um(FrameConditions(zeta=zetas[-1]))
+    wide, _ = lattice.effective_sigma_um(FrameConditions())
+    assert narrow < 0.5 * wide
+    lasers.levels['405 (ON)']['value'] = 5.0            # ON as well: it settles
+    for _ in range(20):
+        last = frame()
+    switching = lattice.switching_for(states)
+    settled = switching.off_per_ms / switching.on_per_ms
+    assert last.zeta == pytest.approx(settled, rel=0.05)
+    lasers.levels['488 (OFF)']['value'] = 0.0           # OFF off: ON undoes it
+    for _ in range(10):
+        last = frame()
+    assert last.zeta < 0.01
 
 
 def test_a_dye_without_switching_does_not_switch_in_the_live_view():

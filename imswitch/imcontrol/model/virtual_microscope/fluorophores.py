@@ -76,6 +76,93 @@ class Blinking:
     activation_gain: float = 30.0
 
 
+#: Planck constant (J s) and speed of light (m/s).
+_H = 6.62607015e-34
+_C = 299792458.0
+
+
+@dataclass(frozen=True)
+class RsfpStates:
+    """A reversibly switchable protein's switching photophysics, as SMIS
+    models it (D. Bourgeois, "Single molecule imaging simulations with
+    advanced fluorophore photophysics", Commun. Biol. 6, 53 (2023); the
+    rsEGFP2 parameters of its library, GPL-3.0, after Woodhouse et al., Nat.
+    Commun. 11, 741 (2020) and Adam et al., ChemPhysChem 23, e202200192
+    (2022)).
+
+    States: *on* (the fluorescent anionic cis chromophore, in fast pH
+    exchange with a protonated cis form), *off* (protonated trans) and
+    *dark* (a second off state), and bleached. The fluorescent state absorbs
+    and switches off to *off* or *dark* with yields ``off_qy`` and
+    ``dark_qy``; the off states absorb at 405 nm (and a little at 488 nm)
+    and switch back on with ``on_qy`` and ``dark_on_qy``; *off* also returns
+    thermally. Extinction coefficients (1/(M cm)) at 405 and 488 nm.
+    """
+
+    on_extinction: Tuple[float, float] = (8541.0, 60807.0)
+    off_extinction: Tuple[float, float] = (25349.0, 65.0)
+    dark_extinction: Tuple[float, float] = (25349.0, 765.0)
+    off_qy: float = 9.3e-3
+    dark_qy: float = 6.5e-3
+    on_qy: float = 0.23
+    dark_on_qy: float = 0.29
+    thermal_on_per_s: float = 1e-3
+    bleach_qy: float = 5e-6
+    pka: float = 5.9
+    ph: float = 7.5
+
+    @property
+    def anionic(self) -> float:
+        """Share of the on state that is anionic (fluorescent) at ``ph``."""
+        return 1.0 - 1.0 / (1.0 + 10.0 ** (self.ph - self.pka))
+
+    @staticmethod
+    def _at(pair, wavelength_nm) -> float:
+        """Extinction at a wavelength: the two measured values (405, 488 nm),
+        log-linear between them, falling off as a 30 nm Gaussian outside."""
+        (e405, e488), nm = pair, float(wavelength_nm)
+        if nm <= 405.0:
+            return e405 * math.exp(-0.5 * ((nm - 405.0) / 30.0) ** 2)
+        if nm >= 488.0:
+            return e488 * math.exp(-0.5 * ((nm - 488.0) / 30.0) ** 2)
+        t = (nm - 405.0) / 83.0
+        return math.exp((1 - t) * math.log(max(e405, 1e-9)) + t * math.log(max(e488, 1e-9)))
+
+    def _per_ms(self, extinction, qy, wavelength_nm, intensity_w_cm2) -> float:
+        flux = intensity_w_cm2 * wavelength_nm * 1e-9 / (_H * _C)       # photons/(cm^2 s)
+        return cross_section_m2(extinction) * 1e4 * qy * flux * 1e-3
+
+    def off_rate(self, wavelength_nm, intensity_w_cm2) -> float:
+        """Off-switching of the on state, 1/ms."""
+        return self._per_ms(self._at(self.on_extinction, wavelength_nm) * self.anionic,
+                            self.off_qy + self.dark_qy, wavelength_nm, intensity_w_cm2)
+
+    def on_rate(self, wavelength_nm, intensity_w_cm2) -> float:
+        """On-switching of what is off (the two off states as the off
+        switching fills them), 1/ms."""
+        share = self.off_qy / (self.off_qy + self.dark_qy)
+        return (share * self._per_ms(self._at(self.off_extinction, wavelength_nm), self.on_qy,
+                                     wavelength_nm, intensity_w_cm2)
+                + (1 - share) * self._per_ms(self._at(self.dark_extinction, wavelength_nm),
+                                             self.dark_on_qy, wavelength_nm, intensity_w_cm2))
+
+    def residual(self, wavelength_nm: float = 488.0) -> float:
+        """Share left on in the photostationary state under this light alone:
+        back-switching of the off states by it (independent of intensity)."""
+        on = self._at(self.on_extinction, wavelength_nm) * self.anionic
+        toOff = on * self.off_qy / max(self._at(self.off_extinction, wavelength_nm)
+                                       * self.on_qy, 1e-30)
+        toDark = on * self.dark_qy / max(self._at(self.dark_extinction, wavelength_nm)
+                                         * self.dark_on_qy, 1e-30)
+        return 1.0 / (1.0 + toOff + toDark)
+
+    def fatigue_cycles(self) -> float:
+        """Switching cycles that bleach half: photons absorbed per cycle (to
+        switch off, then back on) times the bleaching yield."""
+        absorbed = 1.0 / (self.off_qy + self.dark_qy) + 1.0 / self.on_qy
+        return math.log(2.0) / (self.bleach_qy * absorbed)
+
+
 @dataclass(frozen=True)
 class Fluorophore:
     """A dye or fluorescent protein (``None`` fields: not modelled)."""
@@ -115,6 +202,9 @@ class Fluorophore:
     switching_residual: float = 0.0
     #: Switching cycles after which half the molecules are lost (fatigue).
     fatigue_cycles: Optional[float] = None
+    #: The switching state model (SMIS), from which switching rates are
+    #: computed for calibrated lasers.
+    rsfp: Optional[RsfpStates] = None
     blinking: Optional[Blinking] = None
     #: Widths of the modelled spectra, nm: absorption (Gaussian sigma to the
     #: blue, to the red); emission (Gaussian sigma to the blue, decay length
@@ -252,14 +342,18 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
                 # pySTED's library defaults for the STED of a green dye
                 sigma_abs_m2=3e-20, sigma_ste_m2=1e-21, sted_reference_nm=575,
                 bleach_k1=1.3e-15, bleach_b=1.4, bleach_per_excitation=1e-5),
-    # Negative switcher: 488 nm excites it and switches it off, 405 nm on.
-    # Grotjohann et al., eLife 1, e00248 (2012): off-switching yield 1.65 %,
-    # on-switching 0.33; about 2100 cycles to half the signal and 7-8 %
-    # residual signal off (the Fluorescent Protein Resource Center's table;
-    # both depend on the OFF light's intensity).
-    Fluorophore('rsEGFP2', 478, 503, extinction=61300, quantum_yield=0.30, lifetime_ns=2.0,
-                switch_on_nm=405, switch_off_nm=488, switch_on_qy=0.33, switch_off_qy=0.0165,
-                switching_residual=0.07, fatigue_cycles=2100.0, bleach_per_excitation=1e-5),
+    # Negative switcher: 488 nm excites it and switches it off, 405 nm on. Its
+    # switching is SMIS's state model (RsfpStates, Bourgeois 2023): off-
+    # switching yield 1.58 % (Grotjohann et al. 2012: 1.65 %), on 0.23-0.29;
+    # 2.5 % left on under 488 nm alone (back-switching of the off states;
+    # in cells 7-8 % has been reported, rising with the OFF power) and
+    # some 2000 cycles to half (Grotjohann et al. 2012: ~2100).
+    Fluorophore('rsEGFP2', 478, 503, extinction=60807, quantum_yield=0.32, lifetime_ns=2.0,
+                switch_on_nm=405, switch_off_nm=488, switch_on_qy=0.23,
+                switch_off_qy=RsfpStates().off_qy + RsfpStates().dark_qy,
+                switching_residual=round(RsfpStates().residual(488.0), 4),
+                fatigue_cycles=round(RsfpStates().fatigue_cycles()), rsfp=RsfpStates(),
+                bleach_per_excitation=5e-6),
     Fluorophore('AF568', 578, 603, extinction=91300, quantum_yield=0.69, lifetime_ns=3.6),
     Fluorophore('ATTO647N', 646, 664, extinction=150000, quantum_yield=0.65, lifetime_ns=3.5,
                 # pySTED / gym-sted, fitted to acquisitions: sigma_abs at 635 nm
@@ -309,8 +403,8 @@ def get(name: Optional[str]) -> Fluorophore:
     raise ValueError(f'no fluorophore {name!r}; known: {", ".join(sorted(LIBRARY))}')
 
 
-__all__ = ['Blinking', 'Fluorophore', 'GENERIC', 'LIBRARY', 'cross_section_m2', 'get',
-           'register']
+__all__ = ['Blinking', 'Fluorophore', 'GENERIC', 'LIBRARY', 'RsfpStates', 'cross_section_m2',
+           'get', 'register']
 
 
 # Copyright (C) 2020-2026 ImSwitch developers
