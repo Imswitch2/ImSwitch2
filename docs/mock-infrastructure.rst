@@ -306,11 +306,12 @@ What this leaves out, to stay at tens of milliseconds per 512 x 512 frame:
 each spot is one Gaussian placed and sized from the first moments of the
 excited emitters, not their full image; a focus sees only its own zero of
 the OFF pattern; the switching state is carried from frame to frame as one
-number at the focus centre, not per emitter; switching fatigue and
-OFF-light bleaching are not modelled, so more OFF power only ever sharpens;
-saturation is per laser sum, not per wavelength or per structure; and the
-camera's live view (no scan) shows the confocal readout of the readout
-lasers as set, ignoring the ON and OFF lasers.
+number at the focus centre, not per emitter; OFF-light bleaching is not
+modelled; saturation is per laser sum, not per wavelength or per structure;
+and the camera's live view (no scan) ignores the OFF lasers. A switchable dye
+(rsEGFP2, as in the shipped ``omp25`` sample) adds its switching contrast
+and fatigue, and switches in the live view: see *Reversibly switchable
+proteins* in :doc:`virtual-microscope`.
 
 What a user sees out of the box: lasers start off and at their lowest
 power, as ImControl sets them on startup. The SimpleMoNaLISA acquisition

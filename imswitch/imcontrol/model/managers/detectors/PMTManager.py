@@ -1117,6 +1117,11 @@ class ScanWorker(Worker):
                 self._mock_signal = mockSignal
             if mockSignal.unlit:
                 self.__logger.warning(unlit_message(self._manager._mock_optics.excitation))
+            elif mockSignal.usable:
+                # A STED mock says what power and resolution its settings mean.
+                description = mockSignal.describe()
+                if description:
+                    self.__logger.info(description)
 
         # img_dims contains physical scan axes only (no linestep); n_linesteps is separate.
         scan_dims = list(scanInfoDict["img_dims"])

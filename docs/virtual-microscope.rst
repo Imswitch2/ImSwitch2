@@ -37,9 +37,10 @@ What it simulates
        a pinhole, and bleaching under the donut (below).
    * - MoNaLISA / parallel RESOLFT
      - ``HamamatsuManager`` (mock)
-     - A foci lattice fixed on the camera, a stage-scanned, reversibly
+     - 2-D: a foci lattice fixed on the camera, a stage-scanned, reversibly
        switchable specimen; ON/OFF/readout doses from the scan's TTLs
-       (:doc:`mock-infrastructure`).
+       (:doc:`mock-infrastructure`); an RSFP's switching contrast, fatigue
+       and live-view switching (below).
    * - Widefield
      - ``AVManager`` (mock; ``"modality": "widefield"``, the default)
      - Detection PSF from the NA and the dye's emission (Zhang et al. 2007),
@@ -221,6 +222,75 @@ the specimen by FFT and cached; a scan at one setting costs what a confocal
 scan does. The diffuse autofluorescence is depleted with the rest; a STED
 scan has no scatter background unless ``scatterBackground`` asks for one.
 
+MoNaLISA and reversibly switchable proteins
+===========================================
+
+The MoNaLISA mock camera images one focal plane -- it is 2-D MoNaLISA. A
+sample that has height, as the ``omp25`` mitochondria do (tubes 60-600 nm
+across, their axes within about +-0.7 µm of focus), is kept in planes 0.25 µm
+apart only so that each piece of membrane is as bright as its distance from
+that one focal plane makes it: weighted by a Gaussian axial response of
+``axialFwhmUm`` (412 nm, the sample's own reference model). Nothing is
+scanned in z unless the setup names a ``zAxis``.
+
+The ``switching`` block makes the sample reversibly switchable, as an RSFP
+is, in the frame-to-frame scheme of the scan: the ON pulses (405 nm) switch
+emitters on (``onPerMs``), the OFF standing waves switch off all but the
+foci (``offPerMs``: the OFF dose sets the resolution), and the readout
+(488 nm) switches off what it reads (``readoutPerMs``) -- a negative
+switcher's photon budget: rsEGFP2 gives about 18 photons per cycle (its
+fluorescence yield over its off-switching yield, 0.30 / 1.65 %; Grotjohann
+et al., eLife 1, e00248 (2012)), so more readout power soon stops adding
+signal while the background keeps growing. These rates are the instrument's
+(per ms at full laser range), not computed from cross-sections. A switchable
+dye adds:
+
+* **switching contrast** -- the OFF light leaves ``switchingResidual`` of the
+  emitters on everywhere it falls (back-switching by the OFF light and
+  off-state fluorescence): that share reads as the confocal focus, under the
+  RESOLFT one. rsEGFP2: 7 %.
+* **fatigue** -- every ON pulse that switches back what the OFF light
+  switched off is a cycle, and ``fatigueCycles`` of them lose half the
+  emitters, around each focus as its ON spot falls. rsEGFP2: about 2100
+  cycles; one 12 x 12-step scan cycles each point about 12 times, so a
+  time-lapse loses half its signal in some 170 scans.
+* **switching in the live view** -- over each exposure the readout switches
+  emitters off and the ON lasers, if they are on, switch them back, from
+  where the last live frame left them: with the 488 nm readout alone the
+  sample goes dark within a few frames (down to the residual); with the
+  405 nm laser on as well it settles where the two balance. A frame the
+  display only looks at again does not switch anything.
+
+The shipped ``omp25`` sample is rsEGFP2, so the MoNaLISA demo has all
+three; ``switchingResidual`` and ``fatigueCycles`` in the block override the
+dye's, and ``fluorophore`` makes a preset switchable. Both numbers depend on
+the light used (the Fluorescent Protein Resource Center lists them for
+rsEGFP2 and notes the dependence on OFF-switching power); fatigue's sharp
+initial drop in the first cycles is not modelled.
+
+An RSFP is a different regime from an SMLM dye. rsEGFP2 is switched as an
+ensemble, thousands of times, a few tens of photons each; an SMLM dye such as
+Alexa 647 blinks molecule by molecule into a long-lived dark state, with
+thousands of photons per burst, until it bleaches after a few dozen bursts --
+the ``smlm`` camera modality below. Positive switchers (such as Padron, which
+the readout light switches *on*) are not modelled.
+
+Laser power
+===========
+
+A mock laser is what its manager is: an NI-DAQ laser's value is the voltage
+of its analog line (0-5 V in the shipped mocks), or a percentage with a
+calibration; ImSwitch has no absolute power for it. The virtual microscope
+reads a laser's setting -- its TTL and analog power line in a scan, else the
+Laser widget's on/off and value -- as a fraction of its range, times the
+``efficiency`` the block gives it. Only where the physics needs a power does
+the block say what full range is at the sample: for STED,
+``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
+is armed the detector logs what its settings mean, for example::
+
+    Virtual STED: 640 (EXC) at 40% = 8.0 uW and 775 (STED) at 60% = 210 mW at
+    the sample (ATTO647N, 640/775 nm): effective PSF 76 nm FWHM.
+
 Camera modalities
 =================
 
@@ -319,6 +389,10 @@ What is left out
 * SMLM molecules blink once per frame (no sub-frame on-times); SIM patterns
   are two-beam (2-D SIM), ideal sinusoids.
 * Spectra are modelled curves, not measured ones.
+* RSFP switching rates are the instrument's, per ms at full laser range, not
+  computed from cross-sections and intensities; fatigue has no initial drop;
+  positive switchers are not modelled; the MoNaLISA live view ignores the OFF
+  lasers.
 
 References
 ==========
@@ -342,6 +416,8 @@ References
 * Dempsey, G. T. et al. Evaluation of fluorophores for optimal performance
   in localization-based super-resolution imaging. *Nat. Methods* 8, 1027
   (2011).
+* Grotjohann, T. et al. rsEGFP2 enables fast RESOLFT nanoscopy of living
+  cells. *eLife* 1, e00248 (2012).
 * Huang, F. et al. Video-rate nanoscopy using sCMOS camera-specific
   single-molecule localization algorithms. *Nat. Methods* 10, 653 (2013).
 * Hirsch, M. et al. A stochastic model for electron multiplication

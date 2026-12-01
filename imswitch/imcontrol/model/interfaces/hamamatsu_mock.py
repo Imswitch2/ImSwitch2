@@ -203,7 +203,11 @@ class MockHamamatsu:
             if int(self.properties.get('trigger_source', 1)) != 1:
                 frames = source.nextFrames(num_frames, (frame_y, frame_x))
             else:
-                frames = [source.liveFrame((frame_y, frame_x)) for _ in range(num_frames)]
+                # Frames the camera took: their light acts on the sample
+                # (a switchable one switches) over the set exposure.
+                exposure = self._mock_exposure_s()
+                frames = [source.liveFrame((frame_y, frame_x), advance=True, exposure_s=exposure)
+                          for _ in range(num_frames)]
             return frames, (frame_x, frame_y)
 
         for i in range(num_frames):
@@ -212,6 +216,15 @@ class MockHamamatsu:
             frames.append(np.reshape(hc_data.getData(), (frame_y, frame_x)))
 
         return frames, (frame_x, frame_y)
+
+    def _mock_exposure_s(self):
+        """The set exposure in seconds (the property is in seconds, as the
+        manager sets it), within what a live frame can be."""
+        try:
+            value = float(self.properties.get('exposure_time', 0.01))
+        except (TypeError, ValueError):
+            value = 0.01
+        return min(max(value, 1e-4), 1.0)
 
     def getLast(self):
         frame_x, frame_y = self.frame_x, self.frame_y

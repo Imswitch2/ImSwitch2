@@ -124,6 +124,9 @@ class FrameConditions:
     zeta: float = 0.0
     #: Seconds of emission at nominal brightness, for photobleaching.
     readout_s: float = 0.0
+    #: Share of the emitters in a focus's ON spot that this frame's ON pulse
+    #: put through a switching cycle, for fatigue.
+    cycles: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -149,6 +152,11 @@ class MockLattice:
     switching: Optional[Switching] = None
     bleach_half_life_s: Optional[float] = None
     physics: Optional[Photophysics] = None
+    #: RSFP switching contrast: the share of the ON signal the OFF light
+    #: leaves (back-switching, off-state fluorescence); 0 for a perfect switch.
+    residual: float = 0.0
+    #: Switching cycles that lose half the emitters (RSFP fatigue); None: none.
+    fatigue_cycles: Optional[float] = None
     _foci_cache: dict = field(default_factory=dict, compare=False, repr=False)
 
     @classmethod
@@ -160,7 +168,10 @@ class MockLattice:
         ``latticeAngleDeg``, ``spotSigmaUm``, ``excitationFwhmUm``,
         ``rayleighRangeUm``, ``axialFwhmUm``, ``peakCounts``, ``offsetCounts``,
         ``readNoiseCounts``, ``excitation`` (with ``saturationPower`` and
-        ``scatterBackground``), ``switching`` and ``bleachHalfLifeS``.
+        ``scatterBackground``), ``switching`` and ``bleachHalfLifeS``. With
+        ``switching``, ``switchingResidual`` and ``fatigueCycles`` default to
+        the switchable dye's (rsEGFP2: 7 %, 2100 cycles), ``fluorophore``
+        naming the dye of a specimen that names none.
         """
         sample = MockSample.from_property(value)
         if sample is None:
@@ -184,6 +195,18 @@ class MockLattice:
             bleach_half_life_s=parse_bleach_half_life(value),
             physics=Photophysics.from_property(value, saturation=CAMERA_SATURATION),
         )
+        if lattice.switching is not None:
+            dye = _switching_dye(sample, value.get('fluorophore'))
+            residual = value.get('switchingResidual',
+                                 dye.switching_residual if dye is not None else 0.0)
+            fatigue = value.get('fatigueCycles',
+                                dye.fatigue_cycles if dye is not None else None)
+            lattice = replace(lattice, residual=float(residual or 0.0),
+                              fatigue_cycles=None if not fatigue else float(fatigue))
+            if not 0 <= lattice.residual < 1 or (lattice.fatigue_cycles is not None
+                                                  and lattice.fatigue_cycles <= 0):
+                raise ValueError('mockSample "switchingResidual" is 0 to 1 and '
+                                 '"fatigueCycles" positive')
         if lattice.period_um <= 0 or lattice.spot_sigma_um <= 0:
             raise ValueError('mockSample "latticePeriodUm" and "spotSigmaUm" must be positive')
         if lattice.excitation_sigma_um <= 0 or lattice.rayleigh_um <= 0:
@@ -266,10 +289,16 @@ class MockLattice:
         sigma = view.sigma_um           # the view's own, within 2 % of it
         x_um = np.asarray(x_um, dtype=float)
         y_um = np.asarray(y_um, dtype=float)
-        signal = view.sample(x_um, y_um)
-        h = view.texel_um
-        gx = (view.sample(x_um + h, y_um) - view.sample(x_um - h, y_um)) / (2 * h)
-        gy = (view.sample(x_um, y_um + h) - view.sample(x_um, y_um - h)) / (2 * h)
+        signal, gx, gy = _with_gradient(view, x_um, y_um)
+        if self.residual and conditions.zeta > 0:
+            # The OFF light leaves a share of the emitters on everywhere it
+            # falls: that share reads as the confocal focus, not the narrowed.
+            wide, _, _ = self.view_of(replace(conditions, zeta=0.0))
+            wideSignal, wgx, wgy = _with_gradient(self.sample.view(wide, weights), x_um, y_um)
+            keep = 1.0 - self.residual
+            signal = keep * signal + self.residual * wideSignal
+            gx = keep * gx + self.residual * wgx
+            gy = keep * gy + self.residual * wgy
         switchable = peak * conditions.on_fraction
         if self.physics is not None:
             switchable = switchable * float(self.physics.emission(conditions.readout))
@@ -352,6 +381,56 @@ class MockLattice:
         return fx - conditions.stage_um[0], fy - conditions.stage_um[1], seconds
 
 
+    def fatigue_exposure(self, shape, pixel_um, conditions: FrameConditions):
+        """Sample points a frame's switching cycled, and by how many half-lives
+        of fatigue: around each focus, as its ON spot switched them on."""
+        if not self.fatigue_cycles or conditions.cycles <= 0:
+            return None
+        fx, fy = self.foci_um(shape, pixel_um)
+        step = Bleaching.CELL_UM
+        reach = int(np.ceil(2 * self.excitation_sigma_um / step))
+        d = np.arange(-reach, reach + 1) * step
+        ox, oy = np.meshgrid(d, d)
+        spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / self.excitation_sigma_um ** 2).ravel()
+        x = (fx - conditions.stage_um[0])[:, None] + ox.ravel()[None, :]
+        y = (fy - conditions.stage_um[1])[:, None] + oy.ravel()[None, :]
+        cycles = conditions.cycles * np.broadcast_to(spot, x.shape)
+        return x.ravel(), y.ravel(), (cycles / self.fatigue_cycles).ravel()
+
+
+def _with_gradient(view, x_um, y_um):
+    """A view's value at the points, and its gradient there."""
+    h = view.texel_um
+    value = view.sample(x_um, y_um)
+    gx = (view.sample(x_um + h, y_um) - view.sample(x_um - h, y_um)) / (2 * h)
+    gy = (view.sample(x_um, y_um + h) - view.sample(x_um, y_um - h)) / (2 * h)
+    return value, gx, gy
+
+
+def _switching_dye(sample: MockSample, blockDye):
+    """The specimen's reversibly switchable dye, or the block's; None."""
+    from . import fluorophores as dyes
+    names = [c.fluorophore for c in sample.specimen.channels if c.fluorophore] or [blockDye]
+    for name in names:
+        dye = dyes.get(name)
+        if dye.is_switchable:
+            return dye
+    return None
+
+
+class _Survival:
+    """Bleaching and fatigue together: the share of emitters left."""
+
+    def __init__(self, *parts):
+        self.parts = [p for p in parts if p is not None]
+
+    def survival(self, x_um, y_um):
+        left = 1.0
+        for part in self.parts:
+            left = left * part.survival(x_um, y_um)
+        return left
+
+
 class MockLatticeFrames:
     """Frame source a mock camera draws from: one frame per camera trigger.
 
@@ -362,7 +441,18 @@ class MockLatticeFrames:
     readout by the readout lasers as they are set now: on or off, at their
     power, read from ``states`` every frame). ``seed`` makes the camera
     noise reproducible.
+
+    With ``switching`` the live view switches too, as an RSFP does: over
+    each exposure the readout light switches emitters off and the ON lasers
+    (if they are on) switch them back, from where the last live frame left
+    them -- with only the readout laser on, the sample goes dark within a
+    few frames, down to the switching residual; with the ON laser on as
+    well it settles where the two balance. The OFF lasers are not used in
+    the live view.
     """
+
+    #: Exposure of a live frame when the camera does not say, s.
+    LIVE_EXPOSURE_S = 0.01
 
     def __init__(self, lattice: MockLattice, pixel_um: float, seed=None,
                  states: Optional[LaserStates] = None):
@@ -376,6 +466,12 @@ class MockLatticeFrames:
         self._lock = threading.Lock()
         self.bleaching = (Bleaching(lattice.bleach_half_life_s)
                           if lattice.bleach_half_life_s else None)
+        # Fatigue in half-lives: cycles / fatigue_cycles.
+        self.fatigue = (Bleaching(1.0) if lattice.switching is not None
+                        and lattice.fatigue_cycles else None)
+        #: Share of the emitters on at a focus between live frames (dark-
+        #: adapted, an RSFP like rsEGFP2 is on).
+        self._liveOn = 1.0
 
     def setScan(self, positions_um, pixel_um=None, conditions=None) -> None:
         """The frames of the next scan: ``conditions`` per trigger, or just
@@ -397,7 +493,9 @@ class MockLatticeFrames:
 
     def _render(self, shape, conditions, bleach=False) -> np.ndarray:
         lattice = self.lattice
-        photons = lattice.expected_photons(shape, self.pixelUm, conditions, self.bleaching)
+        survival = (self.bleaching if self.fatigue is None
+                    else _Survival(self.bleaching, self.fatigue))
+        photons = lattice.expected_photons(shape, self.pixelUm, conditions, survival)
         frame = self._rng.poisson(photons).astype(np.float32)
         if lattice.read_noise_counts:
             noise = self._rng.standard_normal(frame.shape, dtype=np.float32)
@@ -406,6 +504,10 @@ class MockLatticeFrames:
         frame += np.float32(lattice.offset_counts)
         if bleach and self.bleaching is not None:
             self.bleaching.expose(*lattice.exposure(shape, self.pixelUm, conditions))
+        if bleach and self.fatigue is not None:
+            cycled = lattice.fatigue_exposure(shape, self.pixelUm, conditions)
+            if cycled is not None:
+                self.fatigue.expose(*cycled)
         np.rint(frame, out=frame)
         np.clip(frame, 0, 65535, out=frame)
         return frame.astype(np.uint16)
@@ -421,21 +523,47 @@ class MockLatticeFrames:
                     self._rest = FrameConditions(stage_um=conditions.stage_um,
                                                  z_um=conditions.z_um)
                 else:
-                    conditions = self._live(self._rest)
+                    conditions = self._live(self._rest, advance=True)
             frames.append(self._render(shape, conditions, bleach=scanned))
         return frames
 
-    def liveFrame(self, shape) -> np.ndarray:
+    def liveFrame(self, shape, advance: bool = False, exposure_s=None) -> np.ndarray:
+        """A live frame; ``advance`` lets its light switch the emitters (a
+        frame the camera took, not a look at the last one)."""
         with self._lock:
-            conditions = self._live(self._rest)
+            conditions = self._live(self._rest, exposure_s, advance)
         return self._render(shape, conditions)
 
-    def _live(self, rest: FrameConditions) -> FrameConditions:
-        """The frame at rest: lit by the readout lasers as they are set."""
+    def _live(self, rest: FrameConditions, exposure_s=None,
+              advance: bool = False) -> FrameConditions:
+        """The frame at rest: lit by the readout lasers as they are set, and
+        with switching, the emitters the light leaves on."""
         light = laser_light({}, self.lattice.excitation, 1, states=self.states)
         if light is None:
             return rest
-        return replace(rest, readout=float(light[0]))
+        readout = float(light[0])
+        switching = self.lattice.switching
+        if switching is None:
+            return replace(rest, readout=readout)
+        exposure_ms = 1e3 * float(exposure_s or self.LIVE_EXPOSURE_S)
+        on = laser_light({}, switching.on, 1, unswitched_on=False, states=self.states)
+        physics = self.lattice.physics
+        emitted = float(physics.emission(readout)) if physics is not None else readout
+        k_on = switching.on_per_ms * float(on[0]) if on is not None else 0.0
+        k_off = switching.readout_per_ms * emitted
+        start = self._liveOn
+        k = k_on + k_off
+        if k * exposure_ms > 1e-9:
+            steady = k_on / k
+            decay = math.exp(-k * exposure_ms)
+            mean = steady + (start - steady) * (1.0 - decay) / (k * exposure_ms)
+            end = steady + (start - steady) * decay
+        else:
+            mean = end = start
+        if advance:
+            self._liveOn = end
+        residual = self.lattice.residual
+        return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean)
 
 
 def _edges(ttl):
@@ -524,8 +652,14 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
                 if lit.size:
                     offFrom = previousEnd + int(lit[0])
             offMs = float(off[offFrom:start].sum()) * dt_ms if off is not None else 0.0
+            cycled = 0.0
             if onMs > 0:
+                before = onFraction
                 onFraction = 1.0 - (1.0 - onFraction) * math.exp(-switching.on_per_ms * onMs)
+                # Off the focus centre the OFF light had switched everything
+                # off, so the ON spot cycles all it switches on; at the centre
+                # (the OFF zero) only what the readout switched off.
+                cycled = onFraction if offMs > 0 else onFraction - before
                 zeta = switching.off_per_ms * offMs
             else:
                 zeta += switching.off_per_ms * offMs
@@ -542,6 +676,7 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
             on_fraction=frameOn,
             zeta=zeta,
             readout_s=lightS,
+            cycles=cycled if switching is not None else 0.0,
         ))
         previousEnd = end
     return conditions

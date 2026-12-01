@@ -332,6 +332,31 @@ def test_the_donut_bleaches_what_it_scans():
     assert second.mean() > 0.97 * first.mean()
 
 
+def test_a_sted_scan_says_what_power_and_resolution_its_settings_mean():
+    from imswitch.imcontrol.model.virtual_microscope.illumination import LaserState
+
+    class Lasers:
+        fractions = {'640': 0.4, '775': 0.6}
+
+        def get(self, name):
+            return LaserState(True, self.fractions[name], (0.0, 5.0), self.wavelength(name))
+
+        def wavelength(self, name):
+            return float(name)
+
+    block = dict(STED_BLOCK, depletion=['775'], excitation=['640'])
+    signals = {'scanSignalsDict': {'X': np.zeros(4), 'Y': np.zeros(4)}}
+    signal = PointScanSignal(MockSample.from_property(block), PointScanOptics.from_property(block),
+                             signals, 1, 1e5, states=Lasers())
+    text = signal.describe()
+    assert '640 at 40% = 8.0 uW' in text and '775 at 60% = 210 mW' in text
+    assert 'effective PSF' in text and 'depletionPowerMw' in text
+    confocal = dict(block, modality='confocal')
+    assert PointScanSignal(MockSample.from_property(confocal),
+                           PointScanOptics.from_property(confocal), signals, 1, 1e5,
+                           states=Lasers()).describe() is None
+
+
 def test_a_sted_block_needs_its_lasers_and_a_sted_dye():
     with pytest.raises(ValueError, match='depletion'):
         PointScanOptics.from_property({'axes': {'X': 1}, 'modality': 'sted'})

@@ -5,7 +5,17 @@ how well (:meth:`Fluorophore.excitation_efficiency`), what share of its
 emission a detector's band collects (:meth:`Fluorophore.detected_fraction`),
 how it is depleted by STED light (``sigma_ste_m2``, ``lifetime_ns``), how it
 bleaches (``bleach_k1``, ``bleach_b``, ``bleach_per_excitation``), whether it
-switches (RESOLFT) and how it blinks (SMLM).
+switches reversibly (an RSFP for RESOLFT: its switching contrast and fatigue)
+and how it blinks (SMLM).
+
+The two kinds of switching are different regimes. A reversibly switchable
+fluorescent protein such as rsEGFP2 is switched as an ensemble, many times:
+405 nm light switches it on, the 488 nm light that reads it switches it off
+again after some 18 photons, and it survives thousands of such cycles; the
+MoNaLISA camera (:mod:`.lattice`) models it. An SMLM dye such as Alexa 647
+blinks one molecule at a time into a long-lived dark state, a few photon
+bursts of thousands of photons before it bleaches; the ``smlm`` camera
+modality (:mod:`.camera`) models it.
 
 Spectra are modelled, not tabulated: absorption is an asymmetric Gaussian
 around its peak, tailing far to the blue and dropping fast to the red;
@@ -90,9 +100,18 @@ class Fluorophore:
     #: Probability that an excitation bleaches the molecule (photon budget:
     #: about quantum_yield / bleach_per_excitation photons before it dies).
     bleach_per_excitation: float = 2e-6
-    #: Reversibly switchable (RESOLFT): which wavelengths switch it on / off.
+    #: Reversibly switchable (RESOLFT): which wavelengths switch it on / off,
+    #: and the quantum yields of switching (per absorbed photon).
     switch_on_nm: Optional[float] = None
     switch_off_nm: Optional[float] = None
+    switch_on_qy: Optional[float] = None
+    switch_off_qy: Optional[float] = None
+    #: Signal left after switching off, relative to on: what back-switching
+    #: by the OFF light and off-state fluorescence leave (an RSFP's
+    #: switching contrast is 1 / this).
+    switching_residual: float = 0.0
+    #: Switching cycles after which half the molecules are lost (fatigue).
+    fatigue_cycles: Optional[float] = None
     blinking: Optional[Blinking] = None
     #: Widths of the modelled spectra, nm: absorption (Gaussian sigma to the
     #: blue, to the red); emission (Gaussian sigma to the blue, decay length
@@ -105,6 +124,20 @@ class Fluorophore:
     @property
     def is_generic(self) -> bool:
         return self.excitation_nm is None
+
+    @property
+    def is_switchable(self) -> bool:
+        return self.switch_off_nm is not None
+
+    @property
+    def photons_per_cycle(self) -> Optional[float]:
+        """Photons a molecule emits on average between switching on and being
+        switched off by the light that reads it (a negative switcher):
+        quantum yield over off-switching yield -- about 18 for rsEGFP2,
+        against a dye's 10^5 or more before it bleaches."""
+        if not self.switch_off_qy:
+            return None
+        return self.quantum_yield / self.switch_off_qy
 
     @property
     def absorption_m2(self) -> float:
@@ -210,8 +243,14 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
                 # pySTED's library defaults for the STED of a green dye
                 sigma_abs_m2=3e-20, sigma_ste_m2=1e-21, sted_reference_nm=575,
                 bleach_k1=1.3e-15, bleach_b=1.4, bleach_per_excitation=1e-5),
+    # Negative switcher: 488 nm excites it and switches it off, 405 nm on.
+    # Grotjohann et al., eLife 1, e00248 (2012): off-switching yield 1.65 %,
+    # on-switching 0.33; about 2100 cycles to half the signal and 7-8 %
+    # residual signal off (the Fluorescent Protein Resource Center's table;
+    # both depend on the OFF light's intensity).
     Fluorophore('rsEGFP2', 478, 503, extinction=61300, quantum_yield=0.30, lifetime_ns=2.0,
-                switch_on_nm=405, switch_off_nm=488, bleach_per_excitation=1e-5),
+                switch_on_nm=405, switch_off_nm=488, switch_on_qy=0.33, switch_off_qy=0.0165,
+                switching_residual=0.07, fatigue_cycles=2100.0, bleach_per_excitation=1e-5),
     Fluorophore('AF568', 578, 603, extinction=91300, quantum_yield=0.69, lifetime_ns=3.6),
     Fluorophore('ATTO647N', 646, 664, extinction=150000, quantum_yield=0.65, lifetime_ns=3.5,
                 # pySTED / gym-sted, fitted to acquisitions: sigma_abs at 635 nm

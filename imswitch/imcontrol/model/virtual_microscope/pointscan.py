@@ -221,6 +221,39 @@ class PointScanSignal:
             stains.append(_Stain(None if single else k, k, dye, weight, light, channel.z_um))
         return stains
 
+    def describe(self) -> Optional[str]:
+        """What a STED scan does in physical terms: the lasers' settings as
+        power at the sample (the mockSample block maps a laser's full range
+        to ``excitationPowerUw`` / ``depletionPowerMw``; the lasers themselves
+        are volts or percent) and the effective PSF that gives. None for a
+        confocal scan."""
+        sted = self.optics.sted
+        if sted is None or not self._n or not self._stains:
+            return None
+
+        def typical(light):
+            if light is None:
+                return 1.0
+            lit = light[light > 0]
+            return float(np.median(lit)) if lit.size else 0.0
+
+        stain = self._stains[0]
+        dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
+        wavelengths = sted.wavelengths(dye, *self._wavelengths)
+        # The lasers' own setting for the powers; what the dye absorbs of it
+        # for the PSF.
+        excitation, depletion = typical(self._light), typical(self._depletion)
+        fwhm = sted.resolution_nm(dye.name, typical(stain.light), depletion, *wavelengths[:2])
+        names = ', '.join(laser.name for laser in self.optics.excitation) or 'all light'
+        stedNames = ', '.join(laser.name for laser in sted.depletion)
+        return (f'Virtual STED: {names} at {excitation:.0%} = '
+                f'{excitation * sted.excitation_power_uw:.1f} uW and {stedNames} at '
+                f'{depletion:.0%} = {depletion * sted.depletion_power_mw:.0f} mW at the sample '
+                f'({dye.name}, {wavelengths[0]:.0f}/{wavelengths[1]:.0f} nm): effective PSF '
+                f'{fwhm:.0f} nm FWHM. Full range is {sted.excitation_power_uw:g} uW and '
+                f'{sted.depletion_power_mw:g} mW (mockSample excitationPowerUw, '
+                f'depletionPowerMw).')
+
     @property
     def usable(self) -> bool:
         """Whether the scan moves the beam over the sample at all."""

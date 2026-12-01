@@ -145,6 +145,7 @@
    "89d279b13fe6cde4beaf0f547194e111bfc9b97aadaa57553197f9256e9a7241"
   ],
   "imcontrol_setups/mock/monalisa/simple_monalisa_mock_scan_setup.json": [
+   "30acf9ead09fd1a5806e34776ea06c7da36154a6e46e979c007edaa516840d1d",
    "3cbca1eef41665e1a3ed648cb0273c0477bf233d74ed14b7781e29b2b1e96316",
    "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179",
    "fbff34d91613e6b3e718c8fb72ed09e8a3b0e5017ea4cba7237329f7bbc9cb25"
@@ -167,6 +168,7 @@
    "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece"
   ],
   "imcontrol_setups/mock/point_scanning/sted_mock_setup.json": [
+   "450a141133b194c18834be60e67bf14b7fae640f8930a6b22103864e9463c6c1",
    "70327dea05411b3c9b822a9e68d5ad8959719b1341f2d81a735391a400ea8fa8"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [

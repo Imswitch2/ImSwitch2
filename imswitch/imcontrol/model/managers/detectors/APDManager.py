@@ -1221,6 +1221,11 @@ class ScanWorker(Worker):
                     self.__logger.debug('Could not prebuild the mock sample', exc_info=True)
             if mockSignal.unlit:
                 self.__logger.warning(unlit_message(self._manager._mock_optics.excitation))
+            elif mockSignal.usable:
+                # A STED mock says what power and resolution its settings mean.
+                description = mockSignal.describe()
+                if description:
+                    self.__logger.info(description)
 
         # extract APD signals from signalDict
         self._seq_signal = None  # set only if ttlmultiplying AND this device found in signalDict
