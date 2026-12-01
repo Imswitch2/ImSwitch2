@@ -87,6 +87,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 - **A Hamamatsu camera configured by serial number is never replaced by the camera at its list index.** When the configured ``cameraSerialNumber`` was not found (camera off, unplugged, or the driver not reporting IDs), ImSwitch used to open whatever camera sat at ``cameraListIndex``, with a warning; with two cameras that could record one camera's frames under the other's name. The detector now starts on the reported mock instead, at startup, on reconnect and in the shared reconnect of several cameras. A model-only selection keeps its index fallback.
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
