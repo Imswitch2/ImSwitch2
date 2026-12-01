@@ -120,22 +120,57 @@ def test_sim_frames_carry_the_pattern_and_add_up_to_widefield():
 def test_smlm_molecules_blink_and_bleach():
     camera = _camera({'preset': 'filaments', 'modality': 'smlm', 'fluorophore': 'AF647',
                       'smlmMolecules': 20000, 'excitation': ['640'], 'activation': ['405']})
-    state = FrameState(stage_um=(0.0, 0.0, 0.0), excitation=(1.0,), activation=(0.0,))
-    on = []
+    # 10 ms frames: AF647 stays on ~20 ms under full readout light.
+    state = FrameState(stage_um=(0.0, 0.0, 0.0), exposure_s=0.01, excitation=(1.0,),
+                       activation=(0.0,))
+    camera.expected((100, 100), state)
+    on = [int((camera._molecules['state'] == 1).sum())]
     for _ in range(40):
         camera.expected((100, 100), state, advance=True)
         on.append(int((camera._molecules['state'] == 1).sum()))
-    # They start on and the readout drives them off, to a sparse steady state.
-    assert on[0] > 0.5 * 20000 and on[-1] < 0.02 * 20000
+    # They start on (dSTORM) and the readout drives them off within a few
+    # on-times, to a sparse steady state (duty cycle ~0.001).
+    assert on[0] == 20000 and 0.3 * 20000 < on[2] < 0.5 * 20000
+    assert on[-1] < 0.02 * 20000
     bleached = int((camera._molecules['state'] == -1).sum())
     assert bleached > 0
     # Activation brings them back.
-    lit = FrameState(excitation=(1.0,), activation=(1.0,))
+    lit = FrameState(exposure_s=0.1, excitation=(1.0,), activation=(1.0,))
     for _ in range(10):
         camera.expected((100, 100), lit, advance=True)
     assert (camera._molecules['state'] == 1).sum() > 3 * on[-1]
     # A bleached molecule never returns.
     assert (camera._molecules['state'] == -1).sum() >= bleached
+
+
+@pytest.mark.parametrize('exposure_s', [0.01, 0.1])
+def test_an_smlm_event_gives_the_dyes_photon_budget_whatever_the_exposure(exposure_s):
+    """Dempsey et al. 2011: an Alexa 647 switching event is ~4000 photons; a
+    short exposure spreads it over more frames, it does not shrink it."""
+    from imswitch.imcontrol.model.virtual_microscope import fluorophores as dyes
+    camera = _camera({'preset': 'beads', 'modality': 'smlm', 'fluorophore': 'AF647',
+                      'excitation': ['640']})
+    n = 20000
+    mol = {'channel': np.zeros(n, dtype=int), 'state': np.ones(n, dtype=np.int8)}
+    dye = dyes.get('AF647')
+    first = np.ones(n, dtype=bool)                 # still in its first event
+    total = np.zeros(n)
+    for _ in range(int(round(1.0 / exposure_s))):  # 1 s: 50 on-times
+        timeOn = camera._smlm_time_on(mol, [dye], np.array([1.0]), 0.0, exposure_s, True)
+        total[first] += timeOn[first]
+        first &= mol['state'] == 1
+    budget = dye.blinking.photons_per_event / dye.blinking.on_time_s * total
+    assert budget.mean() == pytest.approx(dye.blinking.photons_per_event, rel=0.05)
+    # Half the readout power: twice as long on, the same photons.
+    mol['state'][:] = 1
+    first[:] = True
+    total[:] = 0
+    for _ in range(int(round(2.0 / exposure_s))):
+        timeOn = camera._smlm_time_on(mol, [dye], np.array([0.5]), 0.0, exposure_s, True)
+        total[first] += timeOn[first]
+        first &= mol['state'] == 1
+    half = 0.5 * dye.blinking.photons_per_event / dye.blinking.on_time_s * total
+    assert half.mean() == pytest.approx(dye.blinking.photons_per_event, rel=0.05)
 
 
 def test_splatted_spots_keep_their_photons():

@@ -208,7 +208,16 @@ frame):
   it off.
 
 With pySTED's fitted ATTO 647N, 635 nm excitation and 750 nm depletion, this
-gives 205 nm confocal and 58 nm at 150 mW, as pySTED reports. Keys:
+gives 205 nm confocal and 58 nm at 150 mW at the sample. pySTED's powers are
+before its objective (transmission 0.77 at 750 nm): at the 115 mW that
+reach its sample this model gives 66 nm, where an independent replica of
+pySTED's vectorial model gives about 225 nm and 75 nm -- the difference is
+the scalar donut, the Gaussian detection and a 664 nm (not 690 nm)
+emission. At 775 nm depletion (the demo, cross-section scaled by the
+emission tail times lambda^4) it is 83 nm at 150 mW and 57 nm at 350 mW;
+the bleaching constants were fitted at 750 nm and are extrapolated there.
+Anti-Stokes excitation is in the model but negligible with the modelled
+absorption edge. Keys:
 ``depletion`` (the STED lasers), ``depletionPowerMw`` (power at the sample at
 full range, 350), ``excitationPowerUw`` (20), ``excitationNm``,
 ``depletionNm``, ``emissionNm`` (default: the lasers' and the dye's),
@@ -238,12 +247,14 @@ is, in the frame-to-frame scheme of the scan: the ON pulses (405 nm) switch
 emitters on (``onPerMs``), the OFF standing waves switch off all but the
 foci (``offPerMs``: the OFF dose sets the resolution), and the readout
 (488 nm) switches off what it reads (``readoutPerMs``) -- a negative
-switcher's photon budget: rsEGFP2 gives about 18 photons per cycle (its
+switcher's photon budget: rsEGFP2 emits about 18 photons per cycle (its
 fluorescence yield over its off-switching yield, 0.30 / 1.65 %; Grotjohann
-et al., eLife 1, e00248 (2012)), so more readout power soon stops adding
-signal while the background keeps growing. These rates are the instrument's
-(per ms at full laser range), not computed from cross-sections. A switchable
-dye adds:
+et al., eLife 1, e00248 (2012)) -- one or two of them detected -- so more
+readout power or a longer readout soon stops adding signal while the
+background keeps growing. The rates are the instrument's (per ms at full
+laser range), not computed from cross-sections, so that budget is not
+enforced: ``readoutPerMs`` sets how fast the readout uses it up. Readout
+light outside the camera's exposure is not counted. A switchable dye adds:
 
 * **switching contrast** -- the OFF light leaves ``switchingResidual`` of the
   emitters on everywhere it falls (back-switching by the OFF light and
@@ -251,9 +262,12 @@ dye adds:
   RESOLFT one. rsEGFP2: 7 %.
 * **fatigue** -- every ON pulse that switches back what the OFF light
   switched off is a cycle, and ``fatigueCycles`` of them lose half the
-  emitters, around each focus as its ON spot falls. rsEGFP2: about 2100
-  cycles; one 12 x 12-step scan cycles each point about 12 times, so a
-  time-lapse loses half its signal in some 170 scans.
+  emitters. With an OFF step, everything the ON light switches back on was
+  off, so a point at ON intensity g (the 405 nm spot) is cycled
+  1 - exp(-dose g) times a frame. rsEGFP2: about 2100 cycles; one
+  12 x 12-step scan cycles each point about 18 times, so a time-lapse loses
+  half its signal in some 120 scans. The readout decays the ON state to the
+  residual, in a scan as in the live view.
 * **switching in the live view** -- over each exposure the readout switches
   emitters off and the ON lasers, if they are on, switch them back, from
   where the last live frame left them: with the 488 nm readout alone the
@@ -370,11 +384,14 @@ full power in a 100 ms exposure, scaled by the camera's exposure. Common keys:
   times ``exp(-i k.u)``: one cached view per angle, no FFT per frame.
 * **smlm** -- ``smlmMolecules`` (200 000) molecules drawn from the density;
   they start on (as in dSTORM), the ``excitation`` light switches them off
-  (``on_frames``), they return slowly (``dark_frames``) or faster with the
-  ``activation`` lasers, and bleach after some cycles; each on molecule is a
-  Poisson spot of ``photons`` (the dye's ``Blinking``: ``AF647`` after
-  Dempsey et al. 2011, rates as in the SMLM Challenge 2016 simulator of Sage
-  et al., *Nat. Methods* 16, 387 (2019)), on ``smlmBackground``.
+  (an on-time ``on_time_s`` at full power, shorter with more light), they
+  return slowly (``dark_time_s``) or faster with the ``activation`` lasers,
+  and bleach after some ``events``. Switching is in time, with on-times
+  inside a frame: a switching event gives the dye's ``photons_per_event``
+  whatever the exposure or power (a shorter exposure spreads it over more
+  frames). Each on molecule is a spot of its mean photons; the camera draws
+  the shot noise. ``AF647``: 20 ms on, 20 s dark, 15 events, 4000 photons
+  (Dempsey et al. 2011), on ``smlmBackground``.
 * **lightsheet** -- ``sheetFwhmUm`` (2 µm at the waist; it widens along x
   over its Rayleigh range), ``sheetWavelengthNm``; the detection is focused
   on the sheet.

@@ -127,6 +127,11 @@ class StedOptics:
                                  'must be positive')
         if not 0 <= optics.zero_residual < 1 or optics.gate_delay_ns < 0:
             raise ValueError('mockSample "zeroResidual" is 0 to 1 and "gateDelayNs" not negative')
+        period_ns = 1e3 / optics.repetition_mhz
+        if optics.gate_delay_ns + optics.gate_width_ns > period_ns:
+            # The gate model sums earlier pulses' decays inside one period.
+            raise ValueError(f'mockSample "gateDelayNs" + "gateWidthNs" must fit in the pulse '
+                             f'period ({period_ns:g} ns at {optics.repetition_mhz:g} MHz)')
         return optics
 
     # ------------------------------------------------------------------
@@ -186,7 +191,9 @@ class StedOptics:
         # Excitation: photons per m^2 per pulse at each radius.
         i_ex = p_ex * self.excitation_power_uw * 1e-6 * focus
         photons = i_ex * ex * 1e-9 / (_H * _C) * period
-        s1 = 1.0 - np.exp(-dye.absorption_at(ex) * photons)
+        # The power fraction already carries the dye's absorption at each
+        # laser's wavelength (the stain's light): the peak cross-section here.
+        s1 = 1.0 - np.exp(-dye.absorption_m2 * photons)
         # Depletion.
         i_sted = p_sted * self.depletion_power_mw * 1e-3 * donut / (self.repetition_mhz * 1e6
                                                                     * tau_sted)

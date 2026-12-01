@@ -73,21 +73,25 @@ _DEFAULT_SCAN_RATE_HZ = 100_000.0
 #: Default saturationPower of the camera's readout: the light of one laser is
 #: spread over thousands of foci, so they saturate later than a point scan's.
 CAMERA_SATURATION = 0.3
+#: Readout of a frame that collects ``peakCounts`` (the shipped profile's
+#: 1 ms); a longer readout collects more, as many photons as it reads.
+REFERENCE_READOUT_S = 1e-3
 
 
 @dataclass(frozen=True)
 class Switching:
     """Reversible ON/OFF switching (``mockSample`` ``"switching"``).
 
-    Rates are per ms of light at the focus centre: ``onPerMs`` switches on,
-    ``offPerMs`` is the OFF pattern's dose rate at its maxima, and
-    ``readoutPerMs`` switches off while reading out.
+    Rates are per ms of light at full laser range: ``onPerMs`` switches on
+    at an ON focus, ``offPerMs`` is the OFF pattern's dose rate at its
+    maxima, and ``readoutPerMs`` switches off at a readout focus while
+    reading out.
     """
 
     on: Tuple[Laser, ...]
     off: Tuple[Laser, ...]
     on_per_ms: float = 5.0
-    off_per_ms: float = 20.0
+    off_per_ms: float = 5.0
     readout_per_ms: float = 0.3
 
     @classmethod
@@ -125,8 +129,12 @@ class FrameConditions:
     #: Seconds of emission at nominal brightness, for photobleaching.
     readout_s: float = 0.0
     #: Share of the emitters in a focus's ON spot that this frame's ON pulse
-    #: put through a switching cycle, for fatigue.
+    #: put through a switching cycle, for fatigue (without an OFF step).
     cycles: float = 0.0
+    #: ON dose at an ON focus centre, e-folds (0: no ON pulse).
+    on_dose: float = 0.0
+    #: How long the frame reads out, s: counts grow with it.
+    exposure_s: float = REFERENCE_READOUT_S
 
 
 @dataclass(frozen=True)
@@ -148,6 +156,9 @@ class MockLattice:
     #: Axial response of a focus for a specimen in planes, FWHM µm (the
     #: Omp25 sample's reference model: 412 nm).
     axial_fwhm_um: float = 0.412
+    #: Period of the OFF standing waves, µm; None: half the lattice period
+    #: (MoNaLISA's OFF pattern is finer than its foci, with a zero on each).
+    off_period_um: Optional[float] = None
     excitation: Tuple[Laser, ...] = ()
     switching: Optional[Switching] = None
     bleach_half_life_s: Optional[float] = None
@@ -190,11 +201,21 @@ class MockLattice:
                                  else float(fwhm) / FWHM_PER_SIGMA),
             rayleigh_um=float(value.get('rayleighRangeUm', cls.rayleigh_um)),
             axial_fwhm_um=float(value.get('axialFwhmUm', cls.axial_fwhm_um)),
+            off_period_um=(None if value.get('offPeriodUm') is None
+                           else float(value['offPeriodUm'])),
             excitation=parse_lasers(value.get('excitation'), 'excitation'),
             switching=Switching.from_property(value.get('switching')),
             bleach_half_life_s=parse_bleach_half_life(value),
             physics=Photophysics.from_property(value, saturation=CAMERA_SATURATION),
         )
+        if (lattice.switching is not None and lattice.physics is not None
+                and 'saturationPower' not in value):
+            # An RSFP's readout does not saturate its excitation (I_sat is
+            # MW/cm^2, the readout kW/cm^2): its signal levels off because
+            # the readout switches it off -- the photon budget per cycle.
+            lattice = replace(lattice, physics=replace(lattice.physics, saturation=None))
+        if lattice.off_period_um is not None and lattice.off_period_um <= 0:
+            raise ValueError('mockSample "offPeriodUm" must be positive')
         if lattice.switching is not None:
             dye = _switching_dye(sample, value.get('fluorophore'))
             residual = value.get('switchingResidual',
@@ -214,6 +235,11 @@ class MockLattice:
         if lattice.read_noise_counts < 0:
             raise ValueError('mockSample "readNoiseCounts" must not be negative')
         return lattice
+
+    @property
+    def off_period(self) -> float:
+        """The OFF standing waves' period, µm."""
+        return self.off_period_um if self.off_period_um else 0.5 * self.period_um
 
     def foci_um(self, shape, pixel_um):
         """Foci centres on a ``(rows, cols)`` frame, µm from its centre, as (x, y)."""
@@ -261,7 +287,7 @@ class MockLattice:
             # ON probability exp(-zeta (sin^2(pi dx/p) + sin^2(pi dy/p)) / 2),
             # Gaussian around a zero of the OFF pattern.
             sigma = 1.0 / math.sqrt(sigma ** -2 + conditions.zeta * math.pi ** 2
-                                    / self.period_um ** 2)
+                                    / self.off_period ** 2)
         return sigma, peak
 
     def view_of(self, conditions: FrameConditions):
@@ -336,6 +362,10 @@ class MockLattice:
         # a narrower or wider spot keeps its photons.
         reference = math.hypot(self.detection_sigma_um, self.excitation_sigma_um)
         amplitude = self.peak_counts * brightness * (reference / spot) ** 2
+        # Photons accumulate over the readout (the readout's switching is in
+        # the ON fraction): a frame read twice as long collects twice the
+        # background and up to twice the signal.
+        amplitude = amplitude * (conditions.exposure_s / REFERENCE_READOUT_S)
 
         # Spot centres in pixel coordinates (column, row).
         cx = (fx + dx) / pixel_um + 0.5 * (cols - 1)
@@ -383,18 +413,27 @@ class MockLattice:
 
     def fatigue_exposure(self, shape, pixel_um, conditions: FrameConditions):
         """Sample points a frame's switching cycled, and by how many half-lives
-        of fatigue: around each focus, as its ON spot switched them on."""
-        if not self.fatigue_cycles or conditions.cycles <= 0:
+        of fatigue: around each focus, as its ON spot switched them on. With
+        an OFF step everything the ON light switches back on was off (but the
+        residual), so a point at ON intensity g cycles 1 - exp(-dose g);
+        without one only what the readout switched off at the focus does."""
+        if not self.fatigue_cycles or (conditions.cycles <= 0 and conditions.on_dose <= 0):
             return None
         fx, fy = self.foci_um(shape, pixel_um)
         step = Bleaching.CELL_UM
-        reach = int(np.ceil(2 * self.excitation_sigma_um / step))
+        # The ON focus (405 nm) is narrower than the 488 nm readout's.
+        sigma = self.excitation_sigma_um * 405.0 / 488.0
+        reach = int(np.ceil(3 * sigma / step))
         d = np.arange(-reach, reach + 1) * step
         ox, oy = np.meshgrid(d, d)
-        spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / self.excitation_sigma_um ** 2).ravel()
+        spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / sigma ** 2).ravel()
+        if conditions.zeta > 0 and conditions.on_dose > 0:
+            cycled = (1.0 - self.residual) * (1.0 - np.exp(-conditions.on_dose * spot))
+        else:
+            cycled = conditions.cycles * spot
         x = (fx - conditions.stage_um[0])[:, None] + ox.ravel()[None, :]
         y = (fy - conditions.stage_um[1])[:, None] + oy.ravel()[None, :]
-        cycles = conditions.cycles * np.broadcast_to(spot, x.shape)
+        cycles = np.broadcast_to(cycled, x.shape)
         return x.ravel(), y.ravel(), (cycles / self.fatigue_cycles).ravel()
 
 
@@ -452,7 +491,7 @@ class MockLatticeFrames:
     """
 
     #: Exposure of a live frame when the camera does not say, s.
-    LIVE_EXPOSURE_S = 0.01
+    LIVE_EXPOSURE_S = REFERENCE_READOUT_S
 
     def __init__(self, lattice: MockLattice, pixel_um: float, seed=None,
                  states: Optional[LaserStates] = None):
@@ -538,14 +577,15 @@ class MockLatticeFrames:
               advance: bool = False) -> FrameConditions:
         """The frame at rest: lit by the readout lasers as they are set, and
         with switching, the emitters the light leaves on."""
+        exposure = float(exposure_s or self.LIVE_EXPOSURE_S)
         light = laser_light({}, self.lattice.excitation, 1, states=self.states)
         if light is None:
-            return rest
+            return replace(rest, exposure_s=exposure)
         readout = float(light[0])
         switching = self.lattice.switching
         if switching is None:
-            return replace(rest, readout=readout)
-        exposure_ms = 1e3 * float(exposure_s or self.LIVE_EXPOSURE_S)
+            return replace(rest, readout=readout, exposure_s=exposure)
+        exposure_ms = 1e3 * exposure
         on = laser_light({}, switching.on, 1, unswitched_on=False, states=self.states)
         physics = self.lattice.physics
         emitted = float(physics.emission(readout)) if physics is not None else readout
@@ -563,7 +603,8 @@ class MockLatticeFrames:
         if advance:
             self._liveOn = end
         residual = self.lattice.residual
-        return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean)
+        return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean,
+                       exposure_s=exposure)
 
 
 def _edges(ttl):
@@ -653,13 +694,14 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
                     offFrom = previousEnd + int(lit[0])
             offMs = float(off[offFrom:start].sum()) * dt_ms if off is not None else 0.0
             cycled = 0.0
+            onDose = switching.on_per_ms * onMs
             if onMs > 0:
                 before = onFraction
-                onFraction = 1.0 - (1.0 - onFraction) * math.exp(-switching.on_per_ms * onMs)
-                # Off the focus centre the OFF light had switched everything
-                # off, so the ON spot cycles all it switches on; at the centre
-                # (the OFF zero) only what the readout switched off.
-                cycled = onFraction if offMs > 0 else onFraction - before
+                onFraction = 1.0 - (1.0 - onFraction) * math.exp(-onDose)
+                # Without an OFF step only what the readout switched off at
+                # the focus is cycled (with one, fatigue_exposure counts the
+                # whole ON spot from the dose).
+                cycled = onFraction - before
                 zeta = switching.off_per_ms * offMs
             else:
                 zeta += switching.off_per_ms * offMs
@@ -667,8 +709,11 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
             readMs = lightS * 1e3
             rate = switching.readout_per_ms * readMs
             kept = (1.0 - math.exp(-rate)) / rate if rate > 1e-9 else 1.0
-            frameOn = onFraction * kept
-            onFraction *= math.exp(-rate)
+            # The readout switches emitters off down to the residual the
+            # switching leaves (back-switching, off-state fluorescence).
+            residual = lattice.residual
+            frameOn = residual + (onFraction - residual) * kept
+            onFraction = residual + (onFraction - residual) * math.exp(-rate)
         conditions.append(FrameConditions(
             stage_um=(float(positions[k, 0]), float(positions[k, 1])),
             z_um=0.0 if z is None else float(z[k]),
@@ -677,6 +722,8 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
             zeta=zeta,
             readout_s=lightS,
             cycles=cycled if switching is not None else 0.0,
+            on_dose=onDose if switching is not None else 0.0,
+            exposure_s=(end - start) * dt_s,
         ))
         previousEnd = end
     return conditions

@@ -204,9 +204,9 @@ def test_spectra_decide_which_laser_excites_which_stain():
 
 def test_a_manifest_can_describe_its_own_dye():
     dye = dyes.Fluorophore.from_mapping('MyDye', {'like': 'ATTO647N', 'emissionNm': 700,
-                                                  'blinking': {'onFrames': 5}})
+                                                  'blinking': {'onTimeS': 0.05}})
     assert dye.emission_nm == 700 and dye.sigma_ste_m2 == dyes.get('ATTO647N').sigma_ste_m2
-    assert dye.blinking.on_frames == 5
+    assert dye.blinking.on_time_s == 0.05
 
 
 def test_the_focus_and_the_donut():
@@ -351,7 +351,7 @@ def test_a_sted_scan_says_what_power_and_resolution_its_settings_mean():
     text = signal.describe()
     assert '640 8 uW (40% of 20 uW, mockSample excitationPowerUw)' in text
     assert '775 210 mW (60% of 350 mW, mockSample depletionPowerMw)' in text
-    assert 'effective PSF 76 nm' in text
+    assert 'effective PSF 72 nm' in text
     confocal = dict(block, modality='confocal')
     assert PointScanSignal(MockSample.from_property(confocal),
                            PointScanOptics.from_property(confocal), signals, 1, 1e5,

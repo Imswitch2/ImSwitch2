@@ -284,20 +284,25 @@ confocal readout in focus, as the frames show it; the detection PSF is what
 it leaves after the excitation PSF.
 ``switching`` makes the sample reversibly switchable (RESOLFT):
 ``{"on": [<lasers>], "off": [<lasers>]}``, with rates ``onPerMs`` (5),
-``offPerMs`` (20) and ``readoutPerMs`` (0.3) per ms of light. From the TTLs
-between two frames the camera reads how long the ON and OFF pulses were
-and from the exposure how long the readout (``excitation``) was lit; the
-OFF pattern has its zeros at the foci, so the effective PSF narrows by
-``sqrt(1 + zeta pi^2 sigma^2 / period^2)``, ``zeta`` the OFF dose. With the
-shipped profile (ON 1 ms, OFF 2 ms) that is about 80 nm FWHM; the confocal
-mode (no OFF step) stays at 200 nm. A cycle with no ON pulse reads what the
-earlier readouts left on. Each laser's power acts on its own step: the ON
-dose (``onPerMs`` x power x duration) sets how many emitters are on; the OFF
-dose sets the resolution, so too little OFF power reads confocal-like; the
-readout power sets the signal, which saturates with the emitters while the
-readout switches them off as fast as they emit and the background keeps
-growing, so its signal-to-noise ratio peaks in between (about 30 % of
-range by default). The camera counts Poisson photons
+``offPerMs`` (5) and ``readoutPerMs`` (0.3) per ms of light at full range.
+From the TTLs between two frames the camera reads how long the ON and OFF
+pulses were and from the exposure how long the readout (``excitation``) was
+lit; the OFF standing waves have their zeros at the foci and a period of
+their own (``offPeriodUm``, default half the lattice period), so the
+effective PSF narrows by ``sqrt(1 + zeta pi^2 sigma^2 / P_off^2)``, ``zeta``
+the OFF dose. With the shipped profile (ON 1 ms, OFF 2 ms) that is about
+80 nm FWHM; the confocal mode (no OFF step) stays at 200 nm: an RSFP's
+readout does not saturate its excitation, so a ``switching`` sample has no
+saturation widening unless ``saturationPower`` asks for it. A cycle with no
+ON pulse reads what the earlier readouts left on. Each laser's power acts on
+its own step: the ON dose (``onPerMs`` x power x duration) sets how many
+emitters are on; the OFF dose sets the resolution, so too little OFF power
+reads confocal-like; the readout reads the emitters while switching them off
+-- the photon budget of a cycle -- so its signal levels off with readout
+power and duration while the background keeps growing linearly. A frame
+collects photons for as long as it reads out: ``peakCounts`` is for a 1 ms
+readout, and a longer one collects proportionally more background and up to
+the photon budget of signal. The camera counts Poisson photons
 (``peakCounts`` at brightness 1 for the confocal readout in focus), adds
 ``offsetCounts`` (100) and Gaussian ``readNoiseCounts`` (1.5), and seeds
 its noise with the manager's ``mockRandomSeed``.

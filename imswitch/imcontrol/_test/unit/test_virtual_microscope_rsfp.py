@@ -75,17 +75,19 @@ def test_the_residual_brings_the_confocal_image_back_under_the_resolft_one():
 def test_switching_cycles_fatigue_the_sample_where_the_on_spots_fall():
     lattice = _lattice(fluorophore='rsEGFP2', fatigueCycles=20)
     conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
-    # Every RESOLFT step cycles the ON spots in full.
-    assert np.mean([c.cycles for c in conditions]) > 0.95
+    # Every RESOLFT step's ON pulse: 5 e-folds at an ON focus, so what the
+    # OFF light switched off is switched back -- cycled -- across the spot.
+    assert np.mean([c.on_dose for c in conditions]) == pytest.approx(5.0)
     source = MockLatticeFrames(lattice, 0.075, seed=0)
-    x = np.linspace(-4, 4, 200)
+    x = np.linspace(-4, 4, 400)
     for scan in range(2):
         source.setScan(None, conditions=conditions)
         source.nextFrames(len(conditions), (96, 96))
     left = source.fatigue.survival(x, 0.4 * x)
-    # 2 scans x 144 frames x the ON spot's share of a lattice cell ~ 25
-    # cycles: a bit over one fatigue half-life.
-    assert 0.25 < left.mean() < 0.6
+    # ~18 cycles a point per 12 x 12 scan (144 ON spots of a saturating dose
+    # over a lattice cell, 7 % of the emitters never off): two scans are
+    # ~1.8 half-lives of 20 cycles.
+    assert 0.2 < left.mean() < 0.4
     # Without an OFF step (confocal mode) the foci barely cycle.
     confocal = trigger_conditions(_cycle_signals(STEPS, 0), 'Camera', lattice)
     assert np.mean([c.cycles for c in confocal]) < 0.5

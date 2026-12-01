@@ -56,20 +56,23 @@ def cross_section_m2(extinction_per_m_cm: float) -> float:
 
 @dataclass(frozen=True)
 class Blinking:
-    """Single-molecule blinking under the readout light (SMLM).
+    """Single-molecule blinking (SMLM), in time, at full readout power.
 
-    Per camera frame at full readout power: a molecule that is on switches
-    off with rate ``1 / on_frames``; one that is off comes back with rate
-    ``1 / dark_frames`` (faster with activation light, ``activation_gain``
-    times at full activation power); it bleaches after ``events`` on
-    periods on average. ``photons`` is the photons it emits per frame while
-    on, at full readout power.
+    A molecule that is on stays on for ``on_time_s`` on average (shorter in
+    proportion to more readout light: it is switched off by the light that
+    reads it) and gives ``photons_per_event`` photons in that time whatever
+    the power -- the dye's photon budget per switching event. One that is
+    off comes back after ``dark_time_s`` on average, ``activation_gain``
+    times sooner at full activation power; it bleaches after ``events``
+    switching events on average. AF647 in a thiol buffer (Dempsey et al.,
+    Nat. Methods 8, 1027 (2011)): about 4000 photons per event, a duty cycle
+    of about 0.001, some 15 events.
     """
 
-    on_frames: float = 3.0
-    dark_frames: float = 3000.0
+    on_time_s: float = 0.02
+    dark_time_s: float = 20.0
     events: float = 15.0
-    photons: float = 1500.0
+    photons_per_event: float = 4000.0
     activation_gain: float = 30.0
 
 
@@ -173,14 +176,18 @@ class Fluorophore:
 
     def sted_cross_section(self, wavelength_nm: Optional[float]) -> Optional[float]:
         """Stimulated-emission cross-section at this wavelength, m^2: the
-        reference value scaled by the emission spectrum there."""
+        reference value scaled by the emission spectrum there times lambda^4
+        (Fuchtbauer-Ladenburg, sigma_e ~ lambda^4 F_lambda)."""
         if self.sigma_ste_m2 is None:
             return None
         if wavelength_nm is None or self.sted_reference_nm is None or self.emission_nm is None:
             return float(self.sigma_ste_m2)
         here = float(self.emission(wavelength_nm))
         there = float(self.emission(self.sted_reference_nm))
-        return float(self.sigma_ste_m2) * (here / there if there > 0 else 0.0)
+        if there <= 0:
+            return 0.0
+        return float(self.sigma_ste_m2) * here / there \
+            * (float(wavelength_nm) / self.sted_reference_nm) ** 4
 
     def absorption_at(self, wavelength_nm: Optional[float]) -> float:
         """Absorption cross-section at a wavelength, m^2."""
@@ -236,8 +243,10 @@ GENERIC = Fluorophore('generic')
 #: The library, by name (case does not matter when looking one up).
 LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
     GENERIC,
+    # DNA-bound DAPI's absorption band is broad: some 15 % of its peak at
+    # 405 nm, so a 405 nm laser excites it.
     Fluorophore('DAPI', 358, 461, extinction=27000, quantum_yield=0.58, lifetime_ns=2.8,
-                excitation_width_nm=(25, 14), emission_width_nm=(20, 40)),
+                excitation_width_nm=(25, 25), emission_width_nm=(20, 40)),
     Fluorophore('AF488', 499, 520, extinction=71000, quantum_yield=0.92, lifetime_ns=4.1),
     Fluorophore('EGFP', 488, 507, extinction=55900, quantum_yield=0.60, lifetime_ns=2.6,
                 # pySTED's library defaults for the STED of a green dye
@@ -254,13 +263,17 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
     Fluorophore('AF568', 578, 603, extinction=91300, quantum_yield=0.69, lifetime_ns=3.6),
     Fluorophore('ATTO647N', 646, 664, extinction=150000, quantum_yield=0.65, lifetime_ns=3.5,
                 # pySTED / gym-sted, fitted to acquisitions: sigma_abs at 635 nm
-                # (the peak value follows from the modelled spectrum)
+                # (the peak value follows from the modelled spectrum). It is an
+                # effective value, some 17x below what the nominal extinction
+                # gives: the fit absorbs pySTED's power calibration and focus,
+                # so STED's powers are on pySTED's scale. k1 and b were fitted
+                # with 750 nm depletion; at 775 nm they are extrapolated.
                 sigma_abs_m2=3.2e-21 / math.exp(-0.5 * (11 / 35.0) ** 2),
                 sigma_ste_m2=3.0e-22, sted_reference_nm=750,
                 bleach_k1=2.9e-16, bleach_b=1.66, bleach_per_excitation=1e-6),
     Fluorophore('AF647', 650, 665, extinction=239000, quantum_yield=0.33, lifetime_ns=1.0,
-                blinking=Blinking(on_frames=3.0, dark_frames=3000.0, events=15.0,
-                                  photons=1500.0, activation_gain=30.0)),
+                blinking=Blinking(on_time_s=0.02, dark_time_s=20.0, events=15.0,
+                                  photons_per_event=4000.0, activation_gain=30.0)),
 )}
 
 _custom: Dict[str, Fluorophore] = {}

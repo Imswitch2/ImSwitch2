@@ -217,6 +217,11 @@ class PointScanSignal:
         single = len(specimen.channels) == 1
         for k, channel in enumerate(specimen.channels):
             dye = dyes.get(channel.fluorophore or optics.fluorophore)
+            if optics.sted is not None and dye.sigma_ste_m2 is None:
+                # Under STED a stain is the dye the STED model depletes: its
+                # absorption weighs the lasers, once (the kernel uses the
+                # peak cross-section).
+                dye = optics.sted.dye(None if dye.is_generic else dye.name)
             weight = dye.detected_fraction(optics.detection_band_nm)
             light = self._light
             if light is not None and not dye.is_generic:
@@ -412,7 +417,8 @@ class PointScanSignal:
             emittedTotal += peak * emitted
         lit = 1.0 if light is None else light
         if area is not None:
-            signal += BACKGROUND * area * lit
+            # The area of the effective PSF already carries the excitation.
+            signal += BACKGROUND * area
             if physics is not None:
                 signal += physics.scatter * lit
         elif physics is not None:

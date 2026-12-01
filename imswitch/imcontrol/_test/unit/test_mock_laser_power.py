@@ -9,6 +9,8 @@ its own step: ON fraction, OFF dose (resolution), readout signal.
 """
 from types import SimpleNamespace
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -281,20 +283,31 @@ def test_each_monalisa_laser_acts_on_its_own_step():
     # ON power: how many emitters are on.
     on = [_frame(lattice, **{'405 (ON)': f}).on_fraction for f in (0.02, 0.1, 1.0)]
     assert on[0] < on[1] < on[2]
-    # Readout power: the emitters it switches off while reading saturate the
-    # signal, while the background keeps growing -- SNR peaks in between.
+    # Readout power: an RSFP's readout does not saturate its excitation (its
+    # I_sat is MW/cm^2, a readout kW/cm^2) -- the focus keeps its width -- but
+    # it switches the emitters off as it reads them: the signal levels off
+    # at the photon budget of a cycle while the background keeps growing.
+    assert lattice.effective_sigma_um(_frame(lattice, **{'488 (EXC)': 1.0, '488 (OFF)': 0.0}))[0] == \
+        pytest.approx(lattice.excitation_sigma_um)
     fx, fy = lattice.foci_um((128, 128), 0.075)
 
-    def snr(fraction):
+    def counts(fraction):
         frame = _frame(lattice, **{'488 (EXC)': fraction})
         brightness, *_ = lattice.foci(fx, fy, frame)
         background = float(lattice.physics.background(frame.readout))
-        signal = lattice.peak_counts * (brightness.max() - background)
-        noise = lattice.peak_counts * brightness.max() + lattice.read_noise_counts ** 2
-        return signal / np.sqrt(noise)
+        return brightness.max() - background, background
 
-    values = [snr(f) for f in (0.02, 0.3, 1.0)]
-    assert values[1] > values[0] and values[1] > values[2]
+    fast = replace(lattice, switching=replace(lattice.switching, readout_per_ms=3.0))
+
+    def fastCounts(fraction):
+        frame = _frame(fast, **{'488 (EXC)': fraction})
+        brightness, *_ = fast.foci(fx, fy, frame)
+        return brightness.max() - float(fast.physics.background(frame.readout))
+
+    (low, bgLow), (high, bgHigh) = counts(0.25), counts(1.0)
+    assert bgHigh == pytest.approx(4 * bgLow)                   # linear
+    assert high < 4 * low                                        # switched off while read
+    assert fastCounts(1.0) < 1.5 * fastCounts(0.5)               # nearly the whole budget
 
 
 def test_the_laser_widget_reaches_the_shipped_monalisa_camera(qtbot):

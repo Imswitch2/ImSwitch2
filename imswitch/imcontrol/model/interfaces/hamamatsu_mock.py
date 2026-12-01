@@ -218,18 +218,20 @@ class MockHamamatsu:
         return frames, (frame_x, frame_y)
 
     def _mock_exposure_s(self):
-        """The set exposure in seconds (the property is in seconds, as the
-        manager sets it), within what a live frame can be."""
+        """The set exposure in seconds, as the manager sets it; None (the
+        frame source's reference exposure) for a value no live frame has --
+        the mock's own unset default is a placeholder."""
         try:
-            value = float(self.properties.get('exposure_time', 0.01))
+            value = float(self.properties.get('exposure_time', 0.0))
         except (TypeError, ValueError):
-            value = 0.01
-        return min(max(value, 1e-4), 1.0)
+            return None
+        return value if 0.0 < value <= 1.0 else None
 
     def getLast(self):
         frame_x, frame_y = self.frame_x, self.frame_y
         if self.mock_frame_source is not None:
-            return self.mock_frame_source.liveFrame((frame_y, frame_x))
+            return self.mock_frame_source.liveFrame((frame_y, frame_x),
+                                                    exposure_s=self._mock_exposure_s())
         hc_data = HMockCamData(frame_x * frame_y, self.mock_data_max_value)
         return np.reshape(hc_data.getData(), (frame_y, frame_x))
 

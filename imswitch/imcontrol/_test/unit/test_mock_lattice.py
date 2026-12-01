@@ -212,6 +212,11 @@ def test_simulated_scan_over_one_period_holds_the_sample():
     camera['managerProperties']['hamamatsu'].update(
         subarray_hsize=SHAPE[1], subarray_vsize=SHAPE[0],
         image_width=SHAPE[1], image_height=SHAPE[0])
+    # This scan exposes the camera for 10 us a frame, 1 % of the 1 ms readout
+    # peakCounts is given for: as many more counts per photon-second, so the
+    # frames are as well exposed as a real readout's (this checks geometry).
+    camera['managerProperties']['mockSample'] = dict(
+        camera['managerProperties']['mockSample'], peakCounts=200000)
     manager = HamamatsuManager(DetectorInfo(**camera), 'Camera', nidaqManager=nidaq)
     manager.setParameter('Trigger source', 'External "frame-trigger"')
     manager.startAcquisition()

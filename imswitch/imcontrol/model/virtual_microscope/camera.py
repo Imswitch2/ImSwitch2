@@ -20,7 +20,7 @@ camera's noise (:class:`.detection.CameraNoise`).
   frame: ``V0(r) + m Re(exp(i(k.r + phi)) E_k(r))``, ``E_k`` the specimen
   under the PSF times ``exp(-i k.u)`` (one cached complex view per angle).
 * ``smlm`` -- the stain as single molecules (drawn from its density) that
-  blink: on, off (``on_frames``), back (``dark_frames``, faster with the
+  blink: on, off (``on_time_s``), back (``dark_time_s``, faster with the
   ``activation`` lasers) and bleached after some cycles
   (:class:`.fluorophores.Blinking`; Sage et al., Nat. Methods 16, 387
   (2019); Dempsey et al., Nat. Methods 8, 1027 (2011)). Molecules start on,
@@ -399,48 +399,62 @@ class VirtualCamera:
         dye_of = [d if d.blinking is not None else dyes.get('AF647') for d in dye_of]
         readout = np.array([self._stain_light(d, state.excitation) for d in dye_of])
         activation = 0.0 if state.activation is None else sum(state.activation)
+        timeOn = self._smlm_time_on(mol, dye_of, readout, activation, state.exposure_s, advance)
         x0, y0 = X[0, 0], Y[0, 0]
         p = self.pixel_um
-        inside = ((mol['x'] >= x0 - 3 * p) & (mol['x'] <= X[0, -1] + 3 * p)
-                  & (mol['y'] >= y0 - 3 * p) & (mol['y'] <= Y[-1, 0] + 3 * p))
-        on = inside & (mol['state'] == 1)
-        if on.any():
-            k = mol['channel'][on]
+        lit = (timeOn > 0) & (mol['x'] >= x0 - 3 * p) & (mol['x'] <= X[0, -1] + 3 * p) \
+            & (mol['y'] >= y0 - 3 * p) & (mol['y'] <= Y[-1, 0] + 3 * p)
+        if lit.any():
+            k = mol['channel'][lit]
             blink = [d.blinking for d in dye_of]
-            emitted = np.array([b.photons for b in blink])[k] * readout[k] \
-                * state.exposure_s / REFERENCE_EXPOSURE_S
-            counts = self._rng.poisson(emitted)
+            # Photons arrive at the event's budget over its on-time: a rate
+            # in proportion to the light. The mean only -- the camera draws
+            # the shot noise.
+            rate = (np.array([b.photons_per_event / b.on_time_s for b in blink]) * readout)[k]
+            emitted = rate * timeOn[lit]
             sigma = math.hypot(optics.psf_sigma_um(dye_of[0]), p / math.sqrt(12.0))
-            photons += splat_gaussians(rows, cols, (mol['x'][on] - x0) / p,
-                                       (mol['y'][on] - y0) / p, counts, sigma / p)
-        if advance:
-            self._smlm_step(mol, dye_of, readout, activation)
+            photons += splat_gaussians(rows, cols, (mol['x'][lit] - x0) / p,
+                                       (mol['y'][lit] - y0) / p, emitted, sigma / p)
         return photons
 
-    def _smlm_step(self, mol, dye_of, readout, activation):
-        """One frame of blinking for every molecule."""
+    def _smlm_time_on(self, mol, dye_of, readout, activation, exposure_s, advance):
+        """How long each molecule is on during the frame, s. ``advance``
+        draws the frame's switching (an off molecule may come on, an on one
+        go off or bleach; one transition each way at most) and keeps the
+        states; otherwise the expected on-time of those on now."""
         rng = self._rng
         k = mol['channel']
         blink = [d.blinking for d in dye_of]
-        on_frames = np.array([b.on_frames for b in blink])[k]
-        dark = np.array([b.dark_frames for b in blink])[k]
-        events = np.array([b.events for b in blink])[k]
-        gain = np.array([b.activation_gain for b in blink])[k]
-        light = readout[k]
+        offRate = (readout / np.array([b.on_time_s for b in blink]))[k]          # 1/s
+        backRate = np.array([(1.0 + b.activation_gain * activation) / b.dark_time_s
+                             for b in blink])[k]
+        bleachShare = 1.0 / np.array([b.events for b in blink])[k]
         state = mol['state']
-        u = rng.random(state.size)
-        isOn = state == 1
-        isOff = state == 0
-        offRate = light / on_frames
-        bleachRate = light / (on_frames * events)
-        leave = 1.0 - np.exp(-(offRate + bleachRate))
-        goes = isOn & (u < leave)
-        bleached = goes & (rng.random(state.size) < bleachRate / np.maximum(offRate + bleachRate,
-                                                                            1e-12))
-        state[goes] = 0
+        T = float(exposure_s)
+        isOn, isOff = state == 1, state == 0
+        if not advance:
+            timeOn = np.zeros(state.size)
+            rate = np.maximum(offRate[isOn], 1e-12)
+            timeOn[isOn] = (1.0 - np.exp(-rate * T)) / rate
+            return timeOn
+        timeOn = np.zeros(state.size)
+        leave = rng.exponential(1.0, state.size) / np.maximum(offRate, 1e-12)
+        # On at the start: on until it leaves or the frame ends.
+        timeOn[isOn] = np.minimum(T, leave[isOn])
+        goes = isOn & (leave < T)
+        # Off at the start: it may come back during the frame, then stay on
+        # until it leaves (drawn afresh) or the frame ends.
+        back = rng.exponential(1.0, state.size) / np.maximum(backRate, 1e-12)
+        returns = isOff & (back < T)
+        stay = rng.exponential(1.0, state.size) / np.maximum(offRate, 1e-12)
+        timeOn[returns] = np.minimum(T - back[returns], stay[returns])
+        leavesAgain = returns & (back + stay < T)
+        state[returns & ~leavesAgain] = 1
+        left = goes | leavesAgain
+        bleached = left & (rng.random(state.size) < bleachShare)
+        state[left] = 0
         state[bleached] = -1
-        back = 1.0 - np.exp(-(1.0 + gain * activation) / dark)
-        state[isOff & (u < back)] = 1
+        return timeOn
 
 
 def splat_gaussians(rows: int, cols: int, cx, cy, amplitude, sigma_px: float) -> np.ndarray:
