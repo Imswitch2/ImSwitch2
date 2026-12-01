@@ -389,7 +389,7 @@ def test_squid_stage_on_the_mock_path_can_move():
 # -------------------------------------------------- vendor library guards
 @pytest.mark.parametrize("module, vendor, flag", [
     ("imswitch.imcontrol.model.managers.NidaqManager", "nidaqmx", "_NIDAQMX_AVAILABLE"),
-    # The vendor import lives in the card manager (one card per setup,
+    # On dev the vendor import lives in the card manager (one card per setup,
     # Lifetime 2.0); the vendor module itself is the "available" flag there.
     ("imswitch.imcontrol.model.managers.TimeTaggerManager", "TimeTagger",
      "_VendorTimeTagger"),

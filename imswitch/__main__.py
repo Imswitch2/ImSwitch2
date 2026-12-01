@@ -58,6 +58,18 @@ def main():
     attachLogFile(os.path.join(dirtools.UserFileDirs.Root, 'logs', 'imswitch.log'))
 
     logger.info(f'Starting ImSwitch {imswitch.__version__}')
+    try:
+        import pyqtgraph
+        from qtpy import QtCore
+        from importlib import metadata
+        try:
+            napariVersion = metadata.version('napari')      # without importing it
+        except Exception:
+            napariVersion = 'not installed'
+        logger.info(f'Python {sys.version.split()[0]}, Qt {QtCore.qVersion()}, '
+                    f'pyqtgraph {pyqtgraph.__version__}, napari {napariVersion}')
+    except Exception:
+        pass
 
     app = prepareApp(scale=args.scale)
 
@@ -103,7 +115,7 @@ def main():
 
     moduleCommChannel = ModuleCommunicationChannel()
 
-    multiModuleWindow = MultiModuleWindow('ImSwitch')
+    multiModuleWindow = MultiModuleWindow('ImSwitch²')
     multiModuleWindowController = MultiModuleWindowController.create(
         multiModuleWindow, moduleCommChannel
     )

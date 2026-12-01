@@ -31,6 +31,8 @@ import time
 from qtpy import QtCore
 
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable, resolve_scan_info
+from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
+from imswitch.imcontrol.model.stop_coordinator import stop_coordinator_of
 from imswitch.imcontrol.view.widgets.ScanCloakPanel import ADVANCED, SIMPLE
 
 
@@ -315,9 +317,10 @@ class ScanCloakController:
             self._widget.setRepeatEnabled(bool(live))
 
     def _onStopClicked(self):
-        """Stop: the scan ends now and its unfinished frame is dropped (plan
-        scan-stop-now, Lenny 2026-10-18; it used to finish the frame).
-        Unticking Live still lets the frame finish.
+        """Stop is the common Stop of ImControl (docs/gui.rst, "Stop"): the
+        first click lets the frame finish and starts no further one, a
+        second click stops now and drops the unfinished frame (plan
+        scan-stop-now). Unticking Live still lets the frame finish.
 
         Between two Live frames the pending re-arm ends the run as done,
         stopped; aborting there failed it (#83). Every panel's Stop shares
@@ -325,8 +328,13 @@ class ScanCloakController:
         """
         self._widget.setRepeatEnabled(False)
         if self._isBusy():
-            self._view.showMessage('Stopped.')
             self._onPanelStopClicked()
+            coordinator = stop_coordinator_of(self._commChannel)
+            state = coordinator.state() if coordinator is not None else None
+            if state is not None and state.stage == STOP_GRACEFUL:
+                self._view.showMessage(f'{state.message}\u2026 Click Stop again to stop now.')
+            else:
+                self._view.showMessage('Stopped.')
 
     def scanDone(self):
         if self._onSimplePage():

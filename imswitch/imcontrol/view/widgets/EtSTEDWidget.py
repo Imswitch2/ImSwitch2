@@ -1,5 +1,6 @@
 import os
 #from inspect import signature
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 
 import pyqtgraph as pg
@@ -100,21 +101,21 @@ class EtSTEDWidget(Widget):
         self.param_names = list()
         self.param_edits = list()
 
-        self.initiateButton = guitools.BetterPushButton('Initiate etSTED')
+        self.initiateButton = guitools.BetterPushButton('Initiate etSTED', icon=instrumentIcon('play'))
         self.initiateButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline')
+        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline', icon=instrumentIcon('open-folder'))
         self.statusLabel = QtWidgets.QLabel('Idle')
         self.statusLabel.setAlignment(QtCore.Qt.AlignCenter)
         self.statusMessageLabel = QtWidgets.QLabel('')
         self.statusMessageLabel.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
         
-        self.coordTransfCalibButton = guitools.BetterPushButton('Transform calibration')
+        self.coordTransfCalibButton = guitools.BetterPushButton('Transform calibration', icon=instrumentIcon('calibrate'))
         self.coordTransfCalibButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask')
+        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask', icon=instrumentIcon('record'))
         self.recordBinaryMaskButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
-        self.loadScanParametersButton = guitools.BetterPushButton('Load scan parameters')
-        self.setUpdatePeriodButton = guitools.BetterPushButton('Set update period')
-        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock')
+        self.loadScanParametersButton = guitools.BetterPushButton('Load scan parameters', icon=instrumentIcon('open-folder'))
+        self.setUpdatePeriodButton = guitools.BetterPushButton('Set update period', icon=instrumentIcon('timer'))
+        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock', icon=instrumentIcon('unlock'))
 
         self.loadScanParametersStatus = QtWidgets.QTextEdit('')
         self.loadScanParametersStatus.setEnabled(False)
@@ -122,6 +123,19 @@ class EtSTEDWidget(Widget):
         self.loadScanParametersStatus.setText('No scan parameters loaded.')
 
         self.endlessScanCheck = QtWidgets.QCheckBox('Endless')
+        # Safeguards for an automatically firing laser scan.
+        self.cooldown_label = QtWidgets.QLabel('Cooldown between scans (s)')
+        self.cooldown_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.cooldown_edit = QtWidgets.QLineEdit(str(5))
+        self.cooldown_edit.setToolTip(
+            'Events within this time of the end of the last triggered scan '
+            'are ignored (and logged). 0 = no cooldown.')
+        self.maxscans_label = QtWidgets.QLabel('Max. triggered scans (0 = no limit)')
+        self.maxscans_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.maxscans_edit = QtWidgets.QLineEdit(str(10))
+        self.maxscans_edit.setToolTip(
+            'etSTED stops after this many triggered scans in one run. '
+            'Events beyond it are ignored (and logged). 0 = unlimited.')
         self.fastaxisshiftCheck = QtWidgets.QCheckBox('Fast scan axis shift')
 
         self.bin_thresh_label = QtWidgets.QLabel('Bin. threshold (int.)')
@@ -234,6 +248,16 @@ class EtSTEDWidget(Widget):
         currentRow += 1
 
         self.grid.addWidget(self.loadScanParametersStatus, currentRow, 3, 2, 2)
+
+        currentRow += 2
+
+        self.grid.addWidget(self.cooldown_label, currentRow, 2)
+        self.grid.addWidget(self.cooldown_edit, currentRow, 3)
+
+        currentRow += 1
+
+        self.grid.addWidget(self.maxscans_label, currentRow, 2)
+        self.grid.addWidget(self.maxscans_edit, currentRow, 3)
         self.setEtSTEDStatus('idle')
 
     def initParamFields(self, parameters: dict):
@@ -325,6 +349,8 @@ class EtSTEDWidget(Widget):
             self.bin_thresh_edit,
             self.bin_smooth_edit,
             self.fastaxisshiftCheck,
+            self.cooldown_edit,
+            self.maxscans_edit,
         ]
         for control in controls:
             control.setEnabled(not armed)
@@ -396,18 +422,18 @@ class AnalysisWidget(Widget):
 class CoordTransformWidget(Widget):
     """ Pop-up widget for the coordinate transform between the two etSTED modalities. """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, setupSummary=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.loadLoResButton = guitools.BetterPushButton('Load low-res calibration image')
-        self.loadHiResButton = guitools.BetterPushButton('Load high-res calibration image')
-        self.autoCalibButton = guitools.BetterPushButton('Auto-detect && match beads')
-        self.saveCalibButton = guitools.BetterPushButton('Save calibration')
-        self.resetCoordsButton = guitools.BetterPushButton('Reset coordinates')
+        self.loadLoResButton = guitools.BetterPushButton('Load low-res calibration image', icon=instrumentIcon('import'))
+        self.loadHiResButton = guitools.BetterPushButton('Load high-res calibration image', icon=instrumentIcon('import'))
+        self.autoCalibButton = guitools.BetterPushButton('Auto-detect && match beads', icon=instrumentIcon('beads'))
+        self.saveCalibButton = guitools.BetterPushButton('Save calibration', icon=instrumentIcon('save'))
+        self.resetCoordsButton = guitools.BetterPushButton('Reset coordinates', icon=instrumentIcon('crosshair'))
         self.autoCalibStatusLabel = QtWidgets.QLabel('')
         self.autoCalibStatusLabel.setWordWrap(True)
 
-        self.napariViewerLo = naparitools.EmbeddedNapari()
-        self.napariViewerHi = naparitools.EmbeddedNapari()
+        self.napariViewerLo = naparitools.EmbeddedNapari(setupSummary=setupSummary)
+        self.napariViewerHi = naparitools.EmbeddedNapari(setupSummary=setupSummary)
 
         # add points layers to the viewer
         self.pointsLayerLo = self.napariViewerLo.add_points(name="lo_points", symbol='ring', size=20, face_color='green', border_color='green')

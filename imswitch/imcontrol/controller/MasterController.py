@@ -133,6 +133,10 @@ class MasterController:
             # which is built after the devices: looked up when it is used.
             'scanEngineNamed': self._scanEngineNamed,
             'timeTaggerManager': self.timeTaggerManager,
+            # A scan engine plays a laser's power level through the
+            # calibration in force on the laser's manager (built after this
+            # dict; looked up when a scan is compiled).
+            'laserPowerCalibration': self._laserPowerCalibration,
         }
 
         self.triggerScopeManager = None
@@ -274,6 +278,15 @@ class MasterController:
         self.recordingManager.sigRecordingTimeUpdated.connect(cc.sigUpdateRecTime)
         self.recordingManager.sigMemorySnapAvailable.connect(cc.sigMemorySnapAvailable)
         self.recordingManager.sigMemoryRecordingAvailable.connect(self.memoryRecordingAvailable)
+        # Release a memory recording's bytes once ImProcess removes it. A
+        # module channel without the collection (a test double) has nothing
+        # to release.
+        removal = getattr(
+            getattr(self.__moduleCommChannel, 'memoryRecordings', None),
+            'sigDataWillRemove', None,
+        )
+        if removal is not None:
+            removal.connect(self.memoryRecordingWillBeRemoved)
 
     def _logStartupIssues(self):
         from imswitch.imcontrol.model.devices import formatStartupReport, startupIssues
@@ -346,6 +359,16 @@ class MasterController:
             data=file, filePath=filePath, savedToDisk=savedToDisk
         )
 
+    def memoryRecordingWillBeRemoved(self, name):
+        """ImProcess is dropping a recording kept in memory: stop holding its bytes too."""
+        try:
+            filePath = self.__moduleCommChannel.memoryRecordings.getSavePath(name)
+        except KeyError:
+            return
+        release = getattr(self.recordingManager, 'releaseMemoryRecording', None)
+        if callable(release):
+            release(filePath)
+
     def _managerFinalizationCompleted(self, manager):
         completed = self.__dict__.setdefault(
             '_shutdownFinalizedManagerObjects', []
@@ -358,6 +381,21 @@ class MasterController:
         )
         if not any(candidate is manager for candidate in completed):
             completed.append(manager)
+
+    def _laserPowerCalibration(self, name):
+        """The power calibration in force on laser ``name`` (a
+        ``LaserPowerTable``), or ``None``: it runs on raw units, or there is
+        no such laser manager (it failed at startup)."""
+        from imswitch.imcontrol.model.calibrations import power_table_of
+
+        lasers = getattr(self, 'lasersManager', None)
+        if lasers is None:
+            return None
+        try:
+            manager = lasers[name]
+        except Exception:
+            return None
+        return power_table_of(manager)
 
     def _scanEngineNamed(self, name):
         """The setup's scan engine ``name`` (not the composite it may lead),

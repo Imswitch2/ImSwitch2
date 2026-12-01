@@ -233,9 +233,23 @@ can decide whether to wait for the end of the recording
 ``tutorial/scanning/05_laser_power_series.py`` is this pattern in full,
 runnable on a mock setup.
 
+**The panels' Stop from a script.** ``api.imcontrol.stopAcquisition()`` is the
+Stop every panel has (:ref:`common-stop`): it stops whatever runs -- a scan, a
+recording, a timelapse, tiling. The first call lets each activity finish its
+unit (a frame, a timepoint, a tile) and start nothing further; a second call,
+or ``stopAcquisition(now=True)``, stops at once. It returns ``'graceful'``,
+``'now'``, or ``'idle'`` when nothing was running; ``getStopState()['stage']``
+is back to ``'idle'`` once everything it stopped has ended, and nothing can be
+started before that::
+
+    api.imcontrol.stopAcquisition()            # after the current timepoint
+    waitUntil(lambda: api.imcontrol.getStopState()['stage'] == 'idle', timeout=600)
+
+``stopRecording()`` and the scan's abort stay what they were: immediate stops
+of the recording or the scan alone.
+
 Reading and setting the microscope
 ==================================
-
 Every device the setup file declares can be read as well as set, so a
 script can act on what it finds. The names come first --
 ``getDetectorNames()``, ``getLaserNames()``, ``getPositionerNames()``,
@@ -283,8 +297,55 @@ back, for a time lapse that must not image before it is::
         if not api.imcontrol.waitForFocusLock(timeout=10):
             raise RuntimeError('the focus did not come back')
 
+The lock can also be ``'holding'`` (frames not trustworthy: Z frozen,
+setpoint kept), ``'lost'`` (held too long or a relock failed; setpoint kept),
+``'paused'`` or ``'relocking'``; ``getFocusLockStatus()`` says why (the
+failed trust tests, the confidence, the limits).  A script that moves the
+sample itself pauses the lock around the move and relocks before imaging --
+``resumeFocusLock(settleS, timeoutS)`` blocks (call it from the script, never
+from the GUI thread) and returns ``'locked'``, ``'failed'``, ``'unlocked'``
+or ``'cancelled'`` (``cancelFocusLockResume()``)::
+
+    api.imcontrol.pauseFocusLock()
+    api.imcontrol.setPositioner('XY', 'X', x)        # the XY move
+    if api.imcontrol.resumeFocusLock(0.2, 10) != 'locked':
+        print('focus not relocked here:', api.imcontrol.getFocusLockStatus()['lostReason'])
+
+``setFocusLockHoldSettings`` and ``setFocusLockRelockLimits`` change the
+hold and relock settings; ``reengagePreviousFocusLock()`` relocks to the
+lock saved for this setup (see :ref:`focuslock-hold-relock`).
+
 :doc:`api/api.imcontrol` lists every function a script can call, with
 its signature and the widget that provides it.
+
+.. _scripting-inputs:
+
+Script inputs and the Script Runner panel
+==========================================
+
+``scriptInput(name, default, description)`` declares a value that can be
+set without editing the script, and returns it:
+
+.. code-block:: python
+
+    exposure = scriptInput('exposure_ms', 10.0, 'Exposure per frame, in ms')
+    frames = scriptInput('frames', 100)
+
+Run from the editor it returns the default. The **Script Runner** panel in
+Hardware Control (``ScriptRunner`` in ``availableWidgets``; it needs the
+Scripting module) shows the chosen script's name, a **Choose script…**
+button, one text field per ``scriptInput`` call, and **Run** / **Stop**.
+The panel reads the calls from the file without running it, so the name
+and the default must be plain values; a default that is computed
+(``2 * np.pi``) still gets a field, filled with nothing, and an empty field
+always means the script's own default. The default's type decides what may
+be typed -- ``10.0`` a number, ``100`` a whole number, ``True`` a yes/no,
+``'x'`` any text -- and a value that does not fit is marked before anything
+runs. The form follows the file as it is saved; values you typed are kept
+per script, also across restarts. The run is an ordinary script run: its
+output is in the Scripting tab, and the panel refuses to start while
+another script runs rather than stopping it. ``tutorial/basic/12`` is an
+example.
 
 Reserving devices and instruments
 =================================
@@ -331,7 +392,8 @@ what it will do, and only then press **Run all**.
     button, and sharing code between scripts with ``importScript()``. Then
     two cameras, stages, rotation mounts, frames into memory, and working
     interactively with cells, the console and ``show()``
-    (``example_no_hardware.json``, steps 07-11).
+    (``example_no_hardware.json``, steps 07-11), and inputs for the Script
+    Runner panel with ``scriptInput()`` (step 12, ``example_mock.json``).
 
 ``tutorial/scanning``
     Scans that trigger a camera, one frame per scan position, and scan
@@ -351,8 +413,9 @@ what it will do, and only then press **Run all**.
     trigger levels and dead time, dark counts, the laser sync's rate and
     jitter, bandwidth and the conditional filter, the IRF and ``t0``, and
     the pre-flight checklist. Each measurement prints a suggestion and
-    writes it only when the script's ``APPLY`` is True. See
-    :doc:`timetagger/index`.
+    writes it only when the script's ``APPLY`` is True. Step 14 runs on
+    ``galvo_two_apd_counting_mock_setup.json``: two detectors counting on
+    one card. See :doc:`timetagger/index`.
 
 ``workflows``
     Complete acquisitions for real rigs -- see the cookbooks below. These

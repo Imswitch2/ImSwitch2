@@ -37,3 +37,20 @@ def test_unlabelled_bus_id_is_not_used_as_last_serial():
     selections, errors = resolve_group({'A': ('', '', 0, last)}, [(0, 'm', 'USB: 0002')])
     assert selections['A'][1] == 0
     assert not errors
+
+
+def test_a_configured_serial_that_is_missing_gets_neither_the_index_nor_a_remembered_camera():
+    last = CameraIdentity.from_dcam(0, 'm', 'S/N: 001')
+    selections, errors = resolve_group(
+        {'A': ('', '009', 0, None), 'B': ('', '009', 1, last)},
+        [(0, 'm', 'S/N: 001'), (1, 'm', 'S/N: 002')])
+    assert not selections
+    assert all('no index fallback' in errors[name] for name in ('A', 'B'))
+
+
+def test_a_model_that_is_missing_still_falls_back_to_the_index():
+    selections, errors = resolve_group({'A': ('wrong', '', 1, None)},
+                                      [(0, 'm', 'S/N: 001'), (1, 'm', 'S/N: 002')])
+    assert selections['A'][:2] == ('Camera list index (fallback)', 1)
+    assert not errors
+

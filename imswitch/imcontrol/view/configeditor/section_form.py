@@ -18,9 +18,9 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout,
     QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-    QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QStyle, QTabWidget, QVBoxLayout, QWidget,
 )
 
 try:
@@ -30,6 +30,9 @@ except Exception:  # noqa: BLE001 -- the editor degrades the same way
 
 
 SECTION_TEMPLATE_DIR = Path(__file__).resolve().parent / "builtin_templates" / "sections"
+
+
+from imswitch.imcommon.view.brand import instrumentIcon
 
 
 def load_section_schemas(resolve_options=None) -> dict:
@@ -63,6 +66,71 @@ def load_section_schemas(resolve_options=None) -> dict:
 def load_section_schema(key: str) -> dict | None:
     """The schema of one section, without resolving option placeholders."""
     return load_section_schemas().get(key)
+
+
+# =============================================================================
+# Palette & schema registry (derived from JSON files at import time)
+# Field helper: (key, label, type, default, required, group, tooltip, options)
+# Types: text | int | float | bool | select | path
+# =============================================================================
+def _f(key, label, tp="text", default="", req=False,
+       grp="Basic", tip="", opts=None):
+    return dict(key=key, label=label, type=tp, default=default,
+                req=req, grp=grp, tip=tip, opts=opts or [])
+
+
+#: ``schema["write_policy"]`` value meaning "write the section as the file has
+#: it": Apply writes a field only if the file already had its key, the
+#: operator touched it, or it is required.
+WRITE_AS_WRITTEN = "as_written"
+
+
+def _writes_as_written(schema: dict) -> bool:
+    """Whether Apply writes this schema's block as the file has it.
+
+    Every singleton section (``"section": true``: the System card and the
+    ImProcess block) does, unless its template says otherwise with an explicit
+    ``write_policy``. A section is a block of keys the code reads with its own
+    defaults, so expanding a short block into every template field, or dropping
+    a key the template does not list, changes the file without anyone asking.
+    A schema that is not a section (the per-category settings) keeps writing
+    every schema field.
+    """
+    default = WRITE_AS_WRITTEN if schema.get("section") else None
+    return schema.get("write_policy", default) == WRITE_AS_WRITTEN
+
+
+#: The label of the combo that chooses it.
+PRIMARY_CHOICE_LABEL = "Starts with:"
+PRIMARY_CHOICE_TOOLTIP = (
+    "The reconstruction ImProcess has selected when it opens; the others stay "
+    "available in the Parameters dock picker."
+)
+
+
+# =============================================================================
+# Theme helpers
+# =============================================================================
+def is_dark_mode() -> bool:
+    """Whether widgets in this application are drawn on a dark background.
+
+    The application palette is not enough: ImSwitch darkens itself with an
+    application style sheet (qdarkstyle) and leaves the palette light, so
+    inside ImSwitch the palette alone picked the light card colours -- white
+    cards with light text. A widget polished under the style sheet carries
+    the background it will really be drawn with, so that is asked as well.
+    """
+    app = QApplication.instance()
+    if app is None:
+        return False
+    if app.palette().window().color().lightness() < 128:
+        return True
+    if not app.styleSheet():
+        return False
+    probe = QWidget()
+    probe.ensurePolished()
+    return probe.palette().window().color().lightness() < 128
+
 
 
 def _json_to_display(value, field_type: str) -> str:
@@ -124,7 +192,11 @@ def _build_default_section(schema: dict) -> dict:
             else:
                 # A default stated as a value keeps its kind -- None included.
                 out[f["key"]] = v
-        elif v == "null":
+        elif v is None or v == "null":
+            # A null default means "not set" whatever the field's kind. Passed
+            # through str() it became the text "None", which a numeric field
+            # then wrote into the setup file and the loader could not read
+            # (a new Timelapse section's illuminationSettleMs, 2026-11-18).
             out[f["key"]] = None
         elif v == "" and tp in ("ref", "text", "path", "select"):
             out[f["key"]] = ""
@@ -208,6 +280,15 @@ def _field_option_label(field_def: dict, option) -> str:
     return str(labels.get(str(option), _option_label(option)))
 
 
+def _multiselect_item_text(field_def: dict, option) -> str:
+    """How one multiselect choice reads: ``Display name  (id)`` when the
+    schema names it, else the bare id. The id stays the stored value."""
+    name = (field_def.get("option_labels") or {}).get(str(option))
+    if name and name != str(option):
+        return f"{name}  ({option})"
+    return str(option)
+
+
 def _parse_freeform_value(text: str):
     """Parse the value typed for a freeform field: JSON, then a Python
     literal, else the text itself as a string. Empty text is ``None``."""
@@ -221,6 +302,221 @@ def _parse_freeform_value(text: str):
             return ast.literal_eval(stripped)
         except Exception:
             return stripped
+
+
+#: Header of the bucket holding ids the schema offers without a category.
+_CHOICE_OTHER = "Other"
+#: Header of the bucket holding ids only the file has.
+_CHOICE_NOT_KNOWN = "Not known here (kept as written)"
+
+
+def _grouped_choices(options: list, unknown: list, groups: dict) -> list:
+    """``[(header, [option, ...]), ...]`` in reading order.
+
+    Categories read alphabetically; ids the schema offers without a category
+    come last under "Other", and ids only the file has under their own
+    header, so nothing the file lists is hidden.
+    """
+    unknown_ids = {str(option) for option in unknown}
+    buckets: dict[str, list] = {}
+    for opt in options:
+        if str(opt) in unknown_ids:
+            name = _CHOICE_NOT_KNOWN
+        else:
+            name = groups.get(str(opt)) or _CHOICE_OTHER
+        buckets.setdefault(name, []).append(opt)
+    trailing = (_CHOICE_OTHER, _CHOICE_NOT_KNOWN)
+
+    def reading_order(name: str):
+        return (1, trailing.index(name)) if name in trailing else (0, name.lower())
+
+    return [(name, buckets[name]) for name in sorted(buckets, key=reading_order)]
+
+
+class _ChoiceList(QWidget):
+    """A checkable list whose rows say what each choice is.
+
+    One row per option: a check box carrying the display name, the id muted
+    beside it, and under it a muted description. Used for the ImProcess
+    reconstructors and processors, where the name alone does not tell a user
+    what they are switching on. The stored value is the id; the rows are
+    only how it reads. Choices may sit under non-checkable headers
+    (``groups``); ids the schema does not offer (``unknown``) are listed under
+    their own header and kept.
+
+    A field with ``primary_choice`` also gets a "Starts with" combo above the
+    rows: the ticked ids, by name, in the order ``order`` writes them, and
+    the one chosen is the one :meth:`ordered_ids` puts first. ``order`` is the
+    field's order rule, a function from the ticked ids to the list as it is
+    written.
+    """
+
+    #: Emitted when the user clicks a check box or the combo -- never on construction.
+    sig_edited = pyqtSignal()
+
+    def __init__(self, field_def: dict, options: list, unknown: list,
+                 selected: set, parent=None, order=None):
+        super().__init__(parent)
+        self._order = order or list
+        self._chosen: str | None = None      # None: the first one listed
+        self._primary: QComboBox | None = None
+        labels = field_def.get("option_labels") or {}
+        descriptions = field_def.get("option_descriptions") or {}
+        groups = field_def.get("option_groups") or {}
+        self._muted = "#AAAAAA" if is_dark_mode() else "#666666"
+        self._boxes: dict[str, QCheckBox] = {}
+        self._headers: list[str] = []
+        unknown_ids = {str(option) for option in unknown}
+        # the label's text starts where the box's own text does
+        style = self.style()
+        self._indent = (style.pixelMetric(QStyle.PM_IndicatorWidth)
+                        + style.pixelMetric(QStyle.PM_CheckBoxLabelSpacing))
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self._names = {
+            str(opt): str(labels.get(str(opt)) or opt) if str(opt) not in unknown_ids
+            else str(opt)
+            for opt in options
+        }
+        if field_def.get("primary_choice"):
+            lay.addWidget(self._primary_row())
+        if groups or unknown_ids:
+            sections = _grouped_choices(options, unknown, groups)
+        else:
+            sections = [(None, list(options))]
+        for header, members in sections:
+            if header is not None:
+                title = QLabel(header)
+                title.setTextFormat(Qt.PlainText)
+                font = title.font()
+                font.setBold(True)
+                title.setFont(font)
+                title.setContentsMargins(0, 6, 0, 0)
+                self._headers.append(header)
+                lay.addWidget(title)
+            for opt in members:
+                known = str(opt) not in unknown_ids
+                lay.addWidget(self._row(
+                    str(opt),
+                    str(labels.get(str(opt)) or opt) if known else str(opt),
+                    str(descriptions.get(str(opt), "")) if known else "",
+                    str(opt) in selected,
+                ))
+        lay.addStretch()
+        self._refresh_primary()
+
+    def _primary_row(self) -> QWidget:
+        row = QWidget()
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        label = QLabel(PRIMARY_CHOICE_LABEL)
+        label.setTextFormat(Qt.PlainText)
+        label.setToolTip(PRIMARY_CHOICE_TOOLTIP)
+        font = label.font()
+        font.setBold(True)
+        label.setFont(font)
+        self._primary = QComboBox()
+        self._primary.setToolTip(PRIMARY_CHOICE_TOOLTIP)
+        self._primary.activated.connect(self._primary_activated)
+        line.addWidget(label)
+        line.addWidget(self._primary)
+        line.addStretch()
+        return row
+
+    def _primary_activated(self, index: int) -> None:
+        self._chosen = self._primary.itemData(index)
+        self.sig_edited.emit()
+
+    def _ticked(self) -> None:
+        """A check box was clicked: the combo follows the ticks."""
+        self._refresh_primary()
+        self.sig_edited.emit()
+
+    def _refresh_primary(self) -> None:
+        """List the ticked ids in order; keep the choice while it stays ticked,
+        else the first remaining is chosen."""
+        if self._primary is None:
+            return
+        listed = self._order(self.checked_ids())
+        if self._chosen not in listed:
+            self._chosen = None
+        combo = self._primary
+        combo.blockSignals(True)
+        combo.clear()
+        for option_id in listed:
+            combo.addItem(self._names.get(option_id, option_id), option_id)
+        combo.setCurrentIndex(max(combo.findData(self._chosen), 0) if listed else -1)
+        combo.setEnabled(bool(listed))
+        combo.blockSignals(False)
+
+    def _row(self, option_id: str, name: str, description: str, checked: bool) -> QWidget:
+        row = QWidget()
+        col = QVBoxLayout(row)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(0)
+        line = QHBoxLayout()
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        box = QCheckBox(name)
+        box.setChecked(checked)
+        box.clicked.connect(lambda *_: self._ticked())
+        self._boxes[option_id] = box
+        line.addWidget(box)
+        if name != option_id:
+            ident = QLabel(option_id)
+            ident.setTextFormat(Qt.PlainText)
+            ident.setStyleSheet(f"color:{self._muted}; font-size:8pt;")
+            line.addWidget(ident)
+        line.addStretch()
+        col.addLayout(line)
+        if description:
+            text = QLabel(description)
+            text.setTextFormat(Qt.PlainText)
+            text.setWordWrap(True)
+            text.setContentsMargins(self._indent, 0, 0, 0)
+            text.setStyleSheet(f"color:{self._muted}; font-size:8pt;")
+            col.addWidget(text)
+        return row
+
+    def option_ids(self) -> list[str]:
+        """Every id with a row, in the order the rows read."""
+        return list(self._boxes)
+
+    def header_texts(self) -> list[str]:
+        """The non-checkable headers, in reading order."""
+        return list(self._headers)
+
+    def checkbox(self, option_id: str) -> QCheckBox:
+        return self._boxes[str(option_id)]
+
+    def checked_ids(self) -> list[str]:
+        return [option_id for option_id, box in self._boxes.items() if box.isChecked()]
+
+    def has_primary_choice(self) -> bool:
+        return self._primary is not None
+
+    def primary_combo(self) -> QComboBox | None:
+        """The "Starts with" combo, or None when the field has none."""
+        return self._primary
+
+    def chosen_id(self) -> str | None:
+        """The id the combo has chosen (the first listed unless the user chose
+        another); None with nothing ticked or no combo."""
+        if self._primary is None:
+            return None
+        return self._primary.currentData()
+
+    def ordered_ids(self) -> list[str]:
+        """The ticked ids as the value is written: the field's order rule, then
+        the chosen one moved to the front."""
+        listed = self._order(self.checked_ids())
+        first = self.chosen_id()
+        if first is None or first not in listed:
+            return listed
+        return [first] + [option_id for option_id in listed if option_id != first]
 
 
 # =============================================================================
@@ -325,45 +621,58 @@ class FieldWidget(QWidget):
             if idx >= 0:
                 self._w.setCurrentIndex(idx)
         elif tp == "multiselect":
-            self._w = QListWidget()
-            self._w.setMinimumHeight(92)
-            self._w.setMaximumHeight(150)
-            selected = set(value if isinstance(value, list) else [])
+            listed = value if isinstance(value, list) else []
+            selected = {str(v) for v in listed}
             options = list(self._def.get("opts", []) or [])
-            # Keep choices from newer templates/plugins visible and checked.
-            for selected_value in selected:
-                if selected_value not in {str(option) for option in options}:
-                    options.append(selected_value)
-            for opt in options:
-                item = QListWidgetItem(str(opt))
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked if str(opt) in selected else Qt.Unchecked)
-                self._w.addItem(item)
+            known = {str(option) for option in options}
+            # Keep choices from newer templates/plugins visible and checked,
+            # in the order the file listed them.
+            unknown = []
+            for selected_value in listed:
+                if str(selected_value) not in known:
+                    known.add(str(selected_value))
+                    unknown.append(selected_value)
+            options.extend(unknown)
+            #: The order get_value() answers in: the schema's option order,
+            #: then ids the file had that the schema does not offer.
+            self._option_order = [str(option) for option in options]
+            groups = self._def.get("option_groups") or {}
+            if "option_descriptions" in self._def:
+                # The registries were read: rows that say what each choice is.
+                self._w = _ChoiceList(self._def, options, unknown, selected,
+                                      order=self._ordered)
+            else:
+                # No registries (or no descriptions): a plain list, and so no
+                # "Starts with" combo. The order rule in get_value() still
+                # holds, so the first id of the file stays first.
+                self._w = QListWidget()
+                self._w.setMinimumHeight(92)
+                self._w.setMaximumHeight(150)
+                if groups:
+                    self._fill_grouped(options, unknown, groups, selected)
+                else:
+                    for opt in options:
+                        self._w.addItem(self._choice_item(opt, selected))
         elif tp == "ref":
             # Cross-reference to a device in the live config. opts is the list
-            # of categories ("detectors", "positioners", ...) to draw names from.
+            # of categories ("detectors", "positioners", ...) to draw names from;
+            # "choices" adds literal names (a Micro-Manager device label).
             self._w = QComboBox()
             self._w.setEditable(True)  # allow names that don't exist yet
-            self._w.addItem("")
-            seen: set = set()
-            for cat in self._def.get("opts", []) or []:
-                for name in self._device_pool.get(cat, []):
-                    if name not in seen:
-                        self._w.addItem(name)
-                        seen.add(name)
-            current = "" if value is None else str(value)
-            if current and self._w.findText(current) < 0:
-                self._w.addItem(current)  # preserve dangling reference
-            idx = self._w.findText(current)
-            if idx >= 0:
-                self._w.setCurrentIndex(idx)
+            self._fill_ref_items("" if value is None else str(value))
+            if self._def.get("placeholder"):
+                self._w.lineEdit().setPlaceholderText(self._def["placeholder"])
         elif tp == "json":
             # Free-form JSON value rendered as a single-line edit, parsed on
             # read. Used for dicts like scanDesignerParams, and for any
             # property no schema can type -- so it must round-trip *every*
             # value. A string shows quoted and None shows as null: showing them
             # bare made "5" come back as 5 and null come back as {}.
-            self._w = QLineEdit(json.dumps(value))
+            # A required field with no value yet starts empty, not as the text
+            # "null" the operator would have to delete before typing; an empty
+            # box reads back as null, so nothing is lost.
+            empty_required = value is None and self._def.get("req")
+            self._w = QLineEdit("" if empty_required else json.dumps(value))
         elif tp == "path":
             row = QWidget()
             rl = QHBoxLayout(row)
@@ -392,6 +701,86 @@ class FieldWidget(QWidget):
             for edit in getattr(self, "_pair_edits", ()):
                 edit.setToolTip(self._def["tip"])
 
+    def _ordered(self, checked) -> list:
+        """The ticked ids in the order the value is written.
+
+        The file's order is kept: for ImProcess the first reconstructor listed
+        is the one active at startup, so ticking another one must not reorder
+        the list. Newly ticked ids follow, in option order.
+        """
+        checked = list(checked)
+        rank = {value: n for n, value in enumerate(self._option_order)}
+        original = self._original if isinstance(self._original, list) else []
+        kept = [value for value in original if value in checked]
+        added = sorted((value for value in checked if value not in kept),
+                       key=lambda value: rank[value])
+        return kept + added
+
+    def _choice_item(self, opt, selected: set) -> QListWidgetItem:
+        item = QListWidgetItem(_multiselect_item_text(self._def, opt))
+        # The id is what the file holds; the text is only how it reads.
+        item.setData(Qt.UserRole, str(opt))
+        item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+        item.setCheckState(Qt.Checked if str(opt) in selected else Qt.Unchecked)
+        return item
+
+    def _fill_grouped(self, options: list, unknown: list, groups: dict, selected: set) -> None:
+        """Fill a multiselect under non-checkable category headers."""
+        for name, members in _grouped_choices(options, unknown, groups):
+            header = QListWidgetItem(name)
+            header.setFlags(Qt.ItemIsEnabled)
+            header.setData(Qt.UserRole, None)
+            font = header.font()
+            font.setBold(True)
+            header.setFont(font)
+            self._w.addItem(header)
+            for opt in members:
+                self._w.addItem(self._choice_item(opt, selected))
+
+    def fit_to_contents(self) -> None:
+        """Show every row of a list field, so a page scrolls instead of the list."""
+        if not isinstance(self._w, QListWidget):
+            return
+        height = sum(self._w.sizeHintForRow(i) for i in range(self._w.count()))
+        height += 2 * self._w.frameWidth()
+        self._w.setMinimumHeight(height)
+        self._w.setMaximumHeight(height)
+        self._w.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def _fill_ref_items(self, current: str):
+        """(Re)fill a ``ref`` combo and show ``current``, keeping a dangling value selectable."""
+        self._w.clear()
+        self._w.addItem("")
+        seen: set = set()
+        names = [name for cat in self._def.get("opts", []) or []
+                 for name in self._device_pool.get(cat, [])]
+        names += list(self._def.get("choices") or [])
+        for name in names:
+            if name not in seen:
+                self._w.addItem(name)
+                seen.add(name)
+        if current and self._w.findText(current) < 0:
+            self._w.addItem(current)  # preserve dangling reference
+        idx = self._w.findText(current)
+        if idx >= 0:
+            self._w.setCurrentIndex(idx)
+
+    def set_choices(self, choices, placeholder: str = "", tip: str = ""):
+        """Replace the literal choices of a ``ref`` field, keeping what is shown.
+
+        Not an edit: the text is restored as it was, and the field stays
+        untouched unless the operator touched it before.
+        """
+        if self._def.get("type") != "ref":
+            return
+        current = self._w.currentText()
+        self._def = {**self._def, "choices": list(choices), "placeholder": placeholder}
+        self._fill_ref_items(current)
+        self._w.setEditText(current)
+        self._w.lineEdit().setPlaceholderText(placeholder)
+        if tip:
+            self._w.setToolTip(tip)
+
     def _watch_for_edits(self):
         """Mark the field touched on user interaction, never on construction.
 
@@ -418,6 +807,8 @@ class FieldWidget(QWidget):
                 w.lineEdit().textEdited.connect(touch)
         elif isinstance(w, QListWidget):
             w.itemChanged.connect(touch)
+        elif isinstance(w, _ChoiceList):
+            w.sig_edited.connect(touch)
         elif isinstance(w, QLineEdit):
             w.textEdited.connect(touch)
 
@@ -462,11 +853,19 @@ class FieldWidget(QWidget):
         if tp == "select":
             return self._w.currentData()
         if tp == "multiselect":
-            return [
-                self._w.item(i).text()
-                for i in range(self._w.count())
-                if self._w.item(i).checkState() == Qt.Checked
-            ]
+            if isinstance(self._w, _ChoiceList):
+                checked = self._w.checked_ids()
+            else:
+                checked = [
+                    self._w.item(i).data(Qt.UserRole)
+                    for i in range(self._w.count())
+                    if self._w.item(i).data(Qt.UserRole) is not None
+                    and self._w.item(i).checkState() == Qt.Checked
+                ]
+            if isinstance(self._w, _ChoiceList) and self._w.has_primary_choice():
+                # the order rule, then the chosen one in front
+                return self._w.ordered_ids()
+            return self._ordered(checked)
         if tp == "ref":
             txt = self._w.currentText().strip()
             return txt if txt else ""
@@ -487,6 +886,7 @@ class FieldWidget(QWidget):
         return _coercion_module.text_to_json(txt, self._original, tp)
 
 
+
 def _ref_categories(schema: dict) -> list:
     """The device categories a schema's ref fields draw their options from."""
     fields = list(schema.get("fields", []))
@@ -496,10 +896,157 @@ def _ref_categories(schema: dict) -> list:
                    for opt in (f.get("opts") or []) if isinstance(opt, str)})
 
 
+def _collect_section_result(schema: dict, received, field_widgets: dict,
+                            custom_widgets: dict) -> tuple[dict, list]:
+    """What Apply writes for a section: ``(block, missing_required_labels)``.
+
+    ``received`` is the keys of the block the dialog was opened on, in file
+    order. With the default policy every schema field is written. With
+    ``write_policy == "as_written"`` a schema field is written only if the
+    file already had its key, the operator touched its widget, or it is
+    required, and the keys come back in the file's order. When a required
+    field is empty the block is incomplete and ``missing`` names it.
+    """
+    as_written = _writes_as_written(schema)
+    out: dict = {}
+    missing: list = []
+    for f in schema.get("fields", []):
+        fw = field_widgets.get(f["key"])
+        if fw is None:
+            continue
+        val = fw.get_value()
+        if f.get("req") and (val is None or val == "" or val == []):
+            missing.append(f["label"])
+        if as_written and not (
+            f["key"] in received or fw.is_touched() or f.get("req")
+        ):
+            continue
+        out[f["key"]] = val
+    if missing:
+        return out, missing
+    for k, le in custom_widgets.items():
+        original = le.property("originalValue")
+        if _coercion_module is not None:
+            out[k] = _coercion_module.raw_text_to_json(le.text(), original)
+        else:
+            out[k] = _parse_freeform_value(le.text())
+    if as_written:
+        out = {**{k: out[k] for k in received if k in out},
+               **{k: v for k, v in out.items() if k not in received}}
+    return out, []
+
+
+class _SectionFieldWidgets(dict):
+    """A section form's widgets by ``(section, key)``; a plain key name is
+    the direct field ``("field", key)``, as the flat section dialogs key it."""
+
+    def _key(self, key):
+        return ("field", key) if isinstance(key, str) else key
+
+    def __getitem__(self, key):
+        return super().__getitem__(self._key(key))
+
+    def __contains__(self, key):
+        return super().__contains__(self._key(key))
+
+    def get(self, key, default=None):
+        return super().get(self._key(key), default)
+
+
+class _CustomRowsMixin:
+    """The "Custom" page of a section dialog: the keys the schema has no field for.
+
+    The dialog provides ``_custom_widgets`` (``{}``), ``_field_widgets``,
+    ``_allow_custom``, ``_err_lbl`` and ``_show_custom_page()``.
+    """
+
+    def _build_custom_page(self, current: dict | None, known: set) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        self._custom_form = QFormLayout(inner)
+        self._custom_form.setContentsMargins(8, 8, 8, 8)
+        self._custom_form.setSpacing(4)
+        self._custom_empty_lbl = QLabel(
+            "<span style='color:#888;font-size:8pt;'>No custom properties. "
+            "Use ⊕ Add property to add one.</span>"
+        )
+        self._custom_empty_lbl.setTextFormat(Qt.RichText)
+        self._custom_form.addRow(self._custom_empty_lbl)
+        for k, v in (current or {}).items():
+            if k not in known:
+                self._add_custom_row(k, v)
+        scroll.setWidget(inner)
+        return scroll
+
+    def _schema_keys(self) -> set:
+        """The keys the form edits; a custom property may not take one."""
+        return set(self._field_widgets)
+
+    def _add_property_button(self) -> QPushButton:
+        add_prop_btn = QPushButton("⊕ Add property", icon=instrumentIcon('add'))
+        add_prop_btn.setFixedHeight(22)
+        add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
+        add_prop_btn.setToolTip("Add an arbitrary key to these settings")
+        add_prop_btn.clicked.connect(self._prompt_custom_field)
+        return add_prop_btn
+
+    def add_custom_field(self, key: str, value) -> str:
+        """Add a custom key; returns an error message, or "" on success."""
+        if not self._allow_custom:
+            return "These settings take no custom properties."
+        key = key.strip()
+        if not key:
+            return "Key name is empty."
+        if key in self._schema_keys() or key in self._custom_widgets:
+            return f"'{key}' already exists in these settings."
+        self._add_custom_row(key, value)
+        self._show_custom_page()
+        return ""
+
+    def _prompt_custom_field(self):
+        key, ok = QInputDialog.getText(self, "Add Property", "Key name:")
+        if not ok or not key.strip():
+            return
+        val_str, ok2 = QInputDialog.getText(
+            self, "Add Property",
+            'Value  (JSON: 42, true, "text", null, [1,2], {...}):',
+            text="null",
+        )
+        if not ok2:
+            return
+        self._err_lbl.setText(self.add_custom_field(key, _parse_freeform_value(val_str)))
+
+    def _add_custom_row(self, key: str, value):
+        le = QLineEdit(json.dumps(value) if not isinstance(value, str) else value)
+        # Bare text cannot say whether "5" was a string or a number; the
+        # read-back asks the original rather than guessing.
+        le.setProperty("originalValue", value)
+        row = QWidget()
+        row_lay = QHBoxLayout(row)
+        row_lay.setContentsMargins(0, 0, 0, 0)
+        row_lay.setSpacing(2)
+        row_lay.addWidget(le, 1)
+        del_btn = QPushButton("×")
+        del_btn.setFixedSize(20, 20)
+        del_btn.setToolTip(f"Remove '{key}'")
+        del_btn.clicked.connect(lambda _, k=key, r=row: self._remove_custom_row(k, r))
+        row_lay.addWidget(del_btn)
+        self._custom_form.addRow(QLabel(key), row)
+        self._custom_widgets[key] = le
+        self._custom_empty_lbl.setVisible(False)
+
+    def _remove_custom_row(self, key: str, row: QWidget):
+        self._custom_widgets.pop(key, None)
+        self._custom_form.removeRow(row)
+        self._custom_empty_lbl.setVisible(not self._custom_widgets)
+
+
 # =============================================================================
 # SectionEditorDialog – schema-driven editor for singleton sections
 # =============================================================================
-class SectionEditorDialog(QDialog):
+class SectionEditorDialog(_CustomRowsMixin, QDialog):
     """Modal form editor for one top-level system section (focusLock, scan, …).
 
     Reuses :class:`FieldWidget` so its inputs match the device editor.
@@ -515,6 +1062,13 @@ class SectionEditorDialog(QDialog):
     ``nested``.  Nested fields follow the same important editing contract as
     device ``managerProperties``: untouched absent containers stay absent and
     unknown/unexposed keys are preserved when an exposed child is edited.
+
+    A section schema (``"section": true``, see :func:`_writes_as_written`)
+    turns ``allow_custom_fields`` on and writes a schema field only if
+    ``current`` already had its key, the operator touched its widget, or it is
+    required -- so Apply neither expands a short block into every field nor
+    loses a key the schema does not know. The per-category settings schemas
+    are not sections and keep writing every field.
     """
 
     def __init__(self, key: str, schema: dict, current: dict | None, data: dict, parent=None, *,
@@ -529,7 +1083,12 @@ class SectionEditorDialog(QDialog):
         self._data = data  # reference, used to populate ref combos
         self._current = copy.deepcopy(current) if isinstance(current, dict) else {}
         self._result: dict = {}
-        self._allow_custom = allow_custom_fields
+        self._as_written = _writes_as_written(schema)
+        # Keeping unknown keys is half of "as written".
+        self._allow_custom = allow_custom_fields or self._as_written
+        # Insertion order kept: an as-written section is written back in the
+        # order the file had it.
+        self._received = list(current) if isinstance(current, dict) else []
         self._custom_widgets: dict = {}  # key → QLineEdit
 
         legacy = schema.get("legacy")
@@ -580,8 +1139,9 @@ class SectionEditorDialog(QDialog):
         lay.addWidget(tabs, 1)
 
         # Keys are ("field", key) for direct children and
-        # ("nested:<container>", key) for structured child dictionaries.
-        self._field_widgets: dict = {}
+        # ("nested:<container>", key) for structured child dictionaries; a
+        # plain name looks up the direct field.
+        self._field_widgets: dict = _SectionFieldWidgets()
         self._tab_sections: dict = {}   # tab index -> {"field" | "nested:<container>"}
         self._shown_when = schema.get("nested_shown_when", {})
         groups: dict[str, list] = {}
@@ -657,35 +1217,13 @@ class SectionEditorDialog(QDialog):
 
         # ── Custom tab: keys the schema does not define ──
         if self._allow_custom:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            inner = QWidget()
-            self._custom_form = QFormLayout(inner)
-            self._custom_form.setContentsMargins(8, 8, 8, 8)
-            self._custom_form.setSpacing(4)
-            self._custom_empty_lbl = QLabel(
-                "<span style='color:#888;font-size:8pt;'>No custom properties. "
-                "Use ⊕ Add property to add one.</span>"
-            )
-            self._custom_empty_lbl.setTextFormat(Qt.RichText)
-            self._custom_form.addRow(self._custom_empty_lbl)
-            known = self._schema_keys()
-            for k, v in (current or {}).items():
-                if k not in known:
-                    self._add_custom_row(k, v)
-            scroll.setWidget(inner)
+            scroll = self._build_custom_page(current, self._schema_keys())
             self._custom_tab = scroll
             tabs.addTab(scroll, "Custom")
             self._tabs = tabs
 
             add_row = QHBoxLayout()
-            add_prop_btn = QPushButton("⊕ Add property")
-            add_prop_btn.setFixedHeight(22)
-            add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
-            add_prop_btn.setToolTip("Add an arbitrary key to these settings")
-            add_prop_btn.clicked.connect(self._prompt_custom_field)
-            add_row.addWidget(add_prop_btn)
+            add_row.addWidget(self._add_property_button())
             add_row.addStretch()
             lay.addLayout(add_row)
 
@@ -698,9 +1236,9 @@ class SectionEditorDialog(QDialog):
         # ── Buttons ──
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
+        ok_btn = QPushButton("Apply", icon=instrumentIcon('apply'))
         ok_btn.setDefault(True)
         ok_btn.setStyleSheet(
             "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"
@@ -780,27 +1318,17 @@ class SectionEditorDialog(QDialog):
             self._beta_timing_notice.hide()
 
     def _try_apply(self):
-        # Start from the file's section, not a blank dict.  This is what makes
-        # a curated section form safe for plugin/future keys it does not know.
-        out: dict = copy.deepcopy(self._current)
-        missing: list = []
+        fields = {key: fw for (section, key), fw in self._field_widgets.items()
+                  if section == "field"}
+        out, missing = _collect_section_result(
+            self._schema, self._received, fields, self._custom_widgets
+        )
 
-        # Preserve historical section-editor behaviour for direct fields:
-        # applying the form materializes their displayed defaults.
-        for f in self._schema.get("fields", []):
-            fw = self._field_widgets.get(("field", f["key"]))
-            if fw is None:
-                continue
-            val = fw.get_value()
-            if f.get("req") and (val is None or val == "" or val == []):
-                missing.append(f["label"])
-            out[f["key"]] = val
-
-        # Nested containers are deliberately different: they are optional
-        # structured configuration. Merely opening/applying a section must not
-        # create simplePointScan/simpleMoNaLISA (or seed their defaults). Only
-        # operator edits materialize absent children; existing unknown keys are
-        # retained by modifying a copy of the original container in place.
+        # Nested containers are optional structured configuration. Merely
+        # opening/applying a section must not create simplePointScan /
+        # simpleMoNaLISA (or seed their defaults): only operator edits
+        # materialize an absent child, and a container the file had is kept
+        # with its unknown keys, edited in a copy.
         for nest_key, nest_fields in self._schema.get("nested", {}).items():
             original_container = self._current.get(nest_key)
             # Begin from the direct/raw JSON field if the operator edited it;
@@ -810,9 +1338,7 @@ class SectionEditorDialog(QDialog):
             touched_any = False
             for f in nest_fields:
                 fw = self._field_widgets.get((f"nested:{nest_key}", f["key"]))
-                if fw is None:
-                    continue
-                if not fw.is_touched():
+                if fw is None or not fw.is_touched():
                     continue
                 touched_any = True
                 val = fw.get_value()
@@ -835,18 +1361,23 @@ class SectionEditorDialog(QDialog):
                 container[f["key"]] = val
             if touched_any:
                 out[nest_key] = container if container is not None else {}
+            elif nest_key in self._current and nest_key not in out:
+                out[nest_key] = copy.deepcopy(original_container)
+        if not self._allow_custom:
+            # No Custom page shows them: a key the form does not show is kept
+            # as it was (with a Custom page, a removed row is a removed key).
+            known = self._schema_keys()
+            for k, v in self._current.items():
+                if k not in known and k not in out:
+                    out[k] = copy.deepcopy(v)
+        out = {**{k: out[k] for k in self._received if k in out},
+               **{k: v for k, v in out.items() if k not in self._received}}
 
         if missing:
             self._err_lbl.setText(
                 "Missing required: " + ", ".join(missing)
             )
             return
-        for k, le in self._custom_widgets.items():
-            original = le.property("originalValue")
-            if _coercion_module is not None:
-                out[k] = _coercion_module.raw_text_to_json(le.text(), original)
-            else:
-                out[k] = _parse_freeform_value(le.text())
         if self._validator is not None:
             errors = list(self._validator(copy.deepcopy(out)) or [])
             if errors:
@@ -862,56 +1393,10 @@ class SectionEditorDialog(QDialog):
         return ({f["key"] for f in self._schema.get("fields", [])}
                 | set(self._schema.get("nested", {})))
 
-    def add_custom_field(self, key: str, value) -> str:
-        """Add a custom key; returns an error message, or "" on success."""
-        if not self._allow_custom:
-            return "These settings take no custom properties."
-        key = key.strip()
-        if not key:
-            return "Key name is empty."
-        if key in self._schema_keys() or key in self._custom_widgets:
-            return f"'{key}' already exists in these settings."
-        self._add_custom_row(key, value)
+    def _show_custom_page(self):
         self._tabs.setCurrentWidget(self._custom_tab)
-        return ""
-
-    def _prompt_custom_field(self):
-        key, ok = QInputDialog.getText(self, "Add Property", "Key name:")
-        if not ok or not key.strip():
-            return
-        val_str, ok2 = QInputDialog.getText(
-            self, "Add Property",
-            'Value  (JSON: 42, true, "text", null, [1,2], {...}):',
-            text="null",
-        )
-        if not ok2:
-            return
-        self._err_lbl.setText(self.add_custom_field(key, _parse_freeform_value(val_str)))
-
-    def _add_custom_row(self, key: str, value):
-        le = QLineEdit(json.dumps(value) if not isinstance(value, str) else value)
-        # Bare text cannot say whether "5" was a string or a number; the
-        # read-back asks the original rather than guessing.
-        le.setProperty("originalValue", value)
-        row = QWidget()
-        row_lay = QHBoxLayout(row)
-        row_lay.setContentsMargins(0, 0, 0, 0)
-        row_lay.setSpacing(2)
-        row_lay.addWidget(le, 1)
-        del_btn = QPushButton("×")
-        del_btn.setFixedSize(20, 20)
-        del_btn.setToolTip(f"Remove '{key}'")
-        del_btn.clicked.connect(lambda _, k=key, r=row: self._remove_custom_row(k, r))
-        row_lay.addWidget(del_btn)
-        self._custom_form.addRow(QLabel(key), row)
-        self._custom_widgets[key] = le
-        self._custom_empty_lbl.setVisible(False)
-
-    def _remove_custom_row(self, key: str, row: QWidget):
-        self._custom_widgets.pop(key, None)
-        self._custom_form.removeRow(row)
-        self._custom_empty_lbl.setVisible(not self._custom_widgets)
 
     @property
     def result_data(self) -> dict:
         return self._result
+

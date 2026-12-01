@@ -22,6 +22,17 @@ api.imcontrol
 
       Always available.
 
+   .. method:: activateLaserCalibration(laserName: 'str', calibrationId: 'str', allowMismatch: 'bool' = False) -> 'bool'
+
+      Put the stored calibration ``calibrationId`` in force for
+      ``laserName`` for this session (refused while the laser is on; its
+      setpoint is reset to 0 %). A calibration made for another device is
+      refused unless ``allowMismatch``; one with a different drive unit
+      always, and so is any swap without the *Laser* panel. Returns True
+      when it is in force.
+
+      Always available.
+
    .. method:: activateRotScan(activate: bool)
 
       API callable method to activate or deactivate the scan.
@@ -29,6 +40,12 @@ api.imcontrol
       :param activate: Boolean value indicating whether to activate (True) or deactivate (False) the scan.
 
       Needs *RotationScan* in ``availableWidgets``.
+
+   .. method:: addTarget(x_um: float, y_um: float, enabled: bool = True, source: str = 'imported') -> int
+
+      Append a target at a stage position and return its id.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: autoFocus(rangez: float = 100.0, resolutionz: float = 10.0) -> None
 
@@ -78,6 +95,13 @@ api.imcontrol
 
       Always available.
 
+   .. method:: cancelFocusLockResume() -> None
+
+      Cancels a resumeFocusLock wait (a Stop). Z stays where it is; the
+      lock is left 'lost' with its setpoint kept. Safe from any thread.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
    .. method:: changed3StepDelayPar(d3StepDelay)
 
       Sets the Point scan widget's delay before each step of the third
@@ -117,6 +141,12 @@ api.imcontrol
 
       Needs the *Scan* widget (Advanced, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
+   .. method:: clearTargets() -> None
+
+      Empty the target list.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: connectInstrument(name: 'str') -> 'dict'
 
       Connect an instrument (raises if it does not connect, or if a run
@@ -136,15 +166,6 @@ api.imcontrol
       Delete a saved setup mode. Returns True if a file was removed.
 
       Always available.
-
-   .. method:: detectCellTargets() -> numpy.ndarray
-
-      Segment cells in the current overview and show target markers.
-
-      This GUI-safe path does not move the stage. It only updates the cached
-      target list and the overview marker overlay.
-
-      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: disconnectInstrument(name: 'str') -> 'dict'
 
@@ -222,7 +243,20 @@ api.imcontrol
       The focus lock's state: ``'unlocked'``, ``'locked'``,
       ``'suspended'`` (a scan owns the focus axis and the lock is held for
       it), ``'reacquiring'`` (the scan is over and the lock waits for the
-      signal to come back) or ``'reacquire-failed'``.
+      signal to come back), ``'reacquire-failed'``, ``'holding'`` (frames
+      not trustworthy: Z frozen, setpoint kept), ``'lost'`` (held too long
+      or a relock failed; setpoint kept), ``'paused'`` (pauseFocusLock) or
+      ``'relocking'`` (stepping back to the setpoint).
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: getFocusLockStatus() -> dict
+
+      Focus-lock state with the live frame confidence (0..1), the names
+      of the blocking trust tests the last frame failed (``reasons``), the
+      image-change warnings it raised (``warnings``), why it is
+      holding (``heldFor``) or lost (``lostReason``), the fixed thresholds in
+      use, and the last relock result.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -264,7 +298,20 @@ api.imcontrol
 
    .. method:: getLaserActive(laserName: str) -> bool
 
-      Return the current Live ON/OFF state for ``laserName``.
+      Whether the specified laser's emission is switched on: the state the
+      controller last applied (the ``Enabled`` shared attribute), which the
+      laser power LUT procedure records and restores. ``isLaserActive`` reads
+      the Laser widget's toggle instead.
+
+      Needs *Laser* in ``availableWidgets``.
+
+   .. method:: getLaserCalibration(laserName: 'str') -> 'Dict[str, Any]'
+
+      What the laser's value means now: ``state`` (``'calibrated'``,
+      ``'raw'`` or ``'failed'``), ``units``, the calibration ``id``,
+      ``contentHash``, ``measuredAt``, ``comment``, ``powerUnit`` and the
+      predicted ``power`` at the current setpoint (None without a power
+      unit), and ``error`` when a referenced calibration did not load.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -332,6 +379,14 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
+   .. method:: getLastTilingFolder() -> str
+
+      The folder the last saved tiling run was written to (it holds
+      ``tiles.json``), or an empty string when no run saved its tiles in this
+      session. A run with *Save tiles* off leaves it unchanged.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: getLiveFrame(detectorName: Optional[str] = None) -> numpy.ndarray
 
       Returns the newest frame of a detector as a NumPy array
@@ -341,6 +396,13 @@ api.imcontrol
       running, for the frame to be new.
 
       Needs *View* in ``availableWidgets``.
+
+   .. method:: getLockedImages() -> list
+
+      The locked images in the viewer: one dict each (``name``,
+      ``detector``, ``taken``, ``partial``, ``shape``), oldest first.
+
+      Needs *Image* in ``availableWidgets``.
 
    .. method:: getPositionerAxes(positionerName: str) -> List[str]
 
@@ -489,9 +551,68 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
+   .. method:: getStopState() -> dict
+
+      What the common Stop is doing: ``{'stage': 'idle' | 'graceful'
+      | 'now', 'message': ..., 'unit': ..., 'failed': ...,
+      'failureMessage': ..., 'activities': [...]}``. While idle,
+      ``activities`` names what is running; otherwise what is being
+      stopped.
+
+      Always available.
+
+   .. method:: getStoredCalibrations() -> 'List[Dict[str, Any]]'
+
+      The calibrations in the global store: ``id``, ``laser`` (made
+      for), ``wavelength``, ``measuredAt``, ``comment``, ``created``,
+      ``contentHash`` and ``path``.
+
+      Always available.
+
+   .. method:: getTargets() -> List[dict]
+
+      The target list, one dict per target in acquisition order.
+
+      Each has ``id``, ``stage_xy`` (x, y in µm), ``enabled``, ``source``
+      (``manual`` for a click on the overview, ``segmentation``,
+      ``imported``), ``row_col`` (the overview pixel it was clicked at, or
+      None), ``z_um`` and ``props``. For a target workflow, build a
+      :class:`~imswitch.imcontrol.model.workflows.target.TargetList` with
+      ``TargetList([Target.from_dict(t) for t in api.imcontrol.getTargets()])``.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: getTimelapseStatus() -> Dict[str, Any]
+
+      Whether a timelapse is running, its kind, how many timepoints
+      are done of how many, and the last status message.
+
+      Needs *Timelapse* in ``availableWidgets``.
+
+   .. method:: goToTarget(targetId: int) -> Optional[Tuple[float, float]]
+
+      Drive the XY stage to a target; returns the position commanded.
+
+      Refused (None, with a log line) while a tiling run owns the stage.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: importLaserCalibration(path: 'str', laserName: 'str' = '', fitMonotone: 'bool' = False) -> 'str'
+
+      Import a calibration CSV (for example the ``lut_file`` of
+      :meth:`measureLaserPowerLut`) into the global calibration store and
+      return its id. ``laserName`` names the laser it was made for when
+      the file does not say. A file whose power is not monotonic in the
+      drive is refused unless ``fitMonotone``: then the isotonic fit of
+      ``measureLaserPowerLut`` is applied and recorded as "fitted on
+      import". Nothing is activated.
+
+      Always available.
+
    .. method:: isFocusLocked() -> bool
 
-      Whether the focus is locked right now.
+      Whether the focus is locked and correcting right now (not
+      holding, paused or relocking).
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -512,6 +633,15 @@ api.imcontrol
       Return whether a setup-mode component changes safety-critical hardware.
 
       Always available.
+
+   .. method:: isTilingRunning() -> bool
+
+      Whether a tiling run is in progress. True from the moment
+      ``startTiling`` accepted the run until its tiles, mosaic and manifest
+      are written and the stage is back at the start, so a script can wait
+      for it: ``waitUntil(lambda: not api.imcontrol.isTilingRunning())``.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: listSetupModes()
 
@@ -563,6 +693,25 @@ api.imcontrol
 
       Always available.
 
+   .. method:: loadTargets(path: str) -> int
+
+      Replace the target list with one saved by :meth:`saveTargets`.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: lockImage(detectorName: Optional[str] = None) -> list
+
+      Keep a copy of a live image as a layer of its own (Lock image).
+
+      ``detectorName`` names the detector; without it, every detector of the
+      running scan, or else every detector with a live image. Each lock is a
+      hidden, unprotected layer named ``<detector> (locked HH:MM:SS)`` under
+      the live layer, with the live layer's scale, scan geometry, colormap and
+      levels; one taken while a scan fills the image is marked partial in
+      its metadata. Returns the names of the locked layers.
+
+      Needs *Image* in ``availableWidgets``.
+
    .. method:: measureLaserPowerLut(laser: 'str', meter: 'str', drive_values: 'Sequence[float]', confirm_dark: 'Optional[Callable[[], bool]]' = None, folder: 'Optional[str]' = None, samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, allow_unverified_timing: 'bool' = False, notes: 'str' = '', progress: 'Optional[Callable]' = None) -> 'LaserLutReport'
 
       Measure a laser's power against its raw drive and write the
@@ -580,6 +729,8 @@ api.imcontrol
       Runs go to ``folder`` (default ``ImSwitchConfig/measurement_runs``).
       With ``allow_unverified_timing`` (until the meter's timing is checked
       on hardware) the run is kept but no LUT is written.
+      ``importLaserCalibration(report.lut_file)`` adds the LUT to the global
+      calibration store, where Hardware → Calibrations… can activate it.
 
       Needs *Instruments* in ``availableWidgets``.
 
@@ -613,7 +764,7 @@ api.imcontrol
 
    .. method:: move_flip(name, state)
 
-      Move one flip mirror and all linked followers to state 0 or 1.
+      Move one flip mirror and all linked followers to a state (0 or 1 for a two-state mirror, 0..N-1 for a selector).
 
       Needs *FlipMirror* in ``availableWidgets``.
 
@@ -637,6 +788,27 @@ api.imcontrol
       way round (the Rotator widget's **+** and **-**, with any step).
 
       Needs *Rotator* in ``availableWidgets``.
+
+   .. method:: pauseFocusLock() -> str
+
+      Pauses focus correction (Z held where it is, measurement ignored),
+      e.g. for an XY move. Returns the state afterwards: ``'paused'``, or
+      ``'unlocked'`` / ``'lost'`` / a scan state when there was no active
+      lock to pause. Safe from any thread; waits at most 2 s for the
+      focus lock's thread. Follow with resumeFocusLock.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: planReplayFromFile(filePath: 'str', dataset: 'Optional[str]' = None) -> 'Dict[str, Any]'
+
+      Describes what loading the settings of the recording ``filePath``
+      (an HDF5 file, or a Zarr store folder) into this setup would do,
+      without applying anything: every device the file names, whether this
+      setup has it, the candidates that could replace it and each stored
+      value checked against the current device's range. ``dataset`` names
+      the detector group when the file holds several.
+
+      Always available.
 
    .. method:: post_json(path: str, payload: dict) -> str
 
@@ -693,6 +865,35 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: reengagePreviousFocusLock() -> str
+
+      Re-engages the lock saved for this setup and focus actuator (its
+      setpoint, reference and calibration) by a bounded relock from the
+      current Z. Never happens by itself. Returns the state afterwards
+      (``'relocking'`` when started). Raises RuntimeError when nothing
+      usable is stored or the focus camera is off.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: removeLockedImage(name: str) -> bool
+
+      Delete the locked image layer ``name``; False when there is none.
+
+      Needs *Image* in ``availableWidgets``.
+
+   .. method:: removeStaleLayers() -> list
+
+      Delete the dimmed live layers of detectors the last scan left out;
+      returns their detector names. They come back with their next frame.
+
+      Needs *Image* in ``availableWidgets``.
+
+   .. method:: removeTarget(targetId: int) -> bool
+
+      Drop one target by id; returns whether it existed.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: renameLaserPreset(oldName: str, newName: str, context='live') -> bool
 
       Renames the laser preset ``oldName`` to ``newName`` in the setup
@@ -704,6 +905,18 @@ api.imcontrol
    .. method:: renameSetupMode(name, newName)
 
       Rename a saved setup mode and return the updated mode.
+
+      Always available.
+
+   .. method:: replaySettingsFromFile(filePath: 'str', dataset: 'Optional[str]' = None, allowMoves: 'bool' = False) -> 'Dict[str, Any]'
+
+      Loads the settings of the recording ``filePath`` (an HDF5 file or
+      a Zarr store folder) into this setup without asking: only devices
+      that match exactly and values inside the current device's range are
+      applied; lasers are never switched on, and stages and rotators move
+      only with ``allowMoves=True``. Returns ``{'plan': ..., 'result':
+      {'applied', 'skipped', 'failed'}}``. ``dataset`` names the detector
+      group when the file holds several.
 
       Always available.
 
@@ -722,18 +935,26 @@ api.imcontrol
 
       Needs *Reservation* in ``availableWidgets``.
 
-   .. method:: runCellTargeting(feature_callback: Optional[Callable[[int, dict, Tuple[float, float]], NoneType]] = None, move_only: bool = False) -> None
+   .. method:: resumeFocusLock(settleS: float = 0.2, timeoutS: float = 10.0) -> str
 
-      Move through detected cells and optionally run a per-cell workflow.
+      Resumes a paused (or holding / lost) focus lock: waits ``settleS``
+      seconds, then steps Z back toward the kept setpoint in bounded steps
+      (see the relock limits) and re-engages the loop. Blocks until done,
+      at most about ``settleS + timeoutS`` seconds. Returns ``'locked'``,
+      ``'failed'`` (Z back at the last good position, state ``'lost'``),
+      ``'unlocked'`` (no lock was wanted) or ``'cancelled'``
+      (cancelFocusLockResume). Call it from a script or worker thread, not
+      from the GUI thread.
 
-      :param feature_callback: Optional ``f(idx, props_for_cell, stage_xy)``
-                               invoked after moving to each accepted cell.
-      :param move_only: If True, move through targets even without a callback.
+      Needs *FocusLock* in ``availableWidgets``.
 
-      If neither ``feature_callback`` nor ``move_only`` is supplied this
-      method behaves like ``detectCellTargets()`` and does not move hardware.
+   .. method:: runLaserOnRawUnits(laserName: 'str') -> 'bool'
 
-      Needs *Tiling* in ``availableWidgets``.
+      Run ``laserName`` without a calibration for this session (its
+      value becomes the raw drive, reset to the minimum; refused while the
+      laser is on).
+
+      Always available.
 
    .. method:: runScan(source: Optional[str] = None) -> imswitch.imcontrol.model.scan_request.ScanRunHandle
 
@@ -794,6 +1015,12 @@ api.imcontrol
       :returns: dict with keys "mode" and "warnings".
 
       Always available.
+
+   .. method:: saveTargets(path: str) -> str
+
+      Write the target list as JSON; returns the path written.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: send_serial(payload: str) -> str
 
@@ -872,6 +1099,27 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
+   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 60.0, badFramesToHold: int = 2, maxJumpUm: float = 1.0, holdOnImageChange: bool = False, maxJumpPx: float = 5.0) -> None
+
+      Consecutive trustworthy frames needed to leave 'holding', how
+      long to hold before giving up to 'lost', how many untrusted frames in
+      a row start a hold, the largest spot movement between frames (as µm
+      of Z, beyond what the last correction explains) that is still
+      followed (``maxJumpPx``: the same in camera rows, used while there is
+      no calibration), and whether image-change warnings (intensity,
+      correlation, width, second peak, agreement) also hold.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0) -> None
+
+      Relock safety limits: largest Z step (µm), largest total distance
+      from the last good Z (µm), error at which the loop takes over (px),
+      relock timeout (s), and the optional bounded Z search when the spot
+      is not on the camera (off by default). Refuses invalid values.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
    .. method:: setLaserActive(laserName: str, active: bool) -> None
 
       Sets whether the specified laser is powered on.
@@ -895,9 +1143,10 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
-   .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> None
+   .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> bool
 
-      Set the live value of a laser (legacy API).
+      Set the live value of a laser (legacy API). Returns False when the
+      laser refused the value (it then keeps its previous value).
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -1041,6 +1290,21 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: setTargetEnabled(targetId: int, enabled: bool) -> bool
+
+      Keep a target listed but include or skip it; False if no such id.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: setTargets(targets: List[dict]) -> int
+
+      Replace the target list; returns how many targets it now holds.
+
+      Each entry needs ``stage_xy`` (x, y in µm); ``enabled``, ``source``,
+      ``z_um`` and ``props`` are optional. Ids are assigned afresh.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: setTileLabel(label: str) -> None
 
       Sets the label the Tiling widget puts into the tiles' names.
@@ -1089,10 +1353,17 @@ api.imcontrol
    .. method:: startTiling() -> None
 
       Starts a tiling run with the Tiling widget's settings. Does
-      nothing on a setup without a ``tiling`` section, or while a run or
-      cell targeting is busy.
+      nothing on a setup without a ``tiling`` section, or while a run is
+      busy.
 
       Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: startTimelapse() -> None
+
+      Starts a timelapse with the Timelapse widget's settings. The
+      status line says why when it cannot start.
+
+      Needs *Timelapse* in ``availableWidgets``.
 
    .. method:: stepPositionerDown(positionerName: str, axis: str) -> None
 
@@ -1108,6 +1379,26 @@ api.imcontrol
 
       Needs *Positioner* or *WellPlate* in ``availableWidgets``.
 
+   .. method:: stopAcquisition(now: bool = False) -> str
+
+      The Stop of every panel: stops whatever is running -- a scan, a
+      recording, a timelapse, tiling, and what they drive.
+
+      The first call stops gracefully: each running activity finishes the
+      unit it is in (a scan its frame, a scan timelapse its timepoint,
+      tiling its tile) so that what it recorded is valid, then starts
+      nothing further; files are closed with what was acquired. A
+      further call while that stop is pending, or ``now=True``, stops
+      immediately, exactly as the panels' Stop always did. Nothing can be
+      started while a stop is pending.
+
+      Returns the stage the stop is in: ``'graceful'``, ``'now'``, or
+      ``'idle'`` when nothing was running (nothing to wait for). Wait for
+      ``signals().scanEnded`` / ``recordingEnded`` as usual, or poll
+      ``getStopState()`` until its ``stage`` is ``'idle'``.
+
+      Always available.
+
    .. method:: stopRecording() -> bool
 
       Stops recording. Idempotent: returns True if a recording was
@@ -1119,9 +1410,17 @@ api.imcontrol
 
    .. method:: stopTiling() -> None
 
-      Asks the running tiling run, or cell targeting, to stop.
+      Asks the running tiling run to stop: the tile being acquired
+      is finished, no further one starts. (The common Stop of every panel
+      is ``stopAcquisition``.)
 
       Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: stopTimelapse() -> None
+
+      Stops the running timelapse after its current timepoint.
+
+      Needs *Timelapse* in ``availableWidgets``.
 
    .. method:: toggleSLMDisplay(enabled)
 

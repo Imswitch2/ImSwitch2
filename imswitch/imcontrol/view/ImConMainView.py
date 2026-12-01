@@ -1,11 +1,14 @@
 from dataclasses import dataclass
 from typing import Any, Dict
 
-from pyqtgraph.dockarea import Dock, DockArea
+from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.dockarea.Container import HContainer, VContainer
 from pyqtgraph.dockarea.DockArea import TempAreaWindow
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.model.setup_summary import viewerSetupSummary
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view import PickDatasetsDialog
 from imswitch.imcommon.view.LogWidget import LogWidget
@@ -17,6 +20,7 @@ from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
 from .RecordingFolderDialog import RecordingFolderDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
+from .ReplaySettingsDialog import ReplaySettingsDialog
 from .SetupFolderDialog import SetupFolderDialog
 
 
@@ -194,11 +198,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.memoryLimitsDialog = MemoryLimitsDialog(self)
         self.recordingFolderDialog = RecordingFolderDialog(self)
         self.scanCapabilitiesDialog = ScanCapabilitiesDialog(self)
+        self.replaySettingsDialog = ReplaySettingsDialog(self)
         self.setupFolderDialog = SetupFolderDialog(
             self, appliesWhen='Saving restarts ImSwitch with the setup chosen here.'
         )
 
         self.viewSetupInfo = viewSetupInfo
+        self._setupSummary = viewerSetupSummary(options.setupFileName, viewSetupInfo)
 
         # Widget factory
         self.factory = widgets.WidgetFactory(options)
@@ -278,6 +284,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.scanCapabilitiesAction.triggered.connect(self.sigOpenScanCapabilities)
         hardware.addAction(self.scanCapabilitiesAction)
+
         self.addPanelAction = QtWidgets.QAction('Add panel…', self)
         self.addPanelAction.setToolTip(
             'Add a panel to this session without restarting, and optionally'
@@ -315,6 +322,17 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.hardwareStatusAction.triggered.connect(self.showHardwareStatus)
         hardware.addAction(self.hardwareStatusAction)
+
+        from .widgets.CalibrationsWidget import CalibrationsWidget
+        self.calibrationsWidget = self.factory.createWidget(CalibrationsWidget)
+        self.calibrationsWidget.hide()
+        self.calibrationsAction = QtWidgets.QAction('Calibrations…', self)
+        self.calibrationsAction.setToolTip(
+            'Laser power calibrations: which one each laser uses, their details,'
+            ' swapping, import and export.'
+        )
+        self.calibrationsAction.triggered.connect(self.showCalibrations)
+        hardware.addAction(self.calibrationsAction)
 
         # Add Configure Shortcuts action to Shortcuts menu
         self.configureShortcutsAction = QtWidgets.QAction('Configure Shortcuts…', self)
@@ -397,8 +415,10 @@ class ImConMainView(QtWidgets.QMainWindow):
             enabledDockKeys = list(enabledDockKeys) + ['Instruments']
 
         if 'Image' in enabledDockKeys:
-            self.docks['Image'] = Dock('Image Display', size=(1, 1))
-            self.widgets['Image'] = self.factory.createWidget(widgets.ImageWidget)
+            self.docks['Image'] = titledDock('Image Display', size=(1, 1))
+            self.widgets['Image'] = self.factory.createWidget(
+                widgets.ImageWidget, setupSummary=self._setupSummary
+            )
             self.docks['Image'].addWidget(self.widgets['Image'])
             self.factory.setArgument('napariViewer', self.widgets['Image'].napariViewer)
 
@@ -426,7 +446,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         # bundle has no console behind it, so on macOS the log is otherwise
         # unreachable.  The records it shows were buffered from startup, long
         # before anyone opens the panel.
-        self.docks['Log'] = Dock('Log', size=(1, 1))
+        self.docks['Log'] = titledDock('Log', size=(1, 1))
         self.logWidget = LogWidget()
         self.docks['Log'].addWidget(self.logWidget)
         self.dockArea.addDock(self.docks['Log'], 'bottom')
@@ -647,9 +667,9 @@ class ImConMainView(QtWidgets.QMainWindow):
         if self.__dict__.get('_hardwareNoticeLabel') is None:
             self._hardwareNoticeLabel = QtWidgets.QLabel()
             self._hardwareNoticeLabel.setStyleSheet('font-weight: bold;')
-            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026')
+            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026', icon=instrumentIcon('settings'))
             self._hardwareNoticeButton.clicked.connect(self.showHardwareStatus)
-            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss')
+            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss', icon=instrumentIcon('cancel'))
             self._hardwareNoticeDismiss.clicked.connect(self._dismissHardwareNotice)
             bar.addWidget(self._hardwareNoticeLabel, 1)
             bar.addPermanentWidget(self._hardwareNoticeButton)
@@ -677,6 +697,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.hardwareStatusWidget.show()
         self.hardwareStatusWidget.raise_()
         self.hardwareStatusWidget.activateWindow()
+
+    def showCalibrations(self):
+        """Show and raise the Calibrations window."""
+        self.calibrationsWidget.sigRefreshRequested.emit()
+        self.calibrationsWidget.show()
+        self.calibrationsWidget.raise_()
+        self.calibrationsWidget.activateWindow()
 
     def showPickSetupDialogBlocking(self):
         result = self.pickSetupDialog.exec_()
@@ -774,7 +801,7 @@ class ImConMainView(QtWidgets.QMainWindow):
                 self.panelBuildErrors[widgetKey] = f'{type(e).__name__}: {e}'
                 self._forgetAvailableWidget(widgetKey)
                 continue
-            self.docks[widgetKey] = Dock(dockInfo.name, size=(1, 1))
+            self.docks[widgetKey] = titledDock(dockInfo.name, size=(1, 1))
             if widgetKey in self.widgets:
                 self.docks[widgetKey].addWidget(self.widgets[widgetKey])
             else:
@@ -806,7 +833,8 @@ class ImConMainView(QtWidgets.QMainWindow):
         widget = self.factory.createWidget(
             getattr(widgets, f'{widgetKey}Widget')
             if widgetKey != 'Scan' else
-            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}')
+            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}'),
+            **({'setupSummary': self._setupSummary} if widgetKey in ('EtSTED', 'EtMonalisa') else {})
         )
         self.widgets[widgetKey] = widget
         return widget
@@ -853,7 +881,24 @@ class ImConMainView(QtWidgets.QMainWindow):
             if widgetKey in undo:
                 self._defaultDockState = undo.pop(widgetKey)
         if widget is not None:
+            self._closeGraphicsViews(widget)
             widget.deleteLater()
+
+    @staticmethod
+    def _closeGraphicsViews(widget):
+        """ Empty the pyqtgraph views of a panel that is about to be deleted.
+
+        Left to Qt, a view's scene is torn down item by item in its own order,
+        and an item asked for its bounds after its ViewBox is gone (an
+        InfiniteLine does that) raises inside the destructor: the process
+        crashes at the next event. Closing the view first clears the scene
+        while every item is still whole. """
+        import pyqtgraph as pg
+        for view in widget.findChildren(pg.GraphicsView):
+            try:
+                view.close()
+            except Exception:
+                pass
 
     def replacePlaceholder(self, widgetKey):
         """ Build the real widget of a panel that waited for its section, in
@@ -972,9 +1017,11 @@ _DOCK_DISPLAY_NAMES = {
     'MotCorr': 'Motorized Correction Collar',
     'SLMs': 'SLMs',
     'SLM': 'SLM',
+    'SmartPipeline': 'Smart Pipeline',
     'Scan': 'Scan',
     'RotationScan': 'RotationScan',
     'BeadRec': 'Bead Rec',
+    'LiveRecon': 'Live Reconstruction',
     'AlignmentLine': 'Alignment Tool',
     'AlignAverage': 'Axial Alignment Tool',
     'AlignXY': 'Rotational Alignment Tool',
@@ -983,7 +1030,9 @@ _DOCK_DISPLAY_NAMES = {
     'Lifetime': 'Lifetime (FLIM / STED)',
     'FlipMirror': 'Flip Mirrors',
     'Watcher': 'File Watcher',
+    'ScriptRunner': 'Script Runner',
     'Tiling': 'Tiling',
+    'Timelapse': 'Timelapse',
     'BFTimelapse': 'BFTimelapse',
     'LightSheetMulticolor': 'Light-Sheet Multicolor',
     'WellPlate': 'Well Plate',
@@ -1004,6 +1053,7 @@ _DOCK_DISPLAY_NAMES = {
     'Recording': 'Recording',
     'Console': 'Console',
     'Image': 'Image Display',
+    'TransformCalibration': 'Transform Calibration',
 }
 
 # Default dock layout, mirroring the previous hard-coded behaviour exactly.
@@ -1024,14 +1074,19 @@ _DEFAULT_RIGHT_DOCK_INFOS = {
     'Lifetime':      _DockInfo(name='Lifetime (FLIM / STED)',        yPosition=2),
     'RotationScan':  _DockInfo(name='RotationScan',                  yPosition=2),
     'BeadRec':       _DockInfo(name='Bead Rec',                      yPosition=3),
+    'LiveRecon':     _DockInfo(name='Live Reconstruction',           yPosition=3),
     'AlignmentLine': _DockInfo(name='Alignment Tool',                yPosition=3),
     'AlignAverage':  _DockInfo(name='Axial Alignment Tool',          yPosition=3),
     'AlignXY':       _DockInfo(name='Rotational Alignment Tool',     yPosition=3),
     'ULenses':       _DockInfo(name='uLenses Tool',                  yPosition=3),
+    'TransformCalibration': _DockInfo(name='Transform Calibration',   yPosition=3),
     'FFT':           _DockInfo(name='FFT Tool',                      yPosition=3),
     'FlipMirror':    _DockInfo(name='Flip Mirrors',                  yPosition=0),
     'Watcher':               _DockInfo(name='File Watcher',           yPosition=3),
+    'ScriptRunner':          _DockInfo(name='Script Runner',          yPosition=3),
     'Tiling':               _DockInfo(name='Tiling',                 yPosition=3),
+    'SmartPipeline':        _DockInfo(name='Smart Pipeline',         yPosition=3),
+    'Timelapse':            _DockInfo(name='Timelapse',              yPosition=3),
     'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor', yPosition=3),
     'WellPlate':            _DockInfo(name='Well Plate',             yPosition=3),
     'EtSnouty':                    _DockInfo(name='EtSnouty',                              yPosition=0),

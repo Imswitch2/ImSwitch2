@@ -162,10 +162,12 @@ class HamamatsuManager(DetectorManager):
       selection fails.
     - ``cameraModel`` -- optional DCAM model string (empty disables matching).
     - ``cameraSerialNumber`` -- optional DCAM camera ID/serial string (empty
-      disables matching). Both supplied criteria must match a unique camera;
-      otherwise log a warning and use cameraListIndex if supplied. At least
-      one nonempty selector is required; without a fallback index a failed
-      identity match uses the normal mock-on-failure path.
+      disables matching). Both supplied criteria must match a unique camera.
+      A model that matches none or several logs a warning and uses
+      cameraListIndex if supplied; a configured serial number that is not
+      found never falls back to the index (the camera there may be another
+      one) and takes the normal mock-on-failure path, as does a failed match
+      without a fallback index. At least one nonempty selector is required.
     - ``hamamatsu`` -- dictionary of DCAM API properties to pass to the driver
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
@@ -991,6 +993,15 @@ class HamamatsuManager(DetectorManager):
                 self.__logger.info(f'DCAM camera inventory (index, model, ID): {identities!r}')
                 index = resolveCameraIndex(identities, model=model, serial=serial)
             except Exception as exc:
+                if serial:
+                    # A serial names one physical camera. The camera at the
+                    # configured index may be another one, and its frames
+                    # would be recorded under this detector's name.
+                    raise RuntimeError(
+                        f'Hamamatsu identity selection failed: {exc}; '
+                        'cameraListIndex is not used in place of a configured '
+                        'cameraSerialNumber.'
+                    ) from exc
                 if not has_index:
                     raise RuntimeError(
                         f'Hamamatsu identity selection failed: {exc}; '

@@ -113,15 +113,34 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     _spec('AlignXY', 'Rotational Alignment Tool', 'Analysis', _L, requiresPanels=('Image',)),
     _spec('AlignmentLine', 'Alignment Tool', 'Analysis', _L, requiresPanels=('Image',)),
     _spec('ULenses', 'uLenses Tool', 'Analysis', _L, requiresPanels=('Image',)),
+    # Fits a transform between two images or recordings (snapped live,
+    # loaded from files, or two bead recordings for the camera -> scan
+    # calibration; beads, foci grids or clicked point pairs) and can show a
+    # live layer through it. Without the Image panel the file-based methods
+    # still work (no live snap, no Apply). Its uLens strategy reads the
+    # uLenses panel when there is one. Touches no hardware: loadable.
+    _spec('TransformCalibration', 'Transform Calibration', 'Analysis', _L,
+          wiredPeers=('ULenses',)),
     _spec('FFT', 'FFT Tool', 'Analysis', _L),
-    # Lifetime 2.0: the FLIM histogram became the Lifetime widget (a
+    # Lifetime 2.0 (dev): the FLIM histogram became the Lifetime widget (a
     # widgetLayout naming FLIMHist builds it). It is built on the setup's one
     # Time Tagger card and the scan coordinator at startup.
     _spec('Lifetime', 'Lifetime (FLIM / STED)', 'Analysis', _S, _HARDWARE),
+    # Live reconstruction in ImControl: hooks into the detectors' frames and
+    # ImProcess's runtime when it is built.
+    _spec('LiveRecon', 'Live Reconstruction', 'Analysis', _S, _UNCHECKED),
     _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED),
     _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE),
     # -- Advanced -------------------------------------------------------------
     _spec('Watcher', 'File Watcher', 'Advanced', _L),
+    # Repeats an acquisition from the panels that exist (feat/timelapse:
+    # loadable as it is; its timelapse section only holds defaults).
+    _spec('Timelapse', 'Timelapse', 'Advanced', _L),
+    # Runs scans and drives stages from a pipeline file.
+    _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _S, _UNCHECKED),
+    # Runs a script file through the Scripting module (feat/timelapse: loadable
+    # as it is).
+    _spec('ScriptRunner', 'Script Runner', 'Advanced', _L),
     _spec('Tiling', 'Tiling', 'Advanced', _F,
           section='tiling', silentWithoutSection=True),
     _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE),

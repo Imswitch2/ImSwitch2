@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -108,7 +109,7 @@ class LaserWidget(Widget):
         )
         self.scanEditingLabel.hide()
 
-        self.resumeLiveButton = QtWidgets.QPushButton('↶ Resume Live')
+        self.resumeLiveButton = QtWidgets.QPushButton('↶ Resume Live', icon=instrumentIcon('play'))
         self.resumeLiveButton.setToolTip(
             'Restore the Live illumination state from before the last scan.'
         )
@@ -131,15 +132,7 @@ class LaserWidget(Widget):
         # Reload deliberately reuses the normal preset-load signal so there is
         # only one controller path for applying a selected preset.
         self.reloadPresetButton = QtWidgets.QToolButton()
-        self.reloadPresetButton.setIcon(
-            self.style().standardIcon(
-                getattr(
-                    QtWidgets.QStyle,
-                    'SP_BrowserReload',
-                    QtWidgets.QStyle.SP_ArrowRight,
-                )
-            )
-        )
+        self.reloadPresetButton.setIcon(instrumentIcon('refresh'))
         self.reloadPresetButton.setAutoRaise(True)
         self.reloadPresetButton.setFixedSize(22, 22)
         self.reloadPresetButton.setToolTip('Reload selected preset')
@@ -225,6 +218,7 @@ class LaserWidget(Widget):
             initialPower=valueRange[0] if valueRange is not None else 0,
             frequencyRange=frequencyRange
         )
+        control.enableButton.setAccessibleName(f'{laserName} laser emission')
         control.sigEnableChanged.connect(
             lambda enabled: self.sigEnableChanged.emit(laserName, enabled)
         )
@@ -339,6 +333,18 @@ class LaserWidget(Widget):
     def setValue(self, laserName, value, emitSignal=True):
         self.laserModules[laserName].setValue(value, emitSignal=emitSignal)
 
+    def setLaserScale(self, laserName, valueUnits, valueDecimals, valueRange, valueRangeStep):
+        """ Change what a laser's setpoint means (percent of a calibration,
+        or the raw drive), after its calibration was swapped. """
+        self.laserModules[laserName].setValueScale(
+            valueUnits, valueDecimals, valueRange, valueRangeStep)
+
+    def setLaserCalibrationInfo(self, laserName, tooltip, state):
+        """ Tooltip of the setpoint (power, location, comment, or "raw
+        units") and, for ``state == 'failed'``, a visible indicator that the
+        calibration the setup names did not load. """
+        self.laserModules[laserName].setCalibrationInfo(tooltip, state)
+
     def setLaserAOOwned(self, laserName, aoOwned, tooltip=''):
         self.laserModules[laserName].setAOOwned(aoOwned, tooltip=tooltip)
 
@@ -418,6 +424,26 @@ class LaserWidget(Widget):
         return False
 
 
+class _LaserEmissionSwitch(QtWidgets.QPushButton):
+    """Two-state switch for the live emission control."""
+
+    def __init__(self):
+        super().__init__('Off')
+        self.setObjectName('laserEmissionSwitch')
+        self.setCheckable(True)
+        self.setIconSize(QtCore.QSize(30, 18))
+        self.offIcon = instrumentIcon('laser-switch-off')
+        self.onIcon = instrumentIcon('laser-switch-on')
+        self.setIcon(self.offIcon)
+        self.toggled.connect(self.updateStateLabel)
+        self.setToolTip('Switch live laser emission on or off')
+        self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+
+    def updateStateLabel(self, active):
+        self.setText('On' if active else 'Off')
+        self.setIcon(self.onIcon if active else self.offIcon)
+
+
 class LaserModule(QtWidgets.QWidget):
     """ Module from LaserWidget to handle a single laser. """
 
@@ -473,6 +499,15 @@ class LaserModule(QtWidgets.QWidget):
         self.powerFrame.setFrameStyle(QtWidgets.QFrame.Panel | QtWidgets.QFrame.Plain)
         self.powerFrame.setLayout(self.powerGrid)
         powerFrame = self.powerFrame
+
+        # Shown only when the calibration the setup names did not load: the
+        # row then runs on raw units, and must say so.
+        self.calibrationIndicator = QtWidgets.QLabel('calibration not loaded')
+        self.calibrationIndicator.setStyleSheet(
+            'color: #ffffff; background-color: #b3261e; padding: 1px 4px; border-radius: 3px;')
+        self.calibrationIndicator.hide()
+        self.calibrationState = 'raw'
+        self.powerGrid.addWidget(self.calibrationIndicator, 0, 5, 2, 1)
 
         self.powerGrid.addWidget(self.setPointLabel, 0, 0, 2, 1)
         self.powerGrid.addWidget(self.setPointEdit, 0, 1, 2, 1)
@@ -547,10 +582,7 @@ class LaserModule(QtWidgets.QWidget):
 
             self.powerGrid.addWidget(self.modulationGroup, 2, 0, 1, 5)
                 
-        self.enableButton = guitools.BetterPushButton('ON')
-        self.enableButton.setSizePolicy(QtWidgets.QSizePolicy.Minimum,
-                                        QtWidgets.QSizePolicy.Expanding)
-        self.enableButton.setCheckable(True)
+        self.enableButton = _LaserEmissionSwitch()
 
         # Add elements to QHBoxLayout
         self.layout = QtWidgets.QHBoxLayout()
@@ -643,11 +675,9 @@ class LaserModule(QtWidgets.QWidget):
         if emitSignal:
             self.enableButton.setChecked(active)
         else:
-            self.enableButton.blockSignals(True)
-            try:
+            with QtCore.QSignalBlocker(self.enableButton):
                 self.enableButton.setChecked(active)
-            finally:
-                self.enableButton.blockSignals(False)
+                self.enableButton.updateStateLabel(active)
 
     def setActivatable(self, activatable):
         """ Sets whether the laser can be (de)activated by the user. """
@@ -680,6 +710,36 @@ class LaserModule(QtWidgets.QWidget):
             self.slider.setValue(value)
         finally:
             self.slider.blockSignals(False)
+
+    def setValueScale(self, valueUnits, valueDecimals, valueRange, singleStep):
+        """ Re-label and re-range the setpoint (after a calibration swap). """
+        if self.isBinary or valueRange is None:
+            return
+        self.valueUnits = valueUnits
+        self.valueDecimals = valueDecimals
+        self.setPointLabel.setText(f'Setpoint [{valueUnits}]')
+        valueRangeMin, valueRangeMax = valueRange
+        self.minpower.setText(str(valueRangeMin))
+        self.maxpower.setText(str(valueRangeMax))
+        self.slider.blockSignals(True)
+        try:
+            # FloatSlider fixes its integer resolution at construction; the
+            # new scale may need a finer one (raw amplitude -> 0.5 % steps).
+            if hasattr(self.slider, '_multiplier'):
+                self.slider._multiplier = 10 ** int(valueDecimals)
+            self.slider.setMinimum(valueRangeMin)
+            self.slider.setMaximum(valueRangeMax)
+            if singleStep is not None:
+                self.slider.setSingleStep(singleStep)
+        finally:
+            self.slider.blockSignals(False)
+
+    def setCalibrationInfo(self, tooltip, state):
+        self.calibrationState = state
+        for widget in (self.setPointLabel, self.setPointEdit, self.slider,
+                       self.minpower, self.maxpower, self.calibrationIndicator):
+            widget.setToolTip(tooltip)
+        self.calibrationIndicator.setVisible(state == 'failed' and not self.isBinary)
 
     def setContext(self, context):
         self._context = str(getattr(context, 'value', context)).lower()

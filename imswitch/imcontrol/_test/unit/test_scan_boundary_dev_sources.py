@@ -79,14 +79,7 @@ ENGINES = {
 
 
 def test_each_scan_source_declares_its_boundary():
-    import importlib
-
-    def resolve_controller(name):
-        # The class off its own module: the package attribute of that name may
-        # be the module or the class, depending on what was imported first.
-        module = importlib.import_module(
-            f'imswitch.imcontrol.controller.controllers.{name}')
-        return getattr(module, name)
+    from imswitch.imcontrol.controller.controllers import resolve_controller
 
     (LightSheetMulticolorController, ScanControllerAdvanced, ScanControllerBase,
      ScanControllerMoNaLISA, ScanControllerPointScan, ScanControllerSimpleMoNaLISA,

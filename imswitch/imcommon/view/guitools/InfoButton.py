@@ -2,6 +2,9 @@
 from qtpy import QtCore, QtWidgets
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class InfoButton(QtWidgets.QToolButton):
     """ Info button that displays pop up text when mouse hovering on button. """
 
@@ -12,7 +15,7 @@ class InfoButton(QtWidgets.QToolButton):
             
         self._text = ""
 
-        self.setIcon(self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxInformation))
+        self.setIcon(instrumentIcon('info'))
         self.setAutoRaise(True)
         self.setFixedSize(*size) 
         self.setStyleSheet("""

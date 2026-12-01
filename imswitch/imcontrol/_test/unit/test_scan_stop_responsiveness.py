@@ -23,7 +23,9 @@ import pytest
 from qtpy import QtTest
 
 from imswitch.imcontrol._test.unit import test_scan_controller_advanced_orders as _ao
-from imswitch.imcontrol._test.unit._scan_stop_rig import GapProbe, install_daq, slow, wait_until
+from imswitch.imcontrol._test.unit._scan_stop_rig import (
+    GapProbe, install_daq, slow, stop_now, wait_until,
+)
 
 #: What a GUI-thread gap may be: well under every injected delay (>= 1 s).
 GUI_BOUND_S = 0.4
@@ -55,7 +57,7 @@ def _start(rig, daq=None, rest=None, log=None, **program):
 def _stop_and_measure(rig, stop=None, settleMs=400, timeoutS=30.0):
     probe = GapProbe(depth=6).start()
     started = time.monotonic()
-    (stop or rig.widget.stopButton.click)()
+    (stop or (lambda: stop_now(rig.widget.stopButton)))()
     assert wait_until(lambda: bool(rig.ended), timeoutS), 'the stopped run never ended'
     took = time.monotonic() - started
     QtTest.QTest.qWait(settleMs)
@@ -137,6 +139,50 @@ def test_a_short_scan_stopped_mid_line(rig):
     assert probe.maxGap < GUI_BOUND_S, probe.top()
 
 
+def test_beadrec_releases_its_camera_off_the_gui_thread(qtbot):
+    """BeadRec holds the camera and, at the scan's end, released it (the
+    camera's stop) from its sigScanEnded slot."""
+    from imswitch.imcontrol._test.unit.test_beadrec_frame_alignment import BeadRig
+    import copy
+    rig = BeadRig('advanced')
+    try:
+        rig.scan.getParameters()
+        analog = copy.deepcopy(rig.scan._analogParameterDict)
+        digital = copy.deepcopy(rig.scan._digitalParameterDict)
+        analog.update(axis_length=[20.0, 20.0, 0.0], axis_step_size=[0.5, 0.5, 1.0],
+                      axis_centerpos=[0.0, 0.0, 0.0])
+        digital.update(sequence_time=1e-2, advanced_mode=True)
+        digital['pulse_starts_s'] = {**digital['pulse_starts_s'], 'Camera': [[0.0]]}
+        digital['pulse_ends_s'] = {**digital['pulse_ends_s'], 'Camera': [[0.005]]}
+        rig.scan._scanParams.apply(rig.panel, analog, digital, rig.scan.positioners,
+                                   rig.scan.TTLDevices)
+        rig.scan.getParameters()
+        camera = rig.master.detectorsManager['Camera']
+        stopped = []
+        original = camera.stopAcquisition
+
+        def slowStop():
+            time.sleep(1.2)
+            stopped.append(time.monotonic())
+            return original()
+        camera.stopAcquisition = slowStop
+
+        rig.ended.clear()
+        rig.scan.runScanAdvanced()
+        simulator = rig.master.nidaqManager._NidaqManager__scanSimulator
+        assert wait_until(lambda: simulator.progress > 0.0, 5.0)
+        QtTest.QTest.qWait(200)
+        probe = GapProbe(depth=6).start()
+        rig.panel.stopButton.click()
+        assert wait_until(lambda: bool(rig.ended), 30.0)
+        assert wait_until(lambda: bool(stopped), 10.0)   # the camera really was stopped
+        QtTest.QTest.qWait(600)
+        probe.stop()
+        assert probe.maxGap < GUI_BOUND_S, probe.top()
+    finally:
+        rig.close()
+
+
 def test_a_time_tagger_scan_stops_without_a_gap(qtbot, monkeypatch):
     monkeypatch.setattr(
         _ao, 'SETUP',
@@ -161,7 +207,7 @@ def test_a_second_stop_while_stopping_is_ignored_and_shows_stopping(rig):
     engine = rig.scan._engineForScans()
     abort = engine.abort
     engine.abort = lambda: (calls.append(1), abort())[1]
-    rig.widget.stopButton.click()
+    stop_now(rig.widget.stopButton)
     assert rig.scan._stopInFlight
     assert rig.widget.stopButton.text() == 'Stopping…' and not rig.widget.stopButton.isEnabled()
     assert not rig.widget.scanButton.isEnabled()
@@ -180,7 +226,7 @@ def test_start_straight_after_stop_is_refused_then_a_new_scan_runs(rig):
     _start(rig, daq=dict(ao=dict(stopS=0.8), do={}, timer={}))
     rejected = []
     rig.channel.sigScanRequestRejected.connect(rejected.append)
-    rig.widget.stopButton.click()
+    stop_now(rig.widget.stopButton)
     rig.scan.runScan()                          # the Run button's slot, in the same window
     assert rejected and 'still stopping' in rejected[-1]
     assert wait_until(lambda: bool(rig.ended), 20.0)
@@ -197,7 +243,7 @@ def test_stop_in_the_first_milliseconds_of_a_start(rig):
     install_daq(rig.master.nidaqManager, ao=dict(stopS=0.5), do={}, timer={})
     rig.ended.clear()
     rig.scan.runScanAdvanced()
-    rig.widget.stopButton.click()               # before the simulator has produced anything
+    stop_now(rig.widget.stopButton)             # before the simulator has produced anything
     assert wait_until(lambda: bool(rig.ended), 20.0)
     QtTest.QTest.qWait(300)
     assert rig.ended == [1]
@@ -221,7 +267,7 @@ def test_an_exception_in_the_stop_slot_is_logged_and_shown_not_raised(rig, caplo
         raise RuntimeError('the driver said no')
     original = engine.abort
     engine.abort = broken
-    rig.widget.stopButton.click()               # a raising Qt slot would abort the test run
+    stop_now(rig.widget.stopButton)             # a raising Qt slot would abort the test run
     assert 'The scan engine did not stop' in caplog.text
     assert rig.widget.stopButton.text() == 'Stop failed' and rig.widget.stopButton.isEnabled()
     assert 'the driver said no' in rig.widget.stopButton.toolTip()

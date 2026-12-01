@@ -1,4 +1,5 @@
 import pyqtgraph as pg
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 from abc import abstractmethod
 
@@ -19,8 +20,9 @@ class SuperScanWidget(Widget):
     sigStageParChanged = QtCore.Signal()
     sigSignalParChanged = QtCore.Signal()
 
-    _STOP_TOOLTIP = ('Stop the scan now: its unfinished frame is dropped and the scanners '
-                     'return to where it started.')
+    _STOP_TOOLTIP = ('Stop the scan after its current frame (the frame is kept, no further '
+                     'one starts). Click again to stop now: the unfinished frame is dropped '
+                     'and the scanners return to where it started.')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -38,15 +40,19 @@ class SuperScanWidget(Widget):
         self.scanInLiveviewWar.setInformativeText(
             "You need to be in liveview to scan")
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('open-folder'))
 
         self.scanDims = []
 
         self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton.setIcon(instrumentIcon('run'))
         # Stop ends the scan now (plan scan-stop-now, Lenny 2026-10-18); the
         # panel had nothing that stopped a running scan, Run is disabled.
         self.stopButton = guitools.BetterPushButton('Stop')
+        self.scanButton.setProperty('scanAction', 'run')
+        self.stopButton.setProperty('scanAction', 'stop')
+        self.stopButton.setIcon(instrumentIcon('stop'))
         self.stopButton.setToolTip(self._STOP_TOOLTIP)
         self.stopButton.setEnabled(False)
 
@@ -163,19 +169,24 @@ class SuperScanWidget(Widget):
         self._showStopLabel('idle')
 
     def setStopState(self, state, message=''):
-        """Show what Stop is doing: ``'stopping'`` (the devices are being
-        taken down: the button says so and takes no second click),
-        ``'failed'`` (the stop raised: it says so and may be tried again) or
-        ``'idle'``."""
+        """Show what Stop is doing: ``'graceful'`` (a stop after the current
+        frame is pending, ``message`` is the text: the button takes the second
+        click that stops now), ``'stopping'`` (the devices are being taken
+        down: the button says so and takes no second click), ``'failed'``
+        (the stop raised: it says so and may be tried again) or ``'idle'``."""
         self._showStopLabel(state, message)
         if state == 'stopping':
             self.stopButton.setEnabled(False)
-        elif state == 'failed':
+        elif state in ('failed', 'graceful'):
             self.stopButton.setEnabled(True)
 
     def _showStopLabel(self, state, message=''):
         button = self.stopButton
-        if state == 'stopping':
+        if state == 'graceful':
+            button.setText(message or 'Stopping after this frame\u2026 (click again to stop now)')
+            button.setToolTip('The scan stops when its current frame is complete. '
+                              'Click again to stop it now and drop that frame.')
+        elif state == 'stopping':
             button.setText('Stopping\u2026')
             button.setToolTip('The scan is stopping: its devices are being brought to rest.')
         elif state == 'failed':

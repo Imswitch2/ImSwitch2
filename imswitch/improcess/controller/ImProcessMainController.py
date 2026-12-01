@@ -6,8 +6,15 @@ import numpy as np
 from imswitch.imcommon.controller import MainController
 from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.processing_config import (
+    is_live_display_in_imcontrol_enabled,
     load_processing_config,
     plugin_ids_from_config,
+)
+from imswitch.improcess.model.display_preferences import (
+    IMAGE_DISPLAY_WINDOWS,
+    DisplayPreferences,
+    load_display_preferences,
+    save_display_preferences,
 )
 from .CommunicationChannel import CommunicationChannel
 from .GraphController import GraphController
@@ -47,6 +54,15 @@ class ImProcessMainController(MainController):
         if hasattr(self.__mainView, 'sigReloadPluginsRequested'):
             self.__mainView.sigReloadPluginsRequested.connect(self._reload_user_plugins)
 
+        # The image display is fixed for the session (the embedded viewer is
+        # built into the main window), so it is read once, before any panel
+        # that depends on the napari canvas is created.
+        self.__imageDisplay = load_display_preferences().imageDisplay
+        if hasattr(self.__mainView, 'setImageDisplayMode'):
+            self.__mainView.setImageDisplayMode(self.__imageDisplay)
+        if hasattr(self.__mainView, 'sigImageDisplayChosen'):
+            self.__mainView.sigImageDisplayChosen.connect(self._imageDisplayChosen)
+
         # Initialize plugin registry
         self._initialize_plugins()
         self._register_startup_runtime_processors()
@@ -66,6 +82,12 @@ class ImProcessMainController(MainController):
         self.__commChannel.sigResultProduced.connect(self._onResultProduced)
         self.__commChannel.sigResultReplaced.connect(self._onResultReplaced)
         self.__commChannel.sigLiveResultUpdated.connect(self._onLiveResultUpdated)
+        self.__commChannel.sigLivePatternLocalized.connect(self._onLivePatternLocalized)
+        # A result another module made (ImControl's live reconstruction tool)
+        # joins the reconstruction list like one of ImProcess's own.
+        external = getattr(self.__moduleCommChannel, 'sigProcessingResultProduced', None)
+        if external is not None:
+            external.connect(self._onExternalResultProduced)
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImProcessWidgetControllerFactory(
@@ -75,6 +97,9 @@ class ImProcessMainController(MainController):
         self.mainViewController = self.__factory.createController(
             ImProcessMainViewController, self.__mainView
         )
+        self.resultWindowManager = None
+        if self.__imageDisplay == IMAGE_DISPLAY_WINDOWS:
+            self._startWindowMode()
         self.imageToolbarController = ImageToolbarController(
             self.__commChannel,
             self.__mainView,
@@ -94,6 +119,19 @@ class ImProcessMainController(MainController):
             # Endpoints are an extra on top of the viewer; a broken npe2
             # environment must not keep ImProcess from starting.
             self.__logger.exception("Could not set up napari endpoints")
+        self.fijiController = None
+        try:
+            from .FijiController import FijiController
+
+            self.fijiController = FijiController(
+                self.__commChannel,
+                self.__mainView,
+                self.mainViewController.reconstructionController,
+            )
+        except Exception:
+            # Fiji is an optional extra; a broken setup there must not keep
+            # ImProcess from starting.
+            self.__logger.exception("Could not set up the Fiji link")
         self.workflowController = None
         try:
             from .WorkflowController import WorkflowController
@@ -188,8 +226,12 @@ class ImProcessMainController(MainController):
         2. Otherwise, load standalone defaults (view-only + universal processors)
         """
         from imswitch.improcess.reconstructors.registry import get_registry
-        from imswitch.improcess.reconstructors import register_default_reconstructors
-        from imswitch.improcess.processors import register_default_processors
+        from imswitch.improcess.reconstructors import (
+            _all_reconstructor_classes, register_default_reconstructors,
+        )
+        from imswitch.improcess.processors import (
+            _all_processor_classes, register_default_processors,
+        )
         from imswitch.improcess.plugins import load_user_plugins
 
         registry = get_registry()
@@ -236,6 +278,24 @@ class ImProcessMainController(MainController):
             # Standalone defaults
             self.__logger.info("Using standalone defaults: view-only + drift-correct")
         
+        # A setup may name an id this computer does not have (a drop-in plugin
+        # that lives on another computer, a typo, a plugin from a newer
+        # ImSwitch). That must not stop ImProcess from starting: skip it, say
+        # so, and register the rest. The register_* functions stay strict.
+        configured_reconstructors = reconstructor_ids
+        reconstructor_ids = self._known_plugin_ids(
+            "reconstructors", reconstructor_ids, _all_reconstructor_classes()
+        )
+        processor_ids = self._known_plugin_ids(
+            "processors", processor_ids, _all_processor_classes()
+        )
+        if configured_reconstructors and not reconstructor_ids:
+            reconstructor_ids = plugin_ids_from_config({})[0]
+            self.__logger.warning(
+                f"None of the configured reconstructors is available on this "
+                f"computer; registering the default {reconstructor_ids} instead."
+            )
+
         # Register only the plugins requested by config / standalone defaults.
         register_default_reconstructors(registry, reconstructor_ids)
         register_default_processors(registry, processor_ids)
@@ -245,6 +305,29 @@ class ImProcessMainController(MainController):
             f"{len(registry.reconstructors())} reconstructors, "
             f"{len(registry.processors())} processors"
         )
+
+    def _known_plugin_ids(self, key: str, ids, available: Mapping) -> list[str]:
+        """``ids`` without the ones ``available`` does not have, one warning each.
+
+        ``key`` is the ``processing`` key the list came from, named in the
+        warning so the setup file can be fixed.
+        """
+        if not isinstance(ids, list):
+            self.__logger.warning(
+                f"processing.{key} must be a list of plugin ids, not "
+                f"{type(ids).__name__}; ignoring it."
+            )
+            return []
+        known: list[str] = []
+        for plugin_id in ids:
+            if isinstance(plugin_id, str) and plugin_id in available:
+                known.append(plugin_id)
+            else:
+                self.__logger.warning(
+                    f"processing.{key} names {plugin_id!r}, which this computer does "
+                    f"not have; skipping it. Available: {sorted(available)}"
+                )
+        return known
 
     def _register_startup_runtime_processors(self) -> None:
         """Register processors required by config-enabled runtime panels."""
@@ -321,22 +404,16 @@ class ImProcessMainController(MainController):
         )
 
     def _refresh_runtime_processor_choices(self):
-        from imswitch.improcess.reconstructors.registry import get_registry
         from imswitch.improcess.model.runtime_tools import (
             runtime_analysis_tool_specs,
+            sorted_tool_specs,
         )
+        from imswitch.improcess.view.tool_menu import ToolMenuEntry
 
-        registry = get_registry()
-        loaded_processors = registry.processors()
-        loaded = {processor.id for processor in loaded_processors}
-
-        def loadable_choices(tool_specs):
-            choices = []
+        def menu_entries(tool_specs):
+            entries = []
             seen_widgets = set()
-            for tool_id, spec in sorted(
-                tool_specs.items(),
-                key=lambda item: (item[1].category, item[1].title, item[0]),
-            ):
+            for spec in sorted_tool_specs(tool_specs.values()):
                 # Collapse tools that share one widget into a single entry: the
                 # multicolor registration + apply processors both open the
                 # Multicolor panel, so without this they show up twice. First
@@ -344,46 +421,30 @@ class ImProcessMainController(MainController):
                 if spec.attribute in seen_widgets:
                     continue
                 seen_widgets.add(spec.attribute)
-                processor_loaded = (
-                    spec.processor_id is None
-                    or spec.processor_id in loaded
-                )
-                widget_loaded = self.__mainView.isRuntimeAnalysisToolLoaded(tool_id)
-                if processor_loaded and widget_loaded:
-                    continue
-                choices.append((tool_id, _runtime_tool_display_title(spec)))
-            return choices
+                # Every tool is listed; an open one is ticked, and picking it
+                # raises its panel (ensureRuntimeAnalysisWidget shows an
+                # existing dock instead of building another).
+                entries.append(ToolMenuEntry(
+                    id=spec.id,
+                    title=spec.title,
+                    category=spec.category,
+                    description=spec.description,
+                    open=bool(self.__mainView.isRuntimeAnalysisToolLoaded(spec.id)),
+                ))
+            return entries
 
-        # Origin-split combos: built-in tools stay in the Tools toolbar, drop-in
-        # plugins get the Plugins toolbar. This method is the single refresh
-        # path for both (startup wiring and the plugin-reload handler call it).
+        # Origin-split menus: built-in tools behind the Tools toolbar button,
+        # drop-in plugins behind the Plugins one. This method is the single
+        # refresh path for both (startup wiring and the plugin-reload handler
+        # call it).
         self.__mainView.setAvailableRuntimeProcessors(
-            loadable_choices(runtime_analysis_tool_specs(origin="builtin"))
+            menu_entries(runtime_analysis_tool_specs(origin="builtin"))
         )
         if hasattr(self.__mainView, 'setAvailablePluginTools'):
-            user_specs = runtime_analysis_tool_specs(origin="user")
             self.__mainView.setAvailablePluginTools(
-                loadable_choices(user_specs),
-                placeholder=(
-                    'All plugins loaded' if user_specs else 'No plugins installed'
-                ),
+                menu_entries(runtime_analysis_tool_specs(origin="user")),
+                placeholder='No plugins installed',
             )
-        self.__mainView.setLoadedRuntimeProcessors(
-            [
-                (
-                    processor.id,
-                    f"{getattr(processor, 'category', 'Other')}: {processor.name}",
-                )
-                for processor in sorted(
-                    loaded_processors,
-                    key=lambda item: (
-                        getattr(item, 'category', 'Other'),
-                        item.name,
-                        item.id,
-                    ),
-                )
-            ]
-        )
 
     def _restore_runtime_processor(self, processor_id: str) -> None:
         """Re-register a processor that was runtime-loaded last session.
@@ -981,13 +1042,47 @@ class ImProcessMainController(MainController):
         except Exception:
             return False
 
+    def _onExternalResultProduced(self, result, name):
+        """Fold a result produced by another module into the reconstruction list.
+
+        ImControl's live reconstruction tool sends the result it holds. It
+        arrives as an object, exactly as a panel's result does, so it is
+        published the same way: listed, made current, and bridged back to
+        the ImControl viewer when that display is on.
+        """
+        if result is None:
+            return
+        name = str(name or getattr(result, 'name', '') or 'result')
+        self.__commChannel.sigResultProduced.emit(result, name)
+        self.__commChannel.sigCurrentResultChanged.emit(result)
+        self.__commChannel.sigStatusMessage.emit(f'Received "{name}" from ImControl')
+
+    def _onLivePatternLocalized(self, pattern):
+        """Say which grid a live MoNaLISA run localized, in the status bar and the log."""
+        try:
+            text = (
+                f"Live MoNaLISA: pattern localized on the first stack: period "
+                f"{float(pattern['row_period']):.2f} x {float(pattern['col_period']):.2f} px, "
+                f"offset {float(pattern['row_offset']):.2f} / "
+                f"{float(pattern['col_offset']):.2f} px (row / col)"
+            )
+        except (KeyError, TypeError, ValueError):
+            return
+        self.__logger.info(text)
+        self.__commChannel.sigStatusMessage.emit(text)
+
     def _onLiveResultUpdated(self, result):
         """Bridge live result update to imcontrol if display is enabled."""
         self._bridgeResultToImcontrol(result, result.name if hasattr(result, 'name') else 'Live Result')
 
     def _bridgeResultToImcontrol(self, result, name):
         """Extract displayable image and emit to imcontrol viewer if configured."""
-        if not self._processingConfigValue('live_display_in_imcontrol', False):
+        config = self.__processingConfig
+        if isinstance(config, Mapping):
+            enabled = is_live_display_in_imcontrol_enabled(config)
+        else:
+            enabled = self._processingConfigValue('live_display_in_imcontrol', False)
+        if not enabled:
             return
 
         if not self.__moduleCommChannel.isModuleRegistered('imcontrol'):
@@ -1003,6 +1098,14 @@ class ImProcessMainController(MainController):
         scale = None
         if hasattr(result, 'axis_scales') and result.axis_scales:
             scale = result.axis_scales[-2:] if len(result.axis_scales) >= 2 else None
+        if scale is not None:
+            # The ImControl viewer is in micrometres; a MoNaLISA result is in
+            # nanometres, and sending its scale unchanged drew it a thousand
+            # times too large.
+            from imswitch.imcommon.model.ome_metadata import micrometres_per_unit
+            factor = micrometres_per_unit(getattr(result, 'scale_unit', ''))
+            if factor is not None:
+                scale = [float(value) * factor for value in scale]
 
         self.__moduleCommChannel.sigLiveReconResult.emit(name, image, scale)
 
@@ -1045,7 +1148,57 @@ class ImProcessMainController(MainController):
                 indices.append(data.shape[axis] // 2)
         return data[tuple(indices)]
 
+    def _startWindowMode(self) -> None:
+        """Show results in one window each; the image toolbar acts on the active one."""
+        from imswitch.improcess.view.result_windows import ResultWindowManager
+
+        manager = ResultWindowManager(
+            self.__mainView, statusMessage=self.__commChannel.sigStatusMessage.emit
+        )
+        self.resultWindowManager = manager
+        self.mainViewController.reconstructionController.setWindowManager(manager)
+        manager.setWindowMenu(self.__mainView.windowMenu)
+        # The ROI Manager, ROI stats and Profile follow the active window.
+        if hasattr(self.__mainView, 'bindWindowManager'):
+            self.__mainView.bindWindowManager(manager)
+        # ImProcessMainView is a tab page, so Qt never delivers it a closeEvent
+        # and sigClosing is not emitted on the real shutdown path; closeEvent()
+        # below (called directly by the module shutdown) closes the windows.
+        # The connection stays for a view that is closed as a window.
+        self.__mainView.sigClosing.connect(manager.closeAll)
+
+    def _imageDisplayChosen(self, choice: str) -> None:
+        """Remember the image display for the next start (no live switch)."""
+        try:
+            save_display_preferences(DisplayPreferences(imageDisplay=choice))
+        except OSError as error:
+            self.__logger.warning(f'Could not save the image display preference: {error}')
+            self.__commChannel.sigStatusMessage.emit(
+                f'Could not save the image display preference ({error}).'
+            )
+            return
+        if choice == self.__imageDisplay:
+            self.__commChannel.sigStatusMessage.emit('Image display unchanged.')
+        else:
+            self.__commChannel.sigStatusMessage.emit(
+                'Image display saved. It takes effect the next time ImProcess starts.'
+            )
+
+    def _closeImageWindows(self):
+        """Dispose of the separate image windows (window mode), if there are any."""
+        # getattr: this runs on a controller whose construction may have raised.
+        manager = getattr(self, 'resultWindowManager', None)
+        if manager is None:
+            return
+        try:
+            manager.closeAll()
+        except Exception as e:
+            self.__logger.warning(f'Failed to close the image windows: {e}')
+
     def closeEvent(self):
+        # The windows go first: they reference the results and the viewer facade
+        # that the controllers torn down below own.
+        self._closeImageWindows()
         # Persist the current dock layout before tearing the controllers down,
         # so the next launch can restore it.
         if self.__guiLayoutStateAdapter is not None:
@@ -1060,12 +1213,6 @@ class ImProcessMainController(MainController):
                     f'Failed to save ImProcess dock layout: {e}'
                 )
         self.__factory.closeAllCreatedControllers(waitTimeoutS=5)
-
-
-def _runtime_tool_display_title(spec) -> str:
-    category = str(getattr(spec, "category", "") or "").strip()
-    title = str(getattr(spec, "title", "") or getattr(spec, "id", ""))
-    return f"{category}: {title}" if category else title
 
 
 class _ROIManagerStateAdapter:

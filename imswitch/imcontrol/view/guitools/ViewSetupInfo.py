@@ -24,6 +24,14 @@ class LaserPresetInfo:
     value: float
     """ Laser value. """
 
+    calibration: Optional[Dict[str, Any]] = None
+    """ ``{id, contentHash, driveValue}`` of the power calibration the value
+    was saved under; None on raw units. """
+
+    calibrationRecorded: bool = False
+    """ Whether ``calibration`` was recorded at all (False for presets saved
+    before calibration provenance existed). """
+
 
 @dataclass
 class WidgetLayoutInfo:
@@ -99,14 +107,24 @@ class ViewSetupInfo(SetupInfo):
     - ``Autofocus`` (autofocus widget; requires ``focusLock`` field to be
       defined)      
     - ``SLM`` (SLM widget; requires ``slm`` field to be defined)
+    - ``SmartPipeline`` (arms and runs a smart-microscopy pipeline file
+      against the live detector and the positioners; processing steps
+      need the ImProcess module)
     - ``Laser`` (laser control widget)
     - ``Positioner`` (positioners widget)
     - ``Scan`` (scan widget; requires ``scan`` field to be defined)
     - ``BeadRec`` (bead reconstruction widget)
+    - ``LiveRecon`` (live reconstruction widget: runs an ImProcess
+      reconstructor on the acquisition stream; the reconstructors offered
+      come from the ``processing`` block)
     - ``AlignAverage`` (axial alignment tool widget)
     - ``AlignXY`` (rotation alignment tool widget)
     - ``AlignmentLine`` (line alignment tool widget)
     - ``ULenses`` (uLenses tool widget; requires ``Image`` widget)
+    - ``TransformCalibration`` (transform calibration between two images or
+      recordings: beads -- including the camera -> scan calibration from two
+      bead recordings --, foci grids or clicked point pairs; ``Image`` adds
+      live snap/apply. Also addable while running: View > Add panel…)
     - ``FFT`` (FFT tool widget)
     - ``Lifetime`` (the Lifetime widget: FLIM, tau-STED and the Time
       Tagger's signals; requires a time-resolved detector such as the
@@ -121,7 +139,11 @@ class ViewSetupInfo(SetupInfo):
     - ``MotCorr`` (Leica motorized correction collar widget; requires rs232 stand device to be defined)
     - ``BFTimelapse`` (BFTimelapse widget)
     - ``Tiling`` (spiral tiling scan widget; requires ``tiling`` field to be defined)
+    - ``Timelapse`` (timelapse of camera frames, scans or tilings, with lasers on
+      only for each timepoint; optional ``timelapse`` field for its defaults)
     - ``SetupModes`` (general setup modes widget)
+    - ``ScriptRunner`` (runs one script with a field for each of its
+      ``scriptInput`` values; requires the Scripting module)
 
     You can also set this to ``true`` to enable all widgets, or ``false`` to
     disable all widgets.

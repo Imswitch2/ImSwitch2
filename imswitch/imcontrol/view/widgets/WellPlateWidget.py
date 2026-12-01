@@ -59,15 +59,15 @@ class WellPlateWidget(Widget):
             if 0 in pos:
                 lbl = QtWidgets.QLabel(txt)
                 lbl.setAlignment(Qt.AlignCenter)
-                lbl.setFixedSize(50, 30)
-                lbl.setStyleSheet('background-color: white; font-weight: bold; font-size: 20px')
+                lbl.setFixedSize(32, 32)
+                lbl.setObjectName('wellCoordinate')
                 self.Wells[txt] = lbl
             else:
                 btn = QtWidgets.QPushButton(txt)
-                btn.setFixedSize(50, 30)
-                btn.setStyleSheet('background-color: grey; font-size: 14px')
+                btn.setFixedSize(32, 32)
+                btn.setObjectName('plateWell')
+                btn.setAccessibleName(f'Well {txt}')
                 self.Wells[txt] = btn
-            self.Wells[' '].setStyleSheet('background-color: none')
             wellLayout.addWidget(self.Wells[txt], pos[0], pos[1])
 
     def connect_wells(self):

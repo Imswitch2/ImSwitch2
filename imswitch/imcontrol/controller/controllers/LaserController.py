@@ -25,9 +25,10 @@ from ..basecontrollers import (
     SetupModeApplyPriority,
     StatefulComponentMixin,
 )
+from ._laser_calibration import LaserCalibrationMixin
 
 
-class LaserController(ImConWidgetController, StatefulComponentMixin):
+class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComponentMixin):
     """ Linked to LaserWidget."""
 
     # Semantic laser-state events. Context is emitted as the stable string
@@ -36,6 +37,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     sigLaserPowerChanged = Signal(str, str, object)
     sigLaserPresetListChanged = Signal(str)
     sigLaserPresetLoaded = Signal(str, str)
+    #: A laser's power calibration was swapped (laser name).
+    sigLaserCalibrationChanged = Signal(str)
 
     # StatefulComponentMixin attributes
     componentName = 'Laser'
@@ -84,20 +87,18 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         self._scanEnabledLasers = []
         self._scanLasersPaused = False
 
+        # Lasers whose start-up initialisation failed -> the reason shown on
+        # the greyed-out row. Later commands to them are refused.
+        self._failedLasers = {}
+        # Subset whose switch-off failed: their emission state is unknown.
+        self._laserStateUnknown = set()
+
         # Set up lasers
         for lName, lManager in self._master.lasersManager:
-            if lManager.usesCalibrationLookup():
-                valueRangeMin = 0
-                valueRangeMax = 100
-                valueUnits = "%"
-                valueDecimals = 1
-                valueRangeStep = 0.5 if lManager.valueRangeStep is not None else None
-            else:
-                valueRangeMin = lManager.valueRangeMin
-                valueRangeMax = lManager.valueRangeMax
-                valueUnits = lManager.valueUnits
-                valueDecimals = lManager.valueDecimals
-                valueRangeStep = lManager.valueRangeStep
+            # Percent only while a calibration is actually in force; a missing
+            # or failed one leaves the manager's raw unit and range.
+            (valueRangeMin, valueRangeMax, valueUnits, valueDecimals,
+             valueRangeStep) = self._laserScale(lManager)
 
             self._laserDisplayMeta[lName] = (valueUnits, valueDecimals)
             self._widget.addLaser(
@@ -106,19 +107,13 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 valueRangeStep if valueRangeStep is not None else None,
                 (lManager.freqRangeMin, lManager.freqRangeMax, lManager.freqRangeInit) if lManager.isModulated else (0, 0, 0),
             )
-            # Ensure laser/LED is off and at zero power on startup, regardless of
-            # hardware state left over from a previous session. A laser that
-            # is not connected refuses this; it is greyed out below instead.
-            try:
-                self._master.lasersManager[lName].setEnabled(False)
-                if not lManager.isBinary:
-                    self.valueChanged(lName, valueRangeMin)
-            except DeviceNotConnectedError as exc:
-                self._logger.info(f'Laser {lName} not connected at startup: {exc}')
-                self._widget.setLaserActive(lName, False, emitSignal=False)
+            self._initialiseLaserHardware(lName, lManager, valueRangeMin)
 
-            self.setSharedAttr(lName, _enabledAttr, self._widget.isLaserActive(lName))
+            if lName not in self._laserStateUnknown:
+                self.setSharedAttr(lName, _enabledAttr, self._widget.isLaserActive(lName))
             self.setSharedAttr(lName, _valueAttr, self._widget.getValue(lName))
+            self._publishLaserValueContext(lName, lManager)
+            self._afterLaserValueChanged(lName)
         self._refreshLaserUsability()
 
         # Configure setup-level power policy before populating contextual UI.
@@ -198,11 +193,96 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         if lifecycleService is not None and listener is not None:
             lifecycleService.removeListener(listener)
             self._deviceLifecycleListener = None
-        # Only connected lasers can be switched off; an absent one is dark.
-        for action in (lambda l: l.setScanModeActive(False),
+        # Every laser is asked to go dark, including one that failed at
+        # start-up (a late success is fine); one laser raising must not stop
+        # the others. A laser that is not usable is not asked, as before,
+        # unless it is one whose switch-off failed or that we marked failed.
+        failed = self.__dict__.get('_failedLasers', {})
+        for name, manager in self._master.lasersManager:
+            if not device_usable(manager) and name not in failed:
+                continue   # absent: dark
+            actions = [lambda l: l.setScanModeActive(False),
                        lambda l: l.setValue(0),
-                       lambda l: l.setEnabled(False)):
-            self._master.lasersManager.execOnAll(action, condition=device_usable)
+                       lambda l: l.setEnabled(False)]
+            if name in failed:
+                actions.reverse()   # the one that matters (emission off) first
+            for action in actions:
+                try:
+                    action(manager)
+                except Exception as exc:
+                    self._logger.error(
+                        f'Laser {name}: could not be switched off at '
+                        f'shutdown: {type(exc).__name__}: {exc}')
+
+    def _initialiseLaserHardware(self, lName, lManager, valueRangeMin):
+        """Ensure the laser/LED is off and at zero power on startup,
+        regardless of hardware state left over from a previous session.
+
+        One laser that fails here must not abort the others or the panel: it
+        is recorded as failed (greyed out, named, reported) and the loop goes
+        on. A laser that is not connected refuses this; it is greyed out
+        instead."""
+        try:
+            self._master.lasersManager[lName].setEnabled(False)
+        except DeviceNotConnectedError as exc:
+            self._logger.info(f'Laser {lName} not connected at startup: {exc}')
+            self._widget.setLaserActive(lName, False, emitSignal=False)
+            return
+        except Exception as exc:
+            self._markLaserFailed(
+                lName, lManager, 'switch off at start-up', exc, stateUnknown=True)
+            return
+        if lManager.isBinary:
+            return
+        try:
+            self.valueChanged(lName, valueRangeMin)
+        except DeviceNotConnectedError as exc:
+            self._logger.info(f'Laser {lName} not connected at startup: {exc}')
+            self._widget.setLaserActive(lName, False, emitSignal=False)
+        except Exception as exc:
+            self._markLaserFailed(
+                lName, lManager, 'set minimum power at start-up', exc)
+
+    def _markLaserFailed(self, lName, lManager, what, exc, stateUnknown=False):
+        """Record that ``lName`` failed ``what``: one ERROR line, the row
+        greyed with the reason, the manager marked so the hardware notice and
+        Hardware status list it (and Reconnect applies)."""
+        error = f'{type(exc).__name__}: {exc}'
+        if stateUnknown:
+            reason = (f'{lName} could not be switched off at start-up; its '
+                      f'state is unknown ({error})')
+        else:
+            reason = f'{lName}: {what} failed ({error})'
+        self._logger.error(f'Laser {lName}: {what} failed: {error}'
+                           + ('. Could not be switched off at start-up; its '
+                              'state is unknown.' if stateUnknown else '. '
+                              'Laser left disabled.'))
+        self._failedLasers[lName] = reason
+        if stateUnknown:
+            self._laserStateUnknown.add(lName)
+        setError = getattr(lManager, '_setConnectionError', None)
+        if callable(setError):
+            try:
+                setError(exc, summary=reason)
+            except Exception:
+                self._logger.warning(
+                    f'Laser {lName}: could not record its connection error',
+                    exc_info=True)
+        # The checkbox shows the laser as not emitting; the tooltip says the
+        # truth when that is not known.
+        self._widget.setLaserActive(lName, False, emitSignal=False)
+
+    def _refuseFailedLaser(self, laserName, what='command'):
+        """True (and the command is refused, not raised) when ``laserName``
+        failed at start-up and has not been reconnected."""
+        reason = self.__dict__.get('_failedLasers', {}).get(laserName)
+        if reason is None:
+            return False
+        self._logger.warning(f'Laser {laserName}: {what} refused: {reason}')
+        if laserName not in self.__dict__.get('_laserStateUnknown', ()):
+            self._widget.setLaserActive(laserName, False, emitSignal=False)
+        self._refreshLaserUsability((laserName,))
+        return True
 
     def _refreshLaserUsability(self, names=None):
         """Grey out lasers that are not connected (absent at startup,
@@ -210,9 +290,15 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         for name, manager in self._master.lasersManager:
             if names is not None and name not in names:
                 continue
-            usable = device_usable(manager)
-            self._widget.setLaserUsable(name, usable,
-                                        '' if usable else not_connected_reason(manager))
+            failed = self.__dict__.get('_failedLasers', {}).get(name)
+            usable = failed is None and device_usable(manager)
+            if usable:
+                reason = ''
+            elif failed is not None:
+                reason = failed + '\nReconnect it from Hardware \u2192 Hardware status, or restart.'
+            else:
+                reason = not_connected_reason(manager)
+            self._widget.setLaserUsable(name, usable, reason)
 
     def _refuseNotConnected(self, laserName, exc):
         """A command reached a laser that is not connected: keep the panel
@@ -240,8 +326,22 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             if deactivated:
                 self._applyLifecycleDeactivation(deactivated)
             if affected:
+                self._clearRecoveredLasers(affected)
                 self._refreshLaserUsability(affected)
         self._invokeOnControllerThreadIfNeeded(apply)
+
+    def _clearRecoveredLasers(self, names):
+        """A lifecycle result (reconnect) for a laser that failed at start-up:
+        once its manager is usable again it is in its safe (off) state, so
+        the failure mark goes and its controls come back."""
+        failed = self.__dict__.get('_failedLasers', {})
+        managers = dict(self._master.lasersManager)
+        for name in names:
+            if name in failed and device_usable(managers.get(name)):
+                del failed[name]
+                self._laserStateUnknown.discard(name)
+                self._widget.setLaserActive(name, False, emitSignal=False)
+                self.setSharedAttr(name, _enabledAttr, False)
 
     def _applyLifecycleDeactivation(self, device_ids):
         knownLasers = {name for name, _ in self._master.lasersManager}
@@ -306,6 +406,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         # Any explicit Live ON/OFF action supersedes a pending post-scan
         # restoration. Power/preset/context edits deliberately do not.
         self._invalidateResumeLive()
+        if self._refuseFailedLaser(laserName, 'switch on/off'):
+            return
         try:
             applied = self._master.lasersManager[laserName].setEnabled(enabled)
         except DeviceNotConnectedError as exc:
@@ -330,12 +432,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def toggleModulation(self, laserName, enabled):
         """ Enable or disable laser modulation (on/off). """
         self._requireLaserEditsAllowed()
+        if self._refuseFailedLaser(laserName, 'modulation'):
+            return
         self._master.lasersManager[laserName].setModulationEnabled(enabled)
         self.setSharedAttr(laserName, _freqEnAttr, enabled)
 
     def frequencyChanged(self, laserName, frequency):
         """ Change modulation frequency. """
         self._requireLaserEditsAllowed()
+        if self._refuseFailedLaser(laserName, 'modulation frequency'):
+            return
         self._master.lasersManager[laserName].setModulationFrequency(frequency)
         self._widget.setModulationFrequency(laserName, frequency)
         self.setSharedAttr(laserName, _freqAttr, frequency)
@@ -343,6 +449,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def dutyCycleChanged(self, laserName, dutyCycle):
         """ Change modulation duty cycle. """
         self._requireLaserEditsAllowed()
+        if self._refuseFailedLaser(laserName, 'modulation duty cycle'):
+            return
         self._master.lasersManager[laserName].setModulationDutyCycle(dutyCycle)
         self._widget.setModulationDutyCycle(laserName, dutyCycle)
         self.setSharedAttr(laserName, _dcAttr, dutyCycle)
@@ -360,7 +468,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 normalized[str(laserName)] = info
                 continue
             if isinstance(info, dict) and 'value' in info:
-                normalized[str(laserName)] = guitools.LaserPresetInfo(value=info['value'])
+                normalized[str(laserName)] = guitools.LaserPresetInfo(
+                    value=info['value'], calibration=info.get('calibration'),
+                    calibrationRecorded='calibration' in info)
         return normalized
 
     def _presetDefinition(self, name):
@@ -387,6 +497,12 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         for laserName, info in dict(powers or {}).items():
             value = info.value if hasattr(info, 'value') else info.get('value')
             result[str(laserName)] = {'value': value}
+            # Which calibration the value was saved under (only once recorded:
+            # historical entries stay byte-identical).
+            if getattr(info, 'calibrationRecorded', False):
+                result[str(laserName)]['calibration'] = info.calibration
+            elif isinstance(info, dict) and 'calibration' in info:
+                result[str(laserName)]['calibration'] = info['calibration']
         return result
 
     def _writePresetDefinition(self, name, powers, context):
@@ -492,6 +608,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         """Combo selection immediately loads the selected global preset."""
         if presetName:
             self.loadLaserPreset(presetName, self._currentPowerContext)
+            self._showPresetCalibrationWarnings(presetName)
 
     def loadPreset(self):
         presetToLoad = self._selectedPresetName(self._currentPowerContext)
@@ -604,7 +721,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             targetContext = context
         else:
             targetContext = LaserPowerContext.LIVE
-        self.applyPreset(preset, context=targetContext)
+        self._presetCalibrationWarnings = self.applyPreset(preset, context=targetContext) or []
         self._setSelectedPresetName(targetContext, name)
         self._emitLaserPresetLoaded(targetContext, name)
         return True
@@ -681,16 +798,25 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
 
     def makePreset(self, context=LaserPowerContext.LIVE):
         context = normalizeLaserPowerContext(context)
-        return {
-            lName: guitools.LaserPresetInfo(value=self.getLaserPowerSetting(lName, context))
-            for lName, lManager in self._master.lasersManager if not lManager.isBinary
-        }
+        preset = {}
+        for lName, lManager in self._master.lasersManager:
+            if lManager.isBinary:
+                continue
+            value = self.getLaserPowerSetting(lName, context)
+            recorded = LaserCalibrationMixin._recordsCalibration(lManager)
+            preset[lName] = guitools.LaserPresetInfo(
+                value=value,
+                calibration=(LaserCalibrationMixin._calibrationIdentityFor(self, lName, value)
+                             if recorded else None),
+                calibrationRecorded=recorded)
+        return preset
 
     def applyPreset(self, laserPreset, context=LaserPowerContext.LIVE):
         context = normalizeLaserPowerContext(context)
         if not self._isSeparatedPowerMode():
             context = LaserPowerContext.LIVE
         knownLasers = {lName for lName, _ in self._master.lasersManager}
+        calibrationWarnings = []
         for laserName, laserPresetInfo in dict(laserPreset or {}).items():
             if laserName not in knownLasers:
                 self._logger.warning(
@@ -707,7 +833,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                     f'Laser preset entry for "{laserName}" has no value; skipped.'
                 )
                 continue
-            self.setLaserPowerSetting(laserName, laserPresetInfo.value, context)
+            saved = ({'calibration': laserPresetInfo.calibration}
+                     if getattr(laserPresetInfo, 'calibrationRecorded', False) else {})
+            value, warning = LaserCalibrationMixin._calibrationAdjustedValue(
+                self, laserName, laserPresetInfo.value, saved, what='Laser preset')
+            if warning is not None:
+                calibrationWarnings.append(warning)
+                self._logger.warning(warning)
+            if value is not None:
+                self.setLaserPowerSetting(laserName, value, context)
+        return calibrationWarnings
 
     _AO_TOOLTIP = (
         'Power controlled through analog output by the scan configuration. '
@@ -1114,6 +1249,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             if lName not in deviceList:
                 continue
             powerDevice = self._powerDeviceFor(lName)
+            if (self._refuseFailedLaser(lName, 'arm for scan')
+                    or (powerDevice is not None
+                        and self._refuseFailedLaser(powerDevice, 'arm for scan'))):
+                continue
             try:
                 self._master.lasersManager[lName].setScanModeActive(True)
                 if powerDevice is not None:
@@ -1383,6 +1522,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             if lName not in deviceList:
                 continue
             powerDevice = self._powerDeviceFor(lName)
+            if (self._refuseFailedLaser(lName, 'arm for scan')
+                    or (powerDevice is not None
+                        and self._refuseFailedLaser(powerDevice, 'arm for scan'))):
+                continue
             try:
                 self._master.lasersManager[lName].setScanModeActive(True)
                 if powerDevice is not None:
@@ -1663,6 +1806,22 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         finally:
             self.settingAttr = False
 
+    def _publishLaserValueContext(self, laserName, lManager):
+        """Record what a laser's ``Value`` means next to it: its units and
+        range (metadata schema 1), so a recording can be replayed onto a laser
+        with a different range without guessing. They are the scale the Laser
+        panel shows -- 0-100 % while a power calibration is in force, the
+        manager's own unit and range otherwise -- and are published again
+        after a calibration swap. The calibration identity next to them
+        (``Calibration``) is published by ``_publishLaserCalibration``."""
+        rangeMin, rangeMax, units, _decimals, _step = self._laserScale(lManager)
+        for attr, value in ((_unitsAttr, units),
+                            (_rangeMinAttr, rangeMin),
+                            (_rangeMaxAttr, rangeMax)):
+            if value is not None:
+                self.setSharedAttr(laserName, attr, value)
+        self._publishLaserCalibration(laserName)
+
     def _emitLaserPowerChanged(self, laserName, context, value):
         try:
             self.sigLaserPowerChanged.emit(
@@ -1696,19 +1855,33 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         except (AttributeError, RuntimeError):
             pass
 
-    def _setLaserValue(self, laserName, value):
+    def _setLaserValue(self, laserName, value) -> bool:
+        """Set the Live value; False when the laser refused it.
+
+        A manager that refuses (returns False, or is not connected) leaves
+        the widget, the shared attribute and so the recorded metadata at the
+        value the laser actually has -- recording the refused value would
+        make every later file claim a power that was never set."""
         self._requireLaserEditsAllowed()
+        if self._refuseFailedLaser(laserName, 'set power'):
+            return
         try:
-            self._master.lasersManager[laserName].setValue(value)
+            applied = self._master.lasersManager[laserName].setValue(value)
         except DeviceNotConnectedError as exc:
             self._refuseNotConnected(laserName, exc)
-            return
+            return False
+        if applied is False:
+            self._logger.warning(
+                f'Laser {laserName} refused value {value!r}; keeping the previous value.')
+            self._refreshLaserRow(laserName, updatePrimary=True)
+            return False
         if not hasattr(self, '_livePowerValues'):
             self._livePowerValues = {}
         self._livePowerValues[laserName] = value
         if getattr(self, '_currentPowerContext', LaserPowerContext.LIVE) is LaserPowerContext.LIVE:
             self._widget.setValue(laserName, value, emitSignal=False)
         self.setSharedAttr(laserName, _valueAttr, value)
+        self._afterLaserValueChanged(laserName)
         try:
             numericValue = float(value)
         except (TypeError, ValueError):
@@ -1732,6 +1905,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             and scanUsesLiveFallback
         )
         self._refreshLaserRow(laserName, updatePrimary=updatePrimary)
+        return True
 
     def _setScanPowerValue(self, laserName, value):
         """Store an explicit Scan power without touching hardware or the UI."""
@@ -1757,7 +1931,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport()
     def getLaserActive(self, laserName: str) -> bool:
-        """ Whether the specified laser's emission is switched on. """
+        """ Whether the specified laser's emission is switched on: the state the
+        controller last applied (the ``Enabled`` shared attribute), which the
+        laser power LUT procedure records and restores. ``isLaserActive`` reads
+        the Laser widget's toggle instead. """
         return bool(self._commChannel.sharedAttrs[(_attrCategory, laserName, _enabledAttr)])
 
     @APIExport()
@@ -1792,11 +1969,6 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         return tuple(resolved)
 
     @APIExport(runOnUIThread=True)
-    def getLaserActive(self, laserName: str) -> bool:
-        """Return the current Live ON/OFF state for ``laserName``."""
-        return bool(self._widget.isLaserActive(laserName))
-
-    @APIExport(runOnUIThread=True)
     def isLaserActive(self, laserName: str) -> bool:
         """ Whether the laser is switched on. """
         return bool(self._widget.isLaserActive(laserName))
@@ -1821,9 +1993,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         self._widget.setLaserActive(laserName, active)
 
     @APIExport(runOnUIThread=True)
-    def setLaserValue(self, laserName: str, value: Union[int, float]) -> None:
-        """Set the live value of a laser (legacy API)."""
-        self._setLaserValue(laserName, value)
+    def setLaserValue(self, laserName: str, value: Union[int, float]) -> bool:
+        """Set the live value of a laser (legacy API). Returns False when the
+        laser refused the value (it then keeps its previous value)."""
+        return self._setLaserValue(laserName, value)
 
     @APIExport(runOnUIThread=True)
     def getLaserPowerSetting(
@@ -1958,12 +2131,19 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         
         for lName, lManager in self._master.lasersManager:
             state['laserOrder'].append(lName)
+            value = (self.getLaserPowerSetting(lName, LaserPowerContext.LIVE)
+                     if not lManager.isBinary else None)
             state['lasers'][lName] = {
                 'enabled': self._widget.isLaserActive(lName),
-                'value': self.getLaserPowerSetting(lName, LaserPowerContext.LIVE) if not lManager.isBinary else None,
+                'value': value,
                 'isBinary': lManager.isBinary,
                 'valueUnits': lManager.valueUnits
             }
+            if not lManager.isBinary and LaserCalibrationMixin._recordsCalibration(lManager):
+                # {id, contentHash, driveValue} or None (raw units): what the
+                # value meant when saved, checked when it is applied again.
+                state['lasers'][lName]['calibration'] = (
+                    LaserCalibrationMixin._calibrationIdentityFor(self, lName, value))
             
             module = self._widget.laserModules.get(lName)
             if lManager.isModulated and module is not None:
@@ -2031,6 +2211,11 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             # Set power value for non-binary lasers
             if not laserState.get('isBinary', False):
                 value = laserState.get('value')
+                if value is not None:
+                    value, calibrationWarning = LaserCalibrationMixin._calibrationAdjustedValue(
+                        self, lName, value, laserState, what='Saved value')
+                    if calibrationWarning is not None:
+                        warnings.append(calibrationWarning)
                 if value is not None:
                     try:
                         self.setLaserValue(lName, value)
@@ -2283,6 +2468,10 @@ _valueAttr = 'Value'
 _freqEnAttr = "ModulationEnabled"
 _freqAttr = "Frequency"
 _dcAttr = "DutyCycle"
+_unitsAttr = 'Units'
+_rangeMinAttr = 'RangeMin'
+_rangeMaxAttr = 'RangeMax'
+_calibrationAttr = 'Calibration'
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

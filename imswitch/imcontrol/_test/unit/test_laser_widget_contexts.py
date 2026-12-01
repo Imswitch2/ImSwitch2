@@ -212,3 +212,24 @@ def test_scan_editing_banner_is_adjacent_to_context_selector(qtbot):
 
     assert banner_index == context_index + 1
     assert preset_label_index > banner_index
+
+
+def test_emission_switch_tracks_clicks_and_silent_controller_updates(qtbot):
+    widget = _widget(qtbot)
+    button = widget.laserModules['488'].enableButton
+    events = []
+    widget.sigEnableChanged.connect(lambda name, on: events.append((name, on)))
+    assert button.text() == 'Off'
+    off_icon = button.icon().cacheKey()
+
+    button.click()
+    assert button.isChecked() and button.text() == 'On'
+    assert button.icon().cacheKey() != off_icon
+
+    widget.setLaserActive('488', False, emitSignal=False)
+    assert not button.isChecked() and button.text() == 'Off'
+    assert button.icon().cacheKey() == off_icon
+
+    widget.setLaserActive('488', True, emitSignal=False)
+    assert button.isChecked() and button.text() == 'On'
+    assert events == [('488', True)]

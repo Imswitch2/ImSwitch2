@@ -19,7 +19,8 @@ def resolve_group(requests, inventory):
 
     Resolve globally in priority passes. Conflicting equal-priority claims
     are quarantined, not assigned in declaration order. Never use an index
-    to replace a known missing serial. Return selections and failure reasons.
+    to replace a known missing serial, whether configured or remembered from
+    the last connection. Return selections and failure reasons.
     """
     identities = [CameraIdentity.from_dcam(*row) for row in inventory]
     available = {c.index for c in identities}
@@ -65,6 +66,11 @@ def resolve_group(requests, inventory):
                 candidates[name] = (method, match.index, None)
             else:
                 errors[name] = f'Configured identity matched {len(matches)} cameras'
+                if serial:
+                    # A configured serial names one physical camera: neither a
+                    # remembered serial nor the index may stand in for it.
+                    errors[name] += '; no index fallback for a configured serial number'
+                    pending.discard(name)
         apply_pass(candidates)
 
     candidates = {}

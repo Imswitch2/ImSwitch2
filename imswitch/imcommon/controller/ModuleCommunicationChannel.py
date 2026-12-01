@@ -9,7 +9,20 @@ class ModuleCommunicationChannel(SignalInterface):
     """
     sigRunScript = Signal(str)
     sigExecutionFinished = Signal()
+    # Runs of a script file with scriptInput() values (imcontrol's
+    # ScriptRunner widget -> imscripting). Started/finished are emitted for
+    # every run, whoever asked for it, with its ScriptRunResult; a refused
+    # request is reported as finished (failed) without a start.
+    sigRunScriptFile = Signal(str, object, str)  # (scriptPath, inputs, requestId)
+    sigStopScriptRun = Signal(str)  # (requestId)
+    sigScriptRunStarted = Signal(object)  # (ScriptRunResult)
+    sigScriptRunFinished = Signal(object)  # (ScriptRunResult)
     sigLiveReconResult = Signal(str, object, object)  # (name, image, scale)
+    #: A ``ProcessingResult`` made outside ImProcess -- ImControl's live
+    #: reconstruction tool sends the one it holds -- offered to ImProcess's
+    #: result list: ``(result, displayName)``. The object itself crosses,
+    #: as everything on this channel does; the modules share one process.
+    sigProcessingResultProduced = Signal(object, str)
     #: A script's show(): display an array in ImControl's image view, in the
     #: layer of that name (replaced when it exists).
     sigShowImage = Signal(str, object, object)  # (name, image, scale)

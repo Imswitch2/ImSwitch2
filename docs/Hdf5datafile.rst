@@ -129,6 +129,17 @@ Lasers
 
     * ``Laser:<LaserName>:Enabled`` (boolean)
     * ``Laser:<LaserName>:Value`` (power)
+    * ``Laser:<LaserName>:Units``, ``:RangeMin`` and ``:RangeMax``: what
+      ``Value`` means on that laser (``%`` and 0–100 under a power
+      calibration, the laser's own unit and range otherwise), so a value can
+      be checked against another laser's range when the file is loaded on a
+      different setup
+    * ``Laser:<LaserName>:Calibration``: the power calibration behind the
+      value, ``{"id", "contentHash", "driveValue"}`` (the drive the value
+      gave), or ``null`` once a laser that had one runs on raw units; absent
+      for a laser never calibrated in the session.  Loading the file checks
+      it against the calibration in force (see :doc:`gui`, *Loading settings
+      from a recording*, and :doc:`devices/lasers`, *Power calibrations*)
     * ``Laser:<LaserName>:ModulationEnabled``, ``:Frequency`` and
       ``:DutyCycle`` for lasers that support modulation
 
@@ -136,6 +147,14 @@ Positioners
     Per-axis stage position at acquisition time:
 
     * ``Positioner:<PositionerName>:<Axis>:Position``
+
+Rotators, flip mirrors and the pulse generator
+    * ``Rotator:<RotatorName>:Position`` — angle in degrees
+    * ``FlipMirror:<MirrorName>:State`` — 0 or 1
+    * ``PulseGenerator:<Name>:Backend`` and ``:Connected`` — the pulse
+      generator's backend and whether it was connected (its sequence is
+      programmed by the scan when it runs; its channel map is in the
+      inventory below)
 
 Recording and scanning
     All parameters from the Recording and Scan panels: pulse scheme,
@@ -147,6 +166,46 @@ Recording and scanning
     * ``ScanTTL:Property``
     * ``MS-RESOLFT_Scan:Property`` and ``MS-RESOLFT_Dev:Property`` from
       the TriggerScope and light-sheet multicolor panels
+
+Setup identity (metadata schema 1)
+    Which setup a file was recorded on, without the setup file itself
+    (which holds serial numbers and ports):
+
+    * ``metadata:schema_version`` — ``1``; files without it predate this
+      metadata and are matched by device names only when loaded
+    * ``setup:name`` — the setup file name
+    * ``setup:hash`` — ``sha256:`` of the setup file's canonical JSON
+      (keyboard shortcuts excluded); equal hashes mean the same setup
+    * ``setup:inventory`` — per kind (``lasers``, ``positioners``,
+      ``detectors``, ``rotators``, ``flipMirrors``, ``pulseGenerators``,
+      ``scan``), each device's manager class and what remapping needs:
+      wavelength, value units and range as the Laser panel shows them, the
+      raw drive unit and range, ``valueIs`` (``percent`` or ``raw``) and the
+      calibration in force as id and content hash only, binary/modulated
+      (lasers); axes and
+      the travel range where the setup declares one (positioners); model,
+      full frame, binnings and the parameters with their units, options and
+      editability (detectors); scan panel type, scan positioners, TTL lines
+      and parameter names (scan); channel map (pulse generator).  Serial
+      numbers, ports, addresses and paths are never written.  A few
+      kilobytes per detector group.
+
+Replay provenance
+    Written once settings have been loaded from a recording
+    (:ref:`load-settings-from-recording`), and carried by every later
+    recording of the session:
+
+    * ``replay:source_file`` (file name only), ``replay:source_dataset``,
+      ``replay:source_format``
+    * ``replay:source_software_version``, ``replay:source_setup_name``,
+      ``replay:source_setup_hash``, ``replay:source_start_time``
+    * ``replay:applied_at``, ``replay:mode`` (``interactive`` or
+      ``unattended``)
+    * ``replay:mapping`` — JSON: per recorded device, the device it was
+      applied to, and which values were applied, skipped or failed and why
+
+    OME-TIFF files carry the ``setup:``, ``metadata:`` and ``replay:`` keys
+    as OME annotations.
 
 Acquisition and notes
     * ``acquisition:software_version``, ``acquisition:start_time`` and
@@ -175,6 +234,16 @@ acquisition itself:
 * ``num_timepoints``, ``lapse_index``, ``single_lapse_file`` and, where
   set, ``lapse_interval_s`` and ``planned_start_time``, for lapses; ImProcess
   uses them to put a lapse back together (:ref:`improcess-time-lapse`)
+* for a lapse that a graceful Stop (:ref:`common-stop`) ended before its last
+  timepoint, every item it recorded also carries the lapse's own outcome in
+  the same vocabulary: ``lapse_completion_outcome = "stopped_early"``,
+  ``actual_timepoints`` (how many it recorded, beside the planned
+  ``num_timepoints``) and ``stop_kind = "graceful"``.  Each of those items is
+  complete -- its ``completion_outcome`` stays ``complete`` -- so the lapse is
+  valid, only shorter.  A lapse stopped now, aborted or failed carries no
+  lapse outcome: its last item says ``stopped_early`` itself, or the recording
+  failed.  Zarr stores the same attributes; an OME-TIFF item carries them in
+  its ImSwitch ``MapAnnotation``.
 
 A detector that delivered no frame at all leaves a file or store without
 ``data``; its root then carries ``recording:detector_name``,
@@ -200,7 +269,9 @@ Reading back
 In ImSwitch2 itself
     **File → Load parameters from saved HDF5 file…** (``*.h5`` /
     ``*.hdf5``) and **File → Load parameters from saved Zarr store…**
-    read the attributes and re-populate every widget.
+    read the attributes and offer them for the running setup in a
+    confirmation dialog, device by device (see
+    :ref:`load-settings-from-recording`).
 
 In ImProcess
     Drop a file onto the main window or open it with **File → Quick load
@@ -223,7 +294,9 @@ In other tools
 Known limitation
 ================
 
-Zarr cannot record to memory only: *Save in memory for reconstruction*
-with the Zarr format raises ``NotImplementedError`` when the recording
-opens.  *Save on disk and keep in memory* works.  Use HDF5 for in-memory
+Only HDF5 can be kept in memory alone.  *Save in memory for
+reconstruction* is refused before the recording starts for the Zarr and
+TIFF formats, and *Save on disk and keep in memory* for TIFF: Zarr has no
+memory store yet, and a TIFF recording is never handed over.  *Save on disk
+and keep in memory* works for HDF5 and Zarr.  Use HDF5 for memory-only
 recording until a ``MemoryStore`` policy is added.

@@ -9,7 +9,10 @@ from imswitch.imcontrol.model.virtual_microscope.presets import (  # noqa: F401
 from imswitch.imcontrol.model.virtual_microscope.sample import MockSample  # noqa: F401
 from imswitch.imcontrol.model.virtual_microscope.specimen import (  # noqa: F401
     BACKGROUND, FIELD_HALF_UM, FWHM_PER_SIGMA, PRESETS, PSF_SIGMA_UM, TEXEL_UM, View,
-    _blur_gaussian,
+    _blur_gaussian, _cacheLock, _views,
+)
+from imswitch.imcontrol.model.virtual_microscope.specimen import (  # noqa: F401
+    _specimens as _densities,  # the built specimens: clearing it rebuilds them
 )
 
 

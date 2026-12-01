@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools, pyqtgraphtools
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -14,9 +15,9 @@ class AlignAverageWidget(Widget):
         super().__init__(*args, **kwargs)
 
         # Graphical elements
-        self.roiButton = guitools.BetterPushButton('Show ROI')
+        self.roiButton = guitools.BetterPushButton('Show ROI', icon=instrumentIcon('roi'))
         self.roiButton.setCheckable(True)
-        self.resetButton = guitools.BetterPushButton('Reset graph')
+        self.resetButton = guitools.BetterPushButton('Reset graph', icon=instrumentIcon('graph'))
         self.ROI = naparitools.VispyROIVisual(rect_color='yellow', handle_color='orange')
         self.graph = pyqtgraphtools.SumpixelsGraph()
         self.resetButton.clicked.connect(self.graph.resetData)

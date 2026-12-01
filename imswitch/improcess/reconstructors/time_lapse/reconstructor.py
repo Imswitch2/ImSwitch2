@@ -38,6 +38,7 @@ import numpy as np
 from qtpy import QtWidgets
 
 from imswitch.imcommon.model import initLogger
+from imswitch.improcess.model.core_dims import WHOLE_INPUT
 from imswitch.improcess.model.lapse_source import (
     INCOMPLETE_MARK,
     INCOMPLETE_SKIP,
@@ -241,8 +242,15 @@ class _TimeLapseParamsWidget(QtWidgets.QWidget):
 class TimeLapseReconstructor(Reconstructor):
     """Stack a saved camera or scan time lapse into one lazy T-stack."""
 
+    #: It already takes the whole lapse (that is what it is for).
+    series_policy = "none"
+
     name = "Time lapse"
     id = "time-lapse"
+
+    #: Discovers the time-lapse from the recording's files and groups.
+    core_dims_in = WHOLE_INPUT
+    reads_recording_file = True
     output_kind = "image"
     file_extensions = ["hdf5", "h5", "tiff", "tif", "ome.tiff", "zarr"]
     description = "Stack a camera or scan time lapse along T, read as viewed"
@@ -328,7 +336,15 @@ class TimeLapseReconstructor(Reconstructor):
         )
         found = len(index.channel().candidates)
         warning = None
-        if found < index.planned_count:
+        stopped = index.stopped_after
+        if stopped is not None and found < stopped:
+            warning = (
+                f"The lapse was stopped by the user after {stopped} of "
+                f"{index.planned_count} timepoints, but only {found} were found."
+            )
+        elif stopped is not None:
+            pass    # stopped gracefully: its timepoints are all there
+        elif found < index.planned_count:
             warning = (
                 f"{found} of {index.planned_count} planned points were recorded; "
                 "the lapse was stopped, or points are missing."
@@ -339,6 +355,7 @@ class TimeLapseReconstructor(Reconstructor):
             metadata={
                 "summary": index.describe(),
                 "planned_count": index.planned_count,
+                "stopped_after": stopped,
                 "found": found,
                 "interval_s": index.interval_s,
                 "storage": index.storage,
@@ -515,6 +532,9 @@ def build_time_lapse_result(plan: TimeLapsePlan, *, time_axis: str = TIME_AXIS_P
             "storage": index.storage,
             "detector": plan.detector,
             "planned_count": index.planned_count,
+            # Stopped gracefully by the user after this many timepoints (all
+            # complete), or None.
+            "stopped_after": index.stopped_after,
             "stacked": len(points),
             "time_axis": time_axis,
             "time_axis_requested": requested,
@@ -592,6 +612,12 @@ def describe_time_lapse_result(result: TimeLapseResult) -> list[str]:
         )
         + "."
     ]
+    if info.get("stopped_after") is not None:
+        lines.append(
+            f"The lapse was stopped by the user after {info['stopped_after']} "
+            f"of {info['planned_count']} timepoints; the timepoints it has are "
+            "complete."
+        )
     if info["time_axis"] != info["time_axis_requested"]:
         lines.append(
             f"No {info['time_axis_requested']} times were recorded for this "

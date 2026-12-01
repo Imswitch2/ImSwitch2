@@ -87,9 +87,11 @@ class CommunicationChannel(SignalInterface):
     Used for notices the operator should see where they are looking -- e.g.
     how much a load is about to materialise -- rather than in the log.
     ``ImProcessMainController`` forwards it to
-    ``ImProcessMainView.showStatusMessage``.
+    ``ImProcessMainView.showStatusMessage``. The result-window manager's
+    notices (a result with no image to show) arrive through it too, wired up
+    by ``ImProcessMainController``.
 
-    Emitters: DataFrameController, FileIOController
+    Emitters: DataFrameController, FileIOController, ImProcessMainController
     Listeners: ImProcessMainController
     """
 
@@ -177,7 +179,7 @@ class CommunicationChannel(SignalInterface):
     which ``ImProcessMainController._wire_producing_panel`` bridges onto this
     one. That is why ``ImProcessMainController`` appears on both lists below.
 
-    Emitters: ImProcessMainController, ImageToolbarController,
+    Emitters: FijiController, ImProcessMainController, ImageToolbarController,
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
         NapariEndpointController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
@@ -248,6 +250,20 @@ class CommunicationChannel(SignalInterface):
     Listeners: ReconstructionViewController
     """
 
+    sigLivePatternLocalized = Signal(object)
+    """The illumination grid a live MoNaLISA session localized on its first stack.
+
+    Payload: ``(pattern,)``, a dict with ``row_offset``, ``col_offset``,
+    ``row_period`` and ``col_period`` in pixels and ``source`` (``auto`` for
+    a fresh localization, the live case). Emitted once per live run, when
+    the session has begun, so the operator can see that the run localized
+    anew and on what. Nothing writes it back into a parameter widget whose
+    values a later offline reconstruction would use.
+
+    Emitters: LiveReconstructionController
+    Listeners: ImProcessMainController
+    """
+
     sigLiveTimepointDone = Signal(int)
     """0-based index of a scan stack (timepoint) that just finished streaming.
 
@@ -256,6 +272,19 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: LiveReconstructionController
     Listeners: ReconstructionViewController
+    """
+
+    sigMemoryRecordingPolicyChanged = Signal(str)
+    """How a recording ImControl kept in memory is received from now on.
+
+    Payload: one of ``memory_recording_preferences.POLICIES`` -- ``list`` (a
+    Multidata row, opened by hand), ``current`` (opened as the current data
+    at once) or ``reconstruct`` (opened and run through the active
+    reconstructor). The Multidata panel owns the setting and persists it;
+    the RAM reconstruction controller follows it.
+
+    Emitters: MultiDataFrameController
+    Listeners: MemoryLiveController
     """
 
     sigResultsChanged = Signal()
@@ -270,6 +299,19 @@ class CommunicationChannel(SignalInterface):
     Emitters: ReconstructionViewController
     Listeners: ImProcessMainController, PythonConsoleController,
         ResultProcessorController
+    """
+
+    sigUseResultsAsData = Signal(object)
+    """Offer results as reconstruction inputs. Payload: a list of results.
+
+    A reconstructor reads the current *data*, and the data list used to hold
+    only recordings, so a result (a view-only stack, a Python step's reshape,
+    a deskew) could never be reconstructed again. Each image result is
+    bridged into a data-list row (``model.result_source``) that keeps its
+    axes, attributes and provenance; the first becomes the current data.
+
+    Emitters: ImageToolbarController
+    Listeners: MultiDataFrameController
     """
 
     sigWorkflowPreview = Signal(object, str)

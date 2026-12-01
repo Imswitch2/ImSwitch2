@@ -136,7 +136,12 @@ Each laser requires (these have no default):
 
 Optional:
 
-* ``managerProperties``: Manager-specific parameters (see :doc:`devices/lasers`); empty when omitted
+* ``managerProperties``: Manager-specific parameters (see :doc:`devices/lasers`); empty when omitted.
+  For ``NidaqLaserManager`` and ``AAAOTFLaserManager`` this includes the power
+  calibration: ``calibrationId`` (a calibration in the global store
+  ``ImSwitchConfig/calibrations``, or ``"raw"``) takes precedence over
+  ``calibCsvPath`` (a file, used as it is); see *Power calibrations* in
+  :doc:`devices/lasers`
 * ``analogChannel`` / ``digitalLine``: NI-DAQ channels if applicable (default ``null``)
 * ``ttlActiveLevel`` (``"high"`` or ``"low"``, default ``"high"``): the
   level of the ``digitalLine`` that means *on*. ``"low"`` is for an inverted
@@ -619,7 +624,12 @@ rs232devices
 Optional map of RS232 connection names to :class:`RS232Info` objects.
 
 Some detector/laser/positioner managers require a corresponding RS232
-connection to be referenced in their ``managerProperties``.
+connection to be referenced in their ``managerProperties``.  An entry is not
+always a serial port: a device plugin may use the slot for any shared
+communication resource that devices reference by name.  The Micro-Manager
+bridge puts its shared MMCore there (``managerName`` ``micromanager.core``),
+and every bridged device names it in ``managerProperties.rs232device``; see
+:doc:`devices/micromanager`.
 
 ``RS232Manager`` reads eight properties, and all of them are needed:
 ``port``, ``baudrate``, ``bytesize``, ``parity``, ``stopbits``,
@@ -679,7 +689,7 @@ Available widget names (case-sensitive):
 * Focus: ``FocusLock``, ``Autofocus``
 * Event-triggered and smart microscopy: ``EtSTED``, ``EtMonalisa``,
   ``EtSnouty``, ``SetupModes``, ``SetupStatus``
-* Analysis tools: ``BeadRec``, ``AlignAverage``, ``AlignXY``,
+* Analysis tools: ``BeadRec``, ``LiveRecon``, ``AlignAverage``, ``AlignXY``,
   ``AlignmentLine``, ``ULenses``, ``FFT``, ``Lifetime`` (``FLIMHist``, its
   old key, is renamed to it at load)
 * Scripting: ``Console``, ``Watcher``
@@ -928,7 +938,7 @@ Geometry:
 
 * ``defaultTileStepUm`` (float): Default stage step between tile centres in micrometres. Must be smaller than the field of view or the tiles cannot overlap.
 * ``defaultTilesX`` (int, default ``3``) and ``defaultTilesY`` (int, default ``3``): Opening grid size. Equal values start the widget with its ``Square`` lock engaged; unequal ones start it unlocked, so a rig that normally surveys a rectangle opens ready for one.
-* ``defaultPattern`` (str, default ``"spiral"``): ``"spiral"`` grows outward from the current position and can be stopped early with a filled, centred mosaic; ``"serpentine"`` rasters from the current position in +X and +Y with no move longer than one tile step. Anything else is refused rather than defaulted.
+* ``defaultPattern`` (str, default ``"spiral"``): ``"spiral"`` grows outward from the current position and can be stopped early with a filled, centred mosaic; ``"serpentine"`` rasters from the current position in +X and +Y with no move longer than one tile step. Any other value is ignored and the widget opens on ``"spiral"``.
 * ``settleTimeMs`` (float, default ``150``): Wait after each stage move before the tile is acquired. The first thing to increase when a mosaic does not line up.
 * ``flipTileAxisX`` / ``flipTileAxisY`` (bool, default ``false``): Mirror the mosaic left/right or up/down.
 * ``swapTileAxes`` (bool, default ``false``): Exchange the mosaic axes, for a camera mounted at 90° to the stage. Applied **before** the flips. These three enumerate all eight ways a camera can sit relative to the stage.
@@ -1100,18 +1110,29 @@ Key fields (per SLM):
 flipMirrors
 -----------
 
-Optional map of motorized flip mirror names to :class:`FlipMirrorInfo`
-objects.  Required by the ``FlipMirror`` panel.
+Optional map of switch names to :class:`FlipMirrorInfo` objects.  Required by
+the ``FlipMirror`` panel.
 
-Key fields (per mirror):
+A flip mirror is a **switch with N named positions**, numbered ``0`` to
+``N-1``: two for a mirror, more for a filter wheel, an objective turret or a
+multi-way light path.  The panel shows one row per switch, with one button per
+position up to four positions and a drop-down list above that.  A switch can
+follow another (the panel's *Follow* column) only when both have the same
+number of positions.
+
+Key fields (per switch):
 
 * ``managerName`` (str): ``"ThorlabsMFFManager"`` for Thorlabs MFF101/MFF102
-  mounts, ``"ThorlabsMFF_mock"`` for a simulated one
+  mounts, ``"ThorlabsMFF_mock"`` for a simulated one, ``"micromanager.flip-mirror"``
+  for a Micro-Manager State device or Shutter (:doc:`devices/micromanager`)
 * ``serial_number`` (str): Serial number the manager uses to find the device
-* ``invert`` (bool, default ``false``): Swap logical states 0 and 1
-* ``initial_state`` (int, optional): State to move to at startup; omit to
-  leave the mirror where it is
-* ``state_names`` (dict, optional): Display names for states ``"0"`` and ``"1"``
+* ``invert`` (bool, default ``false``): Swap logical states 0 and 1.  Two-state
+  devices only; a device with more positions does not take it
+* ``initial_state`` (int, optional): State ``0`` to ``N-1`` to move to at
+  startup; omit to leave the device where it is
+* ``state_names`` (dict, optional): Display names, keyed by the state numbers
+  as strings, ``"0"`` to ``"N-1"``.  A state it does not name keeps its
+  manager's own name
 * ``managerProperties`` (dict, optional): Manager-specific settings
 
 **Example** (from ``example_snouty_smart_modes.json``):
@@ -1126,6 +1147,21 @@ Key fields (per mirror):
                "0": "Widefield",
                "1": "Light sheet"
            }
+       }
+   }
+
+**Example** (a ten-position Micro-Manager filter wheel, hub ``MMCore`` in
+``rs232devices``; the positions are named by Micro-Manager's state labels unless
+``state_names`` says otherwise):
+
+.. code-block:: json
+
+   "flipMirrors": {
+       "Dichroic": {
+           "managerName": "micromanager.flip-mirror",
+           "managerProperties": {"rs232device": "MMCore", "label": "Dichroic"},
+           "initial_state": 0,
+           "state_names": {"0": "DAPI", "1": "GFP"}
        }
    }
 
@@ -1189,10 +1225,10 @@ firmware with v3 fallback).  See :doc:`how-to/wire-teensy` for wiring guide and
 
 Key fields:
 
-* ``port`` (str or null): Serial port (e.g., ``"COM7"`` or ``"/dev/ttyACM0"``; ``null`` = pulse generator disabled)
+* ``port`` (str or null): Serial port (e.g., ``"COM7"`` or ``"/dev/ttyACM0"``).  ``null`` means no device: with ``useMockOnFailure`` on, the manager runs on the in-process mock; with it off, it is a configuration error.  To have no pulse generator, leave the ``teensyPulse`` section out
 * ``baud`` (int): Baud rate (default 115200)
 * ``pinMap`` (dict, optional): Name-to-channel mapping for convenience (e.g., ``{"laser488": 3}``)
-* ``useMockOnFailure`` (bool): Fall back to in-process mock if port can't be opened (default ``true``)
+* ``useMockOnFailure`` (bool): Fall back to in-process mock if port can't be opened (default ``false``: a missing device is then a hard failure; the example below turns the fallback on)
 * ``mockNChannels`` / ``mockMinPulseUs`` / ``mockMaxSteps`` (int): Mock capabilities when real device unavailable
 
 **Example**:
@@ -1241,27 +1277,31 @@ timeTagger
 ----------
 
 Optional :class:`TimeTaggerInfo` object. **Required to use a Swabian Time
-Tagger** (the ``SwabianTimeTaggerManager`` FLIM detector, and the Time
-Tagger diagnostics from scripts). One block describes the one card; its
-inputs are named by *role* and every consumer refers to the roles, so
-re-cabling the card is one edit here. A negative channel number selects the
-falling edge of that input (a SPAD's NIM pulse: ``-1``). Inputs are 50 Ω,
-trigger range ±2.5 V; an NI DO line drives about 1–1.5 V into 50 Ω, so keep
-the clock thresholds well below that.
+Tagger** (``SwabianTimeTaggerManager`` detectors -- FLIM or photon counting,
+one or several on the card -- and the Time Tagger diagnostics from
+scripts). One block describes the one card, and every consumer refers to
+its inputs by name or by role, so re-cabling the card is one edit here. The
+inputs are declared either in an ``inputs`` map (any number of named
+inputs, each with its kind) or, the older form, with one field set per role
+(``photonsChannel``, ``laserSyncChannel``, ...). A negative channel number
+selects the falling edge of that input (a SPAD's NIM pulse: ``-1``). Inputs
+are 50 Ω, trigger range ±2.5 V; an NI DO line drives about 1–1.5 V into
+50 Ω, so keep the clock thresholds well below that.
 
 Key fields:
 
 * ``serial`` (str or null): the card to open; ``null`` = the first card found
 * ``simulation`` (bool): use the in-process mock instead of a card (default ``false``)
 * ``useMockOnFailure`` (bool): fall back to the mock when the library is missing or the card cannot be opened — honoured **only while** ``nidaq.simulation`` **is also true**; on a rig a missing card stays a hard error that rolls the scan back (default ``false``, unlike ``teensyPulse``)
+* ``inputs`` (dict of name → input): the card's inputs by name (default empty: the role fields below describe the card). Each input has ``channel`` (required, signed), ``kind`` — ``"detector"`` (default; photon pulses, each can be its own detector), ``"laser_sync"``, ``"line_clock"``, ``"frame_clock"`` or ``"marker"`` (any other pulse source) — ``triggerV`` (default ``0.5``), ``deadtimePs`` and ``delayPs`` (default ``0``), and ``mockSample`` (simulation only: what that detector input images; default the block's ``mockSample``, varied per input). A role resolves to the input named like it, else to the only input of its kind (``photons``: the only ``detector`` input; ``sted_pulse`` only by name). With an ``inputs`` map, role fields left at their defaults are ignored (a saved setup file carries them whether or not anything is cabled there); one set to another value adds that role's input. Refused, with what to change: two inputs on one physical input (either edge), two line or two frame clocks, a role declared both in the map and by a role field with other values, a role's trigger level, dead time or delay field set while its channel field is not, an input named after a role with another kind (``"line_clock"`` must be a ``line_clock`` input).
 * ``photonsChannel`` / ``photonsTriggerV`` / ``photonsDeadtimePs``: the single-photon detector input (defaults ``1`` / ``0.5`` / ``0``)
-* ``laserSyncChannel`` / ``laserSyncTriggerV``: the laser sync, the TCSPC reference (defaults ``2`` / ``0.5``)
-* ``lineClockChannel`` / ``lineClockTriggerV`` / ``lineClockDelayPs``: the scan's ``scan.lineClockLine`` (defaults ``3`` / ``0.5`` / ``0``). The NI-DAQ already plays the line and frame clocks the scan's phase delay (D2) later, so they follow the beam as the APD readout does; this delay is for what remains: positive when the clock still fires *early* (the detector delays its marker pattern by it), negative when it arrives *late* (a long cable; the card moves the line timestamps earlier). The frame clock takes the same delay on the card. Tutorial 09 measures it; a value measured before the clocks followed the beam holds the galvo's lag and must be measured again.
+* ``laserSyncChannel`` / ``laserSyncTriggerV``: the laser sync, the TCSPC reference (defaults ``2`` / ``0.5``; ``null`` = no sync cabled, for a card that only counts photons and has no time-resolved detector on it)
+* ``lineClockChannel`` / ``lineClockTriggerV`` / ``lineClockDelayPs``: the scan's ``scan.lineClockLine`` (defaults ``3`` / ``0.5`` / ``0``; ``null`` = not cabled). The NI-DAQ already plays the line and frame clocks the scan's phase delay (D2) later, so they follow the beam as the APD readout does; this delay is for what remains: positive when the clock still fires *early* (the detector delays its marker pattern by it), negative when it arrives *late* (a long cable; the card moves the line timestamps earlier). The frame clock takes the same delay on the card. Tutorial 09 measures it; a value measured before the clocks followed the beam holds the galvo's lag and must be measured again.
 * ``lineClockDeadtimePs`` (int): dead time on the line clock (and frame clock) inputs, in picoseconds (default ``0`` = the card's minimum). A DAQ line's falling edge bounces back through the threshold and each bounce counts as another line start, which re-triggers the FLIM pixel pattern mid-line; a dead time longer than the clock pulse (10 DAQ samples, 100 µs at 100 kS/s) and far below the line period swallows the bounces. Tutorial 07 shows the bounce and suggests the value.
 * ``pixelPatternOffsetPs`` (int): where the FLIM detector's first pixel marker sits after a line edge, so the frame edge leads pixel 0 whatever the cable skew (default ``10000``; raise it above a measured frame-to-line skew, tutorial 08)
 * ``frameClockChannel`` / ``frameClockTriggerV``: the scan's frame-start clock, if cabled (default ``null`` = not cabled)
 * ``stedPulseChannel`` / ``stedPulseTriggerV``: a photodiode on the STED beam, if cabled (default ``null``)
-* ``filterSyncByPhotons`` (bool): enable the card's conditional filter so only the first sync after each photon is transmitted — needed on a Time Tagger 20 or Ultra with a sync at tens of MHz; the TCSPC direction then reverses (default ``false``)
+* ``filterSyncByPhotons`` (bool): enable the card's conditional filter so only the first sync after each photon is transmitted — needed on a Time Tagger 20 or Ultra with a sync at tens of MHz; the TCSPC direction then reverses (default ``false``). The photons that trigger it are those of the inputs FLIM detectors image (during a scan, the participating ones); counting-only inputs never trigger it
 * ``mockSample`` (str): what the mock card images with ``simulation`` on — ``"beads_two_lifetimes"`` (default), ``"uniform"`` or ``"gradient"``
 * ``mockFaults`` (dict): faults the mock reproduces for the debugging tutorials, e.g. ``{"missing_line_clock": true}``, ``{"line_delay_ps": 1200}``, ``{"wrong_sync_polarity": true}``, ``{"dead_photons": true}``, ``{"laser_rep_rate_mhz": 40}``, ``{"model": "Time Tagger 20"}``
 
@@ -1278,11 +1318,26 @@ Key fields:
        "lineClockTriggerV": 0.5
    }
 
-**Required devices**: a ``SwabianTimeTaggerManager`` detector that names the
-roles (``click_role``, ``start_role``, ``line_role``), see
-:doc:`devices/detectors`. A detector *without* this block keeps working from
-its legacy ``click_channel`` / ``start_channel`` / ``line_channel``
-properties and logs the equivalent block to move them into.
+The same card with two detectors and no laser sync (a two-colour confocal
+counting photons), in the ``inputs`` form:
+
+.. code-block:: json
+
+   "timeTagger": {
+       "inputs": {
+           "apd_green":   {"channel": -1, "triggerV": -0.25, "deadtimePs": 50000},
+           "apd_red":     {"channel": -2, "triggerV": -0.25, "deadtimePs": 50000},
+           "line_clock":  {"channel": 3, "kind": "line_clock", "triggerV": 0.5},
+           "frame_clock": {"channel": 4, "kind": "frame_clock", "triggerV": 0.5}
+       }
+   }
+
+**Required devices**: ``SwabianTimeTaggerManager`` detectors that name their
+inputs (``photon_input``, ``start_role``, ``line_role``) and their
+``measurement`` (``flim`` or ``counting``), see :doc:`devices/detectors`.
+Without this block such a detector has no card: it starts, refuses every
+scan, and logs the block to add, built from its retired ``click_channel`` /
+``start_channel`` / ``line_channel`` properties when it still has them.
 
 **See also**: :class:`TimeTaggerInfo`
 
@@ -1347,14 +1402,231 @@ Three optional maps that let an event-triggered workflow (for example
    "smartMicroscopyModeSwitchingEnabled": {"EtSnouty": true}
 
 
+.. _setupinfo-processing:
+
 processing
 ----------
 
 Optional object read by ImProcess, not by ImControl: which ImProcess panels
-open at startup (``graphPanel``, ``roiManagerPanel`` and so on) and which
-``reconstructors`` and ``processors`` it offers.  The processing-only presets
-(``*_processor.json``, ``general_image_processing.json``) consist of little
-else.  See :ref:`improcess-processing-presets`.
+open at startup, the live-mode settings, and which ``reconstructors`` and
+``processors`` (and napari plugin endpoints) it offers.  The processing-only
+presets (``*_processor.json``, ``general_image_processing.json``) consist of
+little else.  The keys are listed in the order of the config editor's dialog
+pages, with the reconstructors and processors first.  See
+:ref:`improcess-processing-presets`; the config editor edits the block as
+:ref:`its own section <config-editor-improcess>`.
+
+Every key is optional; a key that is absent has the default below.  A
+``reconstructors`` or ``processors`` key that names only one side of the
+plugin list leaves the other side at its default.  Keys not listed here are
+kept as they are and ignored by ImProcess.  Settings that belong to a computer
+rather than to a setup (the Fiji location, the image display, the default
+data and save folders) are not part of this block; they are kept in
+``ImSwitchConfig/config/improcess_options.json`` and set from ImProcess's
+**Plugins** and **Preferences** menus.
+
+.. rubric:: Reconstructors
+
+Which reconstructors ImProcess registers, and which one it starts with; see :ref:`improcess-config-schema` for how the list is read.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``reconstructors``
+     - list of ids
+     - ``["view-only"]``
+     - The built-in reconstructors to register.  The first one listed is the one ImProcess has selected at startup (its Parameters-dock picker opens on it; the others stay in the picker); the config editor's **Starts with** choice writes it first.  Ids this computer does not have are skipped at startup with a warning, and if none is known ``view-only`` is registered.  Drop-in plugins are active on their own and should not be listed.
+
+.. rubric:: Processors
+
+Which processors ImProcess registers.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``processors``
+     - list of ids
+     - ``["drift-correct"]``
+     - The built-in processors to register; ``[]`` registers none.  Unknown ids are skipped with a warning.  Others can be loaded at runtime from the Tools toolbar.
+
+.. rubric:: Startup layout
+
+Which ImProcess docks are open at startup.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``parameterPanel``
+     - bool
+     - ``true``
+     - The Parameters dock.  Hidden, the reconstructor parameters stay available internally.
+   * - ``napariLayerControls``
+     - bool
+     - ``true``
+     - napari's built-in layer-controls dock inside the reconstruction viewer.
+   * - ``reconstructionPanel``
+     - bool
+     - ``true``
+     - The Reconstruction viewer dock.  Hidden, it opens when the first result is displayed.
+   * - ``actionsPanel``
+     - bool
+     - ``true``
+     - The Actions dock.
+   * - ``fileWatcherPanel``
+     - bool
+     - ``true``
+     - The Directory watcher dock (the key keeps its old name).
+   * - ``multiDataPanel``
+     - bool
+     - ``true``
+     - The Multidata dock.
+   * - ``currentDataPanel``
+     - bool
+     - ``true``
+     - The Current data dock.
+   * - ``resultsPanel``
+     - bool
+     - ``true``
+     - The Results table dock.
+   * - ``logPanel``
+     - bool
+     - ``false``
+     - The Log dock starts open.  It is always available under **View → Log**; the key only decides whether it starts open.
+
+.. rubric:: Analysis panels
+
+Optional panels, closed unless switched on.  Each can still be opened later from the Tools menu or toolbar.  ``projectionPanel`` and ``frcPanel`` also register their processor at startup, even when it is not under ``processors``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``graphPanel``
+     - bool
+     - ``false``
+     - The plot/graph panel.
+   * - ``profilePanel``
+     - bool
+     - ``false``
+     - The line/rectangle profile and fitting panel.
+   * - ``frcPanel``
+     - bool
+     - ``false``
+     - The Fourier ring correlation panel.
+   * - ``projectionPanel``
+     - bool
+     - ``false``
+     - The axis projection panel.
+   * - ``roiStatsPanel``
+     - bool
+     - ``false``
+     - The ROI statistics panel.
+   * - ``roiManagerPanel``
+     - bool
+     - ``false``
+     - The multi-ROI manager and per-ROI statistics panel.
+   * - ``segmentationPanel``
+     - bool
+     - ``false``
+     - The threshold and connected-component segmentation panel.
+   * - ``psfResolutionPanel``
+     - bool
+     - ``false``
+     - The bead/PSF Gaussian fitting panel.
+   * - ``colocalizationPanel``
+     - bool
+     - ``false``
+     - The channel colocalization panel.
+   * - ``multicolorPanel``
+     - bool
+     - ``false``
+     - The three-color strip registration and alignment panel.
+   * - ``metadataPanel``
+     - bool
+     - ``false``
+     - The HDF5/Zarr/TIFF metadata tree panel.
+
+.. rubric:: Localization viewer
+
+See :ref:`improcess-napari-storm`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``napariStormViewer``
+     - bool
+     - ``false``
+     - Draw localization results as GPU-rendered point clouds through the optional napari-storm package instead of their histogram preview.  Needs the ``storm`` extra; without it the key has no effect.
+   * - ``smlmRenderPanel``
+     - bool
+     - ``false``
+     - The panel that controls the point-cloud renderer.  That panel exists only when the key is set; useful together with ``napariStormViewer``.
+
+.. rubric:: Live mode
+
+Live reconstruction while a recording is written.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``liveStallTimeoutS``
+     - number (seconds)
+     - absent = automatic
+     - How long a live reconstruction waits without a new frame and without a completion marker before it assumes the recording writer crashed and finalizes with the data received so far.  Absent: 300 seconds, except for time-lapse sources, which idle between timepoints and have the watchdog switched off.  A positive number: that many seconds, time-lapse included.  ``0``, ``null`` or ``false``: no watchdog.  A negative number: no watchdog; a value that is not a number: 300 seconds.
+   * - ``liveViewerUpdateIntervalS``
+     - number (seconds)
+     - ``0.2``
+     - Minimum time between live-viewer refreshes; in the GPU path also how often the reconstruction is copied back from the GPU.  ``0`` refreshes on every frame; a negative or non-numeric value gives ``0.2``.
+   * - ``live_display_in_imcontrol``
+     - bool
+     - ``false``
+     - When ImControl runs in the same session, also show live results in ImControl's image viewer (the key keeps its snake_case spelling).
+
+.. rubric:: napari plugins
+
+napari plugin adapters that results can be sent to; see :doc:`improcess-napari-plugins`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``napariEndpoints``
+     - list of objects
+     - ``[]``
+     - napari plugin adapters that results can be sent to, each with at least an ``id``; see :doc:`improcess-napari-plugins`.  ``napari_endpoints`` is read as an alias when ``napariEndpoints`` is absent or empty.  An entry that cannot be read is skipped; the config editor checks every entry when you apply.
 
 
 rois
@@ -1584,10 +1856,12 @@ Hardware-free scan setups (simulated NI-DAQ, see :doc:`mock-infrastructure`):
 * ``mixed_hamamatsu_apd_mock_scan_setup.json`` — mock Hamamatsu camera and
   APD in one Base scan
 
-ImProcess-only presets, with no hardware: ``fiji_processor.json``,
-``general_image_processing.json``, ``monalisa_processor.json``,
-``snouty_processor.json``, ``widefieldstarss_processor.json`` (see
-:ref:`improcess-processing-presets`).
+ImProcess-only presets, with no hardware: ``bead_psf_processor.json``,
+``fiji_processor.json``, ``general_image_processing.json``,
+``monalisa_processor.json``, ``restoration_processor.json``,
+``smlm_processor.json``, ``snouty_processor.json``,
+``tiling_mosaic_processor.json``, ``timelapse_processor.json``,
+``widefieldstarss_processor.json`` (see :ref:`improcess-processing-presets`).
 
 Or use the **visual config editor** (Config Studio), which shows typed fields
 for every manager's ``managerProperties``.  In a running ImSwitch2 it is

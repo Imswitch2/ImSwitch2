@@ -223,9 +223,14 @@ is offered only when its npe2 layer-type constraints (``image``, ``image+``,
 layers by type *and count*, and the writer command you picked is the one
 dispatched, not the plugin's first compatible writer.
 
-Every import records a ``napari-import`` step in the result's provenance,
-naming the plugin, the widget, the layer and the grid decision. Such a step
-is not replayable by definition.
+Every import records an ``external-import`` step (``tool: napari``) in the
+result's provenance (files written earlier may carry the older name
+``napari-import``), naming the plugin, the widget, the layer and the grid decision. Such a step
+is not replayable by definition. Exporting the workflow of a result that went
+through one does not refuse any more: the step becomes an input called
+``from_napari`` that you bind when running, what was sent to the plugin is
+saved as ``..._for_napari``, and a message says what was left out (see
+*Results with an interactive step* in :doc:`improcess-workflows`).
 
 Adapters
 ========
@@ -233,6 +238,10 @@ Adapters
 An adapter is a ``NapariEndpoint`` (``imswitch.improcess.model.napari_endpoints``).
 The built-in ones live in that module; yours go in the setup file or in a
 drop-in plugin.
+
+The config editor edits the ``napariEndpoints`` list on the **napari plugins** page
+of its ImProcess dialog (:ref:`config-editor-improcess`) and, when you apply,
+checks each entry the way ImProcess reads it.
 
 .. code-block:: json
 
@@ -345,7 +354,8 @@ to a coding agent.
    back, and set ``preservesGrid`` only for operations that are pixel-aligned
    with their input (filters, thresholds, labelling), never for anything
    that crops, resamples or registers.
-5. **Write the entry**: a ``napariEndpoints`` item in the setup file, or a
+5. **Write the entry**: a ``napariEndpoints`` item in the setup file (the
+   config editor's ImProcess dialog validates it when you apply), or a
    Python ``NapariEndpoint`` in a drop-in plugin (see
    ``examples/improcess_napari_endpoints/``).
 6. **Test without the real plugin** using npe2's ``DynamicPlugin`` to

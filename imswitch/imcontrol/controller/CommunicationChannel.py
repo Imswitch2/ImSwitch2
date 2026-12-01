@@ -4,6 +4,7 @@ import numpy as np
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import pythontools, APIExport, SharedAttributes
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.stop_coordinator import StopCoordinator
 from .WorkflowServices import (
     BeadRecWorkflowService, LiveScreeningWorkflowService, RecordingWorkflowService,
     ScanWorkflowService,
@@ -108,6 +109,10 @@ class CommunicationChannel(SignalInterface):
     # Lifetime widget's lifetime / intensity / overlay images).
     sigUpsertStaticLayer = Signal(str, np.ndarray, object, object)  # (name, image, scale, options: colormap/rgb/contrast_limits)
     sigRemoveStaticLayer = Signal(str)  # (name)
+    # Result layers a controller keeps in the main viewer, updated in place:
+    # (jobName, [(data, layerKwargs, layerType), ...]) as napari LayerData.
+    sigResultLayersUpdated = Signal(str, object)
+    sigResultLayersRemoved = Signal(str)  # (jobName)
 
     # Recording events.
     sigRecordingStarted = Signal()
@@ -119,11 +124,17 @@ class CommunicationChannel(SignalInterface):
         str, np.ndarray, object, bool
     )  # (name, image, filePath, savedToDisk)
     sigStartRecording = Signal()
+    # The immediate stop of the recording, as it always was (see sigAbortScan).
     sigStopRecording = Signal()
+    # The common Stop changed stage (idle / graceful / now) or what it stops.
+    # Emitted from whichever thread changed it; panels' slots run queued.
+    sigStopStateChanged = Signal()
 
     # Scan orchestration events. These are hardware-adjacent and must keep
     # their current semantics unless reviewed with hardware access.
     sigRunScan = Signal(bool, bool)  # (recalculateSignals, isNonFinalPartOfSequence)
+    # The immediate stop of every running scan, as it always was. The common
+    # two-stage Stop of every panel is stopAcquisition(); see stopCoordinator.
     sigAbortScan = Signal()
     sigScanStarting = Signal()
     # (deviceList) — the devices the imminent scan will drive, published before
@@ -212,6 +223,9 @@ class CommunicationChannel(SignalInterface):
         self.liveScreeningWorkflow = LiveScreeningWorkflowService(self)
         self.recordingWorkflow = RecordingWorkflowService(self)
         self.beadRecWorkflow = BeadRecWorkflowService(self)
+        # The one Stop every panel and script shares (docs/gui.rst, "Stop").
+        self.stopCoordinator = StopCoordinator(logger=self.__logger)
+        self.stopCoordinator.addListener(self.sigStopStateChanged.emit)
         self.__main._moduleCommChannel.sigExecutionFinished.connect(self.executionFinished)
 
     def _create_event_groups(self):
@@ -336,6 +350,13 @@ class CommunicationChannel(SignalInterface):
         if getattr(self, '_focusLock', None) is controller:
             self._focusLock = None
 
+    def getTiltCalibrationSnapshot(self) -> dict:
+        """Read the registered focus lock without polling any hardware."""
+        controller = self._focusLock
+        if controller is None:
+            raise RuntimeError('No focus lock is configured for tilt calibration')
+        return controller.getTiltCalibrationSnapshot()
+
     def waitForFocusReacquired(self, timeoutS: float = 10.0) -> bool:
         """ Block until the focus lock is holding again, or gives up.
 
@@ -371,6 +392,23 @@ class CommunicationChannel(SignalInterface):
         """Return whether a generic 'Scan' widget is registered in this setup."""
         controllers = getattr(self.__main, 'controllers', None) or {}
         return 'Scan' in controllers
+
+    def getRecordingMode(self):
+        """The Recording widget's current mode (a ``RecMode``), or None when
+        there is no Recording widget or it cannot say."""
+        controllers = getattr(self.__main, 'controllers', None) or {}
+        return getattr(controllers.get('Recording'), 'recMode', None)
+
+    def getSnapSaveFormat(self):
+        """The Recording widget's snapshot file format (a ``SaveFormat``), or
+        None when there is no Recording widget."""
+        controllers = getattr(self.__main, 'controllers', None) or {}
+        widget = getattr(controllers.get('Recording'), '_widget', None)
+        getter = getattr(widget, 'getSaveSnapFormat', None)
+        if not callable(getter):
+            return None
+        from imswitch.imcontrol.model import SaveFormat
+        return SaveFormat(getter())
 
     def getRecordingScanSourceNames(self):
         """Widget keys of every controller a scan recording could drive.
@@ -724,6 +762,35 @@ class CommunicationChannel(SignalInterface):
 
     def isExecuting(self):
         return self._scriptExecution
+
+    @APIExport(runOnUIThread=True)
+    def stopAcquisition(self, now: bool = False) -> str:
+        """ The Stop of every panel: stops whatever is running -- a scan, a
+        recording, a timelapse, tiling, and what they drive.
+
+        The first call stops gracefully: each running activity finishes the
+        unit it is in (a scan its frame, a scan timelapse its timepoint,
+        tiling its tile) so that what it recorded is valid, then starts
+        nothing further; files are closed with what was acquired. A
+        further call while that stop is pending, or ``now=True``, stops
+        immediately, exactly as the panels' Stop always did. Nothing can be
+        started while a stop is pending.
+
+        Returns the stage the stop is in: ``'graceful'``, ``'now'``, or
+        ``'idle'`` when nothing was running (nothing to wait for). Wait for
+        ``signals().scanEnded`` / ``recordingEnded`` as usual, or poll
+        ``getStopState()`` until its ``stage`` is ``'idle'``.
+        """
+        return self.stopCoordinator.request_stop(now=bool(now))
+
+    @APIExport()
+    def getStopState(self) -> dict:
+        """ What the common Stop is doing: ``{'stage': 'idle' | 'graceful'
+        | 'now', 'message': ..., 'unit': ..., 'failed': ...,
+        'failureMessage': ..., 'activities': [...]}``. While idle,
+        ``activities`` names what is running; otherwise what is being
+        stopped. """
+        return self.stopCoordinator.state().asDict()
 
     @APIExport(runOnUIThread=True)
     def setSessionNote(self, note: str) -> None:

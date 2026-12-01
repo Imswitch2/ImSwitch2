@@ -23,6 +23,69 @@ panel…** (see :ref:`adding-panels`).
    :doc:`how-to/auto-screenshots`.
 
 
+.. _common-stop:
+
+Stop
+====
+
+Every **Stop** in ImControl -- a scan panel's, the SimpleMoNaLISA panel's two
+**STOP** buttons, **REC** clicked while recording, the Tiling panel's -- is the
+same Stop, and it stops whatever is running, whichever panel it is on:
+
+* **The first click stops gracefully.**  Each running activity finishes the
+  unit it is in, so that what it acquired is valid, and then starts nothing
+  further: a scan finishes its frame (no repeat, no further sequence part; a
+  MoNaLISA auto-axial follow-up of that frame still runs, the volume being the
+  unit), a scan timelapse finishes its timepoint -- its scan and its writer --
+  and closes its file, tiling finishes the tile it is acquiring and ends as a
+  stopped run, a camera timelapse writes the timepoint being captured.  The
+  Stop button says what it is waiting for -- *Stopping after this timepoint…
+  (click again to stop now)* -- and stays clickable.  A timelapse waiting
+  between timepoints has nothing to finish and ends at once.
+* **A second click stops now**, exactly as Stop always did: the scan in progress
+  is ended at once and its unfinished frame dropped (lasers to their off level,
+  scanners back where the scan started), a recording ends with the frames it
+  has, marked ``stopped_early``.  The button then reads *Stopping…* and takes
+  no further click until the devices are at rest; if that stop fails it reads
+  *Stop failed* and can be clicked again.
+
+The other panels with a Stop take part too.  The **Timelapse** panel's unit is
+the timepoint: its recording, scan or tiling (nested under it) finishes that
+timepoint, and no further one starts.  The **Smart Pipeline** panel finishes
+the action in flight (a triggered scan, a move) and starts nothing further, not
+even the rest of that action's chain.  **Lifetime** finishes the scan it is
+acquiring (accumulation and Live end there); a card diagnostic is not an
+acquisition and Stop cancels it as before.  **Live reconstruction** stops the
+way unticking *Live* does (what was received is reconstructed); a run that
+follows a scan ends with that scan.  **etSTED** / **etMonalisa** and
+**EtSnouty** end their experiment on the first click: their own stop never
+aborted the triggered scan in flight, which finishes (first click) or stops now
+(second click) as a scan of its own.
+
+A timelapse ended by the first click says so in its files: every timepoint it
+recorded is complete, and its items (``recording:lapse_completion_outcome``,
+``recording:actual_timepoints``, ``recording:stop_kind``) or, for a timelapse of
+tilings, its ``timelapse.json`` record that it was stopped by the user after *M*
+of *N* timepoints, so ImProcess reads it as a valid series of *M*.
+
+An activity that has no unit to finish -- a *Number of frames*, *Time* or
+*Run until STOP* recording, which keeps the frames it has -- is stopped at once
+by the first click.  On the TriggerScope the board finishes the scan it is
+running in either case (it has no abort command); the raster panel's second
+click is its force stop, which ends the scan in ImSwitch2 and disarms the
+lasers.  If the graceful stop of an activity fails, the stop escalates to the
+immediate one and the log says why.
+
+While a stop is pending nothing new starts: a scan, a recording or a tiling run
+started then is refused, and the refusal names what is being stopped
+(*The scan was not started: stopping Recording after this timepoint is in
+progress.*).  Scripts use the same Stop: ``api.imcontrol.stopAcquisition()``
+(graceful, then now on a second call), ``stopAcquisition(now=True)``, and
+``getStopState()``; see :doc:`scripting`.  A panel added later takes part by
+registering its activity with the stop coordinator
+(``imswitch/imcontrol/model/stop_coordinator.py``).
+
+
 Detector Settings
 =================
 
@@ -61,6 +124,10 @@ Recording modes:
 * **Timelapse scan** – repeat the scan the given number of times, waiting
   **Freq [s]** after each scan before starting the next.
 * **Run until STOP** – record until you press **REC** again (the default).
+
+**REC** clicked while recording is the common Stop (see :ref:`common-stop`): a
+timelapse ends after its current timepoint, with REC reading *Stopping after
+this timepoint… (click again to stop now)*; a second click ends it now.
 
 Both timelapse modes save each timepoint to its own file unless **Save all
 timepoints in a single file** is ticked.  A single-file timelapse needs HDF5
@@ -164,6 +231,88 @@ with the rest of the widget state, because a note about this morning's
 alignment would be a lie tomorrow.
 
 
+.. _load-settings-from-recording:
+
+Loading settings from a recording
+---------------------------------
+
+**File → Load parameters from saved HDF5 file…** (``Ctrl+P``) and **File →
+Load parameters from saved Zarr store…** (``Ctrl+Alt+P``) take the settings
+stored in a recording or snapshot and offer them for the setup that is
+running now.  Nothing reaches the hardware until **Apply** in the dialog that
+opens; the dialog is shown every time, also for a file recorded on this very
+setup, as the confirmation of what will change.
+
+The dialog lists, by category (lasers, detectors, positioners, scan, TTL
+lines, rotators, flip mirrors, pulse generator), every device the file names
+and every value it stored, with the current value beside it:
+
+* **Match** says whether this setup has the device: *matches*, *same name,
+  different device* (another wavelength, other units, another detector
+  model), *not in this setup*, or *this setup has no such device*.
+* **Use device** picks where the recorded values go: the device itself, a
+  replacement of the same kind, or *Skip*.  A missing laser offers every
+  laser of this setup; one is pre-selected only when it has the recorded
+  wavelength, otherwise the row starts on *Skip*.  A positioner offers every
+  axis of every positioner, so a file recorded with differently named axes
+  can still be mapped.  Recordings made before this metadata existed carry
+  no wavelengths or setup identity; their devices are matched by name only.
+* **Action** per value: values inside the current device's range are applied;
+  a value outside it is highlighted and skipped unless you choose *Clamp to
+  range* (the nearest limit is applied) or *Edit value…* and type a value
+  inside the range.  A value the device cannot take (a binning it does not
+  support, an option it does not have, a value recorded in other units) is
+  never applied.
+* **Move stages and rotators to the recorded positions** is off by default.
+  Without it no stage or rotator moves.
+* Replay **never switches a laser on** (or off): the recorded emission state
+  is shown for information only.  A value change on a laser that is emitting
+  changes its output power, and the dialog says so on that row.
+* **Laser power calibrations.**  A laser value records which power
+  calibration it was set under (:ref:`calibrations-window`).  When that is the
+  calibration in force on the laser now, the value applies as recorded.  When
+  it differs ("recorded under calibration X; Y is in force now"), the
+  recorded percentage is never re-read through the new calibration: the
+  recorded *drive* is applied, converted into the current scale (*Will
+  apply* shows the converted value) — the output the recording was made with
+  — and if that drive lies outside the current calibration or range the value
+  is skipped.  On a different laser (a remapped row) the same drive does not
+  give the same output, so that value starts on *Skip* and is applied only if
+  you choose *Apply*.  Values are never converted between drive units (volts,
+  AOTF amplitude, mW).  A recording made before calibrations were recorded
+  applies as before, with a note when the laser now has a calibration in
+  force.  Presets, setup modes and restored widget states follow the same
+  rule.
+* Scan parameters are applied all together or not at all.  A file recorded
+  with another scan panel, or whose scan names TTL lines or scan axes this
+  setup does not have, starts on *Skip*; remap the lines and axes to apply it.
+* What describes the acquisition itself (recording mode, frame counts,
+  timestamps, session notes) is listed in the summary line and not replayed.
+
+After **Apply** a summary lists what was applied, skipped and failed, with the
+reason for each.  A value a device refuses is reported as failed and the rest
+still applies.  *Remember my device choices…* stores the replacements you
+picked for recordings from that setup (by its setup hash), so the next file
+from it opens with the same choices pre-selected; the dialog is still shown.
+
+Recordings made afterwards carry where their settings came from:
+``replay:*`` attributes with the source file name, its software version and
+setup, and per device what was applied, substituted or skipped (see
+:doc:`Hdf5datafile`).  Every recording also carries the identity of the setup
+it was made on (``setup:name``, ``setup:hash`` and a device inventory without
+serial numbers, ports or paths), which is what lets a later load tell a
+different setup from the same one.
+
+Scripts load settings without a dialog through
+``api.imcontrol.replaySettingsFromFile(path)``: only devices that match exactly
+and values inside their range are applied, lasers are never switched on, and
+stages and rotators move only with ``allowMoves=True``.  A laser value
+recorded under a different calibration is applied by its recorded drive or
+skipped, as above, and the returned note says which.  It returns what was
+applied, skipped and failed.  ``api.imcontrol.planReplayFromFile(path)`` returns
+the same plan the dialog shows, without applying anything.
+
+
 BF timelapse widget
 -------------------
 
@@ -199,7 +348,14 @@ ImSwitch2 uses `napari <https://napari.org/>`_ for live visualization
 of detector frames.  Both point detectors and cameras are supported,
 with good multi-channel rendering out of the box.  Multiple cameras
 and point detectors can run simultaneously.  During a scan, point-detector
-images are redrawn as lines arrive, at a limited rate.
+images are redrawn as lines arrive, at a limited rate (``liveUpdateIntervalMs``
+in the detector's ``managerProperties``, 50 ms by default) -- z stacks, time
+series and scans with line steps included.  The layer takes the new scan's
+shape when the scan is built, before the first pixel, so a scan with other
+dimensions than the last one is visible from its first line.  A scan-driven
+detector (APD, PMT, Time Tagger) is levelled once per run, on its first frame
+with data, from the pixels already filled (the empty rest is ignored); after
+that the levels are yours -- **Auto levels** (Ctrl+U) levels again.
 
 .. image:: ./images/auto/mock-View.png
    :align: center
@@ -254,6 +410,82 @@ the panel's state, so a line-step rig opens summed if that is how it was
 left.
 
 
+Following the acquisition
+-------------------------
+
+While a scan fills a z stack, a time series or line steps, the sliders follow
+the plane being written.  **Follow acquisition**, under the levels tool with
+the Sum boxes, is ticked by default.  Moving a slider during a scan unticks it,
+so the view stays where you put it; it is ticked again when the next scan run
+starts.  Untick it by hand to keep it off across runs.  A summed dimension has
+no slider and is not followed.
+
+Which detectors have a live layer
+---------------------------------
+
+* A detector gets its ``Live: <detector>`` layer with its first frame -- live
+  view, or a scan it takes part in.  A detector that has delivered nothing in
+  this session has no layer.
+* When a scan iteration is armed, its participants get their layers at once
+  (point detectors also get the new scan's shape before the first pixel, so
+  the slider for a new z stack is there from the start).
+* A detector the scan leaves out becomes **stale**: its layer keeps only the
+  plane it showed (no slider left over from an earlier stack), keeps its name,
+  colours and levels, and is drawn at half its opacity.  A line in the log says
+  what was dropped.  A free-running camera streaming its own live view is not
+  made stale by a scan it is not in.
+  A camera whose live view was stopped, or that was unticked under *Acquire
+  with*, is not acquiring and becomes stale like any other detector.
+* A stale layer comes back to full strength with the detector's next frame.
+  **Remove stale** (next to **Lock image**) deletes stale layers; a removed
+  layer comes back, with its colours and levels, at the detector's next frame.
+  With ``"viewer": {"removeStaleLayers": true}`` in the setup they are removed
+  at once.
+* ``"viewer": {"layerPerDetector": true}`` restores the earlier behaviour for
+  one release: a layer for every acquisition detector from startup, a detector
+  left out of a scan reduced to its plane but neither dimmed nor removed.
+
+Visibility saved in a setup mode, and the layers EtSTED or the setup status
+show or hide, apply to a detector's layer when it appears.  Transform
+calibration offers every detector as a live source, layer or not.
+
+Locked images
+-------------
+
+**Lock image** keeps a copy of a live image as a layer of its own, named
+``<detector> (locked HH:MM:SS)``: of the selected live layer, or with none
+selected, of every detector of the running scan (else every detector with an
+image).  It has the live layer's pixel size, scan geometry, colours and levels,
+sits hidden under its live layer and drawn translucent -- shown together with
+the live layer, the live image is added over it -- and the selection stays
+where it was.  A lock taken while a scan fills the image keeps what is filled
+so far and says so (``partial`` in its metadata).  Locks are ordinary layers:
+listed with the others, deleted like any layer, untouched when the live layer
+later changes shape.  Once locks together hold more than
+``viewer.snapshotWarnMB`` (1024 MiB by default), each further lock warns in
+the log; nothing is refused.  Scripts: ``api.imcontrol.lockImage(detector)``,
+``getLockedImages()``, ``removeLockedImage(name)`` and ``removeStaleLayers()``.
+
+Markers and copies of the live image
+------------------------------------
+
+napari's **new points** and **new shapes** buttons make a layer fitted to the
+image it is drawn on: the pixel size of the image layer that was selected (or
+of the current detector), the dimensions of the displayed plane -- a marker
+drawn on a z stack is shown on every plane and does not keep a slider once the
+scan is 2-D again -- and points about 8 screen pixels across, whatever the
+zoom.  Name such a layer before napari's default name is replaced if a script
+needs to keep hold of it.
+
+napari's **Duplicate Layer** on a ``Live:`` layer makes a locked image, exactly
+as **Lock image** does.
+
+A live layer is rebuilt when its number of dimensions changes (a z stack after
+a 2-D scan, napari's 3D view, a Sum box).  It keeps its colours, levels,
+gamma, opacity and visibility, and the layer you had selected -- a markers
+layer in add mode, say -- stays selected.
+
+
 Viewer tools
 ------------
 
@@ -277,6 +509,10 @@ what the previous one drew:
   5/8 and 3/4 of the largest visible image, so the middle lines cross at its
   centre.  The grid is placed when the button is pressed and does not follow
   later changes of the image.
+
+The tools draw on a layer called *Viewer Tools*; choosing any tool but
+**Pan** selects it, since napari sends the mouse to the selected layer only.
+Deleting the layer is harmless: the next tool makes a new one.
 
 .. image:: ./images/auto/ViewerToolsWidget.png
    :align: center
@@ -446,6 +682,15 @@ LIVE and SCAN have separate preset namespaces. Selecting a preset loads it
 immediately in the visible context; **More…** contains update, save-as,
 save-to, rename, delete and clear-selection actions.
 
+A laser that does not answer at start-up does not take the panel with it.  If
+switching it off or setting its minimum power fails, the error is logged naming
+the laser, its row is greyed out with the reason as tooltip, it is listed in
+the hardware notice and in Hardware status, and the other lasers work as
+usual.  A laser whose switch-off failed is shown as "state unknown", never as
+off.  Commands to a greyed-out laser are refused.  Reconnecting it from
+Hardware status brings its controls back; on shutdown ImSwitch still tries to
+switch every laser off, including that one.
+
 Which lasers participate in an acquisition still comes from the scan
 configuration.  While a scan is running the entire LaserWidget is read-only.
 Scan-owned Live paths are suppressed before handoff, use their configured
@@ -463,6 +708,81 @@ do not.
 .. image:: ./images/auto/LaserWidget.png
    :align: center
    :width: 561px
+
+**Units and power calibrations.**  A laser's setpoint is a 0–100 % value
+while a power calibration is in force for it, and otherwise the laser's own
+unit and range (volts, AOTF amplitude, mW, ...) — the unit is always in the
+*Setpoint [...]* label.  Hovering the setpoint shows what it means: with a
+calibration, the optical power the curve predicts at the current value and
+where that was measured ("7.44 mW at back focal plane"), the drive behind
+it, the calibration's comment, id and date; without one, "Raw units — no
+calibration".  A laser whose setup names a calibration that did not load
+runs on raw units and shows a red *calibration not loaded* badge; the
+tooltip gives the reason.  See :doc:`devices/lasers` (Power calibrations).
+
+.. image:: ./images/laser-calibration-tooltip.png
+   :alt: Three laser rows: 488 in percent under a calibration, 561 in volts
+         with a red "calibration not loaded" badge, and a Cobolt in mW; below,
+         the tooltip of the 488 setpoint with the predicted power, drive,
+         comment and calibration id.
+   :align: center
+   :width: 561px
+
+.. _calibrations-window:
+
+Calibrations window
+~~~~~~~~~~~~~~~~~~~
+
+**Hardware → Calibrations…** shows, for each laser of the setup, the power
+calibrations in the global store (``ImSwitchConfig/calibrations``) that
+match it — same laser name, wavelength and drive unit — and which one is
+active (or the ``calibCsvPath`` file in use, or raw units).  Calibrations
+made for other devices are listed apart and not offered by default.
+Selecting one shows what it maps and in which units, its range and number
+of points, the power span, when and with which meter it was measured,
+where, its comment, the file it came from, and its curve.
+
+* **Activate for <laser>** puts the selected calibration in force for this
+  session.  It is refused while the laser is on (switch it off first: a new
+  calibration changes the drive a percentage means) or a scan runs; the
+  setpoint then goes to 0 % — the lowest measured power — exactly as at
+  startup.  A calibration made for a differently named laser asks for
+  confirmation ("made for '488 (EXC)', applying to 'Ex488'"); one measured
+  at another wavelength or on another kind of device warns more strongly;
+  one with a different drive unit cannot be used.  Activating one changes
+  what a saved percentage means; saved states, setup modes, presets and
+  recordings loaded later are checked against it (see
+  :ref:`load-settings-from-recording`).
+* **Run <laser> on raw units** drops the calibration for this session.
+* **Save selection to setup file** writes, for each laser whose selection
+  differs from the setup file, ``managerProperties.calibrationId`` — and
+  nothing else — into the current setup file, so the choice survives a
+  restart.  A banner says when this session's selection differs from the
+  file.
+* **Import CSV…** adds a calibration file (the two-column format with a
+  ``#`` header, e.g. the ``lut_file`` of ``measureLaserPowerLut``) to the
+  store; when the file does not name its laser, you are asked which one.
+  A file whose power is not monotonic in the drive (measurement noise) is
+  refused with the reason; the import offers to fit a monotonic curve (the
+  isotonic fit ``measureLaserPowerLut`` uses), shows the largest correction
+  first, and records "fitted on import".
+  **Import referenced file into store** does that for the ``calibCsvPath``
+  file the selected laser uses — the file and the setup stay as they are.
+* **Export CSV…** writes the selected calibration back as such a file, with
+  its header — the way to take calibrations to another computer, since they
+  do not travel with a setup file.
+* **Measured at** and **Comment** are editable; saving them does not change
+  the calibration's content hash, so values saved under it still match.
+
+A laser that is not connected, or whose manager does not apply calibrations,
+offers no actions that would touch it; the files can still be imported,
+exported and annotated.
+
+.. image:: ./images/calibrations-window.png
+   :alt: The Calibrations window: lasers with their calibrations on the
+         left, details, curve, location and comment on the right.
+   :align: center
+   :width: 700px
 
 
 SLM widget
@@ -553,11 +873,49 @@ detected on a camera; sample movement along z maps to lateral
 displacement of the spot.  The widget tracks the spot centroid and
 drives a PI controller against the connected z-positioner to
 counter-act drift.  **Lock** holds the spot at the position it has when
-pressed; **kp** and **ki** are the PI gains, **Two foci** handles a double
-reflection, and **Pause during scans** (on by default) suspends the lock while
-a scan drives the focus axis.  **From (µm)** / **To (µm)** and **Calib** run a
-calibration of spot position against Z, **See calib** shows the curve, and
-**Camera Dialog** opens the focus camera's settings.
+pressed; **kp** and **ki** are the PI gains (see below) and **Pause during
+scans** (on by default) suspends the lock while a scan drives the focus axis.
+Under the panel's buttons a small grey line says whether a calibration exists
+(*Calibrated: 20 px/µm* or *No calibration*), because the units of the gains,
+the µm limits and **Re-lock** depend on it.  The **Camera** tab holds the
+focus camera's settings.
+
+What is set up once lives behind the gear (⚙) next to **Stop Cam**, in one
+window that stays open beside the panel until closed (a window rather than a
+popup, because a popup closes at the first click outside it and calibrating
+takes a while):
+
+* **Calibration**: **From (µm)** / **To (µm)** and **Calib** run a calibration
+  of spot position against Z, **See calib** shows the curve, and the field
+  below shows the result.
+* **Hold and relock**: the settings and **Re-engage previous lock** described
+  in :ref:`focuslock-hold-relock`.
+* **Options**: **Two foci** (a double reflection) and **Change focus Z
+  actuator…**.
+
+The trace sits above the camera image of the spot, both across the full width
+of the panel; drag the handle between them to give either more room (the
+image keeps its aspect ratio).  The row under **Lock** is always visible: the
+lock state, the confidence, the reason when the lock is holding or lost, and
+**Re-lock**.  :ref:`focuslock-rules` says in a few lines when the lock
+corrects, holds, gives up and relocks.
+
+**The gains.**  The loop moves Z by ``kp × Δerror + ki × error`` per update
+(one tick of the *updateFreq* of the setup; an update that comes late
+integrates proportionally more), with the error the setpoint minus the spot position
+in camera pixels, and the setup file's ``piKp`` / ``piKi`` and the
+boxes are multiplied by 0.001 to give µm.  So the numbers are **nm/px** (kp)
+and **nm/px per update** (ki).  Without a calibration the boxes show exactly
+these, signed (a negative number reverses the direction).  With a calibration
+(slope in px/µm) they show the same gains relative to it: **kp** is the
+fraction of the measured Z error the loop corrects (1 = the whole error at
+once) and **ki** the fraction added at every update, both positive when the
+loop pushes toward the setpoint, whichever way the calibration slopes.  A gain
+with the wrong sign for the calibration is shown negative, in red, and is not
+changed.  Making or removing a calibration only changes what the boxes show;
+the gains the loop uses stay as they were, and typing in a box converts back
+(``nm/px = shown ÷ (0.001 × slope)``).  The gains are not part of the saved
+lock state; the setup file's values are used at start.
 
 A status label shows the lock state: *Locked*, *Suspended (scan)*
 while a scan owns the focus axis, *Reacquiring…* while it waits for the focus
@@ -568,6 +926,177 @@ How a scan decides whether it conflicts with the lock is described in
 .. image:: ./images/auto/FocusLockWidget.png
    :align: center
    :width: 600px
+
+.. _focuslock-rules:
+
+The rules in short
+~~~~~~~~~~~~~~~~~~
+
+Every focus-camera frame is judged the same way.  The settings named here are
+in **Hold and relock** in the settings window (gear); the default is in brackets, and limits marked
+*fixed* are not settings.
+
+**While locked**
+
+- If the frame is usable, Z is corrected.
+- If the frame is not usable, this one correction is skipped and Z stays.
+- If *Bad frames* [2] frames in a row are not usable, the lock goes to
+  **Holding**.
+- If the correction the loop asks for is larger than 3 µm (*fixed*), it is not
+  applied and the lock goes to **Holding**.
+- If the spot only looks different from the reference (shape, brightness,
+  width, a second peak), the lock keeps correcting; the confidence drops and
+  the panel shows ``image changed: …``.  With *Also hold when the image
+  changes* ticked, such a frame counts as not usable.
+
+A frame is not usable when any of these holds:
+
+.. list-table::
+   :widths: 22 78
+   :header-rows: 1
+
+   * - Check
+     - Not usable when
+   * - No spot
+     - the spot peak is less than 8 × the background noise (*fixed*)
+   * - Clipped
+     - the spot touches the edge of the focus-camera frame
+   * - Saturated
+     - more than 2 % of the spot pixels are at the camera's maximum (*fixed*)
+   * - Stale
+     - the same frame came back more than 3 times in a row (*fixed*)
+   * - Jump
+     - the spot moved since the last frame by more than *Max jump* [1 µm with
+       a calibration, 5 px without one], beyond what the last correction
+       explains
+
+A spot that jumps once and stays is followed from its new position on the
+next frame, so a single jump does not hold the lock.
+
+**While holding**  (Z does not move, the setpoint is kept)
+
+- If *Good frames* [5] frames in a row are usable, the lock is **Locked**
+  again.  Here *No spot* and *Saturated* are judged slightly stricter (10 ×
+  the noise, 1 %); the jump limit is unchanged.
+- If that has not happened within *Hold* [60 s], the lock is **Lost**.
+
+**While lost**  (Z does not move; setpoint and reference are kept)
+
+- If **Re-lock** is pressed, or a script or the tiling asks for it
+  (``resumeFocusLock``), the lock is **Relocking**.
+- Free-running tiling asks for it by itself: with *Pause focus lock during
+  moves* on, before every tile; with it off, once before a tile when it finds
+  the lock lost (and again before each next tile while it stays lost), see
+  :doc:`tiling`.  Nothing else relocks a lost lock.
+
+**While relocking**  (needs the calibration)
+
+- Z is stepped toward the setpoint, at most *Step* [0.5 µm] at a time.
+- If the spot is within *Tolerance* [1 px] of the setpoint, the lock is
+  **Locked**.
+- If Z would have to move more than *Max ΔZ* [3 µm] from the last good
+  position, or *Timeout* [10 s] passes, Z goes back to the last good position
+  and the lock is **Lost** again.
+- If the spot is not on the camera and *Z search* [off] is ticked, Z is first
+  searched within ± its range [2 µm] around the last good position.
+
+**While paused**  (*Pause during scans*, or the tiling during a stage move)
+
+- No correction is made until the lock is resumed; a resume relocks as above.
+
+*Tolerance* therefore only decides when a relock is finished.  When the lock
+drops is decided by *Max jump* and *Bad frames*.  The sections below give the
+detail behind each rule.
+
+**Further reading.**  How such a focus lock is built is described in
+J. Alvelid and I. Testa, "Stable stimulated emission depletion imaging of
+extended sample regions", *Journal of Physics D: Applied Physics* (2020),
+`doi:10.1088/1361-6463/ab4c13 <https://doi.org/10.1088/1361-6463/ab4c13>`_.
+
+.. _focuslock-hold-relock:
+
+Hold, lost and relock
+~~~~~~~~~~~~~~~~~~~~~
+
+Every focus-camera frame is checked before it may correct Z.  At **Lock** the
+lock stores a reference of the spot (its row profile, intensity and width);
+each frame is then tested independently, and the panel shows the live
+*Confidence* (how close the frame is to its nearest limit, 1 = far from every
+limit) and the name of any test that failed.  The tests come in two groups.
+**Blocking** tests say the position cannot be measured or believed; a frame
+that fails one is untrusted.  **Advisory** tests say the spot looks different
+from the reference; they are shown as a warning (``image changed:
+correlation``) and lower the confidence, but do not hold the lock unless
+*Also hold when the image changes* is ticked:
+
+.. list-table::
+   :widths: 18 82
+   :header-rows: 1
+
+   * - Test
+     - Group, fails when
+   * - ``signal``
+     - *blocking*: the spot peak is less than *k* × the background noise above background
+   * - ``intensity``
+     - *advisory*: the integrated spot signal leaves a band around the reference's
+   * - ``correlation``
+     - *advisory*: the normalised correlation with the reference falls below a threshold
+   * - ``width``
+     - *advisory*: the spot width leaves a band around the reference's
+   * - ``second-peak``
+     - *advisory*: a second maximum outside the spot window is too strong (not in *Two foci*)
+   * - ``saturation``
+     - *blocking*: too many spot pixels are at the camera's maximum
+   * - ``clipped``
+     - *blocking*: the spot touches the edge of the focus-camera frame
+   * - ``jump``
+     - *blocking*: the spot moved between two frames by more than *Max jump*
+       beyond what the last correction explains (calibration × last applied
+       move)
+   * - ``agreement``
+     - *advisory*: the centroid disagrees with the correlation position or with the
+       profile maximum (an asymmetric, e.g. partly occluded, spot)
+   * - ``stale``
+     - *blocking*: the same frame came back more than three times in a row
+   * - ``safety``
+     - the PI step would exceed 3 µm (the old safety unlock)
+
+All limits are fixed (earlier versions learned the image-change limits in
+the first seconds after locking; that is gone, and an old saved state with
+such entries still loads).  *Max jump* is the movement limit: in µm of Z with
+a calibration (50 nm per pixel makes 1 µm = 20 px), converted to camera rows
+with the calibration slope; without a calibration the box shows and takes
+pixels (5 px by default) and switches to µm when **Calib** has run.  The
+centroid stays the control signal: in simulation the correlation position was
+about 30 % noisier.
+
+An untrusted frame is not applied (one skipped correction), but the lock only
+goes to **Holding Z** after *Bad frames* untrusted frames in a row (2 by
+default); a single glitch changes nothing else.  A real step of the spot (it
+jumps once and stays) costs that one frame: the next frame is judged against
+the new position and the lock continues.  Holding means no correction, no
+integration, the setpoint kept.  It resumes by itself after *Good frames*
+consecutive frames that pass slightly stricter measurement limits (the jump
+limit is not tightened: the spot moves while the stage settles; advisory
+tests do not count unless *Also hold when the image changes* is ticked), with
+a fresh PI so nothing winds up.  Holding longer than *Hold* seconds gives
+**Lost — setpoint kept**: nothing moves, and the reason is shown and logged.
+A real defocus step larger than the PI safety limit (3 µm) still holds, and
+resumes after the good-frame count if the spot is steady at its new place, or
+goes lost, from where **Re-lock** brings it back.
+
+**Re-lock** (enabled when holding, lost or paused) steps Z back toward the
+kept setpoint using the correlation offset and the calibration (**Calib**
+must have been run for this actuator): each step at most *Step* µm, the total
+at most *Max ΔZ* µm from the last good Z, never further away on low
+confidence, and the loop takes over once the error is under *Tolerance*.  If
+that fails within *Timeout* (or the budget is used up) Z goes back to the last
+good position and the lock stays lost; an error while moving leaves Z where it
+is.  *Z search* (off by default) adds a bounded search around the last good Z
+when the spot is not on the camera.  **Re-engage previous lock** loads the
+setpoint, reference and calibration saved for this setup and focus actuator
+(``focus_lock_state.json`` in the user config folder) and relocks from the
+current Z the same bounded way; nothing is ever engaged at startup.
 
 
 Autofocus widget
@@ -617,6 +1146,14 @@ A "positioner" is any scanning device that can be moved either during
 a scan or via this widget.  The widget shows current positions and
 provides step controls; the scripting module exposes the same
 functions for automated routines.
+
+Each axis is one row: its name, the position with its unit (*12.50 µm*), the
+**+** and **-** buttons, the **fine step** (unit beside the field) and the
+resulting **coarse step**.  The **Fine** / **Coarse** switch above the step
+columns is one setting for the whole panel: it decides which of the two the
+**+** and **-** buttons and the keyboard jog shortcuts move by, and the
+*Positioner: toggle coarse/fine* shortcut flips it.  A positioner with a speed
+setting shows it at the end of its row.
 
 .. image:: ./images/auto/PositionerWidget.png
    :align: center
@@ -730,8 +1267,11 @@ Scripts can use ``api.imcontrol.loadCalibration(path)`` (the file path without
 Flip mirror widget
 ------------------
 
-Switches motorized two-position flip mounts (Thorlabs MFF101/MFF102) and can
-tie one mirror to another so that it follows it.
+Switches devices with a fixed set of named positions: two-position flip
+mounts (Thorlabs MFF101/MFF102) and, through the Micro-Manager bridge, filter
+wheels, objective turrets and light paths. Up to four positions are buttons,
+more become a drop-down. One switch can be tied to another with the same number
+of positions so that it follows it.
 
 The panel is loaded by ``FlipMirror`` in ``availableWidgets`` and docks in the
 right-hand column as *Flip Mirrors*.  It shows one row per entry of the setup
@@ -894,7 +1434,7 @@ Those checkboxes change only laser enable state; power stays editable in the
 Laser widget. **Live**, **Stop** and **Acquire** stay together in the top action
 row. Live keeps the existing camera acquisition running but switches the Readout
 camera to internal trigger, Stop switches off only the screening lasers (while
-Acquire runs, Stop ends the acquisition at once, as in every scan panel), and
+Acquire runs, Stop is the common Stop of every panel, see :ref:`common-stop`), and
 Acquire uses external frame trigger plus the normal scan powers. The Live action
 is disabled for coupled laser-power setups. **Setup…** opens persistent setup
 editing, including detector-derived FOV/readout policies and slider ranges.
@@ -915,17 +1455,24 @@ Every variant has one row per positioner with ``forScanning: true``: **Size
 (µm)**, **Step size (µm)**, **Center (µm)** and the resulting **Pixels (#)**.
 The dimension selectors on the right set which positioner is the first (pixel),
 second (line) and third (slice) scan axis; a positioner not chosen for any
-dimension is moved to its **Center** before the scan starts.  **Run Scan**
+dimension is moved to its **Center** before the scan starts.  The Advanced
+variant adds an **Order** column (forward, serpentine, interleaved; see
+:doc:`advanced-scanning`) on setups that scan with the ``BetaScanDesigner``;
+on any other scan designer the column is not shown and every axis scans
+forward (a saved scan that names another order is loaded as forward, with a
+line in the log).  **Run Scan**
 starts one scan and is greyed out while it runs; with **Repeat** ticked the scan
 starts again each time it ends, until **Repeat** is unticked.  **Stop** (beside
-**Run Scan**, enabled while a scan runs) ends it at once: every laser line goes
-to its off level, a laser's analog power to its off, and the scanners return to
-where the scan started, no faster than their positioners' ``vel_max`` and
-``acc_max`` allow (a positioner that declares neither stays where the stop
-found it, and the log says so).  The frame in progress is dropped; a recording
-keeps the frames completed before it and its file says it stopped early
-(``recording:completion_outcome``).  Unticking **Repeat** instead lets the scan
-in progress finish.  **Save Scan** and
+**Run Scan**, enabled while a scan runs) is the common Stop (see
+:ref:`common-stop`): the first click lets the frame in progress finish and
+starts no further one; a second click ends the scan at once: every laser line
+goes to its off level, a laser's analog power to its off, and the scanners
+return to where the scan started, no faster than their positioners'
+``vel_max`` and ``acc_max`` allow (a positioner that declares neither stays
+where the stop found it, and the log says so).  The frame in progress is then
+dropped; a recording keeps the frames completed before it and its file says it
+stopped early (``recording:completion_outcome``).  Unticking **Repeat** instead
+lets the scan in progress finish.  **Save Scan** and
 **Load Scan** write and read the panel's settings as a JSON file, by default in
 the ``imcontrol_scans`` folder of the user directory.
 
@@ -1083,9 +1630,24 @@ drives the stage, and it is what cell targeting operates on.
 See :doc:`tiling` for the controls in detail, cell detection, illumination
 correction, multi-detector runs, the saved output and the controller API.
 
+**Stop** is the common Stop (see :ref:`common-stop`): the tile being acquired
+is finished and saved, then the run ends -- stage back at the origin, mosaic
+and manifest written with ``completed: false``; a second click also stops that
+tile's scan now, and the tile is dropped.
+
 Without a ``tiling`` section in the setup file the dock reads *Tiling is not
 configured* and offers **Configure…**; the panel can also be added to a
 running session with **View → Add panel…** (see :ref:`adding-panels`).
+
+
+Timelapse widget
+----------------
+
+The Timelapse widget repeats camera frames, a scan or a whole tiling N times
+with a delay between the repetitions, switching the chosen lasers on only
+while a timepoint is acquired.  Camera and scan timelapses are saved by the
+Recording panel in its ordinary timelapse format; a timelapse of tilings is
+one tiling dataset folder per timepoint.  See :doc:`timelapse`.
 
 
 TriggerScope panels
@@ -1151,9 +1713,10 @@ if a triggered camera's exposure plus readout is longer than the dwell, in which
 case the camera drops triggers.
 
 **Repeat** starts the scan again each time it finishes.  While a scan runs,
-**Stop after scan** ends the repeats once the board finishes the current scan;
-the button then reads **Force stop / disarm**, which ends the scan in ImSwitch2
-and disarms the lasers, although the board may still be scanning.
+**Stop after scan** is the common Stop (see :ref:`common-stop`): it ends the
+repeats once the board finishes the current scan; the second click is the
+force stop, which ends the scan in ImSwitch2 and disarms the lasers, although
+the board may still be scanning.
 
 A scan recording expects one frame per pixel of the first two axes from each
 detector that has a Start/End row.  Scripts can use
@@ -1286,6 +1849,10 @@ stage from well to well.  ``WellPlate`` in ``availableWidgets`` loads it
 (*Well Plate*); the plate is drawn when the setup has a positioner with
 ``forPositioning`` set (see :doc:`devices/positioners`).  Clicking a well does
 not move the stage yet: it only writes the well's name to the debug log.
+
+.. image:: ./images/auto/WellPlateWidget.png
+   :alt: Well plate selector with 96 labeled wells.
+   :width: 460px
 
 .. warning::
 
@@ -1420,8 +1987,8 @@ Before pressing **Initiate etSTED**:
 * Choose a **Transform pipeline** and **Transform coefficients** (see
   :ref:`below <et-transform-calibration>`); both are needed in every mode.
 * **Scan type** — *ScanWidget* runs the loaded scan itself, greying out the
-  Scan widget while armed, and saves the result as the Recording widget's
-  **Snap** would.  *RecordingWidget* re-centres the Scan widget and starts a
+  Scan widget while armed, and, in *Experiment* mode, saves every triggered
+  scan itself (see below).  *RecordingWidget* re-centres the Scan widget and starts a
   recording with the Recording widget's settings.
 * **Record binary mask** averages ten fast-detector frames, smooths them by
   **Bin. smooth (px)** and thresholds them at **Bin. threshold (int.)**.  The
@@ -1431,6 +1998,27 @@ Before pressing **Initiate etSTED**:
   detector, live view included.
 * **Fast scan axis shift** offsets the fast-axis centre by an amount computed
   from the pixel size and dwell time, with coefficients fixed in the code.
+
+**What is saved.**  In *Experiment* mode with *ScanWidget* scan type each
+triggered scan is saved automatically, in the Recording widget's snapshot
+format, to ``recordings/logs_etsted/session_<time>/event_<n>_<time>_<detector>``:
+the scan detector's own frame (read from the detector when the scan has ended,
+checked against the scan's geometry; never the camera image or what the viewer
+happens to show), with the usual detector, laser and scan metadata (the scan
+centres are the triggered ones, the recording mode reads *ScanOnce*) and an
+``EtSTED`` metadata group: event index and session, the event in camera pixels
+(``event_coords_px`` as column, row) and the transformed scan centre in µm
+(``scan_center_um``, ``scan_axes``), the pipeline name and its parameter
+values, the transform and coefficient files with the 20 coefficients, and the
+UTC times of the triggering frame, the scan start and the scan end.  The
+file is written on a worker thread after the scan, so it does not delay the
+scan start.  Arming is refused if the folder is not writable or no scan
+detector is selected; if a save fails the run stops, with the reason, before
+another scan.  With *RecordingWidget* the Recording widget's own scan-once
+recording is the saved scan (set to **Scan once**, scan detector selected) and
+carries the same ``EtSTED`` group.  The text log in ``recordings/logs_etsted``
+and the ``…_snap_raw`` frames before each event are written as before; the
+*Test* modes save no scans.
 
 The fast laser is on while detecting and off during the scan.  In
 *Experiment* mode the frames before each event are saved as a ``…_snap_raw``
@@ -1443,9 +2031,70 @@ controls are locked.
 **Number of slow frames** and **Time between slow frames (s)** have no effect:
 nothing reads them.
 
+**Cooldown between scans (s)** and **Max. triggered scans** guard a laser that
+fires by itself.  Events within the cooldown of the end of the last triggered
+scan are ignored, and so are events after the maximum number of scans in one
+run (0 disables either); each ignored event is logged as a warning, and a run
+that reaches its maximum stops once its last scan has finished.  The defaults
+are 5 s and 10 scans.
+
+The scan is built by the scan panel that sent the parameters, with the event
+as the centre of its first two axes, so it carries the signals that panel
+would play (the Advanced and Base panels; the Expert panel runs a scan
+program with no centre and is refused).  An event outside a scanner's voltage
+range is refused with the designer's message and the run recovers.
+*RecordingWidget* needs the Recording widget on **Scan once** with the scan
+detector selected; the panel refuses to arm otherwise.
+
 .. image:: ./images/auto/EtSTEDWidget.png
    :align: center
    :width: 600px
+
+.. _etsted-first-run:
+
+etSTED first run on the mock setup
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``mock/point_scanning/etsted_advanced_mock_setup.json`` is a rehearsal rig
+without hardware: a camera (the widefield, 512 x 512 px at 0.05 µm) and an APD
+(the confocal scan) image the same virtual bead sample on a simulated NI-DAQ,
+with the Advanced scan panel and the EtSTED panel.  Choose it in the setup
+picker and then:
+
+#. **Lasers.**  In the Laser panel set 488 (EXC) to a non-zero power but leave
+   it *off*: the virtual sample is dark until a laser lights it.
+#. **Scan.**  The Scan panel opens with a small X × Y scan (5 × 5 µm at
+   0.1 µm) with the APD ticked: that is enough.  Change it if you like, but do
+   not press Start.
+#. **EtSTED panel.**  Press **Load scan parameters** (the box summarises the
+   scan).  Pick the *dff_event* analysis pipeline and press **Load pipeline**;
+   the six fields are its parameters (see the header of
+   ``analysis_pipelines/dff_event.py``).  Pick transform *poly3* and
+   coefficients *mock_rehearsal_only* (0.05 µm per pixel about the frame
+   centre; **only valid for this setup**).  Widefield detector *Camera*, laser
+   *488 (EXC)*, scan type *ScanWidget*.
+#. **Dry run.**  Mode *TestVisualize* and press **Initiate etSTED**: the
+   analysis window shows the dF/F map and a cross on each candidate.  Switch
+   488 (EXC) *on* in the Laser panel: the sample lights up, which the dF/F
+   sees as a rise, so a cross appears on the sample.  Stop.
+#. **TestValidate.**  The same, but the first candidate is logged and saved
+   (frames and analysis images) without scanning.
+#. **Experiment.**  Mode *Experiment*, laser off again, press **Initiate
+   etSTED**, then switch 488 on: the panel goes *Triggered*, *Scanning*, the
+   APD frame appears in the Image panel, and the run stops (tick **Endless**
+   to resume detecting; the cooldown then holds off the next scan).
+#. **Look at** ``recordings/logs_etsted`` in the user directory: one log per
+   run with the detected position in camera pixels, the transformed scan
+   centres, and the timestamps of the pipeline, the scan build and the scan
+   start; the ``session_*`` folder of saved scans; the saved ``…_snap_raw`` frames; and a warning for each event the
+   cooldown or the maximum ignored.
+
+On a rig the coefficient file comes from your bead registration: write it with
+``tools/etsted_affine_to_csv.py`` from the 2 × 3 affine that maps camera
+``(row, col)`` pixels to the scan axes' centres in µm (the pipeline reports
+``(column, row)``; the script and
+``EtSTEDTransformService.coefficients_from_affine`` do the swap), or fit it in
+the Transform calibration window.
 
 EtMonalisa widget
 -----------------
@@ -1581,6 +2230,652 @@ window fits:
    :width: 600px
 
 
+.. _imcontrol-smart-pipeline:
+
+Smart pipeline widget
+---------------------
+
+The **Smart Pipeline** panel (``availableWidgets: ["SmartPipeline"]``) arms
+and runs a *smart pipeline*: a workflow file whose steps go from a live
+detector through processing to a hardware action -- threshold a frame, pick
+a region's centroid, turn it into stage coordinates, move there. The file
+format is the workflow editor's (see :doc:`improcess-workflows`) with five
+more kinds of step (``live``, ``transform``, ``gate``, ``action``,
+``sink``); the design and the rules a pipeline must keep are in
+``docs/design/plans/smart-microscopy-pipeline-designer.md``.
+
+**Choose pipeline…** opens a file from ``smart_pipelines/`` in your ImSwitch
+folder (``threshold_move_demo.json`` is shipped for
+``example_no_hardware.json``); **Design…** opens it in the workflow editor
+(:ref:`workflows-editor`), where the palette's *Pipeline* group has the five
+pipeline steps, a live source offers the setup's detectors, a transform the
+calibrations in ``calibrations/``, an action the catalogue's actions, and the
+start page offers the recipe *Threshold → move*; save there and the panel
+reloads the file when the designer closes. The panel checks the file against
+the setup before anything can be armed: the detector the ``live`` step names must exist, the
+actions and their parameters must be in the catalogue (see *Actions* below), every ``transform`` must be a calibration file in
+``calibrations/*.json`` (one transform per file, as the ``identity`` and
+``scale-flip`` types write themselves), processing steps need the ImProcess
+module, and points may reach an action only through a ``transform`` whose
+target frame is the one the action takes. Problems are listed under the
+file name; **Reload** reads the file again after an edit.
+
+The panel is four boxes in the order you go through them: **Pipeline** (the
+file, what it does, its problems), **Parameters**, **Run** (mode, Arm/Stop,
+the state and what arming checked), **ROIs** -- shown only for a pipeline that
+measures ROIs (below) -- and the **Event log**.
+
+**Parameters.** A pipeline can expose step parameters, and they show in the
+Parameters box as ordinary controls with the parameter's bounds and unit: the
+shipped ``roi_dff_triggered_apd_scan.json`` exposes its *dF/F threshold*, the
+*frames above* it before a cell triggers, the *minimum time between scans*
+and the *scan budget*; ``threshold_move_demo.json`` its threshold and move
+interval. Exposing is done in the designer: right-click a step's parameter
+(a processing step's, a gate's or an action's) and choose **Expose as
+control…**; with nothing selected, the designer's *Controls* panel lists the
+exposed parameters, where you rename, label (the text the panel shows, and a
+help line) or **Stop exposing** them. In the file they are the workflow's
+``controls`` (schema 2: ``name``, ``targets`` -- each ``"step.param"`` --,
+``label``, ``help``); the type, default, bounds and unit are those of the
+parameter itself. A file without ``controls`` loads as before. A value set in
+the panel is checked against those bounds, kept for that pipeline file in the
+panel's own settings (``config/smart_pipeline.json``; the pipeline file is not
+changed -- save a new default in the designer) and comes back at the next
+start; a changed value shows its label in bold, and **Reset to file** goes back
+to the file's values. Arming uses the panel's values (the armed copy saved with
+the run's records carries them, and the event log's ``parameters`` line lists
+them). **While armed**, an edit is applied to the running pipeline between two
+frames and logged as a ``parameter`` event: a processing step or a gate uses it
+from the next frame, an action from its next start. Two exceptions, said in
+the box: an action parameter whose new value would change the devices the
+action needs (what arming reserved and checked) is kept for the next arm; and
+a setting a step only reads when it starts -- ``roi-dff``'s mask settings or
+baseline length -- takes effect at the next arm even though it is applied.
+
+**Actions** (the designer lists them by category, *Category › Label (id)*):
+
+- *Scan* -- ``run-scan`` (below).
+- *Motion* -- ``move-to``: positioner axes to the first point; ``rotate``: a
+  rotator (motorized rotation mount) to ``position`` degrees, or by it with
+  ``relative``. Like ``move-to`` it reserves the rotator for the run (the
+  Rotator panel and scripts are refused for it meanwhile), moves it with the
+  run's reservation, waits until its manager returns -- the shipped managers
+  return when the move is done -- for at most ``deadline_s`` (longer: the run
+  stops and the rotator stays reserved until it returns), and then the Rotator
+  panel shows the new angle. No rotator manager declares a range, so any angle
+  is accepted; a mount that falls back to a simulation during the move fails
+  the action. ``position`` can be exposed as a parameter.
+- *Light* -- ``laser``: a laser's emission on or off, and with ``set_power``
+  its live power first, through the Laser panel (its row and the recorded
+  metadata follow; the panel's own rule, read-only while a scan uses the
+  lasers, refuses it then); the emission state is read back.
+- *Devices* -- ``flip-mirror``: a flip mirror, filter wheel or light-path
+  switch to ``position`` (0..N-1; the designer lists each mirror's positions)
+  through the Flip Mirrors panel, followers included -- e.g. switching
+  etSNOUTY's beam path when a cell triggers; ``setup-mode``: apply a saved setup
+  mode as the Setup Modes panel does (what etSNOUTY does on an event).
+- *Recording* -- ``snap``.
+- *Other* -- ``wait``, ``log``.
+
+``rotate``, ``laser``, ``flip-mirror`` and ``setup-mode`` are offered only on
+a setup that has a rotator, a laser, a flip mirror, or setup modes. Arming in Validate or Experiment
+refuses a pipeline whose action names a device the setup does not have (in
+Visualize actions are skipped and it arms); Validate logs ``would set flip
+mirror 'Snouty' to position 1 (light sheet)`` / ``would switch laser '488'
+off`` / ``would apply setup mode 'event'``. They go through the panels and
+reserve nothing (a laser reservation would refuse the panel's own command;
+flip mirrors have no reservation key), like ``run-scan``. A device that
+refuses -- a mirror that does not move, a laser that does not switch, a setup
+mode component that fails -- fails the action with the reason in the log, and
+the run stops as for any failed action; nothing else is affected.
+
+**Mode** decides what arming does:
+
+- *Visualize* -- actions are skipped; the processing runs and the log fills.
+- *Validate* -- the devices the actions name are reserved and every action
+  is checked and logged as ``would move-to … to (y, x)``; nothing moves.
+- *Experiment* -- actions are dispatched. The pipeline must name its
+  ``scouting`` and ``idle`` roles (setup modes applied at arm and at stop).
+  A role set to ``"(unchanged)"`` applies no setup mode: the microscope stays
+  as you set it (the shipped ``roi_dff_triggered_apd_scan.json`` does this, so
+  it arms on a setup without setup modes). A role that names a setup mode the
+  setup does not have refuses the arm and says how to make it: save a mode of
+  that name in the Setup modes panel (**More → Save as...**), or set the role
+  to ``"(unchanged)"``.
+
+**What arming checks.** Before anything is reserved, every arm (Validate and
+Experiment) shows one list under the mode row -- green checked, amber to read,
+red refuses the arm with what to do -- and writes it to the event log
+(``preflight``): the camera and its frame (size, binning, ROI offset); each
+calibration, its residual, and whether it was made on this camera grid (if
+not: the grid to set back, or recalibrate); the scan panel (Advanced or not,
+idle -- busy refuses Experiment); each laser the scan names (not in the setup:
+refused, with the names it has; absent or unusable: refused in Experiment;
+its current power, and a warning at 0); with the panel's ROIs, every ROI's
+scan box planned as the trigger will plan it -- scanned whole, clipped to the
+scan range, or **would be skipped** (outside the range), so you learn it
+before the experiment -- and the expected scan time per trigger (pixels x
+dwell); the scan detectors; the interval and budget gates; where the scans
+are saved and the free disk space.
+
+**Is it armed?** A coloured state next to the run row says what the run is
+doing: *Idle*; *Warming up: collecting reference, 2 of 5* / *warming up, 7 of
+20* (the ROI step builds its mask and baselines: nothing triggers yet);
+*Armed — dry run (nothing scans)* (Validate); *ARMED — will scan*
+(Experiment); *Scanning ROI 12*; *Stopped: <reason>*. Beside it: frames
+processed, triggers, scans, skips by reason (outside the scan range, panel
+busy) and the last event (``scanned ROI 12 -> event0003_R0_roi12_rec_APD.hdf5``
+or the skip's reason). **Stop** always ends the run. The run disarms by itself,
+with the reason in the state and the log (``disarmed``), when no camera frame
+arrives for 10 s, when a calibration it uses changes on disk, or when a laser
+its scans fire becomes absent or unusable; a change of the camera's frame grid
+stops it too.
+
+**Arm** reserves the devices (while the pipeline holds a stage, the
+Positioner panel and scripts are refused for it), applies the ``scouting``
+mode in Experiment, takes an event-stream lease on the detector -- no live
+view is needed -- and runs the pipeline on its own thread, one tick per
+frame. The status line shows the state, the ticks, the frames dropped
+(a tick still running when the next frame came, a frame older than the
+last action's end), the actions completed and whether an action is still
+running. **Stop** ends the run: the ``idle`` mode is applied, the
+reservations and the lease are released. A ``move-to`` has a deadline; a
+stage that does not return within it is *quarantined*: the run stops with
+the reason and that stage stays reserved until it returns. Closing ImSwitch
+stops a running pipeline the same way.
+
+The **event log** lists every gate decision, action and sink of every tick
+and saves as CSV or JSON (**Save log…**). A ``sink`` of kind ``overlay``
+marks the points it receives (in the detector's pixels) on the live view
+while the pipeline runs.
+
+**Time.** A ``wait`` action does nothing for ``seconds`` (the chain goes on
+afterwards; the pipeline is busy meanwhile). A gate of rule ``delay`` starts
+a timer when a trigger arrives (a fired event, points that are there, any
+other input), opens on the first tick ``seconds`` after it, and then waits
+for the next trigger; ``min-interval`` is the other way round -- it opens at
+once and then not again for ``seconds``.
+
+**Scans.** On a point-scanning setup the ``run-scan`` action drives the Scan
+panel: an ``overview`` of ``field_um`` (the panel's overview page), or an
+``acquisition`` of ``length_um`` at ``pixel_um`` centred on the point it is
+given, with ``lasers`` as the channel that fires; it completes when the scan
+has. A ``live`` source on a scan-driven detector (an APD) gives one tick per
+completed scan, carrying that scan's geometry, and the ``scan-geometry``
+transform turns pixels of such a frame into scanner micrometres. An action
+with *Run on arm* set runs once before any frame -- the first overview. The
+shipped ``apd_scan_cells_demo.json`` does overview → segment → fine scan at
+the largest cell → overview on ``galvo_apd_simple_mock_scan_setup.json``.
+
+**Scan a cell when it lights up (ROI dF/F, Advanced scan panel).** The shipped
+``roi_dff_triggered_apd_scan.json`` reacts to a change of signal on a camera
+image and scans exactly that cell's box with the APD, on the **Advanced** scan
+panel (NI-DAQ galvo). The chain: ``live`` camera → ``roi-dff`` (segments the
+cells **once** from the first ``reference_frames`` frames and freezes the mask;
+per cell F, the baseline F0 and dF/F, and a ``triggered`` flag) → ``pick``
+(rule ``max-column``, column ``dff``, where ``triggered``: the strongest
+triggered cell only) → gates ``triggered`` (at least one row), ``rest``
+(``min-interval``: at most one scan per ``seconds``) and ``budget``
+(``count-limit``: at most ``count`` scans per run) → ``transform`` (the camera
+→ scan calibration) → ``run-scan``.
+
+*Set up, step by step.*
+
+#. Have a calibration record in ``calibrations/`` that maps camera (row,
+   column) to scan micrometres (``source_frame`` ``detector:<camera>``,
+   ``target_frame`` ``scanner:galvo``) -- made in the Transform Calibration
+   panel (:ref:`transform-calibration`). Put its id in step ``tf`` (the shipped
+   id is ``cam_to_scan``). A box is mapped through the same transform by its
+   four corners; the scan rectangle is their axis-aligned bounding box, so with
+   a rotation or shear it is larger than the cell's own box, never smaller.
+#. Put your camera's name in the ``cam`` step and in ``dff`` → ``frame``
+   (``detector:<camera>``); the calibration must read that same frame.
+#. In ``scan``: ``source`` (the Advanced scan panel's name, ``Scan`` by
+   default), ``axes`` (the two scanner axes: column 0 = camera rows drives the
+   first, column 1 the second), ``lasers`` (the lasers the scan fires; they are
+   switched on in the panel's first line step and put back afterwards), and,
+   if you want to override the panel, ``pixel_um`` and ``dwell_s`` (0 keeps
+   the panel's own step and dwell -- the shipped document keeps them).
+#. The shipped roles are ``"(unchanged)"``: set the lasers, camera and scan
+   panel as the experiment needs before arming. To switch setup modes at arm
+   and stop instead, name them in ``roles``. In the Smart Pipeline panel, load
+   the document.
+#. **Dry run first.** Choose the *Validate* mode and arm. Everything runs --
+   segmentation, baselines, gates, transform -- but the scan action only
+   logs what it WOULD do: ``would scan ROI 7 (dff 0.52): centre/half-size um
+   Y=5.750+/-3.500, X=5.750+/-3.500`` or ``would SKIP ...: <reason>`` (the
+   event log's ``would`` line carries the whole plan: box in camera pixels and
+   scan micrometres, the padded and the clamped rectangle, the notes). Check on
+   a known bright cell that the rectangle lies where the cell is -- that
+   validates the transform -- and tune ``threshold`` against the logged dF/F of
+   resting cells. No laser fires and no panel field changes.
+#. Arm in *Experiment*. Scans are started automatically: keep ``budget`` low
+   for the first run.
+
+*Your ROIs (the panel's ROIs box).* The box is shown only for a pipeline
+whose ``roi-dff`` step measures a segmented or a file mask; a pipeline that
+needs no ROIs -- a whole-frame threshold, a processor that finds its own
+points, ``roi-dff`` reading labels another step makes (``mask_source:
+input``) -- shows no ROIs box, and arming asks for no ROIs and no
+segmentation. Segmentation fails on real samples --
+dim, touching or out-of-focus cells, structured background -- so the ROIs are
+yours to see and fix before arming:
+
+* **Segment now** averages the next *Average frames* camera frames (the live
+  view of the pipeline's camera must be running) and segments them with the
+  settings under **Settings** (folded away; the form starts with the pipeline's
+  own): *Mask threshold* (otsu, triangle, yen, local, or manual with its value),
+  *Smooth σ*, *Min area*, *Fill holes* and *Drop ROIs on the border* -- the
+  form starts with the pipeline's own ``roi-dff`` settings. Drawn ROIs are
+  kept; the segmented ones are replaced.
+* The outlines and the id of every ROI are drawn on the live camera image
+  (*Show on image*); the summary line counts them (segmented / drawn).
+* **Draw:** *Rectangle*, *Ellipse* or *Polygon* (end a polygon with a double
+  click) on the camera image adds a ROI; it takes its pixels from a ROI under
+  it. The shape is mapped back through the live view's rotation and flips
+  (``displayRotation`` / ``displayFlipX`` / ``displayFlipY``) to the camera's
+  own pixels: a pixel is in the ROI when its centre is inside the shape.
+* Click a ROI on the image (or select it in the list) and **Delete selected**;
+  **Clear** removes all. Ids never change: deleting ROI 3 leaves 1, 2, 4; a new
+  ROI or a re-segmentation gets ids never used before -- the ids in the log,
+  the event files and the summary are these.
+* **Save…** / **Load…** a ROI set: ``<name>.tif`` (the labels) and
+  ``<name>.json`` (ids, where each came from, the drawn shapes, the camera's
+  frame size, binning and ROI offset, the region and stage position). Any
+  label image (``.tif``/``.npy``) loads too. The last set of each camera is kept
+  in ``smart_pipelines/rois/<camera>_current.tif`` and comes back at the next
+  start.
+* **Use these ROIs when arming** (on by default when there are ROIs): the
+  pipeline's ``roi-dff`` step measures exactly this set (it is armed with
+  ``mask_source: file`` on a copy saved with the run's records,
+  ``rois_R0_v<n>.tif`` -- the pipeline file is not changed). A set made on
+  another camera frame size, binning or ROI offset is refused at arm, with
+  what to do. Unchecked, the pipeline segments by itself at arm.
+* Editing the ROIs while armed takes effect at the next frame: ``roi-dff`` gets
+  the new set as a new generation (logged ``rois-changed``), so the baselines
+  start over and the run warms up again.
+
+*The ROI step (``roi-dff``).* ``mask_source``: ``segment`` (Otsu etc. on the
+average of the first ``reference_frames`` frames), ``input`` (labels wired in
+as second input on the first tick) or ``file`` (a ``.npy``/``.tif`` label
+image); the mask is frozen -- change ``generation`` or re-arm to start over,
+and a frame of another shape or pixel grid resets it with a message. ``F`` is
+the ``mean`` (or ``median``) of the cell's pixels minus the ``background``
+(none, a constant, or the mean/percentile of the pixels outside all cells).
+``baseline``: ``first-n`` (mean of the first ``baseline_frames`` frames, fixed),
+``running-median`` / ``running-percentile`` (over the last N frames excluding
+the newest ``baseline_exclude_frames``) or ``ema`` (time constant
+``ema_tau_frames``, frozen while the cell is above threshold). dF/F = (F -
+F0) / F0; a cell with F0 at or below ``min_f0`` is invalid and never
+triggers. A cell triggers after ``min_consecutive`` frames at or above
+``threshold`` and then rests for ``refractory_frames`` / ``refractory_s``.
+With ``refractory_after`` ``action`` (the default) only a cell the pipeline
+acted on rests -- the one scanned, or skipped by the scan -- counted from the
+frame that triggered it; the other cells that triggered on the same frame stay
+eligible, so a cell still above threshold is scanned next, as soon as the
+``rest`` gate's interval allows. ``trigger`` makes every cell that triggers
+rest, acted on or not (the earlier rule).
+Nothing triggers during warm-up (the result says ``warming up, n of N``).
+
+*The scan rectangle (``run-scan`` on box points).* The box is padded by
+``margin_um`` plus ``margin_frac`` of its length on each side, raised/cut to
+``min_size_um`` / ``max_size_um``, and made a whole number of the panel's
+steps (rounded up). The scanner range of each axis is ``range_um`` if given,
+else the positioner's ``minVolt`` / ``maxVolt`` times its ``conversionFactor``
+(narrowed by ``range_inset_um`` -- keep an inset for the galvo's turnaround).
+A box partly outside is clipped and the clip is logged; a box whose centre is
+outside, or of which less than ``min_overlap`` of the padded area is inside,
+is **skipped** with the reason logged and nothing is started. A trigger that
+finds the scan panel busy -- a scan running (yours, started from the panel),
+a Stop still taking the devices down, a run held between repeats -- waits up
+to 1 s for it and is otherwise skipped the same way (``the scan panel 'Scan'
+is busy: a scan is running``); the panel's scan is not disturbed. A trigger
+whose every target is skipped uses neither the scan budget nor the interval:
+the gates its frame opened (``rest``, ``budget``) are given back (logged as
+``gates-given-back``), so the next cell that triggers is scanned at once; a
+Validate run plans the same. After the
+scan the panel's centre, size, step, dwell and laser line steps are put back
+(``restore``).
+
+*What is recorded.* Every trigger is in the event log: the ``started`` line
+holds the picked row (ROI label, ``dff``, ``F``, ``F0``, the box in camera
+pixels as ``src_bbox_*`` and in scan micrometres as ``bbox_*``) and the
+transform (id, type and, when its record states one, the calibration
+residual); the ``done`` line holds the scan summary (centre, size, pixels,
+lasers, notes) and the latencies of the action. Save the log from the panel.
+
+*The triggered scan is saved.* In *Experiment* every scan the pipeline
+starts is recorded, with nothing to set: ``run-scan`` (``save`` on, the
+default) starts it as a **Scan once** recording of the setup's scan-driven
+detectors (the APDs) -- the Recording panel's own transaction, so the writer
+is armed before the scan starts and the file is an ordinary ImSwitch
+recording (HDF5, the scan geometry and the setup's attributes) that ImProcess
+and *Load parameters from file* open like any other. The files go to
+``<Recording panel folder>/smart_pipeline/<YYYYmmdd-HHMMSS>_<pipeline>/``, one
+per event, named ``event0001_R0_roi12_rec_APD.hdf5`` (event number, region,
+ROI label). The Recording panel's own folder, name and format settings are
+not changed. Each file's ``APD`` group carries the event as
+``SmartPipeline:event:*`` attributes: ``roi_label`` and ``roi_id``
+(``R<region>-<label>``), ``dff``, ``F``, ``F0``, ``area_px``, the box in
+camera pixels (``bbox_camera_px``) and in scan µm (``bbox_scan_um``), the
+scanned centre/size/step and lasers, ``transform_id``, ``transform`` and
+``transform_residual``, the wall-clock times ``frame_wall`` (the camera frame
+that triggered), ``decision_wall``, ``scan_start_wall`` and ``scan_end_wall``,
+the action's latencies (``latency_s``) and ``stage_position_um`` (the stage
+positioners at the trigger); ``SmartPipeline:pipeline`` and
+``SmartPipeline:run_folder`` name the run. Arming in Experiment is refused
+when the files could not be written (no Recording panel, no scan-driven
+detector, a folder that cannot be made or written, less than 200 MB free); a
+Validate run arms and shows the same reasons as a note, and saves nothing (its
+``would`` line says where an Experiment run would save). A scan that cannot be
+recorded is not started, and the pipeline stops with the reason: it never
+goes on firing scans that are not saved. Set ``save`` to false on the
+``run-scan`` step to scan without saving. The leaves the etSTED route also
+writes (as ``EtSTED:<leaf>``) have the same names and formats here, so one
+reader handles both: ``route`` (``smart-pipeline``), ``event_index``,
+``session_id`` (the run folder's name), ``event_coords_px`` with
+``event_coords_order`` ``column,row`` (the centre of the ROI's box),
+``scan_center_um`` and ``scan_axes``, ``pipeline_name``, ``transform_name``,
+``trigger_frame_time_utc``, ``scan_start_time_utc`` and ``scan_end_time_utc``
+(ISO-8601 UTC).
+
+*Everything around an event, and the run.* Next to the scans, in the same run
+folder, written off the GUI and engine threads (a failed write is logged as
+``records: save-failed`` and never stops the run):
+
+* ``pipeline.json`` -- the document as armed; ``run.json`` -- the run's header
+  (pipeline, camera and its pixel grid, scan detectors, the transforms with
+  their records, the stage position at arm, the region);
+* ``event0001_R0_roi12_context.h5`` per event: ``camera/frames`` -- the 5
+  camera frames before the trigger, the frame that triggered and the first 5
+  after the scan, with ``sequence``, ``wall_time`` and ``role``
+  (``pre``/``trigger``/``post``); ``rois/labels`` -- the frozen mask;
+  ``rois/table`` -- label, area, centroid and box in camera pixels and the
+  last F, F0, dF/F; ``traces/F``, ``F0``, ``dff`` -- every ROI's history up to
+  the event (the last 1000 frames, ``frame``/``t`` per row, ``label`` per
+  column); the event and the transform as attributes;
+* ``summary.csv`` / ``summary.json`` -- one row per scanned, skipped or failed
+  trigger: time, status, event, region, ROI id and label, dF/F, F, F0, the
+  ROI's camera centroid, the scan centre and size, the stage position, the
+  reason, the file names;
+* ``region_R0.h5`` (at Stop) -- the region's ROI set: mask, table and how
+  often each ROI triggered, was scanned or skipped, with the stage position
+  and the run header. A tiled run will write one per region.
+
+**Calibrations.** A ``transform`` step names a file in ``calibrations/`` in
+your ImSwitch folder: one JSON per transform, ``"type"`` ``identity``,
+``scale-flip`` (a pixel size per axis, an origin, swap, invert, offset, and
+``relative`` for a displacement) or ``polynomial3`` (etSTED's 20-coefficient
+polynomial with the setup's swap/invert flags; the etSTED calibration
+procedure writes one of these next to its own files). ``source_frame`` and
+``target_frame`` say what it reads and writes (``detector:<name>``,
+``stage:<name>``, ``scanner:<name>``); an optional ``calibrated_on`` records
+the detector grid (shape, binning, ROI offset) the calibration was made on,
+and arming on a different grid is refused. A file of type
+``spatial-transform`` points at a record of the shared transform module
+(``"path": "transforms/<id>.json"``, relative to ``calibrations/``) -- what
+the Transform Calibration panel (below) saves under an id.
+
+.. _transform-calibration:
+.. _bead-calibration:
+
+**Transform Calibration panel: camera → scan from beads, and other
+calibrations.** One panel calibrates the map between two images: a camera
+and a point scan (the map from camera pixels to the Advanced scan's centre
+coordinates that the ROI dF/F pipeline's ``tf`` step needs), two cameras, a
+camera and an SLM pattern. It is in **View → Add panel… → Transform
+Calibration** on any setup (``TransformCalibration`` in a setup's
+``availableWidgets`` docks it at startup; without the Image panel the
+calibrations from files still work, only live *Snap* and *Apply* are off).
+It replaces the former **Hardware → Camera → scan calibration…** window.
+
+The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
+*Transform* (model, fit, result, checks) → *Save / use*.
+
+#. *Bead sample.* Sparse (beads a few µm apart), random -- not a grid or rows,
+   which are refused as ambiguous -- visible in both channels and not
+   saturated. Same stage position and focus for both images.
+#. *Camera file.* Recording panel, File format HDF5 (or Zarr), select the
+   camera, **Snap** (or record a few frames: they are averaged). Use the
+   camera ROI and binning of the experiment.
+#. *APD file.* Set the Advanced scan as for the experiment -- the same scan
+   axes, step, dwell and **phase delay** -- over the beads; Recording panel,
+   select the APD, **Scan once**, Record. The scan may cover only part of
+   the camera field.
+#. *Load them.* **Load moving image… → File…** for the camera file and **Load
+   reference image… → File…** for the APD file (**Zarr recording (folder)…**
+   for a Zarr store); plain images (TIFF, NPY, PNG) load too, and **Snap**
+   takes the current live image when the Image panel is there. Each slot shows
+   a thumbnail, the coordinates the image brings (*pixels* for a camera, *Y, X
+   in µm* for a scan: its recorded scan geometry), a detector choice when the
+   file holds several, for a scan the **Fast axis** choice (auto, swept,
+   stepped: it only matters when the scan length is not a whole number of
+   steps), and under **Details** what the file holds -- time, setup, for the
+   camera the frame, ROI offset, binning, pixel size, exposure, frames
+   averaged and counts, for the scan the axes, field, step, centre, pixels,
+   dwell, phase delay, scan panel and lasers. Warnings say when the files come
+   from different setups or another setup than the one running, when the
+   camera's current ROI or binning differs from the recorded one (the
+   pipeline would then refuse the calibration), when pixels are saturated,
+   when the scan is not an Advanced "Scan once" recording, when a scan sits in
+   the Moving slot, and when both are camera recordings (pixels to pixels).
+   A scan Reference selects the **Beads** method, the **Auto** model and a
+   0.25 µm residual limit (unless you chose otherwise).
+#. *Beads (automatic).* **Localize + fit** finds the beads in both images,
+   pairs them without an approximate transform (any rotation, mirror, scale,
+   partial overlap; regular patterns refused) and fits the model, in the
+   background (**Cancel** drops it). The Moving pixels are mapped into the
+   Reference's coordinates: scan µm for a scan Reference. **Inspect / tune…**
+   shows the detections and pairs per image and lets you change the
+   detection (threshold, spot size, *Measure the PSF*) and the pairing.
+   **Model** *Auto* is a similarity (rotation, one scale, mirror or not)
+   unless a full affine lowers the residual significantly (F-test p < 0.01,
+   ≥ 10 % lower RMS, ≥ 10 pairs); any model of the transform module can be
+   chosen instead.
+#. *Manual point pairs (the backup).* Method **Manual point pairs (click)**,
+   **Pick points…**: both images side by side (scroll to zoom, drag to pan).
+   Click a feature in one image, then the same feature in the other; the pair
+   is numbered in both. Clicks snap to the brightness centre of the spot
+   under them (on by default, within 3 px; untick to place them exactly). The
+   table lists the pairs with **Delete**, **Up** / **Down**, **Undo** (Ctrl+Z)
+   and **Clear all**. As soon as there are enough pairs for the model the fit
+   is redone after every click: each pair's residual and its *leave-one-out*
+   residual (where its Moving point lands when the transform is fitted to the
+   *other* pairs) are shown, and a pair the others agree without is marked in
+   red -- a bad click. Minimum pairs: translation 1; rigid, similarity (with or
+   without mirror) and Auto 2; affine 3; polynomial 6 / 10 / 15 (degree
+   2 / 3 / 4); residuals mean something from one pair more. Points on a line
+   are refused for an affine or polynomial (the shear across the line is
+   undetermined), and two clicks on one spot for any model, with the reason.
+   The pairs are fitted by least squares over every pair (no outlier
+   rejection: with a handful of clicks every one counts).
+#. *Read the result.* *Accepted* or *Refused* (residuals above the limit:
+   nothing can be saved) with the pairs, residual RMS and maximum (nm for a
+   scan Reference), rotation, mirror, scale (µm per camera pixel, compared
+   with the camera's configured pixel size), translation, the model and why,
+   the matrix and the warnings. **QC figure** (both images with the pairs
+   numbered, the residual vectors magnified, their histogram), **Copy
+   report**, **Verify…** (another pair of files of the same bead field
+   localized with the same settings -- Beads for clicked pairs -- and each
+   Reference bead compared with the nearest mapped Moving bead: no fit; how
+   many match within 0.5 µm, their RMS, median, maximum and mean offset, and
+   whether the camera grid is the calibrated one), and **Predict** (where one
+   Moving pixel lands: for a scan Reference, the scan centre to enter in the
+   Advanced scan panel).
+#. *Save.* **Id** (``cam_to_scan`` for a scan Reference) and **Save**: an
+   existing id is replaced, kept under a dated id (``cam_to_scan_<date-time>``),
+   or the save is cancelled. It writes ``calibrations/transforms/<id>.json``
+   (the record), ``<id>_qc.png`` and ``<id>_report.txt`` next to it, and
+   ``calibrations/<id>.json``, the pipeline entry -- a ``spatial-transform``
+   from ``detector:<camera>`` to ``scanner:galvo`` (to ``detector:<reference>``
+   for two cameras) -- which a ``transform`` step names by ``<id>``. When the
+   frames are not known (two plain image files) the record is saved without a
+   pipeline entry and the result says so. **Save as file…** writes the record
+   anywhere (JSON or HDF5) without a pipeline entry; **Load…** reads any
+   record back (the bead window's ``cam_to_scan``, earlier panel saves).
+#. *Or from a script or a terminal.* Run ``scripts/workflows/smart/01_bead_calibration_camera_to_scan.py``
+   (edit the two file names), or in a terminal
+   ``python -m imswitch.imcontrol.model.bead_calibration CAMERA.h5 APD.hdf5``
+   (``--id`` sets the id, default ``cam_to_scan``; ``--camera-detector`` /
+   ``--scan-detector`` pick a detector in a file that holds several; ``--help``
+   for the rest). Same detection, pairing, model choice and files as the
+   panel's Beads method.
+#. *Validate on the rig before trusting it.* **Verify…** (or
+   ``python -m imswitch.imcontrol.model.bead_calibration verify cam_to_scan CAM2.h5 APD2.hdf5``)
+   on a *second* bead field; **Predict** a camera pixel (``... predict
+   cam_to_scan ROW COL``), enter the centre in the Advanced scan panel and scan
+   by hand -- the bead at that pixel must be in the centre. Then run the
+   pipeline in *Validate* mode and check that the ``would scan ROI ...``
+   rectangles lie on the cells.
+
+*Spot size.* Bead detection does not need a PSF: the spot scale is estimated
+from the brightest beads (the scale at which a Laplacian-of-Gaussian responds
+most), each bead's centre comes from a Gaussian fit, and beads much wider than
+the median (aggregates) are left out. *Measure the PSF* (Inspect / tune…,
+advanced) fits the brightest beads first and judges widths against that; on
+the mock bead recordings both give the same beads and the same transform.
+
+*Conventions.* Input: camera (row, column) pixels, integer = pixel centre,
+``(0, 0)`` the first pixel of the frame as delivered (the ROI, binned).
+Output: µm in the Advanced scan's centre coordinates (``axis_centerpos``) of
+the two scanned positioners, in the order the record's ``target_axes`` says:
+the positioner whose physical axis is Y first, then X
+(``ScanStage:scan_axis_physical``; without it, slow axis then fast). With X
+fast and Y slow that is ``["Y", "X"]`` -- set the ``run-scan`` step's
+``axes`` to exactly that list (the report prints it). APD pixels are turned
+into µm with the recorded scan geometry: rows are the slow axis, columns the
+fast one, pixel ``j`` at ``first + j × step`` -- the rule the live scan frames
+and the ``scan-geometry`` transform use. The fitted model is a similarity
+(rotation, one scale, mirror or not) unless a full affine lowers the
+residual significantly (F-test p < 0.01, ≥ 10 % lower RMS, ≥ 10 beads).
+
+*Valid for.* That camera ROI and binning (arming on another grid is refused)
+and that scan configuration: a phase delay shifts the APD image along the
+fast axis and the calibration absorbs it as a translation, so recalibrate
+after changing it. Not modelled: the stage position (calibrate and image
+without moving the stage between them, or recalibrate), field distortion,
+chromatic shift between the two channels, z.
+
+
+**Using an etSTED analysis pipeline in a smart pipeline.** The ``etsted-pipeline``
+step (*Spots and points*) runs a file from etSTED's ``analysis_pipelines``
+folder on every frame -- the very function etSTED would call, with the
+arguments etSTED would give it -- and publishes its detections as points in
+the camera's pixels, so a ``pick``, the gates, a ``transform`` and ``run-scan``
+take them like those of any other step. Nothing in the file is rewritten: any
+file etSTED's panel accepts works here. The shipped ``etsted_dff_event.json``
+is ``dff_event`` (a local rise in dF/F, the one analysis pipeline that ships
+with ImSwitch) run this way, scanning the strongest event.
+
+*Operating the shipped pipeline.*
+
+#. Load ``smart_pipelines/etsted_dff_event.json`` in the Smart Pipeline panel.
+   Put your camera in the ``cam`` step and in ``etsted`` → ``frame``
+   (``detector:<camera>``), your camera → scan calibration in ``tf`` (for a
+   demonstration set ``tf`` to ``identity``: the camera pixel numbers are then
+   used as they are), and the two scanner axes in ``scan`` → ``axes``.
+#. Set the widefield laser, the camera and the Advanced scan panel (size,
+   pixel size, dwell, laser lines) as for etSTED. The scan step takes no size of
+   its own: like etSTED it recentres the panel's current scan on the event.
+#. The *Parameters* box shows the pipeline's parameters (*dF/F threshold*,
+   binning, baseline, ...), the *Cooldown* and *Max. scans per run*; they can
+   be changed while armed.
+#. Arm in *Validate*: the log says ``would run-scan to (y=..., x=...)`` at each
+   event and nothing scans; check the position, tune the threshold against a
+   quiet sample, then arm in *Experiment*. Every scan is saved as a
+   scan-once recording per event.
+
+*Your own pipeline files.*
+
+* **Where the file goes.** ``<ImSwitchConfig>/imcontrol_etsted/analysis_pipelines/<name>.py``,
+  defining ``<name>(img, prev_frames, binary_mask, testmode, exinfo, <numeric
+  parameters>)``, as for etSTED (so a file you use there is already in the
+  right place). etSNOUTY's and etMonalisa's folders (``imcontrol_etsnouty``,
+  ``imcontrol_etmonalisa``) are read the same way: their pipelines are called
+  with the same arguments (etMonalisa is etSTED's controller; etSNOUTY's
+  differs only after a scan, where it keeps ``exinfo`` and the previous frames
+  and only restarts the frame count: ``after_scan`` ``restart-count``, and it
+  does not use the positions to place its scan); choose ``folder`` in the step. A path to a ``.py``
+  file also works as ``pipeline``.
+* **Check it in one line**, before arming anything::
+
+     python -m imswitch.improcess.processors.etsted_pipeline my_pipeline
+     python -m imswitch.improcess.processors.etsted_pipeline C:/path/my_pipeline.py --shape 512x512
+     python -m imswitch.improcess.processors.etsted_pipeline --folder etsnouty name
+
+  It reads the signature, loads the file with the runner etSTED's panel uses,
+  prints the parameters the step will show (with the help from the file's
+  docstring) and runs it on a few synthetic frames, in experiment and in test
+  mode, naming file and line of an error. The exit code is 1 when anything is
+  wrong.
+* **Picking it.** In the Smart Pipeline designer add an *etSTED analysis
+  pipeline* step and type the ``pipeline`` name; its numeric parameters then
+  appear in the step's form, one field each, with the signature's defaults
+  (0 where there is none, as in etSTED's panel). Right-click one for *Expose as
+  control…* and it is in the panel's *Parameters* box. In a file: a step
+  parameter of the same name (``"dff_threshold": 0.5``) and a control with
+  target ``etsted.dff_threshold``. A parameter whose name is also one of the
+  step's own settings (``mask``, ``frame``, ...) is given in ``params``
+  (``{"mask": 3}``) and cannot be a control. Only numbers (and flags) can be
+  parameters, as in etSTED.
+* **Trust.** The file is run with your privileges, like the Python step and
+  like etSTED's panel: use files you trust. It is read once per arm (and again
+  if it changes on disk while armed); the designer and the panel read the
+  signature without running it.
+
+*What the step passes to the pipeline (what etSTED does).* ``img``: the camera
+frame; ``prev_frames``: a deque of the last ``prev_frames`` (10) frames, oldest
+first, without the current one; ``binary_mask``: ``None``, or the boolean array
+of ``mask`` = ``input`` (a second input: labels or a mask image, non-zero =
+inside) or ``file`` (``.npy`` / ``.tif``; etSTED's own recorded mask lives only
+in the panel's memory and cannot be reused); ``testmode``: the step's
+``testmode`` (etSTED passes True in Visualize and Validate; with it on, the
+pipeline's analysis image is the step's second output ``analysis``);
+``exinfo``: what the pipeline returned last time (``None`` the first time);
+then the numeric parameters as floats in signature order. The first
+``ignore_frames`` (6) frames after arming and after each triggered scan are run
+but report nothing. After a triggered scan etSTED clears ``exinfo`` and the
+previous frames; so does the step (``after_scan`` ``reset``): the engine tells it
+when a scan has started and when it has ended, it does not call the pipeline
+while the scan runs, and the first frame after it starts afresh. A Validate or
+Visualize run starts nothing and resets nothing (as in etSTED). The state is
+discarded at every arm.
+
+*Coordinates.* A pipeline returns rows of ``(column, row)`` of the full frame,
+strongest first. The step publishes ``(row, column)`` in the camera's frame,
+integer = pixel centre (the smart pipeline's convention), so it subtracts
+``coord_offset_px`` (0.5) from both: ``dff_event`` reports the centre of a
+binned pixel with the first pixel's centre at 0.5 (``(j + 0.5) * bin_px``). A
+pipeline that returns plain array indices needs ``coord_offset_px`` 0. The
+pipeline's own numbers stay in the point's ``etsted_c1`` (column) and
+``etsted_c2`` (row) columns, and in the event log. The camera → scan calibration
+of the transform step is the same one you would use for any other camera
+points; an etSTED calibration (the 20 coefficients of ``transform_pipelines``)
+becomes one with ``imswitch.imcontrol.model.smartpipeline.calibrations.et_polynomial``
+(a calibration made in the etSTED panel is saved so, too, in ``calibrations/``
+as ``etsted_<name>``, mapping ``detector:<camera>`` into the frame
+``scanner:etSTED``: name that id in ``tf`` and that frame in the ``scan`` step's
+``frame``, with ``axes`` ``["Y", "X"]``).
+
+*What differs from etSTED.*
+
+* The cooldown is the gate ``rest`` with ``from_end``: counted from the end of
+  the previous scan, as etSTED's. *Max. scans* is the gate ``budget`` (a count of
+  at least 1; etSTED's 0 = unlimited has no equivalent: use a large number).
+* etSTED scans the first row and logs the others; the pipeline here keeps the
+  first (``pick`` ``first``, ``run-scan`` ``points: first``); all rows are on
+  the step's output, in the event log, and in ``etsted_c1`` / ``etsted_c2``.
+* The fast-axis shift option of etSTED's transform, the *Test mode* check box
+  of etSNOUTY and the analysis-image window are not reproduced: the analysis
+  image is the ``analysis`` output (set ``testmode`` on the step).
+* A frame the camera delivered while the scan was running is dropped, as
+  etSTED never saw one; the ``(unchanged)`` roles replace etSTED's fast-laser
+  selection (set the widefield laser before arming, or name setup modes for
+  ``scouting`` and ``idle``).
+* No recording of a *binary mask* in the pipeline: use ``mask: file`` or
+  ``input``.
+
+
 Alignment tools
 ===============
 
@@ -1622,8 +2917,14 @@ Similar to the axial tool but along a single axis (x or y).
 uLenses tool
 ------------
 
-Displays an array of points with a user-defined periodicity on top of
-the image.
+Displays an array of points on top of the image. During validation the
+**Localization method** selector can switch between the historical axis-aligned
+localizer and the experimental tilted/staggered finite-grid localizer. The grid
+mode first tries to infer the finite grid size automatically; switch **Grid
+size** to **Manual** and supply ``Nx``/``Ny`` when the automatic topology
+inference is ambiguous. The image pixel size is read from the current detector
+calibration (including camera binning) when available, with manual entry kept as
+a fallback.
 
 .. image:: ./images/auto/ULensesWidget.png
    :align: center
@@ -1660,6 +2961,78 @@ next to it (Gaussian, donut, exponential, sine, …) to the displayed image;
 .. image:: ./images/auto/BeadRecWidget.png
    :align: center
    :width: 600px
+
+
+Live reconstruction tool
+------------------------
+
+Runs an ImProcess reconstructor on the frames as they are acquired, with no
+recording in between, and shows the result as it forms.  The
+**Reconstructor** picker offers the reconstructors named in the setup's
+``processing`` block (**Load…** adds any other one ImProcess knows), and the
+reconstructor's own parameters appear below it, exactly as in ImProcess.
+Pick the **Detector** to reconstruct from and a **Mode**:
+
+* **During scans** reconstructs each scan while it runs.  The tool arms the
+  detector and its frame queue when the scan is about to start, so no frame
+  is missed (a point detector, whose volume arrives once per scan, is set up
+  once the scan is built), reads the scan's geometry and acquisition layout
+  from the scan controller, and describes the stream with the same metadata
+  a recording would carry.  A reconstructor that streams (MoNaLISA fast
+  Gauss, the SMLM localizer, View only) updates several times per scan; any
+  other reconstructs once per complete scan stack, as soon as the stack is
+  in.  Switching **Live** on while a scan is already running starts at that
+  scan's next iteration or at the next scan, never in the middle of one: the
+  stacks are counted from the first frame the tool sees.
+* **Free-running** reconstructs the detector stream in chunks of **Frames
+  per update** frames until **Live** is switched off, for reconstructors
+  that do not need whole scan stacks.
+
+**Use displayed orientation** hands the reconstructor the frames as the
+viewer shows them (the detector's display rotation and flips applied)
+instead of as a recording stores them.  **Show in** puts the result in the
+main viewer as a layer named ``Recon: …`` that is updated in place (only the
+latest plane, unless **Full N-D layer** is ticked, in which case napari adds
+sliders for the other axes), or in the panel's own image view.  To look at
+a volume in the viewer's 3D mode, tick **Full N-D layer**: the latest-plane
+layer is flat, and 3D mode shows it as a single plane.  **Keep result after
+run** leaves the layer in the viewer once the run has ended; **Clear**
+removes it, and the raw frames kept with it.
+
+Tick **Live** to start.  The status line reports frames received, stacks
+reconstructed and, should the reconstruction fall behind the acquisition,
+frames lost: a live preview drops frames rather than stopping the
+acquisition, and a run that lost frames is reported as incomplete.  A
+recording running at the same time is unaffected; it reads its own frame
+queue.  Recording with **Save in memory for reconstruction** alongside is
+the way to keep the full data: the live tool shows the reconstruction as it
+forms, and the finished recording reaches ImProcess the moment it ends (see
+:doc:`improcess`, *Data ingest*).
+
+The reconstruction consumes the frames: once a stack is reconstructed its
+raw frames are gone, and a scan that was not recorded leaves no data behind.
+**Keep raw frames** changes that for the run at hand.  The tool then keeps
+the frames of the latest stack (one scan, or one free-running update) in
+RAM, at most two stacks of frames at a time, and the status line says how
+much is held and, at the end, how many frames were kept.  Once the run has
+ended, **Save raw data and reconstruction…** writes them: the raw frames as
+an ImSwitch HDF5 recording (the same detector group, metadata and
+acquisition layout a recording of that scan would carry, so ImProcess and
+Fiji open it like any other), at the path chosen in the dialog, and the
+reconstruction next to it with a ``_recon`` suffix, as OME-TIFF when the
+result supports it.  The dialog starts in today's recordings folder.
+
+**Send to ImProcess** adds the reconstruction shown here to ImProcess's
+result list, where it can be processed, measured and saved like a result
+ImProcess made itself; ImProcess must be loaded.  After the run the result
+object itself is handed over; during a run a snapshot of it goes instead,
+so the entry in ImProcess does not keep changing.
+
+A MoNaLISA run localizes the illumination grid afresh on the sum of its
+first scan, every run; it never reuses the values in the **Pattern** fields
+or a previous run's grid.  The status line reports the grid found, and the
+**Pattern** fields show it; here they are for display only.  See
+:doc:`improcess`, *MoNaLISA fast-Gauss mode*.
 
 
 Scripting

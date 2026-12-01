@@ -288,7 +288,7 @@ def test_non_object_top_level_is_passed_through():
 
 def _shippedSetups():
     root = Path(configfiletools.__file__).resolve().parents[2] / '_data' / 'user_defaults' / 'imcontrol_setups'
-    return sorted(root.glob('*.json'))
+    return sorted(root.rglob('*.json'))
 
 
 @pytest.mark.parametrize('path', _shippedSetups(), ids=lambda path: path.name)

@@ -6,12 +6,23 @@ from ..basecontrollers import (
     StatefulComponentMixin,
 )
 from ..display_transform import (
-    apply_display_transform, display_transform_from_properties, sum_axes_for_display,
+    TransformedVolume, display_transform_from_properties,
+    sum_axes_for_display,
 )
-from imswitch.imcontrol.model.scan_frame import DisplayedScanGeometry, frame_geometry_of
+from imswitch.imcontrol.model.scan_frame import (
+    DisplayedScanGeometry, frame_geometry_of, live_plane_of,
+)
+from imswitch.imcontrol.model.live_layers import DEFAULT_SNAPSHOT_WARN_MB, LiveLayerModel
+from imswitch.imcommon.model import APIExport
+from imswitch.imcontrol.model.managers._scan_execution import (
+    EXCLUDED_KEY, PARTICIPANTS_KEY, ScanExecutionCoordinator,
+)
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.contrast import filled_auto_levels
 import numpy as np
 import re
+from typing import Optional
+from qtpy import QtCore
 
 class ImageController(LiveUpdatedController, StatefulComponentMixin):
     """ Linked to ImageWidget."""
@@ -26,6 +37,8 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         super().__init__(*args, **kwargs)
 
         self.__logger = initLogger(self, tryInheritParent=True)
+        self.__pendingResultLayers = {}
+        self.__resultRenderScheduled = False
         getWidgetStatePersistence().register('Image', self)
         self._shownScanGeometry = {}   # detector -> DisplayedScanGeometry or None
         # The view's sum over the frames' extra dimensions (line steps, z,
@@ -47,14 +60,30 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._lastShape = self._master.detectorsManager.execOnCurrent(lambda c: c.shape)
         self._shouldResetView = False
 
-        liveNames = self._master.detectorsManager.getAllDeviceNames(
-            lambda c: c.forAcquisition
-        )
-        self._widget.setLiveViewLayers(
-            liveNames,
-            {name: getattr(self._master.detectorsManager[name], 'colormap', None)
-             for name in liveNames},
-        )
+        # Which detectors have a live layer: none until they deliver a frame
+        # (or, with the setup's viewer.layerPerDetector, all from the start).
+        self._liveLayers = self._makeLiveLayerModel()
+        if hasattr(self._widget, 'setKnownDetectors'):
+            self._widget.setKnownDetectors(list(self._liveLayers.records))
+        # The colormap each detector's live layer starts with (``colormap`` in
+        # the setup file); layers are made later, so the widget is told now.
+        if hasattr(self._widget, 'setDefaultColormaps'):
+            self._widget.setDefaultColormaps({
+                name: getattr(self._master.detectorsManager[name], 'colormap', None)
+                for name in self._master.detectorsManager.getAllDeviceNames()})
+        self._widget.setLiveViewLayers(self._liveLayers.initialLayers())
+        liveLayers = getattr(self._widget, 'liveLayers', None)
+        if liveLayers is not None:
+            liveLayers.partialOf = self._liveLayers.isPartial
+        for signalName, slot in (('sigFollowToggled', self._onFollowToggled),
+                                 ('sigUserMovedSlider', self._onUserMovedSlider),
+                                 ('sigLockRequested', self._onLockRequested),
+                                 ('sigRemoveStaleRequested', self.removeStaleLayers),
+                                 ('sigSnapshotAdded', self._onSnapshotAdded),
+                                 ('sigSnapshotRemoved', self._onSnapshotRemoved)):
+            signal = getattr(self._widget, signalName, None)
+            if signal is not None and hasattr(signal, 'connect'):
+                signal.connect(slot)
 
         # Connect CommunicationChannel signals
         self._commChannel.sigUpdateImage.connect(self.update)
@@ -65,6 +94,30 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._commChannel.sigUpsertStaticLayer.connect(self.upsertStaticLayer)
         self._commChannel.sigRemoveStaticLayer.connect(self.removeStaticLayer)
         self._commChannel.sigSetExposure.connect(lambda t: self.setExposure(t))
+        if hasattr(self._commChannel, 'sigResultLayersUpdated'):
+            self._commChannel.sigResultLayersUpdated.connect(self.resultLayersUpdated)
+            self._commChannel.sigResultLayersRemoved.connect(self.resultLayersRemoved)
+
+        # The scan lifecycle: which detectors a scan uses (a detector left out
+        # must not keep a stale stack and its slider), when a run starts (its
+        # scan-driven detectors are levelled on their first real frame, and
+        # the view follows the planes being written again), when it ends.
+        self._levelPending = set()
+        nidaqBuilt = getattr(getattr(self._master, 'nidaqManager', None), 'sigScanBuilt', None)
+        if nidaqBuilt is not None:
+            nidaqBuilt.connect(self._onNidaqScanBuilt)
+        # Every engine arms its iterations through the scan coordinator: its
+        # participants are known there, before the backend starts. The call
+        # comes on the arming thread; the viewer is touched on ours.
+        coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
+        if isinstance(coordinator, ScanExecutionCoordinator):
+            coordinator.addArmListener(self._onIterationArmed)
+        for signalName, slot in (('sigScanStarting', self._onScanRunStarting),
+                                 ('sigScanStarted', self._onScanIterationStarted),
+                                 ('sigScanEnded', self._onScanRunEnded)):
+            signal = getattr(self._commChannel, signalName, None)
+            if signal is not None:
+                signal.connect(slot)
 
         # Connect ModuleCommunicationChannel signals if available
         if self._moduleCommChannel is not None:
@@ -79,11 +132,12 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             )
 
         for detectorName in detectorNames:
-            if im is None:
-                im = self._widget.getImage(detectorName)
+            image = im if im is not None else self._widget.getImage(detectorName)
+            if image is None:
+                continue                      # no live layer (yet)
 
             # self._widget.setImageDisplayLevels(detectorName, *guitools.bestLevels(im))
-            self._widget.setImageDisplayLevels(detectorName, *guitools.minmaxLevels(im))
+            self._widget.setImageDisplayLevels(detectorName, *guitools.minmaxLevels(image))
 
     def addItemToVb(self, item):
         """ Add item from communication channel to viewbox."""
@@ -101,6 +155,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             # geometry (scan_frame.ScanFrame), and the geometry describes the
             # untransformed pixels anyway.
             geometry = frame_geometry_of(im)
+            published = im
             published_shape = tuple(np.shape(im))
             # The view's sum over extra dimensions, before the transform (the
             # transform acts on the image axes) and before the levels, so
@@ -108,11 +163,14 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             im, scale = sum_axes_for_display(
                 im, scale, self._summedAxesOf(detectorName, im, scale, isCurrentDetector))
             transform = self._getDisplayTransform(detectorName)
-            display_im, display_scale = apply_display_transform(
-                im,
-                scale,
-                transform,
-            )
+            plane = self._livePlaneOf(detectorName, published, published_shape, im)
+            # A stack being filled transforms only the planes written since
+            # the last frame (TransformedVolume); anything else as before.
+            volumes = self.__dict__.setdefault('_transformedVolumes', {})
+            volume = volumes.get(detectorName)
+            if volume is None:
+                volume = volumes[detectorName] = TransformedVolume()
+            display_im, display_scale = volume.apply(im, scale, transform, plane)
 
             if not init:
                 self.autoLevels([detectorName], display_im)
@@ -121,6 +179,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 DisplayedScanGeometry(geometry, transform, published_shape)
                 if geometry is not None else None
             )
+            model = self.__dict__.get('_liveLayers')
+            if model is not None:
+                actions = model.frame(detectorName, shape=np.shape(display_im),
+                                      scale=display_scale, plane=plane, geometry=shown)
+                self._applyLayerActions(actions)
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
             )
@@ -135,10 +198,268 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             # apply_display_transform). Without this an ROI drawn in pixel units
             # is mis-sized/shifted on cameras whose pixel size isn't 1 µm.
             if isCurrentDetector:
-                self._widget.setOverlayPixelScale(display_scale)
+                self._widget.setOverlayPixelScale(display_scale, detectorName)
 
             if not init or self._shouldResetView:
                 self.adjustFrame(shape=display_im.shape, instantResetView=True)
+
+            if hasattr(self._widget, 'followLivePlane'):
+                follow = plane if model is None else model.followPlane(detectorName)
+                self._widget.followLivePlane(detectorName, follow)
+            if detectorName in self.__dict__.get('_levelPending', ()):
+                self._levelFirstRealFrame(detectorName, display_im, plane)
+
+    # -- scans: the plane being written, the first frame's levels --------------
+
+    def _livePlaneOf(self, detectorName, published, publishedShape, shownImage):
+        """Where the scan writes in the shown image's leading axes (the index
+        the frame was published with, ``scan_frame.live_plane_of``), with the
+        summed axes taken out; None when there is nothing to follow."""
+        plane = live_plane_of(published)
+        if plane is None:
+            return None
+        try:
+            plane = tuple(int(v) for v in plane)
+        except (TypeError, ValueError):
+            return None
+        if len(plane) != max(0, len(publishedShape) - 2):
+            return None
+        told = self.__dict__.get('_toldAxes', {}).get(detectorName)
+        labels, summed = told if told is not None else ([], ())
+        if summed:
+            plane = tuple(i for i, label in zip(plane, labels) if label not in summed)
+        if len(plane) != max(0, np.ndim(shownImage) - 2):
+            return None
+        return plane
+
+    def _levelFirstRealFrame(self, detectorName, image, plane):
+        """Level a scan-driven detector once per run, on the first frame with
+        pixels in it (the empty frame published at build has none), from the
+        filled pixels of the plane being written -- not from the unfilled
+        zeros, and not again during the run: the levels are the user's after
+        that (Auto levels, the levels box)."""
+        sample = image
+        if plane:
+            try:
+                sample = np.asarray(image)[tuple(plane)]
+            except IndexError:
+                sample = image
+        levels = filled_auto_levels(sample)
+        if levels is None and sample is not image:
+            levels = filled_auto_levels(image)      # the plane is still empty
+        if levels is None:
+            return
+        self._levelPending.discard(detectorName)
+        self._widget.setImageDisplayLevels(detectorName, *levels)
+
+    def _scanDrivenDetectorNames(self):
+        """The acquisition detectors a scan drives (APD, PMT, Time Tagger)."""
+        model = self.__dict__.get('_liveLayers')
+        if model is not None:
+            return {name for name, record in model.records.items() if record.scanDriven}
+        return set()
+
+    def _onScanRunStarting(self):
+        self._levelPending = self._scanDrivenDetectorNames()
+        model = self.__dict__.get('_liveLayers')
+        if model is not None:
+            model.runStarting()
+            if hasattr(self._widget, 'setFollowChecked'):
+                self._widget.setFollowChecked(model.follow.on)
+
+    def _onScanRunEnded(self):
+        self._levelPending = set()
+        model = self.__dict__.get('_liveLayers')
+        if model is not None:
+            model.runEnded()
+
+    def _onNidaqScanBuilt(self, scanInfoDict, *_args):
+        """An NI-DAQ scan is built: its ``scanInfoDict`` names the detectors
+        taking part (or, failing that, the scan-driven ones left out)."""
+        if not isinstance(scanInfoDict, dict):
+            return
+        participants = scanInfoDict.get(PARTICIPANTS_KEY)
+        if participants is not None:
+            self._iterationParticipants(set(map(str, participants)))
+            return
+        excluded = scanInfoDict.get(EXCLUDED_KEY)
+        if excluded:
+            model = self.__dict__.get('_liveLayers')
+            known = set(model.records) if model is not None else set()
+            self._iterationParticipants(known - set(map(str, excluded)))
+
+    def closeEvent(self):
+        coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
+        if isinstance(coordinator, ScanExecutionCoordinator):
+            coordinator.removeArmListener(self._onIterationArmed)
+        super().closeEvent()
+
+    def _onIterationArmed(self, participants):
+        participants = set(map(str, participants))
+        self._invokeOnControllerThreadIfNeeded(
+            lambda: self._iterationParticipants(participants))
+
+    def _onScanIterationStarted(self):
+        """Any scan backend: the coordinator's active iteration knows its
+        participants by now. A fallback: the coordinator reports them at arm
+        already (_onIterationArmed), which for TriggerScope is the first
+        moment they are known -- it publishes ``sigScanBuilt`` before it arms,
+        without a scanInfoDict. The same set again changes nothing."""
+        coordinator = getattr(self._master, 'scanExecutionCoordinator', None)
+        if not isinstance(coordinator, ScanExecutionCoordinator):
+            return
+        token = coordinator.activeToken
+        participants = getattr(token, 'participants', None)
+        if participants is None:
+            return
+        self._iterationParticipants(set(map(str, participants)))
+
+    def _iterationParticipants(self, participants):
+        """The one input for a scan iteration's participants, whatever
+        reported them: participants get their layer, a detector left out is
+        made stale (reduced to the plane it shows, dimmed)."""
+        model = self.__dict__.get('_liveLayers')
+        if model is None:
+            return
+        self._applyLayerActions(model.iterationParticipants(participants))
+
+    def _applyLayerActions(self, actions):
+        if not actions or not hasattr(self._widget, 'applyLayerActions'):
+            return
+        for action, result in self._widget.applyLayerActions(actions):
+            if result is not None:
+                self._collapsed(action.detector, *result)
+        for action in actions:
+            if action.kind == 'remove':
+                self.__logger.info(
+                    f'{action.detector} is not in this scan: its live layer was removed')
+                self._forgetFrames(action.detector)
+        model = self.__dict__.get('_liveLayers')
+        if model is not None and hasattr(self._widget, 'setStaleCount'):
+            self._widget.setStaleCount(len(model.stale()))
+
+    def _collapsed(self, detectorName, oldShape, index):
+        self.__logger.info(
+            f'{detectorName} is not in this scan: its live layer {tuple(oldShape)} '
+            f'now shows only the plane it was showing, index {tuple(index)}, as 2-D '
+            f'(the rest of that stack is no longer in the viewer)'
+        )
+        self._forgetFrames(detectorName)
+
+    def _forgetFrames(self, detectorName):
+        """A detector's last stack must not come back through a Sum box, and
+        the pixels shown no longer carry that scan's geometry."""
+        self.__dict__.get('_lastFrames', {}).pop(detectorName, None)
+        self.__dict__.get('_toldAxes', {}).pop(detectorName, None)
+        if hasattr(self._widget, 'setSummableAxes'):
+            self._widget.setSummableAxes(detectorName, [], None)
+        if self._shownScanGeometry.get(detectorName) is not None:
+            self._shownScanGeometry[detectorName] = None
+            self._commChannel.sigScanGeometryShown.emit(detectorName, None)
+
+    # -- live layers: settings, follow, stale, locks -------------------------------
+
+    def _makeLiveLayerModel(self):
+        detectors = {}
+        for name in self._master.detectorsManager.getAllDeviceNames(
+                lambda c: c.forAcquisition):
+            try:
+                scanDriven = getattr(self._master.detectorsManager[name],
+                                     'isScanDriven', False) is True
+            except Exception:
+                scanDriven = False
+            detectors[name] = scanDriven
+        viewer = getattr(getattr(self, '_setupInfo', None), 'viewer', None)
+
+        def setting(key, default):
+            value = getattr(viewer, key, default)
+            return value if isinstance(value, type(default)) else default
+
+        return LiveLayerModel(
+            detectors,
+            layerPerDetector=setting('layerPerDetector', False),
+            removeStaleLayers=setting('removeStaleLayers', False),
+            snapshotWarnMB=setting('snapshotWarnMB', DEFAULT_SNAPSHOT_WARN_MB),
+            # Whether a camera is acquiring now: live view on and the camera
+            # ticked under "Acquire with", or a recording using it.
+            isAcquiring=getattr(self._master.detectorsManager, 'isDetectorLeased', None),
+        )
+
+    def _onFollowToggled(self, on):
+        model = self.__dict__.get('_liveLayers')
+        if model is not None:
+            model.userToggledFollow(on)
+
+    def _onUserMovedSlider(self):
+        model = self.__dict__.get('_liveLayers')
+        if model is not None and model.userMovedSlider():
+            self._widget.setFollowChecked(False)
+
+    def _onLockRequested(self):
+        selected = None
+        if hasattr(self._widget, 'selectedLiveDetector'):
+            selected = self._widget.selectedLiveDetector()
+        self.lockImage(selected)
+
+    def _onSnapshotAdded(self, info):
+        model = self.__dict__.get('_liveLayers')
+        if model is None:
+            return
+        warning = model.addSnapshot(info['name'], info['detector'], info['shape'],
+                                    info['nbytes'], info['partial'])
+        if warning:
+            self.__logger.warning(warning)
+
+    def _onSnapshotRemoved(self, name):
+        model = self.__dict__.get('_liveLayers')
+        if model is not None:
+            model.removeSnapshot(name)
+
+    @APIExport(runOnUIThread=True)
+    def lockImage(self, detectorName: Optional[str] = None) -> list:
+        """ Keep a copy of a live image as a layer of its own (Lock image).
+
+        ``detectorName`` names the detector; without it, every detector of the
+        running scan, or else every detector with a live image. Each lock is a
+        hidden, unprotected layer named ``<detector> (locked HH:MM:SS)`` under
+        the live layer, with the live layer's scale, scan geometry, colormap and
+        levels; one taken while a scan fills the image is marked partial in
+        its metadata. Returns the names of the locked layers. """
+        model = self.__dict__.get('_liveLayers')
+        if model is None:
+            return []
+        names = []
+        for name in model.lockCandidates(detectorName):
+            locked = self._widget.lockImage(name, partial=model.isPartial(name))
+            if locked is not None:
+                names.append(locked)
+        return names
+
+    @APIExport(runOnUIThread=True)
+    def getLockedImages(self) -> list:
+        """ The locked images in the viewer: one dict each (``name``,
+        ``detector``, ``taken``, ``partial``, ``shape``), oldest first. """
+        if not hasattr(self._widget, 'lockedImages'):
+            return []
+        return self._widget.lockedImages()
+
+    @APIExport(runOnUIThread=True)
+    def removeLockedImage(self, name: str) -> bool:
+        """ Delete the locked image layer ``name``; False when there is none. """
+        if not hasattr(self._widget, 'removeLockedImage'):
+            return False
+        return bool(self._widget.removeLockedImage(name))
+
+    @APIExport(runOnUIThread=True)
+    def removeStaleLayers(self) -> list:
+        """ Delete the dimmed live layers of detectors the last scan left out;
+        returns their detector names. They come back with their next frame. """
+        model = self.__dict__.get('_liveLayers')
+        if model is None:
+            return []
+        actions = model.removeStale()
+        self._applyLayerActions(actions)
+        return [action.detector for action in actions]
 
     def _axisLabels(self, detectorName, im):
         """What to call each dimension of a frame beyond its image, outermost
@@ -232,10 +553,49 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._widget.removeStaticLayer(name)
 
     def liveReconResultAvailable(self, name, image, scale):
-        """ Adds live reconstruction result to widget. """
-        self._widget.addStaticLayer(name, image, scale)
-        if self._shouldResetView:
-            self.adjustFrame(image.shape, instantResetView=True)
+        """A live result from ImProcess (module channel): one layer per name.
+
+        Routed through the result-layer path, so a stream of updates keeps
+        replacing the same layer instead of adding one per update.
+        """
+        kwargs = {'name': str(name)}
+        if scale is not None:
+            kwargs['scale'] = tuple(float(v) for v in scale)
+        self.resultLayersUpdated(f'ImProcess: {name}', [(np.asarray(image), kwargs, 'image')])
+
+    def resultLayersUpdated(self, jobName, layerData):
+        """Keep the newest layer data per job and draw once the event loop is free.
+
+        A producer that publishes faster than the viewer redraws must not
+        queue up redraws: only the latest data of each job is drawn.
+        """
+        self.__pendingResultLayers[jobName] = list(layerData or [])
+        if not self.__resultRenderScheduled:
+            self.__resultRenderScheduled = True
+            QtCore.QTimer.singleShot(0, self._renderPendingResultLayers)
+
+    def resultLayersRemoved(self, jobName):
+        self.__pendingResultLayers.pop(jobName, None)
+        self._widget.removeResultLayers(jobName)
+
+    def _renderPendingResultLayers(self):
+        self.__resultRenderScheduled = False
+        pending, self.__pendingResultLayers = self.__pendingResultLayers, {}
+        for jobName, layerData in pending.items():
+            try:
+                created = self._widget.setResultLayers(jobName, layerData)
+            except Exception:
+                self.__logger.error(
+                    f'Could not draw the result layers of {jobName!r}', exc_info=True
+                )
+                continue
+            # An empty viewer fits itself to the first thing shown in it, as
+            # it does for a snap; a viewer already showing a live view keeps
+            # the user's zoom.
+            if created and self.__dict__.get('_shouldResetView', False) and layerData:
+                shape = getattr(layerData[0][0], 'shape', None)
+                if shape is not None:
+                    self.adjustFrame(shape, instantResetView=True)
 
     def showImage(self, name, image, scale):
         """ A script's show(): the array in the layer called ``name``,

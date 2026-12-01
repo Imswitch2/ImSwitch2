@@ -205,8 +205,7 @@ class MockHamamatsu:
             else:
                 # Frames the camera took: their light acts on the sample
                 # (a switchable one switches) over the set exposure.
-                exposure = self._mock_exposure_s()
-                frames = [source.liveFrame((frame_y, frame_x), advance=True, exposure_s=exposure)
+                frames = [self._mock_live_frame(source, (frame_y, frame_x), advance=True)
                           for _ in range(num_frames)]
             return frames, (frame_x, frame_y)
 
@@ -216,6 +215,19 @@ class MockHamamatsu:
             frames.append(np.reshape(hc_data.getData(), (frame_y, frame_x)))
 
         return frames, (frame_x, frame_y)
+
+    def _mock_live_frame(self, source, shape, advance=False):
+        """A live frame from the frame source, told the exposure (and whether
+        the camera took it) when it takes them -- a stand-in source that
+        takes only the shape gets only the shape."""
+        import inspect
+        try:
+            parameters = inspect.signature(source.liveFrame).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if 'exposure_s' in parameters:
+            return source.liveFrame(shape, advance=advance, exposure_s=self._mock_exposure_s())
+        return source.liveFrame(shape)
 
     def _mock_exposure_s(self):
         """The set exposure in seconds, as the manager sets it; None (the
@@ -230,8 +242,7 @@ class MockHamamatsu:
     def getLast(self):
         frame_x, frame_y = self.frame_x, self.frame_y
         if self.mock_frame_source is not None:
-            return self.mock_frame_source.liveFrame((frame_y, frame_x),
-                                                    exposure_s=self._mock_exposure_s())
+            return self._mock_live_frame(self.mock_frame_source, (frame_y, frame_x))
         hc_data = HMockCamData(frame_x * frame_y, self.mock_data_max_value)
         return np.reshape(hc_data.getData(), (frame_y, frame_x))
 

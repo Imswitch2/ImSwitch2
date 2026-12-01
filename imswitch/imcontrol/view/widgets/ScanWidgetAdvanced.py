@@ -6,6 +6,8 @@ import numpy as np
 from qtpy.QtWidgets import QWidget, QCheckBox, QSpinBox, QGridLayout
 from qtpy import QtCore, QtWidgets
 from qtpy.QtCore import Signal
+from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .ScanWidgetBase import SuperScanWidget
 
@@ -183,7 +185,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
         self._pixelXAxisUnitCombo.setMaximumWidth(90)
         self._lastPixelPlotArgs = None
 
-        self.plotScanButton = guitools.BetterPushButton("Plot")
+        self.plotScanButton = guitools.BetterPushButton("Plot", icon=instrumentIcon('graph'))
         self.plotIncludeTTLBox = QtWidgets.QCheckBox("include TTL")
 
         # Scan progress: shown while a scan runs, unless switched off.
@@ -301,6 +303,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
         centerLabel = QtWidgets.QLabel("Center (µm)")
         scandimLabel = QtWidgets.QLabel("Scan dim")
         orderLabel = QtWidgets.QLabel("Order")
+        self.orderLabel = orderLabel
         orderLabel.setToolTip(AXIS_ORDER_TOOLTIP)
         for lab in (sizeLabel, stepLabel, pixelsLabel, centerLabel, scandimLabel, orderLabel):
             lab.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignBottom)
@@ -936,7 +939,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
     def getScanAxisOrder(self, positionerName):
         """``'forward'``, ``'serpentine'`` or ``'interleave:<k>'``."""
         orderPar = self.scanPar.get("order" + positionerName)
-        if orderPar is None or not orderPar.isEnabled():
+        if orderPar is None or not self._axisOrderAvailable or not orderPar.isEnabled():
             return 'forward'
         return orderPar.currentData() or 'forward'
 
@@ -945,18 +948,46 @@ class ScanWidgetAdvanced(SuperScanWidget):
         if orderPar is None:
             return
         order = str(order or 'forward')
+        if order != 'forward' and not self._axisOrderAvailable:
+            # No column to show it in and no engine to play it: forward.
+            self._orderLog().info(
+                "Scan order '%s' of axis %s is not played on this setup (%s); "
+                "scanning it forward.", order, positionerName, self._axisOrderNote)
+            order = 'forward'
         if orderPar.findData(order) < 0:
             orderPar.addItem(order.replace('interleave:', 'Interleave '), order)
         orderPar.setCurrentIndex(orderPar.findData(order))
 
+    #: Whether this setup can play an order other than forward. Until the
+    #: controller says otherwise the column is shown.
+    _axisOrderAvailable = True
+    _axisOrderNote = ''
+
+    def _orderLog(self):
+        if getattr(self, '_orderLogger', None) is None:
+            self._orderLogger = initLogger(self, instanceName='ScanWidgetAdvanced')
+        return self._orderLogger
+
     def setAxisOrderAvailability(self, available, note=''):
-        """Whether this setup can scan an axis out of order; ``note`` says
-        why not (a swept scan designer)."""
+        """Whether this setup can scan an axis out of order. Where it cannot
+        (a swept scan designer; ``note`` says why) the Order column is
+        hidden, header and cells, and every axis is forward. The combo boxes
+        stay in ``scanPar`` so that column-indexed code and saved states
+        still find them."""
+        available = bool(available)
+        self._axisOrderAvailable = available
+        self._axisOrderNote = note
         for name in self._positioner_device_names:
             orderPar = self.scanPar.get("order" + name)
             if orderPar is not None:
-                orderPar.setEnabled(bool(available))
+                orderPar.setEnabled(available)
                 orderPar.setToolTip(AXIS_ORDER_TOOLTIP if available else note)
+                if not available:
+                    self.setScanAxisOrder(name, 'forward')
+                orderPar.setVisible(available)
+        orderLabel = getattr(self, 'orderLabel', None)
+        if orderLabel is not None:
+            orderLabel.setVisible(available)
 
     def setSeqTimePar(self, seqTimePar):
         self.seqTimePar.setText(str(round(float(1000 * seqTimePar), 3)))
