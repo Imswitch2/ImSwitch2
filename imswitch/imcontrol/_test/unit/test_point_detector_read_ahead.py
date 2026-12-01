@@ -162,3 +162,36 @@ def test_a_task_one_sample_short_still_completes_the_frame(qtbot):
     worker._fetchSamples = fetch
     worker.run()
     assert worker._samples_read == worker._plannedSamples() <= short
+
+
+# ---------------------------------------------------------------------------
+# A simulated detector's end-of-scan deadline
+# ---------------------------------------------------------------------------
+
+def test_a_simulated_detector_asks_for_as_long_as_its_unmade_samples_take():
+    """A virtual sample slower than the scan finishes its frame after
+    scan-done; the deadline (finishTimeoutS) waits for it, from the pace the
+    worker has made samples at (a STED frame at 25 nm pixels was cut off at
+    the default 5 s; reported 2026-12-01)."""
+    from imswitch.imcontrol.model.managers.detectors._read_ahead import (
+        SLOWEST_SIMULATED_RATE, SimulatedPace, simulated_finish_timeout_s,
+    )
+    pace = SimulatedPace()
+    assert pace.backlog_s(1_000_000) == pytest.approx(1_000_000 / SLOWEST_SIMULATED_RATE)
+    pace.samples, pace.seconds = 200_000, 1.0         # 0.2 M samples/s
+    assert pace.backlog_s(1_000_000) == pytest.approx(5.0)
+    assert pace.backlog_s(-5) == 0.0
+
+    class Worker:
+        _simulatedPace = pace
+
+        def __init__(self, fetched):
+            self.__dict__['_readAhead'] = type('R', (), {'fetched': fetched})()
+
+        def _readLimit(self):
+            return 1_200_000
+
+    assert simulated_finish_timeout_s(Worker(200_000), 5.0) == pytest.approx(5.0 + 2 * 5.0)
+    assert simulated_finish_timeout_s(Worker(1_200_000), 5.0) == pytest.approx(5.0)
+    assert simulated_finish_timeout_s(None, 5.0) is None
+    assert simulated_finish_timeout_s(object(), 5.0) is None

@@ -22,7 +22,10 @@ from .DetectorManager import (
 )
 from ._live_display import LiveDisplayThrottle, display_from_raw
 from imswitch.imcontrol.model.scan_frame import with_live_plane
-from ._read_ahead import ReadAhead, raster_samples_consumed, read_ahead_samples
+from ._read_ahead import (
+    ReadAhead, SimulatedPace, raster_samples_consumed, read_ahead_samples,
+    simulated_finish_timeout_s,
+)
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._visit_order import VisitOrder
 from ._trajectory_measure import (
@@ -733,6 +736,17 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
         if acknowledgeImmediately:
             acknowledge()
 
+    def finishTimeoutS(self):
+        """The end-of-scan deadline. A simulated PMT computes its samples (a
+        virtual sample, ``mockSample``), at about the scan's pace or slower
+        for a large one: its last frame lands as long after scan-done as the
+        rest takes, and the deadline waits for it. None (the default) for
+        the hardware."""
+        if not self._simulation_mode:
+            return None
+        from .._scan_execution import DEFAULT_FINISH_TIMEOUT_S
+        return simulated_finish_timeout_s(self._scanWorker, DEFAULT_FINISH_TIMEOUT_S)
+
     def cancelFinishScan(self, acknowledge):
         self._ensureScanLifecycleState()
         removed = False
@@ -1270,7 +1284,9 @@ class ScanWorker(Worker):
         if self._manager._simulation_mode:
             # the simulated read continues where the last fetch ended, not
             # where the worker has consumed to (as the APD's)
-            return self.randomInput(count, start=self.__dict__['_readAhead'].fetched)
+            pace = self.__dict__.setdefault('_simulatedPace', SimulatedPace())
+            start = self.__dict__['_readAhead'].fetched
+            return pace.make(lambda: self.randomInput(count, start=start), count)
         return self._manager._nidaqManager.readInputTask(
             self._name, count,
             generation=self._inputTaskGeneration,

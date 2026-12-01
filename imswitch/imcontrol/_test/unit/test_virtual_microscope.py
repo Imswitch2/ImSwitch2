@@ -332,6 +332,64 @@ def test_the_donut_bleaches_what_it_scans():
     assert second.mean() > 0.97 * first.mean()
 
 
+def _detector_scan(block, X, Y, per, bleaching=None):
+    """A scan read as a detector reads it: ``per`` detector samples per scan
+    sample, at 1 MHz."""
+    sample = MockSample.from_property(block)
+    optics = PointScanOptics.from_property(block)
+    signals = {'scanSignalsDict': {'X': X.ravel(), 'Y': Y.ravel(),
+                                   '775': np.full(X.size, 1.0)},
+               'TTLCycleSignalsDict': {}}
+    return PointScanSignal(sample, optics, signals, per, 1e6, bleaching)
+
+
+def test_the_detector_samples_of_one_scan_sample_see_one_beam_computed_once():
+    """A fine STED scan stopped short of its frame at small pixels (the scan
+    outran the virtual sample; reported 2026-12-01): each scan sample is now
+    computed once for the detector samples that share it."""
+    X, Y = _raster(-3.0, -1.0, 0.4, 0.2, 0.02)
+    per = 10
+    signal = _detector_scan(STED_BLOCK, X, Y, per)
+    whole = signal(0, X.size * per)
+    assert whole.shape == (X.size * per,)
+    assert np.all(whole.reshape(-1, per) == whole.reshape(-1, per)[:, :1])
+    # Reads that split a scan sample give the same samples.
+    pieces = np.concatenate([signal(start, 7) for start in range(0, X.size * per, 7)])
+    np.testing.assert_allclose(pieces[:whole.size], whole)
+
+
+def test_bleaching_counts_every_detector_sample_once():
+    """Bleaching per scan sample weighs it by the detector samples it stands
+    for: reading a scan with 10 detector samples per scan sample bleaches as
+    reading it with one at ten times the dwell."""
+    block = dict(STED_BLOCK, stedBleaching=True)
+    X, Y = _raster(-3.0, -1.0, 0.6, 0.6, 0.02)
+    sample = MockSample.from_property(block)
+    optics = PointScanOptics.from_property(block)
+    fine = optics.make_bleaching(sample)
+    _detector_scan(block, X, Y, 10, fine)(0, X.size * 10)
+    coarse = optics.make_bleaching(sample)
+    signals = {'scanSignalsDict': {'X': X.ravel(), 'Y': Y.ravel(),
+                                   '775': np.full(X.size, 1.0)},
+               'TTLCycleSignalsDict': {}}
+    PointScanSignal(sample, optics, signals, 1, 1e5, coarse)(0, X.size)
+    np.testing.assert_allclose(fine.exposure_map(), coarse.exposure_map(), rtol=1e-4,
+                               atol=1e-6)
+
+
+def test_a_bleaching_block_is_a_fraction_of_the_scans_line():
+    from imswitch.imcontrol.model.virtual_microscope.pointscan import _bleach_block
+    line = np.r_[np.linspace(0, 1, 400), np.linspace(1, 0, 40)]     # sweep, flyback
+    x = np.tile(line, 50)
+    y = np.repeat(np.arange(50.0), line.size)
+    assert _bleach_block([x, y]) == line.size // 8                 # turns twice a line
+    serpentine = np.tile(np.r_[np.linspace(0, 1, 400), np.linspace(1, 0, 400)], 25)
+    assert abs(_bleach_block([serpentine, y[:serpentine.size]]) - 100) <= 2  # once a line
+    short = np.tile(np.r_[np.linspace(0, 1, 30), np.linspace(1, 0, 4)], 20)
+    assert _bleach_block([short, None]) == 16                     # the lower bound
+    assert _bleach_block([np.zeros(100), None]) == 256           # no line: the upper
+
+
 def test_a_sted_scan_says_what_power_and_resolution_its_settings_mean():
     from imswitch.imcontrol.model.virtual_microscope.illumination import LaserState
 

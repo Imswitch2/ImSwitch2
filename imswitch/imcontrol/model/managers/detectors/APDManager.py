@@ -22,7 +22,10 @@ from .DetectorManager import (
 )
 from ._live_display import LiveDisplayThrottle, display_from_raw
 from imswitch.imcontrol.model.scan_frame import with_live_plane
-from ._read_ahead import ReadAhead, raster_samples_consumed, read_ahead_samples
+from ._read_ahead import (
+    ReadAhead, SimulatedPace, raster_samples_consumed, read_ahead_samples,
+    simulated_finish_timeout_s,
+)
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._mock_optics import (
     LaserStates, PointScanOptics, PointScanSignal, unlit_message,
@@ -696,6 +699,17 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
                 acknowledgeImmediately = False
         if acknowledgeImmediately:
             acknowledge()
+
+    def finishTimeoutS(self):
+        """The end-of-scan deadline. A simulated APD computes its samples (a
+        virtual sample, ``mockSample``), at about the scan's pace or slower
+        for a large one: its last frame lands as long after scan-done as the
+        rest takes, and the deadline waits for it. None (the default) for
+        the hardware."""
+        if not self._simulation_mode:
+            return None
+        from .._scan_execution import DEFAULT_FINISH_TIMEOUT_S
+        return simulated_finish_timeout_s(self._scanWorker, DEFAULT_FINISH_TIMEOUT_S)
 
     def cancelFinishScan(self, acknowledge):
         self._ensureScanLifecycleState()
@@ -1455,8 +1469,9 @@ class ScanWorker(Worker):
         if self._manager._simulation_mode:
             # the simulated counter continues where the last fetch ended,
             # not where the worker has consumed to
-            data = self._simulatedInput(count, reader.fetched,
-                                        self.__dict__.get('_fetchedLast', 0))
+            pace = self.__dict__.setdefault('_simulatedPace', SimulatedPace())
+            data = pace.make(lambda: self._simulatedInput(
+                count, reader.fetched, self.__dict__.get('_fetchedLast', 0)), count)
         else:
             data = self._manager._nidaqManager.readInputTask(
                 self._name, count,

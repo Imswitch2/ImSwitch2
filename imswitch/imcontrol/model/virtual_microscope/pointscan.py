@@ -42,11 +42,14 @@ from .specimen import BACKGROUND, FWHM_PER_SIGMA, PSF_SIGMA_UM
 
 #: The point-scan modalities, by ``"modality"``.
 MODALITIES = ('confocal', 'sted')
-#: Detector samples handled at once when bleaching acts within a scan: the
-#: samples of a block see what earlier blocks bleached. Under two lines of a
-#: typical STED scan, so a line sees the donut's pre-bleaching by the lines
-#: before it, not in steps of whole blocks.
-_BLEACH_BLOCK = 256
+#: Scan samples handled at once when bleaching acts within a scan: the
+#: samples of a block see what earlier blocks bleached. An eighth of a
+#: raster's line (a quarter of a serpentine's), within these bounds
+#: (:func:`_bleach_block`): a line then sees
+#: the donut's pre-bleaching by the lines before it, never in steps of whole
+#: lines; what the beam bleaches ahead of itself on its own line, a few
+#: percent of what the lines before did, is left out within a block.
+_BLEACH_BLOCK = (16, 256)
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,7 @@ class PointScanSignal:
                  bleaching=None, states: Optional[LaserStates] = None):
         self.sample = sample
         self.optics = optics
+        self._specimen = None
         self._per = max(1, int(samples_per_scan_sample))
         self._dt = 1.0 / float(detector_rate_hz) if detector_rate_hz else 0.0
         self._bleaching = bleaching
@@ -208,6 +212,15 @@ class PointScanSignal:
         self._simple = (optics.sted is None and len(self._stains) == 1
                         and self._stains[0].weight == 1.0 and self._stains[0].z_um == 0
                         and self._stains[0].light is self._light)
+        self._block = _bleach_block(self._xy)
+
+    def _view(self, psf, channel=None):
+        """The specimen under a PSF. The specimen is looked up once per scan:
+        naming it (an image file) costs a file-system lookup, once per block
+        of samples otherwise."""
+        if self._specimen is None:
+            self._specimen = self.sample.specimen
+        return self._specimen.view(psf, channel)
 
     def _seen_stains(self, signalDict, states) -> List[_Stain]:
         specimen = self.sample.specimen
@@ -305,7 +318,7 @@ class PointScanSignal:
         if self.optics.sted is not None:
             for stain in self._stains:
                 for ex, st in self._sted_settings(stain, index):
-                    self.sample.view(self._sted_kernel(stain, ex, st), stain.view_channel)
+                    self._view(self._sted_kernel(stain, ex, st), stain.view_channel)
             return
         scanZ = self._at(self._z, index)
         for stain in self._stains:
@@ -318,31 +331,43 @@ class PointScanSignal:
             if light is not None and self.optics.physics is not None:
                 width = width * self.optics.physics.widening(light.astype(float))
             for s in np.unique(np.round(width, 4)):
-                self.sample.view(float(s), stain.view_channel)
+                self._view(float(s), stain.view_channel)
 
     def __call__(self, start: int, count: int) -> np.ndarray:
-        count = int(count)
+        """Detector samples ``start`` to ``start + count``. The detector
+        samples of one scan sample see the same beam: each scan sample is
+        computed once (its bleaching for all of them) and repeated."""
+        start, count = int(start), int(count)
+        if count <= 0:
+            return np.zeros(0)
+        first = start // self._per
+        index = np.arange(first, (start + count - 1) // self._per + 1)
+        weights = (np.minimum((index + 1) * self._per, start + count)
+                   - np.maximum(index * self._per, start))
         if self._simple:
-            return self._call_simple(start, count)
-        if self._bleaching is not None and count > _BLEACH_BLOCK:
+            values = self._call_simple(index, weights)
+        elif self._bleaching is not None and index.size > self._block:
             # Blocks, so the samples of one see what earlier ones bleached.
-            return np.concatenate([
-                self._call_general(start + offset, min(_BLEACH_BLOCK, count - offset))
-                for offset in range(0, count, _BLEACH_BLOCK)])
-        return self._call_general(start, count)
+            block = self._block
+            values = np.concatenate([
+                self._call_general(index[offset:offset + block], weights[offset:offset + block])
+                for offset in range(0, index.size, block)])
+        else:
+            values = self._call_general(index, weights)
+        return np.repeat(values, weights)
 
-    def _positions(self, start, count):
-        index = np.arange(int(start), int(start) + count) // self._per
+    def _positions(self, index):
         coords = []
         for positions in self._xy:
             if positions is None:
-                coords.append(np.zeros(count))
+                coords.append(np.zeros(index.size))
             else:
                 coords.append(positions[np.minimum(index, positions.size - 1)])
-        return index, coords[0], coords[1]
+        return coords[0], coords[1]
 
-    def _call_simple(self, start: int, count: int) -> np.ndarray:
-        index, x, y = self._positions(start, count)
+    def _call_simple(self, index, weights) -> np.ndarray:
+        count = index.size
+        x, y = self._positions(index)
         light = None
         if self._light is not None:
             light = self._light[np.minimum(index, self._light.size - 1)].astype(float)
@@ -361,13 +386,13 @@ class PointScanSignal:
             sigma = sigma * physics.widening(light)
         signal = np.empty(count)
         if count == 0 or sigma.min() == sigma.max():
-            signal[:] = self.sample.view(float(sigma[0]) if count else 1.0).sample(x, y)
+            signal[:] = self._view(float(sigma[0]) if count else 1.0).sample(x, y)
         else:
             # One view per distinct PSF (one per plane and power, in practice).
             sigmas, which = np.unique(np.round(sigma, 4), return_inverse=True)
             for k, s in enumerate(sigmas):
                 hit = which == k
-                signal[hit] = self.sample.view(float(s)).sample(x[hit], y[hit])
+                signal[hit] = self._view(float(s)).sample(x[hit], y[hit])
         if self._bleaching is not None:
             signal *= self._bleaching.survival(x, y)
 
@@ -380,11 +405,12 @@ class PointScanSignal:
             if light is not None:
                 signal *= light
         if self._bleaching is not None:
-            self._bleaching.expose(x, y, np.broadcast_to(self._dt * emitted, x.shape))
+            self._bleaching.expose(x, y, self._dt * weights * np.broadcast_to(emitted, x.shape))
         return signal
 
-    def _call_general(self, start: int, count: int) -> np.ndarray:
-        index, x, y = self._positions(start, count)
+    def _call_general(self, index, weights) -> np.ndarray:
+        count = index.size
+        x, y = self._positions(index)
         light = self._at(self._light, index)
         light = None if light is None else light.astype(float)
         physics = self.optics.physics if light is not None else None
@@ -406,7 +432,7 @@ class PointScanSignal:
                 # the excitation peak fell: the confocal peak falls as its square.
                 peak = excitation * excitation
             if self.optics.sted is not None:
-                part, stainArea = self._sted_stain(stain, index, x, y)
+                part, stainArea = self._sted_stain(stain, index, x, y, weights)
                 signal += stain.weight * peak * part
                 area = stainArea if area is None else area
                 continue
@@ -426,7 +452,8 @@ class PointScanSignal:
         else:
             signal += BACKGROUND * lit
         if self.optics.sted is None and isinstance(self._bleaching, Bleaching):
-            self._bleaching.expose(x, y, self._dt * emittedTotal / max(len(self._stains), 1))
+            self._bleaching.expose(x, y, self._dt * weights * emittedTotal
+                                   / max(len(self._stains), 1))
         return signal
 
     def _confocal_stain(self, stain: _Stain, index, x, y, z, physics):
@@ -442,7 +469,7 @@ class PointScanSignal:
         sigmas, which = np.unique(np.round(sigma, 4), return_inverse=True)
         for k, s in enumerate(sigmas):
             hit = which == k
-            values[hit] = self.sample.view(float(s), stain.view_channel).sample(x[hit], y[hit])
+            values[hit] = self._view(float(s), stain.view_channel).sample(x[hit], y[hit])
         if isinstance(self._bleaching, Bleaching):
             values *= self._bleaching.survival(x, y)
         if light is None:
@@ -466,7 +493,7 @@ class PointScanSignal:
         dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
         return sted.kernel(dye, sted.wavelengths(dye, *self._wavelengths), ex, st)
 
-    def _sted_stain(self, stain: _Stain, index, x, y):
+    def _sted_stain(self, stain: _Stain, index, x, y, weights):
         """One stain's STED signal, and the effective PSF's relative area."""
         sted = self.optics.sted
         dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
@@ -488,17 +515,39 @@ class PointScanSignal:
             if sted.level(int(ei)) == 0 and sted.level(int(si)) == 0:
                 continue
             hit = which == k
-            view = self.sample.view(sted.kernel(dye, wavelengths, int(ei), int(si)),
-                                    stain.view_channel)
+            view = self._view(sted.kernel(dye, wavelengths, int(ei), int(si)),
+                              stain.view_channel)
             values[hit] = view.sample(x[hit], y[hit])
             area[hit] = sted.relative_area(dye, wavelengths, int(ei), int(si))
             if bleaching is not None and self._dt:
-                bleaching.expose(stain.index, x[hit], y[hit], self._dt,
+                bleaching.expose(stain.index, x[hit], y[hit], self._dt * weights[hit],
                                  sted.bleach_kernel(dye, wavelengths, int(ei), int(si),
                                                     bleaching.cell_um))
         if survival is not None:
             values *= survival
         return values, area
+
+
+def _bleach_block(xy) -> int:
+    """Scan samples per bleaching block: a quarter of the stretch between two
+    turns of the scan's fast axis (the one that turns most often) -- an
+    eighth of a raster's line, a quarter of a serpentine's -- within
+    :data:`_BLEACH_BLOCK`."""
+    low, high = _BLEACH_BLOCK
+    line = None
+    for positions in xy:
+        if positions is None or positions.size < 3:
+            continue
+        step = np.diff(positions)
+        moving = step[step != 0]
+        turns = int(np.count_nonzero(np.diff(np.sign(moving)))) if moving.size > 1 else 0
+        if turns:
+            # A raster turns twice a line (sweep, return), a serpentine once.
+            estimate = positions.size / turns
+            line = estimate if line is None else min(line, estimate)
+    if line is None:
+        return high
+    return int(min(high, max(low, line // 4)))
 
 
 def _physical(lasers, states, full_w: float):

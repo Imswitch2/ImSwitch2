@@ -20,9 +20,15 @@ for its timeout. A request beyond either is fetched as asked.
 
 from __future__ import annotations
 
+import time
 from typing import Callable, Optional
 
 import numpy as np
+
+#: A simulated detector's end-of-scan deadline when nothing is measured yet:
+#: its samples made at least this fast (a virtual STED sample, about ten
+#: times slower than a 1 MHz scan, before it was computed per scan sample).
+SLOWEST_SIMULATED_RATE = 1e5
 
 
 def read_ahead_samples(interval_s, rate_hz) -> int:
@@ -59,6 +65,54 @@ def raster_samples_consumed(*, phase_delay, throw_startzero, scan_pads_initpos,
                 + int(samples_d_scanstep[1]))
     outer = len(dims) - 1
     return start + dims[outer] * int(samples_d_scanstep[outer])
+
+
+class SimulatedPace:
+    """How fast a simulated detector makes its samples.
+
+    A real detector's samples arrive as the scan runs; a simulated one
+    computes them -- a virtual STED sample at about the scan's own pace, a
+    large one slower -- and its last frame lands after scan-done by as long
+    as the rest takes. :meth:`backlog_s` is that time, for the detector's
+    end-of-scan deadline (``finishTimeoutS``), so the frame is not cut off.
+    """
+
+    def __init__(self):
+        self.samples = 0
+        self.seconds = 0.0
+
+    def make(self, produce: Callable[[], object], count: int):
+        """``produce()`` (``count`` samples), timed."""
+        started = time.perf_counter()
+        try:
+            return produce()
+        finally:
+            self.seconds += time.perf_counter() - started
+            self.samples += int(count)
+
+    def backlog_s(self, remaining: int) -> float:
+        """Seconds the ``remaining`` samples take at the pace so far."""
+        remaining = max(0, int(remaining))
+        if self.samples <= 0 or self.seconds <= 0:
+            return remaining / SLOWEST_SIMULATED_RATE
+        return remaining * self.seconds / self.samples
+
+
+def simulated_finish_timeout_s(worker, default_s: float) -> Optional[float]:
+    """The end-of-scan deadline a simulated detector's ``worker`` asks for:
+    the default, plus twice what its unmade samples take at its pace. None
+    when it is not simulating (or not scanning)."""
+    pace = getattr(worker, '_simulatedPace', None) if worker is not None else None
+    reader = getattr(worker, '__dict__', {}).get('_readAhead')
+    if pace is None or reader is None:
+        return None
+    try:
+        limit = worker._readLimit()
+    except Exception:
+        return None
+    if limit is None:
+        return None
+    return float(default_s) + 2.0 * pace.backlog_s(int(limit) - int(reader.fetched))
 
 
 class ReadAhead:
