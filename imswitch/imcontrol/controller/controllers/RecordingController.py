@@ -97,6 +97,16 @@ def _dispatchWithoutLifecycle(dispatch, *args):
     return dispatch(*args)
 
 
+def _recordingScanBoundary(recMode, source):
+    """The scan signal ('built' or 'started') at which a recording bound to
+    ``source`` sets its frame boundary, or None: only Scan once / Scan lapse,
+    and only for a source that declares ``beadRecBoundary``."""
+    if recMode not in (RecMode.ScanOnce, RecMode.ScanLapse):
+        return None
+    boundary = getattr(source, 'beadRecBoundary', None)
+    return boundary if boundary in ('built', 'started') else None
+
+
 class RecordingController(ImConWidgetController, StatefulComponentMixin):
     """ Linked to RecordingWidget. """
 
@@ -212,6 +222,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
         self._commChannel.sigScanDone.connect(self.scanDone)
         self._commChannel.sigScanEnded.connect(self._scanLifecycleEnded)
+        # The scan's frame boundary for a scan-bound recording; which of the
+        # two applies is the scan source's own declaration (beadRecBoundary).
+        self._commChannel.sigScanBuilt.connect(self._onScanBuiltForRecording)
+        self._commChannel.sigScanStarted.connect(self._onScanStartedForRecording)
         self._commChannel.sigUpdateRecFrameNum.connect(self.updateRecFrameNum)
         self._commChannel.sigUpdateRecTime.connect(self.updateRecTime)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
@@ -276,8 +290,35 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         )
         self._refreshScanFilenameSuffixPreview()
 
+        self._deviceLifecycleListener = None
+        lifecycleService = getattr(self._master, 'deviceLifecycleService', None)
+        if lifecycleService is not None:
+            self._deviceLifecycleListener = self._deviceLifecycleChanged
+            lifecycleService.addListener(self._deviceLifecycleListener)
+
         # Register for unified state persistence (canonical name)
         getWidgetStatePersistence().register('Recording', self)
+
+    def _deviceLifecycleChanged(self, result):
+        """Lifecycle results arrive on the worker thread, including failures."""
+        names = tuple(
+            device_id.name
+            for device_id in getattr(result, 'affected_device_ids', ())
+            if getattr(device_id, 'kind', None) == 'detector'
+        )
+        if names:
+            self._invokeOnControllerThreadIfNeeded(
+                lambda: self._refreshReconnectedDetectorLabels(names)
+            )
+
+    def _refreshReconnectedDetectorLabels(self, names):
+        if self.__dict__.get('_shutdownRequested', False):
+            return
+        detectors = self._master.detectorsManager
+        known = set(detectors.getAllDeviceNames())
+        for name in names:
+            if name in known and detectors[name].forAcquisition:
+                self._widget.updateDetectorLabel(name, detectors[name].model)
 
     def openFolder(self):
         """ Opens current folder in File Explorer. """
@@ -790,9 +831,13 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     try:
                         # Stopping the scan without stopping its frame sink
                         # strands the writer at its original frame target.
-                        # Abort both sides and classify their terminals as the
-                        # expected result of this user stop.
-                        recordingManager.abortRecording(
+                        # Stop both sides and classify their terminals as the
+                        # expected result of this user stop. The writer ends,
+                        # keeping its complete frames (stopped_early): the
+                        # stopped scan's unfinished frame never reaches it
+                        # (plan scan-stop-now, Lenny 2026-10-18; it used to be
+                        # aborted, deleting the file).
+                        recordingManager.endRecording(
                             emitSignal=False,
                             wait=True,
                         )
@@ -861,6 +906,34 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     self._stopManagerRecordingInBackground()
                     return
             self._stopManagerRecordingInBackground()
+
+    def _endForStoppedScan(self):
+        """The scan this recording waits for was stopped on request (its
+        Stop, an API abort): end the recording as its own Stop does, keeping
+        the frames it completed -- the writer finalizes them as
+        ``stopped_early`` -- instead of failing it; a lapse does not go on
+        (plan scan-stop-now, Lenny 2026-10-18)."""
+        self.stopRequested = True
+        timer = self.__dict__.get('timer')
+        self.timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                self.__logger.error('Failed to stop the lapse timer', exc_info=True)
+        if bool(getattr(self._master.recordingManager, 'record', False)):
+            self._stopManagerRecordingInBackground()
+
+    def _scanSourceWasStopped(self, source) -> bool:
+        """Whether the scan source's run was stopped on request
+        (SuperScanController.runWasStopped); a source that cannot say was not."""
+        wasStopped = getattr(source, 'runWasStopped', None)
+        if not callable(wasStopped):
+            return False
+        try:
+            return wasStopped() is True
+        except Exception:
+            return False
 
     def _stopManagerRecordingInBackground(self):
         """ Ask the manager to end the recording without waiting for the
@@ -1421,6 +1494,40 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         )
         return False
 
+    def _scanBoundaryForRecording(self):
+        """Which scan signal sets this recording's frame boundary, or None.
+
+        Only a recording bound to a scan (Scan once, Scan lapse) whose source
+        declares ``beadRecBoundary`` -- the same per-source rule BeadRec uses
+        ('built' for the NI-DAQ scans, 'started' for the TriggerScope).
+        Everything else (free-running, camera lapse, snaps, a scan source that
+        declares nothing) records exactly as before.
+        """
+        return _recordingScanBoundary(
+            self.recMode, self.__dict__.get('_recordingScanSource'))
+
+    def _onScanBuiltForRecording(self, *_args):
+        self._markRecordingScanBoundary('built')
+
+    def _onScanStartedForRecording(self, *_args):
+        self._markRecordingScanBoundary('started')
+
+    def _markRecordingScanBoundary(self, signalName: str) -> None:
+        """Hand the recording its scan's frame boundary, once, for the scan it
+        is bound to (never for another controller's scan). Runs from the scan's
+        own signal, before that scan's first trigger."""
+        if self.__dict__.get('_pendingScanBoundary') != signalName:
+            return
+        source = self.__dict__.get('_recordingScanSource')
+        if source is not None and self._commChannel.getActiveScanSource() is not source:
+            return
+        self._pendingScanBoundary = None
+        try:
+            self._master.recordingManager.markScanBoundary()
+        except Exception:
+            self.__logger.error('Could not set the recording\'s scan boundary',
+                                exc_info=True)
+
     def _startManagerRecording(self) -> bool:
         managerGeneration = getattr(
             self._master.recordingManager,
@@ -1433,10 +1540,16 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # adopted while startRecording is creating the next worker.
             self._recordingGenerationBeforeOperation = managerGeneration
         self._recordingManagerGeneration = None
+        self._pendingScanBoundary = None
         try:
-            generation = self._master.recordingManager.startRecording(
-                **self.recordingArgs
-            )
+            boundary = _recordingScanBoundary(
+                getattr(self, 'recMode', None),
+                getattr(self, '_recordingScanSource', None))
+            args = self.recordingArgs
+            if boundary is not None:
+                args = dict(args, holdUntilScanBoundary=True)
+                self._pendingScanBoundary = boundary
+            generation = self._master.recordingManager.startRecording(**args)
             if isinstance(generation, int) and not isinstance(
                 generation, bool
             ):
@@ -1779,6 +1892,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             and not self.doneScan
             and not self._recordingFailureHandled
         ):
+            if RecordingController._scanSourceWasStopped(self, source):
+                # Stopped on request, not failed: keep what it completed.
+                RecordingController._endForStoppedScan(self)
+                self.doneScan = True
+                if (
+                    self.endedRecording
+                    or not self.__dict__.get(
+                        '_usesDetailedRecordingSignals', False
+                    )
+                ):
+                    self.recordingCycleEnded()
+                return
             # A build/arm failure has no sigScanDone. Without this terminal
             # check, Recording stays armed until its frame-stall watchdog even
             # though the scan controller has already rejected the run.
@@ -2307,6 +2432,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         try:
             successful = getattr(completion, 'successful', None)
             message = str(getattr(completion, 'message', '') or '')
+            stopped = getattr(completion, 'stopped', False) is True
         except Exception as error:
             self._handleRecordingFailure(
                 f'Could not inspect exact scan completion result: {error}',
@@ -2341,6 +2467,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 self.recordingCycleEnded()
             return
 
+        if stopped and not (
+            self.stopRequested
+            or self.__dict__.get('_shutdownRequested', False)
+        ):
+            RecordingController._endForStoppedScan(self)
         if (
             self.stopRequested
             or self.__dict__.get('_shutdownRequested', False)
@@ -2429,8 +2560,21 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         reportFailure = getattr(
             recordingManager, 'reportRecordingFailure', None
         )
+        operationActive = self.__dict__.get('_recordingOperationActive', False)
+        if operationActive and not isinstance(generation, int):
+            # Refused before this operation had a manager session of its own
+            # (preflight, scan geometry, a scan the designer will not build).
+            # A session the manager opened and then failed while starting is
+            # still the one to report into; it publishes at most once.
+            started = getattr(recordingManager, 'recordingGeneration', None)
+            baseline = self.__dict__.get('_recordingGenerationBeforeOperation')
+            if (
+                isinstance(started, int) and isinstance(baseline, int)
+                and started > baseline
+            ):
+                generation = started
         if (
-            self.__dict__.get('_recordingOperationActive', False)
+            operationActive
             and isinstance(generation, int)
             and callable(reportFailure)
         ):
@@ -2441,6 +2585,16 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 self.__logger.error(
                     'Failed to publish recording-session failure',
                     exc_info=True,
+                )
+        elif operationActive:
+            # No manager session exists to carry the terminal, so publish it
+            # here: a caller waiting on recordingEnded/recordingFailed would
+            # otherwise wait forever for a recording that never started.
+            try:
+                self._commChannel.sigRecordingFailed.emit(str(message))
+            except Exception:
+                self.__logger.error(
+                    'Failed to publish recording failure', exc_info=True,
                 )
 
         try:
@@ -3010,6 +3164,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return self.shutdownComplete()
 
         self._shutdownRequested = True
+        listener = self.__dict__.get('_deviceLifecycleListener')
+        if listener is not None:
+            self._master.deviceLifecycleService.removeListener(listener)
+            self._deviceLifecycleListener = None
         self.stopRequested = True
         self._recordingCycleTerminalHandled = False
         timer = self.__dict__.get('timer')
