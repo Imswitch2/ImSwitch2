@@ -86,6 +86,15 @@ Unreleased
 
 **Bug Fixes**
 
+- **A recording's metadata carries the Scan power, not only the Live one.**
+  The Laser panel keeps a Live and a Scan power per laser, but only the Live
+  one was written to a recording, so a file recorded during a scan said
+  ``Laser:<name>:Value`` = the Live power although the scan ran at the Scan
+  power. ``Value`` stays the Live setpoint; a scan runs at the new
+  ``Laser:<name>:ScanValue`` (the explicit Scan power, or the Live one while
+  Scan follows Live), with ``ScanValueFollowsLive`` and ``ScanPowerControl``
+  (``direct`` or ``ao``) beside it. Binary lasers have none of the three. See
+  :doc:`Hdf5datafile`.
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
   kept the DAQ busy for good: nothing retried the close, and Stop had no run
