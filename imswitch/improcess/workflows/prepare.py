@@ -37,6 +37,7 @@ from imswitch.improcess.workflows.steps import (
     CONTROL_NAME_PATTERN,
     DEFAULT_PORT,
     Control,
+    Fold,
     Issue,
     Map,
     Process,
@@ -47,7 +48,6 @@ from imswitch.improcess.workflows.steps import (
     Workflow,
     WorkflowError,
     _defaults,
-    parse_ref,
     parse_target,
     step_from_dict,
     validate_plain,
@@ -234,9 +234,9 @@ def _rewire_map(step: Map, upstream: Mapping[str, Ref]) -> None:
     for inner in step.body:
         if not isinstance(inner, Save):
             inner.inputs = [resolve_ref(ref, upstream) for ref in inner.inputs]
-    init = step.carry.get("init") if hasattr(step, "carry") else None
-    if init:
-        step.carry["init"] = str(resolve_ref(parse_ref(init), upstream))
+    init = step.init_ref if isinstance(step, Fold) else None
+    if init is not None:
+        step.carry["init"] = str(resolve_ref(init, upstream))
 
 
 def _rewrite(recipe: Workflow, upstream: Mapping[str, Ref]):

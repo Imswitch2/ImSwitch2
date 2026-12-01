@@ -519,13 +519,16 @@ def run(
 
             elif isinstance(step, Map):
                 # A map (or fold) runs its body once per index through this
-                # same function; see workflows.mapping.
-                from imswitch.improcess.workflows.mapping import run_map
+                # same function; see workflows.mapping. A fold also makes
+                # its last carried value, on the ``carry`` port.
+                from imswitch.improcess.workflows.mapping import run_loop
 
-                report.results[f"{step.id}.{DEFAULT_PORT}"] = run_map(
+                produced = run_loop(
                     step, report, registry, logger=logger,
                     progress=_index_progress(progress, index, total, step.id), cancel=cancel,
                 )
+                for port, result in produced.items():
+                    report.results[f"{step.id}.{port}"] = result
 
             elif isinstance(step, Save):
                 result = report.result(step.input)

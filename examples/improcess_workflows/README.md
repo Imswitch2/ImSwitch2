@@ -22,6 +22,7 @@ receipts. The guide is `docs/improcess-workflows.rst`.
 | `monalisa_reconstruct_chain.yaml` | MoNaLISA reconstruction → background subtraction → Z projection, two saves. Scan geometry comes from the recording's attributes. | needs a MoNaLISA recording |
 | `snouty_side_by_side_timelapse.py` / `.yaml` | A SNOUTY time-lapse filed as one 3D array (timepoints side by side along X): Python reshape to `(T, Z, Y, X)` → SNOUTY deskew → crop → MoNaLISA. Reconstructors chained on results; each one runs once per T by itself (auto-indexing). | yes (no arguments) |
 | `snouty_side_by_side_timelapse_map.yaml` | The same chain as a `map` over T: deskew → crop → MoNaLISA run as a group, one timepoint at a time. | yes (via the script above) |
+| `drift_fold_vs_map.py`, `drift_running_reference_fold.yaml`, `drift_against_first_frame_map.yaml` | A drifting time-lapse whose sample changes as it goes, registered with existing processors (Stack/Combine → Drift Correction → Projection): as a `map` against frame 0, which loses track once the sample no longer looks like frame 0, and as a `fold` against the previous registered frame (`$carry`), which follows it. The script prints the drift each recovered next to the true one. | yes (no arguments) |
 | `consolidate_two_sources.yaml` | Two reconstructions consolidated into one, bound from a two-column manifest. | needs MoNaLISA recordings |
 | `_synthetic.py` | Writes the synthetic recordings the runnable examples use. | — |
 

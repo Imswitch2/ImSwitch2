@@ -180,9 +180,8 @@ group of steps applied per index.
   minimum it must load, display, save and round-trip such a workflow without
   losing the body. Full drag-into-group editing may be a follow-up if large.
 - `fold` (carried state between iterations, e.g. drift reference, a crop box
-  chosen on frame 0): design the schema now (`carry:` initial value,
-  body produces next carry), implement if time permits, otherwise leave a
-  documented stub that validates and refuses to run.
+  chosen on frame 0): `carry:` initial value, body produces next carry.
+  Implemented; see "Phase 4b: fold" in the implementation notes.
 
 ## Phase 5: end-to-end example and docs
 
@@ -283,13 +282,78 @@ to stand-in steps (same checks and provenance as any workflow). Provenance:
 one `map` node (new op in `OPS`) with the body as written, `iterated_over`
 and `broadcast` (where the body's outer reads sit in the node's inputs);
 replay rebuilds the map and points broadcast reads at the replayed steps.
-`declared_kinds` of a map is its body output's kind. `fold` validates, loads,
-saves and shows in the editor; running it is refused.
+`declared_kinds` of a map is its body output's kind. `fold` runs (see
+"Phase 4b: fold" below).
 
 Editor (minimum from the plan): a map is one node titled "Map over T" with
 the chain it runs; its body survives save, rename reaches into it, deleting
 its input leaves a map that loads and is reported. **Follow-up:** editing
 the body on the canvas (group node), adding a map from the palette.
+
+### Phase 4b: fold
+
+The loop of a map with one more binding, `$carry`, so it shares the map's
+code path: `workflows/mapping.run_loop` runs both (`run_map` is its `out`
+port), with the same slicing, stacker, naming and common-attrs rules, memory
+guard, progress text (`per_t [T=3/120]`) and cancel between indices (no half
+result). A fold's indices run strictly in order; after each one the value of
+`carry.next` is checked and becomes `$carry` for the next.
+
+What was decided, and why:
+
+- **The first index.** `carry.init` is required and is either `$item` (the
+  first slice itself: a running reference starts with frame 0 registered to
+  itself) or a reference to an earlier step (a result made before the loop).
+  The designed `init: null` ("`$carry` is nothing at the first index") was
+  dropped: a reconstructor and most processors require every input they
+  are wired to, so a step reading `$carry` would have run with a different
+  arity at the first index, or needed a special case in its code. A file
+  with `init: null` (or no `init`) still loads -- tolerant where it is free
+  -- and `validate` says what to write instead. `carry.next` is a body port,
+  or `$carry` to keep the value unchanged (`init: $item, next: $carry` is
+  "decided on the first index, kept for all"); `$item` is refused there.
+- **What may be carried.** Any result kind a port can make (image, labels,
+  points, table, value). One kind throughout: `init`'s kind must be what
+  `next` makes and every body step reading `$carry` must accept it, checked
+  by `validate` where the kinds are declared and by the run after each index
+  otherwise. An image or labels keeps its shape (a change stops the run with
+  the index and both shapes); points, tables and values may change length.
+  The Python step reads images, labels and composites only, so a number a
+  Python step should read is carried as an image (unchanged: widening the
+  Python step's input kinds is a separate decision).
+- **The carry port.** A fold has two ports, `out` (the stack) and `carry`
+  (the last value of `next`): a final background estimate is the point of a
+  running estimate. Both carry the same provenance node; `validate`, the
+  editor's ports and cables, Save and replay all know it. `declared_kinds`
+  holds a per-port entry `"<fold>.carry"`, read wherever a reference's kind
+  is looked up.
+- **Nesting.** Maps and folds do not nest (refused at validation, with the
+  alternatives in the message); a body step still auto-indexes over the axes
+  its slice has.
+- **Provenance.** One `fold` node (new op), recorded as a map's plus
+  `carry: {init, next}`; an outer `init` is also the node's last input, at
+  `carry.init_input`, so the graph links to it and replay re-points it.
+  Replay rebuilds the fold and reproduces it bit for bit; an unreplayable
+  body step makes the fold unreplayable, as for a map.
+- **Shared rules.** No bypass on a fold or its body, no control on either,
+  no Save in a body, no `$item`/`$carry` into a file-reading reconstructor;
+  a fold reading a bypassed step (input, body read, `carry.init`) reads what
+  it passes through.
+- **Editor.** One node, "Fold over T", with the chain, its output and what
+  it carries (`carries frame → $carry, first the first slice`), two output
+  ports and an input labelled `carry.init`; rename reaches the body and
+  `carry.init`, deleting what it reads leaves the node with the issue. A
+  map's or fold's whole definition is part of its run fingerprint, so a
+  changed body or carry is re-run. Body editing on the canvas remains a
+  follow-up, as for a map.
+
+Example: `examples/improcess_workflows/drift_fold_vs_map.py` registers a
+synthetic drifting, changing stack with existing processors (Stack/Combine,
+Drift Correction, Projection) as a map against frame 0 and as a fold against
+the previous registered frame, and checks the recovered drift (the fold to
+0.05 px; the map loses the last frame). Guide: "Loops: auto-indexing, map
+and fold" in `docs/improcess-workflows.rst`, with three fold snippets that
+`test_workflow_fold.py` runs.
 
 ### Phase 5: example and docs
 
@@ -299,7 +363,7 @@ MoNaLISA, auto-indexed and as a map; the script checks both agree and is run
 by `test_workflow_examples.py`. MoNaLISA runs there on synthetic data with a
 manual lattice and an explicit 4×4 scan, which exercises the plumbing, not
 the physics: a real recording needs its own scan and lattice. Guide:
-"Chaining reconstructors and iterating over axes" in
+"Chaining reconstructors" and "Loops: auto-indexing, map and fold" in
 `docs/improcess-workflows.rst`.
 
 ### Verification
@@ -379,5 +443,4 @@ body record; an unreplayable body step refused at replay.
   prepares them per index. Both are recorded as used.
 - Live streaming sessions are unchanged: they reconstruct raw frames as they
   arrive and are not auto-indexed.
-- `fold` is designed, not runnable; a map's body is edited in the file, not
-  on the canvas.
+- A map's or fold's body is edited in the file, not on the canvas.

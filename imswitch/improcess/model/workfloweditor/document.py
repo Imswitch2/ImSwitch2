@@ -42,12 +42,14 @@ from imswitch.improcess.model.workfloweditor.commands import DocumentHistory
 from imswitch.improcess.model.workfloweditor.graph import CycleError, ancestors, is_ordered, stable_order
 from imswitch.improcess.workflows.sources import SourceSpec
 from imswitch.improcess.workflows.steps import (
+    CARRY_PORT,
     CONTROL_NAME_PATTERN,
     DEFAULT_PORT,
     DEFAULT_SAVE_TEMPLATE,
     SOURCE_PORT,
     Consolidate,
     Control,
+    Fold,
     Map,
     Issue,
     Process,
@@ -265,6 +267,8 @@ class WorkflowDocument:
                 options.append(PortOption(step.id, None, f"{step.id} ({SOURCE_PORT})"))
             elif isinstance(step, (Reconstruct, Consolidate, Map)):
                 options.append(PortOption(step.id, None, f"{step.id} ({DEFAULT_PORT})"))
+                if isinstance(step, Fold):
+                    options.append(PortOption(step.id, CARRY_PORT, f"{step.id}.{CARRY_PORT} (last carried value)"))
             elif isinstance(step, Process):
                 entry = self.entry_for(step)
                 spec = entry.output_spec(step.params) if entry is not None else None

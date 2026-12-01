@@ -66,6 +66,7 @@ from imswitch.improcess.model.workfloweditor.previews import make_preview, nbyte
 from imswitch.improcess.workflows.prepare import bypass_upstream, prepare_run, resolve_ref
 from imswitch.improcess.workflows.steps import (
     Consolidate,
+    Map,
     Process,
     Reconstruct,
     Ref,
@@ -283,11 +284,16 @@ class RunSession:
             return {"kind": "save", "fmt": step.fmt, "template": step.path_template, "inputs": inputs}
         entry = document.entry_for(step)
         plugin = getattr(step, "processor", None) or getattr(step, "reconstructor", "")
-        return {
+        base = {
             "kind": step.kind, "plugin": plugin, "version": entry.version if entry is not None else "",
             "params": document.effective_params(step.id) if document.has(step.id) else dict(step.params),
             "restriction": getattr(step, "restriction", None), "inputs": inputs,
         }
+        if isinstance(step, Map):
+            # A map or fold is what its body (and a fold's carry) says: a
+            # changed body is a changed step.
+            base["definition"] = {key: value for key, value in step.to_dict().items() if key not in ("id", "input")}
+        return base
 
     def _fingerprint(self, document, step, prints, source_root, nonces, upstream=None) -> str:
         upstream = bypass_upstream(document.workflow) if upstream is None else upstream

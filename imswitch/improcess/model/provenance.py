@@ -11,7 +11,9 @@ This module records a graph instead, under ``metadata["provenance"]``:
 
 * a **node** per operation (``source``, ``reconstruct``, ``consolidate``,
   ``process``, ``map`` -- a workflow's sub-workflow run once per index,
-  recorded once with its body and ``iterated_over`` --, ``napari-import``;
+  recorded once with its body and ``iterated_over`` --, ``fold`` (a map
+  whose indices hand a value on, recorded the same way plus its ``carry``),
+  ``napari-import``;
   ``opaque`` for a result whose origin is unknown), with a minted step id, the plugin that ran, its parameters,
   **ordered** input references and **named** output ports;
 * every result carries the **transitive** union of its inputs' nodes plus its
@@ -45,7 +47,7 @@ from imswitch.imcommon.algorithms.spatial_frame import mint_uid
 PROVENANCE_KEY = "provenance"
 SCHEMA_VERSION = 1
 
-OPS = ("source", "reconstruct", "consolidate", "process", "map", "napari-import", "opaque")
+OPS = ("source", "reconstruct", "consolidate", "process", "map", "fold", "napari-import", "opaque")
 DEFAULT_PORT = "out"
 SOURCE_PORT = "data"
 

@@ -3270,6 +3270,12 @@ A reconstruct node whose input is a result
     sit in the node's inputs), and ``body_params_by_index`` when a body step's
     parameters differed between indices.  If any body step is not
     replayable, the map is not either, with that step's reason.
+``op: fold``
+    The same record for a fold (:ref:`workflows-fold`), with two outputs,
+    ``out`` and ``carry``, and ``carry: {init, next}`` as written; an
+    ``init`` read from an earlier step is also the node's last input, at
+    ``carry.init_input``.  Replay rebuilds the fold and reproduces it bit for
+    bit.
 
 A stacked result is named after its input (not the first slice's
 ``[T=1/n]``), and keeps only the attributes every index agrees on.

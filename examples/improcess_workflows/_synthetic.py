@@ -59,3 +59,38 @@ def write_side_by_side_snouty(path, *, timepoints: int = 2, planes: int = 8, siz
         dataset = handle.create_dataset("data", data=np.concatenate(volumes, axis=-1))
         dataset.attrs["axes"] = "ZYX"
     return path, volumes
+
+
+def write_drifting_stack(path, *, frames: int = 12, size: int = 64, step=(0.7, -0.5), seed: int = 0):
+    """A time-lapse that drifts and changes as it goes: ``(T, Y, X)``.
+
+    The sample moves by ``step`` pixels (Y, X) per frame -- a sub-pixel,
+    periodic shift, so the drift can be recovered exactly -- and its content
+    turns gradually from one texture into another (cells moving, a structure
+    bleaching while another appears). Neighbouring frames look alike; the last
+    frame shares nothing with the first. Returns the path and the true drift
+    of every frame, ``(T, 2)``, relative to the first.
+    """
+    from scipy import ndimage
+
+    path = Path(path)
+    rng = np.random.default_rng(seed)
+
+    def texture():
+        noise = rng.normal(size=(size, size))
+        smooth = np.real(np.fft.ifft2(ndimage.fourier_gaussian(np.fft.fft2(noise), 2.0)))
+        return (smooth - smooth.min()) / np.ptp(smooth)
+
+    first, last = texture(), texture()
+    drift = np.array([[frame * step[0], frame * step[1]] for frame in range(frames)], dtype=np.float64)
+    stack = np.zeros((frames, size, size), dtype=np.float32)
+    for frame in range(frames):
+        mix = frame / max(frames - 1, 1)
+        content = (1.0 - mix) * first + mix * last
+        moved = np.real(np.fft.ifft2(ndimage.fourier_shift(np.fft.fft2(content), drift[frame])))
+        stack[frame] = 100.0 + 400.0 * moved
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(str(path), "w") as handle:
+        dataset = handle.create_dataset("data", data=stack)
+        dataset.attrs["axes"] = "TYX"
+    return path, drift
