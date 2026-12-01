@@ -273,7 +273,8 @@ calibrated intensity -- its power over the lit field, ``illuminatedFieldUm``
 the OFF maxima), as published MoNaLISA protocols state theirs. The demo's
 lasers are strong (below): at full range ON 101/ms, OFF 44/ms and readout
 21/ms. At the published settings -- ON 30 % (600 W/cm²), OFF 15 %
-(750 W/cm²), readout 10 % (240 W/cm²), set in the Laser widget -- a 1 ms ON
+(750 W/cm²), readout 10 % (240 W/cm²), set as the Laser widget's Scan
+powers -- a 1 ms ON
 pulse switches everything on, the 2 ms OFF pulse is 13 e-folds, a 1 ms
 readout reads ~88 % of what is on: the protocol's pulses, matched to the
 dye. At full readout the emitters are read out within 0.05 ms -- the same
@@ -330,7 +331,13 @@ of its analog line (0-5 V in the shipped mocks), or a percentage of its
 calibrated power when a power calibration is in force. The virtual
 microscope reads a laser's setting -- its TTL and analog power line in a
 scan, else the Laser widget's on/off and value -- as the share of its full
-power it gives, times the ``efficiency`` the block gives it.
+power it gives, times the ``efficiency`` the block gives it. The value is
+the drive the laser was last sent where its manager records it (an NI-DAQ
+laser does, ``appliedDrive``), else the value the Laser widget publishes:
+with separated Live/Scan powers (``deviceCategorySettings.lasers.powerMode:
+separated``) a scan drives its lasers at their Scan setpoints while the
+widget publishes the Live ones, and the virtual sample sees what the laser
+gives -- Scan during the scan, Live again after it.
 
 **Calibrations.** A laser with a power calibration (``calibrationId`` in its
 ``managerProperties``, naming a record in the calibration store
@@ -369,10 +376,14 @@ measurement:
      - 2.4 kW/cm² over the field, MoNaLISA readout (~10 %)
 
 The MoNaLISA lasers are calibrated as strong lasers, with the published
-rsEGFP2 MoNaLISA intensities at a fraction of their range; the demo's scans
-take each laser at the power the Laser widget sets (``simpleMoNaLISA``
-``laserPower: widget``; they start at 0), and with rsEGFP2's switching
-model the powers set the switching rates (above). Without a calibration the
+rsEGFP2 MoNaLISA intensities at a fraction of their range. The demo keeps
+two powers per laser (``powerMode: separated``): the Simple page's **Live**
+screens the sample at the Laser widget's Live powers, and an acquisition
+takes each laser at its Scan power (``simpleMoNaLISA`` ``laserPower:
+widget``; they start at 0) -- so a dim Live readout (a few %) does not
+switch the sample off while you look for a cell, and the scan still runs at
+the published settings. With rsEGFP2's switching model the powers set the
+switching rates (above). Without a calibration the
 block says what full range is where the physics needs a power: for STED
 ``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
 is armed the detector logs what its settings give, and from where::

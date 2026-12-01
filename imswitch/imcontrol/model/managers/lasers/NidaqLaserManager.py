@@ -73,6 +73,8 @@ class NidaqLaserManager(LaserManager):
                 target=self.name, voltage=voltage,
                 min_val=self.valueRangeMin, max_val=self.valueRangeMax
             )
+            if succeeded is not False:
+                self._appliedDrive = float(voltage)
             return succeeded is not False
         except Exception as e:
             self.__logger.error(f"Error trying to set value to laser: {e}")
@@ -100,6 +102,7 @@ class NidaqLaserManager(LaserManager):
             raise RawDriveError(f'{self.name}: analog write failed: {exc}') from exc
         if ok is False:
             raise RawDriveError(f'{self.name}: analog write failed')
+        self._appliedDrive = voltage
         return voltage
 
     def applyEnabled(self, enabled):

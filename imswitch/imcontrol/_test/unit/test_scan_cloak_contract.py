@@ -739,7 +739,7 @@ def test_monalisa_without_profiles_starts_restricted_and_does_not_adopt_advanced
 
 
 def test_monalisa_live_is_disabled_when_live_and_scan_power_are_coupled(qtbot):
-    rig = CloakRig('SimpleMoNaLISA')
+    rig = CloakRig('SimpleMoNaLISA', _monalisaSetupWithPowerMode('coupled'))
     try:
         assert not rig.view.screeningButton.isEnabled()
         assert 'separated Live/Scan laser powers' in rig.view.screeningButton.toolTip()

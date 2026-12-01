@@ -1426,7 +1426,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                     exc_info=True,
                 )
 
-        self._logger.debug('[LaserScan] direct Scan powers: %s', direct)
+        # A lone dict argument is read as a %(name)s mapping: format it here.
+        self._logger.debug(f'[LaserScan] direct Scan powers: {direct}')
         if ao:
             self._logger.debug('[LaserScan] AO-controlled powers: %s', ao)
 
@@ -1712,10 +1713,9 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             )
         elif armed or snapshot or written:
             self._logger.debug(
-                '[LaserScan] teardown complete; Live setpoints restored: %s; '
+                f'[LaserScan] teardown complete; Live setpoints restored: {restored}; '
                 'scan-owned lasers remain OFF; non-participating Live lasers '
-                'were untouched',
-                restored,
+                'were untouched'
             )
 
         self._scanArmedLasers = []

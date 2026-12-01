@@ -113,6 +113,55 @@ def test_the_published_state_and_range_make_a_power_fraction():
     assert LaserStates().get('488').enabled is None                # no controller
 
 
+def test_the_drive_a_laser_was_last_sent_wins_over_its_published_value():
+    """With separated Live/Scan powers the published value is the Live
+    setpoint while a scan drives the laser at its Scan setpoint: where the
+    manager records the drive it sent (``appliedDrive``), that is what the
+    laser gives -- through the calibration's own inverse where it runs on
+    one."""
+    attributes = {('Laser', name, 'Value'): value
+                  for name, value in (('raw', 1.0), ('lut', 3.0), ('quiet', 1.0))}
+    table = SimpleNamespace(percent_for_drive=lambda drive: 20.0 * drive)
+    managers = {
+        'raw': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                               usesCalibrationLookup=lambda: False,
+                               appliedDrive=lambda: 2.5),
+        'lut': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                               usesCalibrationLookup=lambda: True,
+                               powerCalibration=table, appliedDrive=lambda: 0.5),
+        'quiet': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                                 usesCalibrationLookup=lambda: False,
+                                 appliedDrive=lambda: None),
+    }
+    states = LaserStates(attributes, managers)
+    assert states.get('raw').fraction == pytest.approx(0.5)        # 2.5 of 0-5 V
+    assert states.get('lut').fraction == pytest.approx(0.1)        # 0.5 V = 10 %
+    assert states.get('quiet').fraction == pytest.approx(0.2)      # none sent: as published
+
+
+def test_a_nidaq_laser_records_the_drive_it_sent():
+    from imswitch.imcontrol.model.managers.lasers.NidaqLaserManager import (
+        NidaqLaserManager,
+    )
+    sent = []
+    daq = SimpleNamespace(isSimulated=True,
+                          setAnalog=lambda **kw: sent.append(kw['voltage']) or True)
+    info = SimpleNamespace(getAnalogChannel=lambda: 0, getDigitalLine=lambda: 1,
+                           managerProperties={}, valueRangeMin=0, valueRangeMax=5,
+                           valueRangeStep=0.1, wavelength=488, freqRangeMin=0,
+                           freqRangeMax=0, freqRangeInit=0)
+    try:
+        laser = NidaqLaserManager(info, '488', nidaqManager=daq)
+    except (AttributeError, TypeError) as exc:      # pragma: no cover - fixture drift
+        pytest.skip(f'LaserInfo stand-in no longer enough: {exc}')
+    assert laser.appliedDrive() is None
+    laser.setValue(1.5)
+    assert sent == [1.5] and laser.appliedDrive() == 1.5
+    daq.setAnalog = lambda **kw: False                # refused: still what it was
+    laser.setValue(4.0)
+    assert laser.appliedDrive() == 1.5
+
+
 def test_a_laser_is_lit_by_its_ttl_else_its_set_state_at_its_power():
     lasers = parse_lasers({'488': 1.0}, 'excitation')
     daq = FakeLasers(**{'488': 0.4})
@@ -341,6 +390,49 @@ def test_the_laser_widget_reaches_the_shipped_monalisa_camera(qtbot):
         assert 0 < low < level()
         lasers.toggleLaser('488 (EXC)', False)
         assert level() == 0
+    finally:
+        rig.close()
+
+
+def test_a_monalisa_scan_runs_at_the_scan_powers_and_live_at_the_live_ones(qtbot):
+    """The shipped demo keeps two powers per laser (powerMode: separated):
+    an acquisition drives the lasers at their Scan setpoints, the live view
+    at their Live ones. The mock reads the drive each laser was last sent --
+    reading the published (Live) value, a scan ran at the dim screening
+    powers, and with one coupled power the live view at the scan's
+    (reported 2026-12-01)."""
+    from .test_scan_cloak_contract import CloakRig, _controllerClass
+    from imswitch.imcontrol._test import optionsBasic
+    from imswitch.imcontrol.view import widgets
+
+    rig = CloakRig('SimpleMoNaLISA')
+    try:
+        lasers = rig.factory.createController(
+            _controllerClass('LaserController'), widgets.LaserWidget(optionsBasic))
+        rig.main.controllers['Laser'] = lasers
+        assert lasers._isSeparatedPowerMode()
+        source = rig.master.detectorsManager['Camera']._mockFrames
+        names = ('405 (ON)', '488 (OFF)', '488 (EXC)')
+
+        def fractions():
+            return tuple(round(source.states.get(name).fraction or 0.0, 3) for name in names)
+
+        for name, live, scan in (('405 (ON)', 0.3, 0.3), ('488 (OFF)', 0.0, 0.15),
+                                 ('488 (EXC)', 0.03, 0.1)):
+            # In percent where the laser runs on its simulated calibration,
+            # else in volts (0-5 V; a test home without the calibration store).
+            full = 100.0 if rig.master.lasersManager[name].usesCalibrationLookup() else 5.0
+            lasers.setLaserPowerSetting(name, live * full, 'live')
+            lasers.setLaserPowerSetting(name, scan * full, 'scan')
+        assert fractions() == (0.3, 0.0, 0.03)
+        seen = []
+        rig.master.nidaqManager.sigScanBuilt.connect(lambda *a: seen.append(fractions()))
+        rig.scan.setScanPage('advanced')
+        rig.panel.backend.setRepeatEnabled(False)
+        rig.panel.backend.scanButton.click()
+        assert rig.waitForEnd(60.0)
+        assert seen and seen[0] == (0.3, 0.15, 0.1)
+        assert fractions() == (0.3, 0.0, 0.03)
     finally:
         rig.close()
 

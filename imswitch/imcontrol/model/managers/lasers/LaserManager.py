@@ -170,6 +170,16 @@ class LaserManager(DeviceManagerStatusMixin, ABC):
         """ The initial frequency of the laser modulation. """
         return self.__freqRangeInit
 
+    def appliedDrive(self) -> Optional[float]:
+        """ The raw drive this laser last sent, in :attr:`rawValueUnits`; None
+        when it does not record one (or sent none yet).
+
+        Not the Live setpoint: with separated Live/Scan powers the laser
+        controller writes the Scan setpoint for the scan and the Live one
+        back afterwards, and only this follows both. Read-only bookkeeping
+        (the virtual microscope reads it); nothing is sent. """
+        return self.__dict__.get('_appliedDrive')
+
     def hasProperty(self, key: str) -> bool:
         """ Whether ``key`` is present in this laser's managerProperties.
 

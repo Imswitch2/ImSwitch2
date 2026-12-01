@@ -464,7 +464,9 @@ Key fields:
   default) drives a laser on an analog channel at the top of its range during
   the scan; ``"widget"`` leaves every laser at the power the Laser widget sets
   and only switches it -- as a laser set over its own interface (a Cobolt) is
-  anyway.
+  anyway. With ``deviceCategorySettings.lasers.powerMode: "separated"`` that
+  is the laser's Scan power, written before the scan and replaced by its Live
+  power after it (the MoNaLISA demo's setting).
 
   ``ulensPeriodPolicy`` is ``"fixed"`` or ``"per_profile"``. Fixed setups use
   the setup-level ``ulensPeriodUm``. Per-profile setups require each usable

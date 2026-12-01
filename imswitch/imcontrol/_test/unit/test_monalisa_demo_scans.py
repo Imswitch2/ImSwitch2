@@ -43,6 +43,16 @@ def test_the_demo_scans_at_the_laser_widgets_powers(rig):
         assert states[name].power_control is LaserScanPowerControl.DIRECT
 
 
+def test_the_demo_keeps_live_and_scan_powers_apart(rig):
+    """Separated Live/Scan powers: Live screens the sample at the Laser
+    widget's Live powers and an acquisition runs at its Scan powers -- with
+    one coupled power the Simple page's Live is off, and every scan ran at
+    whatever the live view was last set to (reported 2026-12-01)."""
+    from imswitch.imcontrol.model.laser_power import LaserPowerMode, laserPowerModeFromSetup
+    assert laserPowerModeFromSetup(rig.setup) is LaserPowerMode.SEPARATED
+    assert rig.view.screeningButton.isEnabled()
+
+
 def test_by_default_a_simple_monalisa_scan_drives_its_lasers_at_full_range():
     from imswitch.imcontrol.model.simple_monalisa_scan import (
         MoNaLISALimits, default_plan, plan_to_dicts,

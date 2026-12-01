@@ -7,7 +7,9 @@
 * :class:`LaserStates` -- a read-only view of what the laser controller
   publishes for every laser as shared attributes (``("Laser", name,
   "Enabled")``, ``"Value"``), plus each laser's configured range and
-  wavelength from its manager. No laser driver is touched.
+  wavelength from its manager, and the drive it last sent where the manager
+  records one (``appliedDrive``: the Scan setpoint while a scan runs with
+  separated Live/Scan powers). No laser driver is touched.
 * :func:`laser_light` -- a laser's intensity at every sample of a scan: its
   TTL in the scan or, without one, its set state; times its power, from the
   scan's analog power waveform or the set power.
@@ -268,9 +270,39 @@ class LaserStates:
             return None
         return find_calibration(str(calibrationId).strip())
 
+    def _applied_value(self, name):
+        """The value the laser runs at, from the drive its manager last sent
+        (``appliedDrive``), in the units of its range: a percentage of the
+        calibrated power for one that runs on its calibration, else the
+        drive. None when the manager records no drive."""
+        manager = self._manager(name)
+        getter = getattr(manager, 'appliedDrive', None)
+        try:
+            drive = getter() if callable(getter) else None
+            if drive is None:
+                return None
+            drive = float(drive)
+        except (TypeError, ValueError):
+            return None
+        lookup = getattr(manager, 'usesCalibrationLookup', None)
+        if callable(lookup) and lookup():
+            # The exact inverse of the percent-to-drive lookup it ran.
+            toPercent = getattr(getattr(manager, 'powerCalibration', None),
+                                'percent_for_drive', None)
+            try:
+                return toPercent(drive) if callable(toPercent) else None
+            except (TypeError, ValueError):
+                return None
+        return drive
+
     def get(self, name) -> LaserState:
         enabled = self._attribute(name, 'Enabled')
-        value = self._attribute(name, 'Value')
+        # What the laser was last driven at, where its manager records it:
+        # with separated Live/Scan powers the published value is the Live
+        # setpoint while a scan runs at its Scan setpoint.
+        value = self._applied_value(name)
+        if value is None:
+            value = self._attribute(name, 'Value')
         span = self._range(name)
         fraction = None
         if value is not None and span is not None and span[1] > span[0]:
