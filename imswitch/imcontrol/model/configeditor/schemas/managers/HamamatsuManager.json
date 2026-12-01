@@ -112,11 +112,26 @@
       ]
     },
     "mockSample": {
-      "description": "Simulation only (mock camera on a simulated NI-DAQ): the frames show the virtual sample under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{\"axes\": {\"<x device>\": <µm per V>, \"<y device>\": <µm per V>}, \"latticePeriodUm\": 0.72, \"seed\": 0}``; each axis carries its positioner's ``conversionFactor``. Optional: the point-scan keys (``preset``, ``image``, ``zAxis``, ``bleachHalfLifeS``), ``excitation`` (readout lasers, with ``saturationPower``/``scatterBackground``), ``switching`` (ON/OFF lasers, RESOLFT), ``excitationFwhmUm``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts`` and ``readNoiseCounts``; ``image`` (a shipped or user virtual sample, such as ``omp25``) and ``axialFwhmUm`` (the axial response for a sample in planes); see :doc:`../virtual-microscope`. Without it the mock frames are uniform noise.",
+      "additionalProperties": true,
+      "description": "Simulation only (mock camera on a simulated NI-DAQ): the frames show the virtual sample under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{\"axes\": {\"<x device>\": <µm per V>, \"<y device>\": <µm per V>}, \"latticePeriodUm\": 0.72, \"seed\": 0}``; each axis carries its positioner's ``conversionFactor``. Optional: the point-scan keys (``preset``, ``image``, ``zAxis``, ``bleachHalfLifeS``), ``excitation`` (readout lasers, with ``saturationPower``/``scatterBackground``), ``switching`` (ON/OFF lasers, RESOLFT), ``excitationFwhmUm``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts`` and ``readNoiseCounts``; ``image`` (a shipped or user virtual sample, such as ``omp25``) and ``axialFwhmUm`` (the axial response for a sample in planes); see :doc:`../virtual-microscope`. With a camera ``modality`` (``widefield``, ``sim``, ``smlm``, ``lightsheet``) the frames instead show the sample as a camera images it, with the camera keys of the virtual microscope (``excitation``, ``peakCounts``, ``detectionBandNm``, ``fieldRotationDeg``, ``fieldOffsetUm``, ``events`` -- transient spots, as in the etSTED demo). Without it the mock frames are uniform noise.",
+      "properties": {
+        "modality": {
+          "x-imswitch-kind": "string",
+          "x-imswitch-source": [
+            "code:default:string",
+            "code:optional(get)"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ],
       "x-imswitch-kind": "object",
       "x-imswitch-nullable": true,
       "x-imswitch-source": [
         "code:optional(get)",
+        "code:sub-keys",
         "example:object"
       ]
     }

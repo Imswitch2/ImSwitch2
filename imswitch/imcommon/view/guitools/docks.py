@@ -55,7 +55,7 @@ _PANEL_SYMBOLS.update({
     'Live Reconstruction': 'improcess/reconstruct', 'Transform Calibration': 'align',
     'Bead FWHM': 'beads', 'Spot count': 'points', 'Tile spots': 'tiles',
     'ROI dF/F': 'improcess/roi-stats', 'Region properties': 'improcess/measure-roi',
-    'Pick point': 'crosshair', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
+    'Pick point': 'crosshair', 'Points in cell mask': 'mask', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
     'etSTED analysis pipeline': 'donut',
 })
 

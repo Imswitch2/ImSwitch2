@@ -8,6 +8,7 @@ a recording offline in a test and, in Phase 2, a detector on a rig.
 Design: ``docs/design/plans/smart-microscopy-pipeline-designer.md``.
 """
 
+from imswitch.improcess.processors.in_mask import set_recording_reader as _set_recording_reader
 from imswitch.imcontrol.model.smartpipeline.engine import (
     MODE_EFFECTS,
     ArmError,
@@ -30,6 +31,18 @@ from imswitch.imcontrol.model.smartpipeline.ports import (
     StepError,
     StepRunner,
 )
+
+
+
+def _read_scan_recording(path, detector=None):
+    """A scan recording as the ``in-mask`` step reads it: (image, scan
+    geometry, detector), from ImControl's recording format."""
+    from imswitch.imcontrol.model.bead_calibration import read_recording, scan_geometry_from_recording
+    recording = read_recording(path, detector)
+    return recording.image, scan_geometry_from_recording(recording), recording.detector
+
+
+_set_recording_reader(_read_scan_recording)
 
 __all__ = [
     "MODE_EFFECTS",

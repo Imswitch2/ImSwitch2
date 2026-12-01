@@ -91,6 +91,7 @@ def _cell_truth(x_um, y_um):
 
 
 def test_the_confocal_overview_segments_to_the_cell(files):
+    import imswitch.imcontrol.model.smartpipeline  # noqa: F401 - reads the recordings
     from imswitch.improcess.processors.in_mask.processor import _recording_mask, inside
     mask, geometry, detector = _recording_mask(files['confocal'], 'APD', {})
     assert detector == 'APD' and mask.shape == (256, 256)

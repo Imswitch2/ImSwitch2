@@ -36,6 +36,17 @@ from imswitch.improcess.processors.base import Processor
 
 _cache: dict = {}
 _cacheLock = threading.Lock()
+#: Reads a scan recording: ``reader(path, detector) -> (image, geometry,
+#: detector)``, the geometry as ``{"axes": [...]}`` (fast axis first). Set by
+#: ImControl, which owns the recording format and the scan geometry
+#: (``imcontrol.model.smartpipeline``): ImProcess does not import ImControl.
+_recording_reader = None
+
+
+def set_recording_reader(reader) -> None:
+    """Name the function that reads a scan recording (ImControl's)."""
+    global _recording_reader
+    _recording_reader = reader
 
 
 def cell_mask(image: np.ndarray, step_um: float, *, smooth_um: float = 1.0,
@@ -80,8 +91,9 @@ def cell_mask(image: np.ndarray, step_um: float, *, smooth_um: float = 1.0,
 
 def _recording_mask(path: str, detector: str, params: dict):
     """(mask, geometry) of a recording, segmented once per file and setting."""
-    from imswitch.imcontrol.model.bead_calibration import read_recording, scan_geometry_from_recording
-
+    if _recording_reader is None:
+        raise RuntimeError('in-mask: no recording reader -- the step reads scan recordings '
+                           'through ImControl (imswitch.imcontrol.model.smartpipeline)')
     file = Path(path).expanduser()
     stamp = file.stat().st_mtime_ns if file.exists() else None
     keys = ("smooth_um", "threshold", "fraction", "min_area_um2", "dilate_um")
@@ -91,10 +103,9 @@ def _recording_mask(path: str, detector: str, params: dict):
         hit = _cache.get(key)
     if hit is not None:
         return hit
-    recording = read_recording(file, detector or None)
-    geometry = scan_geometry_from_recording(recording)
+    image, geometry, detector = _recording_reader(file, detector or None)
     fast, slow = geometry["axes"][0], geometry["axes"][1]
-    image = recording.image
+    image = np.asarray(image)
     if image.shape != (int(slow["count"]), int(fast["count"])):
         image = image.T if image.T.shape == (int(slow["count"]), int(fast["count"])) else image
     mask = cell_mask(image, abs(float(fast["step_um"])),
@@ -103,7 +114,7 @@ def _recording_mask(path: str, detector: str, params: dict):
                      fraction=float(params.get("fraction", 0.15)),
                      min_area_um2=float(params.get("min_area_um2", 20.0)),
                      dilate_um=float(params.get("dilate_um", 0.5)))
-    value = (mask, geometry, recording.detector)
+    value = (mask, geometry, detector)
     with _cacheLock:
         _cache.clear()                      # one recording at a time
         _cache[key] = value

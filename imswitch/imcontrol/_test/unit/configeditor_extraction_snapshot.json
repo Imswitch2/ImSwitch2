@@ -163,7 +163,7 @@
       "unresolved": 0
     },
     {
-      "constrained": 1,
+      "constrained": 2,
       "keys": 7,
       "name": "HamamatsuManager",
       "refs": 0,
@@ -651,7 +651,7 @@
   ],
   "totals": {
     "alias_spellings": 10,
-    "constrained": 55,
+    "constrained": 56,
     "docs_agree": 212,
     "docs_documented": 212,
     "keys": 293,
