@@ -349,8 +349,9 @@ def test_a_sted_scan_says_what_power_and_resolution_its_settings_mean():
     signal = PointScanSignal(MockSample.from_property(block), PointScanOptics.from_property(block),
                              signals, 1, 1e5, states=Lasers())
     text = signal.describe()
-    assert '640 at 40% = 8.0 uW' in text and '775 at 60% = 210 mW' in text
-    assert 'effective PSF' in text and 'depletionPowerMw' in text
+    assert '640 8 uW (40% of 20 uW, mockSample excitationPowerUw)' in text
+    assert '775 210 mW (60% of 350 mW, mockSample depletionPowerMw)' in text
+    assert 'effective PSF 76 nm' in text
     confocal = dict(block, modality='confocal')
     assert PointScanSignal(MockSample.from_property(confocal),
                            PointScanOptics.from_property(confocal), signals, 1, 1e5,

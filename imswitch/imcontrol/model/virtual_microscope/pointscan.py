@@ -25,7 +25,7 @@ is excited by every laser and seen by every detector, as before.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import List, Mapping, Optional, Tuple
 
 import numpy as np
@@ -178,7 +178,15 @@ class PointScanSignal:
         self._z = None if z is None else z - sample.focus_um
         if self._z is not None:
             self._n = max(self._n, self._z.size)
-        self._light = (laser_light(signalDict, optics.excitation, self._n, states=states)
+        self._states = states
+        self._signals = signalDict
+        excitation = optics.excitation
+        if optics.sted is not None:
+            # STED's physics needs watts: a calibrated laser's full range is
+            # its calibrated power, not the block's assumption.
+            excitation = _physical(excitation, states, optics.sted.excitation_power_uw * 1e-6)
+        self._excitation = excitation
+        self._light = (laser_light(signalDict, excitation, self._n, states=states)
                        if self._n else None)
         self._stains: List[_Stain] = []
         self._depletion = None
@@ -186,8 +194,10 @@ class PointScanSignal:
         if self._n:
             self._stains = self._seen_stains(signalDict, states)
             if optics.sted is not None:
-                self._depletion = laser_light(signalDict, optics.sted.depletion, self._n,
-                                              states=states)
+                self._depletion = laser_light(
+                    signalDict, _physical(optics.sted.depletion, states,
+                                          optics.sted.depletion_power_mw * 1e-3),
+                    self._n, states=states)
                 self._wavelengths = (
                     next((w for w in (laser_wavelength(laser, states)
                                       for laser in optics.excitation) if w), None),
@@ -212,7 +222,7 @@ class PointScanSignal:
             if light is not None and not dye.is_generic:
                 if parts is None:
                     parts = [(laser, laser_part(signalDict, laser, self._n, True, states),
-                              laser_wavelength(laser, states)) for laser in optics.excitation]
+                              laser_wavelength(laser, states)) for laser in self._excitation]
                 efficiencies = [dye.excitation_efficiency(w) for _, _, w in parts]
                 if any(e != 1.0 for e in efficiencies):
                     light = np.zeros(self._n, dtype=np.float32)
@@ -222,11 +232,11 @@ class PointScanSignal:
         return stains
 
     def describe(self) -> Optional[str]:
-        """What a STED scan does in physical terms: the lasers' settings as
-        power at the sample (the mockSample block maps a laser's full range
-        to ``excitationPowerUw`` / ``depletionPowerMw``; the lasers themselves
-        are volts or percent) and the effective PSF that gives. None for a
-        confocal scan."""
+        """What a STED scan does in physical terms: each laser's setting as
+        power at the sample -- from its power calibration where it has one
+        (``calibrationId``), else from the block's full-range powers
+        (``excitationPowerUw`` / ``depletionPowerMw``) -- and the effective
+        PSF that gives. None for a confocal scan."""
         sted = self.optics.sted
         if sted is None or not self._n or not self._stains:
             return None
@@ -237,22 +247,31 @@ class PointScanSignal:
             lit = light[light > 0]
             return float(np.median(lit)) if lit.size else 0.0
 
+        def powers(lasers, full_w, key):
+            calibrate = getattr(self._states, 'calibration', None)
+            out = []
+            for laser in lasers:
+                fraction = typical(laser_part(self._signals, replace(laser, efficiency=1.0),
+                                              self._n, True, self._states))
+                calibration = calibrate(laser.name) if callable(calibrate) else None
+                top = calibration.max_power_w if calibration is not None else full_w
+                source = (f'calibration {calibration.id}' if calibration is not None
+                          else f'mockSample {key}')
+                out.append(f'{laser.name} {_watts(fraction * top * laser.efficiency)} '
+                           f'({fraction:.0%} of {_watts(top)}, {source})')
+            return '; '.join(out) or 'no laser named'
+
         stain = self._stains[0]
         dye = sted.dye(stain.dye.name if not stain.dye.is_generic else None)
         wavelengths = sted.wavelengths(dye, *self._wavelengths)
-        # The lasers' own setting for the powers; what the dye absorbs of it
-        # for the PSF.
-        excitation, depletion = typical(self._light), typical(self._depletion)
-        fwhm = sted.resolution_nm(dye.name, typical(stain.light), depletion, *wavelengths[:2])
-        names = ', '.join(laser.name for laser in self.optics.excitation) or 'all light'
-        stedNames = ', '.join(laser.name for laser in sted.depletion)
-        return (f'Virtual STED: {names} at {excitation:.0%} = '
-                f'{excitation * sted.excitation_power_uw:.1f} uW and {stedNames} at '
-                f'{depletion:.0%} = {depletion * sted.depletion_power_mw:.0f} mW at the sample '
-                f'({dye.name}, {wavelengths[0]:.0f}/{wavelengths[1]:.0f} nm): effective PSF '
-                f'{fwhm:.0f} nm FWHM. Full range is {sted.excitation_power_uw:g} uW and '
-                f'{sted.depletion_power_mw:g} mW (mockSample excitationPowerUw, '
-                f'depletionPowerMw).')
+        fwhm = sted.resolution_nm(dye.name, typical(stain.light), typical(self._depletion),
+                                  *wavelengths[:2])
+        return (f'Virtual STED at the sample: excitation '
+                f'{powers(self.optics.excitation, sted.excitation_power_uw * 1e-6, "excitationPowerUw")}'
+                f'; depletion '
+                f'{powers(sted.depletion, sted.depletion_power_mw * 1e-3, "depletionPowerMw")}'
+                f'. {dye.name}, {wavelengths[0]:.0f}/{wavelengths[1]:.0f} nm: effective PSF '
+                f'{fwhm:.0f} nm FWHM.')
 
     @property
     def usable(self) -> bool:
@@ -474,6 +493,29 @@ class PointScanSignal:
         if survival is not None:
             values *= survival
         return values, area
+
+
+def _physical(lasers, states, full_w: float):
+    """``lasers`` with a calibrated one's efficiency scaled so its relative
+    intensity is its calibrated power over ``full_w`` (the model's full
+    range)."""
+    calibrate = getattr(states, 'calibration', None)
+    if not callable(calibrate) or not full_w:
+        return tuple(lasers)
+    out = []
+    for laser in lasers:
+        calibration = calibrate(laser.name)
+        if calibration is not None and calibration.max_power_w > 0:
+            laser = replace(laser, efficiency=laser.efficiency * calibration.max_power_w / full_w)
+        out.append(laser)
+    return tuple(out)
+
+
+def _watts(power: float) -> str:
+    for unit, scale in (('W', 1.0), ('mW', 1e-3), ('uW', 1e-6)):
+        if abs(power) >= scale or unit == 'uW':
+            return f'{power / scale:.3g} {unit}'
+    return f'{power:.3g} W'
 
 
 def _quantise_array(values: np.ndarray) -> np.ndarray:

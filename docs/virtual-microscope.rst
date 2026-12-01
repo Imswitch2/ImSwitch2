@@ -279,17 +279,57 @@ Laser power
 ===========
 
 A mock laser is what its manager is: an NI-DAQ laser's value is the voltage
-of its analog line (0-5 V in the shipped mocks), or a percentage with a
-calibration; ImSwitch has no absolute power for it. The virtual microscope
-reads a laser's setting -- its TTL and analog power line in a scan, else the
-Laser widget's on/off and value -- as a fraction of its range, times the
-``efficiency`` the block gives it. Only where the physics needs a power does
-the block say what full range is at the sample: for STED,
-``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
-is armed the detector logs what its settings mean, for example::
+of its analog line (0-5 V in the shipped mocks), or a percentage of its
+calibrated power when a power calibration is in force. The virtual
+microscope reads a laser's setting -- its TTL and analog power line in a
+scan, else the Laser widget's on/off and value -- as the share of its full
+power it gives, times the ``efficiency`` the block gives it.
 
-    Virtual STED: 640 (EXC) at 40% = 8.0 uW and 775 (STED) at 60% = 210 mW at
-    the sample (ATTO647N, 640/775 nm): effective PSF 76 nm FWHM.
+**Calibrations.** A laser with a power calibration (``calibrationId`` in its
+``managerProperties``, naming a record in the calibration store
+``ImSwitchConfig/calibrations``; or one its manager runs on) is read through
+it: a drive is the power the calibration gives at it, so a non-linear
+calibration is followed, and a physical model takes its watts from it. The
+shipped demo setups' lasers have simulated calibrations, shipped in
+``imswitch/_data/user_defaults/calibrations`` and copied into the store at
+start-up, so they can be looked up like any other (*Hardware ->
+Calibrations...* where ImSwitch has that window, which also shows the Laser
+widget's value as a percentage of the calibrated power):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 20 50
+
+   * - Calibration
+     - Full range (5 V)
+     - Basis
+   * - ``sim-640exc-sted-demo``
+     - 20 µW
+     - STED demo excitation (pySTED's range)
+   * - ``sim-775sted-sted-demo``
+     - 350 mW
+     - STED demo depletion (the top of pySTED's range)
+   * - ``sim-405on-monalisa-demo``
+     - 10.4 mW
+     - 650 W/cm² over a 40 x 40 µm field, MoNaLISA ON switching
+   * - ``sim-488off-monalisa-demo``
+     - 10.4 mW
+     - 650 W/cm² over the field, MoNaLISA OFF standing waves
+   * - ``sim-488exc-monalisa-demo``
+     - 3.8 mW
+     - 240 W/cm² over the field, MoNaLISA readout
+
+The MoNaLISA intensities are those of published rsEGFP2 MoNaLISA protocols;
+the lattice's switching rates stay per ms at full range, so there the
+calibrations inform rather than drive the model. Without a calibration the
+block says what full range is where the physics needs a power: for STED
+``excitationPowerUw`` (20) and ``depletionPowerMw`` (350). When a STED scan
+is armed the detector logs what its settings give, and from where::
+
+    Virtual STED at the sample: excitation 640 (EXC) 8 uW (40% of 20 uW,
+    calibration sim-640exc-sted-demo); depletion 775 (STED) 210 mW (60% of
+    350 mW, calibration sim-775sted-sted-demo). ATTO647N, 640/775 nm:
+    effective PSF 76 nm FWHM.
 
 Camera modalities
 =================

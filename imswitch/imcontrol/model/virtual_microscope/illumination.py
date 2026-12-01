@@ -15,6 +15,11 @@
   (``("Positioner", name, axis, "Position")``): where a stage is, so a
   camera's field follows it.
 * :func:`axis_um` -- a scanner waveform of the scan in µm.
+* :class:`LaserCalibration` -- a laser's power calibration (drive to power
+  at the sample), from the laser manager when it applies one, else the
+  record its ``calibrationId`` names in the calibration store
+  (``ImSwitchConfig/calibrations``); with one, a laser's setting is read as
+  the power it gives, and a physical model (STED) takes its power from it.
 
 Power is a fraction of the laser's configured range (``valueRangeMin`` to
 ``valueRangeMax``) times its ``efficiency``. :meth:`Laser.intensity` is the
@@ -76,6 +81,99 @@ def parse_lasers(value, key) -> Tuple[Laser, ...]:
     if isinstance(value, (list, tuple)):
         return tuple(Laser(str(name)) for name in value)
     raise ValueError(f'mockSample "{key}" is a list of laser names or {{"<laser>": <efficiency>}}')
+
+
+#: Power units a calibration may give, in watts.
+_POWER_UNITS = {'W': 1.0, 'mW': 1e-3, 'uW': 1e-6, 'µW': 1e-6, 'nW': 1e-9}
+
+
+@dataclass(frozen=True)
+class LaserCalibration:
+    """A laser's power calibration: its drive (raw units) to power at the
+    sample, in watts. ``applied``: the laser manager runs on it, so the
+    laser's value is a percentage of the calibrated power range rather than
+    its drive."""
+
+    id: str
+    drive: np.ndarray
+    power_w: np.ndarray
+    measured_at: str = ''
+    applied: bool = False
+
+    @classmethod
+    def from_record(cls, record: Mapping, applied: bool = False) -> Optional['LaserCalibration']:
+        """From a calibration record (``imswitch.calibration`` JSON); None
+        when it gives no absolute power."""
+        try:
+            unit = str((record.get('output') or {}).get('unit') or '')
+            scale = _POWER_UNITS.get(unit)
+            table = np.asarray((record.get('data') or {}).get('table'), dtype=float)
+            if scale is None or table.ndim != 2 or table.shape[0] < 2 or table.shape[1] < 2:
+                return None
+        except (TypeError, ValueError, AttributeError):
+            return None
+        order = np.argsort(table[:, 0])
+        return cls(id=str(record.get('id', '')), drive=table[order, 0],
+                   power_w=table[order, 1] * scale,
+                   measured_at=str(record.get('measuredAt', '') or ''), applied=applied)
+
+    @property
+    def max_power_w(self) -> float:
+        return float(self.power_w.max())
+
+    @property
+    def drive_range(self) -> Tuple[float, float]:
+        return float(self.drive[0]), float(self.drive[-1])
+
+    def power_at_drive(self, drive):
+        return np.interp(np.asarray(drive, dtype=float), self.drive, self.power_w)
+
+    def power_at_percent(self, percent):
+        """Power at a percentage of the calibrated range (what a laser
+        running on its calibration is set in)."""
+        low, high = float(self.power_w.min()), float(self.power_w.max())
+        return low + np.asarray(percent, dtype=float) / 100.0 * (high - low)
+
+
+_calibrationFiles: dict = {}
+
+
+def calibration_folders():
+    """Where calibration records are looked up: the user's store, then the
+    ones ImSwitch ships for its simulated lasers."""
+    from pathlib import Path
+    folders = []
+    try:
+        from imswitch.imcommon.model import dirtools
+        folders.append(Path(dirtools.UserFileDirs.Root) / 'calibrations')
+        folders.append(Path(dirtools.DataFileDirs.UserDefaults) / 'calibrations')
+    except Exception:  # pragma: no cover - dirtools always imports in ImSwitch
+        pass
+    return folders
+
+
+def find_calibration(calibration_id: str) -> Optional[LaserCalibration]:
+    """The record with this id in the calibration store; None when none is."""
+    import json
+    key = str(calibration_id)
+    if key in _calibrationFiles:
+        return _calibrationFiles[key]
+    found = None
+    for folder in calibration_folders():
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob('*.calib.json')):
+            try:
+                record = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                continue
+            if isinstance(record, Mapping) and str(record.get('id')) == key:
+                found = LaserCalibration.from_record(record)
+                break
+        if found is not None:
+            break
+    _calibrationFiles[key] = found
+    return found
 
 
 @dataclass(frozen=True)
@@ -147,6 +245,28 @@ class LaserStates:
         except (TypeError, ValueError):
             return None
 
+    def calibration(self, name) -> Optional[LaserCalibration]:
+        """The laser's power calibration: the one its manager runs on, else
+        the record its ``calibrationId`` names; None without one."""
+        manager = self._manager(name)
+        if manager is None:
+            return None
+        record = getattr(getattr(manager, 'powerCalibration', None), 'record', None)
+        toDict = getattr(record, 'to_dict', None)
+        if callable(toDict):
+            try:
+                return LaserCalibration.from_record(toDict(), applied=True)
+            except Exception:
+                return None
+        getter = getattr(manager, 'getProperty', None)
+        try:
+            calibrationId = getter('calibrationId') if callable(getter) else None
+        except Exception:
+            calibrationId = None
+        if not calibrationId or str(calibrationId).strip() in ('', 'raw'):
+            return None
+        return find_calibration(str(calibrationId).strip())
+
     def get(self, name) -> LaserState:
         enabled = self._attribute(name, 'Enabled')
         value = self._attribute(name, 'Value')
@@ -207,13 +327,29 @@ def laser_part(signalDict, laser: Laser, n, unswitched_on=True,
     else:
         part = _resample(ttl, n).astype(np.float32)
     power = analog.get(laser.name)
+    calibrate = getattr(states, 'calibration', None)
+    calibration = calibrate(laser.name) if callable(calibrate) else None
     low, high = ((0.0, laser.full_scale_v) if laser.full_scale_v
                  else (state.range or (0.0, 0.0)))
-    if power is not None and high > low:
+    if power is not None and calibration is not None and not laser.full_scale_v:
+        # A scan's power waveform is the drive: the power it gives, of the
+        # most the laser gives.
+        drive = _resample(np.asarray(power, dtype=float), n)
+        fraction = calibration.power_at_drive(drive) / calibration.max_power_w
+        part = part * np.clip(fraction, 0.0, 1.0).astype(np.float32)
+    elif power is not None and high > low:
         fraction = (_resample(np.asarray(power, dtype=float), n) - low) / (high - low)
         part = part * np.clip(fraction, 0.0, 1.0).astype(np.float32)
     elif state.fraction is not None:
-        part = part * np.float32(state.fraction)
+        fraction = state.fraction
+        if calibration is not None and state.range is not None:
+            # As set: a percentage of the calibrated power where the manager
+            # runs on the calibration, else the drive itself.
+            value = state.range[0] + fraction * (state.range[1] - state.range[0])
+            power_w = (calibration.power_at_percent(value) if calibration.applied
+                       else calibration.power_at_drive(value))
+            fraction = float(np.clip(power_w / calibration.max_power_w, 0.0, 1.0))
+        part = part * np.float32(fraction)
     return np.asarray(laser.intensity(part), dtype=np.float32)
 
 
@@ -327,8 +463,9 @@ class PositionerStates:
         return tuple(out)
 
 
-__all__ = ['Laser', 'LaserState', 'LaserStates', 'PositionerStates', 'Stage', 'StageAxis',
-           'axis_um', 'laser_light', 'laser_part', 'laser_wavelength', 'parse_lasers']
+__all__ = ['Laser', 'LaserCalibration', 'LaserState', 'LaserStates', 'PositionerStates', 'Stage',
+           'StageAxis', 'axis_um', 'calibration_folders', 'find_calibration', 'laser_light',
+           'laser_part', 'laser_wavelength', 'parse_lasers']
 
 
 # Copyright (C) 2020-2026 ImSwitch developers
