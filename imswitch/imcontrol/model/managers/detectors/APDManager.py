@@ -31,6 +31,7 @@ from ._mock_optics import (
     LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
 from imswitch.imcontrol.model.virtual_microscope.detection import dead_time
+from ._card_sample import CardSampleSignal, card_sample_preset
 from ._mock_sample import MockSample
 from ._visit_order import VisitOrder
 from ._trajectory_measure import (
@@ -156,7 +157,9 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         )
         self._warned_mock_count_clip = False
         # A synthetic sample imaged from the scan waveforms (simulation only).
-        self._mock_sample = MockSample.from_property(manager_props.get("mockSample"))
+        self._mock_block = manager_props.get("mockSample")
+        self._mock_sample = (None if card_sample_preset(self._mock_block)
+                             else MockSample.from_property(self._mock_block))
         self._mock_optics = PointScanOptics.from_property(manager_props.get("mockSample"))
         # The lasers' set power and on/off state (read-only); unknown, so
         # lit, until the master controller attaches the lasers' published
@@ -1243,6 +1246,16 @@ class ScanWorker(Worker):
         # detector images one; None for plain noise.
         self._mock_signal = None
         sample = self._manager._mock_sample
+        block = self._manager._mock_block
+        if self._manager._simulation_mode and card_sample_preset(block):
+            # The simulated Time Tagger card's own sample: the same structure
+            # as its FLIM image of this scan.
+            cardSignal = CardSampleSignal(block, signalDict, scanInfoDict,
+                                          self._frac_scan_det_rate,
+                                          self._manager._mock_laser_states)
+            if cardSignal.usable:
+                self._mock_signal = cardSignal
+            sample = None
         if self._manager._simulation_mode and sample is not None:
             mockSignal = PointScanSignal(
                 sample, self._manager._mock_optics, signalDict,

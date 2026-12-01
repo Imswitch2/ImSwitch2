@@ -6,6 +6,7 @@ waveforms give at that frame's camera trigger. A scan over one lattice period
 then holds the whole sample, which the pinhole assembly below shows.
 """
 import json
+import math
 import time
 
 import numpy as np
@@ -16,6 +17,7 @@ from imswitch.imcontrol.model import DetectorInfo, SetupInfo
 from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
 from imswitch.imcontrol.model.managers.NidaqManager import NidaqManager
 from imswitch.imcontrol.model.managers.detectors.HamamatsuManager import HamamatsuManager
+from imswitch.imcontrol.model.virtual_microscope.specimen import BACKGROUND
 from imswitch.imcontrol.model.managers.detectors._mock_lattice import (
     FrameConditions,
     MockLattice,
@@ -108,15 +110,44 @@ def test_focus_brightness_follows_the_stage():
         pytest.approx(lattice.spot_sigma_um)
     sigma_px = spot_um / PIXEL_UM
     spot = np.exp(-0.5 * ((col - cx) ** 2 + (row - cy) ** 2) / sigma_px ** 2)
-    seen = frame[row, col] / (lattice.peak_counts * spot)
+    # The background is flat, under the spots (the foci's haze).
+    flat = lattice.background_photons(PIXEL_UM, FrameConditions())
+    seen = (frame[row, col] - flat) / (lattice.peak_counts * spot)
     # In focus, in the confocal readout, a focus collects the sample under
-    # the excitation PSF -- the point-scan view of the sample.
+    # the excitation PSF -- the point-scan view of the sample, without its
+    # background.
     expected = lattice.sample.brightness(fx - stage[0], fy - stage[1],
-                                         sigma_um=lattice.excitation_sigma_um)
+                                         sigma_um=lattice.excitation_sigma_um) - BACKGROUND
     assert brightness == pytest.approx(expected, rel=1e-6)
     assert seen == pytest.approx(expected, rel=1e-3, abs=1e-4)
     assert np.abs(dx).max() > 0.005           # the spots move with the specimen
     assert not np.allclose(frame, lattice.expected_counts(SHAPE, PIXEL_UM, (0.0, 0.0)))
+
+
+def test_the_background_is_flat_and_the_lattice_shows_only_on_structure():
+    """Out of focus the foci's light overlaps into a haze: the background is
+    flat on the camera, with the photons a background spot at every focus
+    would have had, and an empty region shows no lattice (reported
+    2026-12-01: spots everywhere, even where there is no structure)."""
+    lattice = _lattice(offsetCounts=0.0, preset='beads')
+    conditions = FrameConditions(stage_um=(0.0, 0.0), readout=1.0)
+    frame = lattice.expected_photons((240, 240), PIXEL_UM, conditions)
+    flat = lattice.background_photons(PIXEL_UM, conditions)
+    assert flat > 0 and frame.min() == pytest.approx(flat, rel=1e-6)
+    # Where nothing is under the foci the frame is the flat background.
+    fx, fy = lattice.foci_um((240, 240), PIXEL_UM)
+    brightness, *_ = lattice.foci(fx, fy, conditions)
+    empty = brightness < 1e-6
+    assert empty.any()
+    cols = np.rint(fx[empty] / PIXEL_UM + 119.5).astype(int)
+    rows = np.rint(fy[empty] / PIXEL_UM + 119.5).astype(int)
+    assert np.allclose(frame[rows, cols], flat, rtol=1e-3)
+    # The background's photons per lattice cell: a spot of peakCounts times
+    # the background at its peak.
+    reference = math.hypot(lattice.detection_sigma_um, lattice.excitation_sigma_um)
+    per_focus = lattice.peak_counts * lattice.background(conditions) * 2 * math.pi \
+        * (reference / PIXEL_UM) ** 2
+    assert flat * (lattice.period_um / PIXEL_UM) ** 2 == pytest.approx(per_focus)
 
 
 def test_trigger_positions_come_from_the_waveforms_at_each_rising_edge():

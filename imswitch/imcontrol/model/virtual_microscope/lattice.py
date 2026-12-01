@@ -394,16 +394,13 @@ class MockLattice:
         switchable = peak * conditions.on_fraction
         if self.physics is not None:
             switchable = switchable * float(self.physics.emission(conditions.readout))
-            baseline = float(self.physics.background(conditions.readout))
         else:
             switchable = switchable * conditions.readout
-            baseline = BACKGROUND * conditions.readout
         if survival is not None:
             switchable = switchable * survival
         emitters = switchable * signal
-        total = baseline + emitters
-        # Centroid of a Gaussian-weighted density: sigma^2 grad(V) / V; the
-        # background is uniform and has none.
+        total = emitters
+        # Centroid of a Gaussian-weighted density: sigma^2 grad(V) / V.
         weight = np.maximum(total, 1e-12)
         dx = np.clip(sigma ** 2 * switchable * gx / weight, -2 * sigma, 2 * sigma)
         dy = np.clip(sigma ** 2 * switchable * gy / weight, -2 * sigma, 2 * sigma)
@@ -412,6 +409,26 @@ class MockLattice:
         spot = math.hypot(detection, width)
         return total, dx, dy, spot
 
+    def background(self, conditions: FrameConditions) -> float:
+        """The background of a frame, relative like a focus's brightness: the
+        autofluorescence and the scatter the readout light raises at a focus
+        (``scatterBackground``), in proportion to the light."""
+        if self.physics is not None:
+            return float(self.physics.background(conditions.readout))
+        return BACKGROUND * conditions.readout
+
+    def background_photons(self, pixel_um, conditions: FrameConditions) -> float:
+        """Background photons per pixel: what each focus raises is spread over
+        its lattice cell -- out of focus, the light of thousands of foci
+        overlaps into a haze, flat on the camera -- with the photons it would
+        have put in a spot at the focus (a spot of ``peakCounts`` times the
+        background at its peak, over the cell). Only structure shows the
+        lattice."""
+        reference = math.hypot(self.detection_sigma_um, self.excitation_sigma_um)
+        spread = 2.0 * math.pi * reference ** 2 / self.period_um ** 2
+        return (self.peak_counts * self.background(conditions) * spread
+                * (conditions.exposure_s / REFERENCE_READOUT_S))
+
     def expected_photons(self, shape, pixel_um, conditions: FrameConditions,
                          bleaching: Optional[Bleaching] = None) -> np.ndarray:
         """Mean detected photons per pixel of a frame (no camera offset)."""
@@ -419,8 +436,9 @@ class MockLattice:
         pixel_um = float(pixel_um)
         stage = conditions.stage_um
         fx, fy = self.foci_um(shape, pixel_um)
+        flat = self.background_photons(pixel_um, conditions)
         if fx.size == 0:
-            return np.zeros((rows, cols), dtype=np.float64)
+            return np.full((rows, cols), flat, dtype=np.float64)
         sx, sy = fx - stage[0], fy - stage[1]
         survival = None if bleaching is None else bleaching.survival(sx, sy)
         brightness, dx, dy, spot = self.foci(sx, sy, conditions, survival)
@@ -454,9 +472,9 @@ class MockLattice:
         offsets = (steps[:, None] * width + steps[None, :]).ravel()
         base = (np.clip(row0, -r - 1, rows + r) + pad) * width \
             + np.clip(col0, -r - 1, cols + r) + pad
-        flat = (base[:, None] + offsets[None, :]).ravel()
-        padded = np.bincount(flat, weights.ravel(), minlength=(rows + 2 * pad) * width)
-        return padded.reshape(rows + 2 * pad, width)[pad:pad + rows, pad:pad + cols]
+        index = (base[:, None] + offsets[None, :]).ravel()
+        padded = np.bincount(index, weights.ravel(), minlength=(rows + 2 * pad) * width)
+        return padded.reshape(rows + 2 * pad, width)[pad:pad + rows, pad:pad + cols] + flat
 
     def expected_counts(self, shape, pixel_um, stage_um=(0.0, 0.0),
                         conditions: Optional[FrameConditions] = None,

@@ -27,7 +27,10 @@ GATE_COLOURS = ((255, 90, 90), (90, 160, 255), (90, 210, 120), (240, 190, 60),
                 (200, 110, 230), (90, 220, 220))
 GATE_COLORMAPS = ('red', 'blue', 'green', 'yellow', 'magenta', 'cyan')
 FIT_METHODS = ('moment', 'phasor', 'exp1')
-DISPLAYS = (('lifetime', 'Lifetime image'), ('intensity', 'Intensity image'),
+#: What the panel shows of a frame; the first is the default: the photons
+#: (the intensity image), which every frame has, before the lifetime a fit
+#: makes of them.
+DISPLAYS = (('intensity', 'Intensity image'), ('lifetime', 'Lifetime image'),
             ('overlay', 'Intensity-weighted lifetime overlay'), ('none', 'No layer'))
 #: The fields of the settings group, in the order they are laid out, with
 #: their detector parameter (None: widget-only) and spin-box setup.
@@ -445,7 +448,7 @@ class LifetimeWidget(Widget):
         return {key: self.getSetting(key) for key in self.settingFields}
 
     def getDisplay(self) -> str:
-        return str(self.displayCombo.currentData() or 'lifetime')
+        return str(self.displayCombo.currentData() or 'intensity')
 
     def setDisplay(self, key: str):
         index = self.displayCombo.findData(key)

@@ -588,10 +588,11 @@ when an older setup file loads, with a log line asking for the edit.
   **Measure rep rate** runs the laser-sync measurement of tutorial 04 and
   writes the result; **Find t0 from decay** moves ``t0_ps`` by where the
   last decay peaks. **Colour range** bounds the lifetime colours, and
-  **Show** picks the viewer layer: the lifetime image, the intensity image,
-  an intensity-weighted lifetime overlay (hue = lifetime, brightness =
-  photons) or none. The layer is one stable napari layer per detector
-  (``FLIM › lifetime``), updated in place with every frame.
+  **Show** picks the viewer layer: the intensity image (the photons; the
+  default), the lifetime image, an intensity-weighted lifetime overlay (hue =
+  lifetime, brightness = photons) or none. The layer is one stable napari
+  layer per detector (``FLIM › intensity``, ``FLIM › lifetime``, ...),
+  updated in place with every frame.
 * **FLIM** -- the histogram of the per-pixel lifetimes (bins; **Pool scans**
   pools the final lifetimes of every scan since ticked) with the mean marked,
   the number of valid pixels, and the decay's phasor ``(g, s)`` at the laser

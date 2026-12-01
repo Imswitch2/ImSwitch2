@@ -1275,7 +1275,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         return warnings
 
     def describeComponentState(self, state: dict) -> list[str]:
-        return [f"mode: {state.get('mode', 'FLIM')}", f"display: {state.get('display', 'lifetime')}",
+        return [f"mode: {state.get('mode', 'FLIM')}", f"display: {state.get('display', 'intensity')}",
                 f"colour range: {state.get('tau_min_ns', '?')}–{state.get('tau_max_ns', '?')} ns",
                 f"accumulate: {state.get('accumulate', 1)} scans"]
 

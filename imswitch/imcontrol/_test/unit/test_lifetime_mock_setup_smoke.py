@@ -121,8 +121,10 @@ def test_the_widget_runs_on_the_shipped_flim_setup(qapp):
         worker.signal_done()
         worker.run()
 
-        assert 'FLIM › lifetime' in comm.layers
-        image, scale, options = comm.layers['FLIM › lifetime']
+        # The panel shows the photons first (the intensity image).
+        assert widget.getDisplay() == 'intensity'
+        assert 'FLIM › intensity' in comm.layers
+        image, scale, options = comm.layers['FLIM › intensity']
         assert image.shape == (NY, NX) and image.max() > 0
         assert scale == [0.1, 0.1]
         assert 'photons' in widget._decayInfo.text()
