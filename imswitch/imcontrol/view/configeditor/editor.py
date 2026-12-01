@@ -370,6 +370,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "filter",
     "frc",
     "image-calculator",
+    "in-mask",
     "label-morphology",
     "make-composite",
     "make-rgb",

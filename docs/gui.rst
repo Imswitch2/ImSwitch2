@@ -2055,34 +2055,65 @@ detector selected; the panel refuses to arm otherwise.
 etSTED first run on the mock setup
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``mock/point_scanning/etsted_advanced_mock_setup.json`` is a rehearsal rig
-without hardware: a camera (the widefield, 512 x 512 px at 0.05 µm) and an APD
-(the confocal scan) image the same virtual bead sample on a simulated NI-DAQ,
-with the Advanced scan panel and the EtSTED panel.  Choose it in the setup
-picker and then:
+``mock/point_scanning/etsted_advanced_mock_setup.json`` (``python -m
+imswitch.demo etsted``) is an etSTED microscope without hardware, on a
+simulated NI-DAQ with the Advanced scan panel, the EtSTED, Transform
+Calibration and Smart Pipeline panels.  One virtual specimen -- the vimentin
+cell with 100 nm multicolour beads around it (``vimentin_beads``) -- is seen
+by two arms:
 
-#. **Lasers.**  In the Laser panel set 488 (EXC) to a non-zero power but leave
-   it *off*: the virtual sample is dark until a laser lights it.
-#. **Scan.**  The Scan panel opens with a small X × Y scan (5 × 5 µm at
-   0.1 µm) with the APD ticked: that is enough.  Change it if you like, but do
-   not press Start.
+* the **widefield** camera (512 x 512 px at 0.05 µm, free-running) lit by
+  488 (EXC): only the beads show (the ATTO 647N vimentin barely absorbs at
+  488 nm), and about every 50th frame a Gaussian spot lights up somewhere in
+  the field and fades over a few frames -- the activity to trigger on.  The
+  camera is mounted rotated 1.5° and shifted (0.6, -0.4) µm against the scan,
+  as a real one is;
+* the **STED** arm: the APD scans with 640 (EXC) and the 775 (STED) donut
+  (simulated power calibrations: 20 µW and 350 mW at full range): the
+  vimentin and the beads, confocal with the 775 off, STED with it on.
+
+**The whole experiment, with the Smart Pipeline:**
+
+#. **Register the arms on the beads.**  Switch 488 (EXC) on and snap the
+   camera (Recording panel, HDF5); switch it off, 640 (EXC) on (775 off) and
+   record a confocal scan of the camera's field (e.g. 25.6 µm at 0.1 µm,
+   *Scan once*, HDF5).  In the Transform Calibration panel, method *Beads*,
+   give the two files and save as ``cam_to_scan``: it finds the rotation and
+   shift of the camera (about 30 beads pair up).
+#. **The cell.**  The confocal recording is also the overview the pipeline
+   segments the cell from (smoothed until the filaments merge into the cell's
+   area, thresholded, holes filled, beads dropped by size).
+#. **Arm.**  Load ``smart_pipelines/etsted_cell_events.json`` in the Smart
+   Pipeline panel, set *Cell overview recording* to the confocal file, put
+   640 (EXC) and 775 (STED) at the powers the close-up should use, 488 (EXC)
+   on, and arm in *Validate*: each spot on the cell is logged as *would
+   run-scan to (y, x)* -- a 2 µm STED close-up centred on it; spots off the
+   cell are ignored.  In *Experiment* the close-ups are scanned and saved.
+
+**With the EtSTED panel** (the classic route):
+
+#. **Lasers.**  In the Laser panel set 488 (EXC) to a non-zero power.
+#. **Scan.**  Set the scan the events should get in the Scan panel (a small
+   X x Y scan with the APD ticked; 640 and 775 on for STED), but do not
+   press Start.
 #. **EtSTED panel.**  Press **Load scan parameters** (the box summarises the
    scan).  Pick the *dff_event* analysis pipeline and press **Load pipeline**;
    the six fields are its parameters (see the header of
    ``analysis_pipelines/dff_event.py``).  Pick transform *poly3* and
    coefficients *mock_rehearsal_only* (0.05 µm per pixel about the frame
-   centre; **only valid for this setup**).  Widefield detector *Camera*, laser
-   *488 (EXC)*, scan type *ScanWidget*.
+   centre: this camera's nominal grid, without its rotation and shift -- a
+   few tenths of a µm off at the edges; a bead registration does better).
+   Widefield detector *Camera*, laser *488 (EXC)*, scan type *ScanWidget*.
 #. **Dry run.**  Mode *TestVisualize* and press **Initiate etSTED**: the
-   analysis window shows the dF/F map and a cross on each candidate.  Switch
-   488 (EXC) *on* in the Laser panel: the sample lights up, which the dF/F
-   sees as a rise, so a cross appears on the sample.  Stop.
+   analysis window shows the dF/F map, and a cross on each spot as it
+   appears.  Stop.
 #. **TestValidate.**  The same, but the first candidate is logged and saved
    (frames and analysis images) without scanning.
-#. **Experiment.**  Mode *Experiment*, laser off again, press **Initiate
-   etSTED**, then switch 488 on: the panel goes *Triggered*, *Scanning*, the
-   APD frame appears in the Image panel, and the run stops (tick **Endless**
-   to resume detecting; the cooldown then holds off the next scan).
+#. **Experiment.**  Mode *Experiment*, press **Initiate etSTED**: at the next
+   spot the panel goes *Triggered*, *Scanning*, the APD frame appears in the
+   Image panel, and the run stops (tick **Endless** to resume detecting; the
+   cooldown then holds off the next scan).  The EtSTED panel scans every
+   event; only the Smart Pipeline route above keeps to the cell.
 #. **Look at** ``recordings/logs_etsted`` in the user directory: one log per
    run with the detected position in camera pixels, the transformed scan
    centres, and the timestamps of the pipeline, the scan build and the scan
@@ -2784,6 +2815,16 @@ with ImSwitch) run this way, scanning the strongest event.
    event and nothing scans; check the position, tune the threshold against a
    quiet sample, then arm in *Experiment*. Every scan is saved as a
    scan-once recording per event.
+
+*Only on the cell, as a STED close-up.* ``etsted_cell_events.json`` is the same
+detection with two differences: the events go through the calibration first,
+and an ``in-mask`` step keeps only those on the cell segmented from a confocal
+overview recording (*Cell overview recording*; smoothed until the structure
+merges into the cell's area, thresholded at *Cell threshold*, holes filled,
+beads and debris dropped by area); and the scan step scans a STED close-up of
+its own -- *Close-up size* (2 µm) at *Close-up pixel* (20 nm), the 640 nm and
+775 nm laser lines on -- centred on the event. The etSTED demo runs it as
+shipped (see *etSTED first run on the mock setup*).
 
 *Your own pipeline files.*
 

@@ -36,13 +36,14 @@ What it simulates
        donut with a residual zero, gated depletion, anti-Stokes excitation,
        a pinhole, and bleaching under the donut (below).
    * - MoNaLISA / parallel RESOLFT
-     - ``HamamatsuManager`` (mock)
+     - ``HamamatsuManager`` (mock, no ``modality``)
      - 2-D: a foci lattice fixed on the camera, a stage-scanned, reversibly
        switchable specimen; ON/OFF/readout doses from the scan's TTLs
        (:doc:`mock-infrastructure`); an RSFP's switching contrast, fatigue
        and live-view switching (below).
    * - Widefield
-     - ``AVManager`` (mock; ``"modality": "widefield"``, the default)
+     - ``AVManager`` (mock; ``"modality": "widefield"``, the default);
+       ``HamamatsuManager`` (mock, ``"modality": "widefield"``)
      - Detection PSF from the NA and the dye's emission (Zhang et al. 2007),
        widened by the pixel; defocus spreads the light without losing it.
    * - Structured illumination
@@ -157,6 +158,12 @@ geometry:
   ([width, height]); x runs right and y down from the field's top-left
   corner. ``.npz`` files hold one array per filament, or ``points`` and
   ``lengths``.
+* A **beads** stain scatters spheres over the field:
+  ``{"beads": {"count": 70, "diameterUm": 0.1, "seed": 11, "marginUm": 1.0}}``
+  (uniformly stained, drawn as their projected thickness; needs ``fieldUm``).
+  With the ``TetraSpeck`` dye they show in every arm -- the fiducials of a
+  registration between a camera and a scan. The shipped ``vimentin_beads``
+  is the vimentin cell with 70 of them, for the etSTED demo.
 * ``tile`` repeats the specimen, so a field larger than the image is not
   empty; ``centerUm`` moves it; a bare image without a manifest is one stain
   at the block's ``pixelSizeUm`` (default 20 nm).
@@ -176,7 +183,8 @@ absorption at the laser's wavelength, the laser manager's ``wavelength`` or
 the block's ``wavelengthNm`` -- and what share of its emission the detector's
 ``detectionBandNm`` collects. The library has ``DAPI``, ``AF488``, ``EGFP``,
 ``rsEGFP2``, ``AF568``, ``ATTO647N`` and ``AF647``; ``generic`` (the presets'
-default) is excited by every laser and seen by every detector. Spectra are
+default) is excited by every laser and seen by every detector, and so is
+``TetraSpeck`` (multicolour beads). Spectra are
 modelled: an asymmetric Gaussian absorption, an emission that rises as a
 Gaussian and falls off exponentially to the red (the tail a STED laser
 depletes in). A manifest can describe its own dyes (``"fluorophores":
@@ -396,6 +404,26 @@ full power in a 100 ms exposure, scaled by the camera's exposure. Common keys:
 ``na``, ``refractiveIndex``, ``emissionNm``, ``psfFwhmUm``,
 ``illuminationFwhmUm`` (a Gaussian illumination spot), ``scatterBackground``,
 ``bleachHalfLifeS``, ``fluorophore``, ``detectionBandNm``, ``focusUm``.
+
+The mock **Hamamatsu** camera images the specimen the same way when its
+``mockSample`` block names a camera ``modality`` (without one it draws the
+MoNaLISA lattice, below): free-running it shows the live sample, on
+triggers it takes the frames the triggers expose. Two keys place a camera
+as it is mounted and give it something to watch:
+
+* ``fieldRotationDeg`` and ``fieldOffsetUm`` (``[x, y]``) rotate and shift
+  the field on the specimen (widefield, SIM, light sheet) -- what a
+  camera-to-scan registration on beads finds;
+* ``events`` -- transient spots: about every ``everyFrames`` (50) frames a
+  Gaussian spot of ``sigmaUm`` (0.4) lights up at a random place in the
+  field (fixed on the specimen), ``brightness`` (1.5) times the brightest
+  structure, fading over ``durationFrames`` (6) frames; lit by the
+  excitation like the stains, repeatable with ``seed``. The activity an
+  event-triggered experiment waits for.
+
+The etSTED demo (``etsted_advanced_mock_setup.json``) has both: its camera,
+lit at 488 nm, sees the beads of ``vimentin_beads`` and the events; its APD,
+at 640/775 nm, the vimentin and the beads, in STED.
 
 * **widefield** -- out-of-focus planes blur but keep their photons: no
   sectioning.

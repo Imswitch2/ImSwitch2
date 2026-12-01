@@ -221,7 +221,8 @@
   ],
   "imcontrol_setups/mock/point_scanning/etsted_advanced_mock_setup.json": [
    "2c8425611ee00b0788f977ce49b9d17b8965031ed4a3dad4937efc4e0cb0f658",
-   "86227b8496ec2a5ea6934f06b600a713a0e1730098a7d53126d3472de1839e04"
+   "86227b8496ec2a5ea6934f06b600a713a0e1730098a7d53126d3472de1839e04",
+   "bc58437fdf4c0ba362b2f869a168a39c3b3e47daffc264526085b5158a1d9878"
   ],
   "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
    "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b"
@@ -802,6 +803,9 @@
    "834d223084c5520f5799b149e87bca69636d6cd956ff9c499c6c2b84840b66cf",
    "8590b0a7ae53f20cfc3d7bead3c4b5425fffc48a375c7555fed464c67cbab323",
    "8ea0d028ca64dfc2b355f18e22070b186fddc6fb5de336ca17958244984d5275"
+  ],
+  "smart_pipelines/etsted_cell_events.json": [
+   "a7c9ae2f7af0cc2d51c9d5a469c1b9468bf0a048d7f57c9ef29d453539b9b32f"
   ],
   "smart_pipelines/etsted_dff_event.json": [
    "7bf0c85d18c5edc3f99ac02c2b25c742a18fa0314c8b4c7684cbbeada6328f7a"

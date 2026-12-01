@@ -35,6 +35,47 @@ def _shift(a, b):
     return [(v + n // 2) % n - n // 2 for v, n in zip((r, c), f.shape)]
 
 
+# ── events and the camera's mounting (the etSTED demo) ──────────────────────
+def test_events_appear_about_every_n_frames_fade_and_stay_on_the_specimen():
+    camera = _camera({'preset': 'beads', 'events': {'everyFrames': 10, 'durationFrames': 3,
+                                                    'sigmaUm': 0.4, 'seed': 2}})
+    seen = {}
+    for index in range(200):
+        camera.frame((64, 64), 0.1)
+        for x, y, _ in camera.active_events():
+            seen.setdefault((x, y), []).append(index)
+    assert 10 <= len(seen) <= 30                           # about one in ten frames
+    for frames in seen.values():                           # lit for at most 3 frames, then gone
+        assert frames == list(range(frames[0], frames[0] + len(frames))) and len(frames) <= 3
+    # A look does not let time pass: no new event, none fades.
+    before = camera.active_events()
+    camera.look((64, 64), 0.1)
+    assert camera.active_events() == before
+    # The spot is where the event is: brightest at its place on the specimen.
+    camera2 = _camera({'preset': 'beads', 'events': {'everyFrames': 1, 'durationFrames': 2,
+                                                     'brightness': 50.0, 'seed': 5}})
+    for _ in range(3):
+        camera2.frame((64, 64), 0.1)
+    x, y, _ = camera2.active_events()[-1]
+    image = camera2.expected((64, 64), FrameState(), advance=False)
+    row, col = np.unravel_index(np.argmax(image), image.shape)
+    assert abs((col - 31.5) * 0.1 - x) < 0.2 and abs((row - 31.5) * 0.1 - y) < 0.2
+    with pytest.raises(ValueError, match='everyFrames'):
+        CameraOptics.from_property({'events': {'everyFrames': 0}})
+
+
+def test_a_rotated_and_shifted_camera_sees_the_specimen_as_mounted():
+    block = {'preset': 'beads', 'psfFwhmUm': 0.25}
+    plain = _camera(block).expected((96, 96), FrameState())
+    turned = _camera({**block, 'fieldRotationDeg': 90.0}).expected((96, 96), FrameState())
+    # 90 degrees: pixel (row, col) sees what the plain camera sees at (col, 95 - row)
+    np.testing.assert_allclose(turned, np.rot90(plain, k=1), rtol=0, atol=0.01 * plain.max())
+    shifted = _camera({**block, 'fieldOffsetUm': [1.0, -0.5]}).expected((96, 96), FrameState())
+    assert _shift(shifted, plain) == [-5, 10]       # the specimen moves the other way
+    with pytest.raises(ValueError, match='fieldOffsetUm'):
+        CameraOptics.from_property({'fieldOffsetUm': [1.0]})
+
+
 # ── widefield ──────────────────────────────────────────────────────────────
 def test_the_field_follows_the_stage():
     camera = _camera({'preset': 'cells'})

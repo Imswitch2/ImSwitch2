@@ -165,6 +165,12 @@ def _fixture(pid, processor, tmp_path, monkeypatch):
             "    return np.array([[3.0, 2.0]]), exinfo\n"
         )
         return [_image_2d()], {**params, "pipeline": str(path)}
+    if pid == "in-mask":
+        # Points in a scan frame; without an overview recording none is kept.
+        from imswitch.improcess.model import PointsResult
+
+        points = PointsResult("pts", np.array([[1.0, 2.0], [3.0, 4.0]]), frame="scanner:galvo")
+        return [points], params
     if pid == "pick":
         from imswitch.improcess.model import PointsResult
 

@@ -27,6 +27,7 @@ from .make_rgb import MakeRGBProcessor
 from .math_ops import MathProcessor
 from .multicolor_apply import MulticolorApplyProcessor
 from .multicolor_registration import MulticolorRegistrationProcessor
+from .in_mask import InMaskProcessor
 from .pick import PickProcessor
 from .projection import ProjectionProcessor
 from .psf_bead_select import PSFBeadSelectProcessor
@@ -62,6 +63,7 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'filter': FilterProcessor,
     'frc': FRCProcessor,
     'image-calculator': ImageCalculatorProcessor,
+    'in-mask': InMaskProcessor,
     'label-morphology': LabelMorphologyProcessor,
     'make-composite': MakeCompositeProcessor,
     'make-rgb': MakeRGBProcessor,
@@ -302,6 +304,7 @@ __all__ = [
     "MulticolorRegistrationProcessor",
     "DenoiseProcessor",
     "RichardsonLucyProcessor",
+    "InMaskProcessor",
     "PickProcessor",
     "ProjectionProcessor",
     "PSFBeadSelectProcessor",

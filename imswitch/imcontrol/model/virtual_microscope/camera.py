@@ -59,6 +59,56 @@ REFERENCE_EXPOSURE_S = 0.1
 
 
 @dataclass(frozen=True)
+class CameraEvents:
+    """Transient spots on the camera (``"events"``): a stand-in for the
+    activity an event-triggered experiment waits for (a calcium transient, a
+    vesicle fusing). About every ``everyFrames`` frames a Gaussian spot
+    (``sigmaUm``) lights up at a random place in the field -- fixed on the
+    specimen, as the field is when it appears -- as bright as ``brightness``
+    times the brightest structure in focus, and fades over
+    ``durationFrames`` frames. Lit by the camera's excitation like the
+    stains; ``seed`` repeats the same events.
+    """
+
+    every_frames: float = 50.0
+    sigma_um: float = 0.4
+    brightness: float = 1.5
+    duration_frames: int = 6
+    margin_um: float = 1.0
+    seed: int = 0
+
+    @classmethod
+    def from_property(cls, value) -> Optional['CameraEvents']:
+        if value is None or value is False:
+            return None
+        if value is True:
+            return cls()
+        if not isinstance(value, Mapping):
+            raise ValueError('mockSample "events" is true or {"everyFrames": ..., "sigmaUm": ..., '
+                             '"brightness": ..., "durationFrames": ...}')
+        events = cls(
+            every_frames=float(value.get('everyFrames', cls.every_frames)),
+            sigma_um=float(value.get('sigmaUm', cls.sigma_um)),
+            brightness=float(value.get('brightness', cls.brightness)),
+            duration_frames=int(value.get('durationFrames', cls.duration_frames)),
+            margin_um=float(value.get('marginUm', cls.margin_um)),
+            seed=int(value.get('seed', cls.seed)),
+        )
+        if (events.every_frames < 1 or events.sigma_um <= 0 or events.brightness < 0
+                or events.duration_frames < 1 or events.margin_um < 0):
+            raise ValueError('mockSample "events": "everyFrames" at least 1, "sigmaUm" '
+                             'positive, "durationFrames" at least 1')
+        return events
+
+    def level(self, age: int) -> float:
+        """Brightness of an event ``age`` frames after it appeared (0 after
+        it has faded)."""
+        if age < 0 or age >= self.duration_frames:
+            return 0.0
+        return self.brightness * math.exp(-3.0 * age / self.duration_frames)
+
+
+@dataclass(frozen=True)
 class CameraOptics:
     """The camera side of a ``mockSample`` block.
 
@@ -72,6 +122,10 @@ class CameraOptics:
     ``bleachHalfLifeS``, ``fluorophore``, ``detectionBandNm``, ``stage``,
     ``focusUm``, the camera's noise (:class:`.detection.CameraNoise`) and
     each modality's own keys (``sim*``, ``smlm*``, ``sheet*``).
+    ``fieldRotationDeg`` and ``fieldOffsetUm`` (``[x, y]``) place the field
+    on the specimen as a camera mounted with a slight rotation and shift
+    sees it (widefield, SIM, light sheet): a camera-to-scan registration
+    finds them; ``events`` adds transient spots (:class:`CameraEvents`).
     """
 
     modality: str = 'widefield'
@@ -99,6 +153,9 @@ class CameraOptics:
     smlm_background: float = 15.0
     sheet_fwhm_um: float = 2.0
     sheet_wavelength_nm: float = 488.0
+    field_rotation_deg: float = 0.0
+    field_offset_um: Tuple[float, float] = (0.0, 0.0)
+    events: Optional[CameraEvents] = None
 
     @classmethod
     def from_property(cls, value: Mapping, seed=None) -> 'CameraOptics':
@@ -113,7 +170,8 @@ class CameraOptics:
                 'focusUm': 'focus_um', 'simPeriodUm': 'sim_period_um',
                 'simModulation': 'sim_modulation', 'simAngleOffsetDeg': 'sim_angle_offset_deg',
                 'smlmBackground': 'smlm_background', 'sheetFwhmUm': 'sheet_fwhm_um',
-                'sheetWavelengthNm': 'sheet_wavelength_nm'}
+                'sheetWavelengthNm': 'sheet_wavelength_nm',
+                'fieldRotationDeg': 'field_rotation_deg'}
         kw = {attr: float(value[key]) for key, attr in keys.items() if value.get(key) is not None}
         for key, attr in (('simAngles', 'sim_angles'), ('simPhases', 'sim_phases'),
                           ('smlmMolecules', 'smlm_molecules')):
@@ -127,6 +185,12 @@ class CameraOptics:
         if value.get('fluorophore') is not None:
             dyes.get(value['fluorophore'])
             kw['fluorophore'] = str(value['fluorophore'])
+        offset = value.get('fieldOffsetUm')
+        if offset is not None:
+            if len(offset) != 2:
+                raise ValueError('mockSample "fieldOffsetUm" is [<x um>, <y um>]')
+            kw['field_offset_um'] = (float(offset[0]), float(offset[1]))
+        kw['events'] = CameraEvents.from_property(value.get('events'))
         optics = cls(
             modality=modality,
             excitation=parse_lasers(value.get('excitation'), 'excitation'),
@@ -190,6 +254,11 @@ class VirtualCamera:
         self._bleaching = (Bleaching(optics.bleach_half_life_s)
                            if optics.bleach_half_life_s else None)
         self._molecules = None
+        events = optics.events
+        self._eventRng = np.random.default_rng(events.seed if events else 0)
+        #: (x um, y um, frame it appeared) of the events not yet faded.
+        self._events = []
+        self._nextEvent = self._eventInterval() if events else None
 
     # -- what the instrument does now -----------------------------------
 
@@ -215,6 +284,14 @@ class VirtualCamera:
             self._index += 1
             return self.optics.noise.read(photons, self._rng, exposure_s)
 
+    def look(self, shape, exposure_s: float = REFERENCE_EXPOSURE_S) -> np.ndarray:
+        """The frame as it is now (with noise), without taking one: no
+        bleaching, no event or blinking moves on."""
+        with self._lock:
+            state = self.current_state(exposure_s)
+            photons = self.expected(shape, state, advance=False)
+            return self.optics.noise.read(photons, self._rng, exposure_s)
+
     # -- rendering ------------------------------------------------------
 
     def _stain_light(self, dye: dyes.Fluorophore, levels) -> float:
@@ -231,6 +308,62 @@ class VirtualCamera:
         cy = (np.arange(rows) - 0.5 * (rows - 1)) * self.pixel_um
         return cx, cy, cx - stage_um[0], cy - stage_um[1]
 
+    def _sample_grid(self, cx, cy, sx, sy):
+        """The specimen point (x, y) under every pixel: the field rotated and
+        shifted on the specimen as the camera is mounted
+        (``fieldRotationDeg``, ``fieldOffsetUm``)."""
+        optics = self.optics
+        angle = math.radians(optics.field_rotation_deg)
+        dx, dy = optics.field_offset_um
+        if not angle and not dx and not dy:
+            return np.meshgrid(sx, sy)
+        stage_x, stage_y = cx[0] - sx[0], cy[0] - sy[0]
+        CX, CY = np.meshgrid(cx, cy)
+        X = math.cos(angle) * CX - math.sin(angle) * CY + dx - stage_x
+        Y = math.sin(angle) * CX + math.cos(angle) * CY + dy - stage_y
+        return X, Y
+
+    # -- events ---------------------------------------------------------
+
+    def _eventInterval(self) -> int:
+        every = self.optics.events.every_frames
+        return max(1, int(round(every * self._eventRng.uniform(0.5, 1.5))))
+
+    def _event_photons(self, X, Y, light: float, advance: bool) -> Optional[np.ndarray]:
+        """The events lit in this frame (relative, like a stain's image);
+        a frame taken (``advance``) lets new ones appear."""
+        events = self.optics.events
+        if events is None:
+            return None
+        index = self._index
+        if advance:
+            while self._nextEvent is not None and index >= self._nextEvent:
+                margin = events.margin_um
+                x0, x1 = float(X.min()) + margin, float(X.max()) - margin
+                y0, y1 = float(Y.min()) + margin, float(Y.max()) - margin
+                if x1 > x0 and y1 > y0:
+                    self._events.append((self._eventRng.uniform(x0, x1),
+                                         self._eventRng.uniform(y0, y1), self._nextEvent))
+                self._nextEvent += self._eventInterval()
+            self._events = [e for e in self._events if index - e[2] < events.duration_frames]
+        lit = [(x, y, events.level(index - start)) for x, y, start in self._events]
+        lit = [(x, y, level) for x, y, level in lit if level > 0]
+        if not lit or light <= 0:
+            return None
+        out = np.zeros(X.shape)
+        s = events.sigma_um
+        for x, y, level in lit:
+            out += level * np.exp(-0.5 * ((X - x) ** 2 + (Y - y) ** 2) / (s * s))
+        return light * out
+
+    def active_events(self):
+        """(x um, y um, brightness) of the events lit in the current frame."""
+        events = self.optics.events
+        if events is None:
+            return []
+        return [(x, y, events.level(self._index - start)) for x, y, start in self._events
+                if events.level(self._index - start) > 0]
+
     def _illumination(self, cx, cy):
         fwhm = self.optics.illumination_fwhm_um
         if not fwhm:
@@ -244,7 +377,8 @@ class VirtualCamera:
         specimen = self.sample.specimen
         cx, cy, sx, sy = self._coordinates(shape, state.stage_um)
         rows, cols = len(cy), len(cx)
-        X, Y = np.meshgrid(sx, sy)
+        X, Y = (np.meshgrid(sx, sy) if optics.modality == 'smlm'
+                else self._sample_grid(cx, cy, sx, sy))
         illumination = self._illumination(cx, cy)
         scale = optics.peak_counts * state.exposure_s / REFERENCE_EXPOSURE_S
         if optics.modality == 'smlm':
@@ -264,6 +398,10 @@ class VirtualCamera:
                 photons += (light * weight) * image
             if self._bleaching is not None:
                 photons *= self._bleaching.survival(X, Y)
+            events = self._event_photons(
+                X, Y, 1.0 if state.excitation is None else totalLight, advance)
+            if events is not None:
+                photons += events
             background = (BACKGROUND + optics.scatter) * (
                 1.0 if state.excitation is None else totalLight)
             photons = scale * (photons + background)
@@ -457,6 +595,47 @@ class VirtualCamera:
         return timeOn
 
 
+class CameraFrames:
+    """A :class:`VirtualCamera` as the frame source of a mock camera that
+    takes frames by itself or on triggers (the mock Hamamatsu; the
+    interface of :class:`.lattice.MockLatticeFrames`): ``liveFrame`` takes
+    (``advance``) or looks at a frame, ``nextFrames`` takes triggered ones
+    at the last exposure; the lasers it reads are ``states``."""
+
+    def __init__(self, camera: VirtualCamera):
+        self.camera = camera
+        self._exposure_s = REFERENCE_EXPOSURE_S
+
+    @property
+    def states(self):
+        return self.camera.lasers
+
+    @states.setter
+    def states(self, states):
+        self.camera.lasers = states
+
+    @property
+    def pixelUm(self) -> float:
+        return self.camera.pixel_um
+
+    def liveFrame(self, shape, advance: bool = False, exposure_s=None) -> np.ndarray:
+        if exposure_s:
+            self._exposure_s = float(exposure_s)
+        if advance:
+            return self.camera.frame(shape, self._exposure_s)
+        return self.camera.look(shape, self._exposure_s)
+
+    def nextFrames(self, n, shape):
+        return [self.camera.frame(shape, self._exposure_s) for _ in range(int(n))]
+
+    def latestFrame(self, shape, pending: int = 0):
+        return None                     # the camera's own look is the latest
+
+    def setScan(self, positions_um, pixel_um=None, conditions=None) -> None:
+        if pixel_um is not None:
+            self.camera.pixel_um = float(pixel_um)
+
+
 def splat_gaussians(rows: int, cols: int, cx, cy, amplitude, sigma_px: float) -> np.ndarray:
     """Gaussian spots (total ``amplitude`` photons each, pixel-integrated
     approximately) at fractional pixel positions ``(cx, cy)``."""
@@ -502,7 +681,7 @@ def render(sample, *, shape=(512, 512), pixel_um: float = 0.1, modality: str = '
     return optics.noise.read(photons, np.random.default_rng(seed), state.exposure_s)
 
 
-__all__ = ['CAMERA_MODALITIES', 'CameraOptics', 'FrameState', 'REFERENCE_EXPOSURE_S',
+__all__ = ['CAMERA_MODALITIES', 'CameraEvents', 'CameraFrames', 'CameraOptics', 'FrameState', 'REFERENCE_EXPOSURE_S',
            'VirtualCamera', 'render', 'splat_gaussians']
 
 

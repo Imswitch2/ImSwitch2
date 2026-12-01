@@ -244,11 +244,16 @@ def declared_frame(workflow: Workflow, ref: Ref) -> str:
             frame = (step.params or {}).get("frame")
             if isinstance(frame, str) and frame and frame != "unknown":
                 return frame
-            if step.processor == "pick" and step.inputs:
+            if step.processor in _FRAME_KEEPING and step.inputs:
                 ref = step.inputs[0]
                 continue
         return ""
     return ""
+
+
+#: Processing steps that keep the frame of the points they are given: they
+#: choose among them (pick) or filter them (in-mask).
+_FRAME_KEEPING = ("pick", "in-mask")
 
 
 def _points_producer(workflow: Workflow, ref: Ref):
@@ -265,7 +270,7 @@ def _points_producer(workflow: Workflow, ref: Ref):
         if isinstance(step, Gate) and ref.port != FIRED_PORT and step.inputs:
             ref = step.inputs[0]
             continue
-        if isinstance(step, Process) and step.processor == "pick" and step.inputs:
+        if isinstance(step, Process) and step.processor in _FRAME_KEEPING and step.inputs:
             ref = step.inputs[0]
             continue
         return step

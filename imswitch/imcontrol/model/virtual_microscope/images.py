@@ -147,6 +147,43 @@ def resolve(name: str, folders: Optional[Iterable[Path]] = None) -> Path:
                      f'; offered: {offered})')
 
 
+def _beads(spec, field_um, texel_um: float, seed: int = 0) -> np.ndarray:
+    """A channel of beads (``"beads": {"count", "diameterUm", "seed",
+    "marginUm"}``) on the grid of a geometry channel: uniformly stained
+    spheres, scattered at random over the field (``marginUm`` from its
+    edges), each drawn as its projected thickness."""
+    if not isinstance(spec, Mapping):
+        raise ValueError('"beads" is {"count": ..., "diameterUm": ...}')
+    count = int(spec.get('count', 40))
+    diameter = float(spec.get('diameterUm', 0.1))
+    margin = float(spec.get('marginUm', 1.0))
+    if count < 0 or diameter <= 0 or margin < 0:
+        raise ValueError('"beads": "count" not negative, "diameterUm" positive')
+    cols = int(round(field_um[0] / texel_um))
+    rows = int(round(field_um[1] / texel_um))
+    grid = np.zeros((rows, cols), dtype=np.float32)
+    rng = np.random.default_rng(int(spec.get('seed', 0)) + 7919 * int(seed))
+    radius = 0.5 * diameter / texel_um
+    reach = int(np.ceil(radius)) + 1
+    d = np.arange(-reach, reach + 1)
+    for _ in range(count):
+        col = rng.uniform(margin / texel_um, cols - margin / texel_um)
+        row = rng.uniform(margin / texel_um, rows - margin / texel_um)
+        c0, r0 = int(col), int(row)
+        dx = (c0 + d)[None, :] + 0.5 - col
+        dy = (r0 + d)[:, None] + 0.5 - row
+        # Thickness of a sphere along the line of sight, sub-texel sampled
+        # for a bead of a few texels: sqrt(r^2 - rho^2), at least a texel's.
+        thickness = np.sqrt(np.maximum(radius ** 2 - dx ** 2 - dy ** 2, 0.0))
+        if thickness.max() <= 0:
+            thickness = np.exp(-0.5 * (dx ** 2 + dy ** 2) / 0.25)
+        rs, cs = r0 + d, c0 + d
+        inside_r = (rs >= 0) & (rs < rows)
+        inside_c = (cs >= 0) & (cs < cols)
+        grid[np.ix_(rs[inside_r], cs[inside_c])] += thickness[np.ix_(inside_r, inside_c)]
+    return grid
+
+
 def _read_image(path: Path) -> np.ndarray:
     """An image as float in [0, 1] per its dtype's range: (rows, cols[, components])."""
     if path.suffix.lower() in ('.tif', '.tiff'):
@@ -257,10 +294,26 @@ def _load(path: Path, key, pixel_size_um, center_um, tile, seed=0) -> Specimen:
     field = meta.get('fieldUm')
     for k, channel in enumerate(channels):
         if not isinstance(channel, Mapping) or not (channel.get('file')
-                                                    or channel.get('geometry')):
-            raise ValueError(f'virtual sample {path.name}: channel {k} needs a "file" or '
-                             f'a "geometry"')
+                                                    or channel.get('geometry')
+                                                    or channel.get('beads')):
+            raise ValueError(f'virtual sample {path.name}: channel {k} needs a "file", '
+                             f'a "geometry" or "beads"')
         name = str(channel.get('name', f'channel {k}'))
+        if channel.get('beads'):
+            if field is None or len(field) != 2:
+                raise ValueError(f'virtual sample {path.name}: a beads channel needs the '
+                                 f'manifest\'s "fieldUm": [<width>, <height>]')
+            try:
+                values = _beads(channel['beads'], (float(field[0]), float(field[1])), pixel, seed)
+            except (KeyError, TypeError, ValueError) as error:
+                raise ValueError(f'virtual sample {path.name}: channel {name}: {error}') from None
+            arrays.append(values)
+            names.append(name)
+            dyes.append(channel.get('fluorophore'))
+            heights.append(float(channel.get('zUm', 0.0)))
+            groups.append(k)
+            brightness.append(float(channel.get('brightness', 1.0)))
+            continue
         if channel.get('geometry'):
             if field is None or len(field) != 2:
                 raise ValueError(f'virtual sample {path.name}: a geometry channel needs the '

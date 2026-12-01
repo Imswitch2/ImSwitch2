@@ -368,6 +368,10 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
     Fluorophore('AF647', 650, 665, extinction=239000, quantum_yield=0.33, lifetime_ns=1.0,
                 blinking=Blinking(on_time_s=0.02, dark_time_s=20.0, events=15.0,
                                   photons_per_event=4000.0, activation_gain=30.0)),
+    # Multicolour beads (TetraSpeck-like: four dyes, 360-660 nm): every laser
+    # excites them and every detector sees them -- the fiducials a
+    # registration between two detection arms uses.
+    Fluorophore('TetraSpeck'),
 )}
 
 _custom: Dict[str, Fluorophore] = {}
