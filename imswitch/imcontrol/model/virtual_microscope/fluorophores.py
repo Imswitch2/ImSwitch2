@@ -202,6 +202,11 @@ class Fluorophore:
     switching_residual: float = 0.0
     #: Switching cycles after which half the molecules are lost (fatigue).
     fatigue_cycles: Optional[float] = None
+    #: ON-switching light (405 nm for rsEGFP2) that loses half the molecules
+    #: it reaches, in e-folds of ON switching (the dose that would switch on
+    #: all but 1/e of what is off), whatever state they are in: beyond the
+    #: cycles it drives, the ON light itself fatigues the protein.
+    fatigue_on_dose: Optional[float] = None
     #: The switching state model (SMIS), from which switching rates are
     #: computed for calibrated lasers.
     rsfp: Optional[RsfpStates] = None
@@ -347,13 +352,21 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
     # switching yield 1.58 % (Grotjohann et al. 2012: 1.65 %), on 0.23-0.29;
     # 2.5 % left on under 488 nm alone (back-switching of the off states;
     # in cells 7-8 % has been reported, rising with the OFF power) and
-    # some 2000 cycles to half (Grotjohann et al. 2012: ~2100).
+    # some 2000 cycles to half (Grotjohann et al. 2012: ~2100, in vitro).
+    # In cells the 405 nm dose is what mainly drives its fatigue ("All-optical
+    # strategies to minimize photobleaching in reversibly switchable
+    # fluorescent proteins", Nat. Commun. 2025), and
+    # RESOLFT time-lapses at 80-90 % ON switching end after some 20 frames
+    # (Nat. Commun. 2026, "Time-lapse RESOLFT nanoscopy empowered by deep
+    # learning"); 900 e-folds of ON light to half puts a MoNaLISA scan at
+    # 80-90 % ON switching at about 5 % lost per frame, about half of it
+    # from the 405 nm light (docs/virtual-microscope.rst).
     Fluorophore('rsEGFP2', 478, 503, extinction=60807, quantum_yield=0.32, lifetime_ns=2.0,
                 switch_on_nm=405, switch_off_nm=488, switch_on_qy=0.23,
                 switch_off_qy=RsfpStates().off_qy + RsfpStates().dark_qy,
                 switching_residual=round(RsfpStates().residual(488.0), 4),
                 fatigue_cycles=round(RsfpStates().fatigue_cycles()), rsfp=RsfpStates(),
-                bleach_per_excitation=5e-6),
+                fatigue_on_dose=900.0, bleach_per_excitation=5e-6),
     Fluorophore('AF568', 578, 603, extinction=91300, quantum_yield=0.69, lifetime_ns=3.6),
     Fluorophore('ATTO647N', 646, 664, extinction=150000, quantum_yield=0.65, lifetime_ns=3.5,
                 # pySTED / gym-sted, fitted to acquisitions: sigma_abs at 635 nm

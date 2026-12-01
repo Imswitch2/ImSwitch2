@@ -116,6 +116,8 @@ class Bleaching:
         self.half_life_s = float(half_life_s)
         n = int(round(2 * FIELD_HALF_UM / self.CELL_UM)) + 1
         self._dose = np.zeros((n, n), dtype=np.float64)
+        #: Dose every point got (light that reaches the whole field).
+        self._everywhere = 0.0
         self._lock = threading.Lock()
 
     def _cells(self, x_um, y_um):
@@ -132,8 +134,17 @@ class Bleaching:
         index, inside = self._cells(x, y)
         with self._lock:
             dose = self._dose.ravel()[index]
-        left = np.exp2(-np.where(inside, dose, 0.0) / self.half_life_s)
+            everywhere = self._everywhere
+        left = np.exp2(-(np.where(inside, dose, 0.0) + everywhere) / self.half_life_s)
         return left.reshape(x.shape)
+
+    def expose_everywhere(self, seconds) -> None:
+        """Add ``seconds`` at every point of the field (light that reaches
+        all of it, such as an OFF pattern a scan moves over it)."""
+        seconds = float(seconds)
+        if seconds > 0:
+            with self._lock:
+                self._everywhere += seconds
 
     def expose(self, x_um, y_um, seconds) -> None:
         """Add ``seconds`` at full excitation at these positions."""

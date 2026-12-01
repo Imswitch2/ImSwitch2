@@ -37,9 +37,12 @@ during that frame (:func:`trigger_conditions`):
   and the readout switches emitters off as fast as they emit. Each switching
   laser's power acts on its own step: the ON dose sets how many are on, the
   OFF dose the resolution. A ``zAxis`` defocuses.
-* Photon (Poisson) noise, then a constant ``offsetCounts`` and Gaussian
+* Photon (Poisson) noise on photoelectrons, counted at
+  ``electronsPerCount``, then a constant ``offsetCounts`` and Gaussian
   ``readNoiseCounts``, as an sCMOS camera reads; ``bleachHalfLifeS``
-  bleaches the sample where the foci expose it, in scan order.
+  bleaches the sample where the foci expose it, in scan order, and a
+  switchable dye fatigues: per cycle, per cycle the OFF light's
+  back-switching drives, and per e-fold of ON light (``fatigueOnDose``).
 
 Approximations, to stay at tens of ms per 512x512 frame: every focus's spot
 is one Gaussian (its centre and width taken from the first moments of the
@@ -148,6 +151,13 @@ class FrameConditions:
     on_dose: float = 0.0
     #: How long the frame reads out, s: counts grow with it.
     exposure_s: float = REFERENCE_READOUT_S
+    #: OFF dose this frame's own OFF light gave at the pattern's maxima,
+    #: e-folds: it back-switches the residual share of what it lights, and
+    #: each such molecule goes through a cycle.
+    off_dose: float = 0.0
+    #: A live frame: the light acted all through it, ``cycles`` counts the
+    #: cycles at a focus centre (not the share one ON pulse cycled).
+    continuous: bool = False
 
 
 @dataclass(frozen=True)
@@ -162,6 +172,9 @@ class MockLattice:
     peak_counts: float = 2000.0
     offset_counts: float = 100.0
     read_noise_counts: float = 1.5
+    #: Photoelectrons per camera count (an ORCA-Flash4.0: about 0.46);
+    #: 1 reads photoelectrons as counts.
+    electrons_per_count: float = 1.0
     #: Excitation PSF sigma of a focus, µm (FWHM 200 nm: a 488 nm focus near
     #: the diffraction limit).
     excitation_sigma_um: float = 0.2 / FWHM_PER_SIGMA
@@ -181,6 +194,9 @@ class MockLattice:
     residual: float = 0.0
     #: Switching cycles that lose half the emitters (RSFP fatigue); None: none.
     fatigue_cycles: Optional[float] = None
+    #: ON light, in e-folds of ON switching, that loses half the emitters it
+    #: reaches (rsEGFP2's fatigue is mainly the 405 nm dose); None: none.
+    fatigue_on_dose: Optional[float] = None
     #: The switchable dye's state model (rsEGFP2: SMIS's), for switching
     #: rates from calibrated lasers; None: the ``switching`` rates as given.
     rsfp: Optional[object] = None
@@ -217,6 +233,7 @@ class MockLattice:
             peak_counts=float(value.get('peakCounts', cls.peak_counts)),
             offset_counts=float(value.get('offsetCounts', cls.offset_counts)),
             read_noise_counts=float(value.get('readNoiseCounts', cls.read_noise_counts)),
+            electrons_per_count=float(value.get('electronsPerCount', cls.electrons_per_count)),
             excitation_sigma_um=(cls.excitation_sigma_um if fwhm is None
                                  else float(fwhm) / FWHM_PER_SIGMA),
             rayleigh_um=float(value.get('rayleighRangeUm', cls.rayleigh_um)),
@@ -242,8 +259,11 @@ class MockLattice:
                                  dye.switching_residual if dye is not None else 0.0)
             fatigue = value.get('fatigueCycles',
                                 dye.fatigue_cycles if dye is not None else None)
+            onDose = value.get('fatigueOnDose',
+                               getattr(dye, 'fatigue_on_dose', None) if dye is not None else None)
             lattice = replace(lattice, residual=float(residual or 0.0),
                               fatigue_cycles=None if not fatigue else float(fatigue),
+                              fatigue_on_dose=None if not onDose else float(onDose),
                               rsfp=getattr(dye, 'rsfp', None),
                               field_um=float(value.get('illuminatedFieldUm',
                                                        ILLUMINATED_FIELD_UM)))
@@ -259,6 +279,10 @@ class MockLattice:
             raise ValueError('mockSample "excitationFwhmUm" and "rayleighRangeUm" must be positive')
         if lattice.read_noise_counts < 0:
             raise ValueError('mockSample "readNoiseCounts" must not be negative')
+        if lattice.electrons_per_count <= 0:
+            raise ValueError('mockSample "electronsPerCount" must be positive')
+        if lattice.fatigue_on_dose is not None and lattice.fatigue_on_dose <= 0:
+            raise ValueError('mockSample "fatigueOnDose" must be positive')
         return lattice
 
     def switching_for(self, states: Optional[LaserStates] = None) -> Optional[Switching]:
@@ -297,9 +321,17 @@ class MockLattice:
         source = ("the dye's switching model (SMIS) at the lasers' calibrated intensities "
                   f"over {self.field_um:g} um" if switching != self.switching
                   else 'mockSample "switching"')
-        return (f'Virtual MoNaLISA switching at full laser range: ON {switching.on_per_ms:.3g}/ms, '
-                f'OFF {switching.off_per_ms:.3g}/ms at the OFF maxima, readout '
-                f'{switching.readout_per_ms:.3g}/ms ({source}); {self.residual:.1%} stays on '
+
+        def rate(per_ms, lasers):
+            # As the lasers act: times their efficiency (the block's).
+            efficiency = [laser.efficiency for laser in lasers] or [1.0]
+            return per_ms * sum(efficiency) / len(efficiency)
+
+        return (f'Virtual MoNaLISA switching at full laser range: ON '
+                f'{rate(switching.on_per_ms, switching.on):.3g}/ms, '
+                f'OFF {rate(switching.off_per_ms, switching.off):.3g}/ms at the OFF maxima, readout '
+                f'{rate(switching.readout_per_ms, self.excitation):.3g}/ms ({source}); '
+                f'{self.residual:.1%} stays on '
                 f'under the OFF light.')
 
     @property
@@ -482,7 +514,8 @@ class MockLattice:
         """Noise-free frame (float counts) with the stage at ``stage_um`` (x, y)."""
         if conditions is None:
             conditions = FrameConditions(stage_um=tuple(stage_um))
-        return self.expected_photons(shape, pixel_um, conditions, bleaching) + self.offset_counts
+        return (self.expected_photons(shape, pixel_um, conditions, bleaching)
+                / self.electrons_per_count + self.offset_counts)
 
     def exposure(self, shape, pixel_um, conditions: FrameConditions):
         """Sample points the foci of a frame exposed, and for how long (s).
@@ -504,7 +537,7 @@ class MockLattice:
         frames costs about one frame's exposure."""
         fx, fy = self.foci_um(shape, pixel_um)
         if fx.size == 0 or not frames:
-            return None, None
+            return None, None, 0.0
 
         from .specimen import FIELD_HALF_UM
         gx, gy = (fx + FIELD_HALF_UM) / cell_um, (fy + FIELD_HALF_UM) / cell_um
@@ -545,51 +578,74 @@ class MockLattice:
         bleach = spread(-stage_x, -stage_y, seconds)
         fatigue = None
         if self.fatigue_cycles:
-            step = cell_um
-            sigma = self.excitation_sigma_um * 405.0 / 488.0
-            reach = int(np.ceil(3 * sigma / step))
-            d = np.arange(-reach, reach + 1) * step
-            ox, oy = (v.ravel() for v in np.meshgrid(d, d))
-            spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / sigma ** 2)
+            ox, oy, spot = self._on_spot(cell_um)
             parts = []
             for c, sx, sy in zip(frames, stage_x, stage_y):
-                if c.zeta > 0 and c.on_dose > 0:
-                    cycled = (1.0 - self.residual) * (1.0 - np.exp(-c.on_dose * spot))
-                elif c.cycles > 0:
-                    cycled = c.cycles * spot
-                else:
-                    continue
-                parts.append((ox - sx, oy - sy, cycled / self.fatigue_cycles))
+                lost = self._fatigue_around_focus(c, spot)
+                if lost is not None:
+                    parts.append((ox - sx, oy - sy, lost))
             if parts:
                 fatigue = spread(np.concatenate([p[0] for p in parts]),
                                  np.concatenate([p[1] for p in parts]),
                                  np.concatenate([p[2] for p in parts]))
-        return bleach, fatigue
+        everywhere = float(sum(self.fatigue_everywhere(c) for c in frames))
+        return bleach, fatigue, everywhere
 
-    def fatigue_exposure(self, shape, pixel_um, conditions: FrameConditions):
-        """Sample points a frame's switching cycled, and by how many half-lives
-        of fatigue: around each focus, as its ON spot switched them on. With
-        an OFF step everything the ON light switches back on was off (but the
-        residual), so a point at ON intensity g cycles 1 - exp(-dose g);
-        without one only what the readout switched off at the focus does."""
-        if not self.fatigue_cycles or (conditions.cycles <= 0 and conditions.on_dose <= 0):
-            return None
-        fx, fy = self.foci_um(shape, pixel_um)
-        step = Bleaching.CELL_UM
-        # The ON focus (405 nm) is narrower than the 488 nm readout's.
+    def _on_spot(self, step_um):
+        """Points around an ON focus on a grid of ``step_um`` (x, y), and the
+        ON light at each, relative to the centre. The ON focus (405 nm) is
+        narrower than the 488 nm readout's."""
         sigma = self.excitation_sigma_um * 405.0 / 488.0
-        reach = int(np.ceil(3 * sigma / step))
-        d = np.arange(-reach, reach + 1) * step
-        ox, oy = np.meshgrid(d, d)
-        spot = np.exp(-0.5 * (ox ** 2 + oy ** 2) / sigma ** 2).ravel()
-        if conditions.zeta > 0 and conditions.on_dose > 0:
+        reach = int(np.ceil(3 * sigma / step_um))
+        d = np.arange(-reach, reach + 1) * step_um
+        ox, oy = (v.ravel() for v in np.meshgrid(d, d))
+        return ox, oy, np.exp(-0.5 * (ox ** 2 + oy ** 2) / sigma ** 2)
+
+    def _fatigue_around_focus(self, conditions: FrameConditions, spot):
+        """Half-lives of fatigue a frame costs at the points of an ON spot
+        (``spot``: the ON light there, relative), None for none: the cycles
+        it drove there, over ``fatigue_cycles``, and its ON light itself,
+        over ``fatigue_on_dose``. With an OFF step everything the ON light
+        switches back on was off (but the residual), so a point at ON
+        intensity g cycles 1 - exp(-dose g); without one only what the
+        readout switched off at the focus does; a live frame counts the
+        cycles its light drove all through it."""
+        if conditions.zeta > 0 and conditions.on_dose > 0 and not conditions.continuous:
             cycled = (1.0 - self.residual) * (1.0 - np.exp(-conditions.on_dose * spot))
         else:
             cycled = conditions.cycles * spot
-        x = (fx - conditions.stage_um[0])[:, None] + ox.ravel()[None, :]
-        y = (fy - conditions.stage_um[1])[:, None] + oy.ravel()[None, :]
-        cycles = np.broadcast_to(cycled, x.shape)
-        return x.ravel(), y.ravel(), (cycles / self.fatigue_cycles).ravel()
+        lost = cycled / self.fatigue_cycles
+        if self.fatigue_on_dose and conditions.on_dose > 0:
+            lost = lost + conditions.on_dose * spot / self.fatigue_on_dose
+        return lost if np.any(lost > 0) else None
+
+    def fatigue_everywhere(self, conditions: FrameConditions) -> float:
+        """Half-lives of fatigue a frame's OFF light costs everywhere: the OFF
+        light switches back on the residual share of what it lights and off
+        again -- a cycle each, ``residual / (1 - residual)`` per e-fold of
+        its dose (the photostationary balance the residual is) -- over the
+        pattern's mean, half the dose at its maxima. The scan moves every
+        point through the pattern, so it is even over the field."""
+        if not self.fatigue_cycles or conditions.off_dose <= 0 or not 0 < self.residual < 1:
+            return 0.0
+        cycles = 0.5 * conditions.off_dose * self.residual / (1.0 - self.residual)
+        return cycles / self.fatigue_cycles
+
+    def fatigue_exposure(self, shape, pixel_um, conditions: FrameConditions):
+        """Sample points a frame's switching light reached around each
+        focus, and the half-lives of fatigue it cost them
+        (:meth:`_fatigue_around_focus`); None for none. What its OFF light
+        costs everywhere is :meth:`fatigue_everywhere`."""
+        if not self.fatigue_cycles or (conditions.cycles <= 0 and conditions.on_dose <= 0):
+            return None
+        ox, oy, spot = self._on_spot(Bleaching.CELL_UM)
+        lost = self._fatigue_around_focus(conditions, spot)
+        if lost is None:
+            return None
+        fx, fy = self.foci_um(shape, pixel_um)
+        x = (fx - conditions.stage_um[0])[:, None] + ox[None, :]
+        y = (fy - conditions.stage_um[1])[:, None] + oy[None, :]
+        return x.ravel(), y.ravel(), np.broadcast_to(lost, x.shape).ravel()
 
 
 def _with_gradient(view, x_um, y_um):
@@ -696,11 +752,14 @@ class MockLatticeFrames:
         pixel_um = self.pixelUm
 
         def light():
-            bleach, fatigue = self.lattice.scan_light(shape, pixel_um, frames, Bleaching.CELL_UM)
+            bleach, fatigue, everywhere = self.lattice.scan_light(
+                shape, pixel_um, frames, Bleaching.CELL_UM)
             if bleach is not None and self.bleaching is not None:
                 self.bleaching.expose(*bleach)
-            if fatigue is not None and self.fatigue is not None:
-                self.fatigue.expose(*fatigue)
+            if self.fatigue is not None:
+                if fatigue is not None:
+                    self.fatigue.expose(*fatigue)
+                self.fatigue.expose_everywhere(everywhere)
 
         self.settle()
         self._lighting = threading.Thread(target=light, daemon=True, name='mock-lattice-light')
@@ -740,6 +799,8 @@ class MockLatticeFrames:
                     else _Survival(self.bleaching, self.fatigue))
         photons = lattice.expected_photons(shape, self.pixelUm, conditions, survival)
         frame = self._rng.poisson(photons).astype(np.float32)
+        if lattice.electrons_per_count != 1.0:
+            frame *= np.float32(1.0 / lattice.electrons_per_count)
         if lattice.read_noise_counts:
             noise = self._rng.standard_normal(frame.shape, dtype=np.float32)
             noise *= np.float32(lattice.read_noise_counts)
@@ -751,6 +812,7 @@ class MockLatticeFrames:
             cycled = lattice.fatigue_exposure(shape, self.pixelUm, conditions)
             if cycled is not None:
                 self.fatigue.expose(*cycled)
+            self.fatigue.expose_everywhere(lattice.fatigue_everywhere(conditions))
         np.rint(frame, out=frame)
         np.clip(frame, 0, 65535, out=frame)
         return frame.astype(np.uint16)
@@ -769,7 +831,8 @@ class MockLatticeFrames:
                                                  z_um=conditions.z_um)
                 else:
                     conditions = self._live(self._rest, advance=True)
-            frames.append(self._render(shape, conditions, bleach=scanned))
+            # A frame the camera took: its light acted (a live one too).
+            frames.append(self._render(shape, conditions, bleach=True))
         return frames
 
     def latestFrame(self, shape, pending: int = 0) -> Optional[np.ndarray]:
@@ -789,7 +852,7 @@ class MockLatticeFrames:
         frame the camera took, not a look at the last one)."""
         with self._lock:
             conditions = self._live(self._rest, exposure_s, advance)
-        return self._render(shape, conditions)
+        return self._render(shape, conditions, bleach=advance)
 
     def _live(self, rest: FrameConditions, exposure_s=None,
               advance: bool = False) -> FrameConditions:
@@ -835,8 +898,13 @@ class MockLatticeFrames:
             self._liveOn = end
             self._liveZeta = zeta
         residual = self.lattice.residual
+        # What the light did all through the frame, for fatigue: the readout
+        # switched off (and the ON light back on) what was on at a focus, the
+        # ON light dosed it, the OFF light back-switched what it lit.
         return replace(rest, readout=readout, on_fraction=residual + (1.0 - residual) * mean,
-                       zeta=0.5 * (zeta0 + zeta), exposure_s=exposure)
+                       zeta=0.5 * (zeta0 + zeta), exposure_s=exposure,
+                       cycles=k_off * mean * exposure_ms, on_dose=k_on * exposure_ms,
+                       off_dose=k_pattern * exposure_ms, continuous=True)
 
 
 def _edges(ttl):
@@ -915,6 +983,7 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
                 window = lattice.physics.emission(window)
             lightS = float(np.sum(window)) * dt_s
         frameOn = 1.0
+        offDose = 0.0
         if switching is not None:
             onMs = 0.0
             offFrom = previousEnd
@@ -925,6 +994,8 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
                 if lit.size:
                     offFrom = previousEnd + int(lit[0])
             offMs = float(off[offFrom:start].sum()) * dt_ms if off is not None else 0.0
+            offDose = switching.off_per_ms * float(off[previousEnd:start].sum()) * dt_ms \
+                if off is not None else 0.0
             cycled = 0.0
             onDose = switching.on_per_ms * onMs
             if onMs > 0:
@@ -956,6 +1027,7 @@ def trigger_conditions(signalDict, detectorName, lattice: MockLattice, scan_time
             cycles=cycled if switching is not None else 0.0,
             on_dose=onDose if switching is not None else 0.0,
             exposure_s=(end - start) * dt_s,
+            off_dose=offDose,
         ))
         previousEnd = end
     return conditions

@@ -182,8 +182,9 @@ class HamamatsuManager(DetectorManager):
       from the scan waveforms. ``{"axes": {"<x device>": <µm per V>,
       "<y device>": <µm per V>}}`` plus optional ``latticePeriodUm``,
       ``latticeAngleDeg``, ``spotSigmaUm``, ``excitationFwhmUm``,
-      ``peakCounts``, ``offsetCounts``, ``readNoiseCounts``, ``excitation``,
-      ``switching``, ``zAxis``, ``bleachHalfLifeS``, ``preset`` and ``seed``;
+      ``peakCounts``, ``offsetCounts``, ``readNoiseCounts``,
+      ``electronsPerCount``, ``excitation``, ``switching``, ``fatigueCycles``,
+      ``fatigueOnDose``, ``zAxis``, ``bleachHalfLifeS``, ``preset`` and ``seed``;
       see ``_mock_lattice.py``.
     - ``mockRandomSeed`` -- simulation only: seed of the ``mockSample``
       frames' camera noise, for reproducible mock recordings.

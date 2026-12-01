@@ -271,15 +271,33 @@ laser with a power calibration the rate at full range is the model's at its
 calibrated intensity -- its power over the lit field, ``illuminatedFieldUm``
 (40 µm square), taken as the intensity at the pattern's maxima (the foci,
 the OFF maxima), as published MoNaLISA protocols state theirs. The demo's
-lasers are strong (below): at full range ON 101/ms, OFF 44/ms and readout
-21/ms. At the published settings -- ON 30 % (600 W/cm²), OFF 15 %
+lasers are strong (below): at full range OFF 44/ms and readout 21/ms; ON
+would be 101/ms, but the demo's 405 nm laser has an ``efficiency`` of 0.07
+in the ``switching`` block (7/ms): at the published ON intensity the
+purified protein's photophysics would switch everything on 15 times over,
+while RESOLFT at those settings switches 80-90 % on (Nat. Commun. 2026,
+above) -- and with the 405 nm light driving fatigue, the difference is the
+sample's life. At the published settings -- ON 30 % (600 W/cm²), OFF 15 %
 (750 W/cm²), readout 10 % (240 W/cm²), set as the Laser widget's Scan
-powers -- a 1 ms ON
-pulse switches everything on, the 2 ms OFF pulse is 13 e-folds, a 1 ms
-readout reads ~88 % of what is on: the protocol's pulses, matched to the
-dye. At full readout the emitters are read out within 0.05 ms -- the same
-photons per cycle on ten times the background. The camera logs
-the rates a scan runs with, and from where. ``onPerMs``, ``offPerMs`` and
+powers -- a 1 ms ON pulse switches ~88 % on, the 2 ms OFF pulse is 13
+e-folds, a 1 ms readout reads ~88 % of what is on: the protocol's pulses,
+matched to the dye. At full readout the emitters are read out within 0.05
+ms -- the same photons per cycle on ten times the background. The camera
+logs the rates a scan runs with (times the lasers' efficiency), and from
+where.
+
+**Photon budget.** rsEGFP2 gives some 20 photons per switching cycle and a
+RESOLFT setup detects a few of them per molecule (3.6 in Frahm et al., Opt.
+Express 27, 21956 (2019)); some tens of molecules in an 80 nm focus on a
+bright membrane make 100-300 photoelectrons a focus and frame. The demo's
+``peakCounts`` (6500) puts its brightest foci there at the published
+settings: a peak pixel of some 25 electrons over about 6 of background,
+read by a camera of 0.46 e-/count with 1.6 e- of read noise
+(``electronsPerCount``, ``readNoiseCounts`` 3.5): a raw frame shows the
+foci only just above its noise, the reconstruction the structure at a
+signal-to-noise ratio of about ten, and a time-lapse loses a third of it in
+20 frames. Its live exposure is 10 ms, for a live view at a dim Live
+readout. ``onPerMs``, ``offPerMs`` and
 ``readoutPerMs`` in the block win over the model; a dye without a model, or
 a laser without a calibration, runs on them (defaults 5, 5 and 0.3).
 A switchable dye adds:
@@ -290,15 +308,39 @@ A switchable dye adds:
   RESOLFT one. rsEGFP2: 2.5 %, the model's photostationary share under
   488 nm alone (its off states absorb a little at 488 nm and switch back);
   7-8 % has been reported in cells, rising with the OFF power.
-* **fatigue** -- every ON pulse that switches back what the OFF light
-  switched off is a cycle, and ``fatigueCycles`` of them lose half the
-  emitters. With an OFF step, everything the ON light switches back on was
-  off, so a point at ON intensity g (the 405 nm spot) is cycled
-  1 - exp(-dose g) times a frame. rsEGFP2: about 2000 cycles (the model's
-  bleaching yield over the photons a cycle absorbs; Grotjohann et al.: 2100); one
-  12 x 12-step scan cycles each point about 18 times, so a time-lapse loses
-  half its signal in some 120 scans. The readout decays the ON state to the
-  residual, in a scan as in the live view.
+* **fatigue** -- three ways, each per frame:
+
+  - every ON pulse that switches back what the OFF light switched off is a
+    cycle, and ``fatigueCycles`` of them lose half the emitters. With an
+    OFF step, everything the ON light switches back on was off, so a point
+    at ON intensity g (the 405 nm spot) is cycled 1 - exp(-dose g) times a
+    frame. rsEGFP2: about 2000 cycles (the model's bleaching yield over the
+    photons a cycle absorbs; Grotjohann et al.: 2100, in vitro);
+  - the OFF light back-switches the residual share of what it lights and
+    switches it off again -- a cycle each, ``residual / (1 - residual)``
+    per e-fold of OFF dose (the photostationary balance the residual is),
+    over the pattern's mean (half its maxima), everywhere, as a scan moves
+    every point through the pattern;
+  - the ON light itself: ``fatigueOnDose`` e-folds of ON switching (the
+    dose, at a point, that would switch all but 1/e of what is off back on)
+    lose half the emitters it reaches, whatever state they are in. In
+    cells the 405 nm dose is what mainly drives rsEGFP2's fatigue
+    ("All-optical strategies to minimize photobleaching in reversibly
+    switchable fluorescent proteins", Nat. Commun. 2025); rsEGFP2: 900.
+
+  The last is set from what RESOLFT time-lapses in cells show: at 80-90 %
+  ON switching they end after some 20 frames ("Time-lapse RESOLFT
+  nanoscopy empowered by deep learning", Nat. Commun. 2026, where ten times
+  less light lasts about five times longer), and MoNaLISA's own long
+  recordings are 40-50 frames (Masullo et al., Nat. Commun. 2018). With it
+  an 18 x 18-step demo scan at the published settings loses about 5 % of
+  the sample per frame, about half of it from the 405 nm light: half after
+  some 12 frames, a third left after 20. The ON power is a trade: at 10 %
+  a frame switches half on and costs 3 %, at 30 % 88 % and 6 %, at full
+  power everything and 13 %. The readout decays the ON state to the residual, in a scan
+  as in the live view, and a frame the camera takes in the live view (free
+  running, recorded) fatigues the sample too -- a look by the display does
+  not.
 * **switching in the live view** -- over each exposure the readout switches
   emitters off and the ON lasers, if they are on, switch them back, from
   where the last live frame left them: with the 488 nm readout alone the
@@ -310,8 +352,9 @@ A switchable dye adds:
   ratio). A frame the display only looks at again does not switch anything.
 
 The shipped ``omp25`` sample is rsEGFP2, so the MoNaLISA demo has all
-three; ``switchingResidual`` and ``fatigueCycles`` in the block override the
-dye's, and ``fluorophore`` makes a preset switchable. Both numbers depend on
+three; ``switchingResidual``, ``fatigueCycles`` and ``fatigueOnDose`` in the
+block override the dye's (``"fatigueOnDose": null`` turns the ON light's
+part off), and ``fluorophore`` makes a preset switchable. Both numbers depend on
 the light used (the Fluorescent Protein Resource Center lists them for
 rsEGFP2 and notes the dependence on OFF-switching power); fatigue's sharp
 initial drop in the first cycles is not modelled.
@@ -367,7 +410,8 @@ measurement:
      - STED demo depletion (the top of pySTED's range)
    * - ``sim-405on-monalisa-demo``
      - 32 mW
-     - 2 kW/cm² over a 40 x 40 µm field, MoNaLISA ON switching (used at ~30 %)
+     - 2 kW/cm² over a 40 x 40 µm field, MoNaLISA ON switching (used at ~30 %;
+       the demo's ``switching`` block gives it an efficiency of 0.07)
    * - ``sim-488off-monalisa-demo``
      - 80 mW
      - 5 kW/cm² over the field, MoNaLISA OFF standing waves (~15 %)

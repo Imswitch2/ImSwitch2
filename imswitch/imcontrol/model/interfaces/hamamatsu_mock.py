@@ -87,6 +87,13 @@ class MockHamamatsu:
         # queued from one thread and drained from the recording thread.
         self._mock_trigger_lock = threading.Lock()
         self._mock_pending_frames = 0
+        #: Triggers ever queued; the latest frame shown, and at which count.
+        #: In an external trigger mode the camera takes a frame per trigger
+        #: and nothing in between, so its latest frame stays where the last
+        #: trigger (or the last free-running frame) left it.
+        self._mock_trigger_count = 0
+        self._mock_shown_count = -1
+        self._mock_last_frame = None
         # Optional frame source (a MockLatticeFrames, set by the manager for a
         # ``mockSample``); None keeps the random frames.
         self.mock_frame_source = None
@@ -207,6 +214,8 @@ class MockHamamatsu:
                 # (a switchable one switches) over the set exposure.
                 frames = [self._mock_live_frame(source, (frame_y, frame_x), advance=True)
                           for _ in range(num_frames)]
+            if len(frames):
+                self._mock_last_frame = frames[-1]
             return frames, (frame_x, frame_y)
 
         for i in range(num_frames):
@@ -244,18 +253,31 @@ class MockHamamatsu:
         source = self.mock_frame_source
         if source is not None:
             latest = getattr(source, 'latestFrame', None)
-            if int(self.properties.get('trigger_source', 1)) != 1 and callable(latest):
-                # Triggered by a scan: the latest frame is the newest one the
-                # triggers exposed (lit by the scan's pulses), not a look at
-                # the sample between them -- the lasers are off there, and a
-                # MoNaLISA scan looked dark (reported 2026-12-01). getFrames
+            if int(self.properties.get('trigger_source', 1)) != 1:
+                # Triggered: the latest frame is the newest one the triggers
+                # exposed (lit by the scan's pulses), not a look at the
+                # sample between them -- the lasers are off there, and a
+                # MoNaLISA scan looked dark (reported 2026-12-01). Without a
+                # trigger the camera takes nothing: it keeps the last frame
+                # it took, in either mode -- a fresh look showed the sample
+                # with no scan running (reported 2026-12-01). getFrames
                 # still takes every frame, in order.
                 with self._mock_trigger_lock:
                     pending = self._mock_pending_frames
-                frame = latest((frame_y, frame_x), pending)
-                if frame is not None:
-                    return frame
-            return self._mock_live_frame(source, (frame_y, frame_x))
+                    count = self._mock_trigger_count
+                if count != self._mock_shown_count:
+                    frame = (latest((frame_y, frame_x), pending)
+                             if callable(latest) else None)
+                    if frame is not None:
+                        self._mock_last_frame = frame
+                    self._mock_shown_count = count
+                last = self._mock_last_frame
+                if last is not None and np.shape(last) == (frame_y, frame_x):
+                    return last
+                return np.zeros((frame_y, frame_x), dtype=np.uint16)  # none taken yet
+            frame = self._mock_live_frame(source, (frame_y, frame_x))
+            self._mock_last_frame = frame
+            return frame
         hc_data = HMockCamData(frame_x * frame_y, self.mock_data_max_value)
         return np.reshape(hc_data.getData(), (frame_y, frame_x))
 
@@ -268,6 +290,7 @@ class MockHamamatsu:
             return
         with self._mock_trigger_lock:
             self._mock_pending_frames += n
+            self._mock_trigger_count += n
         # Exposed frames light the sample, taken or not.
         triggered = getattr(self.mock_frame_source, 'triggered', None)
         if callable(triggered):

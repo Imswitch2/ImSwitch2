@@ -11,6 +11,7 @@ fatiguing where the ON spots fall, and the live view switching the sample
 off under the readout light, back on with 405 nm and narrowing its spots
 under the OFF light.
 """
+from dataclasses import replace
 from types import SimpleNamespace
 import json
 from pathlib import Path
@@ -89,24 +90,55 @@ def test_the_residual_brings_the_confocal_image_back_under_the_resolft_one():
 
 
 def test_switching_cycles_fatigue_the_sample_where_the_on_spots_fall():
-    lattice = _lattice(fluorophore='rsEGFP2', fatigueCycles=20)
+    # The cycles alone (no fatigue from the ON light itself).
+    lattice = _lattice(fluorophore='rsEGFP2', fatigueCycles=20, fatigueOnDose=None)
     conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
     # Every RESOLFT step's ON pulse: 5 e-folds at an ON focus, so what the
     # OFF light switched off is switched back -- cycled -- across the spot.
     assert np.mean([c.on_dose for c in conditions]) == pytest.approx(5.0)
+    # Its OFF light back-switches the residual share of what it lights, a
+    # cycle each: over the pattern's mean (half its maxima), every point.
+    assert np.mean([c.off_dose for c in conditions]) == pytest.approx(10.0)
+    r = lattice.residual
+    everywhere = sum(lattice.fatigue_everywhere(c) for c in conditions)
+    assert everywhere == pytest.approx(len(conditions) * 0.5 * 10.0 * r / (1 - r) / 20)
     source = MockLatticeFrames(lattice, 0.075, seed=0)
     x = np.linspace(-4, 4, 400)
     for scan in range(2):
         source.setScan(None, conditions=conditions)
         source.nextFrames(len(conditions), (96, 96))
     left = source.fatigue.survival(x, 0.4 * x)
-    # ~18 cycles a point per 12 x 12 scan (144 ON spots of a saturating dose
-    # over a lattice cell, a few % of the emitters never off): two scans are
-    # ~1.8 half-lives of 20 cycles.
-    assert 0.2 < left.mean() < 0.4
+    # ~18 cycles a point per 12 x 12 scan from the ON spots (144 ON spots of
+    # a saturating dose over a lattice cell, a few % of the emitters never
+    # off) and ~19 from back-switching: two scans are ~3.7 half-lives of 20.
+    assert 0.05 < left.mean() < 0.12
     # Without an OFF step (confocal mode) the foci barely cycle.
     confocal = trigger_conditions(_cycle_signals(STEPS, 0), 'Camera', lattice)
     assert np.mean([c.cycles for c in confocal]) < 0.5
+
+
+def test_the_on_light_itself_fatigues_rsegfp2():
+    """In cells rsEGFP2's fatigue is driven mainly by the 405 nm dose: the
+    same scan with ten times the ON light costs more than its cycles."""
+    lattice = _lattice(fluorophore='rsEGFP2')
+    assert lattice.fatigue_on_dose == pytest.approx(900.0)          # the dye's
+    conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
+    centre = np.zeros(1)
+
+    def lost(scale):
+        source = MockLatticeFrames(lattice, 0.075, seed=0)
+        source.setScan(None, conditions=[replace(c, on_dose=c.on_dose * scale)
+                                         for c in conditions])
+        source.nextFrames(len(conditions), (96, 96))
+        return -np.log2(source.fatigue.survival(centre, centre)[0])
+
+    # The cycles saturate with the dose; the 405 nm light does not.
+    assert lost(10.0) > 2.0 * lost(1.0)
+    without = _lattice(fluorophore='rsEGFP2', fatigueOnDose=None)
+    plain = MockLatticeFrames(without, 0.075, seed=0)
+    plain.setScan(None, conditions=conditions)
+    plain.nextFrames(len(conditions), (96, 96))
+    assert -np.log2(plain.fatigue.survival(centre, centre)[0]) < lost(1.0)
 
 
 def test_a_scan_nobody_records_still_fatigues_and_bleaches_the_sample():
@@ -180,9 +212,11 @@ def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
     kW/cm^2 over a 40 um field at full range): the model gives the rates a
     scan runs with, and at the published rsEGFP2 MoNaLISA settings -- ON at
     30 %, OFF at 15 %, readout at 10 % -- the protocol's pulses match the
-    dye: 1 ms ON saturates, 2 ms OFF is ~12 e-folds, a 1 ms readout reads
-    ~88 % of what is on. At full power the readout switches off within
-    0.05 ms."""
+    dye: 1 ms ON switches 80-90 % on (the ON laser's efficiency, 0.07: at
+    the published intensity the purified protein's photophysics would
+    switch everything on 15 times over), 2 ms OFF is ~12 e-folds, a 1 ms
+    readout reads ~88 % of what is on. At full power the readout switches
+    off within 0.05 ms."""
     shipped = json.loads(SETUP.read_text(encoding='utf-8'))
     lattice = MockLattice.from_property(
         shipped['detectors']['Camera']['managerProperties']['mockSample'])
@@ -192,7 +226,9 @@ def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
     assert switching.on_per_ms == pytest.approx(model.on_rate(405, 2000), rel=1e-3)
     assert switching.off_per_ms == pytest.approx(model.off_rate(488, 5000), rel=1e-3)
     assert switching.readout_per_ms == pytest.approx(model.off_rate(488, 2400), rel=1e-3)
-    assert 0.3 * switching.on_per_ms > 20                       # 1 ms ON: fully on
+    efficiency = lattice.switching.on[0].efficiency
+    assert efficiency == pytest.approx(0.07)
+    assert 0.8 < 1 - np.exp(-0.3 * efficiency * switching.on_per_ms) < 0.9   # 1 ms ON
     assert 10 < 2 * 0.15 * switching.off_per_ms < 14            # 2 ms OFF
     assert 0.85 < 1 - np.exp(-0.1 * switching.readout_per_ms) < 0.92
     assert switching.readout_per_ms > 20                        # full power
@@ -205,6 +241,46 @@ def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
     assert tuned.switching_for(states).on_per_ms == pytest.approx(switching.on_per_ms)
     assert lattice.switching_for(FakeLasers(**{'405 (ON)': 1.0}).states()) == lattice.switching
     assert _lattice().switching_for(states) == _lattice().switching          # no model
+
+
+def test_the_demo_at_the_published_settings_is_as_dim_and_as_fragile_as_a_monalisa():
+    """At the published settings an 18 x 18 scan (40 nm steps) of the demo
+    switches 80-90 % on, collects some 100-300 photoelectrons at a bright
+    focus (rsEGFP2: ~3.6 detected photons per molecule; a peak pixel of tens
+    of electrons over a few of background, in counts of a camera of 0.46
+    e-/count) and loses ~5 % of the sample per frame -- RESOLFT time-lapses
+    end after some 20 frames. It looked like 60000-count spots that hardly
+    bleached (reported 2026-12-01)."""
+    block = json.loads(SETUP.read_text(encoding='utf-8'))[
+        'detectors']['Camera']['managerProperties']['mockSample']
+    lattice = MockLattice.from_property(block)
+    assert lattice.electrons_per_count == pytest.approx(0.46)
+    _, states = _demo_lasers(**{'405 (ON)': 0.3, '488 (OFF)': 0.15, '488 (EXC)': 0.1})
+    steps = 18
+    conditions = trigger_conditions(_cycle_signals(steps, 2), 'Camera', lattice,
+                                    1.0 / 100_000, states=states)
+    assert len(conditions) == steps * steps
+    frame = conditions[len(conditions) // 2]
+    assert 0.8 < 1 - np.exp(-frame.on_dose) < 0.9
+
+    shape, pixel = (320, 320), 0.075
+    photons = lattice.expected_photons(shape, pixel, frame)
+    background = lattice.background_photons(pixel, frame)
+    assert 15 < photons.max() < 60 and 2 < background < 12        # electrons per pixel
+    counts = lattice.expected_counts(shape, pixel, conditions=frame)
+    assert counts.max() == pytest.approx(photons.max() / 0.46 + lattice.offset_counts)
+
+    source = MockLatticeFrames(lattice, pixel, seed=0)
+    source.liveFrame(shape)                     # the camera's size
+    for _ in range(4):
+        source.setScan(None, conditions=conditions)
+        source.triggered(len(conditions))
+    source.setScan(None, conditions=conditions)
+    source.settle()
+    x, y = np.meshgrid(np.linspace(-5, 5, 41), np.linspace(-5, 5, 41))
+    left = source.fatigue.survival(x.ravel(), y.ravel()).mean()
+    per_frame = 1 - left ** 0.25
+    assert 0.03 < per_frame < 0.08
 
 
 def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back():
@@ -228,7 +304,8 @@ def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back()
     for _ in range(20):
         last = frame()
     switching = lattice.switching_for(states)
-    settled = switching.off_per_ms / switching.on_per_ms
+    # At the ON laser's rate as it acts (its efficiency, 0.07).
+    settled = switching.off_per_ms / (switching.on_per_ms * switching.on[0].efficiency)
     assert last.zeta == pytest.approx(settled, rel=0.05)
     lasers.levels['488 (OFF)']['value'] = 0.0           # OFF off: ON undoes it
     for _ in range(10):

@@ -309,10 +309,11 @@ reads confocal-like; the readout reads the emitters while switching them off
 power and duration while the background keeps growing linearly. A frame
 collects photons for as long as it reads out: ``peakCounts`` is for a 1 ms
 readout, and a longer one collects proportionally more background and up to
-the photon budget of signal. The camera counts Poisson photons
-(``peakCounts`` at brightness 1 for the confocal readout in focus), adds
-``offsetCounts`` (100) and Gaussian ``readNoiseCounts`` (1.5), and seeds
-its noise with the manager's ``mockRandomSeed``.
+the photon budget of signal. The camera counts Poisson photoelectrons
+(``peakCounts`` at brightness 1 for the confocal readout in focus) in counts
+of ``electronsPerCount`` photoelectrons (1; an ORCA-Flash4.0: about 0.46),
+adds ``offsetCounts`` (100) and Gaussian ``readNoiseCounts`` (1.5 counts),
+and seeds its noise with the manager's ``mockRandomSeed``.
 
 What this leaves out, to stay at tens of milliseconds per 512 x 512 frame:
 each spot is one Gaussian placed and sized from the first moments of the

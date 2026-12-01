@@ -220,6 +220,52 @@ def test_a_triggered_camera_shows_its_newest_triggered_frame():
     assert np.corrcoef(camera.getLast().ravel(), expected.ravel())[0, 1] > 0.9
 
 
+def test_the_camera_counts_photoelectrons_in_its_own_units():
+    """An sCMOS counts photoelectrons at ``electronsPerCount`` (an
+    ORCA-Flash4.0: ~0.46): the same light makes more counts, and its shot
+    noise grows with them -- the signal-to-noise ratio stays the light's."""
+    conditions = FrameConditions(stage_um=(0.0, 0.0), readout=1.0)
+    orca = _lattice(electronsPerCount=0.5, readNoiseCounts=0.0)
+    photons = orca.expected_photons(SHAPE, PIXEL_UM, conditions)
+    assert np.allclose(orca.expected_counts(SHAPE, PIXEL_UM, conditions=conditions),
+                       2 * photons + orca.offset_counts)
+    frames = np.stack([MockLatticeFrames(orca, PIXEL_UM, seed=k)._render(SHAPE, conditions)
+                       for k in range(40)]).astype(float) - orca.offset_counts
+    mean, var = frames.mean(axis=0), frames.var(axis=0)
+    bright = photons > np.percentile(photons, 99)
+    # Counts = electrons / 0.5: the variance is twice the mean (Poisson x 2).
+    assert np.median(var[bright] / mean[bright]) == pytest.approx(2.0, rel=0.2)
+    with pytest.raises(ValueError):
+        _lattice(electronsPerCount=0)
+
+
+def test_a_camera_waiting_for_triggers_takes_no_frame():
+    """In an external trigger mode the camera exposes a frame per trigger and
+    nothing in between: with no scan running its latest frame stays the last
+    one it took -- it showed a fresh look at the sample, which changed with
+    the lasers (reported 2026-12-01)."""
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', SHAPE[1])
+    camera.setPropertyValue('subarray_vsize', SHAPE[0])
+    source = MockLatticeFrames(_lattice(excitation=['488']), PIXEL_UM, seed=1)
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 2)
+    assert not camera.getLast().any()                   # nothing taken yet
+    camera.setPropertyValue('trigger_source', 1)
+    free = camera.getLast()                             # free-running
+    camera.setPropertyValue('trigger_source', 2)
+    assert camera.getLast() is free and camera.getLast() is free   # waits
+    lit = FrameConditions(stage_um=(0.36, 0.0), readout=1.0)
+    source.setScan([], conditions=[lit])
+    camera.mockTrigger(1)
+    shown = camera.getLast()
+    assert shown is not free and camera.getLast() is shown
+    frames, _ = camera.getFrames()
+    assert camera.getLast() is frames[-1]               # the frame it took (as recorded)
+    assert camera.getLast() is frames[-1]
+
+
 def test_mock_readout_time_is_seconds_and_follows_the_roi_height():
     camera = MockHamamatsu()
     assert camera.getPropertyValue('timing_readout_time')[0] == pytest.approx(0.01)
