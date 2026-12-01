@@ -377,12 +377,12 @@ def jump_limit_px(maxJumpUm: float, pxPerUm: Optional[float], fallbackPx: float 
 
 
 def disagreement(features: FrameFeatures, reference: Optional[SpotReference],
-                 baseline: float = 0.0) -> float:
+                 baseline: float = 0.0, *, useCorrelation: bool = True) -> float:
     """Largest disagreement (px) of the centroid with the correlation
     position and with the profile maximum, each against its value at
     reference time; nan when neither is available."""
     values = []
-    if math.isfinite(features.correlationPosition):
+    if useCorrelation and math.isfinite(features.correlationPosition):
         values.append(abs(features.centroid - features.correlationPosition - baseline))
     if reference is not None and math.isfinite(features.peakPosition):
         values.append(abs(features.centroid - features.peakPosition - reference.peakOffset))
@@ -433,7 +433,8 @@ def limit_usage(metrics: dict, t: 'TrustThresholds') -> dict:
 
 def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
                  thresholds: TrustThresholds, context: FrameContext,
-                 *, strict: bool = False, holdOnImageChange: bool = False) -> FrameVerdict:
+                 *, strict: bool = False, holdOnImageChange: bool = False,
+                 useCorrelation: bool = True) -> FrameVerdict:
     """Run every test; ``reasons`` are the failed blocking tests (plus the
     advisory ones when ``holdOnImageChange``), ``warnings`` the advisory
     failures that do not block. ``strict`` is the exit-from-holding set:
@@ -457,8 +458,9 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
     if reference is not None:
         ratio = features.intensity / max(reference.intensity, 1e-9)
         check('intensity', ratio, a.intensityBand[0] <= ratio <= a.intensityBand[1])
-        ncc = features.correlation
-        check('correlation', ncc, math.isfinite(ncc) and ncc >= a.minCorrelation)
+        if useCorrelation:
+            ncc = features.correlation
+            check('correlation', ncc, math.isfinite(ncc) and ncc >= a.minCorrelation)
         wratio = features.width / max(reference.width, 1e-9)
         check('width', wratio, a.widthBand[0] <= wratio <= a.widthBand[1])
     if math.isfinite(features.secondPeakRatio):
@@ -471,7 +473,8 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
     if context.previousSignal is not None and not stale:
         innovation = abs((features.centroid - context.previousSignal) - context.expectedShiftPx)
         check('jump', innovation, innovation <= t.maxJumpPx)
-    gap = disagreement(features, reference, context.disagreementBaseline)
+    gap = disagreement(features, reference, context.disagreementBaseline,
+                       useCorrelation=useCorrelation)
     if math.isfinite(gap):
         check('agreement', gap, gap <= a.maxDisagreementPx)
     order = {name: i for i, name in enumerate(TESTS)}
@@ -587,7 +590,7 @@ class RelockLimits:
     maxStepUm: float = 0.5          # per commanded relock step
     maxExcursionUm: float = 3.0     # total from the last good Z
     tolerancePx: float = 1.0        # hand over to the PI loop within this error
-    minCorrelation: float = 0.7     # below: no step that increases the excursion
+    minCorrelation: float = 0.7     # minimum NCC; 0 uses the normal focus signal
     timeoutS: float = 10.0
     settleFrames: int = 2           # frames to wait after each step
     searchEnabled: bool = False     # bounded Z search when the spot is not found
@@ -600,6 +603,8 @@ class RelockLimits:
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f'focus-lock relock {name} must be positive, got {value!r}')
+        if not math.isfinite(self.minCorrelation) or not 0.0 <= self.minCorrelation <= 1.0:
+            raise ValueError('focus-lock relock minCorrelation must be in [0, 1]')
         if self.maxStepUm > self.maxExcursionUm:
             raise ValueError('focus-lock relock step must not exceed the total excursion')
         return self
@@ -621,7 +626,7 @@ def plan_relock_step(errorPx: float, pxPerUm: Optional[float], excursionUm: floa
     already commanded since the last good Z. The step is clamped to
     ``maxStepUm`` and so that ``|excursion + step| <= maxExcursionUm``; on
     confidence below ``minCorrelation`` a step that would increase the
-    excursion is refused.
+    excursion is refused (unless correlation is disabled with a limit of 0).
     """
     if not math.isfinite(errorPx):
         return RelockStep(0.0, False, 'no measurement')
@@ -638,7 +643,8 @@ def plan_relock_step(errorPx: float, pxPerUm: Optional[float], excursionUm: floa
         step = bound - excursionUm
         clamped = True
     increases = abs(excursionUm + step) > abs(excursionUm) + 1e-12
-    if increases and not (math.isfinite(confidence) and confidence >= limits.minCorrelation):
+    if (limits.minCorrelation > 0 and increases
+            and not (math.isfinite(confidence) and confidence >= limits.minCorrelation)):
         return RelockStep(0.0, False, 'low confidence', clamped)
     if abs(step) < 1e-9:
         return RelockStep(0.0, False, 'excursion limit reached', True)
@@ -845,7 +851,7 @@ class FocusLockEngine:
         return FrameContext(previousSignal=self.prevSignal if withJump else None,
                             expectedShiftPx=expected, staleCount=self.staleCount)
 
-    def _verdicts(self, features, signal, *, withJump=True):
+    def _verdicts(self, features, signal, *, withJump=True, useCorrelation=True):
         if features is None:
             trusted = FrameVerdict(True, (), {}, float('nan'))
             return trusted, trusted
@@ -853,17 +859,18 @@ class FocusLockEngine:
         thresholds = self.thresholds
         hold = bool(self.supervisorSettings.holdOnImageChange)
         enter = assess_frame(features, self.reference, thresholds, context,
-                             holdOnImageChange=hold)
+                             holdOnImageChange=hold, useCorrelation=useCorrelation)
         exitV = assess_frame(features, self.reference, thresholds, context, strict=True,
-                             holdOnImageChange=hold)
+                             holdOnImageChange=hold, useCorrelation=useCorrelation)
         # A frame taken before the last correction landed shows no shift; one
         # taken after shows the expected shift. Accept either (innovation is
         # min over both hypotheses), never a third.
         if context.expectedShiftPx and 'jump' in enter.reasons and context.previousSignal is not None:
             plain = dataclasses.replace(context, expectedShiftPx=0.0)
-            e2 = assess_frame(features, self.reference, thresholds, plain, holdOnImageChange=hold)
+            e2 = assess_frame(features, self.reference, thresholds, plain,
+                              holdOnImageChange=hold, useCorrelation=useCorrelation)
             x2 = assess_frame(features, self.reference, thresholds, plain, strict=True,
-                              holdOnImageChange=hold)
+                              holdOnImageChange=hold, useCorrelation=useCorrelation)
             if 'jump' not in e2.reasons:
                 enter = e2
             if 'jump' not in x2.reasons:
@@ -940,12 +947,21 @@ class FocusLockEngine:
             return RelockDecision('wait', reason='step settling')
         if self.setPoint is None:
             return self._relockFail('no setpoint to return to')
-        enter, exitV = self._verdicts(features, signal, withJump=False)
+        useCorrelation = self.limits.minCorrelation > 0.0
+        enter, exitV = self._verdicts(features, signal, withJump=False,
+                                      useCorrelation=useCorrelation)
         self.lastVerdict = exitV
         if enter.skip:
             return RelockDecision('wait', reason='stale frame')
         measured, confidence = float('nan'), float('nan')
-        if features is None:
+        if signal is None or not math.isfinite(signal):
+            pass  # invalid estimate: never compute a correction from it
+        elif not useCorrelation:
+            # Use the same estimate as the PI loop and calibration, not the
+            # reference-derived position. Require a trustworthy measured spot.
+            if features is not None and enter.trusted:
+                measured, confidence = signal, 1.0
+        elif features is None:
             measured = signal
         else:
             ncc = features.correlation

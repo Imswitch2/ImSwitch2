@@ -601,6 +601,11 @@ class FocusLockWidget(Widget):
         self.relockTolEdit = spin(0.05, 50, 0.1, 2, ' px',
                                   'Error at which the loop takes over from relock')
         self.relockTimeoutEdit = spin(0.5, 600, 1, 1, ' s', 'Give up relocking after')
+        self.relockCorrelationEdit = spin(0.0, 1.0, 0.05, 2, '',
+            'Minimum normalized cross-correlation with the saved spot for relock. '
+            '0: use the normal focus signal instead, without correlation checks '
+            'during relock. Other quality and Z limits still apply.')
+        self.relockCorrelationEdit.setValue(0.7)
         self.searchBox = QtWidgets.QCheckBox('Z search')
         self.searchBox.setToolTip('When the spot is not on the camera, search ± range '
                                   'around the last good Z (bounded by the excursion '
@@ -612,22 +617,24 @@ class FocusLockWidget(Widget):
             ('Good frames', self.goodFramesEdit), ('Hold', self.holdTimeoutEdit),
             ('Bad frames', self.badFramesEdit), ('Step', self.relockStepEdit),
             ('Max jump', self.maxJumpEdit), ('Max ΔZ', self.relockExcursionEdit),
-            ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit))
+            ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit),
+            ('Min. correlation', self.relockCorrelationEdit))
         for index, (label, edit) in enumerate(cells):
             row, col = divmod(index, 2)
             text = QtWidgets.QLabel(label)
             text.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             grid.addWidget(text, 1 + row, 2 * col)
             grid.addWidget(edit, 1 + row, 2 * col + 1)
-        grid.addWidget(self.searchBox, 5, 0, 1, 2)
-        grid.addWidget(self.searchRangeEdit, 5, 2, 1, 2)
-        grid.addWidget(self.holdOnImageBox, 6, 0, 1, 4)
+        grid.addWidget(self.searchBox, 6, 0, 1, 2)
+        grid.addWidget(self.searchRangeEdit, 6, 2, 1, 2)
+        grid.addWidget(self.holdOnImageBox, 7, 0, 1, 4)
         for column in (1, 3):
             grid.setColumnStretch(column, 1)
         self._robustnessEdits = (self.goodFramesEdit, self.holdTimeoutEdit, self.badFramesEdit,
                                  self.maxJumpEdit, self.relockStepEdit,
                                  self.relockExcursionEdit, self.relockTolEdit,
-                                 self.relockTimeoutEdit, self.searchRangeEdit)
+                                 self.relockTimeoutEdit, self.relockCorrelationEdit,
+                                 self.searchRangeEdit)
         self._showMaxJump()
         for edit in self._robustnessEdits:
             edit.valueChanged.connect(self._emitRobustnessSettings)
@@ -647,6 +654,7 @@ class FocusLockWidget(Widget):
             'maxExcursionUm': float(self.relockExcursionEdit.value()),
             'tolerancePx': float(self.relockTolEdit.value()),
             'timeoutS': float(self.relockTimeoutEdit.value()),
+            'minCorrelation': float(self.relockCorrelationEdit.value()),
             'searchEnabled': bool(self.searchBox.isChecked()),
             'searchRangeUm': float(self.searchRangeEdit.value()),
         }
@@ -690,6 +698,7 @@ class FocusLockWidget(Widget):
             self.relockExcursionEdit.setValue(float(limits['maxExcursionUm']))
             self.relockTolEdit.setValue(float(limits['tolerancePx']))
             self.relockTimeoutEdit.setValue(float(limits['timeoutS']))
+            self.relockCorrelationEdit.setValue(float(limits.get('minCorrelation', 0.7)))
             self.searchBox.setChecked(bool(limits['searchEnabled']))
             self.searchRangeEdit.setValue(float(limits['searchRangeUm']))
         finally:

@@ -581,3 +581,75 @@ def test_a_frame_with_nothing_in_it_gives_a_position_not_nan():
     spot = np.zeros((40, 12))
     spot[9:12, 4:8] = 100.0
     assert centre(spot, spot) == 10.0                      # a real spot is unaffected
+
+
+@pytest.mark.parametrize('ncc', [0.1, -0.5, float('nan'), 0.99])
+@pytest.mark.parametrize('hold_on_change', [False, True])
+def test_zero_relock_correlation_uses_normal_signal(ncc, hold_on_change):
+    engine = _engine_with_reference(holdOnImageChange=hold_on_change)
+    engine.limits.minCorrelation = 0.0
+    engine.beginRelock(1.0)
+    # The correlation position would request a different correction (or none).
+    f = _f(centroid=155.0, peakPosition=155.0, correlationPosition=150.0,
+           correlation=ncc)
+    move = engine.relockFrame(f, 154.0, 1.1)
+    assert move.action == 'move'
+    assert move.stepUm == pytest.approx(-0.2)  # normal signal, not either feature position
+    assert 'correlation' not in engine.lastVerdict.reasons
+    assert 'agreement' not in engine.lastVerdict.reasons
+    engine.noteRelockMove(move.stepUm)
+    for i in range(2 + engine.supervisorSettings.goodFramesToResume):
+        f = _f(correlation=ncc, correlationPosition=130.0, signature=i + 2)
+        decision = engine.relockFrame(f, 150.0, 1.2 + i * 0.1)
+    assert decision.action == 'success'
+    # The separate normal-lock image quality setting is not modified.
+    f = _f(correlation=0.1)
+    enter, _ = engine._verdicts(f, 150.0)
+    assert 'correlation' in (enter.reasons if hold_on_change else enter.warnings)
+
+
+def test_nonzero_relock_correlation_preserves_reference_based_position():
+    engine = _engine_with_reference()
+    engine.beginRelock(1.0)
+    f = _f(centroid=155.0, peakPosition=155.0, correlationPosition=156.0, correlation=0.4)
+    assert engine.relockFrame(f, 154.0, 1.1).reason == 'spot not found'
+    engine.limits.minCorrelation = 0.3
+    move = engine.relockFrame(f, 154.0, 1.2)
+    assert move.action == 'move' and move.stepUm == pytest.approx(-0.3)
+
+
+@pytest.mark.parametrize('features, signal, stale', [
+    (_f(peakAboveBackground=0), 155.0, 0),
+    (_f(clipped=True), 155.0, 0),
+    (_f(saturatedFraction=0.5), 155.0, 0),
+    (_f(), 155.0, 1),
+    (_f(), 155.0, 5),
+    (None, 155.0, 0),
+    (_f(), float('nan'), 0),
+])
+def test_zero_relock_correlation_still_requires_usable_measurement(features, signal, stale):
+    engine = _engine_with_reference()
+    engine.limits.minCorrelation = 0.0
+    engine.beginRelock(1.0)
+    engine.staleCount = stale
+    decision = engine.relockFrame(features, signal, 1.1)
+    assert decision.action == 'wait' and decision.stepUm == 0.0
+
+
+@pytest.mark.parametrize('value', [-0.01, 1.01, float('nan'), float('inf')])
+def test_invalid_relock_correlation_refused(value):
+    with pytest.raises(ValueError, match='minCorrelation'):
+        flq.limits_from_dict({'minCorrelation': value})
+
+
+def test_zero_relock_correlation_persists_and_preserves_step_bounds():
+    engine = flq.FocusLockEngine()
+    engine.limits.minCorrelation = 0.0
+    other = flq.FocusLockEngine()
+    other.applyStoredSettings(engine.toState())
+    assert other.limits.minCorrelation == 0.0
+    assert flq.limits_from_dict({}).minCorrelation == 0.7
+    limits = other.limits
+    assert flq.plan_relock_step(100, 10, 0, float('nan'), limits).stepUm == 0.5
+    assert flq.plan_relock_step(100, 10, 2.8, -0.5, limits).stepUm == pytest.approx(0.2)
+    assert flq.plan_relock_step(100, 10, 3.0, 0, limits).reason == 'excursion limit reached'

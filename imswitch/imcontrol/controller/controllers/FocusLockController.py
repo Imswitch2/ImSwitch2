@@ -4,6 +4,7 @@ import sip
 
 import numpy as np
 from time import perf_counter
+from typing import Optional
 import scipy.ndimage as ndi
 from skimage.feature import peak_local_max
 from qtpy import QtCore, QtWidgets
@@ -1902,16 +1903,21 @@ class FocusLockController(ImConWidgetController):
     def setFocusLockRelockLimits(self, maxStepUm: float = 0.5, maxExcursionUm: float = 3.0,
                                  tolerancePx: float = 1.0, timeoutS: float = 10.0,
                                  searchEnabled: bool = False,
-                                 searchRangeUm: float = 2.0) -> None:
+                                 searchRangeUm: float = 2.0,
+                                 minCorrelation: Optional[float] = None) -> None:
         """ Relock safety limits: largest Z step (µm), largest total distance
         from the last good Z (µm), error at which the loop takes over (px),
         relock timeout (s), and the optional bounded Z search when the spot
-        is not on the camera (off by default). Refuses invalid values. """
+        is not on the camera (off by default). Minimum relock correlation
+        is 0..1; 0 uses the normal focus signal without correlation checks
+        during relock. None keeps the existing threshold. Refuses invalid values. """
         engine = self._lockEngine()
         limits = dataclasses.replace(
             engine.limits, maxStepUm=float(maxStepUm), maxExcursionUm=float(maxExcursionUm),
             tolerancePx=float(tolerancePx), timeoutS=float(timeoutS),
-            searchEnabled=bool(searchEnabled), searchRangeUm=float(searchRangeUm))
+            searchEnabled=bool(searchEnabled), searchRangeUm=float(searchRangeUm),
+            minCorrelation=(engine.limits.minCorrelation if minCorrelation is None
+                            else float(minCorrelation)))
         engine.limits = limits.validate()
         self._syncRobustnessControls()
         self._saveLockState()
@@ -2007,7 +2013,8 @@ class FocusLockController(ImConWidgetController):
                 values['maxJumpUm'], values['holdOnImageChange'], values['maxJumpPx'])
             self.setFocusLockRelockLimits(
                 values['maxStepUm'], values['maxExcursionUm'], values['tolerancePx'],
-                values['timeoutS'], values['searchEnabled'], values['searchRangeUm'])
+                values['timeoutS'], values['searchEnabled'], values['searchRangeUm'],
+                minCorrelation=values.get('minCorrelation'))
         except (ValueError, KeyError) as error:
             self._logger.warning(f'Focus lock settings refused: {error}')
             self._syncRobustnessControls()

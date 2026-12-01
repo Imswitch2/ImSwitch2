@@ -1114,12 +1114,14 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
-   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0) -> None
+   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0, minCorrelation: Optional[float] = None) -> None
 
       Relock safety limits: largest Z step (µm), largest total distance
       from the last good Z (µm), error at which the loop takes over (px),
       relock timeout (s), and the optional bounded Z search when the spot
-      is not on the camera (off by default). Refuses invalid values.
+      is not on the camera (off by default). Minimum relock correlation
+      is 0..1; 0 uses the normal focus signal without correlation checks
+      during relock. None keeps the existing threshold. Refuses invalid values.
 
       Needs *FocusLock* in ``availableWidgets``.
 

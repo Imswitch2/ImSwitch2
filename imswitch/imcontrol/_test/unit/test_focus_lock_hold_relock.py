@@ -314,3 +314,18 @@ def test_a_step_of_the_spot_is_followed_and_the_lock_continues(rig):
     assert set(states) == {'locked'}, 'never holding'
     assert rig.z != zBefore, 'the lock continues correcting at the new position'
     assert not engine.lost and engine.supervisor.badCount == 0
+
+
+def test_relock_correlation_setting_persists_and_legacy_api_keeps_it(rig, monkeypatch):
+    rig.lock()
+    ctrl = rig.ctrl
+    ctrl.setFocusLockRelockLimits(minCorrelation=0.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
+    ctrl.setFocusLockRelockLimits(0.25, 2.0, 0.8, 8.0, False, 1.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
+    fresh = Rig(monkeypatch, calibrated=False)
+    fresh.ctrl._loadStoredLockSettings()
+    assert fresh.ctrl._lockEngine().limits.minCorrelation == 0.0
+    with pytest.raises(ValueError, match='minCorrelation'):
+        ctrl.setFocusLockRelockLimits(minCorrelation=-0.1)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0

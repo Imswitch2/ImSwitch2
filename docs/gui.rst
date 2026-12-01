@@ -1019,6 +1019,10 @@ next frame, so a single jump does not hold the lock.
 **While relocking**  (needs the calibration)
 
 - Z is stepped toward the setpoint, at most *Step* [0.5 µm] at a time.
+- *Min. correlation* [0.70] sets the reference-spot correlation required for
+  relock. At 0, relocking uses the normal calibrated focus signal instead of
+  the correlation position and skips correlation-based quality checks during
+  relock. Other quality checks, travel limits and normal PI-loop checks remain.
 - If the spot is within *Tolerance* [1 px] of the setpoint, the lock is
   **Locked**.
 - If Z would have to move more than *Max ΔZ* [3 µm] from the last good

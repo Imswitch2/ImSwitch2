@@ -16,6 +16,9 @@ def test_panel_shows_state_reason_and_edits_settings(qtbot):
                                  dataclasses.asdict(flq.RelockLimits()), storedAvailable=False)
     assert emitted == [], 'showing the controller values does not echo them back'
     assert not widget.reengageButton.isEnabled()
+    assert widget.relockCorrelationEdit.value() == 0.7
+    widget.relockCorrelationEdit.setValue(0.0)
+    assert emitted[-1]['minCorrelation'] == 0.0
     widget.relockStepEdit.setValue(0.25)
     assert emitted and emitted[-1]['maxStepUm'] == 0.25
     widget.setLockState('holding')
@@ -51,7 +54,8 @@ def _settingsWidgets(widget):
     return (widget.goodFramesEdit, widget.holdTimeoutEdit, widget.badFramesEdit,
             widget.maxJumpEdit, widget.holdOnImageBox, widget.relockStepEdit,
             widget.relockExcursionEdit, widget.relockTolEdit, widget.relockTimeoutEdit,
-            widget.searchBox, widget.searchRangeEdit, widget.reengageButton)
+            widget.relockCorrelationEdit, widget.searchBox, widget.searchRangeEdit,
+            widget.reengageButton)
 
 
 def _setupOnceWidgets(widget):
@@ -254,6 +258,8 @@ def _roundTrip(ctrl, widget):
     widget.badFramesEdit.setValue(4)
     widget.maxJumpEdit.setValue(0.4)
     widget.holdOnImageBox.setChecked(True)
+    widget.relockCorrelationEdit.setValue(0.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
     settings = ctrl._lockEngine().supervisorSettings
     assert (settings.badFramesToHold, settings.maxJumpUm, settings.holdOnImageChange) == (4, 0.4, True)
     assert ctrl._lockEngine().thresholds.maxJumpPx == 4.0       # 0.4 µm x 10 px/µm
