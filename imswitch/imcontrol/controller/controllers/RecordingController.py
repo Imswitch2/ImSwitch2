@@ -3448,10 +3448,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def _resolveAutoDetectors(self):
         """ Auto detector mode: ``(names, rule)`` of the acquisition
-        detectors that deliver data, in the detectors manager's order. The
-        rule is the first that gives a detector: (1) those holding an
-        acquisition lease, (2) those ticked under "Acquire with", (3) the
-        current detector. Never empty. """
+        detectors that deliver data, in the detectors manager's order.
+
+        In a scan recording (Scan once, Scan lapse) these are the detectors
+        the scan drives: the cameras its ``getNumCamTTL()`` gates with a
+        positive pulse count plus the scan-assembled ones (``isScanDriven``);
+        a detector that is live but not part of the scan is left out, and the
+        rule says so. When the scan source cannot say (no ``getNumCamTTL``, or
+        it is not known yet), or in any other mode, the rule is the first that
+        gives a detector: (1) those holding an acquisition lease, (2) those
+        ticked under "Acquire with", (3) the current detector. A scan that
+        drives no acquisition detector raises ValueError: its recording would
+        save free-running frames as scan positions. Otherwise never empty. """
         manager = self._master.detectorsManager
         available = list(manager.execOnAll(
             lambda c: c.name, condition=lambda c: c.forAcquisition
@@ -3461,8 +3469,36 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             leased = [n for n in available if manager.isDetectorLeased(n)]
         except Exception:
             leased = []
+
+        prefix = ''
+        if (
+            self.__dict__.get('_recordingOperationActive', False)
+            and self.__dict__.get('recMode')
+            in (RecMode.ScanOnce, RecMode.ScanLapse)
+        ):
+            driven, why = self._scanDrivenDetectors(available)
+            if driven is not None:
+                if not driven:
+                    raise ValueError(
+                        'Detector mode Auto found no detector driven by this '
+                        'scan: the scan gates no camera (getNumCamTTL() has no '
+                        'positive pulse count) and fills no scan-assembled '
+                        'detector, so there is nothing to save. Gate a camera '
+                        "in the scan's TTL cycle, choose the detector "
+                        'explicitly, or record in a non-scan mode.'
+                    )
+                rule = 'the scan drives them'
+                leftOut = [n for n in leased if n not in driven]
+                if leftOut:
+                    rule += (
+                        f'; left out (live, not part of the scan): '
+                        f'{", ".join(leftOut)}'
+                    )
+                return driven, rule
+            prefix = f'{why}; '
+
         if leased:
-            return leased, 'they hold an acquisition lease'
+            return leased, prefix + 'they hold an acquisition lease'
 
         try:
             selected = set(manager.getSelectedDetectors())
@@ -3470,11 +3506,44 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         except Exception:
             ticked = []
         if ticked:
-            return ticked, 'live view is off; ticked under "Acquire with"'
+            return ticked, (
+                prefix + 'live view is off; ticked under "Acquire with"'
+            )
 
         return ([manager.getCurrentDetectorName()],
-                'nothing acquiring or ticked; the current detector')
-    
+                prefix + 'nothing acquiring or ticked; the current detector')
+
+    def _scanDrivenDetectors(self, available):
+        """ ``(names, why)``: which of ``available`` the scan of this recording
+        drives, in their order, or ``(None, why)`` when its source cannot say
+        (``why`` then names the reason). """
+        if self.__dict__.get('_awaitingScanSourceArm', False):
+            return None, 'the scan source is not known yet'
+        source = self.__dict__.get('_recordingScanSource')
+        if source is None and self.recMode == RecMode.ScanLapse:
+            source = self._scanSourceForFilenamePreview()
+        if source is None:
+            return None, 'the scan source is not known yet'
+        getter = getattr(source, 'getNumCamTTL', None)
+        if not callable(getter):
+            return None, 'the scan source cannot say which detectors it drives'
+        try:
+            pulses = dict(getter())
+            gated = {n for n, count in pulses.items() if int(count) > 0}
+        except Exception:
+            self.__logger.warning(
+                'Could not read getNumCamTTL() from the scan source.',
+                exc_info=True,
+            )
+            return None, 'the scan source could not say which detectors it drives'
+        manager = self._master.detectorsManager
+        assembled = set(manager.execOnAll(
+            lambda c: c.name,
+            condition=lambda c: c.forAcquisition
+            and bool(getattr(c, 'isScanDriven', False)),
+        ).values())
+        return [n for n in available if n in gated or n in assembled], ''
+
     def _scanFilenameSuffixFromSource(self, source):
         getter = getattr(source, 'getRecordingFilenameSuffix', None)
         if not callable(getter):
@@ -4202,9 +4271,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                             multiDetectorSingleFile: bool = False) -> None:
         """ Sets which detectors to record. One can also pass -1 as the
         argument to record the current detector, -2 to record all detectors, or
-        -4 for Auto: only the detectors that are acquiring (holding an
-        acquisition lease, else those ticked under "Acquire with", else the
-        current detector).
+        -4 for Auto: in a scan recording (Scan once, Scan lapse) the
+        detectors the scan drives; otherwise only the detectors that are
+        acquiring (holding an acquisition lease, else those ticked under
+        "Acquire with", else the current detector).
         """
         if isinstance(detectorName, int):
             self._widget.setDetectorMode(detectorName)

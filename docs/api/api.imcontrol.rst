@@ -852,9 +852,10 @@ api.imcontrol
 
       Sets which detectors to record. One can also pass -1 as the
       argument to record the current detector, -2 to record all detectors, or
-      -4 for Auto: only the detectors that are acquiring (holding an
-      acquisition lease, else those ticked under "Acquire with", else the
-      current detector).
+      -4 for Auto: in a scan recording (Scan once, Scan lapse) the
+      detectors the scan drives; otherwise only the detectors that are
+      acquiring (holding an acquisition lease, else those ticked under
+      "Acquire with", else the current detector).
 
       Needs *Recording* in ``availableWidgets``.
 
