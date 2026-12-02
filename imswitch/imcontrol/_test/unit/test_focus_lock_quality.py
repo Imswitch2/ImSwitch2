@@ -1230,3 +1230,13 @@ def test_ordinary_disengage_keeps_the_lock_for_reengage():
     engine.disengage()
     assert not engine.lost and engine.setPoint == 150.
     assert engine.reference is reference
+
+
+@pytest.mark.parametrize('signal', [None, float('nan'), float('inf'), -float('inf')])
+@pytest.mark.parametrize('has_features', [False, True])
+def test_invalid_signal_is_untrusted_even_without_features(signal, has_features):
+    engine = _engine_with_reference()
+    features = _f() if has_features else None
+    enter, exitV = engine._verdicts(features, signal)
+    assert not enter.trusted and not exitV.trusted
+    assert enter.reasons == exitV.reasons == ('signal',)

@@ -939,6 +939,9 @@ class FocusLockEngine:
                             expectedShiftPx=expected, staleCount=self.staleCount)
 
     def _verdicts(self, features, signal, *, withJump=True, useCorrelation=True):
+        if signal is None or not math.isfinite(signal):
+            invalid = FrameVerdict(False, ('signal',), {}, 0.0)
+            return invalid, invalid
         if features is None:
             trusted = FrameVerdict(True, (), {}, float('nan'))
             return trusted, trusted

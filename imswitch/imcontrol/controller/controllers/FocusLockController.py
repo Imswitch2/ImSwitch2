@@ -2342,6 +2342,21 @@ class FocusLockController(ImConWidgetController):
 
         img, setPointSignal, timestamp = result[:3]
         features = result[3] if len(result) > 3 else None
+        if setPointSignal is None or not np.isfinite(setPointSignal):
+            # Invalid estimates still advance hold/relock, but never replace
+            # the last finite signal or feed the PI, plot or tilt snapshot.
+            self._lastTiltFocusMeasurement = None
+            engine = self._lockEngine()
+            engine.observe(features, float('nan'))
+            if not self._focusCalibrationActive and self.locked:
+                if engine.mode == flq.RELOCKING:
+                    self._relockTick(features, float('nan'))
+                elif engine.mode != flq.PAUSED:
+                    self._lockedTick(features, float('nan'), timestamp)
+            elif self.aboutToLock:
+                self._failReacquireIfOverdue()
+            self._publishRobustness()
+            return
         self.setPointSignal = setPointSignal
         self._lastTiltFocusMeasurement = (float(setPointSignal), perf_counter())
         self._widget.center.setValue(self.setPointSignal)
@@ -2543,7 +2558,19 @@ class FocusLockController(ImConWidgetController):
         error the loop could never work off. Sub-threshold corrections are
         therefore carried forward and issued once they add up.
         """
-        self._pendingMove += step
+        if not np.isfinite(step):
+            self._logger.warning('Ignoring nonfinite focus-lock correction.')
+            return
+        if not np.isfinite(self._pendingMove):
+            self._logger.warning('Clearing nonfinite pending focus-lock movement.')
+            self._clearPendingCorrection()
+            return
+        pending = self._pendingMove + step
+        if not np.isfinite(pending):
+            self._logger.warning('Clearing overflowing focus-lock movement.')
+            self._clearPendingCorrection()
+            return
+        self._pendingMove = pending
         if abs(self._pendingMove) <= _MIN_MOVE_UM:
             return
         move = self._pendingMove
@@ -2637,15 +2664,19 @@ class FocusLockController(ImConWidgetController):
         # is a rate, so with a fixed implicit dt the loop silently detuned
         # whenever ticks were delayed or dropped — exactly when the GUI thread
         # was busy and the lock most needed to keep up.
+        if self.setPointSignal is None or not np.isfinite(self.setPointSignal):
+            return 0.0
         dt = None
         if timestamp is not None:
+            if not np.isfinite(timestamp):
+                return 0.0
             if self._lastPIUpdate is not None:
                 dt = timestamp - self._lastPIUpdate
             self._lastPIUpdate = timestamp
 
         move = self.pi.update(self.setPointSignal, dt)
 
-        if abs(move) > _SAFETY_STEP_UM:
+        if not np.isfinite(move) or abs(move) > _SAFETY_STEP_UM:
             # Hold instead of unlocking for good: Z stays where it is, the
             # setpoint is kept, and the loop resumes by itself once frames are
             # trustworthy again (or gives up to "lost" after the hold timeout).
@@ -2926,10 +2957,14 @@ class FocusLockController(ImConWidgetController):
 
     def movePositioner(self, value):
         """Move the configured positioner axis."""
+        if not np.isfinite(value):
+            raise ValueError('Nonfinite focus-lock relative move')
         self._master.positionersManager[self.positioner].move(value, self.positionerAxis)
 
     def setPositionerAbs(self, value):
         """Move the configured positioner axis to an absolute coordinate."""
+        if not np.isfinite(value):
+            raise ValueError('Nonfinite focus-lock absolute move')
         self._master.positionersManager[self.positioner].setPosition(
             value, self.positionerAxis
         )
@@ -2975,6 +3010,11 @@ class ProcessDataThread(Thread):
                     continue
                 setPointSignal = self.update(self._controller.twoFociVar)
                 features = self.measureFeatures()
+                # Preserve finite blank-frame display estimates when quality
+                # features are available. Without them, do not trust a blank.
+                if (features is None and setPointSignal is not None
+                        and np.max(img) == np.min(img)):
+                    setPointSignal = None
             except Exception as e:
                 self._controller._logger.error(
                     f'Focus signal update failed: {e}', exc_info=True
@@ -3093,9 +3133,14 @@ class ProcessDataThread(Thread):
         # starved for as long as the option stayed ticked.
         #
         # It also quantized the centre of mass that *both* paths depend on.
-        imagearraygf = ndi.gaussian_filter(
-            np.asarray(self.latestimg, dtype=np.float32), 7
-        )
+        # Do not reuse the previous frame's features on an invalid image.
+        self._lastFiltered = self._lastPeak = None
+        image = np.asarray(self.latestimg, dtype=np.float32)
+        if image.ndim != 2 or image.size == 0 or not np.isfinite(image).all():
+            return None
+        imagearraygf = ndi.gaussian_filter(image, 7)
+        if not np.isfinite(imagearraygf).all():
+            return None
 
         # Update the focus signal
         if twoFociVar:
@@ -3139,9 +3184,11 @@ class ProcessDataThread(Thread):
         yhigh = min(frame_w, (centercoords2[1] + subsizey))
 
         imagearraygfsub = imagearraygf[xlow:xhigh, ylow:yhigh]
+        massCenter = self._spotCentre(imagearraygfsub, imagearraygf)
+        if massCenter is None or not np.isfinite(massCenter):
+            return None
         self._lastFiltered = imagearraygf
         self._lastPeak = (int(centercoords2[0]), int(centercoords2[1]))
-        massCenter = (self._spotCentre(imagearraygfsub, imagearraygf),)
         # Re-reference the window-local centroid to the frame by adding where
         # the window actually starts. This added the *peak* coordinate instead,
         # which is 'subsizex' further along, so the reported position sat a
@@ -3153,7 +3200,7 @@ class ProcessDataThread(Thread):
         # start: there the error became signal-dependent and the loop gain
         # nearly doubled, so the lock was non-linear exactly where the spot
         # ran close to the edge of the crop.
-        massCenterGlobal = massCenter[0] + xlow
+        massCenterGlobal = massCenter + xlow
         return massCenterGlobal
 
 
@@ -3319,20 +3366,34 @@ class PI:
         ``dt`` is the interval in seconds since the previous update. The
         integral term is scaled by it so the loop behaves the same whether it
         is running at its nominal rate or has been delayed; pass None to keep
-        the historical fixed-interval behaviour. """
-        self.error = self.setPoint - currentValue
+        the historical fixed-interval behaviour. Invalid inputs return zero
+        without modifying the controller state. """
+        # Validate before mutating *any* controller state. NaN from a missing
+        # camera frame must not persist as lastError/out across later frames.
+        values = (currentValue, self.setPoint, self.kp, self.ki, self.out)
+        if not all(value is not None and np.isfinite(value) for value in values):
+            return 0.0
+        if dt is not None and not np.isfinite(dt):
+            return 0.0
+        if self.started and not np.isfinite(self.lastError):
+            return 0.0
+        error = self.setPoint - currentValue
+        if not np.isfinite(error):
+            return 0.0
         # Guard against a stalled or non-monotonic clock producing a huge or
         # negative integral kick after a delay.
         scale = 1.0
         if dt is not None and self.nominalDt > 0:
             scale = min(max(dt, 0.0) / self.nominalDt, self.maxIntegralScale)
         if self.started:
-            self.dError = self.error - self.lastError
-            step = self.kp * self.dError + self.ki * self.error * scale
+            dError = error - self.lastError
+            step = self.kp * dError + self.ki * error * scale
         else:
             # This only runs in the first step
-            step = self.kp * self.error
-            self.started = True
+            step = self.kp * error
+        newOut = self.out + step
+        if not np.isfinite(step) or not np.isfinite(newOut):
+            return 0.0
         # ``out`` is the running command the loop is asking the actuator to
         # hold. It is kept for diagnostics only: what the caller applies is the
         # *increment*, because the positioner integrates relative moves. This
@@ -3340,8 +3401,12 @@ class PI:
         # relatively -- so the actuator integrated an already-integrated
         # command and the loop became a double integrator, marginally stable
         # and prone to wandering on noise.
-        self.out = self.out + step
-        self.lastError = self.error
+        self.error = error
+        self.out = newOut
+        self.lastError = error
+        if self.started:
+            self.dError = dError
+        self.started = True
         return step
 
     def restart(self):

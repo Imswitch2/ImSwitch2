@@ -291,3 +291,76 @@ def test_a_carried_correction_is_dropped_when_the_loop_restarts():
     FocusLockController._clearPendingCorrection(ctrl)
 
     assert ctrl._pendingMove == 0.0
+
+
+@pytest.mark.parametrize('bad_value', [float('nan'), float('inf'), -float('inf'), None])
+def test_invalid_measurement_does_not_move_and_eventually_holds(bad_value):
+    ctrl = _makeController(currentValue=1.0, kp=1.0)
+    ctrl._pendingMove = 0.001
+    for _ in range(2):
+        ctrl._FocusLockController__processDataThread = _ProcessDataThread(
+            (np.zeros((4, 4)), bad_value, 1.0))
+        ctrl.update()
+    assert ctrl.moves == []
+    assert ctrl.setPointSignal == 1.0
+    assert ctrl._lastTiltFocusMeasurement is None
+    assert ctrl._pendingMove == 0.0
+    assert ctrl.focusLockState() == 'holding'
+    assert not ctrl.pi.started
+
+
+@pytest.mark.parametrize('step', [float('nan'), float('inf'), -float('inf')])
+def test_bad_correction_does_not_poison_pending_movement(step):
+    ctrl = _makeController(currentValue=0.0, kp=1.0)
+    ctrl._pendingMove = 0.001
+    ctrl._applyCorrection(step)
+    assert ctrl._pendingMove == 0.001
+    assert ctrl.moves == []
+    ctrl._applyCorrection(0.002)
+    assert ctrl.moves == [pytest.approx(0.003)]
+
+
+@pytest.mark.parametrize('pending,step', [(float('nan'), .1), (float('inf'), .1), (1e308, 1e308)])
+def test_invalid_accumulator_is_cleared_without_moving(pending, step):
+    ctrl = _makeController(currentValue=0.0, kp=1.0)
+    ctrl._pendingMove = pending
+    ctrl._applyCorrection(step)
+    assert ctrl._pendingMove == 0.0 and ctrl.moves == []
+
+
+@pytest.mark.parametrize('bad_value', [float('nan'), float('inf'), -float('inf'), None])
+def test_pi_rejects_bad_input_without_changing_its_state(bad_value):
+    pi = PI(0.0, multiplier=1, kp=1.0, ki=0.5, nominalDt=0.1)
+    assert pi.update(1.0, 0.1) == -1.0
+    state = dict(pi.__dict__)
+    assert pi.update(bad_value, 0.1) == 0.0
+    if bad_value is not None:
+        assert pi.update(1.0, bad_value) == 0.0
+    assert pi.__dict__ == state
+    assert np.isfinite(pi.update(1.0, 0.1))
+
+
+def test_pi_overflow_does_not_commit_invalid_state():
+    pi = PI(0.0, multiplier=1, kp=1e308, ki=0.0, nominalDt=0.1)
+    before = dict(pi.__dict__)
+    assert pi.update(-1e308) == 0.0
+    assert pi.__dict__ == before
+
+
+@pytest.mark.parametrize('bad_step', [float('nan'), float('inf'), -float('inf')])
+def test_nonfinite_pi_output_triggers_safety_hold(bad_step):
+    ctrl = _makeController(currentValue=1.0, kp=1.0)
+    ctrl._pendingMove = .001
+    ctrl.pi.update = lambda *args: bad_step
+    ctrl.update()
+    assert ctrl.moves == [] and ctrl._pendingMove == 0.0
+    assert ctrl.focusLockState() == 'holding'
+
+
+@pytest.mark.parametrize('bad_value', [float('nan'), float('inf'), -float('inf')])
+def test_nonfinite_actuator_commands_refused_before_hardware(bad_value):
+    ctrl = _makeController(currentValue=1.0, kp=1.0)
+    with pytest.raises(ValueError, match='Nonfinite focus-lock relative move'):
+        FocusLockController.movePositioner(ctrl, bad_value)
+    with pytest.raises(ValueError, match='Nonfinite focus-lock absolute move'):
+        FocusLockController.setPositionerAbs(ctrl, bad_value)
