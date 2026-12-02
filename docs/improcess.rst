@@ -1042,16 +1042,127 @@ Metadata panel
 
 Set ``"metadataPanel": true`` in the ``processing`` block to show the
 metadata panel, or open it at any time from the **Tools** toolbar / menu
-(``panel.metadata``, unbound by default).  It shows the complete metadata
-hierarchy of a measurement file — or of the result selected in the
-reconstruction list, provenance included — as a collapsible tree with
-*Name*, *Value* and *Type* columns.
+(``panel.metadata``, unbound by default).  It follows the current data item
+and the selection in the reconstruction list, and has two tabs: **Summary**,
+which answers questions about a measurement, and **All metadata**, the complete
+raw hierarchy.  *Open file...* reads the metadata of any supported file without
+loading its pixels, and *Reload* re-reads the current one (useful while a
+recording is still being written) or rebuilds a result's view after further
+processing.
 
-The reader is deliberately **layout-agnostic**: it walks whatever hierarchy the
-container actually has and reports every attribute it finds on the way down.
-Nothing in it encodes the ImSwitch2 recording layout, so files written by a
-future storer — or by another program entirely — display without any code
-change:
+Summary
+-------
+
+.. image:: ./images/improcess-metadata-summary.png
+   :alt: The Summary tab of a point-scan recording: Acquisition, Image, Lasers,
+         Scan, Detectors, Stage and Recording cards in two columns
+
+For a file ImSwitch wrote, and for a result ImProcess made, the panel opens on
+the Summary: the file's name and what it is (*ImSwitch recording*, *ImProcess
+result*), then cards.  A card with nothing to show is left out, so an older
+file simply has fewer cards.
+
+**Acquisition**
+    What kind of measurement it was, said only from what the file records
+    (the scan panel that ran it, a time lapse and its timepoint, a snapshot, a
+    plain recording), when it was recorded (compact; the full recorded value is
+    in the tooltip), the ImSwitch version, the detector, the shape and dtype,
+    the outcome -- *complete (20 of 20 frames)* in green, *stopped early after
+    12 of 20 frames* in amber -- and the session notes.
+**Image**
+    The data itself: one row per axis with its pixels, pixel size and extent,
+    and the field of view.  A pixel size the camera only assumed is marked
+    *assumed* in amber.
+**Scan**
+    One row per scanned axis (fast or slow, device, length, step, centre,
+    pixels; an axis scanned in the negative direction is marked *reversed*),
+    the scan panel, the dwell (the one that played, and the one asked for
+    when they differ), the phase delay and other timing, and the TTL lines the
+    scan switched.  A small drawing shows the scanned field to scale, drawn
+    from the recorded lengths and pixel counts.
+**Lasers**
+    One row per laser: on or off, its Live power and, when the file records
+    it, its Scan power (*follows Live* when the scan used the Live power), how
+    the scan controlled it (``direct`` or ``ao``) and its modulation.  A colour
+    dot shows the wavelength when it is recorded or plainly in the laser's name
+    (``488``, ``640nm``, ``Cobolt 561 nm``; not ``Laser 2`` or ``405on``); the
+    tooltip says which.
+**Detectors**, **Stage and positioners**
+    Model, pixel size (``y × x`` in µm), binning, region of interest
+    (``x0, y0 · width × height``) and the detector's own parameters; the stage
+    positions at the start of the recording.
+**Recording**
+    Recording mode, planned and written frames, time-lapse timepoint and
+    interval, file format and the rest of the ``Rec:*`` and ``recording:*``
+    keys.
+**Processing** (a result)
+    The steps in order with their key parameters and plugin version, and the
+    recording it was made from, with *metadata verified* (the recorded
+    attributes match their digest), *not verified* or *not recorded*.
+**Other**
+    Every key no card used, with its value, folded to a count until opened, so
+    nothing is hidden.
+
+Values say *not recorded* when the file does not have them, never a blank or
+a guess.  A unit is shown when the file records it or when ImSwitch always
+writes that key in one (pixel sizes in µm, scan times in seconds and the phase
+delay in µs, which the Summary shows as ``20 µs`` or ``1 ms``); otherwise the
+bare number is shown and its tooltip says that no unit is recorded.  Numbers
+line up down their column with the unit in a lighter tone, and colour only
+ever means something: green for complete or verified, amber for stopped early,
+assumed or not verified, grey for *not recorded*, always beside a symbol or a
+word.  The cards use two columns in a wide panel and one in a narrow one;
+a table too wide for its card folds its last columns under each row instead of
+scrolling sideways.
+
+.. image:: ./images/improcess-metadata-narrow.png
+   :alt: The Summary of a camera time lapse in a narrow panel
+
+**From a value to its key.**  Every value's tooltip names the raw key(s) it was
+read from.  Right-click a value for *Copy value*, *Copy key* and **Show in All
+metadata**, which switches to the raw tree with that attribute expanded and
+selected.  The filter box filters both tabs at once and matches the Summary's
+labels and values as well as the raw key names behind them.  *Copy summary*
+(the copy button while the Summary is shown) puts the Summary on the
+clipboard as aligned plain text for a lab notebook, and *Export...* adds it to
+the JSON export (as a ``summary`` section beside the tree) or writes it as
+text.
+
+**A processed result.**  The Image and Processing cards describe the result.
+Below them, under the heading **Original recording: <name>**, the Acquisition,
+Scan, Lasers, Detectors, Stage and Recording cards describe the recording it
+was made from, from the metadata its provenance kept -- because a filtered or
+cropped result has no laser powers or scan of its own, and those are what you
+want to know about it.  There is no Image card there: the result's array is
+what the Image card above describes, and the original's size and pixel size
+may no longer apply.  When a result was made from a saved result, the
+original recording (the one reached through the most saved files) is shown,
+and when it was made from several recordings a *Recording* selector switches
+between them; in a file holding several detectors a *Detector* selector does
+the same, opening on the detector being shown.  *Show in All metadata* on one
+of these values selects it under **Provenance → Recording metadata**.  A saved
+result (HDF5, Zarr, OME-TIFF with embedded provenance, or a CSV table with its
+companion ``.provenance.json``) gets the same Summary.
+
+.. image:: ./images/improcess-metadata-result.png
+   :alt: The Summary of a filtered result: its Image and Processing, then the
+         original recording's cards
+
+A file the Summary does not recognise -- written by another program, or with no
+ImSwitch keys -- gets the raw tree only, exactly as before, without tabs.  The
+Summary is read from the tree the panel already holds (no file is opened
+twice); a value it cannot parse is shown as raw text, and a card that fails says
+so and leaves its keys to *Other*.
+
+All metadata
+------------
+
+The raw tree shows the complete metadata hierarchy as a collapsible tree with
+*Name*, *Value* and *Type* columns.  Its reader is deliberately
+**layout-agnostic**: it walks whatever hierarchy the container actually has and
+reports every attribute it finds on the way down.  Nothing in it encodes the
+ImSwitch2 recording layout, so files written by a future storer -- or by
+another program entirely -- display without any code change:
 
 * **HDF5** — every group and dataset is descended recursively; group and
   dataset attributes appear as leaves, arrays additionally show shape and
@@ -1066,21 +1177,16 @@ change:
 Structured values are opened up rather than shown as one unreadable line:
 nested dicts and lists become subtrees, and string attributes that actually
 carry a JSON document or an XML document (OME-XML, for example) are parsed and
-expanded, with the raw string kept on the parent node.
-
-The panel follows the current data item, so loading a file shows its metadata,
-and it follows the selection in the reconstruction list: a result made in the
+expanded, with the raw string kept on the parent node.  A result made in the
 session (a duplicate, a crop, a processor's output) shows its identity, its
 metadata and its provenance -- every step done to it so far, and the source
-file it came from -- in the same tree.  *Reload* rebuilds that view after
-further processing.
-*Open file...* reads the metadata of any supported file without loading its
-pixels, and *Reload* re-reads the current one — useful while a recording is
-still being written.  The filter box matches names, values and types, keeping
-the ancestors of each match visible so a hit deep in the hierarchy stays
-readable in context.  *Copy* and the right-click menu copy a row, a value, a
-path or a whole subtree as JSON; *Export...* writes the tree as JSON or as a
-flat ``path``/``value``/``type`` CSV; *To Results* sends the currently visible
+file it came from -- in the same tree.
+
+The filter box matches names, values and types, keeping the ancestors of each
+match visible so a hit deep in the hierarchy stays readable in context.
+*Copy* and the right-click menu copy a row, a value, a path or a whole subtree
+as JSON; *Export...* writes the tree as JSON or as a flat
+``path``/``value``/``type`` CSV; *To Results* sends the currently visible
 entries to the shared Results dock, where they can be accumulated across files.
 
 Pathological containers cannot freeze the GUI: depth, per-node child count and
