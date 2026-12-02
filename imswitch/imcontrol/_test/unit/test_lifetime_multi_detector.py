@@ -55,6 +55,7 @@ def _build(qapp, names=('A', 'B'), colormaps=None):
     widget = WidgetFactory(None).createWidget(LifetimeWidget)
     controller = LifetimeController(setupInfo=SimpleNamespace(), commChannel=comm, master=master,
                                     widget=widget, factory=None, moduleCommChannel=None)
+    widget.setDisplay('lifetime')       # the panel opens on the intensity image
     return SimpleNamespace(detectors=detectors, comm=comm, widget=widget, controller=controller)
 
 
