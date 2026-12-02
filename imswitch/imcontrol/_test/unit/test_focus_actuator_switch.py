@@ -30,6 +30,8 @@ class _Thread:
 
 class _Widget:
     def __init__(self):
+        self.setKp = lambda value: None
+        self.setKi = lambda value: None
         self.calibrationDisplay = SimpleNamespace(setText=lambda value: None)
         self.calibCurveButton = SimpleNamespace(setEnabled=lambda value: None)
         self.focusActuatorButton = SimpleNamespace(setToolTip=lambda value: None)
@@ -52,7 +54,7 @@ def _controller():
         'FocusPiezoDAC': _Z(), 'Z': _Z(), 'Stage': object(),
     })
     ctrl._setupInfo = SimpleNamespace(
-        focusLock=SimpleNamespace(positioner='FocusPiezoDAC'),
+        focusLock=SimpleNamespace(positioner='FocusPiezoDAC', piKp=20., piKi=1.),
         positioners={
             'FocusPiezoDAC': SimpleNamespace(axes=['Z'], forPositioning=True),
             'Z': SimpleNamespace(axes=['Z'], forPositioning=True),

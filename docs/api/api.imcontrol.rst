@@ -871,7 +871,11 @@ api.imcontrol
       setpoint, reference and calibration) by a bounded relock from the
       current Z. Never happens by itself. Returns the state afterwards
       (``'relocking'`` when started). Raises RuntimeError when nothing
-      usable is stored or the focus camera is off.
+      usable is stored or the focus camera is off. The saved calibration must
+      have a valid measurement timestamp and match the current focus camera,
+      ROI, binning, image-axis orientation, spot mode and actuator axis.
+      The calibration maximum age preference applies when loading. Legacy
+      snapshots without this metadata need a fresh calibration and lock.
 
       Needs *FocusLock* in ``availableWidgets``.
 

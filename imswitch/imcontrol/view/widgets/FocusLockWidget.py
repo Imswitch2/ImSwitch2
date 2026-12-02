@@ -52,6 +52,9 @@ class FocusLockWidget(Widget):
         self.kpEdit.textChanged.connect(self._onGainEdited)
         self.kiEdit.textChanged.connect(self._onGainEdited)
         self.calibrationSummaryLabel = QtWidgets.QLabel('No calibration')
+        self.saveGainsButton = QtWidgets.QToolButton()
+        self.saveGainsButton.setText('Save defaults')
+        self.saveGainsButton.setToolTip('Save the current uncalibrated PI gains as defaults.')
 
         self.lockButton = guitools.BetterPushButton('Lock')
         self.lockButton.setIcon(instrumentIcon('lock'))
@@ -354,7 +357,7 @@ class FocusLockWidget(Widget):
         self._controlsWide = wide
         grid = self._controlsGrid
         widgets = (self.kpLabel, self.kpEdit, self.kpUnitLabel, self.kiLabel, self.kiEdit,
-                   self.kiUnitLabel, self.ScanBlock, self.calibrationSummaryLabel)
+                   self.kiUnitLabel, self.ScanBlock, self.calibrationSummaryLabel, self.saveGainsButton)
         for widget in widgets:
             grid.removeWidget(widget)
         for column in range(9):
@@ -363,14 +366,16 @@ class FocusLockWidget(Widget):
             cells = {
                 self.kpLabel: (0, 0, 1), self.kpEdit: (0, 1, 1), self.kpUnitLabel: (0, 2, 1),
                 self.kiLabel: (0, 3, 1), self.kiEdit: (0, 4, 1), self.kiUnitLabel: (0, 5, 1),
-                self.ScanBlock: (0, 6, 1), self.calibrationSummaryLabel: (1, 0, 7),
+                self.ScanBlock: (0, 6, 1), self.calibrationSummaryLabel: (1, 0, 6),
+                self.saveGainsButton: (1, 6, 1),
             }
             stretch = (1, 4)
         else:
             cells = {
                 self.kpLabel: (0, 0, 1), self.kpEdit: (0, 1, 1), self.kpUnitLabel: (0, 2, 1),
                 self.kiLabel: (1, 0, 1), self.kiEdit: (1, 1, 1), self.kiUnitLabel: (1, 2, 1),
-                self.ScanBlock: (2, 0, 3), self.calibrationSummaryLabel: (3, 0, 3),
+                self.ScanBlock: (2, 0, 3), self.calibrationSummaryLabel: (3, 0, 2),
+                self.saveGainsButton: (3, 2, 1),
             }
             stretch = (1,)
         for widget, (row, column, span) in cells.items():
@@ -432,6 +437,9 @@ class FocusLockWidget(Widget):
     def _updateGainMarks(self):
         """Units, tooltips and the wrong-sign marking; the typed text is left alone."""
         slope = self._gainSlope
+        self.saveGainsButton.setToolTip('Save the current ' +
+            ('uncalibrated (nm/px)' if slope is None else 'normalized (fraction of error)') +
+            ' PI gains as defaults for this actuator and axis. The other gain mode is unchanged.')
         if slope is None:
             self.kpUnitLabel.setText('nm/px')
             self.kiUnitLabel.setText('nm/(px·update)')
@@ -535,10 +543,43 @@ class FocusLockWidget(Widget):
         grid.addWidget(self.calibToEdit, 0, 3)
         grid.addWidget(self.focusCalibButton, 1, 0, 1, 2)
         grid.addWidget(self.calibCurveButton, 1, 2, 1, 2)
-        grid.addWidget(self.calibrationDisplay, 2, 0, 1, 4)
+        self.calibrationMenuButton = QtWidgets.QToolButton()
+        self.calibrationMenuButton.setText('⋯')
+        self.calibrationMenuButton.setToolTip('Calibration defaults and preferences')
+        self.calibrationMenuButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        menu = QtWidgets.QMenu(self.calibrationMenuButton)
+        self.saveCalibrationAction = menu.addAction('Save as default')
+        self.loadCalibrationAction = menu.addAction('Load default')
+        self.deactivateCalibrationAction = menu.addAction('Deactivate')
+        menu.addSeparator()
+        self.autoLoadCalibrationAction = menu.addAction('Load default calibration at startup')
+        self.autoLoadCalibrationAction.setCheckable(True)
+        self.autoLoadCalibrationAction.setChecked(True)
+        self.calibrationAgeAction = menu.addAction('Maximum calibration age: 7 days…')
+        menu.addSeparator()
+        self.savedCalibrationInfoAction = menu.addAction('No saved calibration')
+        self.savedCalibrationInfoAction.setEnabled(False)
+        self.calibrationMenuButton.setMenu(menu)
+        self.saveCalibrationAction.setEnabled(False)
+        self.loadCalibrationAction.setEnabled(False)
+        self.deactivateCalibrationAction.setEnabled(False)
+        grid.addWidget(self.calibrationDisplay, 2, 0, 1, 3)
+        grid.addWidget(self.calibrationMenuButton, 2, 3)
         for column in (1, 3):
             grid.setColumnStretch(column, 1)
         return box
+
+    def setCalibrationPreferences(self, active, saved, savedError, autoLoad, maxAgeDays, editable):
+        self.saveCalibrationAction.setEnabled(bool(active) and editable)
+        self.loadCalibrationAction.setEnabled(bool(saved) and editable)
+        self.deactivateCalibrationAction.setEnabled(bool(active) and editable)
+        self.autoLoadCalibrationAction.setChecked(bool(autoLoad))
+        age = f'{maxAgeDays} days' if maxAgeDays else 'no expiry'
+        self.calibrationAgeAction.setText(f'Maximum calibration age: {age}…')
+        status = ('No saved calibration' if not saved else
+                  f'Saved: {savedError}' if savedError else 'Saved calibration: available')
+        self.savedCalibrationInfoAction.setText(status)
+        self.calibrationMenuButton.setToolTip(status)
 
     def _buildOptionsBox(self):
         box = QtWidgets.QGroupBox('Options')
@@ -817,6 +858,11 @@ class FocusLockWidget(Widget):
             self._syncingRobustness = False
         self.reengageButton.setEnabled(bool(storedAvailable))
 
+    def setStoredLockError(self, reason):
+        self.reengageButton.setToolTip(
+            f'Cannot re-engage: {reason}' if reason else
+            'Load the saved setpoint, reference and validated calibration, then relock.')
+
     def setLockQuality(self, status):
         """Live confidence and the failed test(s), from the controller."""
         confidence = status.get('confidence')
@@ -1015,9 +1061,11 @@ class FocusLockWidget(Widget):
     def _setGain(self, edit, name, value):
         setattr(self, name, float(value))
         self._syncingGains = True        # the edit is not echoed back as a user edit
+        blocked = edit.blockSignals(True)
         try:
             edit.setText(self._formatGain(self._gainDisplayed(float(value))))
         finally:
+            edit.blockSignals(blocked)
             self._syncingGains = False
         self._updateGainMarks()
 

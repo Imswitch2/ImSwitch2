@@ -914,7 +914,20 @@ takes a while):
 
 * **Calibration**: **From (µm)** / **To (µm)** and **Calib** run a calibration
   of spot position against Z, **See calib** shows the curve, and the field
-  below shows the result.
+  below shows the result. Its **⋯** menu provides **Save as default**,
+  **Load default**, **Deactivate**, **Load default calibration at startup**
+  (on by default) and **Maximum calibration age** (7 days; 0 disables expiry).
+  The saved calibration is specific to the setup, actuator and axis, and
+  includes the signed slope, original measurement time, camera model/name,
+  ROI, binning, image-axis orientation and one/two-foci mode. Loading requires
+  compatible geometry and a sufficiently recent calibration; otherwise the
+  panel operates uncalibrated. Deactivation is session-only and does not delete
+  the default. Changing geometry or spot mode deactivates an incompatible live
+  calibration and discards its live setpoint, but keeps the saved snapshot for
+  the original geometry. A two-foci default requires matching two-foci mode;
+  the menu never changes that mode automatically. A loaded slope has no saved
+  calibration curve. Calibration activation, loading and deactivation do not
+  move Z or restore a lock, and require an inactive lock and no scan or sweep.
 * **Hold and relock**: the settings and **Re-engage previous lock** described
   in :ref:`focuslock-hold-relock`.
 * **Options**: **Two foci** (a double reflection) and **Change focus Z
@@ -939,10 +952,15 @@ fraction of the measured Z error the loop corrects (1 = the whole error at
 once) and **ki** the fraction added at every update, both positive when the
 loop pushes toward the setpoint, whichever way the calibration slopes.  A gain
 with the wrong sign for the calibration is shown negative, in red, and is not
-changed.  Making or removing a calibration only changes what the boxes show;
-the gains the loop uses stay as they were, and typing in a box converts back
-(``nm/px = shown ÷ (0.001 × slope)``).  The gains are not part of the saved
-lock state; the setup file's values are used at start.
+changed. Typing in a calibrated box converts back
+(``nm/px = shown ÷ (0.001 × slope)``). **Save defaults** saves only the current
+pair, either raw or normalized, for this setup, actuator and axis. Tuning does
+not overwrite the saved pair until explicitly saved. Startup and actuator
+switching select raw defaults first (or the setup file's ``piKp`` / ``piKi``),
+then apply normalized defaults if a calibration loads. A new calibration also
+selects the normalized pair when saved; without one, conversion preserves the
+existing internal gains. Deactivation restores raw defaults. Defaults live in
+``focus_lock_preferences.json`` independently of the lock snapshot.
 
 A status label shows the lock state: *Locked*, *Suspended (scan)*
 while a scan owns the focus axis, *Reacquiring…* while it waits for the focus
@@ -1160,7 +1178,12 @@ is.  *Z search* (off by default) adds a bounded search around the last good Z
 when the spot is not on the camera.  **Re-engage previous lock** loads the
 setpoint, reference and calibration saved for this setup and focus actuator
 (``focus_lock_state.json`` in the user config folder) and relocks from the
-current Z the same bounded way; nothing is ever engaged at startup.
+current Z the same bounded way. The saved calibration must satisfy the same
+age and compatibility checks as a default calibration (old snapshots without
+measurement time and metadata require a fresh calibration and lock). Settings
+edits preserve the previous lock snapshot rather than replacing it with the
+startup engine or a new calibration. Nothing is ever engaged at startup, and
+an active calibration does not expire during an active lock.
 
 
 Autofocus widget

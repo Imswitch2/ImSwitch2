@@ -1,5 +1,6 @@
 import dataclasses
 import threading
+import time
 import sip
 
 import numpy as np
@@ -13,6 +14,7 @@ from imswitch.imcommon.framework import Signal, Thread, Timer
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model import focus_lock_quality as flq
+from imswitch.imcontrol.model import focus_lock_preferences as flp
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.model.resources import get_resource_registry, positioner_key
 from imswitch.imcontrol.view import guitools
@@ -176,8 +178,9 @@ class FocusLockController(ImConWidgetController):
         )
         self._updateActuatorButtonTooltip()
 
+        self.twoFociVar = False
         self._widget.twoFociBox.stateChanged.connect(self.twoFociVarChange)
-        self._loadStoredLockSettings()
+        self._connectPreferenceControls()
         self._connectRobustnessControls()
 
         self._commChannel.sigScanStarting.connect(self.scanUnlockFocus)
@@ -197,7 +200,6 @@ class FocusLockController(ImConWidgetController):
         self._lastPIUpdate = None
         self.locked = False
         self.aboutToLock = False
-        self.twoFociVar = False
         # updateFreq is a rate in hertz; the timer cannot fire faster than
         # once a millisecond.
         self.focusTime = max(1.0, 1000.0 / float(self.updateFreq))  # focus signal update interval (ms)
@@ -225,6 +227,8 @@ class FocusLockController(ImConWidgetController):
             self._onFocusCalibrationThreadFinished
         )
 
+        self._loadFocusPreferences()
+        self._loadStoredLockSettings()
         self.timer = Timer()
         self.timer.timeout.connect(self.update)
         self.startTime = perf_counter()
@@ -523,6 +527,7 @@ class FocusLockController(ImConWidgetController):
         """Read the current focus-camera state back into its dedicated tree."""
         tree = self.__dict__.get('_focusCameraSettingsTree')
         if tree is None:
+            self._checkCalibrationGeometry()
             return
 
         try:
@@ -559,6 +564,7 @@ class FocusLockController(ImConWidgetController):
                 )
         finally:
             self._focusCameraSettingsUpdating = False
+        self._checkCalibrationGeometry()
 
     def _setFocusCameraParameter(self, parameterName, value):
         """Write one Camera-tab parameter to the dedicated focus detector."""
@@ -1134,7 +1140,7 @@ class FocusLockController(ImConWidgetController):
         lockButton = getattr(widget, 'lockButton', None)
         if lockButton is not None:
             try:
-                lockButton.setEnabled(bool(active) and not roiEditing)
+                lockButton.setEnabled(bool(active) and not roiEditing and not calibrationActive)
             except Exception:
                 pass
         calibButton = getattr(widget, 'focusCalibButton', None)
@@ -1781,6 +1787,13 @@ class FocusLockController(ImConWidgetController):
         sync = self._resumeSyncState()
         if token is not None and sync['token'] is not token:
             return                       # superseded or cancelled meanwhile
+        if (self.__dict__.get('_focusCalibrationActive', False)
+                or self.__dict__.get('_focusRoiEditing', False)
+                or self.__dict__.get('_focusCameraStopPending', False)):
+            reason = 'finish focus calibration or camera ROI operation before relocking'
+            self._completeResume('failed', reason)
+            self._logger.warning(reason)
+            return
         state = self.focusLockState()
         engine = self._lockEngine()
         if engine.relock is None:
@@ -1917,8 +1930,8 @@ class FocusLockController(ImConWidgetController):
             goodFramesToResume, holdTimeoutS, badFramesToHold=badFramesToHold,
             maxJumpUm=maxJumpUm, holdOnImageChange=holdOnImageChange,
             maxJumpPx=maxJumpPx)
-        self._syncRobustnessControls()
         self._saveLockState()
+        self._syncRobustnessControls()
 
     @APIExport(runOnUIThread=True)
     def setFocusLockRelockLimits(self, maxStepUm: float = 0.5, maxExcursionUm: float = 3.0,
@@ -1965,8 +1978,8 @@ class FocusLockController(ImConWidgetController):
             recoveryAutoAfterHold=(engine.limits.recoveryAutoAfterHold if recoveryAutoAfterHold is None
                                    else bool(recoveryAutoAfterHold)))
         engine.limits = limits.validate()
-        self._syncRobustnessControls()
         self._saveLockState()
+        self._syncRobustnessControls()
 
     @APIExport(runOnUIThread=True)
     def reengagePreviousFocusLock(self) -> str:
@@ -1979,6 +1992,7 @@ class FocusLockController(ImConWidgetController):
             raise RuntimeError('Start the focus camera before re-engaging the lock')
         if self.focusLockState() not in (STATE_UNLOCKED, STATE_LOST):
             raise RuntimeError('Unlock first: a lock is already active')
+        self._requirePreferenceChange()
         try:
             stored = flq.load_lock_state(self.__dict__.get('_setupNameForLock', ''),
                                          self.positioner)
@@ -1988,29 +2002,248 @@ class FocusLockController(ImConWidgetController):
             raise RuntimeError(f'No stored focus lock for {self.positioner}')
         engine = self._lockEngine()
         try:
+            error = self._storedCalibrationError(stored)
+            if error:
+                raise ValueError(error)
             engine.applyStoredLock(stored)
         except (ValueError, KeyError, TypeError) as error:
             raise RuntimeError(f'Stored focus lock not usable: {error}') from error
+        self._setActiveCalibration(stored['calibration'])
         engine.lost = True
         engine.lostReason = 're-engaging the stored lock'
         self._syncRobustnessControls()
         self._beginResume(0.0, engine.limits.timeoutS, None)
         return self.focusLockState()
 
-    def _saveLockState(self):
+    def _preferenceIdentity(self):
+        return (self.__dict__.get('_setupNameForLock', ''), self.positioner, self._focusAxisName())
+
+    def _calibrationMetadata(self):
+        """Actual manager readback, not the requested crop in the setup file."""
+        try:
+            detector = self._master.detectorsManager[self.camera]
+            roi = [int(v) for v in (*detector.frameStart, *detector.shape)]
+            axis = self._focusAxisName()
+            binning = int(detector.binning)
+            if len(roi) != 4 or min(roi[:2]) < 0 or min(roi[2:]) <= 0 or not axis or binning < 1:
+                return None
+            return dict(camera=self.camera, model=str(detector.model),
+                        roi=roi, binning=binning,
+                        swapImageAxes=bool(self._setupInfo.focusLock.swapImageAxes),
+                        twoFoci=bool(self.twoFociVar), axis=axis)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+
+    def _preferences(self):
+        return self.__dict__.get('_focusPreferences', {})
+
+    def _calibrationError(self, record):
+        try:
+            return flp.calibration_error(record, self._calibrationMetadata(), flp.max_age(self._preferences()))
+        except ValueError as error:
+            return str(error)
+
+    def _storedCalibrationError(self, stored):
+        if stored.get('setPoint') is None:
+            return 'no stored setpoint'
+        record = stored.get('calibration')
+        error = self._calibrationError(record)
+        if error is None and stored.get('pxPerUm') != record['pxPerUm']:
+            return 'stored calibration slope mismatch'
+        return error
+
+    def _refreshStoredLockAvailability(self):
+        try:
+            stored = flq.load_lock_state(self.__dict__.get('_setupNameForLock', ''), self.positioner)
+            self._storedLockError = self._storedCalibrationError(stored) if stored else 'no saved lock'
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            self._storedLockError = str(error)
+        self._storedLockAvailable = self._storedLockError is None
+
+    def _saveLockState(self, *, snapshot=False, forget=False):
         engine = self.__dict__.get('_flEngine')
         positioner = self.__dict__.get('positioner')
         if engine is None or positioner is None:
             return
+        setup = self.__dict__.get('_setupNameForLock', '')
         try:
-            flq.save_lock_state(
-                self.__dict__.get('_setupNameForLock', ''), positioner,
-                engine.toState({'positionerAxis': self.__dict__.get('positionerAxis'),
-                                'twoFoci': bool(self.__dict__.get('twoFociVar', False))}))
+            if snapshot or forget:
+                state = engine.toState({'positionerAxis': self.__dict__.get('positionerAxis'),
+                                        'twoFoci': bool(self.__dict__.get('twoFociVar', False)),
+                                        'calibration': self.__dict__.get('_activeCalibration') if not forget else None})
+            else:
+                # Editing settings must not replace a saved setpoint with an
+                # empty startup engine, or attach a new slope to an old reference.
+                state = flq.load_lock_state(setup, positioner) or engine.toState()
+                state.update(limits=dataclasses.asdict(engine.limits),
+                             hold=dataclasses.asdict(engine.supervisorSettings))
+            flq.save_lock_state(setup, positioner, state)
+            self._refreshStoredLockAvailability()
         except Exception as error:
             logger = self.__dict__.get('_logger')
             if logger is not None:
                 logger.warning(f'Focus lock: could not save its state: {error}')
+
+    def _connectPreferenceControls(self):
+        widget = self._widget
+        widget.saveCalibrationAction.triggered.connect(lambda: self._preferenceAction(self._saveDefaultCalibration))
+        widget.loadCalibrationAction.triggered.connect(lambda: self._preferenceAction(self._loadDefaultCalibration))
+        widget.deactivateCalibrationAction.triggered.connect(lambda: self._preferenceAction(self._deactivateCalibration))
+        widget.autoLoadCalibrationAction.triggered.connect(
+            lambda checked: self._preferenceAction(lambda: self._writeFocusPreferences(autoLoad=bool(checked))))
+        widget.calibrationAgeAction.triggered.connect(self._editCalibrationAge)
+        widget.calibrationMenuButton.menu().aboutToShow.connect(self._syncPreferenceControls)
+        widget.saveGainsButton.clicked.connect(lambda: self._preferenceAction(self._saveGainDefaults))
+
+    def _preferenceAction(self, action):
+        try:
+            action()
+        except (OSError, ValueError, RuntimeError, TypeError, OverflowError) as error:
+            QtWidgets.QMessageBox.warning(self._widget, 'Focus lock preferences', str(error))
+        finally:
+            self._syncPreferenceControls()
+
+    def _writeFocusPreferences(self, **changes):
+        preferences = dict(self._preferences(), **changes)
+        flp.save_preferences(*self._preferenceIdentity(), preferences)
+        self._focusPreferences = preferences
+        self._refreshStoredLockAvailability()
+        self._syncRobustnessControls()
+
+    def _editCalibrationAge(self):
+        days, ok = QtWidgets.QInputDialog.getInt(self._widget, 'Calibration maximum age',
+            'Maximum age (days; 0 disables expiry):', flp.max_age(self._preferences()), 0, 36500)
+        if ok:
+            self._preferenceAction(lambda: self._writeFocusPreferences(maxAgeDays=days))
+
+    def _preferenceChangesAllowed(self):
+        return (not self.__dict__.get('_shutdownComplete', False)
+                and self.focusLockState() in (STATE_UNLOCKED, STATE_LOST)
+                and not self.__dict__.get('_focusCalibrationActive', False)
+                and not self.__dict__.get('_focusRoiEditing', False)
+                and not self.__dict__.get('_focusCameraStopPending', False)
+                and not self.__dict__.get('_scanSuspendDepth', 0)
+                and not self._actuatorScanActive()
+                and not getattr(self.__dict__.get('_commChannel'), '_tilingActive', False))
+
+    def _requirePreferenceChange(self):
+        if not self._preferenceChangesAllowed():
+            raise RuntimeError('Unlock focus and finish calibration, ROI editing, scanning and tiling first')
+
+    def _applyGainDefaults(self, *, raw=False):
+        prefs = self._preferences()
+        slope = self._lockEngine().pxPerUm
+        rawMode = raw or not flq.has_calibration(slope)
+        try:
+            if rawMode:
+                setup = self._setupInfo.focusLock
+                gains = flp.gain_pair(prefs.get('rawGains', (setup.piKp, setup.piKi)))
+            elif 'normalizedGains' in prefs:
+                gains = flp.gain_pair([flq.gain_from_display(v, slope)
+                                       for v in flp.gain_pair(prefs['normalizedGains'])])
+            else:
+                return  # preserve feedback strength when no normalized defaults exist
+        except (ValueError, TypeError, OverflowError) as error:
+            self._logger.warning(f'Focus gain defaults ignored: {error}')
+            if not rawMode:
+                return
+            try:
+                gains = flp.gain_pair((setup.piKp, setup.piKi))
+            except (ValueError, TypeError, OverflowError):
+                self._logger.warning('Invalid setup PI gains; using zero gains until edited')
+                gains = (0., 0.)
+        self._widget.setKp(gains[0])
+        self._widget.setKi(gains[1])
+
+    def _setActiveCalibration(self, record, *, measured=False):
+        self._activeCalibration = record
+        self._lastCalibrationGeometry = self._calibrationMetadata()
+        engine = self._lockEngine()
+        engine.pxPerUm = None if record is None else float(record['pxPerUm'])
+        self._syncRobustnessControls()
+        self._applyGainDefaults()
+        self._widget.calibrationDisplay.setText('No calibration' if record is None else
+                                               f"1 px → {1000 / engine.pxPerUm:.4g} nm")
+        self._widget.calibCurveButton.setEnabled(measured)
+        self._syncPreferenceControls()
+
+    def _loadFocusPreferences(self):
+        self._activeCalibration = None
+        self._lastCalibrationGeometry = self._calibrationMetadata()
+        self._focusPreferences = {}
+        try:
+            self._focusPreferences = flp.load_preferences(*self._preferenceIdentity())
+            flp.max_age(self._focusPreferences)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            self._logger.warning(f'Focus preferences ignored: {error}')
+            self._focusPreferences = {}
+        self._lockEngine().pxPerUm = None
+        self._applyGainDefaults(raw=True)
+        record = self._preferences().get('calibration')
+        if self._preferences().get('autoLoad', True) and record is not None:
+            error = self._calibrationError(record)
+            if error is None:
+                self._setActiveCalibration(record)
+                return
+            self._logger.warning(f'Default focus calibration not loaded: {error}')
+        self._setActiveCalibration(None)
+
+    def _saveDefaultCalibration(self):
+        self._requirePreferenceChange()
+        record = self.__dict__.get('_activeCalibration')
+        error = flp.calibration_error(record, self._calibrationMetadata(), 0)
+        if error:
+            raise ValueError(error)
+        self._writeFocusPreferences(calibration=record)
+
+    def _loadDefaultCalibration(self):
+        self._requirePreferenceChange()
+        record = self._preferences().get('calibration')
+        error = self._calibrationError(record)
+        if error:
+            self._setActiveCalibration(None)
+            raise ValueError(error)
+        self._setActiveCalibration(record)
+
+    def _deactivateCalibration(self):
+        self._requirePreferenceChange()
+        self._setActiveCalibration(None)
+
+    def _saveGainDefaults(self):
+        slope = self._lockEngine().pxPerUm
+        gains = flp.gain_pair(self._panelGains(self._widget))
+        normalized = flq.has_calibration(slope)
+        values = flp.gain_pair([flq.gain_to_display(v, slope) for v in gains])
+        self._writeFocusPreferences(**{'normalizedGains' if normalized else 'rawGains': values})
+
+    def _syncPreferenceControls(self):
+        setter = getattr(self._widget, 'setCalibrationPreferences', None)
+        if not callable(setter) or '_focusPreferences' not in self.__dict__:
+            return
+        prefs = self._preferences()
+        active = self.__dict__.get('_activeCalibration')
+        saved = prefs.get('calibration')
+        setter(active, saved, self._calibrationError(saved), prefs.get('autoLoad', True),
+               flp.max_age(prefs), self._preferenceChangesAllowed())
+
+    def _checkCalibrationGeometry(self):
+        if '_focusPreferences' not in self.__dict__ or self.__dict__.get('_focusRoiEditing', False):
+            return
+        record = self.__dict__.get('_activeCalibration')
+        geometry = self._calibrationMetadata()
+        changed = geometry != self.__dict__.get('_lastCalibrationGeometry')
+        self._lastCalibrationGeometry = geometry
+        if changed or (record is not None and record['metadata'] != geometry):
+            # A changed geometry invalidates the live reference as well as the
+            # slope. Keep the saved snapshot for its original geometry.
+            self.unlockFocus()
+            self._lockEngine().disengage(forget=True)
+            self.__dict__.pop('pi', None)
+            self.lockPosition = None
+            self._setActiveCalibration(None)
+            self._publishRobustness()
+        self._refreshStoredLockAvailability()
+        self._syncRobustnessControls()
 
     def _loadStoredLockSettings(self):
         """Startup / actuator switch: restore limits and hold settings only.
@@ -2022,8 +2255,8 @@ class FocusLockController(ImConWidgetController):
         except Exception as error:
             self._logger.warning(f'Focus lock: stored state ignored: {error}')
             stored = None
-        self._storedLockAvailable = bool(stored and stored.get('setPoint') is not None
-                                         and stored.get('pxPerUm'))
+        self._storedLockError = self._storedCalibrationError(stored) if stored else 'no saved lock'
+        self._storedLockAvailable = self._storedLockError is None
         if stored:
             try:
                 engine.applyStoredSettings(stored)
@@ -2052,6 +2285,10 @@ class FocusLockController(ImConWidgetController):
         setter(dataclasses.asdict(engine.supervisorSettings), dataclasses.asdict(engine.limits),
                storedAvailable=bool(self.__dict__.get('_storedLockAvailable', False)),
                calibrated=flq.has_calibration(engine.pxPerUm))
+        reasonSetter = getattr(widget, 'setStoredLockError', None)
+        if callable(reasonSetter):
+            reasonSetter(self.__dict__.get('_storedLockError'))
+        self._syncPreferenceControls()
 
     def _onRobustnessSettingsEdited(self, values):
         try:
@@ -2093,6 +2330,7 @@ class FocusLockController(ImConWidgetController):
         self._lastPublishedState = state
         try:
             self._widget.setLockState(state)
+            self._syncPreferenceControls()
         except AttributeError:
             pass
         except Exception:
@@ -2180,14 +2418,16 @@ class FocusLockController(ImConWidgetController):
                 sync['reason'] = ''
             # Replace only this actuator's saved lock with settings-only state.
             self._storedLockAvailable = False
-            self._saveLockState()
+            self._saveLockState(forget=True)
             self._syncRobustnessControls()
         self._endReacquire()
         if forget:
             self._publishRobustness()
 
     def toggleFocus(self):
-        if not self.focusCameraAcquisitionActive():
+        if (not self.focusCameraAcquisitionActive()
+                or self.__dict__.get('_focusCalibrationActive', False)
+                or self.__dict__.get('_focusRoiEditing', False)):
             self._setLockButton(checked=False)
             self._publishFocusLockState()
             return
@@ -2253,16 +2493,21 @@ class FocusLockController(ImConWidgetController):
                 'Focus calibration range must span two different positions.'
             )
             return
+        if not self._preferenceChangesAllowed():
+            self._logger.warning('Unlock focus and finish other operations before calibration.')
+            return
         if self.__focusCalibThread.isRunning():
             self._logger.warning(
                 'Focus calibration is already running; duplicate start ignored.'
             )
             return
+        self._calibrationSweepMetadata = self._calibrationMetadata()
         self.__focusCalibThread.configure(fromVal, toVal)
         self._focusCalibrationActive = True
         # Calibration depends on the live focus signal. Keep acquisition ON and
         # make the acquisition toggle unavailable until the sweep has finished.
         self._syncFocusCameraUi(True, toggleEnabled=False)
+        self._syncPreferenceControls()
         try:
             self.__focusCalibThread.start()
         except Exception:
@@ -2274,31 +2519,44 @@ class FocusLockController(ImConWidgetController):
         """Apply worker results on the controller/widget thread."""
         if self.__dict__.get('_shutdownComplete', False):
             return
-        self._widget.calibrationDisplay.setText(f'1 px --> {cal_nm} nm')
-        self._widget.calibCurveButton.setEnabled(True)
         try:
-            slope = float(self.__focusCalibThread.getData()['poly'][0])
-        except Exception:
-            slope = 1000.0 / float(cal_nm) if cal_nm else float('nan')
-        engine = self._lockEngine()
-        engine.pxPerUm = slope if np.isfinite(slope) and abs(slope) > 1e-6 else None
-        self._syncRobustnessControls()       # Max jump switches between µm and px
-        self._saveLockState()
+            data = self.__focusCalibThread.getData()
+            slope = float(data['poly'][0])
+            calibratedAt = float(data['calibratedAt'])
+        except (KeyError, ValueError, TypeError, IndexError, AttributeError):
+            self._logger.warning('Focus calibration ignored: invalid calibration result')
+            return
+        metadata = self._calibrationMetadata()
+        if (not flq.has_calibration(slope) or metadata is None
+                or not np.isfinite(calibratedAt) or not 0 < calibratedAt <= time.time()
+                or self.focusLockState() not in (STATE_UNLOCKED, STATE_LOST)
+                or metadata != self.__dict__.get('_calibrationSweepMetadata')):
+            self._logger.warning('Focus calibration ignored: invalid slope or changed geometry')
+            return
+        self._setActiveCalibration(dict(pxPerUm=slope, calibratedAt=calibratedAt, metadata=metadata), measured=True)
 
     def _onFocusCalibrationThreadFinished(self):
         self._focusCalibrationActive = False
         if self.__dict__.get('_shutdownComplete', False):
             return
         self._syncFocusCameraUi(self.focusCameraAcquisitionActive())
+        self._syncPreferenceControls()
 
     def showCalibrationCurve(self):
         self._widget.showCalibrationCurve(self.__focusCalibThread.getData())
 
     def twoFociVarChange(self):
-        if self.twoFociVar:
-            self.twoFociVar = False
-        else:
-            self.twoFociVar = True
+        requested = self._widget.twoFociBox.isChecked()
+        if not self._preferenceChangesAllowed():
+            blocked = self._widget.twoFociBox.blockSignals(True)
+            try:
+                self._widget.twoFociBox.setChecked(self.twoFociVar)
+            finally:
+                self._widget.twoFociBox.blockSignals(blocked)
+            return
+        if requested != self.twoFociVar:
+            self.twoFociVar = requested
+            self._checkCalibrationGeometry()
 
     def update(self):
         """Timer tick: grab, estimate, and correct focus.
@@ -2484,7 +2742,7 @@ class FocusLockController(ImConWidgetController):
         if logger is not None:
             logger.warning(f'Focus lock lost ({reason}); Z left where it is, setpoint '
                            f'kept. Use Re-lock to return to it.')
-        self._saveLockState()
+        self._saveLockState(snapshot=engine.setPoint is not None)
         self._publishFocusLockState()
 
     def _relockTick(self, features, signal):
@@ -2709,7 +2967,8 @@ class FocusLockController(ImConWidgetController):
                 y=self.setPointSignal, pen='r'
             )
             self._setLockButton(checked=True)
-            self._saveLockState()
+            self._saveLockState(snapshot=True)
+            self._syncRobustnessControls()
 
     def _setLockButton(self, *, checked):
         """Keep the button's checked state and its caption in step.
@@ -2806,9 +3065,8 @@ class FocusLockController(ImConWidgetController):
         # Setpoint, reference and calibration belong to the old actuator. The
         # new one's stored lock (if any) is offered by "re-engage previous".
         self._flEngine = flq.FocusLockEngine()
+        self._loadFocusPreferences()
         self._loadStoredLockSettings()
-        self._widget.calibrationDisplay.setText('No calibration for this actuator')
-        self._widget.calibCurveButton.setEnabled(False)
         self._updateActuatorButtonTooltip()
         self._publishFocusLockState()
         self._refreshActuatorPosition()
@@ -3221,6 +3479,7 @@ class FocusCalibThread(Thread):
         self.positionData = []
         self.poly = np.array([])
         self.calibrationResult = np.array([])
+        self.calibratedAt = None
 
     def configure(self, fromVal, toVal):
         self.fromVal = float(fromVal)
@@ -3324,6 +3583,7 @@ class FocusCalibThread(Thread):
             self.positionData = positionData
             self.poly = poly
             self.calibrationResult = calibrationResult
+            self.calibratedAt = time.time()
 
         if not self._stopRequested.is_set():
             # The receiver lives on the GUI thread, so Qt queues the widget
@@ -3336,6 +3596,7 @@ class FocusCalibThread(Thread):
                 'signalData': list(self.signalData),
                 'positionData': list(self.positionData),
                 'poly': np.array(self.poly, copy=True),
+                'calibratedAt': self.calibratedAt,
             }
 
 
