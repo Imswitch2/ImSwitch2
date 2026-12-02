@@ -635,6 +635,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **An IC4 Imaging Source camera that fails is reported and can be reconnected.** ``tis.camera-ic4`` fell back to its mock on any failure without telling anyone, and had no Reconnect, so a camera that was off at start-up, or unplugged later, stayed a mock until ImSwitch2 was restarted. The start-up fallback stays, but it is now an error in the start-up report, the hardware notice and Hardware status (with the requested serial and the driver's message), and Hardware status offers Reconnect: acquisition is stopped, the old camera closed, the camera reopened (the device list is enumerated afresh) and exposure, gain, trigger mode and region replayed. A camera lost while running (USB unplugged) turns the status to *IC4 TIS camera lost* once, without a silent swap to the mock. A camera whose open failed half-way no longer stays held by the half-open device. See :doc:`devices/plugins`.
 - **ImProcess: the multidata button no longer sits alone in half a row.** With a reconstructor that only passes data on (View only), *Reconstruct current* is hidden and *Load multidata* was left in the right half of its row, opening a menu with a single entry. The button that is left now takes the whole row, is as tall as the buttons around it, and does its one action on a click.
 - **ImProcess panels no longer overwrite what you typed or keep another file's
   value.**  The SNOUTY deskew panel overwrote a camera pixel, scan step, cycles
