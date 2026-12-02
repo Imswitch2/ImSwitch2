@@ -143,6 +143,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **ImProcess: the multidata button no longer sits alone in half a row.** With a reconstructor that only passes data on (View only), *Reconstruct current* is hidden and *Load multidata* was left in the right half of its row, opening a menu with a single entry. The button that is left now takes the whole row, is as tall as the buttons around it, and does its one action on a click.
 - **ImProcess panels no longer overwrite what you typed or keep another file's
   value.**  The SNOUTY deskew panel overwrote a camera pixel, scan step, cycles
   or planes value you had edited whenever another file was selected, and a
