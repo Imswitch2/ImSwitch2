@@ -109,8 +109,13 @@ Either during a scan or in free-running mode, the recording section
 collects images from the selected detectors and saves them.
 
 **Detector(s) to capture** chooses what is recorded: *Current detector at
-start*, or, on setups with more than one detector, *All acquisition
-detectors* or *Specific detector(s)*.  With several detectors, **Save
+start*, or, on setups with more than one detector, *Auto (detectors that are
+acquiring)*, *All acquisition detectors* or *Specific detector(s)*.  *Auto*
+saves only the detectors that deliver data: those holding an acquisition
+lease (live view with that detector ticked under *Acquire with*, or a scan or
+recording using it); with live view off, those ticked under *Acquire with*;
+failing both, the current detector.  It is resolved once when the recording
+starts and kept until it ends.  With several detectors, **Save
 recordings in a single file** writes them into one file instead of one file
 per detector.
 
@@ -563,6 +568,8 @@ the plotted curves themselves, both as CSV.
    :align: center
    :width: 500px
 
+.. _gui-lifetime:
+
 Lifetime (FLIM / STED)
 ----------------------
 
@@ -575,7 +582,27 @@ next to Scan); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
 when an older setup file loads, with a log line asking for the edit.
 
 * **Detector** and **Mode** -- the time-resolved detector the panel follows
-  and the view: **FLIM**, **Tau STED** or **Signals**.
+  and the view: **FLIM**, **Tau STED** or **Signals**. With several
+  time-resolved detectors on one card (the two-colour FLIM setup), the panel
+  keeps the last result of **every** one while it runs: the products of a
+  detector that is not selected are only cached (nothing is drawn and no
+  layer touched), and choosing it shows its decay, phasor, lifetime
+  histogram (its own pooled sample too), STED marker and viewer layers at
+  once, with no measurement running or needed. The detector you leave loses
+  its viewer layers (they are redrawn when you return); a detector that has
+  produced nothing yet shows the empty panel. Run, Save and the settings
+  always use the selected detector.
+* **Show all detectors** (next to the detector, only with more than one
+  time-resolved detector; off by default) -- the decay and the lifetime
+  histogram plots show one curve per detector, in the detector's colormap
+  colour when it has a simple one (green, red, blue, cyan, magenta, yellow;
+  else a fixed colour-blind-friendly cycle, by position in the list), with a
+  legend; the selected detector's curve is thicker and on top. Each curve
+  uses its own time axis, so detectors with different bin widths or windows
+  overlay correctly, and they follow the scan live at the panel's usual
+  refresh. The fit text, phasor readout, gate table, STED marker, t0,
+  settings and viewer layers stay on the selected detector. Unticking it
+  restores the single-detector plots.
 * **Decay** (always shown) -- the photon-arrival histogram summed over the
   valid pixels of the last ready frame, in forward time whatever the
   card's direction, with the IRF peak (red), the background level (dotted)
@@ -979,7 +1006,8 @@ next frame, so a single jump does not hold the lock.
 - If *Good frames* [5] frames in a row are usable, the lock is **Locked**
   again.  Here *No spot* and *Saturated* are judged slightly stricter (10 ×
   the noise, 1 %); the jump limit is unchanged.
-- If that has not happened within *Hold* [60 s], the lock is **Lost**.
+- If that has not happened within *Hold* [60 s], the lock is **Lost**,
+  unless optional automatic planned recovery starts a bounded relock.
 
 **While lost**  (Z does not move; setpoint and reference are kept)
 
@@ -990,16 +1018,52 @@ next frame, so a single jump does not hold the lock.
   the lock lost (and again before each next tile while it stays lost), see
   :doc:`tiling`.  Nothing else relocks a lost lock.
 
+In either **Holding** or **Lost**, **Clear lock** abandons the current lock
+and its saved setpoint and reference for this actuator. It returns to **Unlocked**
+without moving Z, and retains calibration, PI gains and settings. Unlike an
+ordinary unlock, the cleared lock cannot be re-engaged from the saved state.
+
 **While relocking**  (needs the calibration)
 
 - Z is stepped toward the setpoint, at most *Step* [0.5 µm] at a time.
-- If the spot is within *Tolerance* [1 px] of the setpoint, the lock is
+- *Min. correlation* [0.70] sets the reference-spot correlation required for
+  relock. At 0, relocking uses the normal calibrated focus signal instead of
+  the correlation position and skips correlation-based quality checks during
+  relock. Other quality checks, travel limits and normal PI-loop checks remain.
+- If the spot is within *Relock tolerance* [1 px] of the setpoint, the lock is
   **Locked**.
 - If Z would have to move more than *Max ΔZ* [3 µm] from the last good
   position, or *Timeout* [10 s] passes, Z goes back to the last good position
-  and the lock is **Lost** again.
+  and the lock is **Lost** again (an active directed recovery returns to its
+  own starting Z).
 - If the spot is not on the camera and *Z search* [off] is ticked, Z is first
   searched within ± its range [2 µm] around the last good position.
+
+**Planned recovery (experimental)** (separate group in Focus Lock settings)
+
+- *Enable planned recovery* [off]: for a visible spot clipped at one end of
+  the focus-sensitive axis or with unreliable reference correlation, calculate
+  the full Z correction from the centroid and signed calibration. Refuse it
+  before moving if it exceeds shared *Max ΔZ* or cannot fit within *Max steps*
+  [8] equal increments of at most *Recovery step* [0.5 µm] and ordinary
+  *Step*. Camera frames pace movement and settling; intermediate image features
+  do not change the trajectory.
+- *Tolerance* [10%]: allowed residual error relative to the initial absolute
+  centroid error of the entire recovery series, floored by *Relock tolerance*.
+  A fresh endpoint inside this threshold with a usable spot hands over to fine
+  relock, not directly to PI feedback. If the endpoint is improving but not yet
+  usable or close enough, repeat from its new position (unless already within
+  fine tolerance with an untrusted spot). *Max attempts* [3] counts complete
+  corrections including the first; *Max steps* is per correction.
+- *Automatically recover after hold timeout* [off]: requires planned recovery,
+  a valid calibration and a visible, unsaturated, fresh spot. Starts one bounded
+  relock at hold timeout, without a blind Z search. Never starts while paused
+  or lost. A subsequent hold after a successful lock is a new event.
+- No improvement, invalid endpoint signal, incompatible clipping or exhausted
+  limits fail recovery. Restore the Z before the first correction, even if fine
+  relock subsequently fails, subject to the existing safety limits. *Max ΔZ*
+  and *Timeout* apply across the whole relock. Recovery options are snapshotted
+  at the beginning of each relock; shared movement limits remain live.
 
 **While paused**  (*Pause during scans*, or the tiling during a stage move)
 

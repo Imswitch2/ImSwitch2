@@ -1078,7 +1078,10 @@ api.imcontrol
    .. method:: setDetectorToRecord(detectorName: Union[List[str], str, int], multiDetectorSingleFile: bool = False) -> None
 
       Sets which detectors to record. One can also pass -1 as the
-      argument to record the current detector, or -2 to record all detectors.
+      argument to record the current detector, -2 to record all detectors, or
+      -4 for Auto: only the detectors that are acquiring (holding an
+      acquisition lease, else those ticked under "Acquire with", else the
+      current detector).
 
       Needs *Recording* in ``availableWidgets``.
 
@@ -1111,12 +1114,30 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
-   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0) -> None
+   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0, minCorrelation: Optional[float] = None, recoveryEnabled: Optional[bool] = None, recoveryStepUm: Optional[float] = None, recoveryMaxSteps: Optional[int] = None, recoveryMaxAttempts: Optional[int] = None, recoveryTolerancePercent: Optional[float] = None, recoveryAutoAfterHold: Optional[bool] = None) -> None
 
       Relock safety limits: largest Z step (µm), largest total distance
       from the last good Z (µm), error at which the loop takes over (px),
       relock timeout (s), and the optional bounded Z search when the spot
-      is not on the camera (off by default). Refuses invalid values.
+      is not on the camera (off by default). Minimum relock correlation
+      is 0..1; 0 uses the normal focus signal without correlation checks
+      during relock. Planned recovery optionally moves a visible clipped or
+      poorly correlated spot toward the saved setpoint using bounded planned
+      corrections. Each correction is divided into equal increments and
+      rejected before moving if it exceeds the step budget or excursion limit.
+      Intermediate frames do not affect movement. At the settled endpoint,
+      the allowed residual error is the larger of tolerancePx and
+      recoveryTolerancePercent (default 10%, range 0..100) of the initial
+      series error. A usable endpoint within this threshold hands over to fine
+      relock; otherwise an improving visible endpoint can start another
+      correction, up to recoveryMaxAttempts (default 3, including the first).
+      Max steps applies per correction; excursion and timeout are shared
+      across the series. Failed recovery restores the initial Z of the series,
+      subject to existing safety limits. recoveryAutoAfterHold (default False)
+      optionally starts one recovery relock after a hold timeout, only with
+      recoveryEnabled, valid calibration and a usable visible spot; it never
+      starts a blind Z search. Recovery options apply to the next relock;
+      None keeps existing optional values. Refuses invalid values.
 
       Needs *FocusLock* in ``availableWidgets``.
 

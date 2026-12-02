@@ -132,3 +132,52 @@ def test_the_widget_runs_on_the_shipped_flim_setup(qapp):
         assert not card.scanHeld, "released once the final frame landed"
     finally:
         controller.closeEvent()
+
+
+TWO_COLOUR_SETUP = SETUP.with_name('galvo_two_colour_flim_mock_setup.json')
+
+
+def test_the_two_colour_setup_keeps_both_detectors_for_the_widget(qapp, qtbot):
+    """One scan fills both detectors; with the measurement over, the panel
+    shows the one it follows and, on selecting the other, that one's decay."""
+    setup = SetupInfo.from_json(TWO_COLOUR_SETUP.read_text(encoding='utf-8'), infer_missing=True)
+    nidaq = _Nidaq()
+    card = TimeTaggerManager(setup.timeTagger, setup, nidaq)
+    names = ['FLIM_green', 'FLIM_red']
+    detectors = {name: SwabianTimeTaggerManager(setup.detectors[name], name, nidaq,
+                                                timeTaggerManager=card) for name in names}
+    comm = _Comm()
+    master = SimpleNamespace(detectorsManager=_Detectors(detectors), timeTaggerManager=card)
+    widget = WidgetFactory(None).createWidget(LifetimeWidget)
+    controller = LifetimeController(setupInfo=setup, commChannel=comm, master=master,
+                                    widget=widget, factory=None, moduleCommChannel=None)
+    try:
+        assert widget.getDetector() == 'FLIM_green' and not widget.showAllCheck.isHidden()
+        widget.setDisplay('lifetime')       # the panel opens on the intensity image
+        scan_info = {PARTICIPANTS_KEY: names, 'img_dims': [NX, NY], 'img_axes_phys': ['x', 'y'],
+                     'pixel_sizes': [0.1, 0.1], 'dwell_time': DWELL / SAMPLE_RATE,
+                     'n_linesteps': 1, 'tot_scan_time_s': 1.0}
+        nidaq.sigScanBuilt.emit(scan_info, {'TTLCycleSignalsDict': _ttl()}, [])
+        for name in names:
+            detector = detectors[name]
+            assert detector._preparedScanGeneration is not None, nidaq.scanBuildFailures
+            detector._activeScanGeneration = detector._preparedScanGeneration
+            worker = _TTFlimWorker(detector, detector._preparedScanGeneration)
+            worker.sigFrameReady.connect(detector._on_frame_ready)
+            worker.signal_done()
+            worker.run()
+        qtbot.wait(100)
+        assert 'FLIM_green › lifetime' in comm.layers and 'FLIM_red › lifetime' not in comm.layers
+        green_decay = np.asarray(widget._decayCurve.getData()[1]).copy()
+        assert green_decay.sum() > 0
+        assert controller._cache['FLIM_red']['_lastLive'] is not None, "kept while not selected"
+
+        widget.detectorCombo.setCurrentText('FLIM_red')   # no scan runs from here
+        assert 'FLIM_red › lifetime' in comm.layers and 'FLIM_green › lifetime' not in comm.layers
+        red_decay = np.asarray(widget._decayCurve.getData()[1])
+        assert red_decay.sum() > 0 and not np.allclose(red_decay / red_decay.sum(),
+                                                       green_decay / green_decay.sum())
+        widget.showAllCheck.setChecked(True)
+        assert widget.overlayDetectors() == names and widget.overlayLegendNames() == names
+    finally:
+        controller.closeEvent()

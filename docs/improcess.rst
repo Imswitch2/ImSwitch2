@@ -293,6 +293,17 @@ again — on the same data or on other files — export it with *File → Export
 workflow of current result…* and run it from the File menu or with
 ``python -m imswitch.improcess.workflows`` (see :doc:`improcess-workflows`).
 
+A reconstructor's parameter panel follows one rule for every value the
+selected input determines (MoNaLISA's pixel size; SNOUTY's camera pixel,
+scan step, cycles and planes per cycle; SMLM's pixel size): **the panel shows
+what the selected file says; what you edit stays and wins; the hint says
+which** (from the file and the key it came from, the plugin default because
+the file gives none, or set by you with what the file says).  An unedited value
+follows each newly selected file and goes back to the default when the next
+file gives none, never keeping the previous file's value.  A headless run of
+the same input without that parameter written takes the same value, because
+panel and run call one lookup.  A written parameter always wins in both.
+
 Reconstructors have the same runtime path.  The reconstructor picker at the
 top of the Parameters dock offers only the reconstructors that are registered,
 and the setup file's ``processing.reconstructors`` list decides which
@@ -402,6 +413,101 @@ imswitch.improcess.workflows replay`` turns a saved file's record back into
 a workflow (see :doc:`improcess-workflows`).  A step that ran once per
 timepoint is still one step in the record, with ``iterated_over`` saying
 over what (:ref:`improcess-provenance-loops`).
+
+.. _improcess-saved-result-contents:
+
+What a saved result contains
+----------------------------
+
+A saved result holds:
+
+* its **pixels**;
+* its **axes, scales and units** (OME metadata, ``element_size_um``, NGFF
+  ``multiscales``);
+* the **provenance of every step** that made it, as above;
+* the **complete metadata of each original recording** it was made from.
+
+The last one means a result keeps its recording's settings — the
+``ScanStage:*`` step sizes and lengths, ``Laser:*``, ``Detector:*``, the
+acquisition layout, every attribute ImControl wrote (see
+:doc:`Hdf5datafile`) — even when the recording itself is moved or deleted.
+They sit in the provenance's *source* record, one per recording, so a
+result made from two recordings carries both, separately, and a chain of
+steps on one recording carries it once:
+
+* ``attrs`` — the attributes as ImProcess reads them (for HDF5 and Zarr the
+  file's root attributes overlaid by the dataset's, with a detector group's
+  ``metadata/`` flattened in; for a TIFF its OME pixel and annotation
+  attributes), complete and with their types: arrays keep their dtype and
+  shape, bytes stay bytes, numpy scalars stay numpy scalars. Their digest is
+  the fingerprint's ``attrs_digest``, so the stored copy can be checked
+  against it;
+* ``file_attrs`` — HDF5/Zarr root attributes that a dataset attribute of
+  the same name hides in ``attrs``; for a TIFF the first page's text tags
+  (``ImageDescription`` holds the OME-XML or ImageJ header);
+* ``group_attrs`` — the attributes of the groups above the array (a
+  detector group's ``ome_xml``/``ome``, a ``scanN`` group);
+* ``lapse`` — a time lapse opened as one source: the opened point's
+  metadata and every point the run read, each as what differs from it;
+* ``manifest_document`` — a tiling run: its ``tiles.json`` manifest (the
+  tiles' own files are named there, their attributes are not copied).
+
+A series run (``_series``, a timelapse stored one source per timepoint; see
+:ref:`improcess-series`) records the timepoint the step was bound to as its
+source, in full, and each other timepoint it opened in the run's own record,
+as what its attributes say differently; ``source_metadata`` lists them under
+``series``, attributes rebuilt. A timepoint the run did not open (left out,
+missing) is listed by path and time only. An in-memory or live source (no
+file) records its attributes as well, with no path. A result taken back from
+Fiji or a napari plugin is not a recording: it records no metadata of its
+own; when the image was sent from ImProcess, the recordings behind it are
+still found through its inputs. A workflow input left unbound for such a result (an
+exported workflow's ``from_fiji``) is filled with that result, so the same
+applies.
+
+They travel wherever the provenance does: the OME-XML description of an
+OME-TIFF, the ``provenance`` attribute of an HDF5 file or Zarr group, the
+``<name>.provenance.json`` companion for CSV and other formats without a
+metadata slot. Nothing is truncated or summarised; a recording with an
+attribute of 10\ :sup:`5` values adds a few megabytes to each file, an
+ordinary ImControl recording some 10 KB. When a saved result is loaded
+back into ImProcess, processed and saved again, the first file's record
+(with the recording's metadata in it) is part of the new source's
+attributes, so nothing is lost across save and reload either.  It is kept
+as structure, not as text inside text: an attribute holding JSON (the
+``provenance`` and ``processing_history`` of a saved result) is stored as
+the JSON it holds whenever that writes back to exactly the same text, and
+an OME-XML description as the XML around it plus the JSON inside it.  The
+recording's metadata is therefore stored once, unescaped, however many
+times a result is saved and reloaded, and each cycle adds only its own
+steps and the saved file's own small record (about 4 KB).  Decoding gives
+back the exact original text: ``attrs`` is checked against the
+fingerprint's digest, and an OME-XML description, which no digest covers,
+against the length and SHA-256 recorded with it (``attrs_verified``,
+``file_attrs_verified``).  A Zarr result stores its provenance as JSON
+text, like HDF5; files that stored it as an object read as before.
+
+To read it, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists each recording with its attributes (it says
+when a file was written before ImSwitch kept them). From Python:
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   for node_id, recording in source_metadata(read_provenance("cell_3_blur.ome.tif")).items():
+       print(recording["path"], recording["attrs"]["ScanStage:axis_step_size"])
+
+``source_metadata`` takes a result, a graph or a document and returns the
+original values (arrays as arrays, bytes as bytes); a recording reached
+through a saved file that was loaded back says so in ``via``.
+
+These keys are deliberately **not** copied onto the result's own
+attributes or metadata. They describe the recording; after a crop, a
+projection, a deskew or a merge they no longer describe the result, and a
+reader that found ``ScanStage:axis_length`` on a cropped image would take
+it at its word.
 
 .. _improcess-image-windows:
 
@@ -1095,16 +1201,127 @@ Metadata panel
 
 Set ``"metadataPanel": true`` in the ``processing`` block to show the
 metadata panel, or open it at any time from the **Tools** toolbar / menu
-(``panel.metadata``, unbound by default).  It shows the complete metadata
-hierarchy of a measurement file — or of the result selected in the
-reconstruction list, provenance included — as a collapsible tree with
-*Name*, *Value* and *Type* columns.
+(``panel.metadata``, unbound by default).  It follows the current data item
+and the selection in the reconstruction list, and has two tabs: **Summary**,
+which answers questions about a measurement, and **All metadata**, the complete
+raw hierarchy.  *Open file...* reads the metadata of any supported file without
+loading its pixels, and *Reload* re-reads the current one (useful while a
+recording is still being written) or rebuilds a result's view after further
+processing.
 
-The reader is deliberately **layout-agnostic**: it walks whatever hierarchy the
-container actually has and reports every attribute it finds on the way down.
-Nothing in it encodes the ImSwitch2 recording layout, so files written by a
-future storer — or by another program entirely — display without any code
-change:
+Summary
+-------
+
+.. image:: ./images/improcess-metadata-summary.png
+   :alt: The Summary tab of a point-scan recording: Acquisition, Image, Lasers,
+         Scan, Detectors, Stage and Recording cards in two columns
+
+For a file ImSwitch wrote, and for a result ImProcess made, the panel opens on
+the Summary: the file's name and what it is (*ImSwitch recording*, *ImProcess
+result*), then cards.  A card with nothing to show is left out, so an older
+file simply has fewer cards.
+
+**Acquisition**
+    What kind of measurement it was, said only from what the file records
+    (the scan panel that ran it, a time lapse and its timepoint, a snapshot, a
+    plain recording), when it was recorded (compact; the full recorded value is
+    in the tooltip), the ImSwitch version, the detector, the shape and dtype,
+    the outcome -- *complete (20 of 20 frames)* in green, *stopped early after
+    12 of 20 frames* in amber -- and the session notes.
+**Image**
+    The data itself: one row per axis with its pixels, pixel size and extent,
+    and the field of view.  A pixel size the camera only assumed is marked
+    *assumed* in amber.
+**Scan**
+    One row per scanned axis (fast or slow, device, length, step, centre,
+    pixels; an axis scanned in the negative direction is marked *reversed*),
+    the scan panel, the dwell (the one that played, and the one asked for
+    when they differ), the phase delay and other timing, and the TTL lines the
+    scan switched.  A small drawing shows the scanned field to scale, drawn
+    from the recorded lengths and pixel counts.
+**Lasers**
+    One row per laser: on or off, its Live power and, when the file records
+    it, its Scan power (*follows Live* when the scan used the Live power), how
+    the scan controlled it (``direct`` or ``ao``) and its modulation.  A colour
+    dot shows the wavelength when it is recorded or plainly in the laser's name
+    (``488``, ``640nm``, ``Cobolt 561 nm``; not ``Laser 2`` or ``405on``); the
+    tooltip says which.
+**Detectors**, **Stage and positioners**
+    Model, pixel size (``y × x`` in µm), binning, region of interest
+    (``x0, y0 · width × height``) and the detector's own parameters; the stage
+    positions at the start of the recording.
+**Recording**
+    Recording mode, planned and written frames, time-lapse timepoint and
+    interval, file format and the rest of the ``Rec:*`` and ``recording:*``
+    keys.
+**Processing** (a result)
+    The steps in order with their key parameters and plugin version, and the
+    recording it was made from, with *metadata verified* (the recorded
+    attributes match their digest), *not verified* or *not recorded*.
+**Other**
+    Every key no card used, with its value, folded to a count until opened, so
+    nothing is hidden.
+
+Values say *not recorded* when the file does not have them, never a blank or
+a guess.  A unit is shown when the file records it or when ImSwitch always
+writes that key in one (pixel sizes in µm, scan times in seconds and the phase
+delay in µs, which the Summary shows as ``20 µs`` or ``1 ms``); otherwise the
+bare number is shown and its tooltip says that no unit is recorded.  Numbers
+line up down their column with the unit in a lighter tone, and colour only
+ever means something: green for complete or verified, amber for stopped early,
+assumed or not verified, grey for *not recorded*, always beside a symbol or a
+word.  The cards use two columns in a wide panel and one in a narrow one;
+a table too wide for its card folds its last columns under each row instead of
+scrolling sideways.
+
+.. image:: ./images/improcess-metadata-narrow.png
+   :alt: The Summary of a camera time lapse in a narrow panel
+
+**From a value to its key.**  Every value's tooltip names the raw key(s) it was
+read from.  Right-click a value for *Copy value*, *Copy key* and **Show in All
+metadata**, which switches to the raw tree with that attribute expanded and
+selected.  The filter box filters both tabs at once and matches the Summary's
+labels and values as well as the raw key names behind them.  *Copy summary*
+(the copy button while the Summary is shown) puts the Summary on the
+clipboard as aligned plain text for a lab notebook, and *Export...* adds it to
+the JSON export (as a ``summary`` section beside the tree) or writes it as
+text.
+
+**A processed result.**  The Image and Processing cards describe the result.
+Below them, under the heading **Original recording: <name>**, the Acquisition,
+Scan, Lasers, Detectors, Stage and Recording cards describe the recording it
+was made from, from the metadata its provenance kept -- because a filtered or
+cropped result has no laser powers or scan of its own, and those are what you
+want to know about it.  There is no Image card there: the result's array is
+what the Image card above describes, and the original's size and pixel size
+may no longer apply.  When a result was made from a saved result, the
+original recording (the one reached through the most saved files) is shown,
+and when it was made from several recordings a *Recording* selector switches
+between them; in a file holding several detectors a *Detector* selector does
+the same, opening on the detector being shown.  *Show in All metadata* on one
+of these values selects it under **Provenance → Recording metadata**.  A saved
+result (HDF5, Zarr, OME-TIFF with embedded provenance, or a CSV table with its
+companion ``.provenance.json``) gets the same Summary.
+
+.. image:: ./images/improcess-metadata-result.png
+   :alt: The Summary of a filtered result: its Image and Processing, then the
+         original recording's cards
+
+A file the Summary does not recognise -- written by another program, or with no
+ImSwitch keys -- gets the raw tree only, exactly as before, without tabs.  The
+Summary is read from the tree the panel already holds (no file is opened
+twice); a value it cannot parse is shown as raw text, and a card that fails says
+so and leaves its keys to *Other*.
+
+All metadata
+------------
+
+The raw tree shows the complete metadata hierarchy as a collapsible tree with
+*Name*, *Value* and *Type* columns.  Its reader is deliberately
+**layout-agnostic**: it walks whatever hierarchy the container actually has and
+reports every attribute it finds on the way down.  Nothing in it encodes the
+ImSwitch2 recording layout, so files written by a future storer -- or by
+another program entirely -- display without any code change:
 
 * **HDF5** — every group and dataset is descended recursively; group and
   dataset attributes appear as leaves, arrays additionally show shape and
@@ -1119,21 +1336,16 @@ change:
 Structured values are opened up rather than shown as one unreadable line:
 nested dicts and lists become subtrees, and string attributes that actually
 carry a JSON document or an XML document (OME-XML, for example) are parsed and
-expanded, with the raw string kept on the parent node.
-
-The panel follows the current data item, so loading a file shows its metadata,
-and it follows the selection in the reconstruction list: a result made in the
+expanded, with the raw string kept on the parent node.  A result made in the
 session (a duplicate, a crop, a processor's output) shows its identity, its
 metadata and its provenance -- every step done to it so far, and the source
-file it came from -- in the same tree.  *Reload* rebuilds that view after
-further processing.
-*Open file...* reads the metadata of any supported file without loading its
-pixels, and *Reload* re-reads the current one — useful while a recording is
-still being written.  The filter box matches names, values and types, keeping
-the ancestors of each match visible so a hit deep in the hierarchy stays
-readable in context.  *Copy* and the right-click menu copy a row, a value, a
-path or a whole subtree as JSON; *Export...* writes the tree as JSON or as a
-flat ``path``/``value``/``type`` CSV; *To Results* sends the currently visible
+file it came from -- in the same tree.
+
+The filter box matches names, values and types, keeping the ancestors of each
+match visible so a hit deep in the hierarchy stays readable in context.
+*Copy* and the right-click menu copy a row, a value, a path or a whole subtree
+as JSON; *Export...* writes the tree as JSON or as a flat
+``path``/``value``/``type`` CSV; *To Results* sends the currently visible
 entries to the shared Results dock, where they can be accumulated across files.
 
 Pathological containers cannot freeze the GUI: depth, per-node child count and
@@ -2244,14 +2456,19 @@ The SMLM parameter widget exposes:
   (Poisson Gaussian maximum-likelihood).
 * **Calibration → Pixel size**, which converts pixel coordinates to
   nanometres.  The default, *From the recording*, uses the recording's own
-  calibration; *Enter below* with **Pixel size (nm)** supplies a value.  An
-  offline run uses the recording's calibration whenever it has one, even over
-  an entered value (which is then only noted in the result's metadata); the
-  entered value applies when the recording has no calibration (with neither,
-  1 nm pixels are assumed), and is required when it is calibrated
-  differently along Y and X.
+  calibration; *Enter below* with **Pixel size (nm)** supplies a value, which
+  is used as entered (a pixel size written in a workflow step is too), the
+  recording's own being noted in the result's metadata
+  (``pixel_size_nm_file``).  Under the choice, **Pixel size used** shows the
+  value a run on the selected recording will localize with and where it comes
+  from (the recording's calibration, set by you, or assumed: a recording with
+  neither gets 1 nm pixels and ``pixel_size_assumed`` in the result's
+  metadata).  The panel and the run ask the same function
+  (``resolve_pixel_size_nm``).  A recording calibrated differently along Y
+  and X is refused unless a pixel size is entered.
 * **Rendering → Preview pixel size (nm)**, the bin size of the histogram the
-  localizations are first shown as (10 nm by default).  The result's own
+  localizations are first shown as (10 nm by default; your setting, not the
+  recording's).  The result's own
   payload is the table; this only sets how finely that first rendering bins
   it, and it holds one float per bin over the whole field.  The size you
   chose is kept through the filter, drift-correction and group processors, so
@@ -3363,6 +3580,28 @@ Optional, for what the declaration cannot say:
 ``required_attrs``
     Attribute keys the input must carry unless a parameter of that name
     gives the value.
+``params_from_attrs(self, data_obj, params, keys)`` (``reconstructors.base``)
+    For ``prepare_params``: fills each of ``keys`` from the input's
+    attributes when the user did not write it (MoNaLISA and the lattice
+    reconstructor take ``pixel_size_nm`` from a deskewed input this way). The
+    workflow runner hands ``prepare_params`` an ``ExplicitParams`` (a ``dict``
+    that also carries ``.explicit``, the keys the step wrote, including
+    controls and ``--set``): a written key always wins, even when it equals
+    the default. Without that information (a plain ``dict``, or a call that copied
+    the params first) the rule is the older one: a value equal to the
+    default counts as left out. The GUI never calls ``prepare_params``: its
+    parameter panel returns every value and the value on screen is used, so a
+    panel that has a parameter its input determines should show it itself in
+    ``load_from_attrs(attrs, data_obj)`` (shared lookup:
+    ``reconstructors.input_metadata.pixel_size_from_attrs``): follow each
+    selected input until the user types a value, keep the typed value, and say
+    which of the two is shown (``reconstructors.follow_input.FollowsInput`` holds
+    that state and the hint text). The MoNaLISA panels do this for the pixel
+    size, the SNOUTY panel for ``c_px``, ``dy``, ``cycles`` and
+    ``planes_in_cycle``, the SMLM panel shows its resolved pixel size, and
+    each plugin's ``prepare_params`` uses the same lookup
+    (``params_from_attrs(..., lookup=...)``), so a panel and a headless run agree. The ``prepare_params(data_obj, params)``
+    signature is unchanged.
 ``stack_results(results, match, *, loop_scales=None)``
     Builds the stacked result of a loop.  The default makes a generic image
     (or labels) result; override it to keep your own result class (SNOUTY
@@ -3526,6 +3765,12 @@ A reconstruct node whose input is a result
     sit in the node's inputs), and ``body_params_by_index`` when a body step's
     parameters differed between indices.  If any body step is not
     replayable, the map is not either, with that step's reason.
+``op: fold``
+    The same record for a fold (:ref:`workflows-fold`), with two outputs,
+    ``out`` and ``carry``, and ``carry: {init, next}`` as written; an
+    ``init`` read from an earlier step is also the node's last input, at
+    ``carry.init_input``.  Replay rebuilds the fold and reproduces it bit for
+    bit.
 
 A stacked result is named after its input (not the first slice's
 ``[T=1/n]``), and keeps only the attributes every index agrees on.

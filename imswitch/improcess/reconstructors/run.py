@@ -25,6 +25,7 @@ from imswitch.improcess.model.provenance import (
     record_consolidation,
     record_reconstruction,
     record_streaming,
+    source_node_for,
 )
 
 
@@ -128,9 +129,15 @@ def run_reconstruction(reconstructor, source, params: dict | None, context=None,
     else:
         result, extra = _reconstruct_one(reconstructor, source, requested, context, progress, cancel)
     record_reconstruction(result, reconstructor, params, source, extra=extra)
+    if getattr(source, "provenance_parent", None) is None:
+        # The description just recorded (cached on the source), not a second
+        # one: describing a source reads all of its metadata.
+        described = dict(source_node_for(source)[1].get("source") or {})
+    else:
+        described = describe_source(source)
     return ReconstructionRun(
         result=result,
-        source=describe_source(source),
+        source=described,
         params=params,
         plugin_id=str(getattr(reconstructor, "id", "") or type(reconstructor).__name__),
         node=output_ref(result),

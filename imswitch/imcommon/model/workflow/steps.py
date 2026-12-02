@@ -455,22 +455,33 @@ class Map:
         return self._payload()
 
 
+#: The port a fold's last carried value comes out on (beside ``out``).
+CARRY_PORT = "carry"
+
+
 @dataclass
 class Fold(Map):
-    """Like :class:`Map`, with state carried from one index to the next
-    (LabVIEW's shift register): a drift reference, a crop box chosen on the
-    first frame.
+    """Like :class:`Map`, with a value handed from one index to the next
+    (LabVIEW's shift register): a running reference to register against, a
+    reference chosen on the first frame, a running background estimate.
 
-    ``carry`` is ``{"init": ref or null, "next": "body_step.port"}``: the
-    body reads the carried value as ``$carry`` (``init`` at the first index,
-    or nothing when ``init`` is null) and its ``next`` port is what the next
-    index finds there. **Designed, not implemented yet**: a fold validates,
-    loads, saves and round-trips; running one is refused with a clear error.
+    ``carry`` is ``{"init": …, "next": …}``. The body reads the carried
+    value as ``$carry``. At the first index it is ``init``: ``$item`` (the
+    first slice itself) or a reference to an earlier step of the workflow (a
+    result made before the loop). After each index, the value of ``next`` --
+    a body step's port, or ``$carry`` to keep the value unchanged -- is what
+    the following index finds there. Indices run strictly in order.
+
+    Ports: ``out`` (the body's ``output`` stacked along ``over``, as a map
+    stacks it) and ``carry`` (the value ``next`` had after the last index).
+    ``init`` must be given: a fold without it loads, and validation says
+    what to write.
     """
 
     carry: dict = field(default_factory=dict)
 
     kind = "fold"
+    ports = (DEFAULT_PORT, CARRY_PORT)
 
     def __init__(self, id, input, over, body=None, output=None, carry=None):
         self.id = id
@@ -478,29 +489,71 @@ class Fold(Map):
         self.over = over
         self.body = body or []
         self.output = output
+        if not isinstance(carry or {}, dict):
+            raise WorkflowError(f"step {id!r}: carry must be an object with 'init' and 'next'")
         self.carry = dict(carry or {})
         self.__post_init__()
         if set(self.carry) - {"init", "next"}:
             raise WorkflowError(f"step {self.id!r}: carry has only 'init' and 'next'")
         if not self.carry.get("next"):
             raise WorkflowError(f"step {self.id!r}: carry needs 'next', the body port that is carried on")
-        self.carry["next"] = str(parse_ref(self.carry["next"]))
-        if self.carry.get("init") is not None:
-            self.carry["init"] = str(parse_ref(self.carry["init"]))
-        else:
+        nxt = str(self.carry["next"])
+        if nxt == ITEM_REF or nxt.startswith(ITEM_REF + "."):
+            raise WorkflowError(f"step {self.id!r}: carry.next cannot be $item; name the body port whose "
+                                "value the next index finds as $carry (or $carry to keep it unchanged)")
+        self.carry["next"] = CARRY_REF if nxt == CARRY_REF else str(parse_ref(nxt))
+        init = self.carry.get("init")
+        if init is None or init == "":
             self.carry["init"] = None
+        elif str(init) == ITEM_REF:
+            self.carry["init"] = ITEM_REF
+        elif str(init).startswith("$"):
+            raise WorkflowError(f"step {self.id!r}: carry.init {init!r} is not $item or a step; at the first "
+                                "index there is no $carry yet")
+        else:
+            self.carry["init"] = str(parse_ref(init))
+
+    @property
+    def init_ref(self) -> Ref | None:
+        """``carry.init`` when it reads an earlier step (not ``$item``, not unset)."""
+        init = self.carry.get("init")
+        return parse_ref(init) if init and init != ITEM_REF else None
+
+    @property
+    def next_ref(self) -> Ref | None:
+        """``carry.next`` as a body reference; ``None`` when it is ``$carry``."""
+        nxt = self.carry.get("next")
+        return None if nxt == CARRY_REF else parse_ref(nxt)
 
     @property
     def inputs(self) -> list[Ref]:
         refs = Map.inputs.fget(self)
-        init = self.carry.get("init")
-        if init and init not in {str(ref) for ref in refs}:
-            refs.append(parse_ref(init))
+        init = self.init_ref
+        if init is not None and str(init) not in {str(ref) for ref in refs}:
+            refs.append(init)
         return refs
 
     @inputs.setter
     def inputs(self, refs) -> None:
+        refs = [parse_ref(ref) for ref in (refs or [])]
+        init = self.init_ref
+        if init is not None and str(init) not in {str(ref) for ref in refs}:
+            # The editor dropped the cable carry.init came in on.
+            self.carry["init"] = None
         Map.inputs.fset(self, refs)
+
+    def drop_outer(self, step_ids) -> None:
+        Map.drop_outer(self, step_ids)
+        init = self.init_ref
+        if init is not None and init.step in set(step_ids):
+            self.carry["init"] = None
+
+    def rename_outer(self, mapping: dict[str, Ref]) -> None:
+        Map.rename_outer(self, mapping)
+        init = self.init_ref
+        if init is not None and init.step in mapping:
+            target = mapping[init.step]
+            self.carry["init"] = str(Ref(target.step, init.port if init.port is not None else target.port))
 
     def to_dict(self) -> dict:
         payload = self._payload()
@@ -792,6 +845,8 @@ def _port_ok(step, port: str | None, registry) -> tuple[bool, str]:
     """Whether ``port`` is one ``step`` can produce (statically)."""
     if isinstance(step, Source):
         return (port in (None, SOURCE_PORT)), SOURCE_PORT
+    if isinstance(step, Fold):
+        return (port in (None, *step.ports)), ", ".join(step.ports)
     if isinstance(step, (Reconstruct, Consolidate, Map)):
         return (port in (None, DEFAULT_PORT)), DEFAULT_PORT
     if isinstance(step, Process):
@@ -848,13 +903,18 @@ def declared_kinds(workflow: Workflow, registry) -> dict[str, str]:
         elif registry is not None and isinstance(step, Process):
             plugin = registry.get_processor(step.processor, raise_on_missing=False)
             if plugin is not None:
-                inputs = tuple(kinds.get(ref.step, UNKNOWN_KIND) for ref in step.inputs)
+                inputs = tuple(_kind_of(kinds, ref) or UNKNOWN_KIND for ref in step.inputs)
                 try:
                     kind = call_output_spec(plugin, {**_defaults(plugin), **step.params}, inputs).kind
                 except Exception:
                     kind = UNKNOWN_KIND
         elif registry is not None and isinstance(step, Map):
-            kind = _map_output_kind(workflow, step, registry)
+            inner = _body_kinds(workflow, step, registry)
+            kind = inner.get(step.output.step, UNKNOWN_KIND)
+            if isinstance(step, Fold):
+                # The carry port is per port: what ``next`` makes (or, kept
+                # unchanged, what ``init`` is).
+                kinds[f"{step.id}.{CARRY_PORT}"] = _fold_carry_kind(step, kinds, inner)
         elif not isinstance(step, (Reconstruct, Consolidate, Process)):
             # A registered kind says what it makes, given what its inputs
             # carry so far (``declared_kind(kinds)``); one that says nothing
@@ -878,9 +938,17 @@ def recording_file_refusal(reconstructor) -> str:
     )
 
 
-def _map_output_kind(workflow: Workflow, step: "Map", registry) -> str:
-    """What a map produces: what its body's output step declares, the body
-    read as the workflow it runs as. ``unknown`` when that cannot be said."""
+def _kind_of(kinds: dict[str, str], ref: Ref) -> str | None:
+    """The declared kind of what ``ref`` reads: its port's own entry when it
+    has one (a fold's ``carry``), else its step's."""
+    if ref.port is not None and f"{ref.step}.{ref.port}" in kinds:
+        return kinds[f"{ref.step}.{ref.port}"]
+    return kinds.get(ref.step)
+
+
+def _body_kinds(workflow: Workflow, step: "Map", registry) -> dict[str, str]:
+    """What each body step of a map or fold produces, the body read as the
+    workflow it runs as; empty when that cannot be said."""
     before = []
     for item in workflow.steps:
         if item is step:
@@ -890,9 +958,28 @@ def _map_output_kind(workflow: Workflow, step: "Map", registry) -> str:
     placeholders = [Source(ITEM_STEP)] + ([Source(CARRY_STEP)] if isinstance(step, Fold) else [])
     try:
         sub = Workflow(f"{step.id}-body", [*before, *placeholders, *step.body])
-        return declared_kinds(sub, registry).get(step.output.step, UNKNOWN_KIND)
+        return declared_kinds(sub, registry)
     except Exception:
-        return UNKNOWN_KIND
+        return {}
+
+
+def _fold_init_kind(step: "Fold", kinds: dict[str, str]) -> str:
+    """What ``$carry`` holds at the first index, as declared: the slice of
+    the input (``init: $item``) or the step ``init`` names."""
+    init = step.carry.get("init")
+    if init == ITEM_REF:
+        kind = _kind_of(kinds, step.input) if step.input is not None else None
+        # A slice of a labels result is labels; of anything else an image.
+        return {"labels": "labels"}.get(kind, "image") if kind in ("image", "labels", "composite") else UNKNOWN_KIND
+    ref = step.init_ref
+    return (_kind_of(kinds, ref) if ref is not None else None) or UNKNOWN_KIND
+
+
+def _fold_carry_kind(step: "Fold", kinds: dict[str, str], inner: dict[str, str]) -> str:
+    nxt = step.next_ref
+    if nxt is None:
+        return _fold_init_kind(step, kinds)
+    return _kind_of(inner, nxt) or UNKNOWN_KIND
 
 
 def _kind_issues(step, processor, kinds: dict[str, str]) -> list[Issue]:
@@ -905,7 +992,7 @@ def _kind_issues(step, processor, kinds: dict[str, str]) -> list[Issue]:
     accepted = tuple(getattr(processor, "kinds", ()) or ())
     issues = []
     for ref in step.inputs:
-        kind = kinds.get(ref.step)
+        kind = _kind_of(kinds, ref)
         if accepted and kind in RESULT_KINDS and kind not in accepted:
             issues.append(Issue(
                 step.id,
@@ -933,7 +1020,7 @@ def _reconstruction_input_issues(step, by_id: dict, kinds: dict[str, str]) -> li
     target = by_id.get(ref.step)
     if target is None or isinstance(target, Source):
         return []
-    kind = kinds.get(ref.step)
+    kind = _kind_of(kinds, ref)
     if kind is None or kind in RECONSTRUCTION_INPUT_KINDS:
         return []
     return [Issue(
@@ -1002,7 +1089,8 @@ def _unknown_params(step, plugin, contract_problem=None) -> list[Issue]:
     return [Issue(step.id, f"unknown parameter(s) for {plugin_id!r}: {unknown} (accepted: {sorted(allowed) or 'none'})")]
 
 
-def _body_issues(step: "Map", outer: list, registry, *, contract_problem=None, normalize_format=None) -> list[Issue]:
+def _body_issues(step: "Map", outer: list, registry, kinds: dict[str, str] | None = None, *,
+                 contract_problem=None, normalize_format=None) -> list[Issue]:
     """A map/fold body checked as the workflow it runs as: the enclosing
     steps before it, ``$item`` (and ``$carry``) as inputs, then the body."""
     issues: list[Issue] = []
@@ -1012,7 +1100,13 @@ def _body_issues(step: "Map", outer: list, registry, *, contract_problem=None, n
     if not step.over:
         issues.append(Issue(step.id, f"{what}: 'over' must name the axis to iterate over"))
     for inner in step.body:
-        if isinstance(inner, (Save, Map)):
+        if isinstance(inner, Map):
+            issues.append(Issue(step.id, (
+                f"{what}: a {inner.kind} step ({inner.id!r}) is not allowed in a body: maps and folds do "
+                "not nest. Loop the inner axis with a map or fold of its own before or after this one, "
+                "or let auto-indexing loop it (a body step still auto-indexes over the axes its slice has)"
+            )))
+        elif isinstance(inner, Save):
             issues.append(Issue(step.id, f"{what}: a {inner.kind} step ({inner.id!r}) is not allowed in a body"))
     outer_ids = {item.id for item in outer}
     for inner in step.body:
@@ -1021,9 +1115,26 @@ def _body_issues(step: "Map", outer: list, registry, *, contract_problem=None, n
     if step.output.step not in step.body_ids:
         issues.append(Issue(step.id, f"{what}: output {str(step.output)!r} is not a step of its body"))
     if isinstance(step, Fold):
-        nxt = parse_ref(step.carry["next"])
-        if nxt.step not in step.body_ids:
-            issues.append(Issue(step.id, f"{what}: carry.next {str(nxt)!r} is not a step of its body"))
+        nxt = step.next_ref
+        if nxt is not None and nxt.step not in step.body_ids:
+            issues.append(Issue(step.id, f"{what}: carry.next {str(nxt)!r} is not a step of its body "
+                                         "(name the body port the next index reads as $carry, or "
+                                         "$carry to keep the value unchanged)"))
+        init = step.carry.get("init")
+        if init is None:
+            issues.append(Issue(step.id, (
+                f"{what}: carry.init is not set, so $carry would hold nothing at the first index. Write "
+                "'init: $item' to start from the first slice itself (a running reference: the first frame "
+                "is registered to itself), or 'init: <step>' to start from a result made before the loop"
+            )))
+        elif step.init_ref is not None and step.init_ref.step in step.body_ids:
+            issues.append(Issue(step.id, f"{what}: carry.init {init!r} is a step of its body, which has not "
+                                         "run at the first index; use $item or an earlier step"))
+    else:
+        readers = [inner.id for inner in step.body if any(ref.step == CARRY_STEP for ref in _body_refs(inner))]
+        if readers:
+            issues.append(Issue(step.id, f"{what}: body step {readers[0]!r} reads $carry, which only a fold "
+                                         "has (make the step a fold with carry: {init, next}, or read $item)"))
     if issues:
         return issues
     placeholders = [Source(ITEM_STEP)]
@@ -1038,6 +1149,40 @@ def _body_issues(step: "Map", outer: list, registry, *, contract_problem=None, n
         if issue.step in body_ids:
             text = issue.message.replace(repr(ITEM_STEP), repr(ITEM_REF)).replace(repr(CARRY_STEP), repr(CARRY_REF))
             issues.append(Issue(step.id, f"in the body, {issue.step}: {text}"))
+    if isinstance(step, Fold) and registry is not None and kinds is not None:
+        issues.extend(_carry_kind_issues(step, sub, registry, kinds))
+    return issues
+
+
+def _carry_kind_issues(step: "Fold", sub: Workflow, registry, kinds: dict[str, str]) -> list[Issue]:
+    """``$carry`` holds one kind from index to index: what ``init`` is must be
+    what ``next`` makes, and every body step reading it must take that kind.
+    Only declared result kinds count, as for any cable."""
+    what = f"fold {step.id!r}"
+    issues: list[Issue] = []
+    inner = declared_kinds(sub, registry)
+    first = _fold_init_kind(step, kinds)
+    nxt = step.next_ref
+    made = _kind_of(inner, nxt) if nxt is not None else first
+    where = "the first slice" if step.carry.get("init") == ITEM_REF else repr(step.carry.get("init"))
+    if first in RESULT_KINDS and made in RESULT_KINDS and first != made:
+        issues.append(Issue(step.id, (
+            f"{what}: $carry starts as {first} ({where}) but carry.next {step.carry['next']!r} makes {made} "
+            "results; a fold hands one kind of result from index to index"
+        )))
+    held = first if first in RESULT_KINDS else made
+    if held not in RESULT_KINDS:
+        return issues
+    for body_step in step.body:
+        if not isinstance(body_step, Process) or not any(ref.step == CARRY_STEP for ref in body_step.inputs):
+            continue
+        plugin = registry.get_processor(body_step.processor, raise_on_missing=False)
+        accepted = tuple(getattr(plugin, "kinds", ()) or ()) if plugin is not None else ()
+        if accepted and held not in accepted:
+            issues.append(Issue(step.id, (
+                f"in the body, {body_step.id}: {body_step.processor!r} does not accept {held} results, which "
+                f"$carry holds (it takes {', '.join(accepted)})"
+            )))
     return issues
 
 
@@ -1152,7 +1297,7 @@ def validate_plain(workflow: Workflow, registry=None, *, contract_problem=None,
                     issues.extend(_unknown_params(step, processor, contract_problem))
                     issues.extend(_kind_issues(step, processor, kinds))
         elif isinstance(step, Map):
-            issues.extend(_body_issues(step, list(by_id.values()), registry,
+            issues.extend(_body_issues(step, list(by_id.values()), registry, kinds,
                                        contract_problem=contract_problem, normalize_format=normalize_format))
         elif isinstance(step, Save) and callable(normalize_format):
             try:
@@ -1167,6 +1312,7 @@ __all__ = [
     "CONTROL_NAME_PATTERN",
     "DEFAULT_PORT",
     "DEFAULT_SAVE_TEMPLATE",
+    "CARRY_PORT",
     "CARRY_REF",
     "Consolidate",
     "Control",

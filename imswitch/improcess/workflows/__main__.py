@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -43,6 +44,26 @@ def _control_values(items) -> dict:
             raise ValueError(f"--set {name.strip()} is given twice")
         values[name.strip()] = ControlText(text)
     return values
+
+
+def _anchored(spec, missing, first=None):
+    """A command-line path made absolute where it is found: ``first`` (a
+    manifest's folder), the current directory, then the configured data
+    folders (:mod:`.locate`). A path that is found nowhere is added to
+    ``missing`` with every place tried. ``source_root`` would otherwise
+    resolve it against the workflow file's folder, which is where a path
+    written *inside* the file belongs, not one typed at the prompt."""
+    from imswitch.improcess.workflows.locate import locate
+
+    if not spec.path or Path(spec.path).is_absolute():
+        return spec
+    path, where, tried = locate(spec.path, first)
+    if path is None:
+        missing.append(f"{spec.path}: not found; looked in " + "; ".join(f"{label}: {candidate}" for label, candidate in tried))
+        return spec.with_path(next(candidate for label, candidate in tried if label == "the current directory"))
+    if where not in ("the current directory", first[0] if first else None):
+        print(f"note: {spec.path} found in {where}: {path}")
+    return spec.with_path(path)
 
 
 def cmd_validate(args) -> int:
@@ -162,12 +183,31 @@ def cmd_run(args) -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
+    missing: list[str] = []
     if args.manifest:
+        from imswitch.improcess.workflows.locate import locate
+
+        manifest, where, tried = locate(args.manifest)
+        if manifest is None:
+            print(f"{args.manifest}: not found; looked in "
+                  + "; ".join(f"{label}: {candidate}" for label, candidate in tried), file=sys.stderr)
+            return 2
+        if where != "the current directory":
+            print(f"note: {args.manifest} found in {where}: {manifest}")
+        args.manifest = str(manifest)
         bindings_list = rows_from_manifest(args.manifest, workflow)
+        # Cells are relative to the manifest file, as in any CSV that lists
+        # files; failing that, the same places as --input.
+        manifest_dir = ("the manifest's folder", str(Path(args.manifest).resolve().parent))
+        for row in bindings_list:
+            row.bindings = {sid: _anchored(spec, missing, manifest_dir) for sid, spec in row.bindings.items()}
         for warning in (bindings_list[0].warnings if bindings_list else []):
             print(f"warning: {warning}", file=sys.stderr)
     elif args.input:
-        bindings_list = bindings_for_inputs(workflow, args.input, source_id=args.source)
+        bindings_list = [
+            {sid: _anchored(spec, missing) for sid, spec in row.items()}
+            for row in bindings_for_inputs(workflow, args.input, source_id=args.source)
+        ]
     else:
         fixed = {}
         for item in args.bind or []:
@@ -175,8 +215,13 @@ def cmd_run(args) -> int:
                 print(f"--bind expects source=path[::dataset], got {item!r}", file=sys.stderr)
                 return 2
             sid, spec = item.split("=", 1)
-            fixed[sid.strip()] = parse_binding(spec.strip())
+            fixed[sid.strip()] = _anchored(parse_binding(spec.strip()), missing)
         bindings_list = [fixed]
+
+    if missing:
+        for line in dict.fromkeys(missing):
+            print(line, file=sys.stderr)
+        return 2
 
     # A factory, not the instance above: every row gets a fresh registry,
     # as the documentation promises, so no plugin state crosses rows.
@@ -235,6 +280,22 @@ def cmd_replay(args) -> int:
     return 0
 
 
+def _loop_note(node: dict) -> str:
+    """What a node looped over, for ``show-provenance``: ``[looped over T=2]``
+    for an auto-indexed step, ``[map over T=12]`` / ``[fold over T=12, carry
+    init=$item next=reg.out]`` for a loop step. Empty when it ran once."""
+    looped = node.get("iterated_over") or {}
+    axes = ", ".join(f"{axis}={count}" for axis, count in looped.items())
+    if node.get("op") in ("map", "fold"):
+        axes = axes or str((node.get("params") or {}).get("over") or "?")
+        note = f"{node['op']} over {axes}"
+        carry = node.get("carry")
+        if node["op"] == "fold" and carry:
+            note += f", carry init={carry.get('init')} next={carry.get('next')}"
+        return f"  [{note}]"
+    return f"  [looped over {axes}]" if axes else ""
+
+
 def cmd_show(args) -> int:
     from imswitch.improcess.model.provenance_io import read_provenance
 
@@ -252,7 +313,7 @@ def cmd_show(args) -> int:
         for node_id, node in nodes.items():
             inputs = ", ".join(f"{r['node'][-8:]}.{r['port']}" for r in node.get("inputs") or [])
             flag = "" if node.get("replayable", True) else "  [NOT REPLAYABLE: " + "; ".join(node.get("reasons") or []) + "]"
-            print(f"  {node_id[-8:]}  {node.get('op'):12s} {node.get('plugin_id') or '':24s} <- {inputs or '-'}{flag}")
+            print(f"  {node_id[-8:]}  {node.get('op'):12s} {node.get('plugin_id') or '':24s} <- {inputs or '-'}{_loop_note(node)}{flag}")
             if node.get("params"):
                 print(f"           params: {json.dumps(node['params'], default=str)[:200]}")
     elif document.history:
@@ -289,11 +350,14 @@ def main(argv=None) -> int:
     p_run = sub.add_parser("run", help="run a workflow over one or more inputs")
     p_run.add_argument("workflow")
     p_run.add_argument("--out", required=True, help="output directory")
-    p_run.add_argument("--input", nargs="*", help="input paths (path or path::dataset) for a one-source workflow")
+    p_run.add_argument("--input", nargs="*", help="input paths (path or path::dataset) for a one-source workflow; a relative path is "
+                       "looked for in the current directory, then the configured data folders")
     p_run.add_argument("--source", help="which source step --input binds (when there are several)")
-    p_run.add_argument("--manifest", help="CSV with one column per source id")
-    p_run.add_argument("--bind", action="append", help="source=path[::dataset] (repeatable)")
-    p_run.add_argument("--source-root", help="directory relative source paths resolve against")
+    p_run.add_argument("--manifest", help="CSV with one column per source id; a relative path in it is looked for in the CSV's folder, "
+                       "then as for --input")
+    p_run.add_argument("--bind", action="append", help="source=path[::dataset] (repeatable); a relative path is looked for as for --input")
+    p_run.add_argument("--source-root", help="directory the relative `path:` of a source written in the workflow file resolves "
+                             "against (default: the workflow file's folder)")
     p_run.add_argument("--overwrite", action="store_true", help="allow overwriting existing outputs")
     p_run.add_argument("--mode", choices=("run", "replay"), default="run")
     p_run.add_argument("--allow-drift", action="store_true", help="replay even if sources differ from the recorded ones")

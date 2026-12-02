@@ -140,6 +140,16 @@ Lasers
       for a laser never calibrated in the session.  Loading the file checks
       it against the calibration in force (see :doc:`gui`, *Loading settings
       from a recording*, and :doc:`devices/lasers`, *Power calibrations*)
+    * ``Laser:<LaserName>:ScanValue`` (power), ``:ScanValueFollowsLive``
+      (boolean) and ``:ScanPowerControl`` (``direct`` or ``ao``) for lasers
+      with a power setpoint (not binary ones). ``Value`` is the Live
+      setpoint; a scan runs at ``ScanValue``, which is the Scan power set in
+      the Laser panel, or the Live power while ``ScanValueFollowsLive`` is
+      true. Both are in the unit of the laser's panel. ``ScanPowerControl``
+      says whether the panel writes the Scan power before the scan
+      (``direct``) or the scan waveform carries it (``ao``). A laser gate
+      whose power is held by a separate power device has no
+      ``ScanPowerControl``; read it under the power device.
     * ``Laser:<LaserName>:ModulationEnabled``, ``:Frequency`` and
       ``:DutyCycle`` for lasers that support modulation
 
@@ -279,6 +289,10 @@ In ImProcess
     recognises the structured layout for both HDF5 and Zarr and exposes
     ``DataObj.attrs`` as a flat dict in the legacy ``Category:Subkey``
     form so existing reconstructor metadata adapters work unchanged.
+    Every result reconstructed from the recording carries these
+    attributes, complete, in its provenance, into every format it is
+    saved in, so they survive the recording being moved or deleted (see
+    :ref:`improcess-saved-result-contents`).
 
 In ImageJ
     HDF5 files open with the *HDF5* plugin, which reads

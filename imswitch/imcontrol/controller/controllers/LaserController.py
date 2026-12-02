@@ -860,6 +860,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                     f'Ignoring invalid scan-laser state for "{name}": {state!r}'
                 )
         self._scanLaserState = normalized
+        self._publishAllScanPowers()
         self._refreshAllLaserRows()
 
     def _scanStateFor(self, laserName):
@@ -1798,6 +1799,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             self.setLaserActive(laserName, value)
         elif key[2] == _valueAttr:
             self.setLaserValue(laserName, value)
+        # ScanValue, ScanValueFollowsLive and ScanPowerControl are published
+        # read-only metadata: an external write is ignored, never applied.
 
     def setSharedAttr(self, laserName, attr, value):
         self.settingAttr = True
@@ -1821,6 +1824,9 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             if value is not None:
                 self.setSharedAttr(laserName, attr, value)
         self._publishLaserCalibration(laserName)
+        # The Scan power is in the same unit as Value: after a calibration
+        # swap it is published again with the new scale beside it.
+        self._publishScanPower(laserName)
 
     def _emitLaserPowerChanged(self, laserName, context, value):
         try:
@@ -1855,6 +1861,40 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         except (AttributeError, RuntimeError):
             pass
 
+    def _publishScanPower(self, laserName):
+        """Publish the power a scan uses for one laser as recording metadata.
+
+        ``Value`` stays the Live setpoint; a scan runs at ``ScanValue`` (the
+        explicit Scan power, or the Live one while Scan follows Live). These
+        attributes are read-only for the outside: ``attrChanged`` ignores them.
+        Binary lasers have no power setpoint and publish nothing. A gate whose
+        power is held by a separate power device publishes its own setpoint
+        like ``Value`` does, but no ``ScanPowerControl``: the scan's power
+        control belongs to the power device, published under that device.
+        """
+        manager = self._master.lasersManager[laserName]
+        if manager.isBinary:
+            return
+        scanValues = getattr(self, '_scanPowerValues', {})
+        self.setSharedAttr(
+            laserName, _scanValueAttr,
+            self.getLaserPowerSetting(laserName, LaserPowerContext.SCAN),
+        )
+        self.setSharedAttr(
+            laserName, _scanFollowsLiveAttr, laserName not in scanValues
+        )
+        if self._powerDeviceFor(laserName) is None:
+            self.setSharedAttr(
+                laserName, _scanControlAttr,
+                self._scanPowerControlFor(laserName).value,
+            )
+
+    def _publishAllScanPowers(self):
+        if not hasattr(self, '_master'):
+            return
+        for laserName, _ in self._master.lasersManager:
+            self._publishScanPower(laserName)
+
     def _setLaserValue(self, laserName, value) -> bool:
         """Set the Live value; False when the laser refused it.
 
@@ -1882,6 +1922,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             self._widget.setValue(laserName, value, emitSignal=False)
         self.setSharedAttr(laserName, _valueAttr, value)
         self._afterLaserValueChanged(laserName)
+        # An unset Scan power follows this Live value, so ScanValue moves too.
+        self._publishScanPower(laserName)
         try:
             numericValue = float(value)
         except (TypeError, ValueError):
@@ -1918,6 +1960,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         if not hasattr(self, '_scanPowerValues'):
             self._scanPowerValues = {}
         self._scanPowerValues[laserName] = value
+        self._publishScanPower(laserName)
         if getattr(self, '_currentPowerContext', LaserPowerContext.LIVE) is LaserPowerContext.SCAN:
             self._widget.setValue(laserName, value, emitSignal=False)
         self._emitLaserPowerChanged(laserName, LaserPowerContext.SCAN, value)
@@ -2199,6 +2242,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                 continue
             restoredScanPowers[lName] = value
         self._scanPowerValues = restoredScanPowers
+        self._publishAllScanPowers()
 
         # Always restore Live power values and modulation for non-binary lasers
         for lName, laserState in lasers.items():
@@ -2465,6 +2509,9 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
 _attrCategory = 'Laser'
 _enabledAttr = 'Enabled'
 _valueAttr = 'Value'
+_scanValueAttr = 'ScanValue'
+_scanFollowsLiveAttr = 'ScanValueFollowsLive'
+_scanControlAttr = 'ScanPowerControl'
 _freqEnAttr = "ModulationEnabled"
 _freqAttr = "Frequency"
 _dcAttr = "DutyCycle"

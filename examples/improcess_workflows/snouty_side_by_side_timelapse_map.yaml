@@ -49,7 +49,7 @@ steps:
         params:
           device: CPU
           preset: Fast
-          pixel_size_nm: 77.0
+          # pixel_size_nm left out: taken from the deskewed input (200 nm), not written here
           scan_steps_fast: 4
           scan_steps_slow: 4
           scan_step_nm: 35.0

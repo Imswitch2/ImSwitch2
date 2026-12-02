@@ -400,6 +400,12 @@ class TimeLapseReconstructor(Reconstructor):
             progress=header_progress,
             check_cancelled=check_cancelled,
         )
+        try:
+            # What each timepoint recorded, for the source's provenance
+            # record (read above with the headers; nothing is opened again).
+            data_obj.lapseHeaders = headers
+        except Exception:
+            pass
         report("assemble", 0, 1, "Placing timepoints")
         plan = plan_time_lapse(
             index, headers, incomplete=params.get("incomplete") or INCOMPLETE_MARK

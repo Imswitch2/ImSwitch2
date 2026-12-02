@@ -280,8 +280,15 @@ def embed_hdf5_path(path: Path, document: ProvenanceDocument) -> None:
 
 
 def embed_zarr(root, document: ProvenanceDocument) -> None:
+    """Group attribute (JSON text, as in HDF5).
+
+    Text, not an object: Zarr indents its attribute JSON, and a provenance
+    that holds the provenance of a result it was reloaded from would be
+    indented one level deeper on every save-and-reload cycle, so the file
+    would grow faster with every cycle. Readers accept both forms.
+    """
     attributes = dict(root.attrs)
-    attributes[PROVENANCE_KEY] = document.to_dict()
+    attributes[PROVENANCE_KEY] = document.to_json()
     if HISTORY_KEY not in attributes:
         attributes[HISTORY_KEY] = json.dumps(document.history, ensure_ascii=False, default=str)
     root.attrs.update(attributes)

@@ -255,6 +255,57 @@ def test_a_mapped_result_replays_bit_for_bit_from_its_file(registry, lapse, tmp_
         assert output_node(again.result(step.id))["body_steps"].keys() == {"deskew", "crop", "mona"}
 
 
+# -- fold ---------------------------------------------------------------------------------------
+
+def _folded(path):
+    """The mapped SNOUTY chain as a fold: a last body step reads ``$carry``
+    (the first timepoint's raw stack, kept), so the indices depend on it."""
+    workflow, bindings = _mapped(path)
+    payload = workflow.step("per_t").to_dict()
+    payload.update(step="fold", output="mix", carry={"init": "$item", "next": "$carry"})
+    payload["body"] = [*payload["body"], {
+        "step": "process", "id": "mix", "processor": "python", "inputs": ["mona", "$carry"],
+        "params": {"code": "out = make_result(data + 0.0 * float(inputs[1].mean()), axes=axes)\n"},
+    }]
+    from imswitch.improcess.workflows.steps import step_from_dict
+
+    steps = [step_from_dict(payload) if step.id == "per_t" else step for step in workflow.steps
+             if not isinstance(step, Save)]
+    steps += [Save("tif", input="per_t", fmt="tiff"), Save("h5", input="per_t", fmt="hdf5"),
+              Save("last", input="per_t.carry", fmt="tiff")]
+    return Workflow("folded", steps), bindings
+
+
+def test_a_fold_is_recorded_like_a_map_survives_the_file_and_replays_bit_for_bit(registry, lapse, tmp_path):
+    from imswitch.improcess.workflows import Fold
+
+    workflow, bindings = _folded(lapse)
+    with run(workflow, registry=registry, bindings=bindings, out_dir=tmp_path / "a") as report:
+        made = report.result("per_t")
+        original, graph = np.asarray(made.data), graph_of(made)
+        files = [receipt.primary for receipt in report.receipts]
+    with run(_mapped(lapse)[0], registry=registry, bindings=bindings, out_dir=tmp_path / "m") as mapped:
+        np.testing.assert_array_equal(original, np.asarray(mapped.result("per_t").data))
+    reached = _walk(graph)
+    validate_graph(graph)
+    node = next(n for n in reached if n["op"] == "fold")
+    assert node["iterated_over"] == {"T": 2} and node["replayable"] is True
+    assert node["outputs"] == ["out", "carry"] and node["carry"] == {"init": "$item", "next": "$carry"}
+    assert list(node["body_steps"]) == ["deskew", "crop", "mona", "mix"]
+    assert not any(n.get("plugin_id") in ("snouty", "monalisa") for n in reached)
+    strip = lambda g: {k: {kk: vv for kk, vv in v.items() if kk not in _VOLATILE} for k, v in g["nodes"].items()}  # noqa: E731
+    for saved in files[:2]:          # OME-TIFF, HDF5
+        from_file = read_provenance(saved).graph
+        assert strip(from_file) == strip(graph) and from_file["output"] == graph["output"]
+        replay = workflow_from_file(saved, registry=registry)
+        assert validate(replay.workflow, registry) == [] and not replay.warnings
+        step = next(s for s in replay.workflow.steps if isinstance(s, Fold))
+        out_dir = tmp_path / saved.suffix.strip(".")
+        with run(replay.workflow, registry=registry, out_dir=out_dir, mode="replay") as again:
+            np.testing.assert_array_equal(np.asarray(again.result(step.id).data), original)
+    assert read_provenance(files[2]).graph["output"]["port"] == "carry"
+
+
 def test_a_stack_keeps_only_the_attributes_every_index_agrees_on():
     from imswitch.improcess.model.core_dims import CoreMatch
     from imswitch.improcess.model.iteration import stack_results

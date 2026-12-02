@@ -105,6 +105,13 @@ and each detector builds its own histogram, cube and fit against the shared
 sync (shipped as ``galvo_two_colour_flim_mock_setup.json``); a FLIM and a
 counting detector can share a scan too.
 
+The Lifetime widget works on one FLIM detector at a time (the combo box at
+the top), but keeps the last result of every one: after a scan, choosing
+the other detector shows its decay, lifetime histogram and image layers
+without measuring again. **Show all detectors** draws the decays and the
+lifetime histograms of all of them together, one colour each, with the
+selected detector's on top; see :ref:`Lifetime <gui-lifetime>`.
+
 **Roles.** A role resolves to the input named like it (an input named
 ``line_clock`` must be a ``line_clock`` input), else to the only input of
 its kind -- ``photons`` to the only ``detector`` input; with two detector

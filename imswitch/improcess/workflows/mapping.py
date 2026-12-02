@@ -1,4 +1,4 @@
-"""Running a ``map`` step: a sub-workflow once per index, the outputs stacked.
+"""Running a ``map`` or ``fold`` step: a sub-workflow once per index, the outputs stacked.
 
 Auto-indexing (:mod:`~imswitch.improcess.model.iteration`) loops *one* plugin
 over the axes in front of its core dims. A ``map`` loops a *group* of steps --
@@ -12,6 +12,12 @@ Each index runs the body through :func:`~imswitch.improcess.workflows.runner.run
 itself -- the same paths, checks and provenance as any workflow -- with the
 slice and the broadcast outer results *bound* as results: the body is
 prefixed with stand-in steps that are never run, only bound.
+
+A ``fold`` is the same loop with one more binding: ``$carry``, the value the
+previous index left on the body port ``carry.next`` (at the first index,
+``carry.init``). Its indices therefore run strictly in order; everything
+else -- slicing, stacking, the memory guard, progress, cancel, the one
+provenance node -- is the map's.
 """
 
 from __future__ import annotations
@@ -19,7 +25,10 @@ from __future__ import annotations
 import numpy as np
 
 from imswitch.improcess.workflows.steps import (
+    CARRY_PORT,
+    CARRY_STEP,
     DEFAULT_PORT,
+    ITEM_REF,
     ITEM_STEP,
     Fold,
     Map,
@@ -66,6 +75,13 @@ def slice_along(result, axis_label: str, index: int):
 
 def run_map(step: Map, report, registry, *, logger=None, progress=None, cancel=None):
     """Run ``step`` against the results in ``report``; returns the stacked output."""
+    return run_loop(step, report, registry, logger=logger, progress=progress, cancel=cancel)[DEFAULT_PORT]
+
+
+def run_loop(step: Map, report, registry, *, logger=None, progress=None, cancel=None) -> dict:
+    """Run a map or fold against the results in ``report``; returns
+    ``{port: result}``: ``out`` (the stacked output) and, for a fold,
+    ``carry`` (the value ``carry.next`` had after the last index)."""
     from imswitch.improcess.model import iteration
     from imswitch.improcess.model.core_dims import CoreMatch
     from imswitch.improcess.model.provenance import (
@@ -78,16 +94,12 @@ def run_map(step: Map, report, registry, *, logger=None, progress=None, cancel=N
     )
     from imswitch.improcess.workflows.runner import run
 
-    if isinstance(step, Fold):
-        raise WorkflowError(
-            f"{step.id}: fold steps are designed (they load, validate and save) but cannot run "
-            "yet; use a map, or a Python step that keeps its state, for now"
-        )
+    folding = isinstance(step, Fold)
     source = report.result(step.input)
     labels = list(getattr(source, "axis_labels", None) or [])
     if step.over not in labels:
         raise WorkflowError(
-            f"{step.id}: the input has no {step.over!r} axis to map over (its axes are {', '.join(labels)})"
+            f"{step.id}: the input has no {step.over!r} axis to {step.kind} over (its axes are {', '.join(labels)})"
         )
     axis = labels.index(step.over)
     count = int(np.shape(source.data)[axis])
@@ -107,21 +119,38 @@ def run_map(step: Map, report, registry, *, logger=None, progress=None, cancel=N
             outer_bindings[step_id] = report.result(Ref(step_id))
     standins = [Source(_ROOT)]
     standins += [_standin(ITEM_STEP, [])]
+    if folding:
+        standins += [_standin(CARRY_STEP, [])]
     standins += [_standin(step_id, ports) for step_id, ports in outer_ports.items()]
     body = Workflow(f"{step.id}-body", [*standins, *step.body])
 
+    init = None
+    if folding:
+        init_ref = step.init_ref
+        if init_ref is not None:
+            init = report.result(init_ref)
+        elif step.carry.get("init") != ITEM_REF:
+            raise WorkflowError(f"{step.id}: carry.init is not set (write 'init: $item' or 'init: <step>')")
+    carry = init
     outputs = []
     body_records: list[dict] = []        # per index: body step id -> its provenance node
     for index in range(count):
         iteration.check_cancelled(cancel)
         item = slice_along(source, step.over, index)
         bindings = {ITEM_STEP: item, **outer_bindings}
+        if folding:
+            if index == 0 and carry is None:
+                carry = item                    # init: $item -- the first slice itself
+            bindings[CARRY_STEP] = carry
         with run(body, registry=registry, bindings=bindings, logger=logger, cancel=cancel,
                  write_saves=False) as inner:
             produced = inner.result(step.output)
+            if folding:
+                nxt = step.next_ref
+                carry = _checked_carry(step, carry, inner.result(nxt) if nxt is not None else carry, index, count)
             body_records.append(_body_nodes(step, inner))
         if index == 0:
-            iteration.guard_memory(produced, count, f"map {step.id!r}")
+            iteration.guard_memory(produced, count, f"{step.kind} {step.id!r}")
         outputs.append(produced)
         if progress is not None:
             progress(index + 1, count, f"{step.over}={index + 1}/{count}")
@@ -149,20 +178,27 @@ def run_map(step: Map, report, registry, *, logger=None, progress=None, cancel=N
             position += 1
     body_steps, varying, reasons = _summarise_body(body_records)
     extra = {
-        "label": f"map over {step.over}",
+        "label": f"{step.kind} over {step.over}",
         "body": step.to_dict()["body"],
         "body_steps": body_steps,
         "broadcast": broadcast,
         "iterated_over": {step.over: count},
     }
+    if folding:
+        # The carry as written; an outer init is also an input of the node
+        # (its last one), so the graph links to what the first index read.
+        extra["carry"] = {"init": step.carry.get("init"), "next": step.carry["next"]}
+        if init is not None:
+            extra["carry"]["init_input"] = len(consumed)
+            consumed.append(init)
     if varying:
         extra["body_params_by_index"] = varying
     node_id, node = make_node(
-        "map",
+        step.kind,
         params={"over": step.over, "output": str(step.output)},
         inputs=[output_ref(item) for item in consumed],
         input_labels=[_describe(item) for item in consumed],
-        outputs=(DEFAULT_PORT,),
+        outputs=step.ports,
         extra=extra,
     )
     if reasons:
@@ -171,8 +207,52 @@ def run_map(step: Map, report, registry, *, logger=None, progress=None, cancel=N
         node["replayable"] = False
         node["reasons"] = list(dict.fromkeys([*(node.get("reasons") or []), *reasons]))
     ancestors = merge_nodes(*(graph.get("nodes", {}) for graph in _graphs_of(consumed)))
-    _attach(stacked, merge_nodes(ancestors, {node_id: node}), node_id, DEFAULT_PORT)
-    return stacked
+    nodes = merge_nodes(ancestors, {node_id: node})
+    _attach(stacked, nodes, node_id, DEFAULT_PORT)
+    produced_ports = {DEFAULT_PORT: stacked}
+    if folding:
+        last = _own_copy(carry)
+        _attach(last, nodes, node_id, CARRY_PORT)
+        produced_ports[CARRY_PORT] = last
+    return produced_ports
+
+
+#: Kinds whose shape is the content's grid: a carried one must keep it.
+_GRID_KINDS = ("image", "labels", "composite", "rgb")
+
+
+def _checked_carry(step: Fold, before, after, index: int, count: int):
+    """``after`` if it may follow ``before`` as ``$carry``: the same kind,
+    and for an image the same shape. A fold's carry is one thing changing
+    over the loop, not a different thing at each index."""
+    from imswitch.improcess.model.result import result_kind
+
+    where = f"{step.id}: at {step.over}={index + 1}/{count}, carry.next {step.carry['next']!r}"
+    was, now = result_kind(before), result_kind(after)
+    if was != now:
+        raise WorkflowError(f"{where} made a {now} result, but $carry holds {was} results (from carry.init); "
+                            "a fold hands one kind of result from index to index")
+    if now in _GRID_KINDS:
+        old, new = np.shape(before.data), np.shape(after.data)
+        if old != new:
+            raise WorkflowError(f"{where} changed the shape of $carry from {old} to {new}; a fold carries an "
+                                "image of one shape (crop or pad it to a fixed size in the body)")
+    return after
+
+
+def _own_copy(result):
+    """``result`` as a result of its own: a new uid and metadata, so attaching
+    a node to it does not touch the result it came from (an outer ``init``
+    is still that step's result)."""
+    import copy
+
+    from imswitch.imcommon.algorithms.spatial_frame import mint_uid
+
+    made = copy.copy(result)
+    made.metadata = dict(getattr(result, "metadata", None) or {})
+    if hasattr(result, "result_uid"):
+        made.result_uid = mint_uid("result")
+    return made
 
 
 #: What a body step's own provenance node contributes to the map's record:
@@ -214,7 +294,7 @@ def _summarise_body(records: list[dict]) -> tuple[dict, dict, list[str]]:
     return first, varying, reasons
 
 
-__all__ = ["run_map", "slice_along"]
+__all__ = ["run_loop", "run_map", "slice_along"]
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

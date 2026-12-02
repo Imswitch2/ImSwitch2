@@ -2,8 +2,10 @@
 
 What it owns (Lifetime 2.0 plan, section 5.2):
 
-* the live views, fed by the detector's ``sigTimeResolvedProducts``
-  (queued from the worker thread) -- decay, lifetime histogram, phasor
+* the live views, fed by the ``sigTimeResolvedProducts`` of every
+  time-resolved detector (queued from the worker thread; the panel stays
+  subscribed to all of them, and what the unselected ones deliver is only
+  cached, per detector, so that selecting one redraws it at once) -- decay, lifetime histogram, phasor
   readout, scatter, and the viewer layers (lifetime, intensity, an
   intensity-weighted overlay, the pile-up map), created and updated in
   place through ``sigUpsertStaticLayer``;
@@ -48,7 +50,7 @@ from imswitch.imcontrol.model.timeresolved import (
     load_gate_preset,
     pileup_fraction,
 )
-from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS
+from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS, overlayColours
 from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
@@ -80,6 +82,15 @@ ACCUMULATION_KEYS = ('binwidth_ps', 'n_bins', 'fit_method', 'laser_rep_rate_mhz'
 #: long accumulation neither grows without bound nor makes each render
 #: concatenate every scan so far on the GUI thread.
 POOL_MAX_VALUES = 1_000_000
+#: What the panel remembers per detector (the attributes of the selected one
+#: live on the controller; those of the others in ``_cache[name]``), each
+#: with its empty value. Only the last result is kept, never a history.
+DETECTOR_STATE = (
+    ('_lastLive', None), ('_lastProducts', None), ('_lastLifetime', None), ('_lastRender', None),
+    ('_lastDecay', None), ('_lastGateImages', None), ('_lastRunParams', None),
+    ('_stedPeakNs', None), ('_t0SourceId', None), ('_pooledLifetimes', list), ('_pooledSeen', 0),
+    ('_pileupMax', 0.0),
+)
 #: Trigger-level verdicts whose level may be applied from the widget.
 APPLICABLE_VERDICTS = ('good', 'too_small', 'needs_scan')
 #: Where the gate presets live, relative to the user's scripts folder (the
@@ -242,7 +253,10 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         self._logger = initLogger(self)
         self._detectors = self._findTimeResolvedDetectors()
         self._detectorName: Optional[str] = None
-        self._connectedDetector = None
+        #: The unselected detectors' state, by name (see ``DETECTOR_STATE``);
+        #: the selected one's lives in the attributes themselves.
+        self._cache = {name: self._emptyState() for name in self._detectors}
+        self._productSlots = {}
         self._lastLive = None
         self._lastProducts: Optional[TimeResolvedScanProducts] = None
         self._lastLifetime = None
@@ -265,6 +279,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
         widget = self._widget
         widget.sigDetectorChanged.connect(self._onDetectorChanged)
+        widget.sigShowAllToggled.connect(self._onShowAllToggled)
         widget.sigModeChanged.connect(self._onModeChanged)
         widget.sigSettingChanged.connect(self._onSettingChanged)
         widget.sigDisplayChanged.connect(lambda _d: self._renderLast())
@@ -315,6 +330,15 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
         names = list(self._detectors)
         widget.setDetectors(names, names[0] if names else None)
+        widget.setDetectorColours(overlayColours(
+            {name: getattr(self._detectors[name], 'colormap', None) for name in names}))
+        # Every detector's products, for the life of the panel: one slot each,
+        # told which detector it is. The signal is queued to this (GUI) thread
+        # like the single connection was.
+        for name, detector in self._detectors.items():
+            slot = partial(self._onDetectorProducts, name)
+            self._productSlots[name] = slot
+            detector.sigTimeResolvedProducts.connect(slot)
         if names:
             self._selectDetector(names[0])
         else:
@@ -361,31 +385,45 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     def detector(self):
         return self._detectors.get(self._detectorName)
 
+    @staticmethod
+    def _emptyState() -> dict:
+        return {key: (empty() if callable(empty) else empty) for key, empty in DETECTOR_STATE}
+
+    def _stateOf(self, name) -> dict:
+        """The state of one detector: the controller's own attributes for the
+        selected one, its cache for the others."""
+        return self.__dict__ if name == self._detectorName else self._cache[name]
+
     def _selectDetector(self, name: str):
         if name not in self._detectors:
             return
-        if self._connectedDetector is not None:
-            try:
-                self._connectedDetector.sigTimeResolvedProducts.disconnect(self._onLiveProducts)
-            except Exception:
-                pass
         self._removeAllLayers()
-        self._detectorName = name
-        detector = self._detectors[name]
-        detector.sigTimeResolvedProducts.connect(self._onLiveProducts)
-        self._connectedDetector = detector
+        if name != self._detectorName:
+            if self._detectorName is not None:
+                self._cache[self._detectorName] = {key: self.__dict__[key] for key, _e in DETECTOR_STATE}
+            self._detectorName = name
+            self.__dict__.update(self._cache[name])
+        else:
+            # Selected again (a state restore): start afresh, as before.
+            self.__dict__.update(self._emptyState())
+        self._cache[name] = {}
         self._loadSettingsFromDetector()
-        self._lastLive = None
-        self._lastProducts = None
-        self._lastLifetime = None
-        self._lastRender = None
-        self._lastGateImages = None
-        self._lastRunParams = None
-        self._stedPeakNs = None
-        self._t0SourceId = None
-        self._pooledLifetimes = []
-        self._pooledSeen = 0
-        self._widget.setStedMarker(None)
+        self._widget.setStedMarker(self._stedPeakNs)
+        self._widget.setOverlaySelected(name)
+        self._redrawSelected()
+
+    def _redrawSelected(self):
+        """Draw the selected detector from what is cached for it: the decay,
+        phasor, lifetime histogram, scatter and viewer layers of its last
+        products, or the empty panel when it has none. No analysis re-runs."""
+        widget = self._widget
+        self._drawDecay()
+        if self._lastRender is None:
+            widget.updateScatter(np.zeros(0), np.zeros(0))
+            self._renderHistogram()
+        else:
+            self._renderLast()
+        self._renderOverlayOthers()
 
     def _onDetectorChanged(self, name: str):
         if name and name != self._detectorName:
@@ -541,6 +579,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             return
         rep = float(self._widget.getSetting('rep_rate_mhz'))
         t0_ns = float(self._widget.getSetting('t0_ps')) / 1000.0
+        detector = self._detectorName   # the marker belongs to this one, selected or not
 
         def body():
             hist = self._tt.sted_pulse_delay(duration_s=1.0, laser_rep_rate_mhz=rep)
@@ -549,8 +588,9 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             marker = float(hist.peak_ns) - t0_ns
 
             def show():
-                self._stedPeakNs = marker
-                self._widget.setStedMarker(marker)
+                self._stateOf(detector)['_stedPeakNs'] = marker
+                if detector == self._detectorName:
+                    self._widget.setStedMarker(marker)
                 self._widget.setGateStatus(f'STED pulse at {hist.peak_ns:.3f} ns after the sync '
                                            f'({marker:+.3f} ns on the decay axis)')
             self._invokeOnControllerThread(show)
@@ -558,11 +598,14 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
     def _onPoolToggled(self, enabled: bool):
         if not enabled:
-            self._pooledLifetimes = []
-            self._pooledSeen = 0
+            for name in self._detectors:
+                state = self._stateOf(name)
+                state['_pooledLifetimes'] = []
+                state['_pooledSeen'] = 0
         self._renderHistogram()
+        self._renderOverlayOthers()
 
-    def _poolLifetimes(self, lifetime_ns):
+    def _poolLifetimes(self, lifetime_ns, state=None):
         """Add one scan's valid lifetimes to the pooled histogram's sample.
 
         The pool is one array of at most ``POOL_MAX_VALUES``: below that every
@@ -570,10 +613,11 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         seen, so the histogram's shape is that of every scan pooled while
         memory and the per-render cost stay bounded.
         """
+        state = self.__dict__ if state is None else state   # a detector's own pool
         values = np.asarray(lifetime_ns, dtype=np.float32).ravel()
         values = values[np.isfinite(values) & (values > 0)]
-        pool = self._pooledLifetimes[0] if self._pooledLifetimes else np.zeros(0, np.float32)
-        seen = int(getattr(self, '_pooledSeen', pool.size))
+        pool = state['_pooledLifetimes'][0] if state['_pooledLifetimes'] else np.zeros(0, np.float32)
+        seen = int(state.get('_pooledSeen', pool.size))
         total = seen + values.size
         if pool.size + values.size <= POOL_MAX_VALUES:
             pool = np.concatenate([pool, values])
@@ -591,8 +635,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             if take:
                 slots = rng.choice(pool.size, size=min(take, pool.size), replace=False)
                 pool[slots] = rng.choice(values, size=slots.size, replace=False)
-        self._pooledLifetimes = [pool]
-        self._pooledSeen = total
+        state['_pooledLifetimes'] = [pool]
+        state['_pooledSeen'] = total
 
     def _onMeasureRepRate(self):
         if self._tt is None:
@@ -642,6 +686,46 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     # Live products                                                        #
     # ------------------------------------------------------------------ #
 
+    def _onDetectorProducts(self, name, live):
+        """One detector's products. The selected detector's are shown; the
+        others' are only cached (below), so this costs no more per frame than
+        a single detector did."""
+        if self._closed or live is None:
+            return
+        if name == self._detectorName:
+            self._onLiveProducts(live)
+        else:
+            self._cacheLiveProducts(name, live)
+
+    def _cacheLiveProducts(self, name, live):
+        """What a detector that is not selected delivered: kept as the
+        selected one's would be, nothing drawn and no layer touched. The fit is
+        the detector's own (upstream); the histogram, phasor and layers are
+        made when the detector is selected, from this. With "Show all
+        detectors" on, its curves are updated here."""
+        state = self._cache.get(name)
+        if state is None:
+            return
+        state['_lastLive'] = live
+        state['_pileupMax'] = float(getattr(live, 'pileup_max', 0.0) or 0.0)
+        state['_lastDecay'] = dict(
+            t=np.asarray(live.t_axis_ns, dtype=float), counts=live.decay_counts,
+            peak_ns=live.peak_time_ns, background_per_bin=live.background_per_bin,
+            direction=live.tcspc_direction, tau_ns=live.global_tau_ns)
+        if live.gate_images:
+            state['_lastGateImages'] = dict(live.gate_images)
+        if live.lifetime_ns is not None:
+            state['_lastLifetime'] = np.asarray(live.lifetime_ns, dtype=np.float32)
+        state['_lastRender'] = (live.intensity, state['_lastLifetime'], live.metadata)
+        pooled = (live.is_final and live.lifetime_ns is not None
+                  and self._widget.accumulateHistCheck.isChecked())
+        if pooled:
+            self._poolLifetimes(live.lifetime_ns, state)
+        if self._widget.isShowAll():
+            self._widget.updateOverlayDecay(name, state['_lastDecay']['t'], live.decay_counts)
+            if pooled or live.lifetime_ns is not None:
+                self._widget.updateOverlayHistogram(name, self._histogramValues(state))
+
     def _onLiveProducts(self, live):
         if self._closed or live is None:
             return
@@ -661,13 +745,12 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         widget = self._widget
         t = np.asarray(t_axis_ns, dtype=float)
         binwidth_ps = float(t[1] - t[0]) * 1000.0 if t.size > 1 else None
-        widget.updateDecay(t, decay_counts, peak_ns=peak_ns, background_per_bin=background_per_bin,
-                           direction=direction, tau_ns=tau_ns, binwidth_ps=binwidth_ps,
-                           sted_ns=self._stedPeakNs)
+        self._lastDecay = dict(t=t, counts=decay_counts, peak_ns=peak_ns,
+                               background_per_bin=background_per_bin, direction=direction,
+                               tau_ns=tau_ns, binwidth_ps=binwidth_ps)
+        self._drawDecay()
         if gate_images:
             self._lastGateImages = dict(gate_images)
-        g, s = phasor_point(t, decay_counts, float(widget.getSetting('rep_rate_mhz')), peak_ns or 0.0)
-        widget.updatePhasor(g, s)
         # An intensity-only preview (live_fit_period_s = 0, or between fits)
         # carries no lifetime: the views keep the last fitted one.
         if lifetime_ns is not None:
@@ -678,6 +761,28 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         if widget.getMode() == 'Tau STED' and lifetime_ns is not None:
             widget.updateScatter(intensity, lifetime_ns)
         self._renderLayers(intensity, lifetime_ns, metadata)
+
+    def _drawDecay(self):
+        """The selected detector's decay and phasor from ``_lastDecay`` (the
+        empty decay plot when it has none)."""
+        widget = self._widget
+        decay = self._lastDecay
+        if decay is None:
+            widget.clearDecay(self._detectorName)
+            widget.updatePhasor(None, None)
+            return
+        t = decay['t']
+        binwidth_ps = decay.get('binwidth_ps')
+        if binwidth_ps is None and t.size > 1:
+            binwidth_ps = float(t[1] - t[0]) * 1000.0
+        widget.updateDecay(t, decay['counts'], peak_ns=decay['peak_ns'],
+                           background_per_bin=decay['background_per_bin'],
+                           direction=decay['direction'], tau_ns=decay['tau_ns'],
+                           binwidth_ps=binwidth_ps, sted_ns=self._stedPeakNs,
+                           detector=self._detectorName)
+        g, s = phasor_point(t, decay['counts'], float(widget.getSetting('rep_rate_mhz')),
+                            decay['peak_ns'] or 0.0)
+        widget.updatePhasor(g, s)
 
     def _renderLast(self):
         render = getattr(self, '_lastRender', None)
@@ -708,16 +813,46 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                               colormap='inferno')
             wanted.add(self._layerName('gate ratio'))
 
-    def _renderHistogram(self):
-        widget = self._widget
-        if widget.accumulateHistCheck.isChecked() and self._pooledLifetimes:
-            widget.updateLifetimeHistogram(self._pooledLifetimes[0])
-            return
-        render = getattr(self, '_lastRender', None)
+    def _histogramValues(self, state=None):
+        """The lifetimes the histogram of a detector (default: the selected
+        one) shows: its pooled sample, or its last lifetime image."""
+        state = self.__dict__ if state is None else state
+        if self._widget.accumulateHistCheck.isChecked() and state['_pooledLifetimes']:
+            return state['_pooledLifetimes'][0]
+        render = state['_lastRender']
         if render is None or render[1] is None:
-            widget.updateLifetimeHistogram(np.zeros(0))
+            return np.zeros(0)
+        return np.asarray(render[1]).ravel()
+
+    def _renderHistogram(self):
+        self._widget.updateLifetimeHistogram(self._histogramValues(), detector=self._detectorName)
+
+    def _onShowAllToggled(self, on: bool):
+        """Show all detectors: draw the selected detector's curves (which
+        the widget now takes as overlay curves) and every other's from its
+        cache. Off: the widget has restored the single-detector plots; they
+        are drawn again from the same data."""
+        self._widget.ensureOverlayCurves(list(self._detectors))
+        self._drawDecay()
+        self._renderHistogram()
+        self._renderOverlayOthers()
+
+    def _renderOverlayOthers(self):
+        """The other detectors' decay and histogram curves, from their caches
+        (nothing unless "Show all detectors" is on)."""
+        widget = self._widget
+        if not widget.isShowAll():
             return
-        widget.updateLifetimeHistogram(np.asarray(render[1]).ravel())
+        for name in self._detectors:
+            if name == self._detectorName:
+                continue
+            state = self._cache[name]
+            decay = state['_lastDecay']
+            if decay is None:
+                widget.updateOverlayDecay(name, np.zeros(0), np.zeros(0))
+            else:
+                widget.updateOverlayDecay(name, decay['t'], decay['counts'])
+            widget.updateOverlayHistogram(name, self._histogramValues(state))
 
     # ------------------------------------------------------------------ #
     # Viewer layers                                                        #
@@ -1317,9 +1452,10 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                     f'Lifetime worker {worker.name} is still running after '
                     f'{self.CLOSE_JOIN_S:g} s; the Time Tagger must not be freed under it'
                 )
-        if self._connectedDetector is not None:
+        for name, slot in list(self._productSlots.items()):
             try:
-                self._connectedDetector.sigTimeResolvedProducts.disconnect(self._onLiveProducts)
+                self._detectors[name].sigTimeResolvedProducts.disconnect(slot)
             except Exception:
                 pass
+        self._productSlots.clear()
         return drained

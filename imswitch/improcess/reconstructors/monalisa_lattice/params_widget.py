@@ -109,6 +109,12 @@ class MonalisaLatticeParamsWidget(QtWidgets.QWidget):
             ]},
         ]
         self.p = Parameter.create(name="params", type="group", children=params)
+        # The camera pixel follows each selected input until the user types one.
+        self._pixel_tip = self.p.param("Scan").param("Camera pixel").opts.get("tip", "")
+        self._pixel_override = False
+        self._setting_pixel = False
+        self._pixel_file_nm = None
+        self.p.param("Scan").param("Camera pixel").sigValueChanged.connect(self._pixel_edited)
         self.tree = ParameterTree(showHeader=False)
         self.tree.setParameters(self.p, showTop=False)
 
@@ -156,13 +162,58 @@ class MonalisaLatticeParamsWidget(QtWidgets.QWidget):
             "pinhole_stack": bool(outputs.param("Pinhole stack (sanity check)").value()),
         }
 
-    def load_from_attrs(self, attrs: dict, data_obj=None) -> None:
-        """Show what the selected recording says about its scan.
+    def _pixel_edited(self, *_):
+        if not self._setting_pixel:
+            self._pixel_override = True
+            self._show_pixel_hint()
 
-        Called by the main view when a recording is selected. It changes no
-        parameter: what the user has set stays set.
+    def _show_pixel_hint(self) -> None:
+        param = self.p.param("Scan").param("Camera pixel")
+        if self._pixel_override:
+            note = (f"Set by you; the file says {self._pixel_file_nm:g} nm." if self._pixel_file_nm is not None
+                    else "Set by you; the file gives none.")
+        elif self._pixel_file_nm is not None:
+            note = f"From the file: {self._pixel_file_nm:g} nm."
+        else:
+            note = "The file gives none: " + self._pixel_tip
+        param.setOpts(tip=f"{note}\n{self._pixel_tip}")
+
+    def pixel_size_is_edited(self) -> bool:
+        """True when the user typed the camera pixel: it stays when another
+        recording is selected and is what the run uses."""
+        return self._pixel_override
+
+    def reset_pixel_size_to_file(self) -> None:
+        self._pixel_override = False
+        self._apply_pixel_from_file()
+
+    def _apply_pixel_from_file(self) -> None:
+        self._setting_pixel = True
+        try:
+            self.p.param("Scan").param("Camera pixel").setValue(
+                self._pixel_file_nm if self._pixel_file_nm is not None else DEFAULT_PARAMS["pixel_size_nm"])
+        finally:
+            self._setting_pixel = False
+        self._show_pixel_hint()
+
+    def load_from_attrs(self, attrs: dict, data_obj=None) -> None:
+        """Show what the selected recording says about itself.
+
+        Called by the main view when a recording is selected. The camera pixel
+        follows the input's ``pixel_size_nm`` (what an earlier step such as a
+        deskew wrote; a recording's nominal pixel is not used) until the user
+        types one; 0 remains "from the lattice" when the input gives none.
+        Nothing else is changed: what the user has set
+        stays set.
         """
+        from imswitch.improcess.reconstructors.input_metadata import pixel_size_from_attrs
+
         self.p.param("Recording").setValue(describe_recording(attrs, data_obj))
+        self._pixel_file_nm, _source = pixel_size_from_attrs(attrs, result_only=True)
+        if not self._pixel_override:
+            self._apply_pixel_from_file()
+        else:
+            self._show_pixel_hint()
 
     def setPreviewStatus(self, text: str) -> None:
         """Say what the preview found, or why it shows nothing."""

@@ -7,6 +7,7 @@ import json
 import re
 
 from qtpy import QtCore, QtWidgets
+from imswitch.improcess.reconstructors.follow_input import FollowsInput
 
 from .collapsible_section import CompactSection
 from .advanced_settings import AdvancedReconstructionDialog
@@ -205,12 +206,18 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "background": str(values["background"]),
         }
 
+        # The pixel size follows each selected input until the user types one
+        # (then it is theirs, and the panel says what the file would have given).
+        self._pixel = FollowsInput(float(values["pixel_size_nm"]), label="Pixel size", unit="nm")
+        self._setting_pixel = False
+
         self._build_ui(values)
         self._connect_signals()
         if self._registry is not None:
             self._registry.add_listener(self._registry_changed)
             self.destroyed.connect(lambda *_: self._registry.remove_listener(self._registry_changed))
         self._refresh_registry_controls(clear_selection=True)
+        self._update_pixel_hint()
         self._update_ui()
         QtCore.QTimer.singleShot(0, self._offer_recovery_if_needed)
 
@@ -307,6 +314,10 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self.advancedButton.setToolTip("Advanced settings")
         modeRow.addWidget(self.advancedButton)
         root.addLayout(modeRow)
+        self.pixelHint = QtWidgets.QLabel("")
+        self.pixelHint.setWordWrap(True)
+        self.pixelHint.setStyleSheet("color: palette(mid); font-size: 9pt; padding: 0px 4px;")
+        root.addWidget(self.pixelHint)
 
         # Localization -------------------------------------------------------
         self.localizationBox, loc, self.localizationHeader, self.localizationDetailsWidget = (
@@ -799,9 +810,50 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self._advanced_values["device"] = str(self._combo_data(self.legacyDeviceCombo))
 
     def _legacy_pixel_size_changed(self, value):
-        if self._applying_preset:
+        if self._applying_preset or self._setting_pixel:
             return
         self._advanced_values["pixel_size_nm"] = float(value)
+        self._pixel.mark_edited()
+        self._update_pixel_hint()
+
+    # ------------------------------------------------------------ pixel size
+    def pixel_size_is_edited(self) -> bool:
+        """True when the user typed the pixel size: it then stays when another
+        input is selected and is the value the run uses."""
+        return self._pixel.edited
+
+    def pixel_hint_text(self) -> str:
+        """Where the shown pixel size comes from, in one line."""
+        return self._pixel.hint(float(self._advanced_values["pixel_size_nm"]), reset_hint="Reset in Settings…")
+
+    def _update_pixel_hint(self) -> None:
+        text = self.pixel_hint_text()
+        self.pixelHint.setText(text)
+        self.legacyPixelSizeSpin.setToolTip(
+            "Camera pixel size used to convert the PSF FWHM to DLL pixel units.\n" + text
+        )
+
+    def _set_pixel_size(self, value_nm: float) -> None:
+        self._setting_pixel = True
+        try:
+            self._advanced_values["pixel_size_nm"] = float(value_nm)
+            self.legacyPixelSizeSpin.setValue(float(value_nm))
+        finally:
+            self._setting_pixel = False
+
+    def reset_pixel_size_to_file(self) -> None:
+        """Hand the pixel size back to the file (or the default when it gives none)."""
+        self._set_pixel_size(self._pixel.reset())
+        self._update_pixel_hint()
+
+    def _follow_input_pixel_size(self, attrs: dict, data_obj=None) -> None:
+        from imswitch.improcess.reconstructors.input_metadata import pixel_size_for_input
+
+        # The function a headless run uses too: the panel shows what a run would use.
+        shown = self._pixel.follow(*pixel_size_for_input(data_obj, attrs))
+        if shown is not None:
+            self._set_pixel_size(shown)
+        self._update_pixel_hint()
 
     def _update_ui(self) -> None:
         mode = self._mode_value()
@@ -1077,10 +1129,19 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             self._advanced_values, self, localization=localization,
             localization_settings=self._localization_settings,
             dll_equivalent=self._mode_value() == PRESET_DLL,
+            pixel_hint=self.pixel_hint_text(),
+            pixel_reset_nm=self._pixel.target,
         )
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
             return
         self._advanced_values.update(dialog.values())
+        shown = self._advanced_values["pixel_size_nm"]
+        if dialog.pixel_reset_requested and shown == self._pixel.target:
+            self._pixel.edited = False
+        elif shown != before["pixel_size_nm"]:
+            self._pixel.mark_edited()
+        self._set_pixel_size(shown)
+        self._update_pixel_hint()
         self._localization_settings = dialog.localization_settings()
         if self._localization_settings != previous_localization_settings:
             self.clear_auto_localization("Localization settings changed — localizing…")
@@ -2409,24 +2470,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             if source and current and source != current:
                 self.clear_auto_localization("Auto localization pending…")
 
-        pixel_nm = None
-        for key in ("monalisa:camera_pixel_nm", "camera_pixel_nm"):
-            try:
-                value = float(attrs.get(key, 0))
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                pixel_nm = value
-                break
-        if pixel_nm is None:
-            try:
-                physical_um = float(attrs.get("ome:PhysicalSizeX", 0))
-            except (TypeError, ValueError):
-                physical_um = 0.0
-            if physical_um > 0:
-                pixel_nm = 1000.0 * physical_um
-        if pixel_nm is not None:
-            self._advanced_values["pixel_size_nm"] = float(pixel_nm)
+        self._follow_input_pixel_size(attrs, data_obj)
 
         embedded = attrs.get("monalisa_calibration")
         if isinstance(embedded, str):

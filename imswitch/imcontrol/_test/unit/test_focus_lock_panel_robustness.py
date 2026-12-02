@@ -16,6 +16,9 @@ def test_panel_shows_state_reason_and_edits_settings(qtbot):
                                  dataclasses.asdict(flq.RelockLimits()), storedAvailable=False)
     assert emitted == [], 'showing the controller values does not echo them back'
     assert not widget.reengageButton.isEnabled()
+    assert widget.relockCorrelationEdit.value() == 0.7
+    widget.relockCorrelationEdit.setValue(0.0)
+    assert emitted[-1]['minCorrelation'] == 0.0
     widget.relockStepEdit.setValue(0.25)
     assert emitted and emitted[-1]['maxStepUm'] == 0.25
     widget.setLockState('holding')
@@ -51,7 +54,8 @@ def _settingsWidgets(widget):
     return (widget.goodFramesEdit, widget.holdTimeoutEdit, widget.badFramesEdit,
             widget.maxJumpEdit, widget.holdOnImageBox, widget.relockStepEdit,
             widget.relockExcursionEdit, widget.relockTolEdit, widget.relockTimeoutEdit,
-            widget.searchBox, widget.searchRangeEdit, widget.reengageButton)
+            widget.relockCorrelationEdit, widget.searchBox, widget.searchRangeEdit,
+            widget.reengageButton)
 
 
 def _setupOnceWidgets(widget):
@@ -76,7 +80,7 @@ def test_set_up_once_controls_are_behind_the_gear_not_on_the_main_panel(qtbot):
         assert not widget.settingsDialog.isAncestorOf(control)
 
 
-def test_the_gear_opens_one_settings_window_with_three_groups(qtbot):
+def test_the_gear_opens_one_settings_window_with_four_groups(qtbot):
     widget = _shown(qtbot)
     widget.focusActuatorButton.click()
     assert widget.settingsDialog.isVisible() and widget.robustnessExpanded()
@@ -84,12 +88,16 @@ def test_the_gear_opens_one_settings_window_with_three_groups(qtbot):
     for control in _settingsWidgets(widget) + _setupOnceWidgets(widget):
         assert control.isVisible()
     groups = {box.title(): box for box in widget.settingsDialog.findChildren(QtWidgets.QGroupBox)}
-    assert set(groups) == {'Calibration', 'Hold and relock', 'Options'}
+    assert set(groups) == {'Calibration', 'Hold and relock', 'Planned recovery (experimental)', 'Options'}
     for control in (widget.calibFromEdit, widget.calibToEdit, widget.focusCalibButton,
                     widget.calibCurveButton, widget.calibrationDisplay):
         assert groups['Calibration'].isAncestorOf(control)
     for control in _settingsWidgets(widget):
         assert groups['Hold and relock'].isAncestorOf(control)
+    for control in (widget.recoveryBox, widget.recoveryAutoBox, widget.recoveryStepEdit,
+                    widget.recoveryMaxStepsEdit, widget.recoveryMaxAttemptsEdit,
+                    widget.recoveryToleranceEdit):
+        assert groups['Planned recovery (experimental)'].isAncestorOf(control)
     assert groups['Options'].isAncestorOf(widget.twoFociBox)
     # the gear's old menu entry is a button of the Options group and still triggers the action
     fired = []
@@ -254,6 +262,8 @@ def _roundTrip(ctrl, widget):
     widget.badFramesEdit.setValue(4)
     widget.maxJumpEdit.setValue(0.4)
     widget.holdOnImageBox.setChecked(True)
+    widget.relockCorrelationEdit.setValue(0.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
     settings = ctrl._lockEngine().supervisorSettings
     assert (settings.badFramesToHold, settings.maxJumpUm, settings.holdOnImageChange) == (4, 0.4, True)
     assert ctrl._lockEngine().thresholds.maxJumpPx == 4.0       # 0.4 µm x 10 px/µm
@@ -300,3 +310,67 @@ def test_the_control_layout_does_not_flip_at_its_threshold():
         for width in (threshold + 8, threshold - 8) * 3:
             panel._controlsWide = wants(panel, width)
             assert panel._controlsWide is start
+
+
+def test_actuator_position_row_stays_visible_and_fits_narrow_dock(qtbot):
+    widget = _shown(qtbot, 420, 900)
+    assert widget.actuatorPositionLabel.isVisible()
+    assert widget.actuatorResetButton.isVisible()
+    assert not widget.actuatorResetButton.isEnabled()
+    widget.setActuatorPosition('FocusPiezoDAC', 'Z', 12.345)
+    assert 'FocusPiezoDAC (Z)' in widget.actuatorPositionLabel.text()
+    assert '12.35 µm' in widget.actuatorPositionLabel.text()
+    widget.setActuatorResetState(10., None)
+    assert widget.actuatorResetButton.isEnabled()
+    assert '10.00 µm' in widget.actuatorResetButton.toolTip()
+    widget.setActuatorResetState(10., 'Unlock focus first.')
+    assert not widget.actuatorResetButton.isEnabled()
+    assert widget.actuatorResetButton.toolTip() == 'Unlock focus first.'
+    widget.setActuatorPosition('LongFocusActuatorNameForNarrowDock', 'Z', None)
+    assert widget.minimumSizeHint().width() <= 335
+
+
+def test_directed_recovery_settings_are_editable_and_sync_without_echo(qtbot):
+    widget = FocusLockWidget(options=None)
+    qtbot.addWidget(widget)
+    emitted = []
+    widget.sigRobustnessSettingsChanged.connect(emitted.append)
+    hold = dataclasses.asdict(flq.SupervisorSettings())
+    limits = dataclasses.asdict(flq.RelockLimits())
+    widget.setRobustnessSettings(hold, limits)
+    assert not emitted and not widget.recoveryBox.isChecked()
+    assert not widget.recoveryStepEdit.isEnabled()
+    assert not widget.recoveryAutoBox.isEnabled()
+    assert widget.recoveryToleranceEdit.value() == 10.
+    widget.recoveryBox.setChecked(True)
+    widget.recoveryStepEdit.setValue(.25)
+    widget.recoveryMaxStepsEdit.setValue(12)
+    assert widget.recoveryMaxAttemptsEdit.value() == 3
+    widget.recoveryMaxAttemptsEdit.setValue(4)
+    widget.recoveryToleranceEdit.setValue(15.)
+    widget.recoveryAutoBox.setChecked(True)
+    assert emitted[-1]['recoveryEnabled']
+    assert emitted[-1]['recoveryStepUm'] == .25
+    assert emitted[-1]['recoveryMaxSteps'] == 12
+    assert emitted[-1]['recoveryMaxAttempts'] == 4
+    assert emitted[-1]['recoveryTolerancePercent'] == 15.
+    assert emitted[-1]['recoveryAutoAfterHold']
+    emitted.clear()
+    widget.setRobustnessSettings(hold, dict(limits, recoveryEnabled=True,
+                                           recoveryStepUm=.4, recoveryMaxSteps=6, recoveryMaxAttempts=2))
+    assert not emitted and widget.recoveryStepEdit.value() == .4
+    assert widget.recoveryMaxStepsEdit.value() == 6
+    assert widget.recoveryMaxAttemptsEdit.value() == 2
+    assert widget.recoveryToleranceEdit.value() == 10.
+    assert not widget.recoveryAutoBox.isChecked()
+
+
+def test_clear_lock_is_available_only_when_holding_or_lost(qtbot):
+    widget = _shown(qtbot, 420, 900)
+    assert widget.clearLockButton.isVisible()
+    assert not widget.settingsDialog.isAncestorOf(widget.clearLockButton)
+    for state in ('unlocked', 'locked', 'holding', 'lost', 'paused', 'relocking',
+                  'suspended', 'reacquiring', 'reacquire-failed', 'unlocked'):
+        widget.setLockState(state)
+        assert widget.clearLockButton.isEnabled() == (state in ('holding', 'lost'))
+    assert widget.minimumSizeHint().width() <= 335

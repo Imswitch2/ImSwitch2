@@ -314,3 +314,117 @@ def test_a_step_of_the_spot_is_followed_and_the_lock_continues(rig):
     assert set(states) == {'locked'}, 'never holding'
     assert rig.z != zBefore, 'the lock continues correcting at the new position'
     assert not engine.lost and engine.supervisor.badCount == 0
+
+
+def test_relock_correlation_setting_persists_and_legacy_api_keeps_it(rig, monkeypatch):
+    rig.lock()
+    ctrl = rig.ctrl
+    ctrl.setFocusLockRelockLimits(minCorrelation=0.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
+    ctrl.setFocusLockRelockLimits(0.25, 2.0, 0.8, 8.0, False, 1.0)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
+    fresh = Rig(monkeypatch, calibrated=False)
+    fresh.ctrl._loadStoredLockSettings()
+    assert fresh.ctrl._lockEngine().limits.minCorrelation == 0.0
+    with pytest.raises(ValueError, match='minCorrelation'):
+        ctrl.setFocusLockRelockLimits(minCorrelation=-0.1)
+    assert ctrl._lockEngine().limits.minCorrelation == 0.0
+
+
+def test_directed_recovery_runtime_api_and_persistence(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=-40.)
+    rig.lock()
+    ctrl = rig.ctrl
+    ctrl.setFocusLockRelockLimits(1., 7., 1., 10., False, 2., minCorrelation=0.,
+                                 recoveryEnabled=True, recoveryStepUm=.5, recoveryMaxSteps=8, recoveryMaxAttempts=4,
+                                 recoveryTolerancePercent=12.5, recoveryAutoAfterHold=True)
+    fresh = Rig(monkeypatch, calibrated=False)
+    fresh.ctrl._loadStoredLockSettings()
+    assert fresh.ctrl._lockEngine().limits.recoveryEnabled
+    assert fresh.ctrl._lockEngine().limits.recoveryStepUm == .5
+    assert fresh.ctrl._lockEngine().limits.recoveryMaxSteps == 8
+    assert fresh.ctrl._lockEngine().limits.recoveryMaxAttempts == 4
+    assert fresh.ctrl._lockEngine().limits.recoveryTolerancePercent == 12.5
+    assert fresh.ctrl._lockEngine().limits.recoveryAutoAfterHold
+    # The legacy API call must not discard the new options.
+    ctrl.setFocusLockRelockLimits(1., 7., 1., 10., False, 2.)
+    assert ctrl._lockEngine().limits.recoveryEnabled
+    assert ctrl._lockEngine().limits.recoveryMaxAttempts == 4
+    assert ctrl._lockEngine().limits.minCorrelation == 0.
+
+
+
+def test_auto_recovery_controller_relocks_after_hold_timeout(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=40.)
+    engine = rig.lock()
+    engine.setHoldSettings(5, .5)
+    rig.ctrl.setFocusLockRelockLimits(1., 7., 1., 10., minCorrelation=0.,
+        recoveryEnabled=True, recoveryAutoAfterHold=True, recoveryMaxSteps=10)
+    rig.zFocus += 3.4  # spot near row 14, clipped
+    states = rig.frames(65)
+    assert 'holding' in states and 'relocking' in states
+    assert states[-1] == 'locked'
+    assert engine.relockDiagnostics()['trigger'] == 'hold timeout'
+    assert abs(rig.spotRow() - rig.row0) < 1.5
+
+
+def test_auto_recovery_controller_never_starts_while_paused(monkeypatch):
+    rig = Rig(monkeypatch, pxPerUm=40.)
+    engine = rig.lock()
+    engine.limits.recoveryEnabled = engine.limits.recoveryAutoAfterHold = True
+    engine.setHoldSettings(5, .5)
+    engine.pause()
+    rig.zFocus += 3.4
+    z = rig.z
+    assert set(rig.frames(20)) == {'paused'}
+    assert rig.z == z
+
+
+def test_nonblocking_relock_times_out_without_camera_estimates(rig):
+    engine = rig.lock()
+    engine.beginRelock(rig.clock.t, timeoutS=.5, trigger='hold timeout')
+    rig.clock.t += 1.
+    # Previous OneShot has already been consumed; update receives no estimate.
+    FocusLockController.update(rig.ctrl)
+    assert rig.state() == 'lost'
+    assert engine.relockDiagnostics()['finalReason'] == 'relock timed out'
+
+
+@pytest.mark.parametrize('state', ['holding', 'lost'])
+def test_clear_lock_forgets_setpoint_and_saved_reference_without_moving(rig, state):
+    engine = rig.lock()
+    engine.setHoldSettings(5, .5)
+    rig.frames(2 if state == 'holding' else 10, amp=0)
+    assert rig.state() == state
+    ctrl = rig.ctrl
+    z, moves = rig.z, list(rig.moves)
+    # The current actuator's settings must be retained, and other entries untouched.
+    flq.save_lock_state('sim-setup', 'other', {'setPoint': 42.})
+    ctrl._widget.focusLockGraph.lineLock = object()
+    ctrl._onClearLockClicked()
+    assert rig.state() == 'unlocked'
+    assert not ctrl._widget.lockButton.isChecked()
+    assert ctrl._widget.lockButton.label == 'Lock'
+    assert ctrl._widget.focusLockGraph.lineLock is None
+    assert not ctrl._widget.quality[-1]['reasons']
+    assert engine.setPoint is None and engine.reference is None
+    assert engine.pxPerUm == rig.pxPerUm
+    assert ctrl.__dict__.get('pi') is None and ctrl.lockPosition is None
+    assert not ctrl._storedLockAvailable
+    saved = flq.load_lock_state('sim-setup', 'Z')
+    assert saved['setPoint'] is None and saved['reference'] is None
+    assert saved['pxPerUm'] == rig.pxPerUm and saved['hold']['holdTimeoutS'] == .5
+    assert flq.load_lock_state('sim-setup', 'other')['setPoint'] == 42.
+    with pytest.raises(RuntimeError, match='no stored setpoint'):
+        ctrl.reengagePreviousFocusLock()
+    assert set(rig.frames(10)) == {'unlocked'}
+    assert rig.z == z and rig.moves == moves
+    rig.lock()
+    assert rig.state() == 'locked' and engine.setPoint is not None
+
+
+def test_clear_lock_action_does_not_clear_active_lock(rig):
+    engine = rig.lock()
+    setpoint = engine.setPoint
+    rig.ctrl._onClearLockClicked()
+    assert rig.state() == 'locked' and engine.setPoint == setpoint

@@ -129,6 +129,7 @@ def run_default(reconstructor, selection: SeriesSelection, source, context, prog
     info = selection.info
     total = len(selection.process)
     per_index: dict[int, Any] = {}
+    member_attrs: dict[int, dict] = {}
     held: list = []
     iterated = None
     what = getattr(reconstructor, "name", None) or getattr(reconstructor, "id", "reconstruction")
@@ -141,6 +142,7 @@ def run_default(reconstructor, selection: SeriesSelection, source, context, prog
             and info.kind != series_model.KIND_TILING_TIMELAPSE
         )
         opened = source if reuse else open_member(info, member)
+        member_attrs[position] = _attrs_of(opened)
         try:
             result, extra = reconstruct_one(opened, _member_context(context, number, total))
         except Exception as exc:
@@ -184,7 +186,15 @@ def run_default(reconstructor, selection: SeriesSelection, source, context, prog
         results, selection, name=name, stack_hook=stack if callable(stack) else None,
         extra_metadata={"member_iterated_over": iterated} if iterated else None,
     )
-    return stacked, series_extra(selection, iterated)
+    return stacked, series_extra(selection, iterated, member_attrs=member_attrs, anchor=source)
+
+
+def _attrs_of(data_obj) -> dict | None:
+    """A member's attributes as ImProcess reads them; ``None`` if they cannot be read."""
+    try:
+        return dict(getattr(data_obj, "attrs", None) or {})
+    except Exception:  # noqa: BLE001 - a member whose attributes fail is simply not described
+        return None
 
 
 def _materialize(result) -> bool:
@@ -201,12 +211,46 @@ def _materialize(result) -> bool:
         return False
 
 
-def series_extra(selection: SeriesSelection, iterated: dict | None = None) -> dict:
-    """The provenance node's extra keys for a run over ``selection``."""
+def series_extra(selection: SeriesSelection, iterated: dict | None = None, *,
+                 member_attrs: dict | None = None, anchor=None) -> dict:
+    """The provenance node's extra keys for a run over ``selection``.
+
+    ``member_attrs`` (position -> the attributes the run read from that
+    member) is recorded per member as what differs from the attributes of
+    ``anchor``, the source the step was bound to, whose source node carries
+    them in full: ``attrs_changed`` (encoded losslessly) and
+    ``attrs_removed``. A member the run did not open has neither.
+    :func:`~imswitch.improcess.model.provenance.source_metadata` rebuilds each
+    member's attributes from them.
+    """
     extra = {"series": describe_selection(selection)}
     if iterated:
         extra["series"]["member_iterated_over"] = iterated
+    if member_attrs:
+        _record_member_attrs(extra["series"], selection, member_attrs, _attrs_of(anchor) or {})
     return extra
+
+
+def _record_member_attrs(record: dict, selection: SeriesSelection, member_attrs: dict, anchor_attrs: dict) -> None:
+    from imswitch.improcess.model.provenance import _encoded_text, encode_metadata
+
+    try:
+        anchor_text = {key: _encoded_text(value) for key, value in anchor_attrs.items()}
+    except Exception:  # noqa: BLE001 - metadata is never a reason to lose the run
+        return
+    for position, entry in zip(selection.positions, record.get("members") or []):
+        attrs = member_attrs.get(position)
+        if attrs is None:
+            continue
+        try:
+            changed = {key: value for key, value in attrs.items()
+                       if key not in anchor_text or anchor_text[key] != _encoded_text(value)}
+            entry["attrs_changed"] = encode_metadata(changed)
+            entry["attrs_removed"] = sorted(str(key) for key in anchor_attrs if key not in attrs)
+        except Exception:  # noqa: BLE001
+            entry.pop("attrs_changed", None)
+            entry.pop("attrs_removed", None)
+    record["members_attrs_relative_to"] = "source"
 
 
 def run_own(reconstructor, selection: SeriesSelection, source, params, context, progress, cancel):
