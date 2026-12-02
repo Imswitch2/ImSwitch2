@@ -18,7 +18,10 @@ from dataclasses import dataclass, field
 
 from imswitch.imcommon.model.kinds import ANY_KIND, RECORDING_KIND, RESULT_KINDS, UNKNOWN_KIND
 from imswitch.imcommon.model.workflow.steps import (
+    CARRY_PORT,
+    CARRY_REF,
     DEFAULT_PORT,
+    ITEM_REF,
     SOURCE_PORT,
     Consolidate,
     Fold,
@@ -176,7 +179,11 @@ def _summary(document, step, entry) -> tuple[tuple[str, ...], tuple[str, ...]]:
         chain = " → ".join(item.id for item in step.body)
         lines = (f"each {step.over}: {chain}", f"output {step.output}")
         if isinstance(step, Fold):
-            lines += (f"carries {step.carry.get('next')}",)
+            # What is handed from one index to the next, and what it starts as.
+            init = step.carry.get("init")
+            first = "the first slice" if init == ITEM_REF else (init or "nothing (set carry.init)")
+            nxt = step.carry.get("next")
+            lines += (f"carries {'$carry unchanged' if nxt == CARRY_REF else nxt} → $carry, first {first}",)
         return lines, ()
     params = dict(getattr(step, "params", {}) or {})
     descriptor = _descriptor(document, step)
@@ -280,6 +287,11 @@ def _outputs(document, step, kind: str, kinds=None) -> tuple[OutputSlot, ...]:
         return ()
     if isinstance(step, Source):
         return (OutputSlot(SOURCE_PORT, step.id, "", kind),)
+    if isinstance(step, Fold):
+        # ``out`` as a map's, and the last carried value beside it.
+        carry_kind = (kinds or {}).get(f"{step.id}.{CARRY_PORT}")
+        return (OutputSlot(DEFAULT_PORT, step.id, "", kind),
+                OutputSlot(CARRY_PORT, f"{step.id}.{CARRY_PORT}", CARRY_PORT, carry_kind or UNKNOWN_KIND))
     if isinstance(step, (Reconstruct, Consolidate, Map)):
         return (OutputSlot(DEFAULT_PORT, step.id, "", kind),)
     descriptor = _descriptor(document, step)
@@ -371,10 +383,14 @@ def _inputs(document, step, kinds) -> tuple[InputSlot, ...]:
     def code(index):
         return code_name(index) if python else ""
 
+    init = step.init_ref if isinstance(step, Fold) else None
     slots = []
     for index, ref in enumerate(refs):
         label = ref.port if ref.port and ref.port not in (DEFAULT_PORT, SOURCE_PORT) else ""
-        slots.append(InputSlot(index, ref, label, kinds.get(ref.step, UNKNOWN_KIND), code=code(index)))
+        if init is not None and index > 0 and str(ref) == str(init):
+            label = "carry.init"            # what $carry starts as
+        kind = kinds.get(f"{ref.step}.{ref.port}") if ref.port else None
+        slots.append(InputSlot(index, ref, label, kind or kinds.get(ref.step, UNKNOWN_KIND), code=code(index)))
     entry = document.entry_for(step)
     needed = 1
     if isinstance(step, Process) and entry is not None:
@@ -433,7 +449,7 @@ _STEP_WORDS = {
     "save": "Writes one result to a file",
     "consolidate": "Merges several reconstructions of one kind into one",
     "map": "Runs its steps once per index of an axis and stacks the outputs",
-    "fold": "Like a map, carrying a value from one index to the next (not runnable yet)",
+    "fold": "Like a map, handing a value from one index to the next ($carry); indices run in order",
 }
 
 

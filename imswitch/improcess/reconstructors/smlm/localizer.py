@@ -105,6 +105,40 @@ def source_pixel_size_nm(data_obj: Any) -> float | None:
     return x_nm
 
 
+def resolve_pixel_size_nm(data_obj: Any, params: dict) -> tuple[float, dict]:
+    """``(nm, how it was decided)``: the one place that decides which pixel size
+    an SMLM run localizes with. The parameter panel calls this too, so what it
+    shows is what runs.
+
+    A pixel size written in ``params`` (typed under "Enter below", or in a
+    workflow step) is used as written; where the recording declares a
+    different one, that is recorded as ``pixel_size_nm_file``. Left out, the
+    recording's own calibration is used, and a recording that declares none
+    gets 1 nm (coordinates in camera pixels), marked ``pixel_size_assumed``.
+    An anisotropic calibration is refused unless a pixel size is written.
+    """
+    manual = params.get("pixel_size_nm")
+    manual = float(manual) if manual else None
+    try:
+        recorded = source_pixel_size_nm(data_obj)
+    except AnisotropicPixelSize:
+        # A pixel size the user typed is a deliberate answer to exactly
+        # this question, so it settles it. Without one there is nothing to
+        # localize with, and guessing an axis would be the silent wrong
+        # answer this refusal exists to prevent.
+        if manual is None:
+            raise
+        return manual, {"pixel_size_source": "manual-anisotropic-source"}
+    if manual is not None:
+        calibration = {"pixel_size_source": "manual"}
+        if recorded is not None and abs(manual - recorded) > 1e-9:
+            calibration["pixel_size_nm_file"] = recorded
+        return manual, calibration
+    if recorded is not None:
+        return recorded, {"pixel_size_source": "source"}
+    return 1.0, {"pixel_size_source": "assumed", "pixel_size_assumed": True}
+
+
 def non_frame_loops(layout: Any) -> tuple:
     """Acquisition loops that are not a chronological frame axis."""
     if layout is None or layout.payload_kind != PAYLOAD_DETECTOR_FRAME_STREAM:
@@ -424,25 +458,8 @@ class SmlmLocalizer(StreamingReconstructor):
 
     @staticmethod
     def _pixel_size_nm(data_obj: "DataObj", params: dict) -> tuple[float, dict]:
-        """Prefer the source's own calibration; record which one was used."""
-        manual = params.get("pixel_size_nm")
-        manual = float(manual) if manual else None
-        try:
-            recorded = source_pixel_size_nm(data_obj)
-        except AnisotropicPixelSize:
-            # A pixel size the user typed is a deliberate answer to exactly
-            # this question, so it settles it. Without one there is nothing to
-            # localize with, and guessing an axis would be the silent wrong
-            # answer this refusal exists to prevent.
-            if manual is None:
-                raise
-            return manual, {"pixel_size_source": "manual-anisotropic-source"}
-        if recorded is not None:
-            calibration = {"pixel_size_source": "source"}
-            if manual is not None and abs(manual - recorded) > 1e-9:
-                calibration["pixel_size_nm_manual"] = manual
-            return recorded, calibration
-        return (manual or 1.0), {"pixel_size_source": "manual"}
+        """The pixel size a run uses; see :func:`resolve_pixel_size_nm`."""
+        return resolve_pixel_size_nm(data_obj, params)
 
     @staticmethod
     def _load_frames(data_obj: "DataObj") -> tuple[np.ndarray, tuple[int, int] | None]:
@@ -463,4 +480,5 @@ __all__ = [
     "iter_frames",
     "localize_stack",
     "preview_pixel_size_nm",
+    "resolve_pixel_size_nm",
 ]

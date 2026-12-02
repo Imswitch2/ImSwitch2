@@ -3,8 +3,9 @@
 A map over T of (SNOUTY deskew -> crop) gives the same as auto-indexed
 SNOUTY followed by the crop; its body round-trips through a file with
 ``$item`` as written; the provenance records the body once with
-``iterated_over``, and a replay maps again. A ``fold`` loads, validates and
-saves, and refuses to run.
+``iterated_over``, and a replay maps again. The ``fold`` (a map whose
+indices hand a value on) is covered in ``test_workflow_fold.py``; here only
+that it loads beside a map and round-trips.
 """
 
 import os
@@ -203,33 +204,27 @@ def test_a_replayed_map_points_its_broadcast_at_the_replayed_steps(registry, tmp
         np.testing.assert_allclose(np.asarray(again.result(step.id).data), original, rtol=1e-6)
 
 
-# -- fold: designed, not run --------------------------------------------------------
+# -- fold: loads beside a map (the rest is in test_workflow_fold.py) ----------------
 
 FOLD = {
     "step": "fold", "id": "drift", "input": "reshape", "over": "T",
     "body": [{"step": "process", "id": "p", "processor": "python", "params": {"code": CROP},
               "inputs": ["$item"]}],
-    "carry": {"init": None, "next": "p"},
+    "carry": {"init": "$item", "next": "p"},
 }
 
 
 def test_a_fold_loads_validates_and_round_trips(registry, tmp_path):
     raw, _ = side_by_side(tmp_path / "raw.h5")
     fold = step_from_dict(dict(FOLD))
-    assert isinstance(fold, Fold) and fold.carry == {"init": None, "next": "p"}
+    assert isinstance(fold, Fold) and fold.carry == {"init": "$item", "next": "p"}
     assert step_from_dict(fold.to_dict()).to_dict() == fold.to_dict()
     assert validate(Workflow("f", [*head(raw), fold]), registry) == []
 
 
 def test_a_fold_needs_a_next(registry):
     with pytest.raises(WorkflowError, match="carry needs 'next'"):
-        step_from_dict({**FOLD, "carry": {"init": None}})
-
-
-def test_running_a_fold_is_refused_clearly(registry, tmp_path):
-    raw, _ = side_by_side(tmp_path / "raw.h5")
-    with pytest.raises(RunError, match="designed .* cannot run yet"):
-        run(Workflow("f", [*head(raw), step_from_dict(dict(FOLD))]), registry=registry, out_dir=tmp_path)
+        step_from_dict({**FOLD, "carry": {"init": "$item"}})
 
 
 # -- the editor ------------------------------------------------------------------------

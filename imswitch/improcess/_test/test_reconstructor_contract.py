@@ -120,6 +120,17 @@ def test_a_file_reading_reconstructor_refuses_a_result_the_same_way_everywhere(p
     issues = validate(workflow, REGISTRY)
     assert [i.message for i in issues if i.step == "rec" and "recording file" in i.message] == [message]
     assert not [i for i in issues if i.step == "direct" and "recording file" in i.message]
+    # ... nor in a body: a map's $item and a fold's $carry are slices and results, never a recording
+    from imswitch.improcess.workflows.steps import step_from_dict
+
+    for loop in ({"step": "map"}, {"step": "fold", "carry": {"init": "$item", "next": "$carry"}}):
+        for read in (("$item", "$carry") if loop["step"] == "fold" else ("$item",)):
+            looped = Workflow("l", [*workflow.steps[:2], step_from_dict({
+                **loop, "id": "loop", "input": "view", "over": "Z",
+                "body": [{"step": "reconstruct", "id": "inner", "reconstructor": plugin_id, "inputs": [read]}],
+            })])
+            assert [i.message for i in validate(looped, REGISTRY) if "recording file" in i.message] == [
+                f"in the body, inner: {message}"], (loop["step"], read)
     # 3. the editor: no cable, no quick-add offer
     document = WorkflowDocument(workflow, catalog=build_catalog(REGISTRY))
     assert not can_feed(document, "py", "rec") and can_feed(document, "raw", "direct")

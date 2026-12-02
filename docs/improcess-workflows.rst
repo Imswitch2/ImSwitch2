@@ -9,7 +9,8 @@ An ImProcess **workflow** reconstructs and processes data without the GUI:
 a batch of recordings through the same reconstructor and the same
 processing steps, from a terminal, a scheduled job, or any Python
 process, including an ImScripting script (:doc:`scripting`). The GUI runs
-the same workflow files (see :ref:`workflows-replay`).
+the same workflow files (see :ref:`workflows-replay`). To go from a recording
+to a saved result step by step, start with :ref:`workflows-walkthrough`.
 
 A workflow is an ordered list of **steps**:
 
@@ -74,6 +75,312 @@ The same workflow as a file, run from the terminal:
 Worked examples live in ``examples/improcess_workflows/``; two of them run
 on synthetic data with no arguments.
 
+.. _workflows-walkthrough:
+
+A walkthrough: from a recording to a saved result
+=================================================
+
+This is the path from a recording to a saved result in six steps. Each step
+is: what you want, the few lines of YAML, the command, what you get. Do them
+in order on your own data. The file names (``cell.h5``, ``lapse.h5``) stand
+for your recordings. The commands run from the folder that holds them, and
+every block here is run by the test suite on synthetic data
+(``examples/improcess_workflows/walkthrough.py`` does the same from Python).
+
+Step 1: one reconstruction and one processing step, saved
+---------------------------------------------------------
+
+*You want:* the image of a recording, blurred a little, saved.
+
+.. walkthrough: file=blur.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-blur
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: rec, reconstructor: view-only, inputs: [raw]}
+     - {step: process, id: blur, processor: filter, params: {method: gaussian, radius: 1.5}, inputs: [rec]}
+     - {step: save, id: out, input: blur, fmt: tiff}
+
+The source has no file name. The command gives it one. ``view-only`` shows
+the recording as an image. ``filter`` blurs it. Which plugins exist, and
+their settings, is printed by ``python -m imswitch.improcess.workflows list``.
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows validate blur.yaml
+   python -m imswitch.improcess.workflows run blur.yaml --input cell.h5 --out results/
+
+``validate`` checks the file before anything runs. ``run`` makes one result
+per ``--input``.
+
+*You get:*
+
+.. walkthrough: output
+
+.. code-block:: text
+
+   walkthrough-blur: OK (4 steps)
+   [0] ok  results/cell_out.ome.tif
+
+``results/cell_out.ome.tif`` is the blurred image, an OME-TIFF. A summary CSV
+sits beside it.
+
+More: :ref:`workflows-anatomy`.
+
+Step 2: chain a second reconstruction onto the first
+----------------------------------------------------
+
+*You want:* the result of one reconstruction to feed another. A light-sheet
+recording is first deskewed (SNOUTY), and the deskewed volume is then
+reconstructed with MoNaLISA.
+
+The rule is one sentence: **a reconstructor takes any image result as its
+input, except the few that read their recording file** (tiling, time-lapse,
+polarisation map, WidefieldSTARSS), which take a source only.
+
+This is the file you would write for a real recording. It is **illustration
+only**: it does not run on the synthetic recording below. MoNaLISA reads the
+scan layout and the lattice from what ImControl wrote into the recording.
+
+.. walkthrough: illustration
+
+.. code-block:: yaml
+
+   name: walkthrough-chain-real
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - step: reconstruct
+       id: deskew
+       reconstructor: snouty
+       params: {device: CPU, alpha_deg: 30.0, sample_vx_size: 200.0}
+       inputs: [raw]
+     - step: reconstruct
+       id: mona
+       reconstructor: monalisa
+       params: {device: CPU, preset: Fast}
+       inputs: [deskew]
+     - {step: save, id: out, input: mona, fmt: tiff}
+
+This is the **runnable** version. It is the same chain with the scan layout
+and the lattice written out, so that it runs on a synthetic recording that has
+none. Use it to try the commands. On a real recording, use the file above.
+
+.. walkthrough: file=chain.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-chain
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - step: reconstruct
+       id: deskew
+       reconstructor: snouty
+       params: {device: CPU, c_px: 100.0, alpha_deg: 30.0, dy: 210.0, sample_vx_size: 200.0, camera_offset: 100.0}
+       inputs: [raw]
+     - step: reconstruct
+       id: mona
+       reconstructor: monalisa
+       params:
+         device: CPU
+         preset: Fast
+         localization_mode: Manual
+         manual_offset_x_px: 3.0
+         manual_offset_y_px: 3.0
+         manual_period_x_px: 8.0
+         manual_period_y_px: 8.0
+         scan_params:
+           dimensions: [Up/Down, Right/Left, Back/Forth, Timepoints]
+           directions: [pos, pos, pos]
+           steps: ['4', '4', '1', '1']
+           step_sizes: ['35', '35', '35', '1']
+           n_linesteps: 1
+           unidirectional: true
+       inputs: [deskew]
+     - {step: save, id: out, input: mona, fmt: tiff}
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows validate chain.yaml
+   python -m imswitch.improcess.workflows run chain.yaml --input lapse.h5 --out results/
+
+*You get:* ``results/lapse_out.ome.tif``, the MoNaLISA result. Its provenance
+holds both reconstructions, in order.
+
+More: :ref:`workflows-chaining`.
+
+Step 3: the same thing on every timepoint
+-----------------------------------------
+
+*You want:* the chain of step 2 on a recording with many timepoints.
+
+Write nothing more. If the recording has a T axis, SNOUTY and MoNaLISA each
+run once per timepoint, and the results are stacked with T in front. This is
+called auto-indexing. Run the same file on a two-timepoint recording:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run chain.yaml --input lapse_t.h5 --out results-t/
+
+*You get:* ``results-t/lapse_t_out.ome.tif``, with its T axis. The provenance
+records the loop once per step, and ``show-provenance`` prints it:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows show-provenance results-t/lapse_t_out.ome.tif
+
+.. walkthrough: output
+
+.. code-block:: text
+
+   …  reconstruct  snouty                   <- …  [looped over T=2]
+   …  reconstruct  monalisa                 <- …  [looped over T=2]
+
+(``…`` stands for the node ids, which differ from run to run, and for the
+parameters printed under each line.) Each step ran once per timepoint and is
+recorded once: ``[looped over T=2]``.
+
+Two cases need a word in the file. Several steps for each timepoint, with only
+the end kept: wrap them in a ``map``. A timepoint that needs what the one
+before made: use a ``fold``.
+
+More: :ref:`workflows-loops`, with the table :ref:`workflows-which-loop` that
+says which one to take.
+
+Step 4: change a value without editing the file
+-----------------------------------------------
+
+*You want:* a different blur radius for one run.
+
+Name the value once, as a **control**, and set it on the command line. The
+file is step 1's, with two more lines and ``schema: 2``:
+
+.. walkthrough: file=blur_controls.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-blur
+   schema: 2
+   controls:
+     - {name: radius, targets: [blur.radius]}
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: rec, reconstructor: view-only, inputs: [raw]}
+     - {step: process, id: blur, processor: filter, params: {method: gaussian, radius: 1.5}, inputs: [rec]}
+     - {step: save, id: out, input: blur, fmt: tiff}
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run blur_controls.yaml --input cell.h5 --out results-r3/ --set radius=3
+
+For a value that differs from file to file, give the manifest a column with
+the control's name. An empty cell keeps the value of ``--set``, or the file's:
+
+.. walkthrough: file=runs.csv
+
+.. code-block:: text
+
+   raw,radius
+   cell.h5,2.5
+   cell_b.h5,
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run blur_controls.yaml --manifest runs.csv --out results-runs/
+
+*You get:* ``cell.h5`` blurred with radius 2.5 and ``cell_b.h5`` with 1.5.
+Each saved file records the radius it was made with. The workflow file is
+not changed.
+
+More: :ref:`workflows-controls`.
+
+Step 5: what is in the file you saved
+-------------------------------------
+
+A saved result holds three things:
+
+* the **data**, with its axes and scales;
+* **every step** that made it, with its parameters and the plugin versions
+  (the *provenance*);
+* the **complete metadata of the original recording**: laser powers, scan
+  step sizes, everything ImControl wrote.
+
+The recording can be moved or deleted. The result still knows how it was
+made. Read it back:
+
+.. walkthrough: python
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   recordings = source_metadata(read_provenance("results/lapse_out.ome.tif")).values()
+   original = max(recordings, key=lambda entry: len(entry.get("via", [])))
+   print(original["path"])
+   print(original["attrs"]["Laser:488:Value"], original["attrs"]["ScanStage:axis_step_size"])
+
+.. walkthrough: python-output
+
+.. code-block:: text
+
+   lapse.h5
+   12.5 [0.05 0.05 0.5 ]
+
+``source_metadata`` gives one entry per recording. When a result was made from
+a file that was itself saved by ImProcess, that saved file is listed too. The
+original recording is the entry with the longest ``via`` list, which names the
+saved files between it and the result. An entry without ``via`` was read
+directly. The line above takes the longest. A result made from two recordings
+has two originals. Pick them by ``path``.
+
+In ImProcess, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists the same attributes.
+
+More: :ref:`improcess-saved-result-contents`.
+
+Step 6: get the workflow back from a result
+-------------------------------------------
+
+*You want:* the workflow that made a file, to run again or to change.
+
+Every saved file carries its steps, so you do not need the YAML you wrote.
+``replay`` turns them back into a workflow file. With ``--run`` it makes the
+result again from the original recording and checks that the recording has not
+changed:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows replay results/lapse_out.ome.tif --out-workflow lapse_again.yaml
+   python -m imswitch.improcess.workflows replay results/lapse_out.ome.tif --run --out replayed/
+
+*You get:* ``lapse_again.yaml``, a workflow with the same steps and
+parameters, and in ``replayed/`` a second copy of the result. In the GUI,
+**Workflows → Export workflow of current result…** does the same for a result
+in the list.
+
+More: :ref:`workflows-replay`.
+
+.. _workflows-anatomy:
+
 Anatomy of a workflow
 =====================
 
@@ -103,8 +410,8 @@ Steps and references
      - ``id``, ``input`` (the result to iterate over), ``over`` (an axis label), ``body`` (steps; ``$item`` is the current slice), ``output`` (a body step; default the last)
      - ``out``
    * - ``Fold``
-     - as ``Map``, plus ``carry: {init, next}``; designed, not runnable yet
-     - ``out``
+     - as ``Map``, plus ``carry: {init, next}``: ``$carry`` in the body is ``init`` (``$item``, the first slice, or an earlier step) at the first index, then what the body port ``next`` made at the index before (see :ref:`workflows-fold`)
+     - ``out``, ``carry`` (the last carried value)
    * - ``Save``
      - ``id``, ``input`` (one reference), ``fmt``, ``path_template``
      - none
@@ -112,7 +419,7 @@ Steps and references
 A reference is ``"step"`` (the step's only, or first, port) or
 ``"step.port"``. Step ids use letters, digits, ``_`` and ``-``. In a
 workflow file each step names its type with ``step:`` (``kind:`` is
-accepted as well). The five kinds above are the built-ins of a **step-type
+accepted as well). The seven kinds above are the built-ins of a **step-type
 registry** (``register_step_type`` in ``imswitch.imcommon.model.workflow.steps``,
 where the schema lives since it is shared with the workflow editor and
 ImControl; ``imswitch.improcess.workflows.steps`` re-exports it, as
@@ -150,6 +457,27 @@ A reconstructor may complete its parameters from the data before running
 acquisition attributes exactly as the GUI does when the file is opened, so a
 workflow need not spell out the scan geometry unless it wants to override
 it.
+
+**A parameter written in the file is used as written; one left out takes the
+plugin default, except the few a reconstructor takes from its input
+(``pixel_size_nm`` for MoNaLISA and the lattice reconstructor, which read
+the voxel size a deskew wrote), and the provenance records what was used.**
+"Written" means a key in the step's ``params``, including one a control or
+``--set`` sets, so ``pixel_size_nm: 77.0`` stays 77.0 even though 77.0 is the
+default; leave the key out to take the input's. A replay writes every
+recorded value, so it reproduces the run. In the GUI the parameter panel shows the
+pixel size of the selected input and follows each newly selected input until
+you type one; a typed value stays across selections, the panel says what the
+file would have given, and **Settings... > Use the file's value** hands it back.
+A headless run asks the same function, so the panel's value and a workflow's
+are the same for the same input. In order: a result's ``pixel_size_nm``;
+``monalisa:camera_pixel_nm``, ``camera_pixel_nm``, ``ome:PhysicalSizeX``; the
+``Detector:<name>:Pixel size`` of the detector the data was recorded with (never
+"the first detector found": with several detectors and none identified, no value
+is taken). ``element_size_um`` is not used: for a scan-driven recording it is the
+scan step. An input that declares none gives the plugin default, which the
+panel says is assumed and a run logs once. The value on screen is the one that
+runs and the one an exported workflow writes.
 
 Ports
 -----
@@ -192,8 +520,10 @@ Multi-input processors (``channel-merge``, ``image-calculator``,
 
 .. _workflows-python-steps:
 
-Chaining reconstructors and iterating over axes
------------------------------------------------
+.. _workflows-chaining:
+
+Chaining reconstructors
+-----------------------
 
 **Any image result can feed a reconstructor.** A ``Reconstruct`` step reads
 a source *or* any step that produces an image: a Python step's reshape, a
@@ -207,10 +537,27 @@ polarisation map, widefield-STARSS): it takes only a source, and validation
 and the editor say so before anything runs. Which reconstructor does what is
 in the table under :ref:`improcess-input-contract`.
 
-**Auto-indexing.** A plugin may declare the axes one call works on, its
-*core dims* (SNOUTY: one ``(Z, Y, X)`` stack; MoNaLISA: one ``(frames, Y, X)``
-scan). Given more axes than that, the runner calls it once per index of the
-axes in front -- T, C, a position -- and stacks the outputs with those axes
+**A Python step carries metadata on.** Its outputs inherit the first input's
+attributes (``make_result(..., inherit_attrs=False)`` to start empty) and
+may set their own (``attrs={"geometry": "skewed"}``), so a reshape keeps,
+for example, the SNOUTY geometry a later deskew needs. The code reads them as
+``attrs``.
+
+.. _workflows-loops:
+
+Loops: auto-indexing, map and fold
+----------------------------------
+
+A workflow loops over the indices of an axis the data already has -- T, C, a
+position -- a number of times fixed by that axis. Nothing repeats "until"
+something happens, so every run can be replayed from what its provenance
+recorded (an iteration to convergence belongs inside one plugin). There are
+three ways to loop; take the first one that does what you want.
+
+**1. Auto-indexing: nothing to write.** A plugin may declare the axes one
+call works on, its *core dims* (SNOUTY: one ``(Z, Y, X)`` stack; MoNaLISA:
+one ``(frames, Y, X)`` scan). Given more axes than that, the runner calls it
+once per index of the axes in front and stacks the outputs with those axes
 kept in front, as a LabVIEW loop auto-indexes an array. Nothing is written
 for it in the workflow; the provenance records it once, as
 ``iterated_over: {T: 120}``, and a replay loops again. A step that wants the
@@ -239,14 +586,8 @@ with auto-indexing (each timepoint is looped over its own axes) and a ``map``
 body, whose inputs are results, never expands one. See :ref:`improcess-series`.
 The tiling mosaic reads a timelapse of tilings itself, on one common canvas.
 
-**A Python step carries metadata on.** Its outputs inherit the first input's
-attributes (``make_result(..., inherit_attrs=False)`` to start empty) and
-may set their own (``attrs={"geometry": "skewed"}``), so a reshape keeps,
-for example, the SNOUTY geometry a later deskew needs. The code reads them as
-``attrs``.
-
-**A map runs a group of steps per index.** For a chain whose intermediates
-are only wanted frame by frame (or would not fit in memory for the whole
+**2. map: a group of steps per index.** For a chain whose intermediates are
+only wanted frame by frame (or would not fit in memory for the whole
 time-lapse), a ``map`` step runs its ``body`` once per index of one axis and
 stacks its ``output``::
 
@@ -261,30 +602,256 @@ stacks its ``output``::
       output: mona
 
 A body step reads the current slice as ``$item`` and may read any earlier
-step of the workflow (that result is the same for every index). A body cannot
-contain a ``save`` or another map; its steps are validated as the workflow
-they run as. Each index runs the body as a workflow of its own, so a
-plugin that prepares parameters from its input does so per index. The
-provenance records one node: the body as written, each body step's own
-record (plugin, version, encoded parameters, replayable), ``iterated_over``,
-and the parameters of any body step that differed between indices; a body
-step that cannot be replayed makes the map unreplayable with its reason
-(:ref:`improcess-provenance-loops`). Replay rebuilds the map. The editor shows a map as one node ("Map over T",
-the chain it runs) and keeps the body intact; the body is edited in the file.
+step of the workflow (that result is the same for every index). The indices
+are independent of each other. A body step still auto-indexes over any axes
+its slice has beyond its core dims. Each index runs the body as a workflow
+of its own, so a plugin that prepares parameters from its input does so per
+index. The provenance records one node: the body as written, each body
+step's own record (plugin, version, encoded parameters, replayable),
+``iterated_over``, and the parameters of any body step that differed
+between indices; a body step that cannot be replayed makes the map
+unreplayable with its reason (:ref:`improcess-provenance-loops`). Replay
+rebuilds the map.
 
-A ``fold`` is a map with state carried from one index to the next (a drift
-reference, a crop box chosen on the first frame), LabVIEW's shift register:
-``carry: {init: <ref or null>, next: <body port>}``, read in the body as
-``$carry``. It loads, validates, saves and shows in the editor; running one is
-refused until it is implemented.
+**3. fold: an index needs something from the one before.** A ``fold`` is a
+map whose indices hand a value on -- LabVIEW's shift register. The body
+reads it as ``$carry``; ``carry.init`` says what it is at the first index,
+``carry.next`` which body port the next index finds there::
 
-Workflows stay a fixed graph: no step repeats "until" something happens, so
-every run can be replayed from what its provenance recorded. An iteration to
-convergence belongs inside one plugin.
+    - step: fold
+      id: registered
+      input: view
+      over: T
+      carry: {init: $item, next: frame}     # start from the first slice; carry the registered frame on
+      body:
+        - {step: process, id: pair, processor: stack-combine, params: {mode: stack, axis_label: T},
+           inputs: [$carry, $item]}
+        - {step: process, id: align, processor: drift-correct, params: {mode: reference}, inputs: [pair]}
+        - {step: process, id: frame, processor: projection, params: {axis: T, start: 1, stop: 2},
+           inputs: [align]}
+      output: frame
 
-``examples/improcess_workflows/snouty_side_by_side_timelapse.py`` runs both
-forms on a synthetic time-lapse filed as one 3D array (the timepoints side by
-side along X): reshape → SNOUTY → crop → MoNaLISA, auto-indexed and as a map,
+How the value travels, for three indices:
+
+.. code-block:: text
+
+                  slice T=1           slice T=2           slice T=3
+                     | $item             | $item             | $item
+                     v                   v                   v
+                +----------+   next  +----------+   next  +----------+   next
+   carry.init ->|   body   |-------->|   body   |-------->|   body   |--------> port "carry"
+     ($carry)   +----------+ ($carry)+----------+ ($carry)+----------+         (the last value)
+                     | output            | output            | output
+                     v                   v                   v
+                [ stacked along T, exactly as a map stacks ]------------------> port "out"
+
+The indices therefore run one after the other, in order. Everything else is
+the map's: the same slicing, the same stacked output, the same progress and
+cancel, one provenance node.
+
+.. _workflows-which-loop:
+
+Which one
+~~~~~~~~~
+
+.. list-table::
+   :header-rows: 1
+   :widths: 55 45
+
+   * - I want …
+     - Use
+   * - one plugin on every T (C, position) of a stack
+     - nothing: auto-indexing does it
+   * - one plugin on the whole stack in one call
+     - ``params: {_iterate: false}``
+   * - several steps per index, only the end result kept
+     - ``map``
+   * - every index compared with one reference made before the loop (frame 0, a dark image)
+     - ``map``, its body reading that step
+   * - each index to use what the index before made (register to the previous, registered frame)
+     - ``fold`` with ``carry.next`` the step that made it
+   * - something taken from the first index and kept for all (frame 0 as reference)
+     - ``fold`` with ``carry: {init: $item, next: $carry}``
+   * - a running estimate (background, bleaching) and its final value
+     - ``fold``; the final value is its ``carry`` port
+   * - to repeat until something converges
+     - not a workflow step: do it inside one plugin
+
+.. _workflows-fold:
+
+The fold, in full
+~~~~~~~~~~~~~~~~~
+
+**Keys.** ``id``, ``input``, ``over``, ``body`` and ``output`` as for a map
+(``output`` defaults to the last body step), plus ``carry``:
+
+``carry.init`` (required)
+    What ``$carry`` holds at the first index: ``$item`` -- the first slice
+    itself, so the body compares the first frame with itself (a running
+    reference starts there: frame 0 is registered to frame 0) -- or a
+    reference to an earlier step of the workflow, ``seed`` or ``seed.port``
+    (a reference image, a dark frame, a starting estimate made before the
+    loop).
+``carry.next`` (required)
+    Where the value for the next index comes from: a body step's port
+    (``frame``, ``fit.background``), or ``$carry`` to keep the value as it
+    is (with ``init: $item``: the first slice, for every index).
+
+**The first index.** ``$carry`` is never empty: most steps refuse a missing
+input, so a fold whose ``$carry`` were "nothing" at the first index would
+make every step that reads it a special case. A fold without ``init`` (or
+with ``init: null``) still loads, and validation says what to write::
+
+    fold 'registered': carry.init is not set, so $carry would hold nothing at the first
+    index. Write 'init: $item' to start from the first slice itself (a running reference:
+    the first frame is registered to itself), or 'init: <step>' to start from a result
+    made before the loop
+
+**What may be carried.** Any result a port can make: an image, labels,
+points, a table, a value. It stays one kind from index to index: ``init``'s
+kind must be the kind ``next`` makes, and every body step that reads
+``$carry`` must accept it. Both are checked by ``validate`` where the kinds
+are declared, as cables are (a Python step declares its kind only when its
+``ports`` say so, ``out:value``); otherwise the run checks the real result
+after the first index and stops. An image or labels also keeps its shape: a
+``next`` that crops or grows it stops the run (crop or pad it to a fixed size
+in the body); points, a table or a value may change their length. The Python
+step reads images, labels and composites, so a running number that a Python
+step should read is carried as an image (a ``1×1`` one will do).
+
+**Ports.** ``out`` is the body's ``output`` stacked along ``over``, exactly as
+a map stacks it (named after the input, the attributes every index agrees on,
+the memory guard after the first index). ``carry`` is the value ``next`` had
+after the last index (``registered.carry``): a final background estimate, the
+last reference, a track. Both can be read by later steps and saved, and both
+results carry the same provenance node.
+
+**Errors** -- before anything runs, unless it says *the run*:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
+
+   * - Message (abridged)
+     - What to change
+   * - ``carry.init is not set``
+     - add ``init: $item`` or ``init: <step>``
+   * - ``carry needs 'next'`` (the file does not load)
+     - add ``next``: the body port to carry on, or ``$carry``
+   * - ``carry.next cannot be $item`` / ``carry.init '$carry' is not $item or a step`` (the file does not load)
+     - ``$item`` is not carried; ``$carry`` has no value before the first index
+   * - ``carry.next 'x' is not a step of its body``
+     - name a body step's port
+   * - ``carry.init 'x' is a step of its body, which has not run at the first index``
+     - use ``$item`` or an earlier step
+   * - ``$carry starts as image (the first slice) but carry.next 'x' makes value results``
+     - carry one kind: change ``init`` or ``next``
+   * - ``in the body, x: 'python' does not accept value results, which $carry holds``
+     - read ``$carry`` with a step that takes that kind
+   * - the run: ``at T=3/120, carry.next 'x' made a value result, but $carry holds image results``
+     - as above, for kinds only the run could see
+   * - the run: ``at T=3/120, carry.next 'x' changed the shape of $carry from (64, 64) to (60, 64)``
+     - keep the carried image one size
+   * - ``body step 'x' reads $carry, which only a fold has`` (on a map)
+     - make the step a fold, or read ``$item``
+   * - ``a map step ('x') is not allowed in a body: maps and folds do not nest``
+     - see below
+
+**What a fold cannot do**, as for a map: be bypassed, or have a bypassed
+body step; be the target of a control, or have a body step that is one; hold
+a ``save`` in its body (save its ``out`` or ``carry`` port instead); hand
+``$item`` or ``$carry`` to a reconstructor that reads its recording file
+(tiling, time-lapse, polarisation map, widefield-STARSS). A fold *can* read a
+bypassed step: its ``input``, a body's read of an outer step and
+``carry.init`` all read what that step passes through (see *Maps and folds*
+under :ref:`workflows-controls`). **Maps and folds do not nest**: a map or
+fold in a body is refused. Loop the inner axis with a map or fold of its own
+before or after this one, or let auto-indexing loop it: a body step still
+auto-indexes over the axes its slice has beyond its core dims.
+
+**Provenance and replay.** One ``fold`` node, recorded as a map's (``body``,
+``body_steps``, ``body_params_by_index``, ``iterated_over``, ``broadcast``),
+with outputs ``out`` and ``carry`` and ``carry: {init, next}``; an ``init``
+read from an earlier step is also the node's last input (``init_input`` says
+which), so the graph links to what the first index read. Replay rebuilds the
+fold, ``carry.init`` pointed at the replayed step, and reproduces the result
+bit for bit; a body step that cannot be replayed makes the fold
+unreplayable with its reason, as for a map.
+
+Three folds
+~~~~~~~~~~~
+
+Each is a whole workflow file; the guide's test runs all three on a
+synthetic drifting stack.
+
+**(a) A running reference** -- each frame registered to the frame before it,
+as registered. A map against frame 0 loses track once the sample has changed;
+the fold follows it (``examples/improcess_workflows/drift_fold_vs_map.py``
+shows both on the same stack):
+
+.. code-block:: yaml
+
+   name: fold-running-reference
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: view, reconstructor: view-only, inputs: [raw]}
+     - step: fold
+       id: registered
+       input: view
+       over: T
+       carry: {init: $item, next: frame}
+       body:
+         - {step: process, id: pair, processor: stack-combine, params: {mode: stack, axis_label: T}, inputs: [$carry, $item]}
+         - {step: process, id: align, processor: drift-correct, params: {mode: reference, upsample_factor: 20}, inputs: [pair]}
+         - {step: process, id: frame, processor: projection, params: {axis: T, start: 1, stop: 2}, inputs: [align]}
+       output: frame
+
+**(b) Decided on the first index, kept for all** -- every frame scaled to the
+first frame's mean brightness (``next: $carry`` keeps the first slice).
+Something that can be computed before the loop is as well computed there and
+read from a map's body; ``init: $item`` saves that step:
+
+.. code-block:: yaml
+
+   name: fold-first-frame
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: view, reconstructor: view-only, inputs: [raw]}
+     - step: fold
+       id: levelled
+       input: view
+       over: T
+       carry: {init: $item, next: $carry}
+       body:
+         - {step: process, id: level, processor: python, inputs: [$item, $carry],
+            params: {code: "out = make_result(data * (inputs[1].mean() / data.mean()), axes=axes)"}}
+
+**(c) A running estimate** -- a background that follows the frames (an
+exponential average), subtracted from each; its final value is saved from
+the ``carry`` port:
+
+.. code-block:: yaml
+
+   name: fold-running-background
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: view, reconstructor: view-only, inputs: [raw]}
+     - step: fold
+       id: cleaned
+       input: view
+       over: T
+       carry: {init: $item, next: background}
+       body:
+         - {step: process, id: background, processor: python, inputs: [$item, $carry],
+            params: {code: "out = make_result(0.9 * inputs[1] + 0.1 * data, axes=axes)"}}
+         - {step: process, id: minus, processor: python, inputs: [$item, background],
+            params: {code: "out = make_result(data - inputs[1], axes=axes)"}}
+       output: minus
+     - {step: save, id: final_background, input: cleaned.carry, fmt: tiff}
+
+``examples/improcess_workflows/snouty_side_by_side_timelapse.py`` runs a map
+on a synthetic time-lapse filed as one 3D array (the timepoints side by side
+along X): reshape → SNOUTY → crop → MoNaLISA, auto-indexed and as a map,
 and checks that they agree.
 
 Python steps
@@ -694,11 +1261,12 @@ when the file loads). A map or fold *can read* a bypassed step, and then reads
 what that step passes through: its ``input``, a read of an outer step in its
 body, and a fold's ``carry.init`` are all pointed at the bypassed step's own
 input, so the run is the one of the workflow written without the step (and
-the map's recorded body names the step that really made the data). A body
+the recorded body and carry name the step that really made the data). A body
 read of a port other than the main one keeps the step from being bypassed,
 like any other reader. Controls follow the same line: a control sets a
 parameter of a top-level ``reconstruct`` or ``process`` step, including one
-that feeds a map; it cannot name a map, a fold or a step in a body.
+that feeds a map or fold (its ``carry.init`` too); it cannot name a map, a
+fold or a step in a body. See :ref:`workflows-loops`.
 
 ``bypass`` must be ``true`` or ``false``: any other value (``"false"``,
 ``0``, ``null``) is refused naming the step, so nothing becomes a bypass by
@@ -849,6 +1417,16 @@ lists what stops it; clicking an issue selects its step.
 **List** (Ctrl+2) shows the same workflow as cards in run order, with who
 feeds whom drawn in the gutter; selection, the inspector and undo are
 shared with the graph (Ctrl+1). The editor remembers which you used last.
+
+A **map** or **fold** (:ref:`workflows-loops`) is one box, *Map over T* or
+*Fold over T*, listing the chain its body runs for each index and its
+output. A fold's box also says what it carries and what that starts as
+(``carries frame → $carry, first the first slice``) and has two outputs,
+``out`` and ``carry``; a ``carry.init`` read from an earlier step comes in on
+an input labelled ``carry.init``. It runs, re-runs and caches like any other
+step. The body is edited in the file for now; renaming a step the loop reads
+renames it in the body and in ``carry.init`` too, and deleting it leaves the
+box in place with what is missing listed among the issues.
 
 .. _workflows-editor-controls:
 
@@ -1086,6 +1664,12 @@ fingerprint (dataset, shape, dtype, size, modification time, attribute
 digest, tiling manifest) and stops on a mismatch; ``--allow-drift`` turns
 that into a warning, and the report then says it was a run, not a replay.
 
+The source record also carries the recording's own metadata in full
+(``attrs`` and what the container keeps beside them; see
+:ref:`improcess-saved-result-contents`). Replay ignores it: it is neither a
+parameter nor part of the fingerprint comparison, and an exported workflow
+does not contain it.
+
 Results with an interactive step (Fiji, napari plugins)
 -------------------------------------------------------
 
@@ -1168,7 +1752,12 @@ A prompt that works:
    - refer to multi-output steps by their ports (e.g. `split.C1`,
      `bg.background`) exactly as the provenance's input references do;
    - a final `save` step with fmt equal to the file's own format and the
-     default path template.
+     default path template;
+   - a provenance node with op `map` or `fold` becomes one `map` / `fold`
+     step: its recorded `body` (which reads the slice as `$item`, and in a
+     fold the carried value as `$carry`), `over`, `output`, and for a fold
+     `carry: {init, next}` (`init` is `$item` or the step at the node's
+     input `init_input`).
 
    Where the provenance is incomplete (a node marked not replayable, a
    summarised parameter such as "<array shape=(512, 512)>", an unknown
@@ -1231,6 +1820,43 @@ plugins from the user plugins folder.
    * - ``show-provenance FILE``
      - ``--json`` for the full document; ``--no-validate`` skips the
        graph's consistency check, to inspect a document that fails it.
+       The text form names what a step looped over: ``[looped over T=2]``
+       for an auto-indexed step, ``[map over T=12]`` or ``[fold over T=12,
+       carry init=$item next=reg.out]`` for a loop step.
+
+Where a path is relative to
+---------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Path
+     - Relative to
+   * - ``--input``, ``--bind SOURCE=PATH``
+     - looked for in this order, the first that exists: (1) the current
+       directory; (2) the ImProcess data folder (Preferences > Default
+       folders, ``dataFolder`` in ``improcess_options.json``); (3) the
+       ImControl Recordings folder (Preferences > Recordings folder,
+       ``recording.outputFolder`` in ``imcontrol_options.json``, default
+       ``<user files>/recordings``; its per-day subfolder is not searched,
+       write it in the path). The current directory wins when the file is in
+       both places and nothing is printed; a file found in (2) or (3) is
+       announced with one ``note:`` line. When it is found nowhere the run
+       is refused and every path tried is listed.
+   * - paths in a ``--manifest`` CSV
+     - the CSV file's folder first, then as for ``--input``
+   * - ``--manifest`` itself
+     - as for ``--input``
+   * - ``--out``, ``--summary``, ``--source-root``
+     - the current directory (``--summary`` is inside ``--out``)
+   * - ``path:`` of a source written in the workflow file
+     - the workflow file's folder (or ``--source-root``), so a workflow and
+       its data can move together
+   * - ``run(..., bindings=...)``, ``run_over(...)`` in Python
+     - ``source_root`` when given, else the current directory; the CLI makes
+       its own paths absolute first, so it never depends on ``source_root``
+       for them
 
 Related documentation
 =====================

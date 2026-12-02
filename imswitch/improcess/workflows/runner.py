@@ -355,6 +355,7 @@ def run(
 
     from imswitch.improcess.processors.run import run_processor
     from imswitch.improcess.reconstructors.run import run_consolidation, run_reconstruction
+    from imswitch.improcess.reconstructors.base import ExplicitParams
     from imswitch.improcess.model.provenance import graph_of, output_of
     from imswitch.improcess.model.result_source import as_reconstruction_input
 
@@ -450,7 +451,9 @@ def run(
                 # A source's DataObj as it is; any other image result is
                 # bridged, keeping its axes, attributes and provenance.
                 data_obj = as_reconstruction_input(report.result(step.inputs[0]))
-                params = {**type(plugin).default_params(), **step.params}
+                # The keys the step wrote win over anything a reconstructor
+                # would take from its input (params_from_attrs).
+                params = ExplicitParams({**type(plugin).default_params(), **step.params}, step.params)
                 params = plugin.prepare_params(data_obj, params)
                 # Checks the input against the plugin's declared contract
                 # before any pixel is processed, and auto-indexes over the
@@ -556,13 +559,16 @@ def run(
 
             elif isinstance(step, Map):
                 # A map (or fold) runs its body once per index through this
-                # same function; see workflows.mapping.
-                from imswitch.improcess.workflows.mapping import run_map
+                # same function; see workflows.mapping. A fold also makes
+                # its last carried value, on the ``carry`` port.
+                from imswitch.improcess.workflows.mapping import run_loop
 
-                report.results[f"{step.id}.{DEFAULT_PORT}"] = run_map(
+                produced = run_loop(
                     step, report, registry, logger=logger,
                     progress=_index_progress(progress, index, total, step.id), cancel=cancel,
                 )
+                for port, result in produced.items():
+                    report.results[f"{step.id}.{port}"] = result
 
             elif isinstance(step, Save):
                 result = report.result(step.input)

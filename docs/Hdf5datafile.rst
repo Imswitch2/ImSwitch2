@@ -289,6 +289,10 @@ In ImProcess
     recognises the structured layout for both HDF5 and Zarr and exposes
     ``DataObj.attrs`` as a flat dict in the legacy ``Category:Subkey``
     form so existing reconstructor metadata adapters work unchanged.
+    Every result reconstructed from the recording carries these
+    attributes, complete, in its provenance, into every format it is
+    saved in, so they survive the recording being moved or deleted (see
+    :ref:`improcess-saved-result-contents`).
 
 In ImageJ
     HDF5 files open with the *HDF5* plugin, which reads

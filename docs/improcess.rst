@@ -293,6 +293,17 @@ again — on the same data or on other files — export it with *File → Export
 workflow of current result…* and run it from the File menu or with
 ``python -m imswitch.improcess.workflows`` (see :doc:`improcess-workflows`).
 
+A reconstructor's parameter panel follows one rule for every value the
+selected input determines (MoNaLISA's pixel size; SNOUTY's camera pixel,
+scan step, cycles and planes per cycle; SMLM's pixel size): **the panel shows
+what the selected file says; what you edit stays and wins; the hint says
+which** (from the file and the key it came from, the plugin default because
+the file gives none, or set by you with what the file says).  An unedited value
+follows each newly selected file and goes back to the default when the next
+file gives none, never keeping the previous file's value.  A headless run of
+the same input without that parameter written takes the same value, because
+panel and run call one lookup.  A written parameter always wins in both.
+
 Reconstructors have the same runtime path.  The reconstructor picker at the
 top of the Parameters dock offers only the reconstructors that are registered,
 and the setup file's ``processing.reconstructors`` list decides which
@@ -402,6 +413,101 @@ imswitch.improcess.workflows replay`` turns a saved file's record back into
 a workflow (see :doc:`improcess-workflows`).  A step that ran once per
 timepoint is still one step in the record, with ``iterated_over`` saying
 over what (:ref:`improcess-provenance-loops`).
+
+.. _improcess-saved-result-contents:
+
+What a saved result contains
+----------------------------
+
+A saved result holds:
+
+* its **pixels**;
+* its **axes, scales and units** (OME metadata, ``element_size_um``, NGFF
+  ``multiscales``);
+* the **provenance of every step** that made it, as above;
+* the **complete metadata of each original recording** it was made from.
+
+The last one means a result keeps its recording's settings — the
+``ScanStage:*`` step sizes and lengths, ``Laser:*``, ``Detector:*``, the
+acquisition layout, every attribute ImControl wrote (see
+:doc:`Hdf5datafile`) — even when the recording itself is moved or deleted.
+They sit in the provenance's *source* record, one per recording, so a
+result made from two recordings carries both, separately, and a chain of
+steps on one recording carries it once:
+
+* ``attrs`` — the attributes as ImProcess reads them (for HDF5 and Zarr the
+  file's root attributes overlaid by the dataset's, with a detector group's
+  ``metadata/`` flattened in; for a TIFF its OME pixel and annotation
+  attributes), complete and with their types: arrays keep their dtype and
+  shape, bytes stay bytes, numpy scalars stay numpy scalars. Their digest is
+  the fingerprint's ``attrs_digest``, so the stored copy can be checked
+  against it;
+* ``file_attrs`` — HDF5/Zarr root attributes that a dataset attribute of
+  the same name hides in ``attrs``; for a TIFF the first page's text tags
+  (``ImageDescription`` holds the OME-XML or ImageJ header);
+* ``group_attrs`` — the attributes of the groups above the array (a
+  detector group's ``ome_xml``/``ome``, a ``scanN`` group);
+* ``lapse`` — a time lapse opened as one source: the opened point's
+  metadata and every point the run read, each as what differs from it;
+* ``manifest_document`` — a tiling run: its ``tiles.json`` manifest (the
+  tiles' own files are named there, their attributes are not copied).
+
+A series run (``_series``, a timelapse stored one source per timepoint; see
+:ref:`improcess-series`) records the timepoint the step was bound to as its
+source, in full, and each other timepoint it opened in the run's own record,
+as what its attributes say differently; ``source_metadata`` lists them under
+``series``, attributes rebuilt. A timepoint the run did not open (left out,
+missing) is listed by path and time only. An in-memory or live source (no
+file) records its attributes as well, with no path. A result taken back from
+Fiji or a napari plugin is not a recording: it records no metadata of its
+own; when the image was sent from ImProcess, the recordings behind it are
+still found through its inputs. A workflow input left unbound for such a result (an
+exported workflow's ``from_fiji``) is filled with that result, so the same
+applies.
+
+They travel wherever the provenance does: the OME-XML description of an
+OME-TIFF, the ``provenance`` attribute of an HDF5 file or Zarr group, the
+``<name>.provenance.json`` companion for CSV and other formats without a
+metadata slot. Nothing is truncated or summarised; a recording with an
+attribute of 10\ :sup:`5` values adds a few megabytes to each file, an
+ordinary ImControl recording some 10 KB. When a saved result is loaded
+back into ImProcess, processed and saved again, the first file's record
+(with the recording's metadata in it) is part of the new source's
+attributes, so nothing is lost across save and reload either.  It is kept
+as structure, not as text inside text: an attribute holding JSON (the
+``provenance`` and ``processing_history`` of a saved result) is stored as
+the JSON it holds whenever that writes back to exactly the same text, and
+an OME-XML description as the XML around it plus the JSON inside it.  The
+recording's metadata is therefore stored once, unescaped, however many
+times a result is saved and reloaded, and each cycle adds only its own
+steps and the saved file's own small record (about 4 KB).  Decoding gives
+back the exact original text: ``attrs`` is checked against the
+fingerprint's digest, and an OME-XML description, which no digest covers,
+against the length and SHA-256 recorded with it (``attrs_verified``,
+``file_attrs_verified``).  A Zarr result stores its provenance as JSON
+text, like HDF5; files that stored it as an object read as before.
+
+To read it, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists each recording with its attributes (it says
+when a file was written before ImSwitch kept them). From Python:
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   for node_id, recording in source_metadata(read_provenance("cell_3_blur.ome.tif")).items():
+       print(recording["path"], recording["attrs"]["ScanStage:axis_step_size"])
+
+``source_metadata`` takes a result, a graph or a document and returns the
+original values (arrays as arrays, bytes as bytes); a recording reached
+through a saved file that was loaded back says so in ``via``.
+
+These keys are deliberately **not** copied onto the result's own
+attributes or metadata. They describe the recording; after a crop, a
+projection, a deskew or a merge they no longer describe the result, and a
+reader that found ``ScanStage:axis_length`` on a cropped image would take
+it at its word.
 
 .. _improcess-image-windows:
 
@@ -2243,14 +2349,19 @@ The SMLM parameter widget exposes:
   (Poisson Gaussian maximum-likelihood).
 * **Calibration → Pixel size**, which converts pixel coordinates to
   nanometres.  The default, *From the recording*, uses the recording's own
-  calibration; *Enter below* with **Pixel size (nm)** supplies a value.  An
-  offline run uses the recording's calibration whenever it has one, even over
-  an entered value (which is then only noted in the result's metadata); the
-  entered value applies when the recording has no calibration (with neither,
-  1 nm pixels are assumed), and is required when it is calibrated
-  differently along Y and X.
+  calibration; *Enter below* with **Pixel size (nm)** supplies a value, which
+  is used as entered (a pixel size written in a workflow step is too), the
+  recording's own being noted in the result's metadata
+  (``pixel_size_nm_file``).  Under the choice, **Pixel size used** shows the
+  value a run on the selected recording will localize with and where it comes
+  from (the recording's calibration, set by you, or assumed: a recording with
+  neither gets 1 nm pixels and ``pixel_size_assumed`` in the result's
+  metadata).  The panel and the run ask the same function
+  (``resolve_pixel_size_nm``).  A recording calibrated differently along Y
+  and X is refused unless a pixel size is entered.
 * **Rendering → Preview pixel size (nm)**, the bin size of the histogram the
-  localizations are first shown as (10 nm by default).  The result's own
+  localizations are first shown as (10 nm by default; your setting, not the
+  recording's).  The result's own
   payload is the table; this only sets how finely that first rendering bins
   it, and it holds one float per bin over the whole field.  The size you
   chose is kept through the filter, drift-correction and group processors, so
@@ -3362,6 +3473,28 @@ Optional, for what the declaration cannot say:
 ``required_attrs``
     Attribute keys the input must carry unless a parameter of that name
     gives the value.
+``params_from_attrs(self, data_obj, params, keys)`` (``reconstructors.base``)
+    For ``prepare_params``: fills each of ``keys`` from the input's
+    attributes when the user did not write it (MoNaLISA and the lattice
+    reconstructor take ``pixel_size_nm`` from a deskewed input this way). The
+    workflow runner hands ``prepare_params`` an ``ExplicitParams`` (a ``dict``
+    that also carries ``.explicit``, the keys the step wrote, including
+    controls and ``--set``): a written key always wins, even when it equals
+    the default. Without that information (a plain ``dict``, or a call that copied
+    the params first) the rule is the older one: a value equal to the
+    default counts as left out. The GUI never calls ``prepare_params``: its
+    parameter panel returns every value and the value on screen is used, so a
+    panel that has a parameter its input determines should show it itself in
+    ``load_from_attrs(attrs, data_obj)`` (shared lookup:
+    ``reconstructors.input_metadata.pixel_size_from_attrs``): follow each
+    selected input until the user types a value, keep the typed value, and say
+    which of the two is shown (``reconstructors.follow_input.FollowsInput`` holds
+    that state and the hint text). The MoNaLISA panels do this for the pixel
+    size, the SNOUTY panel for ``c_px``, ``dy``, ``cycles`` and
+    ``planes_in_cycle``, the SMLM panel shows its resolved pixel size, and
+    each plugin's ``prepare_params`` uses the same lookup
+    (``params_from_attrs(..., lookup=...)``), so a panel and a headless run agree. The ``prepare_params(data_obj, params)``
+    signature is unchanged.
 ``stack_results(results, match, *, loop_scales=None)``
     Builds the stacked result of a loop.  The default makes a generic image
     (or labels) result; override it to keep your own result class (SNOUTY
@@ -3525,6 +3658,12 @@ A reconstruct node whose input is a result
     sit in the node's inputs), and ``body_params_by_index`` when a body step's
     parameters differed between indices.  If any body step is not
     replayable, the map is not either, with that step's reason.
+``op: fold``
+    The same record for a fold (:ref:`workflows-fold`), with two outputs,
+    ``out`` and ``carry``, and ``carry: {init, next}`` as written; an
+    ``init`` read from an earlier step is also the node's last input, at
+    ``carry.init_input``.  Replay rebuilds the fold and reproduces it bit for
+    bit.
 
 A stacked result is named after its input (not the first slice's
 ``[T=1/n]``), and keeps only the attributes every index agrees on.
