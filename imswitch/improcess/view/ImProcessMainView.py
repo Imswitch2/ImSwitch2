@@ -2323,13 +2323,10 @@ class BtnFrame(QtWidgets.QFrame):
         self.reconstructionStatus.setWordWrap(True)
         self.reconstructionStatus.setVisible(False)
 
-        self.reconMultiBtn = QtWidgets.QToolButton()
-        self.reconMultiBtn.setSizePolicy(
-            QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-        )
-        self.reconMultiBtn.setText('Reconstruct multidata')
-        self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        # Explicit menu (rather than QToolButton.addAction) so a disabled
+        # A push button like the ones around it (same height, centred label);
+        # with its menu set, a click opens the menu.
+        self.reconMultiBtn = BetterPushButton('Reconstruct multidata')
+        # Explicit menu (rather than actions added to the button) so a disabled
         # 'Consolidate' entry can explain itself through its tooltip.
         self.reconMultiMenu = QtWidgets.QMenu(self.reconMultiBtn)
         self.reconMultiMenu.setToolTipsVisible(True)
@@ -2380,16 +2377,11 @@ class BtnFrame(QtWidgets.QFrame):
             layout.addWidget(self.reconMultiBtn, 1, 0, 1, 2)
         else:
             layout.addWidget(self.reconCurrBtn, 1, 0, 1, 2)
-        # As tall as the push buttons around it, whatever the style gives a
-        # tool button.
-        self.reconMultiBtn.setFixedHeight(self.quickLoadDataBtn.sizeHint().height())
         if single_action:
             self.reconMultiBtn.setMenu(None)
-            self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.DelayedPopup)
             self.reconMultiBtn.setToolTip(self.reconMultiIndividual.text())
         else:
             self.reconMultiBtn.setMenu(self.reconMultiMenu)
-            self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
             self.reconMultiBtn.setToolTip('')
 
     def setReconstructionJobState(
