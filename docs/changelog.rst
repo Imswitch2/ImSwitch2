@@ -205,6 +205,7 @@ Unreleased
 
 **Developer / Internal**
 
+- ``docs/improcess-workflows.rst`` opens with a walkthrough from a recording to a saved result; ``test_workflow_walkthrough_docs.py`` runs every block of it, and ``examples/improcess_workflows/walkthrough.py`` is the same on synthetic data.
 - ``imswitch/imcontrol/model/panels.py`` says for every panel whether it can be added at run time (and if not, why); ``test_panel_registry.py`` keeps it in step with the dock tables, the lazy widget/controller tables and the Config Studio catalog. A new panel needs a ``PanelSpec`` there. Startup and run time build panels through the same code (``ImConMainView._createPanelWidget``, ``controller/runtime_panels.py``); ``model/panel_config.py`` proposes and checks the sections of configured panels and ``model/setup_patch.py`` writes a panel into a setup file without ``saveSetupInfo``.
 - The Config Studio's section form (``SectionEditorDialog``, ``FieldWidget``) lives in ``view/configeditor/section_form.py`` and can be imported without loading the Studio; ``editor.py`` re-exports it, and the ``configeditor`` package imports the editor only when ``MainWindow`` or ``main`` is asked for. The tiling section form now offers every ``TilingInfo`` field.
 

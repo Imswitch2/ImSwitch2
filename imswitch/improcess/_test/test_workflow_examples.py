@@ -81,6 +81,17 @@ def test_the_snouty_side_by_side_example_agrees_auto_indexed_and_mapped(scratch,
     assert written == ["lapse_deskewed.ome.tif", "lapse_monalisa.ome.tif", "lapse_monalisa_map.ome.tif"]
 
 
+def test_the_walkthrough_example_reads_the_recording_settings_back(scratch, capsys):
+    assert _module("walkthrough").main([]) == 0
+    printed = capsys.readouterr().out
+    assert "step 1: cell_out.ome.tif, made by view-only -> filter" in printed
+    assert "step 2: lapse_out.ome.tif, made by snouty -> monalisa" in printed
+    assert "filter radius 3.0" in printed
+    assert "laser 488: 12.5 | scan step sizes: [0.05 0.05 0.5 ]" in printed
+    assert (scratch[0] / "results" / "cell_out.ome.tif").exists()
+    assert (scratch[0] / "results" / "lapse_out.ome.tif").exists()
+
+
 def test_the_drift_example_shows_a_map_and_a_fold_apart(scratch, capsys):
     import re
 

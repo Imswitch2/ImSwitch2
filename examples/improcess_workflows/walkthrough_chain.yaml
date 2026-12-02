@@ -1,0 +1,35 @@
+# Walkthrough, step 2: the result of one reconstruction feeds a second one.
+# The same file as the guide's runnable chain in step 2 (a test keeps them equal).
+# It runs on the synthetic skewed stack of _synthetic.write_snouty_stack; for a real
+# recording leave out the scan layout and the lattice (see the guide).
+#   python -m imswitch.improcess.workflows run walkthrough_chain.yaml --input lapse.h5 --out results/
+name: walkthrough-chain
+schema: 1
+steps:
+  - {step: source, id: raw}
+  - step: reconstruct
+    id: deskew
+    reconstructor: snouty
+    params: {device: CPU, c_px: 100.0, alpha_deg: 30.0, dy: 210.0, sample_vx_size: 200.0, camera_offset: 100.0}
+    inputs: [raw]
+  - step: reconstruct
+    id: mona
+    reconstructor: monalisa
+    params:
+      device: CPU
+      preset: Fast
+      pixel_size_nm: 77.0
+      localization_mode: Manual
+      manual_offset_x_px: 3.0
+      manual_offset_y_px: 3.0
+      manual_period_x_px: 8.0
+      manual_period_y_px: 8.0
+      scan_params:
+        dimensions: [Up/Down, Right/Left, Back/Forth, Timepoints]
+        directions: [pos, pos, pos]
+        steps: ['4', '4', '1', '1']
+        step_sizes: ['35', '35', '35', '1']
+        n_linesteps: 1
+        unidirectional: true
+    inputs: [deskew]
+  - {step: save, id: out, input: mona, fmt: tiff}

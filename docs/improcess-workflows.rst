@@ -9,7 +9,8 @@ An ImProcess **workflow** reconstructs and processes data without the GUI:
 a batch of recordings through the same reconstructor and the same
 processing steps, from a terminal, a scheduled job, or any Python
 process, including an ImScripting script (:doc:`scripting`). The GUI runs
-the same workflow files (see :ref:`workflows-replay`).
+the same workflow files (see :ref:`workflows-replay`). To go from a recording
+to a saved result step by step, start with :ref:`workflows-walkthrough`.
 
 A workflow is an ordered list of **steps**:
 
@@ -73,6 +74,296 @@ The same workflow as a file, run from the terminal:
 
 Worked examples live in ``examples/improcess_workflows/``; two of them run
 on synthetic data with no arguments.
+
+.. _workflows-walkthrough:
+
+A walkthrough: from a recording to a saved result
+=================================================
+
+This is the path from a recording to a saved result in six steps. Each step
+is: what you want, the few lines of YAML, the command, what you get. Do them
+in order on your own data. The file names (``cell.h5``, ``lapse.h5``) stand
+for your recordings. The commands run from the folder that holds them, and
+every block here is run by the test suite on synthetic data
+(``examples/improcess_workflows/walkthrough.py`` does the same from Python).
+
+Step 1: one reconstruction and one processing step, saved
+---------------------------------------------------------
+
+*You want:* the image of a recording, blurred a little, saved.
+
+.. walkthrough: file=blur.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-blur
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: rec, reconstructor: view-only, inputs: [raw]}
+     - {step: process, id: blur, processor: filter, params: {method: gaussian, radius: 1.5}, inputs: [rec]}
+     - {step: save, id: out, input: blur, fmt: tiff}
+
+The source has no file name. The command gives it one. ``view-only`` shows
+the recording as an image. ``filter`` blurs it. Which plugins exist, and
+their settings, is printed by ``python -m imswitch.improcess.workflows list``.
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows validate blur.yaml
+   python -m imswitch.improcess.workflows run blur.yaml --input cell.h5 --out results/
+
+``validate`` checks the file before anything runs. ``run`` makes one result
+per ``--input``.
+
+*You get:*
+
+.. walkthrough: output
+
+.. code-block:: text
+
+   walkthrough-blur: OK (4 steps)
+   [0] ok  results/cell_out.ome.tif
+
+``results/cell_out.ome.tif`` is the blurred image, an OME-TIFF. A summary CSV
+sits beside it.
+
+More: :ref:`workflows-anatomy`.
+
+Step 2: chain a second reconstruction onto the first
+----------------------------------------------------
+
+*You want:* the result of one reconstruction to feed another. A light-sheet
+recording is first deskewed (SNOUTY), and the deskewed volume is then
+reconstructed with MoNaLISA.
+
+The rule is one sentence: **a reconstructor takes any image result as its
+input, except the few that read their recording file** (tiling, time-lapse,
+polarisation map, WidefieldSTARSS), which take a source only.
+
+This is the file you would write for a real recording. It is **illustration
+only**: it does not run on the synthetic recording below. MoNaLISA reads the
+scan layout and the lattice from what ImControl wrote into the recording.
+
+.. walkthrough: illustration
+
+.. code-block:: yaml
+
+   name: walkthrough-chain-real
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - step: reconstruct
+       id: deskew
+       reconstructor: snouty
+       params: {device: CPU, alpha_deg: 30.0, sample_vx_size: 200.0}
+       inputs: [raw]
+     - step: reconstruct
+       id: mona
+       reconstructor: monalisa
+       params: {device: CPU, preset: Fast, pixel_size_nm: 77.0}
+       inputs: [deskew]
+     - {step: save, id: out, input: mona, fmt: tiff}
+
+This is the **runnable** version. It is the same chain with the scan layout
+and the lattice written out, so that it runs on a synthetic recording that has
+none. Use it to try the commands. On a real recording, use the file above.
+
+.. walkthrough: file=chain.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-chain
+   schema: 1
+   steps:
+     - {step: source, id: raw}
+     - step: reconstruct
+       id: deskew
+       reconstructor: snouty
+       params: {device: CPU, c_px: 100.0, alpha_deg: 30.0, dy: 210.0, sample_vx_size: 200.0, camera_offset: 100.0}
+       inputs: [raw]
+     - step: reconstruct
+       id: mona
+       reconstructor: monalisa
+       params:
+         device: CPU
+         preset: Fast
+         pixel_size_nm: 77.0
+         localization_mode: Manual
+         manual_offset_x_px: 3.0
+         manual_offset_y_px: 3.0
+         manual_period_x_px: 8.0
+         manual_period_y_px: 8.0
+         scan_params:
+           dimensions: [Up/Down, Right/Left, Back/Forth, Timepoints]
+           directions: [pos, pos, pos]
+           steps: ['4', '4', '1', '1']
+           step_sizes: ['35', '35', '35', '1']
+           n_linesteps: 1
+           unidirectional: true
+       inputs: [deskew]
+     - {step: save, id: out, input: mona, fmt: tiff}
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows validate chain.yaml
+   python -m imswitch.improcess.workflows run chain.yaml --input lapse.h5 --out results/
+
+*You get:* ``results/lapse_out.ome.tif``, the MoNaLISA result. Its provenance
+holds both reconstructions, in order.
+
+More: :ref:`workflows-chaining`.
+
+Step 3: the same thing on every timepoint
+-----------------------------------------
+
+*You want:* the chain of step 2 on a recording with many timepoints.
+
+Write nothing more. If the recording has a T axis, SNOUTY and MoNaLISA each
+run once per timepoint, and the results are stacked with T in front. This is
+called auto-indexing. Run the same file on a two-timepoint recording:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run chain.yaml --input lapse_t.h5 --out results-t/
+
+*You get:* ``results-t/lapse_t_out.ome.tif``, with its T axis. The provenance
+says ``iterated_over: {T: 2}``.
+
+Two cases need a word in the file. Several steps for each timepoint, with only
+the end kept: wrap them in a ``map``. A timepoint that needs what the one
+before made: use a ``fold``.
+
+More: :ref:`workflows-loops`, with the table :ref:`workflows-which-loop` that
+says which one to take.
+
+Step 4: change a value without editing the file
+-----------------------------------------------
+
+*You want:* a different blur radius for one run.
+
+Name the value once, as a **control**, and set it on the command line. The
+file is step 1's, with two more lines and ``schema: 2``:
+
+.. walkthrough: file=blur_controls.yaml
+
+.. code-block:: yaml
+
+   name: walkthrough-blur
+   schema: 2
+   controls:
+     - {name: radius, targets: [blur.radius]}
+   steps:
+     - {step: source, id: raw}
+     - {step: reconstruct, id: rec, reconstructor: view-only, inputs: [raw]}
+     - {step: process, id: blur, processor: filter, params: {method: gaussian, radius: 1.5}, inputs: [rec]}
+     - {step: save, id: out, input: blur, fmt: tiff}
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run blur_controls.yaml --input cell.h5 --out results-r3/ --set radius=3
+
+For a value that differs from file to file, give the manifest a column with
+the control's name. An empty cell keeps the value of ``--set``, or the file's:
+
+.. walkthrough: file=runs.csv
+
+.. code-block:: text
+
+   raw,radius
+   cell.h5,2.5
+   cell_b.h5,
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows run blur_controls.yaml --manifest runs.csv --out results-runs/
+
+*You get:* ``cell.h5`` blurred with radius 2.5 and ``cell_b.h5`` with 1.5.
+Each saved file records the radius it was made with. The workflow file is
+not changed.
+
+More: :ref:`workflows-controls`.
+
+Step 5: what is in the file you saved
+-------------------------------------
+
+A saved result holds three things:
+
+* the **data**, with its axes and scales;
+* **every step** that made it, with its parameters and the plugin versions
+  (the *provenance*);
+* the **complete metadata of the original recording**: laser powers, scan
+  step sizes, everything ImControl wrote.
+
+The recording can be moved or deleted. The result still knows how it was
+made. Read it back:
+
+.. walkthrough: python
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   recordings = source_metadata(read_provenance("results/lapse_out.ome.tif")).values()
+   original = max(recordings, key=lambda entry: len(entry.get("via", [])))
+   print(original["path"])
+   print(original["attrs"]["Laser:488:Value"], original["attrs"]["ScanStage:axis_step_size"])
+
+.. walkthrough: python-output
+
+.. code-block:: text
+
+   lapse.h5
+   12.5 [0.05 0.05 0.5 ]
+
+``source_metadata`` gives one entry per recording. When a result was made from
+a file that was itself saved by ImProcess, that saved file is listed too. The
+original recording is the entry with the longest ``via`` list, which names the
+saved files between it and the result. An entry without ``via`` was read
+directly. The line above takes the longest. A result made from two recordings
+has two originals. Pick them by ``path``.
+
+In ImProcess, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists the same attributes.
+
+More: :ref:`improcess-saved-result-contents`.
+
+Step 6: get the workflow back from a result
+-------------------------------------------
+
+*You want:* the workflow that made a file, to run again or to change.
+
+Every saved file carries its steps, so you do not need the YAML you wrote.
+``replay`` turns them back into a workflow file. With ``--run`` it makes the
+result again from the original recording and checks that the recording has not
+changed:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows replay results/lapse_out.ome.tif --out-workflow lapse_again.yaml
+   python -m imswitch.improcess.workflows replay results/lapse_out.ome.tif --run --out replayed/
+
+*You get:* ``lapse_again.yaml``, a workflow with the same steps and
+parameters, and in ``replayed/`` a second copy of the result. In the GUI,
+**Workflows → Export workflow of current result…** does the same for a result
+in the list.
+
+More: :ref:`workflows-replay`.
+
+.. _workflows-anatomy:
 
 Anatomy of a workflow
 =====================
@@ -187,6 +478,8 @@ Multi-input processors (``channel-merge``, ``image-calculator``,
 
 .. _workflows-python-steps:
 
+.. _workflows-chaining:
+
 Chaining reconstructors
 -----------------------
 
@@ -296,6 +589,8 @@ How the value travels, for three indices:
 The indices therefore run one after the other, in order. Everything else is
 the map's: the same slicing, the same stacked output, the same progress and
 cancel, one provenance node.
+
+.. _workflows-which-loop:
 
 Which one
 ~~~~~~~~~

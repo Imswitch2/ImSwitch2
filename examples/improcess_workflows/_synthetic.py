@@ -3,6 +3,8 @@
 Writes an HDF5 file the way ImControl would (a ``data`` dataset with
 ``element_size_um``), containing a few blurred blobs on a background.
 
+``attrs`` adds attributes to the dataset the way ImControl records its settings.
+
 Without ``axes`` the file names no axes, so ImProcess reads it as
 ``Frame, Y, X``. A workflow that splits or projects over channels needs them
 named: ``axes="CYX"`` records them on the dataset (the ``axes`` attribute).
@@ -14,7 +16,17 @@ import h5py
 import numpy as np
 
 
-def write_synthetic_recording(path, *, frames: int = 4, size: int = 96, seed: int = 0, axes: str | None = None) -> Path:
+#: What ImControl writes next to the pixels, in the keys it uses (see Hdf5datafile):
+#: a laser power and the scan stage's step sizes. ``attrs=RECORDING_ATTRS`` gives the
+#: synthetic recordings something to read back from a saved result.
+RECORDING_ATTRS = {
+    "Laser:488:Value": 12.5,
+    "ScanStage:axis_step_size": [0.05, 0.05, 0.5],
+}
+
+
+def write_synthetic_recording(path, *, frames: int = 4, size: int = 96, seed: int = 0, axes: str | None = None,
+                              attrs: dict | None = None) -> Path:
     path = Path(path)
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:size, 0:size]
@@ -33,6 +45,8 @@ def write_synthetic_recording(path, *, frames: int = 4, size: int = 96, seed: in
             if len(axes) != stack.ndim:
                 raise ValueError(f"axes {axes!r} name {len(axes)} axes; the recording has {stack.ndim}")
             dataset.attrs["axes"] = axes
+        for key, value in (attrs or {}).items():
+            dataset.attrs[key] = np.asarray(value) if isinstance(value, (list, tuple)) else value
     return path
 
 
@@ -94,3 +108,22 @@ def write_drifting_stack(path, *, frames: int = 12, size: int = 64, step=(0.7, -
         dataset = handle.create_dataset("data", data=stack)
         dataset.attrs["axes"] = "TYX"
     return path, drift
+
+
+def write_snouty_stack(path, *, timepoints: int = 1, planes: int = 8, size: int = 64, seed: int = 0,
+                       attrs: dict | None = None):
+    """A skewed light-sheet recording as a reader would have it: ``(Z, Y, X)``,
+    or ``(T, Z, Y, X)`` when ``timepoints`` is more than one, with its axes named.
+
+    The same blobs as :func:`write_side_by_side_snouty`, which files the
+    timepoints the awkward way.
+    """
+    path = Path(path)
+    _, volumes = write_side_by_side_snouty(path, timepoints=timepoints, planes=planes, size=size, seed=seed)
+    stack = np.stack(volumes) if timepoints > 1 else volumes[0]
+    with h5py.File(str(path), "w") as handle:
+        dataset = handle.create_dataset("data", data=stack)
+        dataset.attrs["axes"] = "TZYX" if timepoints > 1 else "ZYX"
+        for key, value in (attrs or {}).items():
+            dataset.attrs[key] = np.asarray(value) if isinstance(value, (list, tuple)) else value
+    return path, volumes

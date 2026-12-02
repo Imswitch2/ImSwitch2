@@ -1,0 +1,10 @@
+# Walkthrough, step 1: a recording, one reconstruction, one processing step, saved.
+# The same file as the guide's step 1 (a test keeps them equal).
+#   python -m imswitch.improcess.workflows run walkthrough_blur.yaml --input cell.h5 --out results/
+name: walkthrough-blur
+schema: 1
+steps:
+  - {step: source, id: raw}
+  - {step: reconstruct, id: rec, reconstructor: view-only, inputs: [raw]}
+  - {step: process, id: blur, processor: filter, params: {method: gaussian, radius: 1.5}, inputs: [rec]}
+  - {step: save, id: out, input: blur, fmt: tiff}

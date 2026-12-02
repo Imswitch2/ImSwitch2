@@ -7,6 +7,7 @@ receipts. The guide is `docs/improcess-workflows.rst`.
 
 | File | Shows | Runs on synthetic data? |
 |---|---|---|
+| `walkthrough.py`, `walkthrough_blur.yaml`, `walkthrough_chain.yaml` | The guide's walkthrough end to end: one reconstruction and one processing step saved; SNOUTY → MoNaLISA chained; the blur radius as a control; the saved file read back, with the laser power and scan step sizes of the original recording. The YAML files are the guide's (a test keeps them equal); the control of step 4 is added in the script, since the examples folder holds schema 1 files. | yes (no arguments) |
 | `batch_view_only_project_save.py` / `.yaml` | A folder of recordings → max projection → blur → OME-TIFF, one row per file in a summary CSV. | yes (no arguments) |
 | `split_process_merge_diamond.py` / `.yaml` | Split a stack, process each slice with different settings, merge; refers to the split's slices by port (`split.C0`). | yes (no arguments) |
 | `python_step_interleave.yaml` | A Python step: three slices at a time alternate between two outputs (`split.a`, `split.b`); one is filtered, both are saved. The code is written in block style (`code: |`), so the file reads like a script. | yes (`--input` the synthetic recording) |
