@@ -187,3 +187,39 @@ def test_a_lock_started_from_a_calibrated_box_builds_the_pi_with_internal_gains(
         assert widget.kpUnitLabel.text() == 'nm/px'
     finally:
         ctrl.__dict__.pop('_widget', None)
+
+
+def test_programmatic_gain_defaults_do_not_emit_user_edits(qtbot):
+    widget = _panel(qtbot)
+    edits = []
+    widget.kpEdit.textChanged.connect(edits.append)
+    widget.kiEdit.textChanged.connect(edits.append)
+    widget.setCalibrationSlope(-40.)
+    widget.setKp(-10.)
+    widget.setKi(-2.5)
+    assert widget.internalGains() == (-10., -2.5)
+    assert not edits
+    assert 'normalized' in widget.saveGainsButton.toolTip()
+    widget.setCalibrationSlope(None)
+    assert 'uncalibrated' in widget.saveGainsButton.toolTip()
+
+
+def test_calibration_defaults_menu_is_compact_and_synchronizes(qtbot):
+    widget = _panel(qtbot)
+    assert widget.calibrationBox.isAncestorOf(widget.calibrationMenuButton)
+    assert not widget.settingsDialog.isAncestorOf(widget.saveGainsButton)
+    assert widget.autoLoadCalibrationAction.isChecked()
+    assert not widget.loadCalibrationAction.isEnabled()
+    changes = []
+    widget.autoLoadCalibrationAction.triggered.connect(changes.append)
+    record = {'pxPerUm': -40.}
+    widget.setCalibrationPreferences(record, record, None, False, 0, True)
+    assert widget.saveCalibrationAction.isEnabled()
+    assert widget.loadCalibrationAction.isEnabled()
+    assert widget.deactivateCalibrationAction.isEnabled()
+    assert not widget.autoLoadCalibrationAction.isChecked() and not changes
+    assert 'no expiry' in widget.calibrationAgeAction.text()
+    widget.setCalibrationPreferences(record, record, 'expired', True, 7, False)
+    assert not widget.loadCalibrationAction.isEnabled()
+    assert not widget.deactivateCalibrationAction.isEnabled()
+    assert 'expired' in widget.savedCalibrationInfoAction.text()

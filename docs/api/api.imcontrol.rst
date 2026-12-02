@@ -871,7 +871,11 @@ api.imcontrol
       setpoint, reference and calibration) by a bounded relock from the
       current Z. Never happens by itself. Returns the state afterwards
       (``'relocking'`` when started). Raises RuntimeError when nothing
-      usable is stored or the focus camera is off.
+      usable is stored or the focus camera is off. The saved calibration must
+      have a valid measurement timestamp and match the current focus camera,
+      ROI, binning, image-axis orientation, spot mode and actuator axis.
+      The calibration maximum age preference applies when loading. Legacy
+      snapshots without this metadata need a fresh calibration and lock.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -1079,9 +1083,10 @@ api.imcontrol
 
       Sets which detectors to record. One can also pass -1 as the
       argument to record the current detector, -2 to record all detectors, or
-      -4 for Auto: only the detectors that are acquiring (holding an
-      acquisition lease, else those ticked under "Acquire with", else the
-      current detector).
+      -4 for Auto: in a scan recording (Scan once, Scan lapse) the
+      detectors the scan drives; otherwise only the detectors that are
+      acquiring (holding an acquisition lease, else those ticked under
+      "Acquire with", else the current detector).
 
       Needs *Recording* in ``availableWidgets``.
 

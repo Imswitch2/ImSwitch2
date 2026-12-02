@@ -477,10 +477,11 @@ class RecordingWidget(Widget):
                 'Auto (detectors that are acquiring)', -4)
             self.detectorModeList.setItemData(
                 self.detectorModeList.count() - 1,
-                'Saves the detectors that are acquiring now: those live view '
-                'or a scan is using. With live view off, the detectors '
-                'ticked under "Acquire with"; failing that, the current '
-                'detector.',
+                'In a scan recording (Scan once, Scan lapse): the detectors '
+                'the scan drives, not other live ones. Otherwise the '
+                'detectors that are acquiring now (live view or a recording '
+                'using them); with live view off, those ticked under '
+                '"Acquire with"; failing that, the current detector.',
                 QtCore.Qt.ToolTipRole)
             self.detectorModeList.addItem('All acquisition detectors', -2)
             self.detectorModeList.addItem('Specific detector(s)', -3)

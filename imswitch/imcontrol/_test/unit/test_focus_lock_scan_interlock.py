@@ -575,7 +575,7 @@ def test_calibration_refuses_to_start_while_a_scan_owns_the_axis():
 
 
 def test_calibration_starts_normally_when_no_scan_is_running():
-    ctrl = _makeController()
+    ctrl = _makeController(locked=False)
     thread = _withCalibThread(ctrl, _CalibThread(running=False))
     started = []
     thread.start = lambda: started.append(True)

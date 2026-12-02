@@ -8,6 +8,8 @@ hand-off is a queue the test drains (``rig.pump()``), so worker-thread calls
 """
 import queue
 import threading
+import time
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -70,6 +72,12 @@ class _Widget:
         self.states = []
         self.quality = []
 
+    def setKp(self, value):
+        self.kpEdit.value = str(value)
+
+    def setKi(self, value):
+        self.kiEdit.value = str(value)
+
     def setLockState(self, state):
         self.states.append(state)
 
@@ -117,6 +125,10 @@ class Rig:
         ctrl._reacquireDone.set()
         ctrl._logger = Log()
         ctrl._widget = _Widget()
+        ctrl.camera = 'FocusCam'
+        ctrl._setupInfo = SimpleNamespace(focusLock=SimpleNamespace(piKp=20., piKi=20., swapImageAxes=False))
+        ctrl._master = SimpleNamespace(detectorsManager={'FocusCam': SimpleNamespace(
+            model='sim-camera', frameStart=(0, 0), shape=(W, H), binning=1)})
         ctrl.movePositioner = self.move
         ctrl.getPositionerAbs = lambda: self.z
         ctrl.focusCameraAcquisitionActive = lambda: True
@@ -124,6 +136,8 @@ class Rig:
         ctrl._onControllerThread = lambda: threading.current_thread() is self.main
         if calibrated:
             ctrl._lockEngine().pxPerUm = self.pxPerUm
+            ctrl._activeCalibration = dict(pxPerUm=self.pxPerUm, calibratedAt=time.time(),
+                                           metadata=ctrl._calibrationMetadata())
         return ctrl
 
     def move(self, dz):

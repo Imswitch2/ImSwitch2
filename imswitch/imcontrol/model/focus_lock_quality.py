@@ -721,6 +721,10 @@ def save_lock_state(setupName: str, actuator: str, state: dict,
     entry['version'] = STATE_VERSION
     entry['savedAt'] = time.time()
     content.setdefault(str(setupName or ''), {})[str(actuator)] = entry
+    return _write_states(target, content)
+
+
+def _write_states(target: Path, content: dict) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = None
     try:
