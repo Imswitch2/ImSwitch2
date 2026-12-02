@@ -286,7 +286,19 @@ class MonalisaReconstructor(StreamingReconstructor):
         """
         from .scan_params import DEFAULT_LABELS, default_scan_params, scan_params_for_source
 
-        params = params_from_attrs(self, data_obj, params, ('pixel_size_nm',))
+        from imswitch.improcess.reconstructors.input_metadata import pixel_size_for_input
+
+        explicit = getattr(params, "explicit", None)
+        params = params_from_attrs(
+            self, data_obj, params, ('pixel_size_nm',),
+            lookup={'pixel_size_nm': lambda data, attrs: pixel_size_for_input(data, attrs)[0]},
+        )
+        if (explicit is None or 'pixel_size_nm' not in explicit) and pixel_size_for_input(data_obj)[0] is None \
+                and not getattr(self, '_pixel_default_logged', False):
+            self._pixel_default_logged = True
+            self._logger.info(
+                f"pixel_size_nm: the input declares none; the default of {params.get('pixel_size_nm')} nm is "
+                "assumed (write pixel_size_nm in the step to set it)")
         if params.get('scan_params') is None:
             params['scan_params'] = scan_params_for_source(
                 default_scan_params(DEFAULT_LABELS), data_obj, DEFAULT_LABELS,

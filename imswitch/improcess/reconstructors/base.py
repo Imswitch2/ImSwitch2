@@ -154,16 +154,43 @@ def recording_file_refusal(reconstructor) -> str:
     )
 
 
-def params_from_attrs(reconstructor, data_obj, params: dict | None, keys) -> dict:
+class ExplicitParams(dict):
+    """Parameters that remember which keys the user wrote.
+
+    A workflow runner merges the plugin's defaults with the step's
+    ``params`` before ``prepare_params``, so a value written in the file that
+    equals the default cannot be told from one left out. The runner hands
+    ``prepare_params`` this ``dict`` subclass instead: ``explicit`` is the set
+    of keys the step wrote (including ones set by a control or ``--set``).
+    It is a plain ``dict`` in every other respect, so a plugin that ignores
+    it, or copies the params first, behaves as before.
+    """
+
+    def __init__(self, params=None, explicit=()):
+        super().__init__(params or {})
+        self.explicit = frozenset(explicit)
+
+
+def params_from_attrs(reconstructor, data_obj, params: dict | None, keys, lookup=None) -> dict:
     """``params`` with each of ``keys`` taken from the input's attributes
-    where the parameter still holds the reconstructor's default.
+    unless the user wrote it.
 
     A result made upstream knows things a recording's widget defaults do not
-    (a deskew writes the voxel size it resampled to as ``pixel_size_nm``);
-    an explicit, non-default parameter still wins. The comparison is with the
-    default because ``prepare_params`` is handed the merged defaults and step
-    parameters and cannot tell them apart otherwise.
+    (a deskew writes the voxel size it resampled to as ``pixel_size_nm``).
+    A key the user wrote always wins, even when it equals the default. Which
+    keys were written is known when ``params`` is an :class:`ExplicitParams`
+    (the workflow runner passes one: the keys of the step's ``params``).
+    Without that information -- a plain ``dict`` from a third-party caller,
+    or params copied before the call -- the old rule holds: a value equal to
+    the reconstructor's default is taken to be "left out" and is filled from
+    the input; a non-default value wins. (The GUI never calls
+    ``prepare_params``: its panel returns every value and that value is used.)
+
+    ``lookup`` maps a key to ``f(data_obj, attrs) -> value or None`` for a
+    key whose value in the input is not simply ``attrs[key]`` (MoNaLISA's
+    pixel size, which its parameter panel looks up with the same function).
     """
+    explicit = getattr(params, "explicit", None)
     params = dict(params or {})
     try:
         attrs = dict(getattr(data_obj, "attrs", None) or {})
@@ -171,12 +198,22 @@ def params_from_attrs(reconstructor, data_obj, params: dict | None, keys) -> dic
         return params
     defaults = type(reconstructor).default_params()
     for key in keys:
-        if key in attrs and key in defaults and params.get(key, defaults[key]) == defaults[key]:
-            value = attrs[key]
-            try:
-                params[key] = type(defaults[key])(value) if defaults[key] is not None else value
-            except (TypeError, ValueError):
+        if key not in defaults:
+            continue
+        found = (lookup[key](data_obj, attrs) if lookup and key in lookup
+                 else attrs.get(key))
+        if found is None:
+            continue
+        if explicit is not None:
+            if key in explicit:
                 continue
+        elif params.get(key, defaults[key]) != defaults[key]:
+            continue
+        value = found
+        try:
+            params[key] = type(defaults[key])(value) if defaults[key] is not None else value
+        except (TypeError, ValueError):
+            continue
     return params
 
 

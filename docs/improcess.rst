@@ -268,6 +268,17 @@ again — on the same data or on other files — export it with *File → Export
 workflow of current result…* and run it from the File menu or with
 ``python -m imswitch.improcess.workflows`` (see :doc:`improcess-workflows`).
 
+A reconstructor's parameter panel follows one rule for every value the
+selected input determines (MoNaLISA's pixel size; SNOUTY's camera pixel,
+scan step, cycles and planes per cycle; SMLM's pixel size): **the panel shows
+what the selected file says; what you edit stays and wins; the hint says
+which** (from the file and the key it came from, the plugin default because
+the file gives none, or set by you with what the file says).  An unedited value
+follows each newly selected file and goes back to the default when the next
+file gives none, never keeping the previous file's value.  A headless run of
+the same input without that parameter written takes the same value, because
+panel and run call one lookup.  A written parameter always wins in both.
+
 Reconstructors have the same runtime path.  The reconstructor picker at the
 top of the Parameters dock offers only the reconstructors that are registered,
 and the setup file's ``processing.reconstructors`` list decides which
@@ -2179,14 +2190,19 @@ The SMLM parameter widget exposes:
   (Poisson Gaussian maximum-likelihood).
 * **Calibration → Pixel size**, which converts pixel coordinates to
   nanometres.  The default, *From the recording*, uses the recording's own
-  calibration; *Enter below* with **Pixel size (nm)** supplies a value.  An
-  offline run uses the recording's calibration whenever it has one, even over
-  an entered value (which is then only noted in the result's metadata); the
-  entered value applies when the recording has no calibration (with neither,
-  1 nm pixels are assumed), and is required when it is calibrated
-  differently along Y and X.
+  calibration; *Enter below* with **Pixel size (nm)** supplies a value, which
+  is used as entered (a pixel size written in a workflow step is too), the
+  recording's own being noted in the result's metadata
+  (``pixel_size_nm_file``).  Under the choice, **Pixel size used** shows the
+  value a run on the selected recording will localize with and where it comes
+  from (the recording's calibration, set by you, or assumed: a recording with
+  neither gets 1 nm pixels and ``pixel_size_assumed`` in the result's
+  metadata).  The panel and the run ask the same function
+  (``resolve_pixel_size_nm``).  A recording calibrated differently along Y
+  and X is refused unless a pixel size is entered.
 * **Rendering → Preview pixel size (nm)**, the bin size of the histogram the
-  localizations are first shown as (10 nm by default).  The result's own
+  localizations are first shown as (10 nm by default; your setting, not the
+  recording's).  The result's own
   payload is the table; this only sets how finely that first rendering bins
   it, and it holds one float per bin over the whole field.  The size you
   chose is kept through the filter, drift-correction and group processors, so
@@ -3209,6 +3225,28 @@ Optional, for what the declaration cannot say:
 ``required_attrs``
     Attribute keys the input must carry unless a parameter of that name
     gives the value.
+``params_from_attrs(self, data_obj, params, keys)`` (``reconstructors.base``)
+    For ``prepare_params``: fills each of ``keys`` from the input's
+    attributes when the user did not write it (MoNaLISA and the lattice
+    reconstructor take ``pixel_size_nm`` from a deskewed input this way). The
+    workflow runner hands ``prepare_params`` an ``ExplicitParams`` (a ``dict``
+    that also carries ``.explicit``, the keys the step wrote, including
+    controls and ``--set``): a written key always wins, even when it equals
+    the default. Without that information (a plain ``dict``, or a call that copied
+    the params first) the rule is the older one: a value equal to the
+    default counts as left out. The GUI never calls ``prepare_params``: its
+    parameter panel returns every value and the value on screen is used, so a
+    panel that has a parameter its input determines should show it itself in
+    ``load_from_attrs(attrs, data_obj)`` (shared lookup:
+    ``reconstructors.input_metadata.pixel_size_from_attrs``): follow each
+    selected input until the user types a value, keep the typed value, and say
+    which of the two is shown (``reconstructors.follow_input.FollowsInput`` holds
+    that state and the hint text). The MoNaLISA panels do this for the pixel
+    size, the SNOUTY panel for ``c_px``, ``dy``, ``cycles`` and
+    ``planes_in_cycle``, the SMLM panel shows its resolved pixel size, and
+    each plugin's ``prepare_params`` uses the same lookup
+    (``params_from_attrs(..., lookup=...)``), so a panel and a headless run agree. The ``prepare_params(data_obj, params)``
+    signature is unchanged.
 ``stack_results(results, match, *, loop_scales=None)``
     Builds the stacked result of a loop.  The default makes a generic image
     (or labels) result; override it to keep your own result class (SNOUTY

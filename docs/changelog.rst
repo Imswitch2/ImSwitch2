@@ -83,6 +83,40 @@ Unreleased
 
 **Behaviour Changes**
 
+- **SNOUTY takes camera pixel, scan step, cycles and planes from the input when a workflow does not
+  write them.**  A ``snouty`` or ``snouty-projections`` step that left out
+  ``c_px``, ``dy``, ``cycles`` or ``planes_in_cycle`` used the plugin
+  defaults (100 nm, 210 nm, 1, 1). It now takes what the recording declares,
+  exactly as the parameter panel shows it (``Detector:<name>:Camera pixel
+  size`` or ``Pixel size`` of the recording's own detector,
+  ``MS-RESOLFT_Scan:cycleStepSizeUm``, ``cycleSteps``, ``roSteps``, and the
+  resolved acquisition layout for cycles and planes), so a recording with a
+  camera pixel or scan step other than the defaults computes with its own.
+  Write the parameter in the step to pin it. With several detectors in the
+  file, the recording's own detector is used and none when it cannot be told
+  (the panel used to take the first one found).
+
+- **SMLM: a pixel size you write is used as written.**  A ``smlm-localizer``
+  step with ``pixel_size_nm`` set (or *Enter below* in a headless call) on a
+  recording that declares a different calibration used the recording's and
+  noted yours; it now uses yours and notes the recording's
+  (``pixel_size_nm_file``). A recording with no calibration and no pixel size
+  written still localizes in 1 nm pixels, now marked ``pixel_size_source:
+  assumed`` and ``pixel_size_assumed`` in the result's metadata.
+
+- **MoNaLISA takes the pixel size from the input when a workflow does not
+  write it.**  A workflow step that leaves out ``pixel_size_nm`` used the
+  77 nm default unless its input was a result carrying ``pixel_size_nm``. It
+  now uses the same lookup as the parameter panel: ``pixel_size_nm``, then
+  ``monalisa:camera_pixel_nm``, ``camera_pixel_nm``, ``ome:PhysicalSizeX``,
+  then the ``Detector:<name>:Pixel size`` of the recording's own detector, so
+  a recording whose camera pixel is not 77 nm computes with that pixel, where
+  it used 77. The value that ran is recorded as before. Write
+  ``pixel_size_nm`` in the step to pin it. ``element_size_um`` is not used (on
+  a scan-driven recording it is the scan step). The lattice reconstructor is
+  unchanged: it takes only a result's ``pixel_size_nm``, and 0 stays "from the
+  scan geometry".
+
 - **A reconstruction of a recording with extra named axes now runs once per index.** A reconstructor that declares what one call works on (SNOUTY: one ``(Z, Y, X)`` stack; MoNaLISA: one ``(frames, Y, X)`` scan) and is given a recording with further *declared* axes in front (T, C, a position) is called once per index and the outputs are stacked, instead of receiving the whole array in one call. This also holds for workflow files written before this release: the same schema-1 file can now give a stacked result where it gave one call before, with no change of schema version. ``params: {_iterate: false}`` on the step restores the single call. Recordings whose axes are only guessed from their rank are handed over whole, as before. See *Auto-indexing* in :doc:`improcess-workflows`.
 - **The Expert panel's Detectors tab decides what a detector records.** A binding was saved and read by nothing. A camera's binding -- the events it takes, its frames per step, its phases -- is now checked against its trigger line, step by step, before anything runs, and a disagreement refuses the program with the step and phase; the recording's layout and frame counts come from the binding. Point-detector bindings declare an image of whole steps; anything else is refused as not built. A detector without a binding is recorded as its line fires, as before. See :doc:`expert-scanning`.
 - **The Expert panel runs a program on the engine its devices are on** instead of always on ``scan.engine``: a pulse program for a laser on a Teensy runs on the Teensy beside an NI-DAQ, with no setup change. Devices on ``scan.engine`` and the engines wired to follow it run together; devices on engines that do not run together are refused, naming which device is on which engine; a program with no device on an engine runs on ``scan.engine``, which also stays the engine of the Advanced and SimplePointScan panels. **What this setup can scan…** says when a program runs on each engine. See :doc:`devices/scan_engines`.
@@ -108,6 +142,45 @@ Unreleased
 - **Splits declare the ports they make.** ``stack-split`` and ``channel-split`` with an explicit ``axis`` now declare only that axis's ports (``axis: C`` → ``C0``, ``C1`` …), so a reference to ``split.C0`` from a split along Z is refused when the workflow is validated rather than when the split has run. ``axis: Auto`` declares any letter-and-number port, as before.
 
 **Bug Fixes**
+
+- **ImProcess panels no longer overwrite what you typed or keep another file's
+  value.**  The SNOUTY deskew panel overwrote a camera pixel, scan step, cycles
+  or planes value you had edited whenever another file was selected, and a
+  value the new file did not give kept the previous file's (a stale value
+  from another recording). An edited value now stays and is what runs; an
+  unedited one follows each selected file and returns to the default when the
+  file gives none. Each shows where it comes from (a marker in the label, the
+  tooltip, and *Use the file's values*). The SMLM panel now shows the pixel
+  size a run will use (**Pixel size used**), from the same function the run
+  calls.
+
+- **ImProcess workflows: a parameter written in the file always wins.**  A
+  MoNaLISA (or lattice) step that wrote ``pixel_size_nm: 77.0`` -- the
+  default -- was silently given the input's voxel size (200 nm after a
+  deskew), because a written value equal to the default could not be told from
+  one left out. The runner now tells the reconstructor which keys the step
+  wrote (including controls and ``--set``), and only a key left out is taken
+  from the input; replays write every recorded value and so reproduce the
+  run. In the GUI, the MoNaLISA
+  panel now shows the pixel size of the selected input (it stayed at the 77 nm
+  default for a result carrying ``pixel_size_nm`` and for a recording with a
+  ``Detector:<name>:Pixel size``), follows each selected input
+  until the user types one, keeps a typed value, says where the shown value comes
+  from, and shows the default as assumed when the input gives none; the lattice
+  panel follows a result's ``pixel_size_nm`` the same way. The walkthrough chain no
+  longer writes ``pixel_size_nm``.
+- **ImProcess workflows: command-line paths are relative to where you are.**
+  ``run WORKFLOW --input cell.h5`` looked for ``cell.h5`` next to the
+  workflow file. ``--input`` and ``--bind`` paths are now looked for in the
+  current directory, then in the ImProcess default data folder, then in the
+  ImControl Recordings folder (one ``note:`` line says where it was found; a
+  miss lists every place tried); paths in a ``--manifest`` CSV are looked for
+  in the CSV's folder first; only a ``path:`` written inside the workflow file
+  stays relative to it.
+- **ImProcess workflows: ``show-provenance`` names what a step looped over.**
+  The text output now ends an auto-indexed step with ``[looped over T=2]``
+  and a map or fold with ``[map over T=12]`` / ``[fold over T=12, carry
+  init=… next=…]``; ``--json`` already had it.
 
 - **ImProcess: a result carries the complete metadata of the recording it
   was made from.**  A saved result had the pixel size, axes and the

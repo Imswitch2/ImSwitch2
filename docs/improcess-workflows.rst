@@ -163,7 +163,7 @@ scan layout and the lattice from what ImControl wrote into the recording.
      - step: reconstruct
        id: mona
        reconstructor: monalisa
-       params: {device: CPU, preset: Fast, pixel_size_nm: 77.0}
+       params: {device: CPU, preset: Fast}
        inputs: [deskew]
      - {step: save, id: out, input: mona, fmt: tiff}
 
@@ -190,7 +190,6 @@ none. Use it to try the commands. On a real recording, use the file above.
        params:
          device: CPU
          preset: Fast
-         pixel_size_nm: 77.0
          localization_mode: Manual
          manual_offset_x_px: 3.0
          manual_offset_y_px: 3.0
@@ -234,7 +233,24 @@ called auto-indexing. Run the same file on a two-timepoint recording:
    python -m imswitch.improcess.workflows run chain.yaml --input lapse_t.h5 --out results-t/
 
 *You get:* ``results-t/lapse_t_out.ome.tif``, with its T axis. The provenance
-says ``iterated_over: {T: 2}``.
+records the loop once per step, and ``show-provenance`` prints it:
+
+.. walkthrough: command
+
+.. code-block:: bash
+
+   python -m imswitch.improcess.workflows show-provenance results-t/lapse_t_out.ome.tif
+
+.. walkthrough: output
+
+.. code-block:: text
+
+   …  reconstruct  snouty                   <- …  [looped over T=2]
+   …  reconstruct  monalisa                 <- …  [looped over T=2]
+
+(``…`` stands for the node ids, which differ from run to run, and for the
+parameters printed under each line.) Each step ran once per timepoint and is
+recorded once: ``[looped over T=2]``.
 
 Two cases need a word in the file. Several steps for each timepoint, with only
 the end kept: wrap them in a ``map``. A timepoint that needs what the one
@@ -436,6 +452,27 @@ A reconstructor may complete its parameters from the data before running
 acquisition attributes exactly as the GUI does when the file is opened, so a
 workflow need not spell out the scan geometry unless it wants to override
 it.
+
+**A parameter written in the file is used as written; one left out takes the
+plugin default, except the few a reconstructor takes from its input
+(``pixel_size_nm`` for MoNaLISA and the lattice reconstructor, which read
+the voxel size a deskew wrote), and the provenance records what was used.**
+"Written" means a key in the step's ``params``, including one a control or
+``--set`` sets, so ``pixel_size_nm: 77.0`` stays 77.0 even though 77.0 is the
+default; leave the key out to take the input's. A replay writes every
+recorded value, so it reproduces the run. In the GUI the parameter panel shows the
+pixel size of the selected input and follows each newly selected input until
+you type one; a typed value stays across selections, the panel says what the
+file would have given, and **Settings... > Use the file's value** hands it back.
+A headless run asks the same function, so the panel's value and a workflow's
+are the same for the same input. In order: a result's ``pixel_size_nm``;
+``monalisa:camera_pixel_nm``, ``camera_pixel_nm``, ``ome:PhysicalSizeX``; the
+``Detector:<name>:Pixel size`` of the detector the data was recorded with (never
+"the first detector found": with several detectors and none identified, no value
+is taken). ``element_size_um`` is not used: for a scan-driven recording it is the
+scan step. An input that declares none gives the plugin default, which the
+panel says is assumed and a run logs once. The value on screen is the one that
+runs and the one an exported workflow writes.
 
 Ports
 -----
@@ -1716,6 +1753,43 @@ plugins from the user plugins folder.
    * - ``show-provenance FILE``
      - ``--json`` for the full document; ``--no-validate`` skips the
        graph's consistency check, to inspect a document that fails it.
+       The text form names what a step looped over: ``[looped over T=2]``
+       for an auto-indexed step, ``[map over T=12]`` or ``[fold over T=12,
+       carry init=$item next=reg.out]`` for a loop step.
+
+Where a path is relative to
+---------------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Path
+     - Relative to
+   * - ``--input``, ``--bind SOURCE=PATH``
+     - looked for in this order, the first that exists: (1) the current
+       directory; (2) the ImProcess data folder (Preferences > Default
+       folders, ``dataFolder`` in ``improcess_options.json``); (3) the
+       ImControl Recordings folder (Preferences > Recordings folder,
+       ``recording.outputFolder`` in ``imcontrol_options.json``, default
+       ``<user files>/recordings``; its per-day subfolder is not searched,
+       write it in the path). The current directory wins when the file is in
+       both places and nothing is printed; a file found in (2) or (3) is
+       announced with one ``note:`` line. When it is found nowhere the run
+       is refused and every path tried is listed.
+   * - paths in a ``--manifest`` CSV
+     - the CSV file's folder first, then as for ``--input``
+   * - ``--manifest`` itself
+     - as for ``--input``
+   * - ``--out``, ``--summary``, ``--source-root``
+     - the current directory (``--summary`` is inside ``--out``)
+   * - ``path:`` of a source written in the workflow file
+     - the workflow file's folder (or ``--source-root``), so a workflow and
+       its data can move together
+   * - ``run(..., bindings=...)``, ``run_over(...)`` in Python
+     - ``source_root`` when given, else the current directory; the CLI makes
+       its own paths absolute first, so it never depends on ``source_root``
+       for them
 
 Related documentation
 =====================

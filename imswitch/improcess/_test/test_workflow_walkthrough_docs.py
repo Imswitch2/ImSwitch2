@@ -71,7 +71,7 @@ def registry():
 
 def test_every_block_of_the_walkthrough_is_marked_and_the_markers_are_known():
     blocks = _blocks()
-    assert len(blocks) == 14
+    assert len(blocks) == 16
     for marker, lang, body in blocks:
         assert marker is not None, f"a {lang} block of the walkthrough has no marker:\n{body}"
         kind = marker.split("=")[0].strip()
@@ -91,6 +91,16 @@ class Walked:
         self.folder = folder
         self.outputs = []          # (marker, text printed) of every command and Python block
         self.commands = []         # every command line, as written
+
+
+def _in_order(pieces, text):
+    start = 0
+    for piece in pieces:
+        found = text.find(piece.strip(), start)
+        if found < 0:
+            return False
+        start = found + len(piece.strip())
+    return True
 
 
 def _normalised(text, folder):
@@ -134,7 +144,11 @@ def walked(tmp_path_factory, registry):
                 last_output = _normalised(printed.getvalue(), folder)
             elif kind in ("output", "python-output"):
                 for line in body.splitlines():
-                    assert line in last_output, f"the guide shows {line!r}, the run printed:\n{last_output}"
+                    # ``…`` stands for text that differs from run to run (ids):
+                    # the pieces must appear, in order, on one printed line.
+                    pieces = [piece for piece in line.split("…") if piece.strip()]
+                    assert any(_in_order(pieces, printed_line) for printed_line in last_output.splitlines()) \
+                        or line in last_output, f"the guide shows {line!r}, the run printed:\n{last_output}"
     finally:
         os.chdir(here)
         sys.path.remove(str(EXAMPLES))
