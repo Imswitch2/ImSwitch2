@@ -687,8 +687,10 @@ class NidaqManager(SignalInterface):
         """ Simplified function to create an analog output task """
         if self.__simulating:
             return None
-        aotask = nidaqmx.Task(name)
-        with _closed_on_failure(aotask):
+        with timedStep('scan start', f'create NI-DAQ task {name}'):
+            aotask = nidaqmx.Task(name)
+        with _closed_on_failure(aotask), \
+                timedStep('scan start', f'configure NI-DAQ task {name}'):
             channels = np.atleast_1d(channels)
 
             for channel in channels:
@@ -709,8 +711,10 @@ class NidaqManager(SignalInterface):
         """ Simplified function to create a digital output task """
         if self.__simulating:
             return None
-        dotask = nidaqmx.Task(name)
-        with _closed_on_failure(dotask):
+        with timedStep('scan start', f'create NI-DAQ task {name}'):
+            dotask = nidaqmx.Task(name)
+        with _closed_on_failure(dotask), \
+                timedStep('scan start', f'configure NI-DAQ task {name}'):
             lines = np.atleast_1d(lines)
             for line in lines:
                 dotask.do_channels.add_do_chan(line)
@@ -727,8 +731,10 @@ class NidaqManager(SignalInterface):
         """ Simplified function to create a counter input task """
         if self.__simulating:
             return None
-        citask = nidaqmx.Task(name)
-        with _closed_on_failure(citask):
+        with timedStep('scan start', f'create NI-DAQ task {name}'):
+            citask = nidaqmx.Task(name)
+        with _closed_on_failure(citask), \
+                timedStep('scan start', f'configure NI-DAQ task {name}'):
             citaskchannel = citask.ci_channels.add_ci_count_edges_chan(
                 channel,
                 initial_count=0,
@@ -761,8 +767,10 @@ class NidaqManager(SignalInterface):
                            reference_trigger='ai/StartTrigger'):
         if self.__simulating:
             return None
-        cotask = nidaqmx.Task(name)
-        with _closed_on_failure(cotask):
+        with timedStep('scan start', f'create NI-DAQ task {name}'):
+            cotask = nidaqmx.Task(name)
+        with _closed_on_failure(cotask), \
+                timedStep('scan start', f'configure NI-DAQ task {name}'):
             self.cotaskchannel = cotask.co_channels.add_co_pulse_chan_freq(
                 channel, freq=rate, units=nidaqmx.constants.FrequencyUnits.HZ
             )
@@ -791,8 +799,10 @@ class NidaqManager(SignalInterface):
             )
         if self.__simulating:
             return None
-        aitask = nidaqmx.Task(name)
-        with _closed_on_failure(aitask):
+        with timedStep('scan start', f'create NI-DAQ task {name}'):
+            aitask = nidaqmx.Task(name)
+        with _closed_on_failure(aitask), \
+                timedStep('scan start', f'configure NI-DAQ task {name}'):
             aitask.ai_channels.add_ai_voltage_chan(
                 channel, min_val=float(min_val), max_val=float(max_val)
             )
@@ -1882,7 +1892,8 @@ class NidaqManager(SignalInterface):
             # not a scan: retry it before refusing this start.
             self._recoverStaleDaqState()
             self._assertResourceCreationAllowed()
-            return self._runScanUnlocked(signalDic, scanInfoDict)
+            with timedStep('scan start', 'arm the NI-DAQ scan (total)'):
+                return self._runScanUnlocked(signalDic, scanInfoDict)
 
     def _runScanUnlocked(self, signalDic, scanInfoDict):
         """ Function assuming that the user wants to run a full scan with a stage
@@ -2146,7 +2157,8 @@ class NidaqManager(SignalInterface):
 
                     # Important to squeeze the array, otherwise we might get
                     # an "invalid number of channels" error
-                    self.aoTask.write(np.array(AOsignals).squeeze(), auto_start=False)
+                    with timedStep('scan start', 'write the analog waveforms'):
+                        self.aoTask.write(np.array(AOsignals).squeeze(), auto_start=False)
                     self.aoTaskWaiter.connect(self.aoTask)
                     self.aoTaskWaiter.sigWaitDone.connect(
                         lambda waiter=self.aoTaskWaiter,
@@ -2174,7 +2186,8 @@ class NidaqManager(SignalInterface):
 
                     # Important to squeeze the array, otherwise we might get
                     # an "invalid number of channels" error
-                    self.doTask.write(np.array(DOsignals).squeeze(), auto_start=False)
+                    with timedStep('scan start', 'write the digital waveforms'):
+                        self.doTask.write(np.array(DOsignals).squeeze(), auto_start=False)
                     self.doTaskWaiter.connect(self.doTask)
                     self.doTaskWaiter.sigWaitDone.connect(
                         lambda waiter=self.doTaskWaiter,
@@ -2192,16 +2205,20 @@ class NidaqManager(SignalInterface):
             if not self.__simulating:
                 self._assertResourceCreationAllowed()
                 if self.__timerCounterChannel is not None:
-                    self.tasks['timer'].start()
+                    with timedStep('scan start', 'start the timer task'):
+                        self.tasks['timer'].start()
                     self.timerTaskWaiter.start()
                 if len(DOsignals) > 0:
-                    self.tasks['do'].start()
+                    with timedStep('scan start', 'start the digital output task'):
+                        self.tasks['do'].start()
                     self.doTaskWaiter.start()
                 if len(AOsignals) > 0:
-                    self.tasks['ao'].start()
+                    with timedStep('scan start', 'start the analog output task'):
+                        self.tasks['ao'].start()
                     self.aoTaskWaiter.start()
 
-            self.sigScanStarted.emit()
+            with timedStep('scan start', 'sigScanStarted to its listeners'):
+                self.sigScanStarted.emit()
             self._raiseIfScanBuildFailed()
             self._assertResourceCreationAllowed()
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.gui_diagnostics import timedStep
 
 _SCAN_DISPATCH_QUEUE_TIMEOUT_S = 30.0
 _MISSING_SCAN_IDENTITY = object()
@@ -898,7 +899,8 @@ class ScanWorkflowService(SignalInterface):
             dispatch.finished.set()
             return
         try:
-            dispatch.result = self._run_scan_request(dispatch.action)
+            with timedStep('scan start', 'scan request on the GUI thread (total)'):
+                dispatch.result = self._run_scan_request(dispatch.action)
         except Exception as error:
             dispatch.error = error
         finally:
