@@ -125,6 +125,14 @@ class _HamamatsuLifecycle:
         )
 
 
+def _serialKey(value):
+    """A camera ID as the setup spells a serial: ``S/N: 001`` equals ``001``."""
+    value = (value or '').strip()
+    if value[:4].casefold() == 's/n:':
+        value = value[4:].strip()
+    return value.casefold()
+
+
 class DcamResetUnsafeError(RuntimeError):
     """An automatic DCAM session reset is not safe in this configuration."""
 
@@ -161,12 +169,15 @@ class HamamatsuManager(DetectorManager):
       selection fails.
     - ``cameraModel`` -- optional DCAM model string (empty disables matching).
     - ``cameraSerialNumber`` -- optional DCAM camera ID/serial string (empty
-      disables matching). Both supplied criteria must match a unique camera.
-      A model that matches none or several logs a warning and uses
-      cameraListIndex if supplied; a configured serial number that is not
-      found never falls back to the index (the camera there may be another
-      one) and takes the normal mock-on-failure path, as does a failed match
-      without a fallback index. At least one nonempty selector is required.
+      disables matching). Both supplied criteria must match a unique camera;
+      otherwise log a warning and use cameraListIndex if supplied. At least
+      one nonempty selector is required; without a fallback index a failed
+      identity match uses the normal mock-on-failure path. When a configured
+      serial number is not found and the index camera is opened instead, the
+      detector runs with a prominent warning (log, Hardware status) and the
+      opened camera's model and serial are recorded in the metadata
+      (``Detector:<name>:Camera serial``, ``Configured serial``,
+      ``Serial mismatch``).
     - ``hamamatsu`` -- dictionary of DCAM API properties to pass to the driver
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
@@ -186,6 +197,8 @@ class HamamatsuManager(DetectorManager):
 
         self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
         self._cameraSelection = None
+        self._inventoryHasIds = False
+        self._serialMismatch = False
         self._currentCameraIdentity = None
         self._lastCameraIdentity = None
         self._retiredCameraBackends = []
@@ -954,6 +967,8 @@ class HamamatsuManager(DetectorManager):
             HamamatsuCameraMR, enumerateCameraIdentities, resolveCameraIndex,
         )
         self._cameraSelection = None
+        # Whether the driver's camera list carried IDs to look a serial up in.
+        self._inventoryHasIds = False
         index = self._cameraId
         has_index = index is not None and bool(str(index).strip())
         model = self._cameraModelSelector or ''
@@ -968,17 +983,9 @@ class HamamatsuManager(DetectorManager):
             try:
                 identities = enumerateCameraIdentities()
                 self.__logger.info(f'DCAM camera inventory (index, model, ID): {identities!r}')
+                self._inventoryHasIds = any(row[2] for row in identities)
                 index = resolveCameraIndex(identities, model=model, serial=serial)
             except Exception as exc:
-                if serial:
-                    # A serial names one physical camera. The camera at the
-                    # configured index may be another one, and its frames
-                    # would be recorded under this detector's name.
-                    raise RuntimeError(
-                        f'Hamamatsu identity selection failed: {exc}; '
-                        'cameraListIndex is not used in place of a configured '
-                        'cameraSerialNumber.'
-                    ) from exc
                 if not has_index:
                     raise RuntimeError(
                         f'Hamamatsu identity selection failed: {exc}; '
@@ -986,10 +993,13 @@ class HamamatsuManager(DetectorManager):
                     ) from exc
                 method = 'Camera list index (fallback)'
                 warning = f'Identity selection failed: {exc}'
-                self.__logger.warning(
-                    f'{warning}; falling back to configured cameraListIndex={index!r}. '
-                    'Verify the physical camera assignment before acquisition.'
-                )
+                if not serial:
+                    # A configured serial gets its own, fuller warning once the
+                    # camera is open and its real identity is known.
+                    self.__logger.warning(
+                        f'{warning}; falling back to configured cameraListIndex={index!r}. '
+                        'Verify the physical camera assignment before acquisition.'
+                    )
             else:
                 method = ('Model + serial number' if model and serial else
                           'Model' if model else 'Serial number')
@@ -1033,7 +1043,61 @@ class HamamatsuManager(DetectorManager):
             details.extend((warning, 'Verify the physical camera assignment before acquisition.'))
         if identity.config_updates(self._cameraModelSelector, self._cameraSerialSelector):
             details.append('The detected camera identity can be imported into your configuration using Config Studio.')
-        self._setConnected(summary, details='\n'.join(details))
+        serialWarning = self._serialFallbackWarning(identity, self._cameraModel(camera), selection)
+        self._serialMismatch = serialWarning is not None
+        if serialWarning:
+            self.__logger.warning(serialWarning)
+        self._setConnected(summary, details='\n'.join(details), warning=serialWarning)
+
+    def _serialFallbackWarning(self, identity, model, selection):
+        """The warning for a camera opened although the configured serial
+        number is not the one it reports (or could not be checked), else None.
+        Judged on what the driver says the opened camera is, whichever way it
+        was chosen (start-up, reconnect, shared recovery)."""
+        configured = (self._cameraSerialSelector or '')
+        configured = configured.strip() if isinstance(configured, str) else ''
+        if not configured:
+            return None
+        opened = identity.camera_id
+        if opened and _serialKey(opened) == _serialKey(configured):
+            return None
+        fellBack = bool(selection and (selection[2] or selection[0] == 'Camera list index (fallback)'))
+        if not opened and not fellBack:
+            return None
+        wanted = f'serial {configured!r}'
+        if isinstance(self._cameraModelSelector, str) and self._cameraModelSelector.strip():
+            wanted += f' (model {self._cameraModelSelector.strip()!r})'
+        if self._inventoryHasIds:
+            problem = 'no connected camera has that serial, so it was not found'
+        else:
+            problem = 'the driver reports no camera IDs, so the serial could not be checked'
+        return (
+            f'Hamamatsu detector {self.__name!r}: the setup asks for {wanted}, but {problem}. '
+            f'Opened instead: DCAM list index {identity.index}, '
+            f'model {model or "not reported by the driver"}, '
+            f'serial {opened or "not reported by the driver"} (as the driver reports them). '
+            f'Frames from this camera are recorded under the name {self.__name!r}, '
+            'although it may not be the physical camera the setup describes. '
+            'Check the camera power and cable, or correct cameraSerialNumber in the setup '
+            '(scripts/diagnostics/hamamatsu_cam_order.py lists the connected cameras).'
+        )
+
+    @property
+    def recordingAttributes(self):
+        """What was actually opened, for the recording metadata: the opened
+        camera's list index and ID as the driver reports them, and, when the
+        setup names a serial number, that serial and whether it differed."""
+        identity = self._currentCameraIdentity
+        if (self.runtimeMode is not DeviceRuntimeMode.REAL or identity is None
+                or self.connectionState is not DeviceConnectionState.CONNECTED):
+            return {'Camera serial': 'mock' if self.runtimeMode is DeviceRuntimeMode.MOCK else ''}
+        attrs = {'Camera list index': identity.index,
+                 'Camera serial': identity.camera_id or ''}
+        configured = self._cameraSerialSelector
+        if isinstance(configured, str) and configured.strip():
+            attrs['Configured serial'] = configured.strip()
+            attrs['Serial mismatch'] = bool(self._serialMismatch)
+        return attrs
 
     def _makeMockCamera(self):
         from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
@@ -1159,13 +1223,14 @@ class HamamatsuManager(DetectorManager):
                                  mock_active=True)
         return True
 
-    def _openSharedRecoveryCamera(self, selection, replay):
+    def _openSharedRecoveryCamera(self, selection, replay, inventoryHasIds=True):
         from imswitch.imcontrol.model.interfaces.hamamatsu import HamamatsuCameraMR
         method, index, warning = selection
         camera = None
         try:
             camera = HamamatsuCameraMR(index)
             self._cameraSelection = selection
+            self._inventoryHasIds = inventoryHasIds
             self._configureReplacementCamera(camera, **replay)
         except Exception:
             self._camera = None
