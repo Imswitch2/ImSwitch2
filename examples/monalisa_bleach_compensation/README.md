@@ -71,6 +71,18 @@ little left to compensate with. The earlier script held 2 timepoints within
 ±5 % and ended at 2 % of the target, with the 405 at 100 %. The new one held 7
 and ended at 11 %, with the 405 at the limit of 31 %.
 
+Rechecked after the demo model changed (feat/virtual-sample-improvements
+`5bdf9bb3`, "a MoNaLISA scan dims as it runs"), all six runs again:
+
+- The calibration gives 0.86 / 12.2 %.
+- Calibrated at a 5 % start: rms 0.8 %, 28 of 43 timepoints within ±5 %,
+  held to t = 34.
+- At a 15 % start: 6 of 43.
+- The earlier script: rms 12.3 % at 5 %, 33.3 % at 15 %.
+
+All of this is the same as before within run-to-run noise. Absolute
+intensities are about 7 % lower, since a scan now dims as it runs.
+
 The earlier script ends higher at a 5 % start (53 % against 40 %). That is
 because it never held the target, so it spent less sample doing so. Holding
 the level costs sample. A lower `TARGET_FRACTION` or `START_POWER_ACT` buys
@@ -84,9 +96,15 @@ more timepoints at target.
 2. Set `START_POWER_ACT` well below the printed saturation limit, empty
    `CALIBRATION_POWERS` and run the timelapse. Watch the `outlook:` line.
 
-The script needs `DetectorResult.openRecording()` and the virtual-sample
-demo. At the time of writing these are on `feat/virtual-sample-improvements`
-(and partly on `dev`), not on `main`.
+The script needs `DetectorResult.openRecording()`, which is on `dev` and
+`feat/virtual-sample-improvements` but not on `main`.
+
+The results above also need the demo of `feat/virtual-sample-improvements`:
+the rsEGFP2 sample that fatigues with the 405 dose, its photon budget, and
+lasers calibrated in %. At the time of writing, `dev`'s MoNaLISA demo has
+none of these. Its sample does not bleach (no `bleachHalfLifeS` in the
+setup), and its lasers are set in volts (0–5 V). The script runs there, but
+it has nothing to compensate.
 
 ## Reproducing
 
