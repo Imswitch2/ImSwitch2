@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Mapping, Optional, Tuple
 
 import numpy as np
@@ -284,6 +284,35 @@ class VirtualCamera:
             self._index += 1
             return self.optics.noise.read(photons, self._rng, exposure_s)
 
+    def skip(self, n: int, shape, exposure_s: float = REFERENCE_EXPOSURE_S) -> None:
+        """``n`` frames the camera took that nobody read (a free-running
+        camera between two looks): its clock moves on -- events appear and
+        fade -- and their light bleaches, as if they were taken; nothing is
+        rendered. An SMLM camera's molecules wait for the next frame taken."""
+        n = int(n)
+        if n <= 0:
+            return
+        with self._lock:
+            state = self.current_state(exposure_s)
+            cx, cy, sx, sy = self._coordinates(shape, state.stage_um)
+            corners = [a[[0, -1]] for a in (cx, cy, sx, sy)]
+            X, Y = self._sample_grid(*corners)
+            for _ in range(n):
+                if self.optics.events is not None:
+                    self._advance_events(X, Y, self._index)
+                self._index += 1
+            if self._bleaching is not None and self.optics.modality != 'smlm':
+                self._bleach_field(cx, cy, replace(state, exposure_s=state.exposure_s * n),
+                                   self._total_light(state))
+
+    def _total_light(self, state: FrameState) -> float:
+        """The strongest excitation any stain sees (what the field emits)."""
+        total = 0.0
+        for channel in self.sample.specimen.channels:
+            dye = dyes.get(channel.fluorophore or self.optics.fluorophore)
+            total = max(total, self._stain_light(dye, state.excitation))
+        return total
+
     def look(self, shape, exposure_s: float = REFERENCE_EXPOSURE_S) -> np.ndarray:
         """The frame as it is now (with noise), without taking one: no
         bleaching, no event or blinking moves on."""
@@ -337,15 +366,7 @@ class VirtualCamera:
             return None
         index = self._index
         if advance:
-            while self._nextEvent is not None and index >= self._nextEvent:
-                margin = events.margin_um
-                x0, x1 = float(X.min()) + margin, float(X.max()) - margin
-                y0, y1 = float(Y.min()) + margin, float(Y.max()) - margin
-                if x1 > x0 and y1 > y0:
-                    self._events.append((self._eventRng.uniform(x0, x1),
-                                         self._eventRng.uniform(y0, y1), self._nextEvent))
-                self._nextEvent += self._eventInterval()
-            self._events = [e for e in self._events if index - e[2] < events.duration_frames]
+            self._advance_events(X, Y, index)
         lit = [(x, y, events.level(index - start)) for x, y, start in self._events]
         lit = [(x, y, level) for x, y, level in lit if level > 0]
         if not lit or light <= 0:
@@ -355,6 +376,21 @@ class VirtualCamera:
         for x, y, level in lit:
             out += level * np.exp(-0.5 * ((X - x) ** 2 + (Y - y) ** 2) / (s * s))
         return light * out
+
+    def _advance_events(self, X, Y, index: int) -> None:
+        """Frame ``index`` is taken: the events due by then appear somewhere
+        in the field (``X``, ``Y``: specimen points it covers), those over
+        fade."""
+        events = self.optics.events
+        while self._nextEvent is not None and index >= self._nextEvent:
+            margin = events.margin_um
+            x0, x1 = float(np.min(X)) + margin, float(np.max(X)) - margin
+            y0, y1 = float(np.min(Y)) + margin, float(np.max(Y)) - margin
+            if x1 > x0 and y1 > y0:
+                self._events.append((self._eventRng.uniform(x0, x1),
+                                     self._eventRng.uniform(y0, y1), self._nextEvent))
+            self._nextEvent += self._eventInterval()
+        self._events = [e for e in self._events if index - e[2] < events.duration_frames]
 
     def active_events(self):
         """(x um, y um, brightness) of the events lit in the current frame."""
@@ -600,7 +636,12 @@ class CameraFrames:
     takes frames by itself or on triggers (the mock Hamamatsu; the
     interface of :class:`.lattice.MockLatticeFrames`): ``liveFrame`` takes
     (``advance``) or looks at a frame, ``nextFrames`` takes triggered ones
-    at the last exposure; the lasers it reads are ``states``."""
+    at the last exposure; the lasers it reads are ``states``.
+    ``free_running``: the mock camera takes a frame every frame period
+    whether or not it is read, so the live view (which only looks) sees the
+    camera's clock move -- its events -- as a real camera's (``skip``)."""
+
+    free_running = True
 
     def __init__(self, camera: VirtualCamera):
         self.camera = camera
@@ -627,6 +668,10 @@ class CameraFrames:
 
     def nextFrames(self, n, shape):
         return [self.camera.frame(shape, self._exposure_s) for _ in range(int(n))]
+
+    def skip(self, n, shape) -> None:
+        """``n`` frames taken and not read (see :meth:`VirtualCamera.skip`)."""
+        self.camera.skip(n, shape, self._exposure_s)
 
     def latestFrame(self, shape, pending: int = 0):
         return None                     # the camera's own look is the latest

@@ -131,6 +131,47 @@ def test_widefield_bleaches_where_it_lights():
 
 
 # ── SIM ────────────────────────────────────────────────────────────────────
+def test_skipped_frames_move_the_events_as_taken_ones():
+    """Frames a free-running camera takes but nobody reads move its clock as
+    taken ones do: the same events, at the same frames."""
+    block = {'preset': 'beads', 'events': {'everyFrames': 10, 'durationFrames': 3, 'seed': 2}}
+    taken, skipped = _camera(block), _camera(block)
+    for _ in range(57):
+        taken.frame((64, 64), 0.1)
+    skipped.skip(57, (64, 64), 0.1)
+    assert skipped._index == taken._index == 57
+    assert skipped.active_events() == taken.active_events()
+
+
+def test_a_free_running_mock_camera_shows_its_events_live():
+    """The live view only looks at the camera; a free-running camera takes
+    a frame every frame period whether or not it is read, so its events --
+    which come with frames -- show. They never did in the etSTED demo
+    (reported 2026-12-02). A recording then reads the frames a look took
+    without taking them again."""
+    import time
+    from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
+    from imswitch.imcontrol.model.virtual_microscope.camera import CameraFrames
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', 64)
+    camera.setPropertyValue('subarray_vsize', 64)
+    camera.setPropertyValue('internal_frame_rate', 100)
+    source = CameraFrames(_camera({'preset': 'beads', 'events': {
+        'everyFrames': 10, 'durationFrames': 3, 'seed': 2}}))
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 1)
+    camera.mock_start_time = time.time_ns() - int(1e9)      # a second of frames went by
+    shown = camera.getLast()
+    assert shown.shape == (64, 64)
+    taken = source.camera._index
+    assert 95 <= taken <= 110                              # every frame of that second
+    assert camera.getLast() is shown                       # no new frame due: the same one
+    camera.last_frame_number = taken - 5
+    frames, _ = camera.getFrames()                         # read, not taken again
+    assert len(frames) >= 5 and source.camera._index <= taken + len(frames) - 5 + 1
+
+
 def _uniform(size=200, texel=0.025):
     return Specimen.from_arrays([np.ones((size, size), np.float32)], texel, key=('uniform', size))
 

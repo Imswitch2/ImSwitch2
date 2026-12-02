@@ -469,8 +469,12 @@ full power in a 100 ms exposure, scaled by the camera's exposure. Common keys:
 The mock **Hamamatsu** camera images the specimen the same way when its
 ``mockSample`` block names a camera ``modality`` (without one it draws the
 MoNaLISA lattice, below): free-running it shows the live sample, on
-triggers it takes the frames the triggers expose. Two keys place a camera
-as it is mounted and give it something to watch:
+triggers it takes the frames the triggers expose. Free-running, it takes a
+frame every frame period (its *internal frame rate*) whether or not anything
+reads it, as a real camera does: the live view, which only looks at the
+latest frame, sees the camera's clock -- its events -- move, and a
+recording reads the frames a look took without taking them again. Two keys
+place a camera as it is mounted and give it something to watch:
 
 * ``fieldRotationDeg`` and ``fieldOffsetUm`` (``[x, y]``) rotate and shift
   the field on the specimen (widefield, SIM, light sheet) -- what a
