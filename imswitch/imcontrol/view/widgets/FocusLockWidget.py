@@ -170,8 +170,7 @@ class FocusLockWidget(Widget):
         buttonRow.addWidget(self.focusActuatorButton)
         focusLayout.addLayout(buttonRow)
 
-        # Rows 2-3: state, why and Re-lock. Always visible, so Re-lock is there
-        # exactly when needed.
+        # Rows 2-3: state, why and lock recovery / clearing actions.
         focusLayout.addLayout(self._buildStatusLine())
 
         # Everything that is set up once lives in the settings window behind the
@@ -196,6 +195,22 @@ class FocusLockWidget(Widget):
         self._controlsWide = None
         self._layoutControls(False)
         focusLayout.addLayout(controls)
+
+        self.actuatorPositionLabel = QtWidgets.QLabel('Focus actuator: —')
+        self.actuatorPositionLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                                 QtWidgets.QSizePolicy.Preferred)
+        self.actuatorPositionLabel.setWordWrap(True)
+        self.actuatorPositionLabel.setToolTip(
+            'Last tracked position, not a new hardware measurement. '
+            'Updates pause during scans.'
+        )
+        self.actuatorResetButton = guitools.BetterPushButton('Reset position')
+        self.actuatorResetButton.setEnabled(False)
+        actuatorRow = QtWidgets.QHBoxLayout()
+        actuatorRow.addWidget(self.actuatorPositionLabel, 1)
+        actuatorRow.addWidget(self.actuatorResetButton)
+        actuatorRow.setSpacing(_SPACING)
+        focusLayout.addLayout(actuatorRow)
 
         # What is left is the graph: it takes the tab's remaining height.
         focusLayout.addWidget(self.focusLockGraph, 1)
@@ -229,6 +244,23 @@ class FocusLockWidget(Widget):
         layout.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
         self.setLayout(layout)
         layout.addWidget(self.plotSplitter)
+
+    def setActuatorPosition(self, name, axis, position):
+        value = '—' if position is None else f'{position:.2f} µm'
+        text = f'Focus actuator: {name} ({axis}) · {value}'
+        if self.actuatorPositionLabel.text() != text:
+            self.actuatorPositionLabel.setText(text)
+
+    def setActuatorResetState(self, target, reason):
+        enabled = reason is None
+        tooltip = reason or f'Move to configured reference: {target:.2f} µm.'
+        if self.actuatorResetButton.isEnabled() != enabled:
+            self.actuatorResetButton.setEnabled(enabled)
+        if self.actuatorResetButton.toolTip() != tooltip:
+            self.actuatorResetButton.setToolTip(tooltip)
+
+    def showActuatorResetError(self, message):
+        QtWidgets.QMessageBox.warning(self, 'Focus actuator reset failed', message)
 
     def _onSplitterMoved(self, *_):
         self._splitterUserSized = True
@@ -274,7 +306,7 @@ class FocusLockWidget(Widget):
             QtCore.QTimer.singleShot(0, self._autoSizeSplitter)
 
     def _buildStatusLine(self):
-        """State, confidence, the reason and Re-lock."""
+        """State, confidence, the reason and recovery / clearing actions."""
         self.lockStateLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                           QtWidgets.QSizePolicy.Preferred)
         self.lockStateLabel.setWordWrap(True)
@@ -294,11 +326,17 @@ class FocusLockWidget(Widget):
             'Step Z back toward the kept setpoint in bounded steps (needs a '
             'calibration), then lock again.')
         self.relockButton.setEnabled(False)
+        self.clearLockButton = guitools.BetterPushButton('Clear lock')
+        self.clearLockButton.setToolTip(
+            'Abandon the held or lost lock and forget its saved setpoint and spot '
+            'reference without moving Z. Keep calibration, gains and settings.')
+        self.clearLockButton.setEnabled(False)
 
         line = QtWidgets.QHBoxLayout()
         line.setSpacing(_SPACING)
         line.addWidget(self.lockStateLabel, 1)
         line.addWidget(self.relockButton)
+        line.addWidget(self.clearLockButton)
         detail = QtWidgets.QHBoxLayout()
         detail.setSpacing(_SPACING)
         detail.addWidget(self.confidenceLabel)
@@ -461,12 +499,13 @@ class FocusLockWidget(Widget):
         dialog.setSizeGripEnabled(True)
         self.calibrationBox = self._buildCalibrationBox()
         self.robustnessBox = self._buildRobustnessBox()
+        self.plannedRecoveryBox = self._buildPlannedRecoveryBox()
         self.optionsBox = self._buildOptionsBox()
         content = QtWidgets.QWidget()
         column = QtWidgets.QVBoxLayout(content)
         column.setContentsMargins(_MARGIN, _MARGIN, _MARGIN, _MARGIN)
         column.setSpacing(_SPACING * 2)
-        for box in (self.calibrationBox, self.robustnessBox, self.optionsBox):
+        for box in (self.calibrationBox, self.robustnessBox, self.plannedRecoveryBox, self.optionsBox):
             column.addWidget(box)
         column.addStretch(1)
         scroll = QtWidgets.QScrollArea()
@@ -551,6 +590,17 @@ class FocusLockWidget(Widget):
     def robustnessExpanded(self):
         return self.settingsDialog.isVisible()
 
+    @staticmethod
+    def _settingsSpin(minimum, maximum, step, decimals, suffix, tip):
+        edit = QtWidgets.QDoubleSpinBox()
+        edit.setRange(minimum, maximum)
+        edit.setSingleStep(step)
+        edit.setDecimals(decimals)
+        edit.setSuffix(suffix)
+        edit.setToolTip(tip)
+        edit.setKeyboardTracking(False)
+        return edit
+
     def _buildRobustnessBox(self):
         """Hold / relock settings and Re-engage, a group of the settings window."""
         box = QtWidgets.QGroupBox('Hold and relock')
@@ -565,29 +615,18 @@ class FocusLockWidget(Widget):
             'happens by itself.')
         self.reengageButton.setEnabled(False)
 
-        def spin(minimum, maximum, step, decimals, suffix, tip):
-            box_ = QtWidgets.QDoubleSpinBox()
-            box_.setRange(minimum, maximum)
-            box_.setSingleStep(step)
-            box_.setDecimals(decimals)
-            box_.setSuffix(suffix)
-            box_.setToolTip(tip)
-            box_.setKeyboardTracking(False)
-            return box_
-
         self.goodFramesEdit = QtWidgets.QSpinBox()
         self.goodFramesEdit.setRange(1, 1000)
         self.goodFramesEdit.setToolTip('Consecutive trustworthy frames to leave holding')
         self.goodFramesEdit.setKeyboardTracking(False)
-        self.holdTimeoutEdit = spin(0.1, 600, 0.5, 1, ' s', 'Hold this long, then give up '
-                                    '(lost; setpoint kept)')
+        self.holdTimeoutEdit = self._settingsSpin(0.1, 600, 0.5, 1, ' s', 'Hold this long, then declare lost or try automatic planned recovery if enabled.')
         self.badFramesEdit = QtWidgets.QSpinBox()
         self.badFramesEdit.setRange(1, 1000)
         self.badFramesEdit.setToolTip(
             'Consecutive untrusted frames before the lock holds. Until then an '
             'untrusted frame is skipped (not applied) and nothing else changes.')
         self.badFramesEdit.setKeyboardTracking(False)
-        self.maxJumpEdit = spin(0.1, 20, 0.1, 2, ' µm', '')
+        self.maxJumpEdit = self._settingsSpin(0.1, 20, 0.1, 2, ' µm', '')
         self.maxJumpEdit.setDecimals(1)
         self._maxJumpUm, self._maxJumpPx, self._calibrated = 1.0, 5.0, True
         self.holdOnImageBox = QtWidgets.QCheckBox('Also hold when the image changes')
@@ -595,44 +634,112 @@ class FocusLockWidget(Widget):
             'Off: intensity, correlation, width, second-peak and agreement only warn '
             '(shown, and lower the confidence). On: they hold the lock like a lost '
             'signal does.')
-        self.relockStepEdit = spin(0.01, 10, 0.1, 2, ' µm', 'Largest single relock Z step')
-        self.relockExcursionEdit = spin(0.01, 50, 0.5, 2, ' µm',
+        self.relockStepEdit = self._settingsSpin(0.01, 10, 0.1, 2, ' µm', 'Largest single relock Z step')
+        self.relockExcursionEdit = self._settingsSpin(0.01, 50, 0.5, 2, ' µm',
                                         'Largest total Z distance from the last good Z')
-        self.relockTolEdit = spin(0.05, 50, 0.1, 2, ' px',
-                                  'Error at which the loop takes over from relock')
-        self.relockTimeoutEdit = spin(0.5, 600, 1, 1, ' s', 'Give up relocking after')
+        self.relockTolEdit = self._settingsSpin(0.05, 50, 0.1, 2, ' px',
+                                  'Fine relock error required before PI feedback resumes (not the relative recovery tolerance).')
+        self.relockTimeoutEdit = self._settingsSpin(0.5, 600, 1, 1, ' s', 'Give up relocking after')
+        self.relockCorrelationEdit = self._settingsSpin(0.0, 1.0, 0.05, 2, '',
+            'Minimum normalized cross-correlation with the saved spot for relock. '
+            '0: use the normal focus signal instead, without correlation checks '
+            'during relock. Other quality and Z limits still apply.')
+        self.relockCorrelationEdit.setValue(0.7)
         self.searchBox = QtWidgets.QCheckBox('Z search')
         self.searchBox.setToolTip('When the spot is not on the camera, search ± range '
                                   'around the last good Z (bounded by the excursion '
                                   'limit). Off by default.')
-        self.searchRangeEdit = spin(0.01, 50, 0.5, 2, ' µm', 'Search range ±')
+        self.searchRangeEdit = self._settingsSpin(0.01, 50, 0.5, 2, ' µm', 'Search range ±')
         grid.addWidget(self.reengageButton, 0, 0, 1, 4)
         # The long labels sit in the first column so the pairs stay narrow.
         cells = (
             ('Good frames', self.goodFramesEdit), ('Hold', self.holdTimeoutEdit),
             ('Bad frames', self.badFramesEdit), ('Step', self.relockStepEdit),
             ('Max jump', self.maxJumpEdit), ('Max ΔZ', self.relockExcursionEdit),
-            ('Tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit))
+            ('Relock tolerance', self.relockTolEdit), ('Timeout', self.relockTimeoutEdit),
+            ('Min. correlation', self.relockCorrelationEdit))
         for index, (label, edit) in enumerate(cells):
             row, col = divmod(index, 2)
             text = QtWidgets.QLabel(label)
             text.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
             grid.addWidget(text, 1 + row, 2 * col)
             grid.addWidget(edit, 1 + row, 2 * col + 1)
-        grid.addWidget(self.searchBox, 5, 0, 1, 2)
-        grid.addWidget(self.searchRangeEdit, 5, 2, 1, 2)
-        grid.addWidget(self.holdOnImageBox, 6, 0, 1, 4)
+        grid.addWidget(self.searchBox, 6, 0, 1, 2)
+        grid.addWidget(self.searchRangeEdit, 6, 2, 1, 2)
+        grid.addWidget(self.holdOnImageBox, 7, 0, 1, 4)
         for column in (1, 3):
             grid.setColumnStretch(column, 1)
         self._robustnessEdits = (self.goodFramesEdit, self.holdTimeoutEdit, self.badFramesEdit,
                                  self.maxJumpEdit, self.relockStepEdit,
                                  self.relockExcursionEdit, self.relockTolEdit,
-                                 self.relockTimeoutEdit, self.searchRangeEdit)
+                                 self.relockTimeoutEdit, self.relockCorrelationEdit,
+                                 self.searchRangeEdit)
         self._showMaxJump()
         for edit in self._robustnessEdits:
             edit.valueChanged.connect(self._emitRobustnessSettings)
         for check in (self.searchBox, self.holdOnImageBox):
             check.toggled.connect(self._emitRobustnessSettings)
+        return box
+
+    def _buildPlannedRecoveryBox(self):
+        box = QtWidgets.QGroupBox('Planned recovery (experimental)')
+        grid = QtWidgets.QGridLayout(box)
+        grid.setHorizontalSpacing(_SPACING)
+        grid.setVerticalSpacing(_SPACING)
+        self.recoveryBox = QtWidgets.QCheckBox('Enable planned recovery')
+        self.recoveryBox.setToolTip(
+            'Recover a visible, clipped or poorly correlated spot using calibrated '
+            'Z corrections. Evaluate only the settled endpoint of each complete '
+            'correction; repeat only if closer to the original setpoint.')
+        self.recoveryAutoBox = QtWidgets.QCheckBox('Automatically recover after hold timeout')
+        self.recoveryAutoBox.setToolTip(
+            'Opt-in: after a timed-out hold, start one bounded relock if a usable '
+            'calibration and visible spot are available. Never start automatically '
+            'while paused or lost; no blind Z search. Requires planned recovery.')
+        self.recoveryStepEdit = self._settingsSpin(0.01, 10, 0.1, 2, ' µm',
+            'Largest recovery increment, also limited by the ordinary relock Step.')
+        self.recoveryStepEdit.setValue(0.5)
+        self.recoveryMaxStepsEdit = QtWidgets.QSpinBox()
+        self.recoveryMaxStepsEdit.setRange(1, 1000)
+        self.recoveryMaxStepsEdit.setValue(8)
+        self.recoveryMaxStepsEdit.setKeyboardTracking(False)
+        self.recoveryMaxStepsEdit.setToolTip('Maximum increments per planned correction.')
+        self.recoveryMaxAttemptsEdit = QtWidgets.QSpinBox()
+        self.recoveryMaxAttemptsEdit.setRange(1, 1000)
+        self.recoveryMaxAttemptsEdit.setValue(3)
+        self.recoveryMaxAttemptsEdit.setKeyboardTracking(False)
+        self.recoveryMaxAttemptsEdit.setToolTip('Maximum complete corrections, including the first.')
+        self.recoveryToleranceEdit = self._settingsSpin(0, 100, 1, 1, ' %',
+            'Allowed remaining error as a percentage of the initial error of the '
+            'entire recovery series. At 10%, at least 90% of the original error '
+            'must be removed before handoff to fine relock. Never stricter than '
+            'Relock tolerance. A usable spot is still required.')
+        self.recoveryToleranceEdit.setValue(10.)
+        grid.addWidget(self.recoveryBox, 0, 0, 1, 4)
+        grid.addWidget(self.recoveryAutoBox, 1, 0, 1, 4)
+        cells = (('Recovery step', self.recoveryStepEdit),
+                 ('Max steps', self.recoveryMaxStepsEdit),
+                 ('Tolerance', self.recoveryToleranceEdit),
+                 ('Max attempts', self.recoveryMaxAttemptsEdit))
+        for index, (label, edit) in enumerate(cells):
+            row, col = divmod(index, 2)
+            text = QtWidgets.QLabel(label)
+            text.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+            grid.addWidget(text, 2 + row, 2 * col)
+            grid.addWidget(edit, 2 + row, 2 * col + 1)
+            edit.setEnabled(False)
+            self.recoveryBox.toggled.connect(edit.setEnabled)
+            edit.valueChanged.connect(self._emitRobustnessSettings)
+        self.recoveryAutoBox.setEnabled(False)
+        self.recoveryBox.toggled.connect(self.recoveryAutoBox.setEnabled)
+        for check in (self.recoveryBox, self.recoveryAutoBox):
+            check.toggled.connect(self._emitRobustnessSettings)
+        tip = QtWidgets.QLabel('Uses the shared relock Step, Max ΔZ and Timeout limits. '
+                               'Settings apply to the next relock.')
+        tip.setWordWrap(True)
+        grid.addWidget(tip, 4, 0, 1, 4)
+        for column in (1, 3):
+            grid.setColumnStretch(column, 1)
         return box
 
     def robustnessSettings(self):
@@ -647,8 +754,15 @@ class FocusLockWidget(Widget):
             'maxExcursionUm': float(self.relockExcursionEdit.value()),
             'tolerancePx': float(self.relockTolEdit.value()),
             'timeoutS': float(self.relockTimeoutEdit.value()),
+            'minCorrelation': float(self.relockCorrelationEdit.value()),
             'searchEnabled': bool(self.searchBox.isChecked()),
             'searchRangeUm': float(self.searchRangeEdit.value()),
+            'recoveryEnabled': bool(self.recoveryBox.isChecked()),
+            'recoveryStepUm': float(self.recoveryStepEdit.value()),
+            'recoveryMaxSteps': int(self.recoveryMaxStepsEdit.value()),
+            'recoveryMaxAttempts': int(self.recoveryMaxAttemptsEdit.value()),
+            'recoveryTolerancePercent': float(self.recoveryToleranceEdit.value()),
+            'recoveryAutoAfterHold': bool(self.recoveryAutoBox.isChecked()),
         }
 
     def _emitRobustnessSettings(self, *_):
@@ -690,8 +804,15 @@ class FocusLockWidget(Widget):
             self.relockExcursionEdit.setValue(float(limits['maxExcursionUm']))
             self.relockTolEdit.setValue(float(limits['tolerancePx']))
             self.relockTimeoutEdit.setValue(float(limits['timeoutS']))
+            self.relockCorrelationEdit.setValue(float(limits.get('minCorrelation', 0.7)))
             self.searchBox.setChecked(bool(limits['searchEnabled']))
             self.searchRangeEdit.setValue(float(limits['searchRangeUm']))
+            self.recoveryBox.setChecked(bool(limits.get('recoveryEnabled', False)))
+            self.recoveryStepEdit.setValue(float(limits.get('recoveryStepUm', 0.5)))
+            self.recoveryMaxStepsEdit.setValue(int(limits.get('recoveryMaxSteps', 8)))
+            self.recoveryMaxAttemptsEdit.setValue(int(limits.get('recoveryMaxAttempts', 3)))
+            self.recoveryToleranceEdit.setValue(float(limits.get('recoveryTolerancePercent', 10.)))
+            self.recoveryAutoBox.setChecked(bool(limits.get('recoveryAutoAfterHold', False)))
         finally:
             self._syncingRobustness = False
         self.reengageButton.setEnabled(bool(storedAvailable))
@@ -720,7 +841,11 @@ class FocusLockWidget(Widget):
             text = ''
         if self.reasonLabel.text() != text:
             self.reasonLabel.setText(text)
+        self._setLockActions(state)
+
+    def _setLockActions(self, state):
         self.relockButton.setEnabled(state in ('lost', 'holding', 'paused'))
+        self.clearLockButton.setEnabled(state in ('lost', 'holding'))
 
     def setFocusCameraSettings(self, detectorName, detectorModel, detectorParameters,
                                detectorActions, supportedBinnings, roiInfos,
@@ -907,6 +1032,7 @@ class FocusLockWidget(Widget):
         text, colour = self._LOCK_STATE_DISPLAY.get(state, (state, 'gray'))
         self.lockStateLabel.setText(text)
         self.lockStateLabel.setStyleSheet(f'color: {colour};')
+        self._setLockActions(state)
 
     _LOCK_STATE_DISPLAY = {
         'unlocked': ('Unlocked', 'gray'),

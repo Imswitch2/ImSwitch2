@@ -1,4 +1,6 @@
+import math
 import time
+from numbers import Real
 from typing import Dict, List, Any
 
 from imswitch.imcommon.model import APIExport
@@ -24,6 +26,13 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
         self._liveUpdateTimer = QTimer()
         self._liveUpdateTimer.setInterval(self._liveUpdateIntervalMs)
         self._liveUpdateTimer.timeout.connect(self._refreshLiveUpdatedPositioners)
+
+        # Independent of the optional hardware Live Update timer.
+        self._trackedPositionTimer = QTimer(self)
+        self._trackedPositionTimer.setInterval(300)
+        self._trackedPositionTimer.timeout.connect(self._refreshTrackedPositions)
+        self._trackedPositionScanDepth = 0
+        self._trackedPositionSyncClosed = False
 
         self.settingAttr = False
         self._previousJoystickState = None
@@ -131,6 +140,10 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
         
         # Register for unified state persistence (canonical name)
         getWidgetStatePersistence().register('Positioner', self)
+
+        self._commChannel.sigScanStarting.connect(self._suspendTrackedPositionSync)
+        self._commChannel.sigScanEnded.connect(self._resumeTrackedPositionSync)
+        self._trackedPositionTimer.start()
     
 
     def _onManagerJoystickStatusChanged(self, pName, enabled):
@@ -656,6 +669,61 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
             if self._isLiveUpdateEnabled(pName, pManager):
                 self._pollPositionerPosition(pName, pManager)
 
+    def _refreshTrackedPositions(self, *, includeLiveUpdate=False):
+        """Publish cached positions only; never read or command hardware."""
+        if self._trackedPositionSyncClosed or self._trackedPositionScanDepth:
+            return
+
+        sharedAttrs = self._commChannel.sharedAttrs
+        for name, manager in self._master.positionersManager:
+            if not self._isPositionerShownInWidget(manager):
+                continue
+            if not includeLiveUpdate and self._isLiveUpdateEnabled(name, manager):
+                continue
+            try:
+                positions = manager.getTrackedPosition()
+                for axis in manager.axes:
+                    value = positions.get(axis)
+                    if not isinstance(value, Real) or not math.isfinite(value):
+                        continue
+                    self._widget.updatePosition(name, axis, value)
+                    key = (_attrCategory, name, axis, _positionAttr)
+                    try:
+                        previous = sharedAttrs[key]
+                    except KeyError:
+                        previous = None
+                    if not isinstance(previous, Real) or previous != value:
+                        # The existing settingAttr guard prevents this publication
+                        # from being interpreted as an external movement request.
+                        self.setSharedAttr(name, axis, _positionAttr, value)
+            except Exception:
+                # A malformed or temporarily unavailable manager must not stop
+                # the other rows from refreshing or escape the Qt timer slot.
+                self.__logger.debug(
+                    'Could not synchronize tracked position for %s', name,
+                    exc_info=True,
+                )
+
+    def _suspendTrackedPositionSync(self):
+        if self._trackedPositionSyncClosed:
+            return
+        self._trackedPositionScanDepth += 1
+        self._trackedPositionTimer.stop()
+
+    def _resumeTrackedPositionSync(self):
+        if self._trackedPositionSyncClosed or not self._trackedPositionScanDepth:
+            return
+        self._trackedPositionScanDepth -= 1
+        if self._trackedPositionScanDepth:
+            return
+        # Terminal notification follows the scan's restoration/position tracking.
+        # Even Live Update devices get a one-off cache-only refresh here.
+        try:
+            self._refreshTrackedPositions(includeLiveUpdate=True)
+        finally:
+            if not self._trackedPositionSyncClosed and not self._trackedPositionScanDepth:
+                self._trackedPositionTimer.start()
+
     def _pollPositionerPosition(self, positionerName, pManager, respectBackoff=True):
         """Best-effort passive position refresh with per-positioner backoff.
 
@@ -722,6 +790,14 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
             self._widget.joystickCheck.setChecked(True)
 
     def closeEvent(self):
+        # Stop passive publication before resetting/finalizing hardware. Some
+        # unit tests construct only the legacy close-related controller state.
+        timer = self.__dict__.get('_trackedPositionTimer')
+        if timer is not None and not self._trackedPositionSyncClosed:
+            self._trackedPositionSyncClosed = True
+            timer.stop()
+            self._commChannel.sigScanStarting.disconnect(self._suspendTrackedPositionSync)
+            self._commChannel.sigScanEnded.disconnect(self._resumeTrackedPositionSync)
         lifecycleService = getattr(self._master, 'deviceLifecycleService', None)
         listener = self.__dict__.get('_deviceLifecycleListener')
         if lifecycleService is not None and listener is not None:

@@ -29,6 +29,7 @@ import os
 import tempfile
 import time
 import zlib
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -66,6 +67,11 @@ class FrameFeatures:
     colLo: int = 0
     colHi: int = 0
     peakPosition: float = float('nan')         # sub-pixel maximum of the row profile
+    peakRow: Optional[int] = None
+    peakCol: Optional[int] = None
+    frameShape: Optional[tuple] = None
+    spotWindow: Optional[tuple] = None       # row start/end, column start/end
+    clippedEdges: tuple = ()
 
     @property
     def snr(self) -> float:
@@ -189,9 +195,13 @@ def measure_frame(filtered: np.ndarray, raw: np.ndarray, peakRow: int, peakCol: 
         centroid = centre + r0
     else:
         centroid, spread = float(peakRow), 0.0
-    clipped = bool(
-        (r0 == 0 and weights[0].any()) or (r1 == height and weights[-1].any())
-        or (c0 == 0 and weights[:, 0].any()) or (c1 == width and weights[:, -1].any()))
+    clippedEdges = tuple(name for name, touches in (
+        ('row-start', r0 == 0 and weights[0].any()),
+        ('row-end', r1 == height and weights[-1].any()),
+        ('col-start', c0 == 0 and weights[:, 0].any()),
+        ('col-end', c1 == width and weights[:, -1].any()),
+    ) if touches)
+    clipped = bool(clippedEdges)
 
     secondRatio = float('nan')
     if not twoFoci and peak > 0:
@@ -235,6 +245,8 @@ def measure_frame(filtered: np.ndarray, raw: np.ndarray, peakRow: int, peakCol: 
         clipped=clipped, signature=frame_signature(raw), correlation=ncc,
         correlationPosition=corrPos, profile=fullProfile[start:start + n].astype(np.float32),
         profileStart=start, colLo=colLo, colHi=colHi, peakPosition=peakPos,
+        peakRow=int(peakRow), peakCol=int(peakCol), frameShape=(height, width),
+        spotWindow=(r0, r1, c0, c1), clippedEdges=clippedEdges,
     )
 
 
@@ -377,12 +389,12 @@ def jump_limit_px(maxJumpUm: float, pxPerUm: Optional[float], fallbackPx: float 
 
 
 def disagreement(features: FrameFeatures, reference: Optional[SpotReference],
-                 baseline: float = 0.0) -> float:
+                 baseline: float = 0.0, *, useCorrelation: bool = True) -> float:
     """Largest disagreement (px) of the centroid with the correlation
     position and with the profile maximum, each against its value at
     reference time; nan when neither is available."""
     values = []
-    if math.isfinite(features.correlationPosition):
+    if useCorrelation and math.isfinite(features.correlationPosition):
         values.append(abs(features.centroid - features.correlationPosition - baseline))
     if reference is not None and math.isfinite(features.peakPosition):
         values.append(abs(features.centroid - features.peakPosition - reference.peakOffset))
@@ -433,7 +445,8 @@ def limit_usage(metrics: dict, t: 'TrustThresholds') -> dict:
 
 def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
                  thresholds: TrustThresholds, context: FrameContext,
-                 *, strict: bool = False, holdOnImageChange: bool = False) -> FrameVerdict:
+                 *, strict: bool = False, holdOnImageChange: bool = False,
+                 useCorrelation: bool = True) -> FrameVerdict:
     """Run every test; ``reasons`` are the failed blocking tests (plus the
     advisory ones when ``holdOnImageChange``), ``warnings`` the advisory
     failures that do not block. ``strict`` is the exit-from-holding set:
@@ -457,8 +470,9 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
     if reference is not None:
         ratio = features.intensity / max(reference.intensity, 1e-9)
         check('intensity', ratio, a.intensityBand[0] <= ratio <= a.intensityBand[1])
-        ncc = features.correlation
-        check('correlation', ncc, math.isfinite(ncc) and ncc >= a.minCorrelation)
+        if useCorrelation:
+            ncc = features.correlation
+            check('correlation', ncc, math.isfinite(ncc) and ncc >= a.minCorrelation)
         wratio = features.width / max(reference.width, 1e-9)
         check('width', wratio, a.widthBand[0] <= wratio <= a.widthBand[1])
     if math.isfinite(features.secondPeakRatio):
@@ -471,7 +485,8 @@ def assess_frame(features: FrameFeatures, reference: Optional[SpotReference],
     if context.previousSignal is not None and not stale:
         innovation = abs((features.centroid - context.previousSignal) - context.expectedShiftPx)
         check('jump', innovation, innovation <= t.maxJumpPx)
-    gap = disagreement(features, reference, context.disagreementBaseline)
+    gap = disagreement(features, reference, context.disagreementBaseline,
+                       useCorrelation=useCorrelation)
     if math.isfinite(gap):
         check('agreement', gap, gap <= a.maxDisagreementPx)
     order = {name: i for i, name in enumerate(TESTS)}
@@ -587,19 +602,33 @@ class RelockLimits:
     maxStepUm: float = 0.5          # per commanded relock step
     maxExcursionUm: float = 3.0     # total from the last good Z
     tolerancePx: float = 1.0        # hand over to the PI loop within this error
-    minCorrelation: float = 0.7     # below: no step that increases the excursion
+    minCorrelation: float = 0.7     # minimum NCC; 0 uses the normal focus signal
     timeoutS: float = 10.0
     settleFrames: int = 2           # frames to wait after each step
     searchEnabled: bool = False     # bounded Z search when the spot is not found
     searchRangeUm: float = 2.0      # ± around the last good Z (<= maxExcursionUm)
     searchStepUm: float = 0.5
+    recoveryEnabled: bool = False   # directed recovery of a visible, untrusted spot
+    recoveryStepUm: float = 0.5
+    recoveryMaxSteps: int = 8      # increments per planned correction
+    recoveryMaxAttempts: int = 3   # complete corrections per relock
+    recoveryTolerancePercent: float = 10.0  # residual fraction of original error
+    recoveryAutoAfterHold: bool = False  # opt-in, only on hold timeout
 
     def validate(self):
         for name in ('maxStepUm', 'maxExcursionUm', 'tolerancePx', 'timeoutS',
-                     'searchRangeUm', 'searchStepUm'):
+                     'searchRangeUm', 'searchStepUm', 'recoveryStepUm'):
             value = float(getattr(self, name))
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f'focus-lock relock {name} must be positive, got {value!r}')
+        if not math.isfinite(self.minCorrelation) or not 0.0 <= self.minCorrelation <= 1.0:
+            raise ValueError('focus-lock relock minCorrelation must be in [0, 1]')
+        if not math.isfinite(self.recoveryTolerancePercent) or not 0 <= self.recoveryTolerancePercent <= 100:
+            raise ValueError('focus-lock recoveryTolerancePercent must be in [0, 100]')
+        if type(self.recoveryMaxSteps) is not int or self.recoveryMaxSteps < 1:
+            raise ValueError('focus-lock recoveryMaxSteps must be a positive integer')
+        if type(self.recoveryMaxAttempts) is not int or self.recoveryMaxAttempts < 1:
+            raise ValueError('focus-lock recoveryMaxAttempts must be a positive integer')
         if self.maxStepUm > self.maxExcursionUm:
             raise ValueError('focus-lock relock step must not exceed the total excursion')
         return self
@@ -621,7 +650,7 @@ def plan_relock_step(errorPx: float, pxPerUm: Optional[float], excursionUm: floa
     already commanded since the last good Z. The step is clamped to
     ``maxStepUm`` and so that ``|excursion + step| <= maxExcursionUm``; on
     confidence below ``minCorrelation`` a step that would increase the
-    excursion is refused.
+    excursion is refused (unless correlation is disabled with a limit of 0).
     """
     if not math.isfinite(errorPx):
         return RelockStep(0.0, False, 'no measurement')
@@ -638,7 +667,8 @@ def plan_relock_step(errorPx: float, pxPerUm: Optional[float], excursionUm: floa
         step = bound - excursionUm
         clamped = True
     increases = abs(excursionUm + step) > abs(excursionUm) + 1e-12
-    if increases and not (math.isfinite(confidence) and confidence >= limits.minCorrelation):
+    if (limits.minCorrelation > 0 and increases
+            and not (math.isfinite(confidence) and confidence >= limits.minCorrelation)):
         return RelockStep(0.0, False, 'low confidence', clamped)
     if abs(step) < 1e-9:
         return RelockStep(0.0, False, 'excursion limit reached', True)
@@ -738,6 +768,63 @@ class RelockDecision:
     reason: str = ''
 
 
+@dataclass(frozen=True)
+class RecoveryPolicy:
+    """Recovery-only options, snapshotted at the beginning of a relock."""
+    enabled: bool
+    stepUm: float
+    maxSteps: int
+    maxAttempts: int
+    tolerancePercent: float
+
+    @classmethod
+    def from_limits(cls, limits: RelockLimits):
+        return cls(limits.recoveryEnabled, limits.recoveryStepUm,
+                   limits.recoveryMaxSteps, limits.recoveryMaxAttempts,
+                   limits.recoveryTolerancePercent)
+
+
+@dataclass(frozen=True)
+class RecoveryPlan:
+    positionPx: float
+    errorPx: float
+    startUm: float
+    endUm: float
+    steps: int
+    trigger: str
+
+    @property
+    def travelUm(self):
+        return self.endUm - self.startUm
+
+
+@dataclass
+class RecoveryState:
+    """One recovery series; never restart its origin or acceptance threshold."""
+    policy: RecoveryPolicy
+    auto: bool = False
+    plan: Optional[RecoveryPlan] = None
+    active: bool = False
+    attempts: int = 0
+    steps: int = 0
+    planSteps: int = 0
+    startUm: Optional[float] = None
+    startErrorPx: Optional[float] = None
+    tolerancePx: Optional[float] = None
+    # Per-frame diagnostics, not used to control the trajectory.
+    positionPx: Optional[float] = None
+    progressPx: Optional[float] = None
+    overallProgressPx: Optional[float] = None
+    trigger: Optional[str] = None
+    handoff: bool = False
+    evaluatedAttempt: Optional[int] = None
+
+    def resetTrace(self):
+        self.positionPx = self.progressPx = self.overallProgressPx = None
+        self.trigger = self.evaluatedAttempt = None
+        self.handoff = False
+
+
 class FocusLockEngine:
     """Hold / lost / pause / relock logic of one focus lock.
 
@@ -771,6 +858,7 @@ class FocusLockEngine:
         self.offsetFromGoodUm = 0.0
         self.lastRelockResult = ''
         self._snapshot = {}
+        self.clearRelockDiagnostics()
 
     # -- thresholds ----------------------------------------------------------
     def configuredJumpPx(self) -> float:
@@ -803,13 +891,18 @@ class FocusLockEngine:
         self.setPoint = float(setPoint)
         self._resetLoop()
 
-    def disengage(self):
-        """User unlock: nothing is held or lost any more. Reference, setpoint
-        and calibration stay for an explicit re-engage."""
-        self.lost = False
+    def disengage(self, *, forget=False):
+        """User unlock; optionally forget the lock instead of keeping it for
+        explicit re-engage. Calibration and settings are independent of it."""
         self.lostReason = ''
-        self.relock = None
         self._resetLoop()
+        if forget:
+            self.setPoint = None
+            self.reference = None
+            self.lastVerdict = None
+            self.lastRelockResult = ''
+            self.clearRelockDiagnostics()
+            self._snapshot = {}
 
     def _resetLoop(self):
         self.offsetFromGoodUm = 0.0
@@ -845,7 +938,10 @@ class FocusLockEngine:
         return FrameContext(previousSignal=self.prevSignal if withJump else None,
                             expectedShiftPx=expected, staleCount=self.staleCount)
 
-    def _verdicts(self, features, signal, *, withJump=True):
+    def _verdicts(self, features, signal, *, withJump=True, useCorrelation=True):
+        if signal is None or not math.isfinite(signal):
+            invalid = FrameVerdict(False, ('signal',), {}, 0.0)
+            return invalid, invalid
         if features is None:
             trusted = FrameVerdict(True, (), {}, float('nan'))
             return trusted, trusted
@@ -853,17 +949,18 @@ class FocusLockEngine:
         thresholds = self.thresholds
         hold = bool(self.supervisorSettings.holdOnImageChange)
         enter = assess_frame(features, self.reference, thresholds, context,
-                             holdOnImageChange=hold)
+                             holdOnImageChange=hold, useCorrelation=useCorrelation)
         exitV = assess_frame(features, self.reference, thresholds, context, strict=True,
-                             holdOnImageChange=hold)
+                             holdOnImageChange=hold, useCorrelation=useCorrelation)
         # A frame taken before the last correction landed shows no shift; one
         # taken after shows the expected shift. Accept either (innovation is
         # min over both hypotheses), never a third.
         if context.expectedShiftPx and 'jump' in enter.reasons and context.previousSignal is not None:
             plain = dataclasses.replace(context, expectedShiftPx=0.0)
-            e2 = assess_frame(features, self.reference, thresholds, plain, holdOnImageChange=hold)
+            e2 = assess_frame(features, self.reference, thresholds, plain,
+                              holdOnImageChange=hold, useCorrelation=useCorrelation)
             x2 = assess_frame(features, self.reference, thresholds, plain, strict=True,
-                              holdOnImageChange=hold)
+                              holdOnImageChange=hold, useCorrelation=useCorrelation)
             if 'jump' not in e2.reasons:
                 enter = e2
             if 'jump' not in x2.reasons:
@@ -871,7 +968,7 @@ class FocusLockEngine:
         return enter, exitV
 
     def lockedFrame(self, features, signal, now) -> str:
-        """LOCKED/HOLDING frame: ``'apply'``, ``'hold'``, ``'resume'`` or ``'lost'``."""
+        """LOCKED/HOLDING frame: apply, hold, resume, lost, or auto recovery."""
         enter, exitV = self._verdicts(features, signal)
         # The reference for the next jump test is the newest position that was
         # measured: a frame that only failed the jump test is a real step of
@@ -884,10 +981,27 @@ class FocusLockEngine:
         self.lastVerdict = enter if self.supervisor.state == LOCKED or action == 'resume' else exitV
         self.mode = HOLDING if self.supervisor.state == HOLDING else LOCKED
         if action == 'lost':
+            # Only a timed-out active hold can initiate automatic recovery.
+            # Never initiate a blind search from a hold or a paused scan.
+            if self._canAutoRecover(features, signal):
+                self.beginRelock(now, trigger='hold timeout')
+                return 'recovery'
             self.markLost('held longer than %.1f s (%s)' % (
                 self.supervisorSettings.holdTimeoutS,
                 ', '.join(self.supervisor.lastReasons) or 'untrusted frames'))
         return action
+
+    def _canAutoRecover(self, features, signal):
+        if not (self.limits.recoveryEnabled and self.limits.recoveryAutoAfterHold
+                and has_calibration(self.pxPerUm) and self.setPoint is not None
+                and math.isfinite(self.setPoint) and not self.staleCount):
+            return False
+        enter, _ = self._verdicts(features, signal, withJump=False,
+                                  useCorrelation=self.limits.minCorrelation > 0)
+        if not self._recoveryVisible(features, signal, enter):
+            return False
+        return not features.clipped or self._recoveryEdgeCompatible(
+            features, self.setPoint - features.centroid)
 
     def holdForSafety(self, now, stepUm):
         reason = 'safety: step %.3f µm' % stepUm
@@ -910,7 +1024,35 @@ class FocusLockEngine:
         self.prevSignal = None
         self.lastAppliedUm = 0.0
 
-    def beginRelock(self, now: float, settleS: float = 0.0, timeoutS: Optional[float] = None):
+    def clearRelockDiagnostics(self):
+        self._relockTrace = deque(maxlen=1000)
+        self._relockCounts = Counter()
+        self._relockTraceMeta = {}
+        self._relockTraceStart = None
+        self._relockMoveCount = 0
+        self._relockTravelUm = 0.0
+        self._relockPeakExcursionUm = 0.0
+        self._relockRestoreUm = 0.0
+
+    @staticmethod
+    def _diagnosticNumber(value):
+        return float(value) if value is not None and math.isfinite(value) else None
+
+    def relockDiagnostics(self):
+        """On-demand JSON-safe trace, separate from the per-frame UI snapshot."""
+        return {
+            **self._relockTraceMeta,
+            'decisionCounts': dict(self._relockCounts),
+            'moveCount': self._relockMoveCount,
+            'commandedTravelUm': self._relockTravelUm,
+            'peakExcursionUm': self._relockPeakExcursionUm,
+            'restoreUm': self._relockRestoreUm,
+            'droppedFrames': sum(self._relockCounts.values()) - len(self._relockTrace),
+            'frames': list(self._relockTrace),
+        }
+
+    def beginRelock(self, now: float, settleS: float = 0.0, timeoutS: Optional[float] = None,
+                    *, trigger: str = 'requested'):
         self.mode = RELOCKING
         self.lost = False
         self.supervisor.reset()
@@ -920,14 +1062,141 @@ class FocusLockEngine:
             # is tracked in offsetFromGoodUm either way).
             self.relock['deadline'] = max(self.relock['deadline'], now + timeout)
             return
+        self.clearRelockDiagnostics()
+        self._relockTraceStart = now
+        self._relockPeakExcursionUm = abs(self.offsetFromGoodUm)
+        self._relockTraceMeta = {
+            'trigger': trigger,
+            'setPointPx': self._diagnosticNumber(self.setPoint),
+            'pxPerUm': self._diagnosticNumber(self.pxPerUm),
+            'minCorrelation': self.limits.minCorrelation,
+            'correlationEnabled': self.limits.minCorrelation > 0.0,
+            'maxCorrelationShiftPx': MAX_SHIFT_PX,
+            'settleS': float(settleS), 'timeoutS': float(timeout),
+            'limits': dataclasses.asdict(self.limits),
+            'thresholds': self.thresholds.to_dict(),
+            'strictThresholds': self.thresholds.strict().to_dict(),
+            'hold': dataclasses.asdict(self.supervisorSettings),
+            'referenceColumnBand': None if self.reference is None else [self.reference.colLo, self.reference.colHi],
+            'referenceCentroidPx': None if self.reference is None else float(self.reference.centroid),
+            'referencePeakOffsetPx': None if self.reference is None else self._diagnosticNumber(self.reference.peakOffset),
+            'referenceIntensity': None if self.reference is None else self._diagnosticNumber(self.reference.intensity),
+            'referenceWidth': None if self.reference is None else self._diagnosticNumber(self.reference.width),
+            'initialExcursionUm': float(self.offsetFromGoodUm),
+        }
         self.relock = {
             'settleUntil': now + max(0.0, float(settleS)),
             'deadline': now + max(0.0, float(settleS)) + timeout,
             'waitFrames': 0, 'good': 0,
             'searchIndex': 0, 'steps': 0, 'clamped': False,
+            'recovery': RecoveryState(RecoveryPolicy.from_limits(self.limits),
+                                      auto=trigger == 'hold timeout'),
         }
 
+    def relockOverdue(self, now: float) -> bool:
+        return self.relock is not None and now > self.relock['deadline']
+
     def relockFrame(self, features, signal, now) -> RelockDecision:
+        r = self.relock
+        if r is None:
+            return self._relockFrame(features, signal, now)
+        r['diagnosticEnter'] = None
+        r['diagnosticExit'] = None
+        r['diagnosticMeasuredPx'] = None
+        recovery = r['recovery']
+        recovery.resetTrace()
+        excursion = self.offsetFromGoodUm
+        decision = self._relockFrame(features, signal, now)
+        number = self._diagnosticNumber
+        enter, exitV = r['diagnosticEnter'], r['diagnosticExit']
+        f = features
+        ncc = number(f.correlation) if f is not None else None
+        measured = r['diagnosticMeasuredPx']
+        cause = decision.reason
+        if cause.startswith('spot not found') or (decision.action == 'move' and cause.startswith('search ')):
+            if number(signal) is None:
+                cause = 'invalid signal'
+            elif f is None:
+                cause = 'missing features'
+            elif self.limits.minCorrelation > 0 and self.reference is not None and ncc is not None and ncc < self.limits.minCorrelation:
+                cause = 'NCC below relock threshold'
+            elif enter is not None and enter.reasons:
+                cause = 'blocked: ' + ', '.join(enter.reasons)
+            elif self.limits.minCorrelation > 0 and self.reference is not None and ncc is not None and number(f.correlationPosition) is None:
+                cause = 'invalid correlation position'
+            else:
+                cause = 'no usable measurement'
+        elif cause.startswith('confirming'):
+            cause = 'confirming' if exitV is not None and exitV.trusted else 'confirmation blocked: ' + ', '.join(exitV.reasons if exitV is not None else ())
+        self._relockCounts[cause] += 1
+        def metrics(verdict):
+            return None if verdict is None else {k: number(v) if isinstance(v, (int, float, np.number)) and not isinstance(v, bool) else v for k, v in verdict.metrics.items()}
+        recoveryPlan = recovery.plan
+        self._relockTrace.append({
+            'elapsedS': round(now - self._relockTraceStart, 4),
+            'action': decision.action, 'reason': decision.reason, 'cause': cause,
+            'signalPx': number(signal), 'measuredPx': measured,
+            'errorPx': number(self.setPoint - measured) if self.setPoint is not None and measured is not None else None,
+            'centroidPx': number(f.centroid) if f is not None else None,
+            'peakPx': number(f.peakPosition) if f is not None else None,
+            'peakRow': f.peakRow if f is not None else None,
+            'peakCol': f.peakCol if f is not None else None,
+            'frameShape': f.frameShape if f is not None else None,
+            'spotWindow': f.spotWindow if f is not None else None,
+            'clippedEdges': list(f.clippedEdges) if f is not None else None,
+            'clipped': bool(f.clipped) if f is not None else None,
+            'profileColumnBand': [f.colLo, f.colHi] if f is not None else None,
+            'correlation': ncc,
+            'correlationPositionPx': number(f.correlationPosition) if f is not None else None,
+            'snr': number(f.snr) if f is not None else None,
+            'peakAboveBackground': number(f.peakAboveBackground) if f is not None else None,
+            'noise': number(f.noise) if f is not None else None,
+            'intensity': number(f.intensity) if f is not None else None,
+            'width': number(f.width) if f is not None else None,
+            'secondPeakRatio': number(f.secondPeakRatio) if f is not None else None,
+            'saturatedFraction': number(f.saturatedFraction) if f is not None else None,
+            'signature': int(f.signature) if f is not None else None,
+            'staleCount': self.staleCount, 'goodFrames': r['good'],
+            'enterTrusted': enter.trusted if enter is not None else None,
+            'enterSkip': enter.skip if enter is not None else None,
+            'exitTrusted': exitV.trusted if exitV is not None else None,
+            'enterReasons': list(enter.reasons) if enter is not None else None,
+            'enterWarnings': list(enter.warnings) if enter is not None else None,
+            'enterMetrics': metrics(enter),
+            'reasons': list(exitV.reasons) if exitV is not None else None,
+            'warnings': list(exitV.warnings) if exitV is not None else None,
+            'exitMetrics': metrics(exitV),
+            'confidence': number(exitV.confidence) if exitV is not None else None,
+            'requestedStepUm': decision.stepUm, 'excursionBeforeUm': excursion,
+            'recoverySteps': recovery.steps,
+            'recoveryAttempts': recovery.attempts,
+            'recoveryEvaluatedAttempt': recovery.evaluatedAttempt,
+            'recoveryPlanSteps': recovery.planSteps,
+            'recoveryStartUm': recovery.startUm,
+            'recoveryPlannedSteps': recoveryPlan.steps if recoveryPlan else None,
+            'recoveryTrigger': recovery.trigger,
+            'recoveryPositionPx': recovery.positionPx,
+            'recoveryProgressPx': recovery.progressPx,
+            'recoveryAwaitingValidation': recovery.active and decision.action != 'fail',
+            'recoveryPlanActive': recovery.active and decision.action != 'fail',
+            'recoveryInitialPositionPx': recoveryPlan.positionPx if recoveryPlan else None,
+            'recoveryEstimatedCorrectionUm': recoveryPlan.travelUm if recoveryPlan else None,
+            'recoveryPlannedTravelUm': recoveryPlan.travelUm if recoveryPlan else None,
+            'recoveryRemainingUm': (recoveryPlan.endUm - excursion
+                                    if recoveryPlan and (recovery.active or recovery.handoff)
+                                    else None),
+            'recoveryOverallProgressPx': recovery.overallProgressPx,
+            'recoveryHandoff': recovery.handoff,
+            'recoveryInitialErrorPx': number(recovery.startErrorPx),
+            'recoveryTolerancePx': number(recovery.tolerancePx),
+            'recoveryResidualFraction': (number(abs(self.setPoint - recovery.positionPx)
+                                                / abs(recovery.startErrorPx))
+                                         if recovery.startErrorPx and recovery.positionPx is not None
+                                         else None),
+        })
+        return decision
+
+    def _relockFrame(self, features, signal, now) -> RelockDecision:
         r = self.relock
         if r is None:
             return RelockDecision('wait')
@@ -940,12 +1209,32 @@ class FocusLockEngine:
             return RelockDecision('wait', reason='step settling')
         if self.setPoint is None:
             return self._relockFail('no setpoint to return to')
-        enter, exitV = self._verdicts(features, signal, withJump=False)
+        # During the planned move, the camera frames are only a pacing clock.
+        # Do not evaluate their position, clipping, correlation or other image
+        # features, even if a frame appears trustworthy. Reassess at the end.
+        recovery = r['recovery']
+        if recovery.active and recovery.planSteps < recovery.plan.steps:
+            return self._executeRecoveryStep(r)
+        useCorrelation = self.limits.minCorrelation > 0.0
+        enter, exitV = self._verdicts(features, signal, withJump=False,
+                                      useCorrelation=useCorrelation)
+        r['diagnosticEnter'], r['diagnosticExit'] = enter, exitV
         self.lastVerdict = exitV
         if enter.skip:
             return RelockDecision('wait', reason='stale frame')
+        if recovery.policy.enabled:
+            decision = self._directedRecovery(r, features, signal, enter, useCorrelation)
+            if decision is not None:
+                return decision
         measured, confidence = float('nan'), float('nan')
-        if features is None:
+        if signal is None or not math.isfinite(signal):
+            pass  # invalid estimate: never compute a correction from it
+        elif not useCorrelation:
+            # Use the same estimate as the PI loop and calibration, not the
+            # reference-derived position. Require a trustworthy measured spot.
+            if features is not None and enter.trusted:
+                measured, confidence = signal, 1.0
+        elif features is None:
             measured = signal
         else:
             ncc = features.correlation
@@ -955,9 +1244,10 @@ class FocusLockEngine:
                     measured = features.correlationPosition
             elif 'signal' not in enter.reasons and not enter.reasons:
                 measured, confidence = features.centroid, 1.0
+        r['diagnosticMeasuredPx'] = self._diagnosticNumber(measured)
         if not math.isfinite(measured):
             r['good'] = 0
-            if self.limits.searchEnabled and self.pxPerUm is not None:
+            if not recovery.auto and self.limits.searchEnabled and self.pxPerUm is not None:
                 return self._searchStep(r)
             return RelockDecision('wait', reason='spot not found')
         error = self.setPoint - measured
@@ -983,6 +1273,143 @@ class FocusLockEngine:
             return RelockDecision('wait', reason=plan.reason)
         return RelockDecision('move', plan.stepUm, plan.reason + (' (clamped)' if plan.clamped else ''))
 
+    @staticmethod
+    def _recoveryVisible(features, signal, enter):
+        hard = set(enter.reasons) & (set(BLOCKING_TESTS) - {'clipped'})
+        return (features is not None and signal is not None and math.isfinite(signal)
+                and math.isfinite(features.centroid) and not hard)
+
+    def _recoveryTrigger(self, features, useCorrelation):
+        if features.clipped:
+            return 'clipped'
+        if useCorrelation and self.reference is not None:
+            ncc, corrPos = features.correlation, features.correlationPosition
+            if (not math.isfinite(ncc) or ncc < self.limits.minCorrelation
+                    or not math.isfinite(corrPos)):
+                return 'low correlation'
+            if abs(corrPos - features.centroid) > self.thresholds.maxDisagreementPx:
+                return 'correlation position disagrees with centroid'
+        return None
+
+    def _directedRecovery(self, r, features, signal, enter, useCorrelation):
+        """Plan once, execute without image decisions, then assess the endpoint.
+
+        Only a usable endpoint within the series' relative tolerance hands off
+        to fine relock. A visible, improving endpoint can seed another plan.
+        """
+        rec = r['recovery']
+        if rec.plan is not None and not rec.active:
+            return None  # handed off; never start another series in this relock
+        if self.staleCount:
+            return RelockDecision('wait', reason='recovery: stale frame')
+        visible = self._recoveryVisible(features, signal, enter)
+        if not visible:
+            if rec.active or rec.auto:
+                return self._relockFail('recovery: endpoint spot untrusted' if rec.active
+                                        else 'recovery: no usable initial spot')
+            r['good'] = 0
+            hard = set(enter.reasons) & (set(BLOCKING_TESTS) - {'clipped', 'signal'})
+            if hard:
+                return RelockDecision('wait', reason='recovery: blocked ' + ', '.join(sorted(hard)))
+            if self.limits.searchEnabled and has_calibration(self.pxPerUm):
+                return self._searchStep(r)
+            return RelockDecision('wait', reason='spot not found')
+
+        position = float(features.centroid)
+        error = self.setPoint - position
+        rec.positionPx = position
+        trigger = self._recoveryTrigger(features, useCorrelation)
+        if rec.active:
+            rec.evaluatedAttempt = rec.attempts
+            rec.progressPx = abs(rec.plan.errorPx) - abs(error)
+            rec.overallProgressPx = abs(rec.startErrorPx) - abs(error)
+            if not math.isfinite(error):
+                return self._relockFail('recovery: invalid endpoint position')
+            if rec.progressPx <= 0.0:
+                return self._relockFail('recovery: endpoint did not approach setpoint')
+            if abs(error) <= rec.tolerancePx and enter.trusted and trigger is None:
+                rec.active = False
+                rec.handoff = True
+                return None
+            if abs(error) <= self.limits.tolerancePx:
+                return self._relockFail('recovery: endpoint spot untrusted')
+            if rec.attempts >= rec.policy.maxAttempts:
+                return self._relockFail('recovery: maximum attempts reached')
+            trigger = 'repeat'
+        elif trigger is None:
+            if not rec.auto or abs(error) <= self.limits.tolerancePx:
+                return None
+            trigger = 'hold timeout'
+        if features.clipped and not self._recoveryEdgeCompatible(features, error):
+            if rec.active or rec.auto:
+                return self._relockFail('recovery: clipping not correctable along focus axis')
+            r['good'] = 0
+            return RelockDecision('wait', reason='recovery: clipping not correctable along focus axis')
+        return self._planRecovery(r, position, error, trigger)
+
+    @staticmethod
+    def _recoveryEdgeCompatible(features, error):
+        edges = set(features.clippedEdges)
+        return ((edges == {'row-start'} and error > 0)
+                or (edges == {'row-end'} and error < 0))
+
+    def _planRecovery(self, r, position, error, trigger):
+        rec = r['recovery']
+        rec.trigger = trigger
+        r['good'] = 0
+        start = self.offsetFromGoodUm
+        if rec.startUm is None:
+            rec.startUm = start
+            rec.startErrorPx = error
+            rec.tolerancePx = max(self.limits.tolerancePx,
+                                  abs(error) * rec.policy.tolerancePercent / 100.)
+        origin = rec.startUm
+        if not math.isfinite(self.setPoint) or not has_calibration(self.pxPerUm):
+            return self._relockFail('recovery: no valid setpoint or calibration', restoreToUm=origin)
+        if abs(error) <= self.limits.tolerancePx:
+            return self._relockFail('recovery: near setpoint but spot still untrusted', restoreToUm=origin)
+        estimated = error / self.pxPerUm
+        end = start + estimated
+        limit = self.limits.maxExcursionUm
+        if not math.isfinite(estimated) or not math.isfinite(end):
+            return self._relockFail('recovery: invalid correction estimate', restoreToUm=origin)
+        if (abs(estimated) > limit or abs(start) > limit or abs(end) > limit
+                or abs(end - origin) > limit):
+            return self._relockFail('recovery: estimated correction exceeds Max ΔZ', restoreToUm=origin)
+        stepLimit = min(self.limits.maxStepUm, rec.policy.stepUm)
+        if abs(estimated) > stepLimit * rec.policy.maxSteps + 1e-9:
+            return self._relockFail('recovery: estimated correction exceeds step budget', restoreToUm=origin)
+        steps = max(1, math.ceil(abs(estimated) / stepLimit - 1e-12))
+        rec.plan = RecoveryPlan(position, error, start, end, steps, trigger)
+        rec.active = True
+        rec.attempts += 1
+        rec.planSteps = 0
+        if rec.attempts == 1:
+            rec.overallProgressPx = 0.0
+        return self._executeRecoveryStep(r)
+
+    def _executeRecoveryStep(self, r):
+        """Advance a fixed plan without consulting the camera measurement."""
+        rec = r['recovery']
+        plan = rec.plan
+        remainingSteps = plan.steps - rec.planSteps
+        if remainingSteps <= 0:
+            return self._relockFail('recovery: planned steps exhausted')
+        step = (plan.endUm - self.offsetFromGoodUm) / remainingSteps
+        # Live shared safety limits still apply, even to a snapshotted plan.
+        limit = self.limits.maxExcursionUm
+        if (not math.isfinite(step) or step * plan.travelUm <= 0
+                or abs(step) > min(self.limits.maxStepUm, rec.policy.stepUm) + 1e-9
+                or abs(plan.travelUm) > limit + 1e-9
+                or abs(plan.endUm) > limit + 1e-9
+                or abs(plan.endUm - rec.startUm) > limit + 1e-9
+                or abs(self.offsetFromGoodUm + step) > limit + 1e-9):
+            return self._relockFail('recovery: planned move exceeds current limits')
+        rec.steps += 1
+        rec.planSteps += 1
+        rec.trigger = plan.trigger
+        return RelockDecision('move', step, 'recovery: ' + plan.trigger)
+
     def _searchStep(self, r) -> RelockDecision:
         offsets = search_offsets(self.limits)
         while r['searchIndex'] < len(offsets):
@@ -1004,6 +1431,9 @@ class FocusLockEngine:
         if r is not None:
             r['waitFrames'] = max(0, int(self.limits.settleFrames))
             r['steps'] += 1
+            self._relockMoveCount += 1
+            self._relockTravelUm += abs(float(stepUm))
+            self._relockPeakExcursionUm = max(self._relockPeakExcursionUm, abs(self.offsetFromGoodUm))
         self.lastAppliedUm += float(stepUm)
 
     def relockExcursion(self) -> float:
@@ -1012,11 +1442,19 @@ class FocusLockEngine:
     def noteRestored(self, stepUm: float):
         """The controller executed the restore move a failed relock asked for."""
         self.offsetFromGoodUm += float(stepUm)
+        self._relockRestoreUm += float(stepUm)
 
-    def _relockFail(self, reason) -> RelockDecision:
-        restore = -self.offsetFromGoodUm
-        if abs(restore) > self.limits.maxExcursionUm + 1e-9:
-            restore = 0.0     # cannot happen by construction; never move further then
+    def _relockFail(self, reason, *, restoreToUm=None) -> RelockDecision:
+        # Failed directed moves return to the start of the entire recovery
+        # series, not the most recent correction or earlier search position.
+        r = self.relock
+        if restoreToUm is None:
+            rec = r['recovery'] if r is not None else None
+            restoreToUm = rec.startUm if rec is not None and rec.startUm is not None else 0.0
+        restore = restoreToUm - self.offsetFromGoodUm
+        if (abs(restore) > self.limits.maxExcursionUm + 1e-9
+                or abs(restoreToUm) > self.limits.maxExcursionUm + 1e-9):
+            restore = 0.0     # a live limit may have changed; never exceed it
         self.lastRelockResult = 'failed: ' + reason
         self.markLost('relock failed: ' + reason)
         return RelockDecision('fail', restore, reason)
@@ -1024,6 +1462,7 @@ class FocusLockEngine:
     def abortRelock(self, reason='cancelled'):
         """Stop/cancel: Z stays where it is, the lock is lost (setpoint kept)."""
         if self.mode == RELOCKING or self.relock is not None:
+            self._relockTraceMeta['abortReason'] = reason
             self.lastRelockResult = 'failed: ' + reason
             self.markLost('relock ' + reason)
 

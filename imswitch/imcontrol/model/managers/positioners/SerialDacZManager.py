@@ -1,3 +1,4 @@
+import math
 import time
 import serial
 
@@ -116,7 +117,10 @@ class SerialDacZManager(PositionerManager):
         self._check_axis(axis)
         self._raise_if_unavailable()
 
-        new_position = self._position[self._axis] + float(dist)
+        dist = float(dist)
+        if not math.isfinite(dist):
+            raise ValueError('Serial DAC Z movement must be finite.')
+        new_position = self._position[self._axis] + dist
         return self.setPosition(new_position, self._axis)
 
     def setPosition(self, position, axis=None):
@@ -195,7 +199,12 @@ class SerialDacZManager(PositionerManager):
             )
 
     def _position_to_voltage(self, position):
-        voltage = self._offset_voltage + float(position) * self._volts_per_um
+        position = float(position)
+        if not math.isfinite(position):
+            raise ValueError('Serial DAC Z position must be finite.')
+        voltage = self._offset_voltage + position * self._volts_per_um
+        if not math.isfinite(voltage):
+            raise ValueError('Serial DAC Z voltage must be finite.')
 
         if voltage < self._min_voltage or voltage > self._max_voltage:
             if self._clamp_voltage:
@@ -241,6 +250,8 @@ class SerialDacZManager(PositionerManager):
         )
 
     def _send_voltage(self, voltage):
+        if not math.isfinite(float(voltage)):
+            raise ValueError('Serial DAC Z voltage must be finite.')
         cmd = self._dac_command.format(voltage=voltage, U=voltage)
         if not cmd.endswith("\r\n"):
             cmd += "\r\n"
