@@ -39,6 +39,12 @@ from ._trajectory_measure import (
 )
 
 UpdateRateInPixels = 0.05 # update image every Xth pixel, depends on how efficient the data transfer code is.
+#: The dwell ``mockPhotonCountMean`` and ``mockPhotonCountMax`` are given at:
+#: they are a count rate (800 at 10 µs is 80 counts per µs), so a pixel
+#: dwelt on twice as long counts twice as much. They were counts per pixel
+#: whatever the dwell, so a longer dwell did not raise the signal (reported
+#: 2026-12-02).
+MOCK_REFERENCE_DWELL_S = 10e-6
 _SCAN_THREAD_JOIN_TIMEOUT_MS = 2000
 
 
@@ -1485,6 +1491,9 @@ class ScanWorker(Worker):
             pace = self.__dict__.setdefault('_simulatedPace', SimulatedPace())
             data = pace.make(lambda: self._simulatedInput(
                 count, reader.fetched, self.__dict__.get('_fetchedLast', 0)), count)
+            # Handed out as the scan clock makes them, not as fast as made.
+            pace.hold(reader.fetched + int(count), self._manager._detection_samplerate,
+                      lambda: not getattr(self, 'scanning', True))
         else:
             data = self._manager._nidaqManager.readInputTask(
                 self._name, count,
@@ -1569,7 +1578,10 @@ class ScanWorker(Worker):
             # and adjustable only through a key named for the mock. A real
             # APD's only ceiling is the frame's dtype, applied where the frame
             # is assembled.
-            pixels = np.clip(pixels, 0, self._manager._mock_photon_count_max)
+            # A rate as well: the reference dwell's ceiling, for this dwell.
+            dwell_ratio = frac / max(1e-12, MOCK_REFERENCE_DWELL_S
+                                     * self._manager._detection_samplerate)
+            pixels = np.clip(pixels, 0, self._manager._mock_photon_count_max * max(1.0, dwell_ratio))
         return pixels
 
     def __plot_curves(self, plot, xvals, signal, style='k-'):
@@ -1751,9 +1763,11 @@ class ScanWorker(Worker):
         if datalen <= 0:
             return np.empty((0,), dtype=np.int64)
 
-        frac = max(1, int(self._frac_det_dwell))
-        mean_per_sample = max(0.0, self._manager._mock_photon_count_mean / frac)
-        max_per_sample = max(1, int(np.ceil(self._manager._mock_photon_count_max / frac)))
+        # A count rate: per detector sample, what the reference dwell's
+        # count spreads over its samples, whatever this scan's dwell.
+        reference = max(1e-12, MOCK_REFERENCE_DWELL_S * self._manager._detection_samplerate)
+        mean_per_sample = max(0.0, self._manager._mock_photon_count_mean / reference)
+        max_per_sample = max(1, int(np.ceil(self._manager._mock_photon_count_max / reference)))
         if self._mock_signal is not None:
             # Dark counts do not depend on the light. ``start``: the sample
             # this read begins at (the read-ahead fetches ahead of what the

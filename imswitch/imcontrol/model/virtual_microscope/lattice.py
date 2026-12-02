@@ -727,41 +727,75 @@ class MockLatticeFrames:
         self._liveZeta = 0.0
         #: Frames of this scan the camera was triggered for, and how many of
         #: them have let their light act (a frame taken does as it is
-        #: rendered; the others when the next scan is set).
+        #: rendered; the others in the background, as the scan runs).
         self._triggered = 0
         self._lit = 0
         self._shape = None
+        #: Which scan the frames are of (a light pass stops at the next).
+        self._generation = 0
+
+    #: Triggered frames whose light acts together while a scan runs.
+    LIGHT_BATCH = 8
 
     def triggered(self, n) -> None:
         """The camera was triggered ``n`` times: those frames were exposed,
-        and their light acts on the sample whether or not they are taken."""
+        and their light acts on the sample whether or not they are taken --
+        as the scan runs, so a scan looked at, not recorded, dims as it goes
+        (it used to act only when the next scan was set; reported
+        2026-12-02)."""
         with self._lock:
             self._triggered += max(0, int(n))
+            due = min(self._triggered, len(self._conditions)) - self._lit
+        lighting = getattr(self, '_lighting', None)
+        if due >= self.LIGHT_BATCH and (lighting is None or not lighting.is_alive()):
+            self._light_untaken(wait=False)
 
-    def _light_untaken(self) -> None:
-        """Let the light of the frames triggered but not taken act (in one
-        pass, a second or so for a large camera, in the background): a scan
-        looked at, not recorded, still bleaches and fatigues the sample for
-        the next one."""
+    def _take_unlit(self, generation=None):
+        """The frames triggered but not yet lit, marked lit: ``(frames,
+        shape, pixel_um, generation)``; None for none, or when the scan is
+        no longer ``generation``."""
+        if self.bleaching is None and self.fatigue is None:
+            return None
         with self._lock:
-            frames = self._conditions[self._lit:min(self._triggered, len(self._conditions))]
-            self._lit = max(self._lit, min(self._triggered, len(self._conditions)))
-            shape = self._shape
-        if not frames or shape is None or (self.bleaching is None and self.fatigue is None):
+            if generation is not None and generation != self._generation:
+                return None
+            end = min(self._triggered, len(self._conditions))
+            frames = self._conditions[self._lit:end]
+            self._lit = max(self._lit, end)
+            if not frames or self._shape is None:
+                return None
+            return frames, self._shape, self.pixelUm, self._generation
+
+    def _light_untaken(self, wait: bool = True) -> None:
+        """Let the light of the frames triggered but not taken act, in the
+        background, until none is left of this scan: a scan looked at, not
+        recorded, still bleaches and fatigues the sample. ``wait``: for the
+        last pass to end first (else none starts while one runs); the
+        frames due now are taken at once, before a next scan replaces
+        them."""
+        lighting = getattr(self, '_lighting', None)
+        if wait:
+            self.settle()
+        elif lighting is not None and lighting.is_alive():
             return
-        pixel_um = self.pixelUm
+        batch = self._take_unlit()
+        if batch is None:
+            return
 
         def light():
-            bleach, fatigue, everywhere = self.lattice.scan_light(
-                shape, pixel_um, frames, Bleaching.CELL_UM)
-            if bleach is not None and self.bleaching is not None:
-                self.bleaching.expose(*bleach)
-            if self.fatigue is not None:
-                if fatigue is not None:
-                    self.fatigue.expose(*fatigue)
-                self.fatigue.expose_everywhere(everywhere)
+            current = batch
+            while current is not None:
+                frames, shape, pixel_um, generation = current
+                bleach, fatigue, everywhere = self.lattice.scan_light(
+                    shape, pixel_um, frames, Bleaching.CELL_UM)
+                if bleach is not None and self.bleaching is not None:
+                    self.bleaching.expose(*bleach)
+                if self.fatigue is not None:
+                    if fatigue is not None:
+                        self.fatigue.expose(*fatigue)
+                    self.fatigue.expose_everywhere(everywhere)
+                current = self._take_unlit(generation)    # what came meanwhile
 
-        self.settle()
         self._lighting = threading.Thread(target=light, daemon=True, name='mock-lattice-light')
         self._lighting.start()
 
@@ -783,6 +817,7 @@ class MockLatticeFrames:
             if pixel_um is not None:
                 self.pixelUm = float(pixel_um)
             self._conditions = conditions
+            self._generation += 1
             self._cursor = 0
             self._triggered = 0
             self._lit = 0
@@ -822,17 +857,20 @@ class MockLatticeFrames:
         for _ in range(int(n)):
             with self._lock:
                 scanned = self._cursor < len(self._conditions)
+                acts = True
                 if scanned:
                     conditions = self._conditions[self._cursor]
+                    # Its light acts as it is rendered (below), unless it has
+                    # already, triggered and lit while the scan ran.
+                    acts = self._cursor >= self._lit
                     self._cursor += 1
-                    # Its light acts as it is rendered (below).
                     self._lit = max(self._lit, self._cursor)
                     self._rest = FrameConditions(stage_um=conditions.stage_um,
                                                  z_um=conditions.z_um)
                 else:
                     conditions = self._live(self._rest, advance=True)
             # A frame the camera took: its light acted (a live one too).
-            frames.append(self._render(shape, conditions, bleach=True))
+            frames.append(self._render(shape, conditions, bleach=acts))
         return frames
 
     def latestFrame(self, shape, pending: int = 0) -> Optional[np.ndarray]:

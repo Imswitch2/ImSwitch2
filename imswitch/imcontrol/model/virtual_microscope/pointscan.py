@@ -43,13 +43,17 @@ from .specimen import BACKGROUND, FWHM_PER_SIGMA, PSF_SIGMA_UM
 #: The point-scan modalities, by ``"modality"``.
 MODALITIES = ('confocal', 'sted')
 #: Scan samples handled at once when bleaching acts within a scan: the
-#: samples of a block see what earlier blocks bleached. An eighth of a
-#: raster's line (a quarter of a serpentine's), within these bounds
-#: (:func:`_bleach_block`): a line then sees
-#: the donut's pre-bleaching by the lines before it, never in steps of whole
-#: lines; what the beam bleaches ahead of itself on its own line, a few
-#: percent of what the lines before did, is left out within a block.
-_BLEACH_BLOCK = (16, 256)
+#: samples of a block see what earlier blocks bleached. Half a raster's
+#: line -- its sweep -- (a serpentine's line), within these bounds
+#: (:func:`_bleach_block`): a line then sees the donut's pre-bleaching by
+#: the lines before it, never in steps of whole lines; what the beam
+#: bleaches ahead of itself on its own line, a few percent of what the
+#: lines before did, is left out within a block. An eighth of a line did
+#: not resolve it either (at 20 nm pixels a block was 1.5 µm, five donut
+#: radii) and cost a millisecond a block: a STED scan with bleaching made
+#: its samples slower than a 1 MHz detector takes them, and its image
+#: trailed the scan (reported 2026-12-02).
+_BLEACH_BLOCK = (16, 4096)
 
 
 @dataclass(frozen=True)
@@ -529,10 +533,9 @@ class PointScanSignal:
 
 
 def _bleach_block(xy) -> int:
-    """Scan samples per bleaching block: a quarter of the stretch between two
-    turns of the scan's fast axis (the one that turns most often) -- an
-    eighth of a raster's line, a quarter of a serpentine's -- within
-    :data:`_BLEACH_BLOCK`."""
+    """Scan samples per bleaching block: the stretch between two turns of
+    the scan's fast axis (the one that turns most often) -- half a raster's
+    line, a serpentine's line -- within :data:`_BLEACH_BLOCK`."""
     low, high = _BLEACH_BLOCK
     line = None
     for positions in xy:
@@ -547,7 +550,7 @@ def _bleach_block(xy) -> int:
             line = estimate if line is None else min(line, estimate)
     if line is None:
         return high
-    return int(min(high, max(low, line // 4)))
+    return int(min(high, max(low, line)))
 
 
 def _physical(lasers, states, full_w: float):

@@ -382,12 +382,12 @@ def test_a_bleaching_block_is_a_fraction_of_the_scans_line():
     line = np.r_[np.linspace(0, 1, 400), np.linspace(1, 0, 40)]     # sweep, flyback
     x = np.tile(line, 50)
     y = np.repeat(np.arange(50.0), line.size)
-    assert _bleach_block([x, y]) == line.size // 8                 # turns twice a line
+    assert abs(_bleach_block([x, y]) - line.size // 2) <= 4        # turns twice a line
     serpentine = np.tile(np.r_[np.linspace(0, 1, 400), np.linspace(1, 0, 400)], 25)
-    assert abs(_bleach_block([serpentine, y[:serpentine.size]]) - 100) <= 2  # once a line
-    short = np.tile(np.r_[np.linspace(0, 1, 30), np.linspace(1, 0, 4)], 20)
+    assert abs(_bleach_block([serpentine, y[:serpentine.size]]) - 400) <= 8  # once a line
+    short = np.tile(np.r_[np.linspace(0, 1, 6), np.linspace(1, 0, 2)], 20)
     assert _bleach_block([short, None]) == 16                     # the lower bound
-    assert _bleach_block([np.zeros(100), None]) == 256           # no line: the upper
+    assert _bleach_block([np.zeros(100), None]) == 4096          # no line: the upper
 
 
 def test_a_sted_scan_says_what_power_and_resolution_its_settings_mean():

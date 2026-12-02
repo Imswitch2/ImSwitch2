@@ -273,7 +273,9 @@ cannot:
   bleached sample but does not bleach it. Off by default.
 
 Point detectors (APD, PMT) add ``psfFwhmUm`` (default 0.235 µm). The APD's
-mean count per sample is ``mockPhotonCountMean`` times the brightness, plus
+mean count of a pixel is ``mockPhotonCountMean`` times the brightness at a
+10 µs dwell -- a count rate, so a pixel dwelt on twice as long counts twice
+as much -- plus
 ``darkCountRate`` (counts per second, default 0) that no light changes. The
 PMT adds ``photonsPerSample`` Poisson photons at brightness 1 (default 20),
 each worth ``signalVolts / photonsPerSample`` volts (default 1 V in all),
@@ -456,8 +458,12 @@ itself into software-only mode
 ``NidaqManager`` delegates to the coordinator instead of building real
 AO/DO tasks. For each scan the coordinator builds a ``SimulatedScanPlan``
 and runs it on a worker thread, which spreads every detector's planned frame
-count over a wall-clock duration (the plan's duration, clamped to
-0.2–5 s):
+count over a wall-clock duration -- the plan's own (its samples at the scan's
+sample rate, at least 0.2 s), so a simulated scan is done when a real one
+would be. A simulated APD or PMT delivers its samples on the same clock
+(``SimulatedPace.hold``): its image fills as the scan runs, not as fast as
+it is computed, and the two finish together (the duration was capped at
+5 s, and a long dwell's image finished long before or after the scan):
 
 * The coordinator emits ``sigFrameTrigger(detectorName, n)`` as frames fall
   due; ``NidaqManager`` re-emits it as ``sigSimScanFrameTrigger``.
@@ -607,7 +613,7 @@ These are current, real gaps — not aspirational — as of 2026-09-25:
   mock side is already ready for this if it's ever added:
   ``ScanSimulationCoordinator.stop()`` → ``SimulatedScanWorker.stop()`` sets
   a flag checked once per ~30 ms tick, so an external call aborts within one
-  tick (measured ~17 ms), not the 5 s duration cap, and correctly suppresses
+  tick (measured ~17 ms), not the scan's duration, and correctly suppresses
   ``sigDone`` when aborted mid-run. (An earlier version of this page claimed
   the opposite — that abort only unblocks after the capped duration timer —
   based on a stale note written before this coordinator existed; verified

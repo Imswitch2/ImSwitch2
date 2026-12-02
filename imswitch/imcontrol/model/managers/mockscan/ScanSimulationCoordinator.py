@@ -145,14 +145,18 @@ class ScanSimulationCoordinator(SignalInterface):
 class SimulatedScanWorker(Thread):
     """Runs one software-only scan plan.
 
-    Frame triggers are spread across a capped wall-clock duration so consumers
-    see progressive arrival rather than one burst at scan end.
+    Frame triggers are spread across the scan's own duration (its samples
+    at the scan's sample rate) so consumers see progressive arrival rather
+    than one burst at scan end, and the scan is done when a real one would
+    be. It was capped at 5 s: a longer scan was done while a simulated
+    detector, which delivers its samples as the scan clock makes them, was
+    still filling its image -- the recording and the image came apart
+    (reported 2026-12-02).
     """
 
     sigFrameTrigger = Signal(str, int)
     sigDone = Signal()
 
-    _MAX_DURATION = 5.0
     _MIN_DURATION = 0.2
     _TICK = 0.03
 
@@ -169,11 +173,13 @@ class SimulatedScanWorker(Thread):
     def stop(self):
         self._running = False
 
+    @property
+    def duration(self) -> float:
+        """Wall-clock seconds the scan runs: its own, at least the minimum."""
+        return max(self._MIN_DURATION, float(self._plan.duration))
+
     def run(self):
-        duration = min(
-            self._MAX_DURATION,
-            max(self._MIN_DURATION, float(self._plan.duration)),
-        )
+        duration = self.duration
         nTicks = max(1, int(round(duration / self._TICK)))
         delivered = {det: 0 for det in self._plan.frameCounts}
 

@@ -173,6 +173,46 @@ def test_a_scan_nobody_records_still_fatigues_and_bleaches_the_sample():
     np.testing.assert_allclose(looked.fatigue.survival(x, y), before)
 
 
+def test_a_scan_dims_while_it_runs_and_each_frame_lights_once():
+    """The light of the frames a scan triggers acts as the scan runs (it
+    acted only when the next scan was set, so a scan looked at did not dim;
+    reported 2026-12-02), and a frame lit so, then taken by a recording,
+    does not light again."""
+    lattice = _lattice(fluorophore='rsEGFP2', fatigueCycles=20)
+    conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
+    shape = (96, 96)
+    x = np.linspace(-2.5, 2.5, 120)
+    y = 0.37 * x
+
+    def left(source):
+        source.settle()
+        return source.fatigue.survival(x, y).mean()
+
+    looked = MockLatticeFrames(lattice, 0.075, seed=0)
+    looked.setScan(None, conditions=conditions)
+    looked.liveFrame(shape)                          # the camera's size, as shown
+    half = len(conditions) // 2
+    for _ in range(half):
+        looked.triggered(1)
+    middle = left(looked)
+    assert middle < 0.97                              # dimmer, mid-scan
+    for _ in range(len(conditions) - half):
+        looked.triggered(1)
+    looked.setScan(None, conditions=conditions)      # the rest, at the next scan
+    assert left(looked) < middle
+
+    taken = MockLatticeFrames(lattice, 0.075, seed=0)
+    taken.setScan(None, conditions=conditions)
+    taken.nextFrames(len(conditions), shape)
+    mixed = MockLatticeFrames(lattice, 0.075, seed=0)
+    mixed.setScan(None, conditions=conditions)
+    mixed.liveFrame(shape)
+    mixed.triggered(len(conditions))                 # all triggered, lit in the background
+    mixed.settle()
+    mixed.nextFrames(len(conditions), shape)          # then recorded: no light again
+    assert abs(left(mixed) - left(taken)) < 0.05
+
+
 def test_the_live_view_switches_off_under_the_readout_and_back_on_with_405():
     lattice = _lattice(fluorophore='rsEGFP2')
     lasers = FakeLasers(**{'488 (EXC)': 1.0, '405 (ON)': 0.0, '488 (OFF)': 0.0})

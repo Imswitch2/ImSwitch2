@@ -1286,7 +1286,11 @@ class ScanWorker(Worker):
             # where the worker has consumed to (as the APD's)
             pace = self.__dict__.setdefault('_simulatedPace', SimulatedPace())
             start = self.__dict__['_readAhead'].fetched
-            return pace.make(lambda: self.randomInput(count, start=start), count)
+            data = pace.make(lambda: self.randomInput(count, start=start), count)
+            # Handed out as the scan clock makes them, not as fast as made.
+            pace.hold(start + int(count), self._manager._detection_samplerate,
+                      lambda: not getattr(self, 'scanning', True))
+            return data
         return self._manager._nidaqManager.readInputTask(
             self._name, count,
             generation=self._inputTaskGeneration,

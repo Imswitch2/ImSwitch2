@@ -195,3 +195,22 @@ def test_a_simulated_detector_asks_for_as_long_as_its_unmade_samples_take():
     assert simulated_finish_timeout_s(Worker(1_200_000), 5.0) == pytest.approx(5.0)
     assert simulated_finish_timeout_s(None, 5.0) is None
     assert simulated_finish_timeout_s(object(), 5.0) is None
+
+
+def test_a_simulated_read_waits_for_the_scan_clock():
+    """A simulated detector computes its samples faster than a slow scan
+    makes them; a read hands them out when the scan clock has made them, as
+    a real driver read does -- a long dwell's image finished long before
+    its scan (reported 2026-12-02). A stop ends the wait."""
+    import time
+    from imswitch.imcontrol.model.managers.detectors._read_ahead import SimulatedPace
+    pace = SimulatedPace()
+    started = time.perf_counter()
+    pace.make(lambda: None, 100)                       # the clock starts here
+    pace.hold(100, 1000.0)                             # 100 samples at 1 kHz: 0.1 s
+    assert time.perf_counter() - started >= 0.09
+    held = time.perf_counter()
+    pace.hold(10_000, 1000.0, stopped=lambda: True)    # stopped: at once
+    assert time.perf_counter() - held < 0.05
+    pace.hold(50, 1000.0)                              # made already: at once
+    assert time.perf_counter() - held < 0.05
