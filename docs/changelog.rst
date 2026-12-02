@@ -549,6 +549,21 @@ Unreleased
 
 **Behaviour Changes**
 
+- **Start-up problems are shown on the viewer's welcome background, in two
+  colours, instead of in message boxes.**  Under the setup summary of the
+  empty Image viewer, a section lists what start-up has to tell: errors in
+  red (✕) -- a device not connected, a device running on a MOCK, a panel that
+  could not start -- and warnings in orange (⚠) -- a saved setting or a laser
+  calibration not applied, a setup-file value replaced by its default, a
+  default scan not found, a device fallback.  At most five lines and
+  *+N more*, the detail in the tooltip; a click opens Hardware status.  It
+  follows reconnects.  The status-bar notice now also counts the warnings, and
+  Hardware status lists every start-up message.  The *Some settings could not
+  be restored* and *Some panels could not be built* message boxes no longer
+  open at start-up (they still do where the window cannot show the messages);
+  the positioner's reference prompt and the setup choice stay dialogs.  Every
+  message is still logged as before.  See :doc:`gui` (*The empty viewer*).
+
 - **SNOUTY takes camera pixel, scan step, cycles and planes from the input when a workflow does not
   write them.**  A ``snouty`` or ``snouty-projections`` step that left out
   ``c_px``, ``dy``, ``cycles`` or ``planes_in_cycle`` used the plugin

@@ -688,6 +688,26 @@ class ImConMainView(QtWidgets.QMainWindow):
         if key != self._hardwareNoticeDismissedKey:
             bar.show()
 
+    def setStartupMessages(self, rows):
+        """Show the start-up messages (``(level, title, text, detail)``,
+        errors first) on the Image viewer's welcome background and in the
+        Hardware status window. Returns whether the welcome background took
+        them: False without an Image panel, or on a napari too old for it --
+        the notice (:meth:`setHardwareNotice`) and Hardware status still
+        have them. Only the main viewer shows them: the EtSTED / EtMonalisa
+        viewers keep their setup summary alone."""
+        rows = list(rows or ())
+        statusWidget = self.__dict__.get('hardwareStatusWidget')
+        if callable(getattr(statusWidget, 'setStartupMessages', None)):
+            statusWidget.setStartupMessages(rows)
+        viewer = getattr(self.widgets.get('Image'), 'napariViewer', None)
+        setter = getattr(viewer, 'setStartupMessages', None)
+        try:
+            return bool(callable(setter) and setter(rows, self.showHardwareStatus))
+        except Exception as error:
+            self.__logger.warning(f'Could not show the start-up messages on the viewer: {error}')
+            return False
+
     def _dismissHardwareNotice(self):
         self._hardwareNoticeDismissedKey = self._hardwareNoticeKey
         self.statusBar().hide()

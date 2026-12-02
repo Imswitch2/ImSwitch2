@@ -113,8 +113,13 @@ class ImConMainController(MainController):
             resolve_controller('HardwareStatusController'), self.__mainView.hardwareStatusWidget
         )
 
-        # Devices that did not start: a non-blocking notice in the window,
-        # kept in step with every reconnect.
+        # What start-up has to tell the user (devices that did not start,
+        # panels left out, settings and calibrations not applied, fallbacks):
+        # one list, shown on the Image viewer's welcome background, in a
+        # non-blocking notice in the window and in Hardware status, kept in
+        # step with every reconnect.
+        self._startupCollector()
+        self._reportSetupFileFixes()
         self.hardwareStatusController.addRefreshListener(self._updateHardwareNotice)
         self._updateHardwareNotice(self.__masterController.deviceSupervisor.getHardwareStatuses())
 
@@ -361,7 +366,8 @@ class ImConMainController(MainController):
             )
             if restoreWarnings:
                 self._showWidgetStateRestoreWarnings(
-                    'Some settings could not be restored', restoreWarnings
+                    'Some settings could not be restored', restoreWarnings,
+                    atStartup=True,
                 )
         except Exception as e:
             self.__logger.warning(f'Failed to auto-restore widget states: {e}')
@@ -376,11 +382,14 @@ class ImConMainController(MainController):
         # dock proportions once the window is actually on screen.
         self.__mainView.scheduleInitialDockLayout()
 
-        reportStartupProblems(
-            self.__mainView, self.__panels.startupProblems(),
-            lambda view, title, text: guitools.showWarning(
-                view, title, text, unattendedAfterS=_UNATTENDED_DIALOG_TIMEOUT_S),
-        )
+        # The panels left out are start-up messages already (failedPanels);
+        # a message box only where nothing else can show them.
+        if not self._startupMessagesReachUser():
+            reportStartupProblems(
+                self.__mainView, self.__panels.startupProblems(),
+                lambda view, title, text: guitools.showWarning(
+                    view, title, text, unattendedAfterS=_UNATTENDED_DIALOG_TIMEOUT_S),
+            )
 
         if setupInfo.pyroServerInfo.active:
             self._serverWorker = ImSwitchServer(self.__api, setupInfo)
@@ -407,13 +416,21 @@ class ImConMainController(MainController):
             for suffix in ('', '.json')]
         path = next((c for c in candidates if os.path.isfile(c)), None)
         if path is None:
-            self.__logger.warning(f'The setup\'s default scan {name!r} was not found '
-                                  f'(looked in {", ".join(candidates)}).')
+            message = (f'The setup\'s default scan {name!r} was not found '
+                       f'(looked in {", ".join(candidates)}).')
+            self.__logger.warning(message)
+            self._reportStartupMessage(
+                'warning', 'Default scan', f'{name!r} not found; the Scan panel '
+                f'starts with its own defaults', message, source='scan')
             return
         try:
             scan.loadScanParamsFromFile(path)
         except Exception as error:
-            self.__logger.warning(f'The setup\'s default scan {path} could not be loaded: {error}')
+            message = f'The setup\'s default scan {path} could not be loaded: {error}'
+            self.__logger.warning(message)
+            self._reportStartupMessage(
+                'warning', 'Default scan', f'{os.path.basename(path)} could not be loaded',
+                message, source='scan')
 
     def _armStartupReferenceDialog(self):
         positionerController = self.controllers.get('Positioner')
@@ -458,20 +475,96 @@ class ImConMainController(MainController):
     def shortcutManager(self):
         return self.__shortcutManager
 
+    # -- start-up messages ---------------------------------------------------
+
+    def _startupCollector(self):
+        """The start-up messages of this session (created on first use)."""
+        collector = self.__dict__.get('startupMessages')
+        if collector is None:
+            from imswitch.imcontrol.model.devices import StartupMessages
+            collector = self.startupMessages = StartupMessages()
+            collector.addListener(
+                lambda _collector: None if self.__dict__.get('_startupBatch')
+                else self._publishStartupMessages())
+        return collector
+
+    def _startupMessagesReachUser(self):
+        """Whether the window can show start-up messages without a message
+        box: its notice and Hardware status (the welcome background comes on
+        top where there is an Image viewer on a recent napari)."""
+        return callable(getattr(self.__dict__.get('_ImConMainController__mainView'),
+                                'setHardwareNotice', None))
+
+    def _reportStartupMessage(self, level, title, text, detail='', source=''):
+        try:
+            self._startupCollector().report(level, title, text, detail, source)
+        except Exception:
+            self.__logger.debug('Could not record a start-up message', exc_info=True)
+
+    def _reportSetupFileFixes(self):
+        """Setup-file values the loader replaced by their default (logged by
+        configfiletools when the file was read)."""
+        for fix in getattr(self.__setupInfo, 'setupFileFixes', None) or ():
+            self._reportStartupMessage(
+                'warning', 'Setup file', str(fix),
+                f'Setup file {getattr(self.__options, "setupFileName", "")}: {fix}',
+                source='setup file')
+
     def _updateHardwareNotice(self, statuses):
-        from imswitch.imcontrol.model.devices import (
-            formatStartupReport, startupIssues, startupNoticeText,
+        """Every Hardware status refresh (start-up, reconnects, faults):
+        recompute what the devices, the panels and the laser calibrations
+        say, and show the start-up messages."""
+        from imswitch.imcontrol.model.devices.startup_messages import (
+            SOURCE_CALIBRATIONS, SOURCE_DEVICES, SOURCE_PANELS,
+            deviceMessages, laserCalibrationMessages, panelMessages,
         )
-        issues = startupIssues(statuses)
-        text, detail = startupNoticeText(issues), formatStartupReport(issues)
-        panels = sorted(self.__dict__.get('failedPanels', {}))
-        if panels:
-            text = (text.rstrip('.') + '. ' if text else 'Hardware: ') + (
-                f"{len(panels)} panel{'s' if len(panels) != 1 else ''} could not start "
-                f"({', '.join(panels)}); see the log.")
-            detail = '\n'.join(filter(None, [detail] + [
-                f'{key} panel: {self.failedPanels[key]}' for key in panels]))
-        self.__mainView.setHardwareNotice(text, detail)
+        from imswitch.imcontrol.model import panels as panelSpecs
+        self._lastHardwareStatuses = tuple(statuses)
+        collector = self._startupCollector()
+
+        def displayName(key):
+            spec = panelSpecs.panelSpec(key)
+            return spec.displayName if spec is not None else key
+
+        master = self.__dict__.get('_ImConMainController__masterController')
+        self._startupBatch = True   # one publish below, not one per source
+        for source, compute in (
+            (SOURCE_DEVICES, lambda: deviceMessages(statuses)),
+            (SOURCE_PANELS, lambda: panelMessages(
+                self.__dict__.get('failedPanels', {}), displayName)),
+            (SOURCE_CALIBRATIONS, lambda: laserCalibrationMessages(
+                getattr(master, 'lasersManager', None))),
+        ):
+            try:
+                collector.setSource(source, compute())
+            except Exception:
+                self.__logger.debug(f'Could not collect the {source} start-up messages',
+                                    exc_info=True)
+        self._startupBatch = False
+        self._publishStartupMessages()
+
+    def _publishStartupMessages(self):
+        """Show the start-up messages: the notice (devices, panels, the
+        number of warnings), the welcome background, Hardware status."""
+        from imswitch.imcontrol.model.devices import (
+            formatStartupMessages, startupIssues, startupMessagesNoticeText,
+        )
+        collector = self._startupCollector()
+        messages = collector.messages()
+        issues = startupIssues(self.__dict__.get('_lastHardwareStatuses', ()))
+        text = startupMessagesNoticeText(
+            issues, self.__dict__.get('failedPanels', {}), collector.count('warning'))
+        detail = formatStartupMessages(messages)
+        rows = [message.row() for message in messages]
+        key = (text, detail, tuple(rows))
+        if key == self.__dict__.get('_publishedStartupMessages'):
+            return
+        self._publishedStartupMessages = key
+        view = self.__mainView
+        view.setHardwareNotice(text, detail)
+        setter = getattr(view, 'setStartupMessages', None)
+        if callable(setter):
+            setter(rows)
 
     @property
     def panelService(self):
@@ -639,7 +732,7 @@ class ImConMainController(MainController):
                 f'Failed to load widget states:\n{str(e)}'
             )
 
-    def _showWidgetStateRestoreWarnings(self, title, warnings):
+    def _showWidgetStateRestoreWarnings(self, title, warnings, atStartup=False):
         """Make state-restore failures visible without crying wolf.
 
         Only warnings that mean hardware did not take a setting get a dialog.
@@ -649,7 +742,11 @@ class ImConMainController(MainController):
         dialog the operator dismisses by reflex is worse than no dialog at all
         when a trigger mode really has failed to apply.
 
-        Returns True when a dialog was shown.
+        At start-up (``atStartup``) they are start-up messages (orange, on
+        the viewer's welcome background, in the notice and in Hardware
+        status), not a dialog -- unless the window has nowhere to show them.
+
+        Returns True when they were shown (dialog or start-up messages).
         """
         critical = [warning for warning in warnings if isCriticalRestoreWarning(warning)]
         informational = [warning for warning in warnings
@@ -664,6 +761,13 @@ class ImConMainController(MainController):
             return False
 
         self.__logger.warning(f'{title}: {critical}')
+        if atStartup and self._startupMessagesReachUser():
+            for warning in critical:
+                self._reportStartupMessage(
+                    'warning', 'Not applied', str(warning),
+                    f'{title}: a saved setting was not applied to the hardware. Check it '
+                    f'before acquiring data.\n\n{warning}', source='settings')
+            return True
         warningText = '\n'.join(f'• {warning}' for warning in critical)
         # The box closes by itself when nobody attends to it: the details are
         # in the log either way, and a startup launched by a script or left

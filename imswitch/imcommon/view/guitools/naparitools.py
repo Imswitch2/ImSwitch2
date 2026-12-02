@@ -295,6 +295,13 @@ class EmbeddedNapari(ProtectedLayersMixin, napari.Viewer):
         self.scale_bar.visible = True
         self.scale_bar.unit = 'µm'
 
+    def setStartupMessages(self, rows, onOpen=None):
+        """Show ``rows`` (``(level, title, text, detail)``) under the setup
+        summary on the empty viewer; returns whether this napari could
+        (see :func:`viewer_theme.setViewerStartupMessages`). Never raises."""
+        from .viewer_theme import setViewerStartupMessages
+        return setViewerStartupMessages(self.window, rows, onOpen)
+
     def get_widget(self):
         return self.window._qt_window
 

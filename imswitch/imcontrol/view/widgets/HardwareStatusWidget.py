@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from qtpy import QtCore, QtGui, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.brand import STARTUP_LEVEL_STYLE, instrumentIcon
 from imswitch.imcontrol.model.devices import (
     DeviceConnectionState,
     DeviceRelationKind,
@@ -239,6 +239,16 @@ class HardwareStatusWidget(Widget):
         self.tree.itemSelectionChanged.connect(self._updateDetails)
         self.tree.setUniformRowHeights(True)
 
+        # Everything start-up reported, devices and the rest (panels, settings
+        # and calibrations not applied, fallbacks): the list the viewer's
+        # welcome background shows until a layer hides it.
+        self.startupGroup = QtWidgets.QGroupBox("Start-up messages")
+        self.startupList = QtWidgets.QListWidget()
+        self.startupList.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.startupList.setWordWrap(True)
+        QtWidgets.QVBoxLayout(self.startupGroup).addWidget(self.startupList)
+        self.startupGroup.hide()
+
         detailsGroup = QtWidgets.QGroupBox("Details")
         detailsLayout = QtWidgets.QFormLayout(detailsGroup)
         self.detailDevice = QtWidgets.QLabel("—")
@@ -274,8 +284,28 @@ class HardwareStatusWidget(Widget):
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.addLayout(top)
+        layout.addWidget(self.startupGroup)
         layout.addWidget(self.tree, 1)
         layout.addWidget(detailsGroup)
+
+    def setStartupMessages(self, rows) -> None:
+        """``rows``: ``(level, title, text, detail)``, errors first; the
+        group is hidden while there are none."""
+        self.startupList.clear()
+        rows = [row for row in rows or () if row and row[0] in STARTUP_LEVEL_STYLE]
+        for level, title, text, detail in (tuple(row[:4]) for row in rows):
+            symbol, word, color = STARTUP_LEVEL_STYLE[level]
+            item = QtWidgets.QListWidgetItem(f"{symbol} {word} \u2014 {title}: {text}")
+            item.setData(QtCore.Qt.UserRole, level)
+            item.setForeground(QtGui.QBrush(QtGui.QColor(color)))
+            item.setToolTip(detail or text)
+            self.startupList.addItem(item)
+        if rows:
+            rowHeight = max(self.startupList.sizeHintForRow(0), 16)
+            self.startupList.setMaximumHeight(rowHeight * min(len(rows), 6) + 8)
+        self.startupGroup.setTitle(
+            f"Start-up messages ({len(rows)})" if rows else "Start-up messages")
+        self.startupGroup.setVisible(bool(rows))
 
     def setStatuses(self, statuses, reconnectableHardwareIds=(),
                     connectableHardwareIds=(), disconnectableHardwareIds=(),

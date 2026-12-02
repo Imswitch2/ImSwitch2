@@ -386,9 +386,15 @@ def test_a_failing_optional_controller_at_startup_is_left_out(imcontrolApp, monk
     assert 'Console' not in app.setup.availableWidgets
     assert 'Watcher' in app.controller.controllers  # the others are built
     assert not getWidgetStatePersistence().isRegistered('BrokenFFT')
-    [(title, text)] = app.warnings
-    assert title == 'Some panels could not be built'
-    assert 'Console: RuntimeError: constructor failed half way' in text
+    # Reported without a message box: a red start-up message, in the notice
+    # and in Hardware status (this setup has no Image viewer).
+    assert app.warnings == []
+    [message] = [m for m in app.controller.startupMessages.messages()
+                 if m.title == 'Console panel']
+    assert message.level == 'error'
+    assert 'RuntimeError: constructor failed half way' in message.detail
+    assert 'Console' in app.view._hardwareNoticeLabel.text()
+    assert app.view.hardwareStatusWidget.startupList.count() >= 1
 
 
 def test_a_failing_optional_widget_at_startup_is_left_out(imcontrolApp, monkeypatch):
@@ -402,7 +408,49 @@ def test_a_failing_optional_widget_at_startup_is_left_out(imcontrolApp, monkeypa
 
     assert 'Console' not in app.view.docks and 'Console' not in app.controller.controllers
     assert app.view.panelBuildErrors == {'Console': 'RuntimeError: no widget today'}
-    assert 'Console: RuntimeError: no widget today' in app.warnings[0][1]
+    assert app.warnings == []
+    assert any(m.title == 'Console panel' and 'RuntimeError: no widget today' in m.detail
+               for m in app.controller.startupMessages.messages())
+
+
+def test_startup_problems_go_to_the_viewer_welcome_not_to_message_boxes(
+        imcontrolApp, monkeypatch, qapp):
+    """A panel that could not start (red) and a saved setting that was not
+    applied (orange): on the Image viewer's welcome background, in the notice
+    and in Hardware status -- no message box at start-up."""
+    from imswitch.imcommon.model.state_contracts import RestoreWarning
+    from imswitch.imcommon.view.guitools.viewer_theme import startupSections
+
+    _replaceController(monkeypatch, 'ConsoleController', _BrokenController)
+    persistence = type(getWidgetStatePersistence())
+    loadAll = persistence.loadAllWidgetStates
+
+    def loadWithWarning(self, name='default', warnings_out=None):
+        result = loadAll(self, name, warnings_out=warnings_out)
+        if warnings_out is not None:
+            warnings_out.append(RestoreWarning('Settings: Could not restore Trigger source'))
+        return result
+
+    monkeypatch.setattr(persistence, 'loadAllWidgetStates', loadWithWarning)
+
+    app = imcontrolApp(BASE_WIDGETS + ['Image'])
+    qapp.processEvents()
+
+    assert app.warnings == []                                   # no message box
+    [section] = startupSections(app.view.widgets['Image'].napariViewer.window)
+    # The section has every message (errors first); how many lines it shows
+    # depends on the viewer's height, the rest is "+N more".
+    rows = section.rows()
+    assert any(level == 'error' and title == 'Console panel' for level, title, *_ in rows)
+    assert ('warning', 'Not applied', 'Settings: Could not restore Trigger source') in \
+        [row[:3] for row in rows]
+    assert rows[-1][0] == 'warning'                             # errors first
+    shown = [(title.property('level'), body.fullText()) for title, body in section.lineLabels()]
+    assert shown == [(row[0], row[2]) for row in rows[:len(shown)]]
+    notice = app.view._hardwareNoticeLabel.text()
+    assert 'Console' in notice and '1 warning' in notice
+    assert app.view.hardwareStatusWidget.startupList.count() == \
+        len(app.controller.startupMessages.messages())
 
 
 def test_a_failing_core_panel_still_stops_imcontrol(imcontrolApp, monkeypatch):

@@ -373,6 +373,59 @@ that the levels are yours -- **Auto levels** (Ctrl+U) levels again.
    :width: 187px
 
 
+The empty viewer: setup summary and start-up messages
+-----------------------------------------------------
+
+While the Image viewer holds no layer it shows the ImSwitch mark, the setup
+file it runs on and a short summary of that setup (detectors, lasers,
+positioners).  Under the summary, a **start-up section** lists what ImControl
+has to tell you about how it started -- nothing at all when all went well:
+
+* a heading such as *Start-up: 2 errors, 1 warning*;
+* one line per message: a symbol and the title in bold, then one line of
+  text.  **Errors** are red with ✕: a device that is not connected, a device
+  replaced by a MOCK because the real one failed, a panel that could not
+  start.  **Warnings** are orange with ⚠: something that works, but not as
+  configured -- a saved setting that was not applied to the hardware (*Not
+  applied*), a laser power calibration that was not applied (the laser runs on
+  raw units), a setup-file value that could not be read and was replaced by its
+  default, a default scan that was not found, a device that started by a
+  fallback (when its status says so);
+* errors first; at most five lines (fewer in a short viewer), then *+N more*;
+  the whole message is in each line's tooltip;
+* a click on the section, or its **Hardware status…** link, opens
+  Hardware → Hardware status.
+
+The section follows the hardware: a reconnect that succeeds removes its error,
+a device that fails later adds one.  Only the main Image viewer shows it; the
+EtSTED and EtMonalisa viewers keep the setup summary alone, and ImProcess's
+viewer is unchanged.  The section needs napari 0.7.1 or newer (an older napari
+draws its welcome screen inside the canvas, where it cannot be replaced).
+
+The welcome background disappears as soon as the viewer holds a layer (live
+view, a snap, a loaded image), so the same messages are also:
+
+* in the **notice** in the window's status bar, e.g. *Hardware: 1 device not
+  connected, 1 running on a MOCK instead of the real device. … 2 warnings (not
+  as configured).* -- its **Hardware status…** button opens the window, and
+  *Dismiss* hides it until the messages change;
+* in **Hardware status**, under *Start-up messages* (above the device tree),
+  errors and warnings alike, devices and the rest (panels, settings,
+  calibrations);
+* in the log, at the level they always had.
+
+Two message boxes that used to interrupt start-up are gone: *Some settings
+could not be restored* ("Some saved settings were not applied to the
+hardware…") and *Some panels could not be built*.  Their messages are the
+orange *Not applied* and the red *… panel* lines above.  Where the window has
+nowhere to show them (no notice -- not the case in ImSwitch's own window) the
+message box still opens; a setup without an Image panel, or a napari too old
+for the section, still has the notice and Hardware status.  Questions that
+need an answer stay dialogs: choosing a setup when none is set, the
+*reference the axes* prompt of the Positioner, and every message box opened
+by something you do (loading settings from a file, presets, reconnecting
+Hamamatsu cameras, …).
+
 Choosing which detectors acquire
 --------------------------------
 
