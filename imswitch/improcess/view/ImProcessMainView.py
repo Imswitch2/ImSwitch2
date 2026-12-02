@@ -1904,6 +1904,12 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 )
                 consolidated.setToolTip(tooltip)
                 consolidated.setStatusTip(tooltip)
+        if hasattr(btnFrame, 'arrangeActionRow'):
+            btnFrame.arrangeActionRow(
+                current=bool(reconstruct_current),
+                multi=bool(reconstruct_multidata),
+                single_action=multidata_consolidate == 'hidden',
+            )
 
     def setReconstructionJobState(
         self, running: bool, *, progress=None, status: str = ""
@@ -2480,15 +2486,11 @@ class BtnFrame(QtWidgets.QFrame):
         self.reconstructionStatus.setWordWrap(True)
         self.reconstructionStatus.setVisible(False)
 
-        self.reconMultiBtn = QtWidgets.QToolButton()
-        self.reconMultiBtn.setSizePolicy(
-            QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
-        )
-        self.reconMultiBtn.setText('Reconstruct multidata')
+        # A push button like the ones around it (same height, centred label);
+        # with its menu set, a click opens the menu.
+        self.reconMultiBtn = BetterPushButton('Reconstruct multidata')
         self.reconMultiBtn.setIcon(improcessIcon('reconstruct-batch'))
-        self.reconMultiBtn.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
-        # Explicit menu (rather than QToolButton.addAction) so a disabled
+        # Explicit menu (rather than actions added to the button) so a disabled
         # 'Consolidate' entry can explain itself through its tooltip.
         self.reconMultiMenu = QtWidgets.QMenu(self.reconMultiBtn)
         self.reconMultiMenu.setToolTipsVisible(True)
@@ -2501,6 +2503,8 @@ class BtnFrame(QtWidgets.QFrame):
         )
         self.reconMultiIndividual.triggered.connect(self.sigReconstructMultiIndividual)
         self.reconMultiBtn.setMenu(self.reconMultiMenu)
+        # With its menu taken away (one entry left) the button does that entry.
+        self.reconMultiBtn.clicked.connect(self._onMultiClicked)
 
         layout = QtWidgets.QGridLayout()
         self.setLayout(layout)
@@ -2512,6 +2516,37 @@ class BtnFrame(QtWidgets.QFrame):
         layout.addWidget(self.reconstructionProgress, 3, 0, 1, 2)
         layout.addWidget(self.reconstructionStatus, 4, 0, 1, 2)
         layout.addWidget(self.cancelReconstructionBtn, 5, 0, 1, 2)
+
+    def _onMultiClicked(self) -> None:
+        if self.reconMultiBtn.menu() is None:
+            self.sigReconstructMultiIndividual.emit()
+
+    def arrangeActionRow(self, *, current: bool, multi: bool, single_action: bool) -> None:
+        """Lay out 'Reconstruct current' and the multidata button for what
+        the active reconstructor offers.
+
+        Side by side when both show; the one that is left takes the whole row
+        (a pass-through reconstructor hides 'Reconstruct current', and the
+        multidata button used to sit alone in the right half). When the menu
+        would hold a single entry, the button does that entry on a click
+        instead of opening a one-line menu.
+        """
+        layout = self.layout()
+        layout.removeWidget(self.reconCurrBtn)
+        layout.removeWidget(self.reconMultiBtn)
+        if current and multi:
+            layout.addWidget(self.reconCurrBtn, 1, 0)
+            layout.addWidget(self.reconMultiBtn, 1, 1)
+        elif multi:
+            layout.addWidget(self.reconMultiBtn, 1, 0, 1, 2)
+        else:
+            layout.addWidget(self.reconCurrBtn, 1, 0, 1, 2)
+        if single_action:
+            self.reconMultiBtn.setMenu(None)
+            self.reconMultiBtn.setToolTip(self.reconMultiIndividual.text())
+        else:
+            self.reconMultiBtn.setMenu(self.reconMultiMenu)
+            self.reconMultiBtn.setToolTip('')
 
     def setReconstructionJobState(
         self, running: bool, *, progress=None, status: str = ""
