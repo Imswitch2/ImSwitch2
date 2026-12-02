@@ -25,8 +25,30 @@ import numpy as np
 
 from .base import TransformModel
 
-__all__ = ["AcquisitionContext", "ResidualStats", "SpatialTransform", "calibrated_domain", "inverse_quality",
-           "inverse_quality_text"]
+__all__ = ["AcquisitionContext", "ResidualStats", "SpatialTransform", "calibrated_domain", "canonical_direction",
+           "inverse_quality", "inverse_quality_text"]
+
+
+def canonical_direction(moving_unit: str, reference_unit: str) -> str:
+    """Which way a calibration between two images is fitted:
+    ``"moving->reference"`` or ``"reference->moving"``.
+
+    The one rule (the Transform Calibration panel, the bead calibration and
+    its command line all ask this function): when exactly one side is a
+    detector's pixel frame (unit ``px``) and the other a physical frame
+    (scanner or stage µm), the calibration is fitted **pixels -> physical
+    units**, whichever slot each image is in. When both are pixel frames
+    (two cameras, camera <-> SLM) or both physical, there is no natural
+    order and it is fitted Moving -> Reference. Either way the result is
+    one calibration, used from either side; the fitted direction is only
+    how it is stored (and the unit of its residuals: the target side's).
+    """
+    moving_px = str(moving_unit or "px") == "px"
+    reference_px = str(reference_unit or "px") == "px"
+    if reference_px and not moving_px:
+        return "reference->moving"
+    return "moving->reference"
+
 
 
 def calibrated_domain(transform: "SpatialTransform") -> tuple[np.ndarray, np.ndarray] | None:
@@ -45,67 +67,46 @@ def calibrated_domain(transform: "SpatialTransform") -> tuple[np.ndarray, np.nda
     return None
 
 
-def inverse_quality(transform: "SpatialTransform", *, samples: int = 41) -> dict[str, Any]:
-    """Whether and how well ``transform.inverse()`` undoes ``transform``.
+def inverse_quality(transform: "SpatialTransform") -> dict[str, Any]:
+    """Whether ``transform.inverse()`` undoes ``transform``, in words a
+    record can carry.
 
-    ``{"kind": "exact"}`` for a closed-form inverse; for a fitted
-    (numerical) one ``{"kind": "numerical", "worst_round_trip": e, "unit":
-    <source unit>, "worst_round_trip_target": e', "target_unit": <unit>,
-    "samples": n, "domain": [low, high]}``: a regular ``samples`` x
-    ``samples`` grid over :func:`calibrated_domain` mapped forward and back,
-    ``e`` the largest distance from where it started (source units) and
-    ``e'`` the same error seen on the target side (``|f(f⁻¹(f(p))) - f(p)|``,
-    target units); ``{"kind": "none", "reason": ...}`` when it cannot be
-    inverted or no domain is known to fit or check the inverse on.
+    ``{"kind": "exact"}`` for a closed-form inverse (affine family);
+    ``{"kind": "solved", "unit": <source unit>, "domain": [low, high]}`` for
+    an exact inverse solved numerically (a polynomial: Newton on the fitted
+    model, to solver precision, answering only inside the calibrated
+    field); ``{"kind": "none", "reason": ...}`` when there is no exact
+    inverse -- the mapping folds inside its calibrated field, no domain is
+    recorded to solve it on, or the model only has an approximate one.
+    Nothing is measured: an exact inverse has no error to report.
     """
     model = transform.model
     if model.has_analytic_inverse:
         return {"kind": "exact"}
-    domain = calibrated_domain(transform)
-    if domain is None:
-        return {"kind": "none", "reason": "the inverse is fitted numerically and no calibrated domain is "
-                                          "recorded to fit or check it on"}
     try:
         inverse = model.inverse()
-    except Exception as error:  # noqa: BLE001 - said, not raised
-        return {"kind": "none", "reason": f"the inverse cannot be fitted: {error}"}
-    low, high = domain
-    axes = [np.linspace(lo, hi, int(samples)) for lo, hi in zip(low, high)]
-    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, len(axes))
-    forward = model.map_points(grid)
-    back = inverse.map_points(forward)
-    again = model.map_points(back)
-    return {"kind": "numerical", "samples": int(samples),
-            "worst_round_trip": float(np.max(np.linalg.norm(back - grid, axis=1))),
-            "unit": transform.source_units,
-            "worst_round_trip_target": float(np.max(np.linalg.norm(again - forward, axis=1))),
-            "target_unit": str(transform.units),
-            "domain": [low.tolist(), high.tolist()]}
-
-
-def _length_text(value: float, unit: str) -> str:
-    if unit in ("um", "µm"):
-        nm = value * 1000.0
-        return f"{nm:.2g} nm" if nm < 1 else f"{nm:.1f} nm"
-    return f"{value:.3g} {unit}"
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError) as error:
+        return {"kind": "none", "reason": str(error)}
+    if not model.has_exact_inverse:
+        return {"kind": "none", "reason": f"the {model.kind} model has only an approximate inverse"}
+    quality: dict[str, Any] = {"kind": "solved", "unit": transform.source_units}
+    domain = getattr(inverse, "domain", None)
+    if domain is None:
+        domain = calibrated_domain(transform)
+    if domain is not None:
+        quality["domain"] = [np.asarray(domain[0]).tolist(), np.asarray(domain[1]).tolist()]
+    return quality
 
 
 def inverse_quality_text(quality: Mapping[str, Any] | None) -> str:
-    """``"Inverse: exact"``, ``"Inverse: numerical, worst round-trip error
-    0.2 nm inside the calibrated field"`` or ``"Inverse: not available
-    (<reason>)"``."""
+    """``"Inverse: exact"``, ``"Inverse: exact inside the calibrated field
+    (solved numerically)"`` or ``"Inverse: not available (<reason>)"``."""
     quality = dict(quality or {})
     kind = quality.get("kind")
     if kind == "exact":
         return "Inverse: exact"
-    if kind == "numerical":
-        source = _length_text(float(quality["worst_round_trip"]), str(quality.get("unit", "px")))
-        target_unit = str(quality.get("target_unit", ""))
-        if target_unit and target_unit != str(quality.get("unit", "px")) and target_unit != "px":
-            text = f"{_length_text(float(quality['worst_round_trip_target']), target_unit)} ({source})"
-        else:
-            text = source
-        return f"Inverse: numerical, worst round-trip error {text} inside the calibrated field"
+    if kind == "solved":
+        return "Inverse: exact inside the calibrated field (solved numerically)"
     return f"Inverse: not available ({quality.get('reason') or 'unknown'})"
 
 
@@ -298,7 +299,74 @@ class SpatialTransform:
         return self.model.ndim
 
     def map_points(self, points: Any) -> np.ndarray:
+        """Forward, as stored (prefer :meth:`map`, which needs no knowledge
+        of the stored direction)."""
         return self.model.map_points(points)
+
+    def _direction(self, from_frame: str | None, to_frame: str | None) -> bool:
+        """Whether ``from_frame`` / ``to_frame`` ask for the inverse."""
+        frames = (self.source_frame, self.target_frame)
+        for given in (from_frame, to_frame):
+            if given is not None and str(given) not in frames:
+                raise ValueError(f"this calibration connects {frames[0]} ⇄ {frames[1]}, not {given}")
+        if from_frame is not None and to_frame is not None and str(from_frame) == str(to_frame):
+            raise ValueError(f"from and to are both {from_frame}")
+        if from_frame is None and to_frame is None:
+            raise ValueError(f"say which side the points are on: from_frame={frames[0]!r} or {frames[1]!r}")
+        return (from_frame is not None and str(from_frame) == self.target_frame) or \
+            (to_frame is not None and str(to_frame) == self.source_frame)
+
+    def oriented(self, *, from_frame: str | None = None, to_frame: str | None = None) -> "SpatialTransform":
+        """This calibration as a record mapping ``from_frame`` -> ``to_frame``
+        (itself, or its :meth:`inverse`)."""
+        return self.inverse() if self._direction(from_frame, to_frame) else self
+
+    def map(self, points: Any, *, from_frame: str | None = None, to_frame: str | None = None) -> np.ndarray:
+        """Map points between the two frames this calibration connects,
+        whichever way it is stored: name the side they are on
+        (``from_frame``) or the side wanted (``to_frame``). Both directions
+        follow the same rules: a calibration valid only on its field refuses
+        points outside it (:class:`~.base.OutsideCalibratedField`), either way."""
+        model = self._inverse_model() if self._direction(from_frame, to_frame) else self.model
+        return model.map_points(points)
+
+    def map_masked(self, points: Any, *, from_frame: str | None = None, to_frame: str | None = None,
+                   extrapolate: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`map` that flags the points it cannot answer (outside the
+        calibrated field) instead of raising: ``(mapped, valid)``."""
+        model = self._inverse_model() if self._direction(from_frame, to_frame) else self.model
+        return model.map_points_masked(points, extrapolate=extrapolate)
+
+    def map_boxes(self, boxes: Any, *, from_frame: str | None = None,
+                  to_frame: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """``(N, 4)`` boxes ``(y0, x0, y1, x1)`` -> the axis-aligned box of
+        their four mapped corners, and ``valid`` (all four corners inside
+        the calibrated field), in either direction."""
+        boxes = np.asarray(boxes, dtype=np.float64).reshape(-1, 4)
+        y0, x0, y1, x1 = boxes.T
+        corners = np.concatenate([np.column_stack(c) for c in ((y0, x0), (y0, x1), (y1, x0), (y1, x1))])
+        mapped, valid = self.map_masked(corners, from_frame=from_frame, to_frame=to_frame)
+        count = len(boxes)
+        mapped = mapped.reshape(4, count, 2)
+        low, high = mapped.min(axis=0), mapped.max(axis=0)
+        return np.column_stack([low, high]), valid.reshape(4, count).all(axis=0)
+
+    def _inverse_model(self) -> TransformModel:
+        cached = self.__dict__.get("_inverse_model_cache")
+        if cached is None:
+            cached = self.model.inverse()
+            object.__setattr__(self, "_inverse_model_cache", cached)
+        return cached
+
+    @property
+    def field_limited(self) -> bool:
+        """Whether the calibration is valid only on its calibrated field
+        (both directions: see :attr:`TransformModel.field_limited`)."""
+        return bool(self.model.field_limited)
+
+    def frames_text(self) -> str:
+        """``"A ⇄ B"``: the two frames it connects, either way round."""
+        return f"{self.source_frame} ⇄ {self.target_frame}"
 
     def as_matrix(self) -> np.ndarray | None:
         """The homogeneous matrix, or ``None`` if this model is not affine."""
@@ -320,7 +388,7 @@ class SpatialTransform:
         residuals stay those of the fit (in the unit they were measured in).
         """
         provenance = {key: value for key, value in dict(self.provenance).items()
-                      if key not in ("inverted_from", "inverse")}
+                      if key not in ("inverted_from", "inverse")}   # "inverse": an old, ignored key
         if "inverted_from" not in dict(self.provenance):
             provenance["inverted_from"] = self.source_frame
         new_source = self.target_context
@@ -328,7 +396,7 @@ class SpatialTransform:
             new_source = replace(new_source, extra={**dict(new_source.extra), "units": self.units})
         return replace(
             self,
-            model=self.model.inverse(),
+            model=self._inverse_model(),
             source_frame=self.target_frame,
             target_frame=self.source_frame,
             units=self.source_units,
@@ -337,25 +405,12 @@ class SpatialTransform:
             provenance=provenance,
         )
 
-    def inverse_quality(self, *, samples: int = 41) -> dict[str, Any]:
-        """How well :meth:`inverse` undoes this transform (see
-        :func:`inverse_quality`): the value stored in ``provenance["inverse"]``
-        when the record has one, else measured now (once; old records
-        without it get it the first time it is asked for)."""
-        stored = dict(self.provenance or {}).get("inverse")
-        if isinstance(stored, Mapping) and stored.get("kind"):
-            return dict(stored)
-        cached = self.__dict__.get("_inverse_quality")
-        if cached is None:
-            cached = inverse_quality(self, samples=samples)
-            object.__setattr__(self, "_inverse_quality", cached)
-        return dict(cached)
-
-    def with_inverse_quality(self, *, samples: int = 41) -> "SpatialTransform":
-        """This record with :meth:`inverse_quality` measured into
-        ``provenance["inverse"]`` (what a save stores)."""
-        quality = inverse_quality(self, samples=samples)
-        return replace(self, provenance={**dict(self.provenance or {}), "inverse": quality})
+    def inverse_quality(self) -> dict[str, Any]:
+        """Whether :meth:`inverse` undoes this transform (see
+        :func:`inverse_quality`). Worked out from the model, never stored: a
+        ``provenance["inverse"]`` written by an earlier version (a measured
+        round-trip error) is ignored."""
+        return inverse_quality(self)
 
     def then(self, other: "SpatialTransform") -> "SpatialTransform":
         """Chain onto ``other``, giving ``self.source -> other.target``.
@@ -409,10 +464,15 @@ class SpatialTransform:
         )
 
     def directions_text(self) -> str:
-        """``"A -> B (as fitted) and B -> A (inverted)"``: the two ways a
-        calibration can be used."""
-        return (f"{self.source_frame} -> {self.target_frame} (as fitted) and "
-                f"{self.target_frame} -> {self.source_frame} (inverted)")
+        """``"Connects detector:Camera ⇄ scanner:galvo; fitted
+        detector:Camera pixels → scanner:galvo µm"``: one calibration, used
+        from either side; how it is stored is a detail stated last."""
+        def side(frame: str, unit: str) -> str:
+            unit = "µm" if unit in ("um", "µm") else ("pixels" if unit == "px" else unit)
+            return f"{frame} {unit}"
+
+        return (f"Connects {self.frames_text()}; fitted {side(self.source_frame, self.source_units)} → "
+                f"{side(self.target_frame, str(self.units))}")
 
     def summary(self) -> str:
         """One line describing this transform for a status bar or a log."""

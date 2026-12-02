@@ -55,6 +55,28 @@ class ComposedTransform(TransformModel):
             result = step.map_points(result)
         return np.asarray(result, dtype=np.float64)
 
+    def map_points_masked(self, points: Any, *, extrapolate: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        result = points
+        valid = None
+        for step in self._steps:
+            result, ok = step.map_points_masked(result, extrapolate=extrapolate)
+            valid = ok if valid is None else valid & ok
+        return np.asarray(result, dtype=np.float64), valid
+
+    @property
+    def field_limited(self) -> bool:
+        return any(step.field_limited for step in self._steps)
+
+    def jacobian(self, points: Any) -> np.ndarray:
+        """The chain rule over the steps."""
+        result = np.asarray(points, dtype=np.float64)
+        total = None
+        for step in self._steps:
+            local = np.asarray(step.jacobian(result), dtype=np.float64)
+            total = local if total is None else local @ total
+            result = step.map_points_masked(result, extrapolate=True)[0]
+        return total
+
     def inverse(self) -> "ComposedTransform":
         return ComposedTransform([step.inverse() for step in reversed(self._steps)])
 
@@ -74,6 +96,14 @@ class ComposedTransform(TransformModel):
     @property
     def has_analytic_inverse(self) -> bool:
         return all(step.has_analytic_inverse for step in self._steps)
+
+    @property
+    def has_exact_inverse(self) -> bool:
+        return all(step.has_exact_inverse for step in self._steps)
+
+    @property
+    def solved_numerically(self) -> bool:
+        return any(step.solved_numerically for step in self._steps)
 
     def to_params(self) -> dict[str, Any]:
         return {

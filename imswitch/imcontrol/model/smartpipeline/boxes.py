@@ -8,8 +8,8 @@ the centroid's convention: pixel centres at integers, the box reaching half
 a pixel beyond its outer pixels).
 
 A ``transform`` step maps the centroids; it maps the boxes too, properly
-(in whichever direction the step uses its calibration: the transform given
-here is the one applied, stored or inverted):
+(from whichever side the step uses its calibration: the transform given
+here is the one applied):
 the **four corners** go through the same transform and the box in the new
 frame is their axis-aligned bounding box. For a scale-flip (scale, swap,
 mirror, offset) that is the exact image of the rectangle; for a rotation or a
@@ -34,19 +34,18 @@ def has_boxes(obj) -> bool:
     return all(name in properties for name in BOX_COLUMNS)
 
 
-def transform_record(transform, *, inverted: bool = False) -> dict:
-    """What a log needs to know of a transform: its id, type and, when its
-    record states one, the calibration residual; for a calibration used the
-    other way round (``inverted``), ``"inverted": True`` and the
-    ``direction`` it was applied in, so a run can be reconstructed."""
+def transform_record(transform) -> dict:
+    """What a log needs to know of a transform: its id, type, the frames it
+    was applied from and to (``from``, ``to``: the same record whichever way
+    a calibration is stored, so a run can be reconstructed) and, when its
+    record states one, the calibration residual."""
     try:
         payload = transform.to_dict()
     except Exception:  # noqa: BLE001 - a transform that cannot describe itself
         payload = {}
     record = {"id": str(getattr(transform, "id", "")), "type": str(payload.get("type", ""))}
-    if inverted:
-        record["inverted"] = True
-        record["direction"] = f"{getattr(transform, 'source_frame', '?')} -> {getattr(transform, 'target_frame', '?')}"
+    record["from"] = str(getattr(transform, "source_frame", "?"))
+    record["to"] = str(getattr(transform, "target_frame", "?"))
     for scope in (payload, *(payload.get(key) for key in ("fit", "quality", "calibration") if isinstance(payload.get(key), dict))):
         for key in RESIDUAL_KEYS:
             if key in scope and scope[key] is not None:
@@ -54,6 +53,31 @@ def transform_record(transform, *, inverted: bool = False) -> dict:
                 record["residual_key"] = key
                 return record
     return record
+
+
+def mappable_rows(source, transform, context=None):
+    """Which rows of ``source`` the transform can map: for a calibration
+    that is only valid on its calibrated field, a row whose centroid -- and,
+    when it carries a box, all four box corners -- lie inside the field (the
+    same rule whichever side the calibration is used from); every row for a
+    transform valid everywhere. A row outside is left out of the step's
+    result rather than failing the whole tick (see the engine)."""
+    from imswitch.imcommon.model.smartpipeline import points_of
+    from imswitch.imcommon.model.smartpipeline.transforms import apply_masked
+
+    coordinates = points_of(source)
+    count = len(coordinates)
+    if count == 0 or not callable(getattr(transform, "apply_masked", None)):
+        return np.ones(count, dtype=bool)
+    _out, keep = apply_masked(transform, coordinates, context)
+    if has_boxes(source):
+        y0, x0, y1, x1 = (np.asarray(source.properties[name], dtype=np.float64) for name in BOX_COLUMNS)
+        corners = np.concatenate([np.column_stack(c) for c in ((y0, x0), (y0, x1), (y1, x0), (y1, x1))])
+        if coordinates.shape[1] > 2:
+            corners = np.column_stack([corners, np.zeros((len(corners), coordinates.shape[1] - 2))])
+        _out, corner_ok = apply_masked(transform, corners, context)
+        keep = keep & corner_ok.reshape(4, count).all(axis=0)
+    return keep
 
 
 def map_boxes(source, moved, transform, context) -> None:
@@ -161,4 +185,5 @@ def plan_box_scan(box: dict, *, steps: dict, margin_um: float = 0.0, margin_frac
     return {"skip": None, "centre": centre, "size": size, "pixels": pixels, "padded": padded, "notes": notes}
 
 
-__all__ = ["box_of_row", "plan_box_scan", "BOX_COLUMNS", "SOURCE_BOX_COLUMNS", "has_boxes", "map_boxes", "transform_record"]
+__all__ = ["box_of_row", "plan_box_scan", "BOX_COLUMNS", "SOURCE_BOX_COLUMNS", "has_boxes", "map_boxes",
+           "mappable_rows", "transform_record"]

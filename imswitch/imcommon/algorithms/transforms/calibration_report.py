@@ -104,12 +104,17 @@ def verify_on_points(transform: SpatialTransform, source_points: Any, target_poi
     target = np.asarray(target_points, dtype=np.float64).reshape(-1, 2)
     if len(source) == 0 or len(target) == 0:
         raise ValueError(f"nothing to compare: {len(source)} moving and {len(target)} reference points")
-    mapped = transform.map_points(source)
+    # A calibration valid only on its field is checked there (both directions alike).
+    mapped, inside = transform.model.map_points_masked(source)
+    outside = int(np.count_nonzero(~inside))
+    source, mapped = source[inside], mapped[inside]
+    if len(mapped) == 0:
+        raise ValueError(f"all {outside} moving points lie outside the calibrated field")
     distance, index = spatial.cKDTree(mapped).query(target, k=1)
     close = distance < tolerance
     offsets = target[close] - mapped[index[close]]
     nan = math.nan
-    return {"moving_points": int(len(source)), "reference_points": int(len(target)),
+    return {"moving_points": int(len(source)), "reference_points": int(len(target)), "outside_field": outside,
             "matched": int(close.sum()), "unmatched_reference_points": int((~close).sum()),
             "tolerance": float(tolerance), "units": str(transform.units),
             "rms": float(np.sqrt(np.mean(distance[close] ** 2))) if close.any() else nan,

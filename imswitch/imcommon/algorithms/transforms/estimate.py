@@ -366,7 +366,8 @@ def fit_transform(
             )
         )
 
-    mapped = model.map_points(source)
+    # The residuals of every pair, outliers too (outside an inlier fit's field: explicitly extrapolated).
+    mapped = model.map_points_masked(source, extrapolate=True)[0]
     per_point = np.linalg.norm(mapped - target, axis=1)
     inliers = per_point < float(residual_threshold)
 
@@ -667,7 +668,7 @@ def _ransac_polynomial(
             )
         except (ValueError, np.linalg.LinAlgError):
             continue
-        residual = np.linalg.norm(candidate.map_points(source) - target, axis=1)
+        residual = np.linalg.norm(candidate.map_points_masked(source, extrapolate=True)[0] - target, axis=1)
         inliers = residual < threshold
         n_inliers = int(np.sum(inliers))
         if n_inliers < min_samples:

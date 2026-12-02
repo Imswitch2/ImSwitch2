@@ -1,10 +1,12 @@
 """One calibration, both directions, in ImControl: the store keeps one file
-per id and lists both frames with the inverse's quality (an old record gets
-it lazily), the engine applies the inverse when the points are in the
-calibration's target frame and logs it, preflight maps ROI boxes either way,
-the camera-grid check fires on the pixel side of an inverted calibration, the
-command line predicts both ways, and the shipped pipelines and calibrations
-validate as before."""
+per id and lists both frames (an inverse quality saved by an earlier version
+is ignored), the engine applies the calibration from whichever side its
+points are on and logs the same "from -> to" record either way, a polynomial
+is used only inside its calibrated field in both directions (rows outside
+are left out and counted, the rest go on), preflight maps ROI boxes either
+way, the camera-grid check fires on the pixel side, the command line
+predicts both ways, and the shipped pipelines and calibrations validate as
+before."""
 import json
 import time
 from pathlib import Path
@@ -64,14 +66,14 @@ def _record(model=LINEAR):
 
 # -- the store ---------------------------------------------------------------------
 
-def test_one_file_per_id_both_frames_listed_and_the_inverse_quality_stored(tmp_path):
+def test_one_file_per_id_both_frames_listed_and_no_inverse_quality_stored(tmp_path):
     reversed_record = _record().inverse()          # fitted scan -> camera
     saved = transform_store.save_record(reversed_record, "cam_to_scan", tmp_path, report="fit report")
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_file()) == ["cam_to_scan.json"]
     assert sorted(p.name for p in (tmp_path / "transforms").iterdir()) == ["cam_to_scan.json",
                                                                            "cam_to_scan_report.txt"]
     document = json.loads(saved["record"].read_text())
-    assert document["provenance"]["inverse"] == {"kind": "exact"}
+    assert "inverse" not in document["provenance"]
     assert "Inverse: exact" in saved["report"].read_text()
     entry = json.loads(saved["pipeline"].read_text())
     assert (entry["source_frame"], entry["target_frame"]) == (GALVO, CAMERA)
@@ -79,22 +81,26 @@ def test_one_file_per_id_both_frames_listed_and_the_inverse_quality_stored(tmp_p
     assert item["frames"] == "scanner:galvo ⇄ detector:Camera" and item["inverse"] == "Inverse: exact"
 
 
-def test_a_polynomial_records_round_trip_error_is_stored_and_an_old_record_gets_it_lazily(tmp_path):
+def test_a_polynomial_record_and_one_saved_by_the_earlier_version(tmp_path):
     rng = np.random.default_rng(0)
     source = rng.uniform(0, 63, (100, 2))
     model = PolynomialTransform.fit(source, 0.1 * source + 1e-4 * source ** 2, degree=2)
     saved = transform_store.save_record(_record(model), "poly", tmp_path)
-    stored = json.loads(saved["record"].read_text())["provenance"]["inverse"]
-    assert stored["kind"] == "numerical" and stored["unit"] == "px" and stored["target_unit"] == "um"
-    assert stored["worst_round_trip"] < 0.05
-    # An older record, saved before the key existed, still loads and is measured when asked.
+    assert "inverse" not in json.loads(saved["record"].read_text()).get("provenance", {})
+    # A record saved by fda6d5c3, with its measured round-trip error: loads, the key is ignored and not re-written.
     old = tmp_path / "transforms" / "old.json"
-    io.save_json(old, _record(model))
-    assert "inverse" not in json.loads(old.read_text())["provenance"]
+    record = SpatialTransform(model, CAMERA, GALVO, units="um", source_context=CAMERA_CONTEXT,
+                              target_context=SCAN_CONTEXT,
+                              provenance={"inverse": {"kind": "numerical", "worst_round_trip": 0.01, "unit": "px",
+                                                      "worst_round_trip_target": 0.001, "target_unit": "um"}})
+    io.save_json(old, record)
     loaded = transform_store.load_record(old)
-    assert loaded.inverse_quality()["kind"] == "numerical"
+    assert loaded.inverse_quality() == {"kind": "solved", "unit": "px",
+                                        "domain": [model.domain_min.tolist(), model.domain_max.tolist()]}
     listed = {item["id"]: item for item in transform_store.list_records(tmp_path)}
-    assert listed["old"]["inverse"].startswith("Inverse: numerical, worst round-trip error ")
+    assert listed["old"]["inverse"] == "Inverse: exact inside the calibrated field (solved numerically)"
+    resaved = transform_store.save_record(loaded, "again", tmp_path)
+    assert "inverse" not in json.loads(resaved["record"].read_text()).get("provenance", {})
 
 
 # -- the camera-grid check on the right side -----------------------------------------
@@ -151,41 +157,60 @@ def test_the_engine_applies_the_inverse_when_the_calibration_is_stored_the_other
     assert summary.ok
     would = engine.log.events("would", step="mv")
     assert [e.detail["message"] for e in would] == [f"would move-to XY to (y=10.000, x=10.000) in {STAGE}"]
-    inverted = engine.log.events("transform-inverted")
-    if stored == "forward":
-        assert inverted == []
-    else:
-        [event] = inverted
-        assert event.step == "tf" and event.detail["transform"] == "cam2stage"
-        assert event.detail["direction"] == "detector:Camera → stage:XY"
-        assert "uses 'cam2stage' inverted" in event.detail["note"]
+    # The same record whichever way it is stored.
+    [event] = engine.log.events("transform-frames")
+    assert event.step == "tf" and event.detail == {"transform": "cam2stage", "from": CAMERA, "to": STAGE}
+    assert engine.log.events("transform-inverted") == []
 
 
-def test_the_engine_does_not_extrapolate_a_numerical_inverse():
-    """Stored stage µm -> camera px as a polynomial fitted where the camera
-    sees 30..60 px; a detection at (20, 20) px is outside: the step fails
-    for that tick with the reason (as a bad point fails it), no move."""
+def _polynomial_field_registry(stored):
+    """A polynomial fitted camera px -> stage µm where the beads cover
+    camera 30..60 px, stored either way round."""
     rng = np.random.default_rng(2)
-    stage = rng.uniform(15.0, 30.0, (80, 2))
-    model = PolynomialTransform.fit(stage, 2.0 * stage + 1e-3 * stage ** 2, degree=2)
-    record = SpatialTransform(model, STAGE, CAMERA, units="px", source_context=SCAN_CONTEXT,
-                              target_context=CAMERA_CONTEXT)
-    registry = TransformRegistry([SpatialTransformRef.of(record, "cam2stage")])
+    camera = rng.uniform(30.0, 60.0, (80, 2))
+    model = PolynomialTransform.fit(camera, 0.5 * camera + 1e-3 * camera ** 2, degree=2)
+    record = SpatialTransform(model, CAMERA, STAGE, units="um", source_context=CAMERA_CONTEXT,
+                              target_context=SCAN_CONTEXT)
+    return TransformRegistry([SpatialTransformRef.of(record if stored == "forward" else record.inverse(),
+                                                     "cam2stage")])
+
+
+@pytest.mark.parametrize("stored", ["forward", "inverse"])
+def test_the_engine_uses_a_polynomial_only_inside_its_field_whichever_way_it_is_stored(stored):
+    """A detection at (20, 20) px is outside the field (30..60 px): the row
+    is left out and counted, in both directions alike; no move."""
     engine = Engine(_document(), source=ArrayFrameSource(_frames()), steps=FunctionStepRunner({"centroid": _centroid}),
-                    actions=MockActions(), transforms=registry, mode="validate", clock=time.monotonic)
+                    actions=MockActions(), transforms=_polynomial_field_registry(stored), mode="validate",
+                    clock=time.monotonic)
     engine.run()
-    [failed] = engine.log.events("step-failed", step="tf")
-    assert "not extrapolated" in failed.detail["error"]
-    assert engine.log.events("would", step="mv") == []
+    assert engine.log.events("step-failed", step="tf") == []
+    [outside] = engine.log.events("transform-outside-field", step="tf")
+    assert outside.detail["outside"] == 1 and outside.detail["total"] == 1
+    assert all("no points" in e.detail["message"] for e in engine.log.events("would", step="mv"))
 
 
-def test_the_run_record_of_an_inverted_transform_says_so():
-    stored = ScaleFlip("cam2stage", STAGE, CAMERA, pixel_size=(2.0, 2.0))
-    orientation = oriented(stored, CAMERA, STAGE)
-    record = transform_record(orientation.transform, inverted=orientation.inverted)
-    assert record["id"] == "cam2stage" and record["inverted"] is True
-    assert record["direction"] == "detector:Camera -> stage:XY"
-    assert "inverted" not in transform_record(stored)
+@pytest.mark.parametrize("stored", ["forward", "inverse"])
+def test_a_mixed_batch_keeps_the_points_inside_the_field(stored):
+    from imswitch.imcommon.model.smartpipeline import apply_transform
+    from imswitch.imcommon.model.smartpipeline.transforms import subset_points
+    from imswitch.imcontrol.model.smartpipeline.boxes import mappable_rows
+
+    ref = _polynomial_field_registry(stored).get("cam2stage")
+    applied = oriented(ref, CAMERA, STAGE).transform
+    points = Points([[45.0, 45.0], [5.0, 5.0], [40.0, 50.0]], frame=CAMERA,
+                    properties={"bbox_y0": [44.0, 4.0, 29.0], "bbox_x0": [44.0, 4.0, 49.0],
+                                "bbox_y1": [46.0, 6.0, 41.0], "bbox_x1": [46.0, 6.0, 51.0]})
+    keep = mappable_rows(points, applied, {})
+    assert keep.tolist() == [True, False, False]          # row 3: centroid inside, a box corner outside
+    moved = apply_transform(subset_points(points, keep), applied)
+    assert moved.coordinates.shape == (1, 2)
+
+
+def test_the_run_record_names_the_frames_whichever_way_it_is_stored():
+    for stored in (ScaleFlip("cam2stage", STAGE, CAMERA, pixel_size=(2.0, 2.0)),
+                   ScaleFlip("cam2stage", CAMERA, STAGE, pixel_size=(0.5, 0.5))):
+        record = transform_record(oriented(stored, CAMERA, STAGE).transform)
+        assert record == {"id": "cam2stage", "type": "scale-flip", "from": CAMERA, "to": STAGE}
 
 
 # -- preflight: boxes both ways ------------------------------------------------------
@@ -218,17 +243,20 @@ def test_boxes_map_through_the_inverse_too():
         pytest.approx([1.5, 2.5, 2.5, 3.5])
 
 
-def test_a_numerical_inverse_refuses_points_outside_the_calibrated_field_in_preflight():
+@pytest.mark.parametrize("stored", ["forward", "inverse"])
+def test_preflight_skips_an_roi_outside_a_polynomials_field_either_way(stored):
     rng = np.random.default_rng(1)
     source = rng.uniform(5, 58, (120, 2))
     model = PolynomialTransform.fit(source, 0.1 * source + 1e-4 * source ** 2, degree=2)
-    record = SpatialTransform(model, GALVO, CAMERA, units="px", source_context=SCAN_CONTEXT,
-                              target_context=CAMERA_CONTEXT)
-    with pytest.raises(Exception, match="not extrapolated"):
-        # Stored µm -> px; the step needs px -> µm (fitted inverse); a far ROI is refused, not extrapolated.
-        classify_rois([{"id": 1, "centroid": (900.0, 900.0), "bbox": (899.0, 899.0, 901.0, 901.0)}],
-                      SpatialTransformRef.of(record, "poly"), axes=["Y", "X"], params={}, steps={"Y": 0.1, "X": 0.1},
-                      ranges={}, frame=CAMERA, want=GALVO)
+    record = SpatialTransform(model, CAMERA, GALVO, units="um", source_context=CAMERA_CONTEXT,
+                              target_context=SCAN_CONTEXT)
+    ref = SpatialTransformRef.of(record if stored == "forward" else record.inverse(), "poly")
+    rows = [{"id": 1, "centroid": (900.0, 900.0), "bbox": (899.0, 899.0, 901.0, 901.0)},
+            {"id": 2, "centroid": (30.0, 30.0), "bbox": (29.0, 29.0, 31.0, 31.0)}]
+    classified = classify_rois(rows, ref, axes=["Y", "X"], params={}, steps={"Y": 0.1, "X": 0.1}, ranges={},
+                               frame=CAMERA, want=GALVO)
+    assert [c["status"] for c in classified] == ["skipped", "ok"]
+    assert "calibrated field" in classified[0]["reason"]
 
 
 # -- command line -------------------------------------------------------------------
@@ -270,16 +298,18 @@ def test_the_shipped_pipelines_and_calibrations_validate_unchanged():
     for path in sorted((DEFAULTS / "smart_pipelines").glob("*.json")):
         document = SmartPipelineDocument.load(path)
         assert [str(i) for i in document.validate(actions=catalog(), transforms=registry)] == [], path.name
-        assert document.notes(actions=catalog(), transforms=registry) == [], path.name   # as stored: no note
+        # Notes name the frames a calibration maps between; the same whichever way it is stored.
+        reversed_registry = _shipped_registry(ScaleFlip("cam_to_scan", GALVO, CAMERA, pixel_size=(10.0, 10.0)))
+        assert [str(n) for n in document.notes(actions=catalog(), transforms=registry)] == \
+            [str(n) for n in document.notes(actions=catalog(), transforms=reversed_registry)], path.name
 
 
-def test_a_shipped_pipeline_with_cam_to_scan_fitted_the_other_way_round_validates_with_a_note():
+def test_a_shipped_pipeline_with_cam_to_scan_stored_the_other_way_round_validates_the_same():
     reversed_ = ScaleFlip("cam_to_scan", GALVO, CAMERA, pixel_size=(10.0, 10.0))
     registry = _shipped_registry(reversed_)
     document = SmartPipelineDocument.load(DEFAULTS / "smart_pipelines" / "roi_dff_triggered_apd_scan.json")
     assert [str(i) for i in document.validate(actions=catalog(), transforms=registry)] == []
-    notes = [str(n) for n in pipeline_notes(document.workflow, actions=catalog(), transforms=registry)]
-    assert notes == ["tf: 'tf' uses 'cam_to_scan' inverted (detector:Camera → scanner:galvo)"]
+    assert pipeline_notes(document.workflow, actions=catalog(), transforms=registry) == []   # not a calibration type
     # Before, the stored direction alone decided: this is what a pipeline was refused with.
     forward_only = oriented(reversed_, None, GALVO)
     assert forward_only.inverted and str(reversed_.target_frame) == CAMERA

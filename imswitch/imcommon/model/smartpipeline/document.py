@@ -14,12 +14,12 @@ action only through a ``transform`` step -- ``identity`` when the frames
 already match, one click away but never implicit -- and when the transform
 registry is at hand the transform's target frame must be the frame the
 action says it takes. So a camera pixel can never become a stage position
-by accident. A calibration connects two frames and serves both directions:
-:func:`step_orientation` (through
+by accident. A calibration connects two frames and is one object, used from
+either side: :func:`step_orientation` (through
 :func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented`) decides
-whether a step uses it as stored or inverted; when inverted,
-:func:`pipeline_notes` says so (a note, not an error), and only a step no
-direction fits is an error.
+which way round a step applies it; :func:`pipeline_notes` says which frames
+each calibration step maps between (the same words whichever way it is
+stored), and only a step no direction fits is an error.
 
 The settings (roles, replay interval) ride in ``workflow.metadata`` under
 :data:`PIPELINE_METADATA_KEY`, so the file stays a workflow file.
@@ -181,7 +181,7 @@ class SmartPipelineDocument:
         return validate_pipeline(self.workflow, registry=registry, actions=actions, transforms=transforms, **hooks)
 
     def notes(self, *, actions: ActionCatalog | None = None, transforms: TransformRegistry | None = None) -> list[Issue]:
-        """Informational notes (a calibration used inverted): :func:`pipeline_notes`."""
+        """Informational notes (the frames a calibration maps between): :func:`pipeline_notes`."""
         return pipeline_notes(self.workflow, actions=actions, transforms=transforms)
 
     # -- files --------------------------------------------------------------
@@ -438,15 +438,18 @@ def step_orientation(workflow: Workflow, step: Transform, transforms, actions=No
 
 def pipeline_notes(workflow: Workflow, *, actions: ActionCatalog | None = None,
                    transforms: TransformRegistry | None = None) -> list[Issue]:
-    """What validation tells the user besides errors: each ``transform`` step
-    that uses its calibration inverted, e.g. ``tf: 'tf' uses 'cam_to_scan'
-    inverted (scanner:galvo → detector:Camera)``."""
+    """What validation tells the user besides errors: which frames each
+    ``transform`` step that uses a calibration maps between, e.g. ``tf:
+    'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'`` -- the
+    same words whichever way the calibration is stored."""
+    from imswitch.imcommon.model.smartpipeline.transforms import is_calibration
+
     notes: list[Issue] = []
     for step in workflow.steps:
         if not isinstance(step, Transform) or len(step.inputs) != 1:
             continue
         orientation = step_orientation(workflow, step, transforms, actions)
-        if orientation is not None and orientation.inverted:
+        if orientation is not None and orientation.ok and is_calibration(orientation.stored):
             notes.append(Issue(step.id, orientation.note(step.id)))
     return notes
 

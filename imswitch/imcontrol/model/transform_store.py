@@ -15,14 +15,15 @@ pairs), is saved as two files in ``<ImSwitchConfig>/calibrations/``:
   given by the caller; without them the record is saved alone and the
   result says why.
 
-One id serves both directions: the record holds the direction it was
-fitted in (its residuals have that direction's unit), and a pipeline step
-uses it inverted when its points are in the record's target frame
-(:func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented`);
-nothing is saved twice. At save the round-trip error of the inverse is
-measured over the calibrated domain and stored in the record's provenance
-(``"inverse"``: exact, or numerical with the worst round-trip error); an
-older record without it gets it measured when first asked for.
+A calibration connects two coordinate systems and is one object: one id,
+used from either side (a pipeline step names the frames, and
+:func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented` picks
+the stored direction or its exact inverse); nothing is saved twice. The
+record is stored in the canonical fitted direction (pixels -> physical
+units). Its inverse is exact -- in closed form, or solved numerically
+inside the calibrated field for a polynomial -- so there is no inverse
+quality to store; a ``provenance["inverse"]`` written by an earlier version
+(a measured round-trip error) is ignored and not written again.
 :func:`list_records` gives both frames (``frames``: ``A ⇄ B``).
 
 Optional extras next to the record: ``<id>_qc.png`` and ``<id>_report.txt``.
@@ -120,8 +121,12 @@ def save_record(transform: SpatialTransform, calibration_id: str, folder=None, *
     path = record_path(calibration_id, folder)
     if not overwrite and exists(calibration_id, folder):
         raise CalibrationError(f"calibration {calibration_id!r} exists ({path}); choose another id or overwrite")
-    # How well it can be used the other way round, measured once and kept with it.
-    transform = transform.with_inverse_quality()
+    # An earlier version stored a measured inverse error here; the inverse is exact now.
+    if "inverse" in dict(transform.provenance or {}):
+        from dataclasses import replace
+
+        transform = replace(transform, provenance={k: v for k, v in dict(transform.provenance).items()
+                                                   if k != "inverse"})
     transform_io.save_json(path, transform)
     paths: dict = {"record": path, "notes": []}
     source, target = pipeline_frames(transform, source_frame, target_frame)

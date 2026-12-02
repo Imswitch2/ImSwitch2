@@ -78,9 +78,10 @@ from imswitch.imcommon.model.smartpipeline import (
     value_of,
 )
 from imswitch.imcommon.model.smartpipeline.frames import finite_value
+from imswitch.imcommon.model.smartpipeline.transforms import subset_points
 from imswitch.imcommon.model.smartpipeline.steps import DEFAULT_COUNT, DEFAULT_INTERVAL_S, DONE_PORT, FIRED_PORT
 from imswitch.imcommon.model.workflow.steps import DEFAULT_PORT, SOURCE_PORT, Ref, Save, Source, Workflow
-from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, transform_record
+from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, mappable_rows, transform_record
 from imswitch.imcontrol.model.smartpipeline.ports import (
     CANCELLED,
     FAILED,
@@ -482,10 +483,12 @@ class Engine:
         for step in self.workflow.steps:
             if isinstance(step, Transform) and len(step.inputs) == 1:
                 orientation = step_orientation(self.workflow, step, self.transforms, catalog)
-                if orientation is not None and orientation.inverted:
-                    # A run record says which way a calibration was used.
-                    self.log.append(0, self.clock(), step.id, "transform-inverted", transform=step.transform,
-                                    direction=orientation.direction, note=orientation.note(step.id))
+                if orientation is not None and orientation.ok:
+                    # A run record says which frames each transform maps between (from -> to),
+                    # the same whichever way a calibration is stored.
+                    applied = orientation.transform
+                    self.log.append(0, self.clock(), step.id, "transform-frames", transform=step.transform,
+                                    **{"from": str(applied.source_frame), "to": str(applied.target_frame)})
 
     # -- running --------------------------------------------------------------
 
@@ -759,9 +762,19 @@ class Engine:
             applied = orientation.transform if orientation.ok else transform
             if str(getattr(applied, "target_frame", "")) == "any" and want:   # 1:1: into the frame the action takes
                 context["target_frame"] = want
-            moved = apply_transform(inputs[0], applied, context, name=step.id)
-            map_boxes(inputs[0], moved, applied, context)   # a box column travels with its centroid
-            record = transform_record(applied, inverted=orientation.inverted)
+            # One rule whichever side the calibration is used from: rows outside a
+            # field-limited calibration's field are left out (and counted), the rest go on.
+            source = inputs[0]
+            keep = mappable_rows(source, applied, context)
+            if not keep.all():
+                source = subset_points(source, keep)
+                self.log.append(tick, now, step.id, "transform-outside-field", transform=step.transform,
+                                outside=int(np.count_nonzero(~keep)), total=int(len(keep)))
+            moved = apply_transform(source, applied, context, name=step.id)
+            map_boxes(source, moved, applied, context)   # a box column travels with its centroid
+            record = transform_record(applied)
+            if not keep.all():
+                record["outside_field"] = int(np.count_nonzero(~keep))
             meta = getattr(moved, "metadata", None)
             if isinstance(meta, dict):
                 meta["transform"] = record

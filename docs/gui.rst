@@ -2442,16 +2442,19 @@ actions and their parameters must be in the catalogue (see *Actions* below), eve
 ``calibrations/*.json`` (one transform per file, as the ``identity`` and
 ``scale-flip`` types write themselves), processing steps need the ImProcess
 module, and points may reach an action only through a ``transform`` that
-connects their frame with the one the action takes. A calibration is used in
-whichever direction the step needs: as stored when the points are in its
-source frame, inverted when they are in its target frame -- then the check
-says so under the summary (*Note: tf: 'tf' uses 'cam_to_scan' inverted
-(scanner:galvo → detector:Camera)*), the run's event log records it
-(``transform-inverted``, and ``"inverted": true`` with the direction in the
-transform record of each event), and the designer lists each calibration with
-the two frames it connects (``cam_to_scan (detector:Camera ⇄
-scanner:galvo)``). Only a step no direction fits is a problem, and it names
-the frames the calibration connects and the ones the step needs. Problems are
+connects their frame with the one the action takes. A calibration is one
+object, used from either side: the step maps from the frame its points are
+in to the frame the action takes, however the calibration is stored. The
+check names the frames each calibration step maps between (*Note: tf: 'tf'
+maps detector:Camera → scanner:galvo with 'cam_to_scan'*), the run's event
+log records the same (``transform-frames`` at arm, and ``from``/``to`` in
+the transform record of each event) whichever way it is stored, and the
+designer lists each calibration with the two frames it connects
+(``cam_to_scan (detector:Camera ⇄ scanner:galvo)``). Only a step no
+direction fits is a problem, and it names the frames the calibration
+connects and the ones the step needs. A point outside a polynomial
+calibration's calibrated field is left out of that step's result (the log
+counts it: ``transform-outside-field``), the other points go on. Problems are
 listed under the file name; **Reload** reads the file again after an edit.
 
 The panel is four boxes in the order you go through them: **Pipeline** (the
@@ -2617,10 +2620,9 @@ triggered cell only) → gates ``triggered`` (at least one row), ``rest``
 
 #. Have a calibration record in ``calibrations/`` that connects camera (row,
    column) and scan micrometres (``detector:<camera>`` ⇄ ``scanner:galvo``,
-   fitted in either direction) -- made in the Transform Calibration panel
-   (:ref:`transform-calibration`). Put its id in step ``tf`` (the shipped id
-   is ``cam_to_scan``); a calibration fitted scan → camera is used inverted,
-   and the check says so. A box is mapped through the same transform by its
+   one calibration, used from either side) -- made in the Transform
+   Calibration panel (:ref:`transform-calibration`). Put its id in step
+   ``tf`` (the shipped id is ``cam_to_scan``). A box is mapped through the same transform by its
    four corners; the scan rectangle is their axis-aligned bounding box, so with
    a rotation or shear it is larger than the cell's own box, never smaller.
 #. Put your camera's name in the ``cam`` step and in ``dff`` → ``frame``
@@ -2806,16 +2808,19 @@ procedure writes one of these next to its own files). ``source_frame`` and
 ``target_frame`` say what it reads and writes (``detector:<name>``,
 ``stage:<name>``, ``scanner:<name>``); an optional ``calibrated_on`` records
 the detector grid (shape, binning, ROI offset) the calibration was made on,
-and arming on a different grid is refused -- also when the calibration is
-used inverted: the grid belongs to its pixel side, which is then its output.
-Every type can be inverted: ``identity``, ``scale-flip`` (exactly; the
+and arming on a different grid is refused -- whichever side of the
+calibration the camera is on: the grid belongs to its pixel side. Every
+type is used from either side, exactly: ``identity``, ``scale-flip`` (the
 inverse of a ``relative`` one reads a displacement and gives the pixel it
-points at), ``scan-geometry`` (scanner µm into the pixels of the frame
-whose geometry it is) and ``spatial-transform`` exactly or, for a polynomial
-record, numerically within the calibrated field; a ``polynomial3`` only when
-it has a ``calibrated_on`` grid to fit its inverse over (without one it is
-not inverted, rather than guess a domain), and a fitted inverse refuses
-points outside the calibrated grid instead of extrapolating. A file of type
+points at), ``scan-geometry`` (scanner µm into the pixels of the frame whose
+geometry it is) and ``spatial-transform`` in closed form, a polynomial
+(record or ``polynomial3``) solved numerically inside its calibrated field.
+A polynomial is only valid on its calibrated field, in both directions:
+points outside it are refused (flagged, in a pipeline) with the same
+message either way. The one exception: a ``polynomial3`` without a
+``calibrated_on`` grid has no field -- from its source side it maps every
+point as before, and it cannot be used from its target side (its message
+says to recalibrate, or to add ``calibrated_on``). A file of type
 ``spatial-transform`` points at a record of the shared transform module
 (``"path": "transforms/<id>.json"``, relative to ``calibrations/``) -- what
 the Transform Calibration panel (below) saves under an id.
@@ -2833,27 +2838,36 @@ Calibration** on any setup (``TransformCalibration`` in a setup's
 calibrations from files still work, only live *Snap* and *Apply* are off).
 It replaces the former **Hardware → Camera → scan calibration…** window.
 
-*A calibration connects two coordinate systems, and works both ways.* A
-calibration is labelled with the two coordinate systems it connects, e.g.
-``detector:Camera`` ⇄ ``scanner:galvo``, and can be used in either
-direction: camera pixels → scan micrometres to scan a cell the camera found,
-or scan micrometres → camera pixels to show a scan position on the camera.
-The inverse is computed from the fitted direction -- exactly for every model
-but the polynomial, whose inverse is fitted numerically over the field it
-was calibrated on. Which image is the **Reference** only decides the
-direction the fit is made in and so the unit of its residuals (the
-Reference's: nm for a scan Reference, camera pixels for a camera Reference);
-a scan in the Moving slot is not a mistake, it is the same calibration
-fitted the other way round, and either arrangement saves a calibration a
-pipeline uses whichever way it needs. (Least squares minimises the error on
-the Reference side, so the two arrangements differ by much less than the
-localisation noise: under 1 nm for a similarity or affine and a few nm for
-a polynomial with 3 % corner distortion, at 20 nm bead localisation noise.)
-The result's **Inverse** line says how well it goes back: *Inverse: exact*,
-or *Inverse: numerical, worst round-trip error 0.2 nm inside the calibrated
-field* (a grid over the field mapped there and back; measured at save time
-and stored with the record), and a numerical inverse is not used outside
-that field (points there are refused, not extrapolated).
+*A calibration connects two coordinate systems. It is one object: use it
+from either side and it behaves the same.* A calibration is labelled with
+the two coordinate systems it connects, e.g. ``detector:Camera`` ⇄
+``scanner:galvo``: camera pixels → scan micrometres to scan a cell the
+camera found, or scan micrometres → camera pixels to show a scan position on
+the camera, with the same record, the same rules and the same messages. It
+is fitted once, in one canonical direction -- detector pixels → physical
+units (µm) when one side is physical, else Moving → Reference -- and the
+other direction is its *exact* inverse (in closed form, or for a polynomial
+solved numerically: A → B → A returns the starting point to solver
+precision). So **for a calibration the slot order does not matter**: the
+same two images in either slot give the identical calibration, residuals in
+nm when one image is a scan. The result's **Inverse** line says *Inverse:
+exact* or *Inverse: exact inside the calibrated field (solved
+numerically)*.
+
+*Calibrated fields.* The affine family (rotation, scale, mirror, shear,
+shift) is valid everywhere and maps any point, both ways. A polynomial is
+only valid on the field its beads covered (plus a small margin): it refuses
+points outside that field in both directions, with the same message,
+rather than extrapolate. The one documented exception is an old EtSTED
+``polynomial3`` entry without a recorded grid (see the calibration files
+above).
+
+Why one fit and an exact inverse, rather than two fits (one each way):
+simulated bead calibrations show that the accuracy of either direction is
+set by the bead localisation noise and the model, not by which way the fit
+ran; two independent fits do not close (A → B → A is off by up to 16 nm for
+a cubic) and their disagreement is no quality measure, since both share the
+same noisy beads and are wrong together.
 
 *Which coordinate systems does a scan need?* A pipeline's ``run-scan`` step
 moves the scanner, so it takes points in the scanner's micrometres
@@ -2909,19 +2923,17 @@ The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
    pipeline would then refuse the calibration), when pixels are saturated,
    when the scan is not an Advanced "Scan once" recording, and when both are
    camera recordings (pixels to pixels). A scan in either slot selects the
-   **Beads** method and the **Auto** model, and a 0.25 µm residual limit --
-   in the Reference's unit: 0.25 µm for a scan Reference, the same length in
-   camera pixels for a camera Reference (unless you chose otherwise). The
-   camera file usually goes into the Moving slot and the scan into the
-   Reference slot (residuals in nm); the other way round is the same
-   calibration fitted in the other direction (residuals in camera pixels).
+   **Beads** method and the **Auto** model, and a 0.25 µm residual limit
+   (unless you chose otherwise). For a calibration the slot order does not
+   matter: the camera and the scan in either slot give the identical
+   calibration (camera pixels → scan µm, residuals in nm). The two slots
+   only say which image the overlay and **Apply** put onto which.
 #. *Beads (automatic).* **Localize + fit** finds the beads in both images,
    pairs them without an approximate transform (any rotation, mirror, scale,
    partial overlap; regular patterns refused) and fits the model, in the
-   background (**Cancel** drops it). The Moving points are mapped into the
-   Reference's coordinates: scan µm for a scan Reference (a scan Moving image
-   is first put into scan µm, and the fit goes from there to the camera's
-   pixels). **Inspect / tune…**
+   background (**Cancel** drops it). A scan's points are first put into scan
+   µm, and the fit goes from the camera's pixels to them, whichever slot the
+   scan is in. **Inspect / tune…**
    shows the detections and pairs per image and lets you change the
    detection (threshold, spot size, *Measure the PSF*) and the pairing.
    **Model** *Auto* is a similarity (rotation, one scale, mirror or not)
@@ -2946,9 +2958,9 @@ The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
    The pairs are fitted by least squares over every pair (no outlier
    rejection: with a handful of clicks every one counts).
 #. *Read the result.* *Accepted* or *Refused* (residuals above the limit:
-   nothing can be saved) with the two directions it can be used in
-   (``A -> B (as fitted) and B -> A (inverted)``), the unit of the residuals,
-   the **Inverse** line, the pairs, residual RMS and maximum (nm for a
+   nothing can be saved) with the frames it connects and how it is stored
+   (*Connects detector:Camera ⇄ scanner:galvo; fitted detector:Camera pixels
+   → scanner:galvo µm*), the unit of the residuals, the **Inverse** line, the pairs, residual RMS and maximum (nm for a
    scan Reference), rotation, mirror, scale (µm per camera pixel, compared
    with the camera's configured pixel size), translation, the model and why,
    the matrix and the warnings. **QC figure** (both images with the pairs
@@ -2958,21 +2970,18 @@ The flow, top to bottom: *Images* (Reference, Moving) → *Method* →
    Reference bead compared with the nearest mapped Moving bead: no fit; how
    many match within 0.5 µm, their RMS, median, maximum and mean offset, and
    whether the camera grid is the calibrated one), and **Predict** (where one
-   point lands, in the direction chosen beside it: *Moving → Reference*, for
-   a camera → scan calibration the scan centre to enter in the Advanced scan
-   panel for a camera pixel, or *Reference → Moving*, the camera pixel of a
-   scan position).
-#. *Save.* **Id** (``cam_to_scan`` for a scan Reference) and **Save**: an
+   point lands, from the side chosen beside it: *Moving → Reference* or
+   *Reference → Moving* -- the scan centre to enter in the Advanced scan
+   panel for a camera pixel, or the camera pixel of a scan position).
+#. *Save.* **Id** (``cam_to_scan`` when one image is a scan, in either slot) and **Save**: an
    existing id is replaced, kept under a dated id (``cam_to_scan_<date-time>``),
    or the save is cancelled. It writes ``calibrations/transforms/<id>.json``
    (the record), ``<id>_qc.png`` and ``<id>_report.txt`` next to it, and
    ``calibrations/<id>.json``, the pipeline entry -- a ``spatial-transform``
    from ``detector:<camera>`` to ``scanner:galvo`` (to ``detector:<reference>``
-   for two cameras; the other way round when the scan was the Moving image)
-   -- which a ``transform`` step names by ``<id>``. The id works both ways:
-   a step whose points are in the calibration's target coordinate system uses
-   it inverted, so nothing is saved twice; the report file holds the
-   **Inverse** line. When the
+   for two cameras) -- which a ``transform`` step names by ``<id>``. The id
+   works from either side, so nothing is saved twice; the report file holds
+   the **Inverse** line. When the
    frames are not known (two plain image files) the record is saved without a
    pipeline entry and the result says so. **Save as file…** writes the record
    anywhere (JSON or HDF5) without a pipeline entry; **Load…** reads any

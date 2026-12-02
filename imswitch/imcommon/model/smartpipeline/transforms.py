@@ -16,12 +16,16 @@ its fields, so a calibration file is one of these dicts.
 shared transform module (``imswitch.imcommon.algorithms.transforms``), such
 as the camera -> scanner bead calibration.
 
-Both directions: every transform has :meth:`inverse` (exact, except a
-polynomial's, which is fitted over the grid it was calibrated on and refuses
-points outside it) and ``inverse_quality()``; :func:`oriented` decides, from
-the frame the points are in and the frame the next step takes, whether a
-step uses a calibration as stored or inverted -- validation, preflight and
-the engine all ask it, so they cannot disagree.
+One object, either side: a calibration connects two frames and behaves the
+same used from either. Every transform has an exact :meth:`inverse` (a
+polynomial's is solved numerically); :func:`oriented` decides, from the
+frame the points are in and the frame the next step takes, which way round
+it is applied -- validation, preflight and the engine all ask it, so they
+cannot disagree -- and how it is stored is invisible. Outside a calibrated
+field: a model valid everywhere (identity, scale-flip, scan geometry, the
+affine family) maps any point both ways; one valid only on its field (a
+polynomial: ``Polynomial3``, a polynomial record) refuses points outside it
+both ways, with the same message (``apply_masked`` flags them instead).
 
 Column order: a points result's columns are in the order its frame's
 ``axis_order`` says (``yx`` for an image: row, column). A transform keeps the
@@ -275,14 +279,20 @@ class Polynomial3:
     (:class:`~.frames.FrameIdentity` as a dict); a run on another grid is
     refused at arm.
 
-    :meth:`inverse` is numerical: a third-order polynomial (no swap or
-    inversion: they are folded in) fitted by least squares to the forward
-    map sampled over ``calibrated_on``'s grid, so it exists only when that
-    grid is recorded, then refined by Newton steps on the forward map. The
-    inverse keeps the forward one in ``inverse_of``
-    (inverting it again gives the forward one back exactly), carries the
-    grid as ``target_calibrated_on`` and refuses points that land outside
-    it (it is not extrapolated).
+    A polynomial is only valid on its calibrated field (``calibrated_on``,
+    the camera grid): in **both** directions a point outside it is refused
+    with the same message (:meth:`apply_masked` flags it instead). Without
+    a recorded field it maps every point forward, as it always did, and
+    cannot be inverted (the one documented asymmetry: there is no field to
+    find on the other side).
+
+    :meth:`inverse` is exact: the forward polynomial solved by the shared
+    Newton solver (``newton_solve``, the same one the transform module's
+    inverse uses), started from a cubic fitted to the reversed map (only a
+    starting guess, stored as the inverse's coefficients). The inverse
+    keeps the forward one in ``inverse_of`` (inverting it again gives the
+    forward one back exactly) and carries the grid as
+    ``target_calibrated_on``.
     """
 
     id: str
@@ -308,12 +318,9 @@ class Polynomial3:
         if self.columns not in ("yx", "xy"):
             raise CoordinateError(f"transform {self.id!r}: columns must be 'yx' or 'xy'")
 
-    def apply(self, points, context=None) -> np.ndarray:
-        array = np.array(points, dtype=np.float64, copy=True)
-        if array.size == 0:
-            return array
-        if array.shape[1] < 2:
-            raise CoordinateError(f"transform {self.id!r} needs two coordinate columns")
+    def _evaluate(self, array: np.ndarray) -> np.ndarray:
+        """The polynomial on ``array`` (its two coordinate columns), with
+        swap / inversions, anywhere (no field check)."""
         x_col, y_col = (1, 0) if self.columns == "yx" else (0, 1)
         x, y = array[:, x_col].copy(), array[:, y_col].copy()
         if self.swap_xy:
@@ -325,41 +332,64 @@ class Polynomial3:
         out1, out2 = polynomial3_apply(self.coefficients, x, y)
         out = array.copy()
         out[:, x_col], out[:, y_col] = out1, out2
-        if self.inverse_of is not None:
-            out = self._refine(out, array, (x_col, y_col))
-        if self.inverse_of is not None and self.target_calibrated_on:
-            outside = _outside_grid(out, self.target_calibrated_on, self.columns)
-            if outside.any():
-                raise CoordinateError(
-                    f"transform {self.id!r} (used inverted: a fitted polynomial) is not extrapolated: "
-                    f"{int(outside.sum())} of {len(out)} point(s) land outside the calibrated grid "
-                    f"{_grid_text(self.target_calibrated_on)}")
         return out
 
-    def _refine(self, guess: np.ndarray, wanted: np.ndarray, cols: tuple[int, int]) -> np.ndarray:
-        """Newton steps on the forward polynomial from the fitted cubic's
-        guess, so the inverse is limited by the forward map, not by how well
-        a cubic follows its inverse (a few steps; finite-difference
-        Jacobian)."""
+    def _field(self) -> dict | None:
+        """The calibrated field: the grid of the pixels the polynomial was
+        calibrated on, on whichever side they are (the input of the forward
+        one, the output of its inverse)."""
+        return self.target_calibrated_on if self.inverse_of is not None else self.calibrated_on
+
+    def apply_masked(self, points, context=None) -> tuple[np.ndarray, np.ndarray]:
+        """``(mapped, valid)``: ``valid`` is False for a point outside the
+        calibrated field (forward: the point; inverse: its solution) -- one
+        rule in both directions. A polynomial without a recorded field
+        (``calibrated_on``) maps every point forward, as it always did."""
+        array = np.array(points, dtype=np.float64, copy=True)
+        if array.size == 0:
+            return array, np.ones(len(array), dtype=bool)
+        if array.shape[1] < 2:
+            raise CoordinateError(f"transform {self.id!r} needs two coordinate columns")
+        if self.inverse_of is None:
+            out = self._evaluate(array)
+            field_ = self.calibrated_on
+            valid = ~_outside_grid(array, field_, self.columns) if field_ else np.ones(len(array), dtype=bool)
+            return out, valid
+        out = self._solve(array)
+        valid = np.all(np.isfinite(out[:, :2]), axis=1)
+        if self.target_calibrated_on:
+            valid &= ~_outside_grid(np.nan_to_num(out, nan=-1e30), self.target_calibrated_on, self.columns)
+        return out, valid
+
+    def apply(self, points, context=None) -> np.ndarray:
+        out, valid = self.apply_masked(points, context)
+        if not valid.all():
+            raise CoordinateError(f"transform {self.id!r}: " + _outside_text(
+                int(np.count_nonzero(~valid)), len(valid), self._field()))
+        return out
+
+    def _solve(self, wanted: np.ndarray) -> np.ndarray:
+        """The exact inverse: the forward polynomial solved by the shared
+        Newton solver (:func:`~imswitch.imcommon.algorithms.transforms.newton_solve`),
+        starting from this inverse's fitted cubic (only a starting guess).
+        Points that do not converge come back as NaN."""
+        from imswitch.imcommon.algorithms.transforms import newton_solve
+
         forward = Polynomial3.from_dict(self.inverse_of)
-        x = guess.copy()
-        for _ in range(8):
-            residual = forward.apply(x)[:, cols] - wanted[:, cols]
-            if not np.all(np.isfinite(residual)) or np.max(np.abs(residual), initial=0.0) < 1e-12:
-                break
-            jacobian = np.empty((len(x), 2, 2))
-            for k, col in enumerate(cols):
-                step = 1e-4 * np.maximum(1.0, np.abs(x[:, col]))
-                moved = x.copy()
-                moved[:, col] += step
-                jacobian[:, :, k] = (forward.apply(moved)[:, cols] - forward.apply(x)[:, cols]) / step[:, None]
-            try:
-                delta = np.linalg.solve(jacobian, -residual[..., None])[..., 0]
-            except np.linalg.LinAlgError:
-                break
-            x[:, cols[0]] += delta[:, 0]
-            x[:, cols[1]] += delta[:, 1]
-        return x
+        guess = self._evaluate(wanted)   # the fitted cubic: a starting guess only
+
+        def function(p):
+            full = wanted.copy()
+            full[:, :2] = p
+            return forward._evaluate(full)[:, :2]
+
+        grid = self.target_calibrated_on or {}
+        extent = max([float(v) for v in (grid.get("shape") or [1.0])] + [1.0])
+        result = newton_solve(function, wanted[:, :2], guess[:, :2], tolerance=1e-9 * extent)
+        out = wanted.copy()
+        out[:, :2] = result.points
+        out[~(result.converged & ~result.singular), :2] = np.nan
+        return out
 
     def _grid_points(self, grid: dict, samples: int = 41) -> np.ndarray:
         rows, cols = (int(v) for v in grid["shape"][-2:])
@@ -370,17 +400,29 @@ class Polynomial3:
         return np.column_stack([first, second])
 
     def inverse(self) -> "Polynomial3":
-        """The numerical inverse (see the class docstring); raises
-        :class:`CoordinateError` without ``calibrated_on`` -- there is no
-        domain to fit it on, and one is not guessed."""
+        """The exact inverse, solved numerically inside the calibrated field
+        (see the class docstring); raises :class:`CoordinateError` without
+        ``calibrated_on`` -- a polynomial is only valid on its field, and
+        this one records none -- or when the polynomial folds inside it."""
         if self.inverse_of is not None:
             return Polynomial3.from_dict(self.inverse_of)
         if not self.calibrated_on or not (self.calibrated_on or {}).get("shape"):
             raise CoordinateError(
-                f"transform {self.id!r} cannot be inverted safely: a polynomial's inverse is fitted over the grid "
-                "it was calibrated on, and this one records none (calibrated_on)")
+                f"transform {self.id!r} cannot be used from its {self.target_frame} side: a polynomial is only "
+                "valid on its calibrated field, and this entry records none (calibrated_on, the camera grid it "
+                "was calibrated on), so the field cannot be found on the other side. Used from "
+                f"{self.source_frame} it still maps every point, as before. Recalibrate with this version (it "
+                "records the grid), or add calibrated_on to the entry")
+        from imswitch.imcommon.algorithms.transforms.models.inverse import fold_problem, finite_difference_jacobian
+
+        rows, cols = (float(v) for v in self.calibrated_on["shape"][-2:])
+        high = [rows - 1.0, cols - 1.0] if self.columns == "yx" else [cols - 1.0, rows - 1.0]
+        problem = fold_problem(lambda p: finite_difference_jacobian(lambda q: self._evaluate(q), p),
+                               [0.0, 0.0], high, samples=33)
+        if problem is not None:
+            raise CoordinateError(f"transform {self.id!r} cannot be inverted: {problem}")
         grid = self._grid_points(self.calibrated_on)
-        mapped = self.apply(grid)
+        mapped = self._evaluate(grid)
         x_col, y_col = (1, 0) if self.columns == "yx" else (0, 1)
         c1, c2 = mapped[:, x_col], mapped[:, y_col]
         design = np.column_stack([c1**3, c2**3, c2 * c1**2, c1 * c2**2, c1**2, c2**2, c1 * c2, c1, c2,
@@ -392,6 +434,8 @@ class Polynomial3:
         if int(rank) < design.shape[1]:
             raise CoordinateError(f"transform {self.id!r} cannot be inverted: the forward map is degenerate")
         solution = solution / norm[:, None]
+        # The cubic is only the solver's starting guess (stored as the
+        # inverse's coefficients); the inverse is the forward one, solved.
         return Polynomial3(
             id=self.id, source_frame=self.target_frame, target_frame=self.source_frame,
             coefficients=tuple(solution[:, 0]) + tuple(solution[:, 1]), columns=self.columns,
@@ -400,21 +444,14 @@ class Polynomial3:
         )
 
     def inverse_quality(self) -> dict:
-        """``{"kind": "numerical", "worst_round_trip": px, "worst_round_trip_target": <target units>, ...}``
-        over the calibrated grid, or ``{"kind": "none", "reason": ...}``."""
+        """``{"kind": "solved"}`` (exact, solved numerically inside the
+        calibrated field) or ``{"kind": "none", "reason": ...}``."""
         forward = Polynomial3.from_dict(self.inverse_of) if self.inverse_of is not None else self
         try:
-            inverse = forward.inverse()
+            forward.inverse()
         except CoordinateError as error:
             return {"kind": "none", "reason": str(error)}
-        grid = forward._grid_points(forward.calibrated_on)
-        mapped = forward.apply(grid)
-        back = replace(inverse, target_calibrated_on=None).apply(mapped)   # measured, not refused
-        again = forward.apply(back)
-        return {"kind": "numerical", "samples": 41, "unit": "px",
-                "worst_round_trip": float(np.max(np.linalg.norm(back - grid, axis=1))),
-                "worst_round_trip_target": float(np.max(np.linalg.norm(again - mapped, axis=1))),
-                "target_unit": "", "domain": _grid_text(forward.calibrated_on)}
+        return {"kind": "solved", "unit": "px", "domain": _grid_text(forward.calibrated_on)}
 
     def to_dict(self) -> dict:
         payload = {"type": "polynomial3", "id": self.id, "source_frame": self.source_frame,
@@ -447,6 +484,13 @@ def _grid_text(grid: dict | None) -> str:
     if grid.get("offset"):
         text += f" at offset {list(grid['offset'])}"
     return text
+
+
+def _outside_text(count: int, total: int, grid: dict | None) -> str:
+    """The one text for points outside a polynomial's calibrated field,
+    whichever direction it is used in."""
+    return (f"{count} of {total} point(s) lie outside the calibrated field ({_grid_text(grid)} in the frame it "
+            "was fitted from); a calibration that is only valid on its field is not extrapolated")
 
 
 def _outside_grid(points: np.ndarray, grid: dict, columns: str = "yx") -> np.ndarray:
@@ -548,15 +592,17 @@ class SpatialTransformRef:
     shape, binning, ROI ``[x0, y0, w, h]`` -> offset ``(y0, x0)``), so arming
     on another camera grid is refused.
 
-    Both directions: with ``inverted`` the reference applies the record's
+    One calibration, used from either side: :func:`oriented` picks the
+    stored direction or the record's exact
     :meth:`~imswitch.imcommon.algorithms.transforms.SpatialTransform.inverse`
-    (frames and contexts swapped; ``record``/``path`` still name the record
-    as fitted, which stays in :attr:`forward`). Units, ``target_axes`` and
-    the grids follow the side they belong to: a grid (``calibrated_on``)
-    belongs to the *pixel* side, so after inversion it constrains the output
-    (:attr:`target_calibrated_on`), not the input. A fitted (numerical)
-    inverse refuses points whose result lies outside the calibrated domain
-    rather than extrapolate it.
+    (``inverted`` is the internal flag for that; ``record``/``path`` name
+    the record as stored, which stays in :attr:`forward`). Units,
+    ``target_axes`` and the grids follow the frame they belong to, not the
+    direction: a grid (``calibrated_on``) belongs to the *pixel* side, so
+    used from the other side it constrains the output
+    (:attr:`target_calibrated_on`). A calibration valid only on its field (a
+    polynomial) refuses points outside it in both directions, with the same
+    message (:meth:`apply_masked` flags them instead).
     """
 
     id: str
@@ -623,7 +669,7 @@ class SpatialTransformRef:
 
     def inverse_quality(self) -> dict:
         """The record's :meth:`~imswitch.imcommon.algorithms.transforms.SpatialTransform.inverse_quality`
-        (stored at save time; measured now for an older record)."""
+        (exact, exact inside the calibrated field, or not available)."""
         return self.forward.inverse_quality()
 
     @property
@@ -666,29 +712,30 @@ class SpatialTransformRef:
             return None
         return self._grid(self.transform.target_context)
 
-    def apply(self, points, context=None) -> np.ndarray:
+    def apply_masked(self, points, context=None) -> tuple[np.ndarray, np.ndarray]:
+        """``(mapped, valid)``: ``valid`` is False for a point outside the
+        calibrated field of a calibration that is only valid there (a
+        polynomial), whichever side the points come from."""
         array = np.array(points, dtype=np.float64, copy=True)
         if array.size == 0:
-            return array
+            return array, np.ones(len(array), dtype=bool)
         if array.ndim != 2 or array.shape[1] != 2:
             raise CoordinateError(f"transform {self.id!r} maps (row, col) points, got shape {array.shape}")
-        out = np.asarray(self.transform.map_points(array), dtype=np.float64)
-        if self.inverted and not self.forward.model.has_analytic_inverse:
-            from imswitch.imcommon.algorithms.transforms import calibrated_domain
+        try:
+            out, valid = self.transform.model.map_points_masked(array)
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+            raise CoordinateError(f"transform {self.id!r}: {exc}") from exc
+        return np.asarray(out, dtype=np.float64), np.asarray(valid, dtype=bool)
 
-            domain = calibrated_domain(self.forward)
-            if domain is None:
-                raise CoordinateError(f"transform {self.id!r} cannot be used inverted: its inverse is fitted "
-                                      "numerically and no calibrated domain is recorded")
-            low, high = domain
-            margin = np.maximum(1e-3 * (high - low), 1e-9)
-            outside = np.any((out < low - margin) | (out > high + margin), axis=1)
-            if outside.any():
-                raise CoordinateError(
-                    f"transform {self.id!r} (used inverted: a fitted inverse) is not extrapolated: "
-                    f"{int(outside.sum())} of {len(out)} point(s) land outside the calibrated field "
-                    f"(rows {low[0]:.1f}..{high[0]:.1f}, columns {low[1]:.1f}..{high[1]:.1f} "
-                    f"{self.forward.source_units})")
+    def apply(self, points, context=None) -> np.ndarray:
+        from imswitch.imcommon.algorithms.transforms import calibrated_domain
+        from imswitch.imcommon.algorithms.transforms.base import outside_field_message
+
+        out, valid = self.apply_masked(points, context)
+        if not valid.all():
+            low, high = calibrated_domain(self.forward) or (np.full(2, np.nan), np.full(2, np.nan))
+            raise CoordinateError(f"transform {self.id!r}: " + outside_field_message(
+                int(np.count_nonzero(~valid)), len(valid), low, high))
         return out
 
     def to_dict(self) -> dict:
@@ -804,16 +851,59 @@ def apply_transform(obj, transform, context: Mapping[str, Any] | None = None, *,
                   name=name or getattr(obj, "name", "points"))
 
 
+def apply_masked(transform, points, context=None) -> tuple[np.ndarray, np.ndarray]:
+    """``(mapped, valid)`` for any pipeline transform: its own
+    ``apply_masked`` when it is only valid on a calibrated field (flags the
+    points outside it), else ``apply`` with every point valid."""
+    method = getattr(transform, "apply_masked", None)
+    if callable(method):
+        out, valid = method(points, dict(context or {}))
+        return np.asarray(out, dtype=np.float64), np.asarray(valid, dtype=bool)
+    out = np.asarray(transform.apply(points, dict(context or {})), dtype=np.float64)
+    return out, np.ones(len(out), dtype=bool)
+
+
+def subset_points(obj, keep):
+    """``obj`` (points, a :class:`~.values.Points` or ImProcess's
+    ``PointsResult``) with only the rows in ``keep``: coordinates and every
+    per-row property column."""
+    keep = np.asarray(keep, dtype=bool)
+    coordinates = points_of(obj)
+    count = len(coordinates)
+    frame = frame_of(obj)
+    in_frame = getattr(obj, "in_frame", None)
+    if callable(in_frame):
+        out = in_frame(frame, coordinates[keep])
+    else:
+        from imswitch.imcommon.model.smartpipeline.values import Points
+
+        out = Points(coordinates[keep], frame=frame, frame_index=getattr(obj, "frame_index", None),
+                     properties=dict(getattr(obj, "properties", {}) or {}), name=getattr(obj, "name", "points"))
+    properties = getattr(out, "properties", None)
+    if isinstance(properties, dict):
+        for key, value in list(properties.items()):
+            if np.ndim(value) >= 1 and len(value) == count:
+                properties[key] = np.asarray(value)[keep]
+    return out
+
+
 def inverse_quality(transform) -> dict:
-    """``{"kind": "exact" | "numerical" | "none", ...}`` for any pipeline
-    transform: whether it can be used the other way round, and how well
-    (``worst_round_trip`` for a numerical one; ``reason`` when it cannot)."""
+    """``{"kind": "exact" | "solved" | "none", ...}`` for any pipeline
+    transform: whether it can be used from its other side (``solved``:
+    exact, solved numerically inside the calibrated field; ``reason`` when
+    it cannot)."""
     method = getattr(transform, "inverse_quality", None)
     if callable(method):
         return dict(method())
     if callable(getattr(transform, "inverse", None)):
         return {"kind": "exact"}
     return {"kind": "none", "reason": f"a {type(transform).__name__} has no inverse"}
+
+
+def is_calibration(transform) -> bool:
+    """Whether a pipeline transform is a calibration (a record of the
+    transform module, or EtSTED's polynomial) rather than a fixed geometry."""
+    return isinstance(transform, (SpatialTransformRef, Polynomial3))
 
 
 def frames_text(transform) -> str:
@@ -858,18 +948,12 @@ class Orientation:
         return f"{applied.source_frame} → {applied.target_frame}"
 
     def note(self, step: str | None = None) -> str:
-        """``"'tf' uses 'cam_to_scan' inverted (scanner:galvo → detector:Camera)"``
-        (plus the inverse's quality when it is fitted); "" when not inverted."""
-        if not self.inverted:
+        """``"'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'"``:
+        the same words whichever way the calibration is stored."""
+        if not self.ok:
             return ""
-        who = f"{step!r} uses " if step else "uses "
-        text = f"{who}{str(self.stored.id)!r} inverted ({self.direction})"
-        quality = inverse_quality(self.stored)
-        if quality.get("kind") == "numerical":
-            from imswitch.imcommon.algorithms.transforms import inverse_quality_text
-
-            text += "; numerical inverse, " + inverse_quality_text(quality).split(", ", 1)[1]
-        return text
+        who = f"{step!r} maps " if step else "maps "
+        return f"{who}{self.direction} with {str(self.stored.id)!r}"
 
 
 def oriented(transform, have=None, want=None) -> Orientation:
@@ -907,7 +991,7 @@ def oriented(transform, have=None, want=None) -> Orientation:
                 return Orientation(transform, transform.inverse(), inverted=True)
             except (CoordinateError, ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
                 reason = str(exc)
-        return Orientation(transform, error=f"{connects}, which is its inverse, but it cannot be used inverted: "
+        return Orientation(transform, error=f"{connects}, but it cannot be used from its {target} side: "
                                             f"{reason}", side="source", writes=source)
     in_target = have is not None and have == target
     side = "source" if have is not None and not fits(source, have) and not in_target else "target"
@@ -916,6 +1000,9 @@ def oriented(transform, have=None, want=None) -> Orientation:
 
 __all__ = [
     "Orientation",
+    "apply_masked",
+    "is_calibration",
+    "subset_points",
     "frames_text",
     "inverse_quality",
     "oriented",

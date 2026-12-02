@@ -35,6 +35,10 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 __all__ = [
+    "DOMAIN_MARGIN",
+    "OutsideCalibratedField",
+    "outside_field_mask",
+    "outside_field_message",
     "TransformModel",
     "register_model",
     "model_from_params",
@@ -44,6 +48,34 @@ __all__ = [
     "transform_mask",
     "transform_roi",
 ]
+
+
+#: How far beyond its calibrated field a field-limited model still answers,
+#: as a fraction of the field's extent (at least 1e-3 of a unit).
+DOMAIN_MARGIN = 1e-3
+
+
+class OutsideCalibratedField(ValueError):
+    """Points outside the field a model is valid on (a polynomial's
+    calibrated field), in either direction: such a model is not
+    extrapolated."""
+
+
+def outside_field_mask(points: Any, low: Any, high: Any) -> np.ndarray:
+    """Rows of ``points`` outside ``[low, high]`` plus :data:`DOMAIN_MARGIN`."""
+    points = np.asarray(points, dtype=np.float64)
+    low, high = np.asarray(low, dtype=np.float64), np.asarray(high, dtype=np.float64)
+    margin = DOMAIN_MARGIN * np.maximum(high - low, 1.0)
+    return np.any((points < low - margin) | (points > high + margin), axis=1) | ~np.all(np.isfinite(points), axis=1)
+
+
+def outside_field_message(count: int, total: int, low: Any, high: Any) -> str:
+    """The one text for points outside a calibrated field, whichever
+    direction the calibration is used in (the field is stated in the frame
+    it was fitted from)."""
+    field = ", ".join(f"{float(lo):.4g}..{float(hi):.4g}" for lo, hi in zip(low, high))
+    return (f"{int(count)} of {int(total)} point(s) lie outside the calibrated field ({field} in the frame it "
+            "was fitted from); a calibration that is only valid on its field is not extrapolated")
 
 
 class TransformModel(abc.ABC):
@@ -75,9 +107,48 @@ class TransformModel(abc.ABC):
     def inverse(self) -> "TransformModel":
         """Return the target -> source mapping.
 
-        Models without a closed-form inverse must return a numerical one and
-        report its error rather than pretending to be exact.
+        Models without a closed-form inverse return the exact one solved
+        numerically (:class:`~.models.inverse.InverseTransform`: Newton on
+        this model, refusing points outside the calibrated domain), never a
+        second fitted approximation.
         """
+
+    def jacobian(self, points: Any) -> np.ndarray:
+        """``(N, ndim, ndim)`` derivatives of :meth:`map_points` at
+        ``points`` (``[n, i, j] = d out_i / d in_j``).
+
+        The linear part for an affine model; otherwise central finite
+        differences. Models with an analytic derivative override this (the
+        inverse solver uses it).
+        """
+        array = as_points(points, self.ndim)
+        matrix = self.as_matrix()
+        if matrix is not None:
+            linear = np.asarray(matrix, dtype=np.float64)[: self.ndim, : self.ndim]
+            return np.broadcast_to(linear, (len(array), self.ndim, self.ndim)).copy()
+        from .models.inverse import finite_difference_jacobian
+
+        return finite_difference_jacobian(lambda p: self.map_points_masked(p, extrapolate=True)[0], array)
+
+    def map_points_masked(self, points: Any, *, extrapolate: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """``(mapped, valid)``: :meth:`map_points` that marks the points it
+        cannot answer instead of raising -- for a field-limited model
+        (:attr:`field_limited`) the points outside its calibrated field, in
+        either direction. ``extrapolate=True`` is the explicit, named opt-in
+        to evaluate a field-limited model outside its field anyway (fitting
+        diagnostics, offline resampling that asks for it); then only points
+        that cannot be computed at all are invalid. Every point is valid for
+        a globally valid model."""
+        mapped = self.map_points(points)
+        return mapped, np.ones(len(mapped), dtype=bool)
+
+    @property
+    def field_limited(self) -> bool:
+        """Whether this model is valid only on its calibrated field (a
+        polynomial, and its inverse): :meth:`map_points` then refuses points
+        outside it, in both directions alike. Identity, rotations, the
+        affine family and their compositions are valid everywhere."""
+        return False
 
     # -- serialization ---------------------------------------------------
 
@@ -119,8 +190,25 @@ class TransformModel(abc.ABC):
 
     @property
     def has_analytic_inverse(self) -> bool:
-        """Whether :meth:`inverse` is exact rather than numerically fitted."""
+        """Whether :meth:`inverse` is in closed form (an affine's matrix
+        inverse, a rotation's opposite). ``False`` does not mean
+        approximate: see :attr:`has_exact_inverse`."""
         return True
+
+    @property
+    def has_exact_inverse(self) -> bool:
+        """Whether :meth:`inverse` undoes this model exactly: in closed
+        form, or solved numerically to tolerance inside the calibrated
+        field (a polynomial). ``False`` only for a model whose inverse is an
+        approximation."""
+        return self.has_analytic_inverse
+
+    @property
+    def solved_numerically(self) -> bool:
+        """Whether :meth:`map_points` is solved numerically (an exact
+        inverse of a model without a closed-form one): it answers only
+        inside the forward model's calibrated field."""
+        return False
 
     # -- optional fast path ----------------------------------------------
 
@@ -231,6 +319,7 @@ def transform_image(
     order: int = 1,
     cval: float = 0.0,
     prefer_fast: bool = True,
+    extrapolate: bool = False,
 ) -> np.ndarray:
     """Resample an image through any transform.
 
@@ -245,6 +334,10 @@ def transform_image(
 
     ``prefer_fast=False`` forces the generic path, which is how the test suite
     holds every fast path to the generic result.
+
+    A field-limited model (a polynomial) answers only on its calibrated
+    field: output pixels whose source lies outside it get ``cval``.
+    ``extrapolate=True`` is the explicit opt-in to evaluate it there anyway.
     """
     model = _model_of(transform)
     image = np.asarray(image)
@@ -279,10 +372,16 @@ def transform_image(
 
     # Materializing the output grid costs ndim float64 arrays of the output
     # size. Structured models avoid it through warp_fast; only genuinely
-    # freeform ones (polynomial, displacement field) pay for it.
+    # freeform ones (polynomial, displacement field) pay for it. Output
+    # pixels the inverse cannot answer (outside a calibrated field, unless
+    # ``extrapolate``) get ``cval``.
     grid = np.indices(target_shape, dtype=np.float64).reshape(ndim, -1).T
-    source = model.inverse().map_points(grid)
+    source, valid = model.inverse().map_points_masked(grid, extrapolate=extrapolate)
+    del grid
+    if not valid.all():
+        source[~valid] = -2.0 - max(image.shape[-ndim:])     # outside the image: cval
     coords = np.ascontiguousarray(source.T).reshape(ndim, *target_shape)
+    del source
 
     def resample(plane: np.ndarray) -> np.ndarray:
         return map_coordinates(
@@ -303,6 +402,7 @@ def transform_mask(
     *,
     out_shape: Sequence[int] | None = None,
     prefer_fast: bool = True,
+    extrapolate: bool = False,
 ) -> np.ndarray:
     """Resample a label or boolean mask, without inventing intermediate values.
 
@@ -316,6 +416,7 @@ def transform_mask(
         order=0,
         cval=0,
         prefer_fast=prefer_fast,
+        extrapolate=extrapolate,
     )
     return result.astype(mask.dtype, copy=False)
 

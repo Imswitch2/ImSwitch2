@@ -1,12 +1,17 @@
 # Image transform module — implementation plan
 
 **Status:** Step 0 implemented (2026-08-11); Phases 1-6 still planned.
-Both directions (2026-12): every record and every smart-pipeline transform
-type inverts (exact except polynomials, fitted over the calibrated domain
-and never extrapolated), `inverse_quality()` states how well, the round-trip
-error is stored in the record at save time, and a pipeline step uses a
-calibration in whichever direction its frames need (`oriented()`). Not yet:
-chaining through an intermediate frame (two calibrations via `then()`).
+One universal transform (2026-12): a calibration connects two frames and is
+one object, used from either side with the same behaviour. It is fitted
+once, in one canonical direction (`canonical_direction()`: pixels ->
+physical units, else Moving -> Reference), and the other direction is its
+exact inverse -- closed form, or for a polynomial the forward model solved
+by Newton (`InverseTransform`, `newton_solve`). `SpatialTransform.map(points,
+from_frame=...)` is the direction-free entry point; a pipeline step picks the
+side with `oriented()`. A polynomial is valid only on its calibrated field,
+in both directions (one rule, one message). See "Why one fit and an exact
+inverse" below. Not yet: chaining through an intermediate frame (two
+calibrations via `then()`).
 Work-in-progress document (`.md`); durable docs go to `.rst` once the module
 ships.
 
@@ -491,6 +496,59 @@ separate camera -> scan bead window was folded into it.
 ImControl saves under an id through `imcontrol/model/transform_store.py`:
 `calibrations/transforms/<id>.json` (the record) plus the smart pipeline's
 `calibrations/<id>.json` entry when both frames are frame tags.
+
+## Why one fit and an exact inverse
+
+The maintainer asked for the cleanest way to relate two spaces: fit one
+direction and invert it, or fit both directions and see whether they agree.
+Measured by simulation (40 beads, 20 nm localisation noise on BOTH sides,
+the etSTED demo's geometry: a 512 px camera at 50 nm/px rotated 1.5°; the
+worst error over the field against the TRUE mapping, median of 40 trials;
+the grid reaches slightly past the beads, so the polynomial numbers include
+some extrapolation):
+
+| | affine | cubic, 1 % distortion | cubic, 3 % distortion |
+|---|---|---|---|
+| forward, A->B fit | 24.0 nm | 115 nm | 111 nm |
+| backward, exact inverse of the A->B fit | 24.0 | 112 | 104 |
+| backward, fitted-polynomial inverse (fda6d5c3) | 24.0 | 114 | 113 |
+| backward, independent B->A fit | 24.0 | 116 | 114 |
+| forward, exact inverse of the B->A fit | 24.0 | 118 | 124 |
+| A->B->A closure: one fit + exact inverse | 0 | 0 | 0 |
+| A->B->A closure: two independent fits | 0.34 | 5.0 | 16.3 |
+| disagreement between the two fits | 0.34 | 4.9 | 15.9 |
+
+Conclusions:
+
+1. **Accuracy does not depend on the direction of the fit or on how the
+   inverse is obtained** -- it is set by the bead noise and the model. There
+   is no accuracy argument for two fits or a symmetric fit.
+2. **Two independent fits do not close** (A->B->A != A) and give two sources
+   of truth. Rejected.
+3. **Their disagreement is not a quality measure**: both fits use the same
+   noisy pairs and are wrong together (they agree to 5 nm while both are off
+   by more than 100 nm). Rejected as a diagnostic.
+4. **Cleanest: ONE mapping, fitted once in a canonical direction, with an
+   EXACT inverse.** The inverse of a non-linear model is computed by solving
+   the forward model numerically (Newton), not by fitting a second model, so
+   A->B->A closes to solver precision and "inverse quality" is not a number
+   to manage (`inverse_quality()`: exact / exact inside the calibrated field
+   / not available, e.g. a polynomial that folds).
+
+The evidence is kept as a test, `imswitch/imcommon/_test/test_transform_estimation_design.py`
+(fixed seed, 20 trials, the grid inside the beads' field; it prints its own
+table: affine 22 nm, cubic about 70 nm, one fit + exact inverse closing to
+1e-13 px, two fits 0.3 / 2.8 / 6.9 nm apart).
+
+What the same simulation also shows (not acted on here): with distortion of
+at most 3 %, a cubic fitted to 40 beads is 3-5x worse over the field than an
+affine -- it fits the noise.
+
+The symmetry contract (`imswitch/imcontrol/_test/unit/test_transform_symmetry_contract.py`)
+runs the same operations from both sides for every transform type and lists
+the one exception: a legacy EtSTED `polynomial3` entry without
+`calibrated_on` maps every point forward and cannot be used from its target
+side (it has no field to find there).
 
 ## Phase 1 — Frame registry and composition
 

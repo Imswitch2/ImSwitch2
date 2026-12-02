@@ -1,7 +1,9 @@
 """Pipeline transforms in both directions: every type's inverse round-trips
 (property-style over random parameters), :func:`oriented` makes the one
-decision of which way a step uses a calibration, and validation says so
-(a note) or names both frames when no direction fits (an error)."""
+decision of which way a step uses a calibration, validation names the
+frames a calibration step maps between (the same words whichever way it is
+stored) or both frames when no direction fits (an error), and a polynomial
+is used only inside its calibrated field, in both directions."""
 import numpy as np
 import pytest
 
@@ -114,26 +116,52 @@ def test_polynomial3_inverts_numerically_over_its_grid(seed, columns):
     assert isinstance(inverse, Polynomial3) and inverse.target_calibrated_on == GRID
     rng = np.random.default_rng(100 + seed)
     pixels = _points(rng, high=(127, 95) if columns == "yx" else (95, 127))   # pixel centres 0 .. shape - 1
-    np.testing.assert_allclose(inverse.apply(forward.apply(pixels)), pixels, atol=1e-6)
-    quality = inverse_quality(forward)
-    assert quality["kind"] == "numerical" and quality["worst_round_trip"] < 1e-6
+    np.testing.assert_allclose(inverse.apply(forward.apply(pixels)), pixels, atol=1e-9)   # solved, exact
+    assert inverse_quality(forward)["kind"] == "solved"
     assert inverse.inverse() == forward                         # the forward one, exactly
     again = transform_from_dict(inverse.to_dict())
-    np.testing.assert_allclose(again.apply(forward.apply(pixels)), pixels, atol=1e-6)
-    # Outside the calibrated grid: refused, not extrapolated.
-    far = forward.apply(np.array([[400.0, 400.0]]))
-    with pytest.raises(CoordinateError, match="not extrapolated"):
-        inverse.apply(far)
+    np.testing.assert_allclose(again.apply(forward.apply(pixels)), pixels, atol=1e-9)
+    # Outside the calibrated grid: refused in both directions, with the same words.
+    far = np.array([[400.0, 400.0]])
+    far_mapped = forward._evaluate(far)
+    with pytest.raises(CoordinateError, match="not extrapolated") as backward:
+        inverse.apply(far_mapped)
+    with pytest.raises(CoordinateError, match="not extrapolated") as onward:
+        forward.apply(far)
+    assert str(backward.value) == str(onward.value)
+
+
+def test_polynomial3_uses_the_shared_solver(monkeypatch):
+    from imswitch.imcommon.algorithms.transforms.models import inverse as solver
+
+    calls = []
+    real = solver.newton_solve
+
+    def spy(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(solver, "newton_solve", spy)
+    import imswitch.imcommon.algorithms.transforms as module
+    monkeypatch.setattr(module, "newton_solve", spy)
+    forward = _polynomial(1, "yx")
+    pixels = np.array([[10.0, 20.0], [100.0, 50.0]])
+    np.testing.assert_allclose(forward.inverse().apply(forward.apply(pixels)), pixels, atol=1e-9)
+    assert calls
 
 
 def test_polynomial3_without_a_domain_refuses_to_invert():
+    """The one documented asymmetry: without a recorded field a legacy
+    polynomial maps every point forward and cannot be used from its other side."""
     forward = _polynomial(0, "yx", with_grid=False)
-    with pytest.raises(CoordinateError, match="cannot be inverted safely"):
+    with pytest.raises(CoordinateError, match="records none") as error:
         forward.inverse()
+    assert "Recalibrate" in str(error.value) and "still maps every point" in str(error.value)
     quality = inverse_quality(forward)
     assert quality["kind"] == "none" and "calibrated_on" in quality["reason"]
     orientation = oriented(forward, GALVO, CAMERA)
-    assert not orientation.ok and "cannot be used inverted" in orientation.error
+    assert not orientation.ok and "cannot be used from its scanner:galvo side" in orientation.error
+    assert forward.apply(np.array([[1000.0, -50.0]])).shape == (1, 2)
 
 
 def _scan_frame():
@@ -194,13 +222,15 @@ def test_a_polynomial_records_inverse_is_used_only_inside_the_calibrated_field()
     ref = _ref(PolynomialTransform.fit(source, target, degree=2))
     inverse = ref.inverse()
     inside = source[:20]
-    np.testing.assert_allclose(inverse.apply(ref.apply(inside)), inside, atol=0.05)
-    quality = inverse_quality(inverse)
-    assert quality["kind"] == "numerical" and quality["worst_round_trip"] < 0.05
-    with pytest.raises(CoordinateError, match="not extrapolated"):
-        inverse.apply(ref.apply(np.array([[0.5, 0.5]])))      # outside the beads' field
-    # The forward direction is unchanged: it maps what it is given.
-    assert ref.apply(np.array([[0.5, 0.5]])).shape == (1, 2)
+    np.testing.assert_allclose(inverse.apply(ref.apply(inside)), inside, atol=1e-9)
+    assert inverse_quality(inverse)["kind"] == "solved"
+    outside = np.array([[0.5, 0.5]])                              # outside the beads' field
+    there = ref.forward.model.map_points_masked(outside, extrapolate=True)[0]
+    with pytest.raises(CoordinateError, match="not extrapolated") as backward:
+        inverse.apply(there)
+    with pytest.raises(CoordinateError, match="not extrapolated") as onward:   # the same rule forward
+        ref.apply(outside)
+    assert str(backward.value).split(": ", 1)[1] == str(onward.value).split(": ", 1)[1]
 
 
 # -- the orientation rule -----------------------------------------------------------
@@ -210,12 +240,13 @@ SCALE = ScaleFlip("cam2stage", CAMERA, STAGE, pixel_size=(0.1, 0.1))
 
 def test_oriented_forward_inverse_ambiguous_and_impossible():
     forward = oriented(SCALE, CAMERA, STAGE)
-    assert forward.ok and not forward.inverted and forward.transform is SCALE and forward.note("tf") == ""
+    assert forward.ok and not forward.inverted and forward.transform is SCALE
+    assert forward.note("tf") == "'tf' maps detector:Camera → stage:XY with 'cam2stage'"
     assert oriented(SCALE, CAMERA, None).transform is SCALE and oriented(SCALE, None, None).transform is SCALE
     assert oriented(SCALE, "unknown", STAGE).transform is SCALE
     inverse = oriented(SCALE, STAGE, CAMERA)
     assert inverse.ok and inverse.inverted and inverse.transform == SCALE.inverse()
-    assert inverse.note("tf") == "'tf' uses 'cam2stage' inverted (stage:XY → detector:Camera)"
+    assert inverse.note("tf") == "'tf' maps stage:XY → detector:Camera with 'cam2stage'"
     assert oriented(SCALE, STAGE, None).inverted and oriented(SCALE, None, CAMERA).inverted
     # Both directions fit: today's forward behaviour.
     same = Identity("same", CAMERA)
@@ -232,14 +263,12 @@ def test_oriented_forward_inverse_ambiguous_and_impossible():
     assert not reversed_target.ok and reversed_target.side == "target" and reversed_target.writes == CAMERA
 
 
-def test_a_numerical_inverse_says_how_good_it_is_in_the_note():
+def test_the_note_reads_the_same_whichever_way_a_polynomial_is_stored():
     rng = np.random.default_rng(3)
     source = rng.uniform(10, 118, (200, 2)) * np.array([1.0, 0.75])
     ref = _ref(PolynomialTransform.fit(source, 0.1 * source + 2e-5 * source ** 2, degree=2))
-    note = oriented(ref, GALVO, CAMERA).note("tf")
-    assert note.startswith("'tf' uses 'cam_to_scan' inverted (scanner:galvo → detector:Camera); numerical inverse, "
-                           "worst round-trip error ")
-    assert note.endswith("inside the calibrated field")
+    assert oriented(ref, GALVO, CAMERA).note("tf") == "'tf' maps scanner:galvo → detector:Camera with 'cam_to_scan'"
+    assert oriented(ref, CAMERA, GALVO).note("tf") == "'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'"
 
 
 # -- validation --------------------------------------------------------------------
@@ -255,19 +284,21 @@ def _scan_pipeline(points_frame, transform_id="cal"):
                           Action("scan", "run-scan", {"frame": GALVO}, inputs=["tf"])])
 
 
-def test_a_calibration_stored_the_other_way_round_now_validates_with_a_note():
+def test_a_calibration_validates_the_same_whichever_way_it_is_stored():
     """Before: "'tf' writes 'detector:Camera', but 'run-scan' takes
-    'scanner:galvo'" because the calibration was fitted scan -> camera."""
-    stored = ScaleFlip("cal", GALVO, CAMERA, pixel_size=(10.0, 10.0))
-    registry = TransformRegistry([stored])
+    'scanner:galvo'" because the calibration was fitted scan -> camera.
+    Now: valid either way, and the same neutral note either way."""
     workflow = _scan_pipeline(CAMERA)
-    assert validate_pipeline(workflow, actions=CATALOG, transforms=registry) == []
-    notes = [str(n) for n in pipeline_notes(workflow, actions=CATALOG, transforms=registry)]
-    assert notes == ["tf: 'tf' uses 'cal' inverted (detector:Camera → scanner:galvo)"]
-    # As stored it needs no note.
-    forward = TransformRegistry([ScaleFlip("cal", CAMERA, GALVO, pixel_size=(0.1, 0.1))])
-    assert validate_pipeline(workflow, actions=CATALOG, transforms=forward) == []
-    assert pipeline_notes(workflow, actions=CATALOG, transforms=forward) == []
+    for stored in (ScaleFlip("cal", GALVO, CAMERA, pixel_size=(10.0, 10.0)),
+                   ScaleFlip("cal", CAMERA, GALVO, pixel_size=(0.1, 0.1))):
+        registry = TransformRegistry([stored])
+        assert validate_pipeline(workflow, actions=CATALOG, transforms=registry) == []
+        assert pipeline_notes(workflow, actions=CATALOG, transforms=registry) == []   # not a calibration
+    for record in (_ref(AffineTransform.from_linear_offset(0.1 * np.eye(2), [0.0, 0.0])),):
+        for stored in (record, record.inverse()):
+            registry = TransformRegistry([SpatialTransformRef.of(stored.transform, "cal")])
+            notes = [str(n) for n in pipeline_notes(workflow, actions=CATALOG, transforms=registry)]
+            assert notes == ["tf: 'tf' maps detector:Camera → scanner:galvo with 'cal'"]
 
 
 def test_no_direction_fits_is_an_error_naming_both_frames():

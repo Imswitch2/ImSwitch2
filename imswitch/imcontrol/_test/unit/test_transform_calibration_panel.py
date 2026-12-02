@@ -386,12 +386,23 @@ def test_a_fast_axis_that_is_not_a_whole_number_of_steps_is_read_not_refused():
     assert bc.scan_geometry_from_recording(mock) == bc.scan_geometry_from_recording(mock, fast_axis_swept=False)
 
 
-def test_reversed_slots_give_the_same_calibration_the_other_way_round(panel, files, qtbot):
-    """The scan as the Moving image and the camera as the Reference: a
-    correct scan µm -> camera px record whose inverse maps camera pixels to
-    scan µm as the usual camera -> scan fit does (within fit noise); the
-    defaults follow the scan into the Moving slot; saved under one id, a
-    pipeline that needs camera -> scanner uses it inverted."""
+def _same_record(first, second):
+    """The identical calibration: frames, units, contexts, residuals,
+    model parameters to floating-point noise."""
+    assert (first.source_frame, first.target_frame, first.units, first.kind) == \
+        (second.source_frame, second.target_frame, second.units, second.kind)
+    assert first.source_context == second.source_context and first.target_context == second.target_context
+    np.testing.assert_allclose(second.as_matrix(), first.as_matrix(), rtol=1e-9, atol=1e-12)
+    for key in ('n_points', 'n_inliers', 'mean', 'median', 'max', 'rms'):
+        assert getattr(second.residuals, key) == pytest.approx(getattr(first.residuals, key), rel=1e-9, abs=1e-12)
+    assert first.residuals.unit == second.residuals.unit
+
+
+def test_either_slot_order_gives_the_identical_calibration(panel, files, qtbot):
+    """The scan as the Moving image and the camera as the Reference: the
+    same record as the usual order (fitted camera pixels -> scan µm,
+    residuals in µm, same id); Predict, the workspace and a pipeline use it
+    from either side; saved under one id."""
     from imswitch.imcommon.model.smartpipeline import (
         Action, Live, SmartPipelineDocument, Transform, pipeline_notes,
     )
@@ -402,6 +413,7 @@ def test_reversed_slots_give_the_same_calibration_the_other_way_round(panel, fil
     _fit(panel, qtbot)
     usual = panel.widget.transform
     assert usual is not None
+    usual_id = panel.widget.idEdit.text()
 
     w = panel.widget
     assert w.loadPath('source', files['apd_hdf5'])
@@ -410,40 +422,36 @@ def test_reversed_slots_give_the_same_calibration_the_other_way_round(panel, fil
     assert 'Y, X in µm' in slots['source']['coordinates'].text()
     assert 'scan detector' not in slots['source']['warnings'].text()
     assert w.selectedCorrespondence() == 'beads' and w.selectedModel() == 'similarity_or_affine'
-    assert w.idEdit.text() == 'cam_to_scan'
+    assert w.idEdit.text() == usual_id == 'cam_to_scan'
+    assert w.fitRoles() == ('target', 'source')
     _fit(panel, qtbot)
     reversed_ = w.transform
     assert reversed_ is not None, w.statusLabel.text()
-    assert (reversed_.source_frame, reversed_.target_frame) == ('scanner:galvo', 'detector:Camera')
-    assert reversed_.units == 'px' and reversed_.source_units == 'um'
-    assert reversed_.residuals.unit == 'px'
-    assert reversed_.source_context.extra['axes'] == ['Y', 'X']
-    assert reversed_.target_context.image_shape == usual.source_context.image_shape
-    inverse = reversed_.inverse()
-    assert inverse.units == 'um' and inverse.target_context.extra['axes'] == ['Y', 'X']
-    camera_px = (FIELD - T) @ np.linalg.inv(A).T
-    assert _field_error(inverse).max() < 0.08
-    np.testing.assert_allclose(inverse.map_points(camera_px), usual.map_points(camera_px), atol=0.02)
+    _same_record(usual, reversed_)
+    assert (reversed_.source_frame, reversed_.target_frame) == ('detector:Camera', 'scanner:galvo')
+    assert reversed_.residuals.unit == 'um'
+    assert _field_error(reversed_).max() < 0.08
     # The inspection workspace draws the pairs in the (camera) Reference's pixels.
     w.openWorkspace('transform')
     QtWidgets.QApplication.processEvents()
     xs, ys = w._workspace.transformViewer.correspondence.mapped.getData()
     assert len(xs) and np.all((xs > -5) & (xs < 805)) and np.all((ys > -5) & (ys < 805))
     text = w.matrixView.toPlainText()
-    assert 'scanner:galvo -> detector:Camera (as fitted) and detector:Camera -> scanner:galvo (inverted)' in text
-    assert 'Residuals in px' in text and 'Inverse: exact' in text
-    # Predict both ways.
-    there = w.predict(400.0, 400.0, inverse=True)            # a camera pixel -> scan µm
-    np.testing.assert_allclose(list(there.values()), usual.map_points([[400.0, 400.0]])[0], atol=0.02)
-    back = w.predict(there['Y'], there['X'], inverse=False)
+    assert 'Connects detector:Camera ⇄ scanner:galvo; fitted detector:Camera pixels → scanner:galvo µm' in text
+    assert 'slot order does not matter' in text and 'Residuals in µm' in text and 'Inverse: exact' in text
+    # Predict from either side (slot terms: Reference = camera here).
+    camera_px = (FIELD - T) @ np.linalg.inv(A).T
+    there = w.predict(400.0, 400.0, inverse=True)            # a Reference (camera) pixel -> scan µm
+    np.testing.assert_allclose(list(there.values()), usual.map_points([[400.0, 400.0]])[0], atol=1e-9)
+    back = w.predict(there['Y'], there['X'], inverse=False)  # Moving (scan µm) -> camera pixel
     np.testing.assert_allclose(list(back.values()), [400.0, 400.0], atol=1e-6)
-    # Saved once; a camera -> run-scan pipeline uses it inverted, as the usual record would map.
+    # Saved once; a camera -> run-scan pipeline uses it as stored.
     paths = w.saveToStore('cam_to_scan')
     assert paths is not None and paths.get('pipeline') is not None
     assert 'Inverse: exact' in paths['report'].read_text()
     registry = load_calibrations(panel.folder)
     ref = registry.get('cam_to_scan')
-    assert (ref.source_frame, ref.target_frame) == ('scanner:galvo', 'detector:Camera')
+    assert (ref.source_frame, ref.target_frame) == ('detector:Camera', 'scanner:galvo')
     workflow = Workflow('p', [Live('cam', detector='Camera'),
                               Process('rp', 'regionprops', {'frame': 'detector:Camera'}, inputs=['cam']),
                               Transform('tf', 'cam_to_scan', inputs=['rp']),
@@ -454,19 +462,49 @@ def test_reversed_slots_give_the_same_calibration_the_other_way_round(panel, fil
     assert not [str(i) for i in document.validate(actions=actions, transforms=registry)
                 if 'tf' in str(i) and ('writes' in str(i) or 'reads' in str(i))]
     notes = [str(n) for n in pipeline_notes(workflow, actions=actions, transforms=registry)]
-    assert notes == ["tf: 'tf' uses 'cam_to_scan' inverted (detector:Camera → scanner:galvo)"]
-    inverted = ref.inverse()
-    assert inverted.target_axes == ('Y', 'X') and inverted.units == 'um'
-    assert inverted.calibrated_on['shape'] == list(usual.source_context.image_shape[-2:])
-    moved = apply_transform(Points(camera_px, frame='detector:Camera'), inverted)
-    np.testing.assert_allclose(moved.coordinates, usual.map_points(camera_px), atol=0.02)
+    assert notes == ["tf: 'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'"]
+    moved = apply_transform(Points(camera_px, frame='detector:Camera'), ref)
+    np.testing.assert_allclose(moved.coordinates, usual.map_points(camera_px), atol=1e-9)
 
 
-def test_a_scan_in_the_moving_slot_sets_the_bead_defaults_in_the_references_units(panel, files):
+def test_a_scan_in_the_moving_slot_sets_the_same_bead_defaults(panel, files):
     w = panel.widget
     assert w.loadPath('source', files['apd_hdf5'])
     assert w.selectedCorrespondence() == 'beads' and w.selectedModel() == 'similarity_or_affine'
-    assert w.residualLimitSpin.value() == 0          # the Reference's unit is not known yet
+    assert w.residualLimitSpin.value() == pytest.approx(0.25)   # µm: fitted to the scan whichever slot it is in
     assert w.loadPath('target', files['camera_beads_h5'])
-    assert w.residualLimitSpin.value() == pytest.approx(2.5)   # 0.25 µm in 0.1 µm camera pixels
+    assert w.residualLimitSpin.value() == pytest.approx(0.25)
     assert w.pairWarnings() == []
+
+
+def test_either_file_order_gives_the_identical_record_from_the_script_and_the_command_line(files, tmp_path,
+                                                                                         capsys):
+    """calibrate_from_files and the command line apply the same canonical
+    direction as the panel: camera pixels -> scan µm, whichever file comes
+    first; the record is identical."""
+    from imswitch.imcommon.algorithms.transforms import io as transform_io
+
+    usual = bc.calibrate_from_files(files['camera_beads_h5'], files['apd_hdf5'], save=False).transform
+    swapped = bc.calibrate_from_files(files['apd_hdf5'], files['camera_beads_h5'], save=False).transform
+    _same_record(usual, swapped)
+    assert usual.residuals.unit == 'um'
+    one, two = tmp_path / 'one', tmp_path / 'two'
+    assert bc.main(['calibrate', files['camera_beads_h5'], files['apd_hdf5'], '--folder', str(one)]) == 0
+    assert bc.main(['calibrate', files['apd_hdf5'], files['camera_beads_h5'], '--folder', str(two)]) == 0
+    capsys.readouterr()
+    first = transform_io.load_json(one / 'transforms' / 'cam_to_scan.json')
+    second = transform_io.load_json(two / 'transforms' / 'cam_to_scan.json')
+    _same_record(first, second)
+    _same_record(usual, first)
+    # A camera pixel there and back, and the panel's record is the same one.
+    there = bc.predict_point(first, 400.0, 400.0)
+    back = bc.predict_point(first, there['Y'], there['X'], inverse=True)
+    assert back == pytest.approx({'row': 400.0, 'col': 400.0}, abs=1e-6)
+
+
+def test_two_camera_images_keep_moving_to_reference(panel, files, qtbot):
+    """Both sides pixels: no natural order, fitted Moving -> Reference as before."""
+    w = panel.widget
+    assert w.loadPath('source', files['camera_beads_h5'])
+    assert w.loadPath('target', files['camera_beads_h5'])
+    assert w.fitRoles() == ('source', 'target')

@@ -201,8 +201,9 @@ class SmartPipelineController(ImConWidgetController):
         return issues
 
     def _notes(self, document):
-        """ What the check says besides problems: a calibration a step uses
-        inverted (``tf: 'tf' uses 'cam_to_scan' inverted (...)``). """
+        """ What the check says besides problems: the frames a calibration
+        step maps between (``tf: 'tf' maps detector:Camera → scanner:galvo
+        with 'cam_to_scan'``), the same whichever way it is stored. """
         try:
             return [f'Note: {note}' for note in document.notes(actions=self._catalog(),
                                                                 transforms=self._transforms())]
@@ -1015,8 +1016,8 @@ class SmartPipelineController(ImConWidgetController):
             residual = record.get('residual')
             text = f'{step.transform!r} ({record.get("type") or "?"})' + (
                 f', residual {residual}' if residual is not None else ', no residual recorded')
-            if orientation is not None and orientation.inverted:
-                text += f', used inverted ({orientation.direction})'
+            if orientation is not None and orientation.ok:
+                text += f', maps {orientation.direction}'
             problems = identity_problems(found, FrameIdentity.from_dict(identity) if identity else None,
                                          frame=f'detector:{camera}' if camera else None)
             if problems:
@@ -1251,8 +1252,7 @@ class SmartPipelineController(ImConWidgetController):
                     try:
                         orientation = step_orientation(document.workflow, step, transforms, self._catalog())
                         if orientation is not None and orientation.ok:
-                            records[step.id] = transform_record(orientation.transform,
-                                                                inverted=orientation.inverted)
+                            records[step.id] = transform_record(orientation.transform)
                         else:
                             records[step.id] = transform_record(transform)
                     except Exception:

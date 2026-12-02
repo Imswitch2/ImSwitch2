@@ -1,8 +1,8 @@
 """Calibration records in both directions: the record's inverse keeps units,
-axes and contexts on the right side, its quality (exact / numerical with a
-measured round-trip error / not available) is stated, an old record gets it
-measured lazily, and the fitting asymmetry (fit A -> B and invert versus
-fit B -> A) is measured."""
+axes and contexts on the right side, it is exact (closed form, or solved
+numerically inside the calibrated field: A -> B -> A closes to solver
+precision), what an earlier version stored about it is ignored, and the
+fitting asymmetry (fit A -> B and invert versus fit B -> A) is measured."""
 import json
 
 import numpy as np
@@ -72,55 +72,50 @@ def test_the_inverse_swaps_frames_units_and_contexts_and_inverting_twice_gives_i
     np.testing.assert_allclose(inverse.map_points(record.map_points(points)), points, atol=1e-9)
 
 
-def test_inverse_quality_exact_numerical_and_not_available():
+def test_inverse_quality_exact_solved_and_not_available():
     affine = _record(AffineTransform.from_linear_offset(PIXEL_UM * np.eye(2), [1.0, 2.0]))
     assert inverse_quality(affine) == {"kind": "exact"}
     assert inverse_quality_text(affine.inverse_quality()) == "Inverse: exact"
     record = _polynomial_record(0.03)
     quality = record.inverse_quality()
-    assert quality["kind"] == "numerical" and quality["unit"] == "px" and quality["target_unit"] == "um"
-    assert 0 < quality["worst_round_trip_target"] < 0.01          # well under 10 nm
-    text = inverse_quality_text(quality)
-    assert text.startswith("Inverse: numerical, worst round-trip error ") and "nm" in text
-    assert text.endswith("inside the calibrated field")
-    # A fitted inverse with no domain to fit or check it on: said, not guessed.
-    from imswitch.imcommon.algorithms.transforms.models.composed import ComposedTransform
-
-    bare = SpatialTransform(ComposedTransform([record.model]), "a", "b", units="um")
-    none = inverse_quality(bare)
-    assert none["kind"] == "none" and "no calibrated domain" in none["reason"]
-    assert inverse_quality_text(none).startswith("Inverse: not available")
+    assert quality["kind"] == "solved" and quality["unit"] == "px"
+    assert inverse_quality_text(quality) == "Inverse: exact inside the calibrated field (solved numerically)"
+    # A polynomial that folds inside its field has no inverse: said, with the reason.
+    folding = PolynomialTransform(degree=2, coefficients=[[0, 1, 0, -1.2, 0, 0], [0, 0, 1, 0, 0, 0]],
+                                  normalization_center=[0, 0], normalization_scale=[1, 1])
+    none = inverse_quality(SpatialTransform(folding, "a", "b"))
+    assert none["kind"] == "none" and "folds" in none["reason"]
+    assert inverse_quality_text(none).startswith("Inverse: not available (the mapping folds")
 
 
 @pytest.mark.parametrize("fraction", [0.0, 0.01, 0.02, 0.03])
-def test_a_polynomial_round_trip_inside_the_field_is_small(fraction, capsys):
-    quality = _polynomial_record(fraction).inverse_quality()
-    assert quality["kind"] == "numerical"
-    with capsys.disabled():
-        print(f"\ninverse round trip, {fraction:.0%} corner distortion: "
-              f"{quality['worst_round_trip_target'] * 1000:.3f} nm ({quality['worst_round_trip']:.4f} px)")
-    assert quality["worst_round_trip_target"] * 1000 < 20.0         # nm
-    assert quality["worst_round_trip"] < 0.4                         # px
+def test_a_polynomial_round_trip_inside_the_field_closes(fraction):
+    record = _polynomial_record(fraction)
+    low, high = record.model.domain_min, record.model.domain_max
+    grid = np.stack(np.meshgrid(np.linspace(low[0], high[0], 41), np.linspace(low[1], high[1], 41),
+                                indexing="ij"), -1).reshape(-1, 2)
+    there = record.map(grid, from_frame="detector:Camera")
+    back = record.map(there, from_frame="scanner:galvo")
+    assert np.abs(back - grid).max() < 1e-6                                     # px
+    assert np.abs(record.map(back, to_frame="scanner:galvo") - there).max() < 1e-9   # um
 
 
-def test_the_quality_is_stored_with_the_record_and_an_old_record_gets_it_lazily(tmp_path):
+def test_a_measured_inverse_error_saved_by_the_earlier_version_is_ignored(tmp_path):
     record = _polynomial_record(0.02)
-    stored = record.with_inverse_quality()
-    path = io.save_json(tmp_path / "new.json", stored)
-    document = json.loads(path.read_text())
-    assert document["provenance"]["inverse"]["kind"] == "numerical"
-    assert io.load_json(path).inverse_quality() == stored.provenance["inverse"]
-    old = io.save_json(tmp_path / "old.json", record)                # as saved before this existed
-    assert "inverse" not in json.loads(old.read_text()).get("provenance", {})
-    loaded = io.load_json(old)
-    first = loaded.inverse_quality()
-    assert first["kind"] == "numerical" and loaded.inverse_quality() == first   # measured once, kept
+    old = SpatialTransform(record.model, record.source_frame, record.target_frame, units="um",
+                           source_context=CAMERA, target_context=SCAN,
+                           provenance={"inverse": {"kind": "numerical", "worst_round_trip": 0.01, "unit": "px"}})
+    path = io.save_json(tmp_path / "old.json", old)          # as fda6d5c3 saved it
+    assert json.loads(path.read_text())["provenance"]["inverse"]["kind"] == "numerical"
+    loaded = io.load_json(path)
+    assert loaded.inverse_quality()["kind"] == "solved"
+    assert "inverse" not in loaded.inverse().provenance
 
 
 def _asymmetry(truth, model, *, degree=3, noise_um=0.02, seed=1, n=60):
     """nm by which "fit camera -> scan, then invert" and "fit scan -> camera"
     disagree on where scan points land in the camera (worst and RMS over a
-    grid of the field), with ``noise_um`` localisation noise on both sides."""
+    grid inside the field), with ``noise_um`` localisation noise on both sides."""
     rng = np.random.default_rng(seed)
     camera = rng.uniform(10, 501, (n, 2))
     scan = truth(camera)
@@ -129,9 +124,12 @@ def _asymmetry(truth, model, *, degree=3, noise_um=0.02, seed=1, n=60):
     kwargs = {"residual_threshold": 1e6, "degree": degree}
     forward = fit_transform(model, camera_seen, scan_seen, **kwargs).transform
     backward = fit_transform(model, scan_seen, camera_seen, **kwargs).transform
-    grid = np.stack(np.meshgrid(np.linspace(20, 491, 25), np.linspace(20, 491, 25), indexing="ij"), -1).reshape(-1, 2)
+    grid = np.stack(np.meshgrid(np.linspace(30, 481, 25), np.linspace(30, 481, 25), indexing="ij"), -1).reshape(-1, 2)
     probes = truth(grid)
-    difference = np.linalg.norm(forward.inverse().map_points(probes) - backward.map_points(probes), axis=1)
+    mapped, valid = backward.map_points_masked(probes)
+    there, ok = forward.inverse().map_points_masked(probes)
+    keep = valid & ok
+    difference = np.linalg.norm(there[keep] - mapped[keep], axis=1)
     nm = difference * PIXEL_UM * 1000
     return float(nm.max()), float(np.sqrt(np.mean(nm ** 2)))
 
@@ -148,8 +146,9 @@ ASYMMETRY_CASES = {
 def test_fitting_asymmetry_is_measured(case, capsys):
     """Least squares minimises the error on the target side, so fitting
     A -> B and inverting is not the same as fitting B -> A. Measured here
-    (20 nm localisation noise, 60 beads); nothing depends on it, it only has
-    to stay well inside the localisation noise."""
+    (20 nm localisation noise, 60 beads); it stays well inside the
+    localisation noise, which is why one fit in one canonical direction
+    (and its exact inverse) is enough: see test_transform_estimation_design."""
     truth, model = ASYMMETRY_CASES[case]
     worst, rms = _asymmetry(truth, model)
     with capsys.disabled():
