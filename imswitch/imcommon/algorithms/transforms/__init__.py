@@ -44,7 +44,14 @@ from .estimate import (
     fit_transform,
 )
 from .io import load, load_h5, load_json, save, save_h5, save_json
-from .model import AcquisitionContext, ResidualStats, SpatialTransform
+from .model import (
+    AcquisitionContext,
+    ResidualStats,
+    SpatialTransform,
+    calibrated_domain,
+    inverse_quality,
+    inverse_quality_text,
+)
 from .parameters import ParameterSpec, normalize_parameter_values, parameter_defaults
 from .models import (
     AffineTransform,
@@ -76,6 +83,9 @@ __all__ = [
     "SpatialTransform",
     "ResidualStats",
     "AcquisitionContext",
+    "calibrated_domain",
+    "inverse_quality",
+    "inverse_quality_text",
     # fitting
     "fit_transform",
     "estimate_affine",

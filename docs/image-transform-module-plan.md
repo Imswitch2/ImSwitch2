@@ -1,6 +1,12 @@
 # Image transform module — implementation plan
 
 **Status:** Step 0 implemented (2026-08-11); Phases 1-6 still planned.
+Both directions (2026-12): every record and every smart-pipeline transform
+type inverts (exact except polynomials, fitted over the calibrated domain
+and never extrapolated), `inverse_quality()` states how well, the round-trip
+error is stored in the record at save time, and a pipeline step uses a
+calibration in whichever direction its frames need (`oriented()`). Not yet:
+chaining through an intermediate frame (two calibrations via `then()`).
 Work-in-progress document (`.md`); durable docs go to `.rst` once the module
 ships.
 

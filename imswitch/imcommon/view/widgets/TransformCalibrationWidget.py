@@ -19,10 +19,15 @@ predict:
   (:mod:`imswitch.imcommon.algorithms.transforms.correspondence.manual`).
 
 A source may come with a pixel -> world mapping (a point-scan recording:
-pixel -> scan position in µm, :class:`CalibrationSource`): the Reference
-points are then mapped into world coordinates before the fit, so the
+pixel -> scan position in µm, :class:`CalibrationSource`): its points are
+then mapped into world coordinates before the fit -- the Reference's, so the
 transform goes from Moving pixels to the Reference's world coordinates (the
-camera -> scan calibration of a camera-triggered scan). Hosts provide such
+camera -> scan calibration of a camera-triggered scan), or the Moving's when
+the scan is the Moving image (scan µm -> camera pixels, the same calibration
+fitted the other way). Either way the saved calibration connects the two
+coordinate systems and is used in both directions; which image is the
+Reference only decides the direction it is fitted in and the unit of its
+residuals (the Reference's). Hosts provide such
 sources (``setRecordingReader``), warnings that need both
 (``setPairWarningProvider``), a calibrations store to save under an id
 (``setCalibrationStore``) and background execution
@@ -485,6 +490,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self._picker: QtWidgets.QWidget | None = None
         self._id_edited = False
         self._world_defaults_applied = False
+        self._world_limit_applied = False
         self._method_chosen = False
         self._model_chosen = False
 
@@ -577,7 +583,8 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self.residualLimitSpin.setSpecialValueText("none")
         self.residualLimitSpin.setToolTip(
             "Refuse a fit whose largest residual (inliers) is above this, in the Reference's units. "
-            "0 = no limit. Set to 0.25 µm when the Reference is a scan.")
+            "0 = no limit. A scan in either slot sets 0.25 µm (in camera pixels when the camera is the "
+            "Reference and its pixel size is known).")
 
         # Compatibility alias: the old inspector action now opens the shared workspace.
         self.visualizeButton = self.localizationParametersButton
@@ -604,7 +611,8 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self.matrixView.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
         self.matrixView.setPlaceholderText(
             "The fitted transform appears here: model, pairs, residuals, rotation, scale, "
-            "mirror and the matrix, moving -> reference, in (row, col)."
+            "mirror and the matrix, moving -> reference, in (row, col), and both directions it can be "
+            "used in."
         )
 
         # -- result actions --------------------------------------------------
@@ -618,7 +626,14 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self.predictRowSpin = self._coordinateSpin("row ")
         self.predictColSpin = self._coordinateSpin("col ")
         self.predictButton = guitools.BetterPushButton("Predict")
-        self.predictButton.setToolTip("Where a Moving pixel lands in the Reference's coordinates.")
+        self.predictButton.setToolTip("Where a point lands in the other image's coordinates, in the direction "
+                                      "chosen beside it.")
+        self.predictDirectionCombo = QtWidgets.QComboBox()
+        self.predictDirectionCombo.addItem("Moving → Reference", False)
+        self.predictDirectionCombo.addItem("Reference → Moving", True)
+        self.predictDirectionCombo.setToolTip(
+            "A calibration works both ways: as fitted (Moving → Reference) or inverted (Reference → Moving).")
+        self.predictInputLabel = QtWidgets.QLabel("Moving pixel")
         self.predictResultLabel = QtWidgets.QLabel("")
         self.predictResultLabel.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         self.predictResultLabel.setWordWrap(True)
@@ -628,10 +643,12 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self.idEdit.setPlaceholderText("calibration id")
         self.idEdit.setToolTip(
             "The id a smart pipeline's transform step names. Saved as transforms/<id>.json in the "
-            "calibrations folder, with a pipeline entry <id>.json.")
+            "calibrations folder, with a pipeline entry <id>.json. One id works both ways: a step uses it "
+            "inverted when its points are in the other frame.")
         self.idEdit.textEdited.connect(lambda *_: setattr(self, "_id_edited", True))
         self.saveIdButton = guitools.BetterPushButton("Save")
-        self.saveIdButton.setToolTip("Save under this id in the calibrations folder (asks before replacing).")
+        self.saveIdButton.setToolTip("Save under this id in the calibrations folder (asks before replacing). "
+                                     "The id serves both directions; nothing is saved twice.")
         self.openFolderButton = guitools.BetterPushButton("Open folder")
         self.storeControls = QtWidgets.QWidget()
         store_layout = QtWidgets.QHBoxLayout(self.storeControls)
@@ -720,7 +737,8 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         result_actions.addStretch(1)
         transform.addLayout(result_actions)
         predict = QtWidgets.QHBoxLayout()
-        predict.addWidget(QtWidgets.QLabel("Moving pixel"))
+        predict.addWidget(self.predictDirectionCombo)
+        predict.addWidget(self.predictInputLabel)
         predict.addWidget(self.predictRowSpin)
         predict.addWidget(self.predictColSpin)
         predict.addWidget(self.predictButton)
@@ -805,7 +823,9 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             lambda *_: self.copyText(self.matrixView.toPlainText()))
         self.verifyButton.clicked.connect(lambda *_: self.verifyWithFiles())
         self.predictButton.clicked.connect(
-            lambda *_: self.predict(self.predictRowSpin.value(), self.predictColSpin.value()))
+            lambda *_: self.predict(self.predictRowSpin.value(), self.predictColSpin.value(),
+                                    inverse=bool(self.predictDirectionCombo.currentData())))
+        self.predictDirectionCombo.currentIndexChanged.connect(lambda *_: self._predictInputChanged())
         self.saveIdButton.clicked.connect(lambda *_: self.saveToStore())
         self.openFolderButton.clicked.connect(lambda *_: self._openStoreFolder())
         self.cancelButton.clicked.connect(self.cancel)
@@ -1196,7 +1216,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             has_transform and has_correspondence and self._fit_result is not None and has_images)
         self.copyReportButton.setEnabled(bool(self.matrixView.toPlainText()))
         self.verifyButton.setEnabled(has_transform and not busy)
-        for widget in (self.predictButton, self.predictRowSpin, self.predictColSpin):
+        for widget in (self.predictButton, self.predictRowSpin, self.predictColSpin, self.predictDirectionCombo):
             widget.setEnabled(has_transform)
         for slot in self._slots.values():
             slot["detector"].setEnabled(not busy)
@@ -1390,27 +1410,41 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             # another option, e.g. the scan's fast axis, keeps them).
             self._pair_editor.clear()
         self._clearLocalizationRole(role)
-        if role == "target" and source.has_world:
-            self._applyWorldDefaults(source)
+        world = next((s for s in (self._sources["target"], self._sources["source"])
+                      if s is not None and s.has_world), None)
+        if world is not None:
+            self._applyWorldDefaults(world)
         if self.selectedCorrespondence() == MANUAL:
             self._manualPairsChanged()
 
     def _applyWorldDefaults(self, source: CalibrationSource) -> None:
-        """The first time a Reference with world coordinates (a scan) arrives:
-        the choices of the camera -> scan bead calibration -- the Beads method
-        and the Auto (similarity, mirror allowed; affine if clearly better)
-        model unless the user picked others in the combos, and a 0.25 µm
-        residual limit unless a limit was set."""
-        if self._world_defaults_applied:
+        """The first time an image with world coordinates (a scan) arrives,
+        in either slot: the choices of the camera <-> scan bead calibration --
+        the Beads method and the Auto (similarity, mirror allowed; affine if
+        clearly better) model unless the user picked others in the combos,
+        and a 0.25 µm residual limit unless a limit was set. The limit is in
+        the Reference's units: µm for a scan Reference; for a camera
+        Reference (the scan is the Moving image) 0.25 µm in camera pixels,
+        once the camera's pixel size is known."""
+        if not self._world_defaults_applied:
+            self._world_defaults_applied = True
+            if not self._method_chosen and self.selectedCorrespondence() != MANUAL \
+                    and "beads" in self._correspondence_specs:
+                self.setSelectedCorrespondence("beads")
+            if not self._model_chosen and "similarity_or_affine" in self._model_specs:
+                self.setSelectedModel("similarity_or_affine")
+        if self._world_limit_applied or self.residualLimitSpin.value() != 0 \
+                or source.world_units not in ("um", "µm"):
             return
-        self._world_defaults_applied = True
-        if not self._method_chosen and self.selectedCorrespondence() != MANUAL \
-                and "beads" in self._correspondence_specs:
-            self.setSelectedCorrespondence("beads")
-        if not self._model_chosen and "similarity_or_affine" in self._model_specs:
-            self.setSelectedModel("similarity_or_affine")
-        if self.residualLimitSpin.value() == 0 and source.world_units in ("um", "µm"):
+        reference = self._sources["target"]
+        if reference is source:
             self.residualLimitSpin.setValue(0.25)
+            self._world_limit_applied = True
+        elif reference is not None and not reference.has_world and reference.context.pixel_size_um:
+            pixel = float(np.mean(reference.context.pixel_size_um[-2:]))
+            if pixel > 0:
+                self.residualLimitSpin.setValue(round(0.25 / pixel, 3))
+                self._world_limit_applied = True
 
     def source(self, role: str) -> CalibrationSource | None:
         """The calibration source installed as Moving or Reference."""
@@ -1499,8 +1533,8 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             return
         target = self._sources["target"]
         source = self._sources["source"]
-        if target is not None and target.has_world:
-            self.idEdit.setText("cam_to_scan")
+        if (target is not None and target.has_world) or (source is not None and source.has_world):
+            self.idEdit.setText("cam_to_scan")   # one id for camera <-> scan, whichever slot the scan is in
         elif source is not None and target is not None and source.detector and target.detector:
             self.idEdit.setText(f"{source.detector}_to_{target.detector}")
         elif not self.idEdit.text():
@@ -1798,18 +1832,27 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         model = self.selectedModel()
         result = self._correspondence_result
         reference = self._sources["target"]
+        moving_source = self._sources["source"]
         world = reference if reference is not None and reference.has_world else None
+        # A scan as the Moving image (and a pixel Reference): its points go
+        # into scan µm, and the fit is the same calibration the other way
+        # round (scan µm -> Reference pixels).
+        moving_world = moving_source if world is None and moving_source is not None and moving_source.has_world \
+            else None
         target_points = result.target_points
+        source_points = result.source_points
         units = "px"
         if world is not None:
             target_points = world.pixel_to_world.map_points(target_points)
             units = str(world.world_units)
+        if moving_world is not None:
+            source_points = moving_world.pixel_to_world.map_points(source_points)
         manual = self.selectedCorrespondence() == MANUAL
         try:
             fit_params = normalize_fit_parameters(model, self._fit_parameters)
             if manual:
                 pair_fit = fit_point_pairs(
-                    result.source_points, target_points, model,
+                    source_points, target_points, model,
                     degree=int(fit_params.get("degree", 2)),
                     input_shape=tuple(self._source_image.shape), unit=units)
                 fit = pair_fit.fit
@@ -1822,7 +1865,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
                         np.mean(world.world_pixel_sizes()))
                 fit = fit_transform(
                     model,
-                    result.source_points,
+                    source_points,
                     target_points,
                     input_shape=tuple(self._source_image.shape),
                     **call,
@@ -1866,6 +1909,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
 
         source_frame, target_frame = "moving", "reference"
         target_context = self._target_context
+        source_context = self._source_context
         inlier_norms = np.linalg.norm(fit.mapped_points - target_points, axis=1)[np.asarray(fit.inliers, bool)]
         if world is not None:
             detector = self._source_context.detector
@@ -1882,6 +1926,17 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
                 # The fit quality the pipeline log reports (SpatialTransformRef.quality).
                 provenance.update(residual_rms_um=float(np.sqrt(np.mean(inlier_norms ** 2))),
                                   residual_max_um=float(inlier_norms.max()))
+        if moving_world is not None:
+            detector = self._target_context.detector
+            source_frame = moving_world.world_frame or "moving"
+            target_frame = f"detector:{detector}" if detector else "reference"
+            extra = dict(source_context.extra)
+            if moving_world.world_axes:
+                extra.setdefault("axes", [str(a) for a in moving_world.world_axes])
+            extra.setdefault("units", str(moving_world.world_units))
+            source_context = replace(source_context, extra=extra)
+            provenance["moving_pixel_to_world"] = {
+                "kind": moving_world.pixel_to_world.kind, "params": moving_world.pixel_to_world.to_params()}
         warnings = self._fitWarnings(fit, world, units)
         if warnings:
             provenance["warnings"] = list(warnings)
@@ -1891,7 +1946,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             source_frame=source_frame,
             target_frame=target_frame,
             units=units,
-            source_context=self._source_context,
+            source_context=source_context,
             target_context=target_context,
             residuals=fit.residuals,
             provenance=provenance,
@@ -1917,6 +1972,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         self._refusal = None
         self._transform = transform
 
+        self._predictInputChanged()
         self._showTransform("Fitted")
         self.sigCalibrated.emit(self._transform)
         self.sigTransformChanged.emit(self._transform)
@@ -2106,6 +2162,7 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             self.matrixView.clear()
         else:
             self._showTransform(prefix)
+        self._predictInputChanged()
         self._updateEnabledState()
         self.sigLocalizationChanged.emit(None)
         self.sigTransformChanged.emit(transform)
@@ -2474,20 +2531,52 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
             self.openPath(path)
         return path
 
-    def predict(self, row: float, col: float) -> dict | None:
-        """Where Moving pixel ``(row, col)`` lands in the Reference's
-        coordinates: ``{axis: value}`` (scan axes in µm for a scan Reference)."""
+    def predict(self, row: float, col: float, *, inverse: bool | None = None) -> dict | None:
+        """Where the point ``(row, col)`` lands: as fitted, a Moving point in
+        the Reference's coordinates (scan axes in µm for a scan Reference);
+        with ``inverse`` (default: the direction switch) a Reference point in
+        the Moving image's coordinates. ``{axis: value}``; a fitted inverse
+        refuses a point outside the calibrated field."""
         if self._transform is None:
             return None
-        point = self._transform.map_points(np.array([[float(row), float(col)]]))[0]
-        axes = list(self._transform.target_context.extra.get("axes") or ())
-        unit = self._transform.units
+        if inverse is None:
+            inverse = bool(self.predictDirectionCombo.currentData())
+        transform = self._transform.inverse() if inverse else self._transform
+        point = transform.map_points(np.array([[float(row), float(col)]]))[0]
+        if inverse and not self._transform.model.has_analytic_inverse:
+            from imswitch.imcommon.algorithms.transforms import calibrated_domain
+
+            domain = calibrated_domain(self._transform)
+            if domain is not None:
+                low, high = domain
+                margin = 1e-3 * (high - low)
+                if np.any(point < low - margin) or np.any(point > high + margin):
+                    self.predictResultLabel.setText(
+                        "Outside the calibrated field: the fitted inverse is not extrapolated.")
+                    return None
+        axes = list(transform.target_context.extra.get("axes") or ())
+        unit = transform.units
         if len(axes) != 2:
             axes = ["row", "col"]
         result = {str(axes[0]): float(point[0]), str(axes[1]): float(point[1])}
         suffix = "µm" if unit in ("um", "µm") else unit
         self.predictResultLabel.setText(", ".join(f"{a} = {v:.3f} {suffix}" for a, v in result.items()))
         return result
+
+    def _predictInputChanged(self) -> None:
+        """The input's name and unit for the chosen direction."""
+        transform = self._transform
+        inverse = bool(self.predictDirectionCombo.currentData())
+        if transform is None:
+            self.predictInputLabel.setText("Reference point" if inverse else "Moving pixel")
+            return
+        context = transform.target_context if inverse else transform.source_context
+        unit = transform.units if inverse else transform.source_units
+        axes = list(context.extra.get("axes") or ())
+        names = ", ".join(axes) if len(axes) == 2 else "row, col"
+        unit = "µm" if unit in ("um", "µm") else unit
+        self.predictInputLabel.setText(f"{'Reference' if inverse else 'Moving'} ({names}, {unit})")
+        self.predictResultLabel.clear()
 
     def verifyWithFiles(self, files: tuple | None = None) -> bool:
         """Check the current transform on another pair of files (asked for
@@ -2538,6 +2627,8 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
                 tgt_pts = spec.localize(reference.image, params["target"]).points
             if reference.has_world:
                 tgt_pts = reference.pixel_to_world.map_points(tgt_pts)
+            elif moving.has_world:   # a scan as the Moving image: the calibration reads scan µm
+                src_pts = moving.pixel_to_world.map_points(src_pts)
             unit = transform.units
             tolerance = 0.5 if unit in ("um", "µm") else max(
                 2.0, 5.0 * float(transform.residuals.rms if transform.residuals else 1.0))
@@ -2678,11 +2769,18 @@ class TransformCalibrationWidget(QtWidgets.QWidget):
         return "\n".join(self._reportLines(self._transform))
 
     def _reportLines(self, transform: SpatialTransform) -> list[str]:
+        from imswitch.imcommon.algorithms.transforms import inverse_quality_text
+
         lines = calibration_report.describe_transform(transform, self._fit_result)
         source = self._sources["source"]
         target = self._sources["target"]
         names = [f"Moving: {source.name}" if source else None, f"Reference: {target.name}" if target else None]
-        lines = [line for line in names if line] + lines
+        unit = transform.residuals.unit if transform.residuals is not None else transform.units
+        unit = "µm" if unit in ("um", "µm") else unit
+        directions = [f"Use: {transform.directions_text()} -- one id, either way",
+                      f"Residuals in {unit} (the Reference's coordinates: the direction it was fitted in)",
+                      inverse_quality_text(transform.inverse_quality())]
+        lines = [line for line in names if line] + directions + lines
         if self._pair_fit is not None and self._correspondence_result is not None:
             unit = transform.units
             lines.append("Pair residuals (leave-one-out in brackets):")

@@ -38,7 +38,9 @@ def pipeline_catalog(*, registry=None, detectors=(), transforms=(), actions: Act
 
     ``base`` is the processor catalogue to extend (ImProcess's for
     ``registry`` when not given); ``detectors`` and ``transforms`` are the
-    names the live and transform steps may pick from; ``actions`` the
+    names the live and transform steps may pick from (``transforms`` may be
+    the registry itself: the form then shows each calibration's two frames,
+    ``id (A ⇄ B)``, as it serves both directions); ``actions`` the
     action catalogue; ``recipe_defaults`` the keyword arguments of
     :func:`~imswitch.imcommon.model.smartpipeline.recipes.pipeline_recipes`.
     """
@@ -48,8 +50,9 @@ def pipeline_catalog(*, registry=None, detectors=(), transforms=(), actions: Act
     defaults = dict(recipe_defaults or {})
     if "detector" not in defaults and detectors:
         defaults["detector"] = str(tuple(detectors)[0])
-    if "transform" not in defaults and transforms:
-        defaults["transform"] = str(tuple(transforms)[0])
+    ids = tuple(transforms.ids()) if hasattr(transforms, "ids") else tuple(transforms or ())
+    if "transform" not in defaults and ids:
+        defaults["transform"] = str(ids[0])
 
     def recipes():
         return pipeline_recipes(**defaults)

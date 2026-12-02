@@ -116,21 +116,35 @@ def et_polynomial(transform_id: str, coefficients, *, detector: str, target_fram
     )
 
 
-def identity_problems(transform, identity: FrameIdentity | None) -> list[str]:
+def identity_problems(transform, identity: FrameIdentity | None, *, frame: str | None = None) -> list[str]:
     """Why ``identity`` (the grid the pipeline is armed on) is not the one
     ``transform`` was calibrated on; empty when it is, or when the transform
-    does not say."""
-    recorded = getattr(transform, "calibrated_on", None)
-    if not recorded or identity is None:
-        return []
-    try:
-        expected = FrameIdentity.from_dict(dict(recorded))
-    except (TypeError, ValueError):
-        return [f"transform {transform.id!r}: its calibrated_on is not a frame identity"]
-    reasons = expected.differs_from(identity)
-    if not reasons:
-        return []
-    return [f"transform {transform.id!r} was calibrated on another grid: " + "; ".join(reasons)]
+    does not say.
+
+    A grid belongs to the *pixel* side of a transform: ``calibrated_on`` to
+    its input, ``target_calibrated_on`` to its output (a calibration used
+    inverted writes the camera's pixels). ``frame`` names the detector frame
+    ``identity`` is the grid of (``detector:<name>``): the side in that frame
+    is checked. Without it the input's grid is checked, else the output's."""
+    sides = [(str(getattr(transform, "source_frame", "")), getattr(transform, "calibrated_on", None)),
+             (str(getattr(transform, "target_frame", "")), getattr(transform, "target_calibrated_on", None))]
+    if frame is not None:
+        recorded = [grid for side, grid in sides if side == str(frame) and grid]
+    else:
+        recorded = [next((grid for _side, grid in sides if grid), None)]
+    problems: list[str] = []
+    for grid in recorded:
+        if not grid or identity is None:
+            continue
+        try:
+            expected = FrameIdentity.from_dict(dict(grid))
+        except (TypeError, ValueError):
+            problems.append(f"transform {transform.id!r}: its calibrated_on is not a frame identity")
+            continue
+        reasons = expected.differs_from(identity)
+        if reasons:
+            problems.append(f"transform {transform.id!r} was calibrated on another grid: " + "; ".join(reasons))
+    return problems
 
 
 __all__ = [

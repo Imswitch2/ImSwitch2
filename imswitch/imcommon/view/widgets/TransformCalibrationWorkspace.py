@@ -512,6 +512,10 @@ class _TransformFieldViewer(QtWidgets.QWidget):
             if source.ndim != 2 or source.shape[1] != 2 or len(source) == 0:
                 self.clear()
                 return
+            moving = owner.source("source") if hasattr(owner, "source") else None
+            if getattr(transform, "source_units", "px") != "px" and getattr(moving, "has_world", False):
+                # A scan as the Moving image: the transform reads its world coordinates.
+                source = moving.pixel_to_world.map_points(source)
             low = np.min(source, axis=0)
             high = np.max(source, axis=0)
         else:

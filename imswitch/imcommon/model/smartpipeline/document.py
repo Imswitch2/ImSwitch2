@@ -14,7 +14,12 @@ action only through a ``transform`` step -- ``identity`` when the frames
 already match, one click away but never implicit -- and when the transform
 registry is at hand the transform's target frame must be the frame the
 action says it takes. So a camera pixel can never become a stage position
-by accident.
+by accident. A calibration connects two frames and serves both directions:
+:func:`step_orientation` (through
+:func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented`) decides
+whether a step uses it as stored or inverted; when inverted,
+:func:`pipeline_notes` says so (a note, not an error), and only a step no
+direction fits is an error.
 
 The settings (roles, replay interval) ride in ``workflow.metadata`` under
 :data:`PIPELINE_METADATA_KEY`, so the file stays a workflow file.
@@ -38,7 +43,7 @@ from imswitch.imcommon.model.smartpipeline.steps import (
     Sink,
     Transform,
 )
-from imswitch.imcommon.model.smartpipeline.transforms import TransformRegistry
+from imswitch.imcommon.model.smartpipeline.transforms import Orientation, TransformRegistry, oriented
 from imswitch.imcommon.model.workflow.steps import (
     Issue,
     Process,
@@ -174,6 +179,10 @@ class SmartPipelineDocument:
     def validate(self, *, registry=None, actions: ActionCatalog | None = None,
                  transforms: TransformRegistry | None = None, **hooks) -> list[Issue]:
         return validate_pipeline(self.workflow, registry=registry, actions=actions, transforms=transforms, **hooks)
+
+    def notes(self, *, actions: ActionCatalog | None = None, transforms: TransformRegistry | None = None) -> list[Issue]:
+        """Informational notes (a calibration used inverted): :func:`pipeline_notes`."""
+        return pipeline_notes(self.workflow, actions=actions, transforms=transforms)
 
     # -- files --------------------------------------------------------------
 
@@ -320,9 +329,11 @@ def validate_pipeline(workflow: Workflow, *, registry=None, actions: ActionCatal
                 issues.append(Issue(step.id, f"unknown transform {step.transform!r} (known: {', '.join(transforms.ids()) or 'none'})"))
             tag = declared_frame(workflow, step.inputs[0])
             transform = transforms.get(step.transform) if transforms is not None else None
-            if tag and transform is not None and str(transform.source_frame) not in (tag, "any"):
-                issues.append(Issue(step.id, f"{step.transform!r} reads {transform.source_frame!r}, but the points "
-                                             f"are measured in {tag!r}"))
+            if tag and transform is not None:
+                orientation = step_orientation(workflow, step, transforms, actions)
+                if orientation is not None and not orientation.ok and orientation.side == "source":
+                    issues.append(Issue(step.id, f"{step.transform!r} reads {transform.source_frame!r}, but the "
+                                                 f"points are measured in {tag!r}: {orientation.error}"))
             source = source_step_of(workflow)
             if tag and isinstance(source, Live) and source.detector:
                 parsed = _parse_tag(tag)
@@ -401,12 +412,43 @@ def _action_issues(workflow, step: Action, kinds, actions, transforms) -> list[I
             continue
         if transforms is not None and action_frame:
             transform = transforms.get(producer.transform)
-            if transform is not None and str(transform.target_frame) not in (str(FrameTag.parse(action_frame)), "any"):
-                issues.append(Issue(
-                    step.id,
-                    f"{producer.id!r} writes {transform.target_frame!r}, but {step.action!r} takes {action_frame!r}",
-                ))
+            if transform is not None:
+                have = declared_frame(workflow, producer.inputs[0]) if producer.inputs else ""
+                orientation = oriented(transform, have, str(FrameTag.parse(action_frame)))
+                if not orientation.ok and orientation.side == "target":
+                    issues.append(Issue(
+                        step.id,
+                        f"{producer.id!r} writes {orientation.writes!r}, but {step.action!r} takes {action_frame!r}: "
+                        f"{orientation.error}",
+                    ))
     return issues
+
+
+def step_orientation(workflow: Workflow, step: Transform, transforms, actions=None) -> Orientation | None:
+    """Which way ``step`` uses its calibration: :func:`oriented` with the
+    frame its points are declared in and the frame the action reading it
+    takes. ``None`` when the registry does not have the transform."""
+    transform = transforms.get(step.transform) if transforms is not None else None
+    if transform is None:
+        return None
+    have = declared_frame(workflow, step.inputs[0]) if step.inputs else ""
+    want = consumer_frames(workflow, actions).get(step.id) if actions is not None else None
+    return oriented(transform, have, want)
+
+
+def pipeline_notes(workflow: Workflow, *, actions: ActionCatalog | None = None,
+                   transforms: TransformRegistry | None = None) -> list[Issue]:
+    """What validation tells the user besides errors: each ``transform`` step
+    that uses its calibration inverted, e.g. ``tf: 'tf' uses 'cam_to_scan'
+    inverted (scanner:galvo → detector:Camera)``."""
+    notes: list[Issue] = []
+    for step in workflow.steps:
+        if not isinstance(step, Transform) or len(step.inputs) != 1:
+            continue
+        orientation = step_orientation(workflow, step, transforms, actions)
+        if orientation is not None and orientation.inverted:
+            notes.append(Issue(step.id, orientation.note(step.id)))
+    return notes
 
 
 __all__ = [
@@ -416,9 +458,11 @@ __all__ = [
     "SmartPipelineDocument",
     "action_chain",
     "pipeline_kinds",
+    "pipeline_notes",
     "pipeline_settings",
     "ref_kind",
     "source_step_of",
+    "step_orientation",
     "validate_pipeline",
 ]
 

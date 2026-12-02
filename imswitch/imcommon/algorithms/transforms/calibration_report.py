@@ -67,13 +67,20 @@ def describe_transform(transform: SpatialTransform, fit: Any = None, *, axes: Se
     names = list(axes or transform.target_context.extra.get("axes") or ("row", "col"))
     if matrix is not None:
         g = decompose_matrix(matrix)
-        per = f"{unit} per moving px" if unit != "px" else "(reference px per moving px)"
+        source_unit = "µm" if transform.source_units in ("um", "µm") else transform.source_units
+        if source_unit == "px":
+            per = f"{unit} per moving px" if unit != "px" else "(reference px per moving px)"
+        else:
+            per = f"{unit} per {source_unit}"
+        inputs = list(transform.source_context.extra.get("axes") or ()) if source_unit != "px" else []
+        inputs = inputs if len(inputs) == 2 else ["row", "col"]
         lines.append(f"Rotation {g['rotation_deg']:.3f}°, {'MIRRORED' if g['mirror'] else 'not mirrored'}")
         lines.append(f"Scale {g['scale']:.5f} {per} (axes {g['scale_axes'][0]:.5f}, {g['scale_axes'][1]:.5f}; "
                      f"shear {g['shear']:.4f})")
-        lines.append(f"Moving pixel (0, 0) lands at {names[0]} = {g['translation'][0]:.3f}, "
+        origin = "Moving pixel (0, 0)" if source_unit == "px" else f"Moving {inputs[0]} = {inputs[1]} = 0 {source_unit}"
+        lines.append(f"{origin} lands at {names[0]} = {g['translation'][0]:.3f}, "
                      f"{names[1]} = {g['translation'][1]:.3f} {unit}")
-        lines.append(f"Matrix ({names[0]}, {names[1]}) = A @ (row, col) + t:")
+        lines.append(f"Matrix ({names[0]}, {names[1]}) = A @ ({inputs[0]}, {inputs[1]}) + t:")
         lines.extend("  " + "  ".join(f"{v:+12.6f}" for v in row) for row in np.asarray(matrix)[:2])
     else:
         degree = getattr(transform.model, "degree", None)

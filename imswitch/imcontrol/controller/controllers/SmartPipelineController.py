@@ -173,7 +173,7 @@ class SmartPipelineController(ImConWidgetController):
         else:
             self._document = document
             self._issues = self._check(document)
-            self._widget.setSummary(self._summaryOf(document))
+            self._widget.setSummary('\n'.join([self._summaryOf(document), *self._notes(document)]))
         self._widget.setIssues(self._issues)
         self._updateButtons()
         self._onDocumentForRois()
@@ -199,6 +199,15 @@ class SmartPipelineController(ImConWidgetController):
         elif source is not None and not isinstance(source, Live):
             issues.append('a live run needs a live detector source; a recording source replays offline only')
         return issues
+
+    def _notes(self, document):
+        """ What the check says besides problems: a calibration a step uses
+        inverted (``tf: 'tf' uses 'cam_to_scan' inverted (...)``). """
+        try:
+            return [f'Note: {note}' for note in document.notes(actions=self._catalog(),
+                                                                transforms=self._transforms())]
+        except Exception:  # noqa: BLE001 - a note is never a reason not to load
+            return []
 
     @staticmethod
     def _summaryOf(document):
@@ -330,7 +339,7 @@ class SmartPipelineController(ImConWidgetController):
         detectors, the calibrations and the actions, and the recipes. """
         detectors = list(self._master.detectorsManager.getAllDeviceNames())
         try:
-            transforms = self._transforms().ids()
+            transforms = self._transforms()
         except ValueError:
             transforms = ()
         positioners = list(self._master.positionersManager.getAllDeviceNames())
@@ -964,7 +973,7 @@ class SmartPipelineController(ImConWidgetController):
     def _preflight(self, document, mode, recorder, saveProblems):
         """ Every check of the arm, as a list the panel shows and the log keeps;
         an ``error`` refuses the arm. Runs on the GUI thread, touches no device. """
-        from imswitch.imcommon.model.smartpipeline import FrameIdentity, Gate, Transform
+        from imswitch.imcommon.model.smartpipeline import FrameIdentity, Gate, Transform, step_orientation
         from imswitch.imcontrol.model.smartpipeline.boxes import transform_record
         from imswitch.imcontrol.model.smartpipeline.calibrations import identity_problems
         from imswitch.imcontrol.model.smartpipeline.catalog import RUN_SCAN
@@ -997,21 +1006,30 @@ class SmartPipelineController(ImConWidgetController):
             if found is None:
                 checks.append(Check(ERROR, 'Calibration', f'{step.transform!r} not found in calibrations/'))
                 continue
+            # The direction the step uses it in: the same decision as validation and the engine.
+            orientation = step_orientation(document.workflow, step, transforms, self._catalog())
+            if orientation is not None and orientation.ok:
+                found = orientation.transform
             transform = transform or found
             record = transform_record(found)
             residual = record.get('residual')
             text = f'{step.transform!r} ({record.get("type") or "?"})' + (
                 f', residual {residual}' if residual is not None else ', no residual recorded')
-            problems = identity_problems(found, FrameIdentity.from_dict(identity) if identity else None)
+            if orientation is not None and orientation.inverted:
+                text += f', used inverted ({orientation.direction})'
+            problems = identity_problems(found, FrameIdentity.from_dict(identity) if identity else None,
+                                         frame=f'detector:{camera}' if camera else None)
             if problems:
-                recorded = getattr(found, 'calibrated_on', None) or {}
+                recorded = (getattr(found, 'calibrated_on', None) or getattr(found, 'target_calibrated_on', None)
+                            or {})
                 checks.append(Check(ERROR, 'Calibration', '; '.join(problems) + ': set the camera ROI/binning to '
                                     f'{recorded.get("shape")} / binning {recorded.get("binning")} / offset '
                                     f'{recorded.get("offset")}, or recalibrate (Hardware > Camera -> scan '
                                     'calibration...)'))
             else:
-                checks.append(Check(OK, 'Calibration', text + (', made on this camera grid'
-                                                               if getattr(found, 'calibrated_on', None) else '')))
+                checks.append(Check(OK, 'Calibration', text + (
+                    ', made on this camera grid' if (getattr(found, 'calibrated_on', None)
+                                                     or getattr(found, 'target_calibrated_on', None)) else '')))
         scanSteps = self._scanSteps(document)
         registry = self._commChannel.controllerRegistry() or {}
         classified = []
@@ -1042,7 +1060,7 @@ class SmartPipelineController(ImConWidgetController):
                     adapter = RunScanAdapter(lambda: registry, None)
                     ranges = adapter._scanner_ranges(panel, axes[:2], params)
                     classified = classify_rois(rois.table(), transform, axes=axes, params=params, steps=steps,
-                                               ranges=ranges)
+                                               ranges=ranges, frame=f'detector:{camera}' if camera else None)
                     checks.extend(roi_checks(classified))
                     dwell = float(params.get('dwell_s') or 0.0) or (
                         float(widget.getSeqTimePar()) if hasattr(widget, 'getSeqTimePar') else None)
@@ -1223,13 +1241,20 @@ class SmartPipelineController(ImConWidgetController):
         archive = EventArchive(recorder.folder, source=source, snapshot=snapshot, pre_frames=_EVENT_PRE_FRAMES,
                                post_frames=_EVENT_POST_FRAMES, region=recorder.region,
                                stage_position=self._stagePosition, report=report, logger=self.__logger)
+        from imswitch.imcommon.model.smartpipeline import step_orientation
+
         records = {}
         for step in document.workflow.steps:
             if isinstance(step, Transform):
                 transform = transforms.get(step.transform)
                 if transform is not None:
                     try:
-                        records[step.id] = transform_record(transform)
+                        orientation = step_orientation(document.workflow, step, transforms, self._catalog())
+                        if orientation is not None and orientation.ok:
+                            records[step.id] = transform_record(orientation.transform,
+                                                                inverted=orientation.inverted)
+                        else:
+                            records[step.id] = transform_record(transform)
                     except Exception:
                         records[step.id] = {'id': step.transform}
         identity = getattr(source, 'identity', None)

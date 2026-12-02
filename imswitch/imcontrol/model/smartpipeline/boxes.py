@@ -7,7 +7,9 @@ themselves (the ``roi-dff`` processor writes them in camera pixels, with
 the centroid's convention: pixel centres at integers, the box reaching half
 a pixel beyond its outer pixels).
 
-A ``transform`` step maps the centroids; it maps the boxes too, properly:
+A ``transform`` step maps the centroids; it maps the boxes too, properly
+(in whichever direction the step uses its calibration: the transform given
+here is the one applied, stored or inverted):
 the **four corners** go through the same transform and the box in the new
 frame is their axis-aligned bounding box. For a scale-flip (scale, swap,
 mirror, offset) that is the exact image of the rectangle; for a rotation or a
@@ -32,14 +34,19 @@ def has_boxes(obj) -> bool:
     return all(name in properties for name in BOX_COLUMNS)
 
 
-def transform_record(transform) -> dict:
+def transform_record(transform, *, inverted: bool = False) -> dict:
     """What a log needs to know of a transform: its id, type and, when its
-    record states one, the calibration residual."""
+    record states one, the calibration residual; for a calibration used the
+    other way round (``inverted``), ``"inverted": True`` and the
+    ``direction`` it was applied in, so a run can be reconstructed."""
     try:
         payload = transform.to_dict()
     except Exception:  # noqa: BLE001 - a transform that cannot describe itself
         payload = {}
     record = {"id": str(getattr(transform, "id", "")), "type": str(payload.get("type", ""))}
+    if inverted:
+        record["inverted"] = True
+        record["direction"] = f"{getattr(transform, 'source_frame', '?')} -> {getattr(transform, 'target_frame', '?')}"
     for scope in (payload, *(payload.get(key) for key in ("fit", "quality", "calibration") if isinstance(payload.get(key), dict))):
         for key in RESIDUAL_KEYS:
             if key in scope and scope[key] is not None:

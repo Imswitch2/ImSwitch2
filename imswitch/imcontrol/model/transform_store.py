@@ -15,6 +15,16 @@ pairs), is saved as two files in ``<ImSwitchConfig>/calibrations/``:
   given by the caller; without them the record is saved alone and the
   result says why.
 
+One id serves both directions: the record holds the direction it was
+fitted in (its residuals have that direction's unit), and a pipeline step
+uses it inverted when its points are in the record's target frame
+(:func:`~imswitch.imcommon.model.smartpipeline.transforms.oriented`);
+nothing is saved twice. At save the round-trip error of the inverse is
+measured over the calibrated domain and stored in the record's provenance
+(``"inverse"``: exact, or numerical with the worst round-trip error); an
+older record without it gets it measured when first asked for.
+:func:`list_records` gives both frames (``frames``: ``A ⇄ B``).
+
 Optional extras next to the record: ``<id>_qc.png`` and ``<id>_report.txt``.
 The folder is shared with the laser-power store (``*.calib.json``), which
 neither reader touches, and the pipeline loader does not read
@@ -32,7 +42,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from imswitch.imcommon.algorithms.transforms import SpatialTransform
+from imswitch.imcommon.algorithms.transforms import SpatialTransform, inverse_quality_text
 from imswitch.imcommon.algorithms.transforms import io as transform_io
 
 #: The transform-record subfolder of the calibrations folder.
@@ -110,6 +120,8 @@ def save_record(transform: SpatialTransform, calibration_id: str, folder=None, *
     path = record_path(calibration_id, folder)
     if not overwrite and exists(calibration_id, folder):
         raise CalibrationError(f"calibration {calibration_id!r} exists ({path}); choose another id or overwrite")
+    # How well it can be used the other way round, measured once and kept with it.
+    transform = transform.with_inverse_quality()
     transform_io.save_json(path, transform)
     paths: dict = {"record": path, "notes": []}
     source, target = pipeline_frames(transform, source_frame, target_frame)
@@ -133,6 +145,9 @@ def save_record(transform: SpatialTransform, calibration_id: str, folder=None, *
     if report is not None:
         report_path = path.with_name(f"{name}_report.txt")
         listing = "\n".join(f"{kind}: {value}" for kind, value in paths.items() if kind != "notes")
+        quality = inverse_quality_text(transform.inverse_quality())
+        if quality not in report:
+            report = f"{report}\n{quality}"
         report_path.write_text(f"{report}\n{listing}\nreport: {report_path}\n", encoding="utf-8")
         paths["report"] = report_path
     return paths
@@ -172,8 +187,10 @@ def load_record(calibration, folder=None) -> SpatialTransform:
 
 def list_records(folder=None) -> list[dict]:
     """The saved records, newest first: ``id``, ``path``, ``pipeline``
-    (whether the pipeline can name it), frames and creation time. A file
-    that is not a transform record is listed with its ``error``."""
+    (whether the pipeline can name it), frames (``source_frame``,
+    ``target_frame`` as fitted, and ``frames``: ``"A ⇄ B"``, as it serves
+    both directions), ``inverse`` (its quality line) and creation time. A
+    file that is not a transform record is listed with its ``error``."""
     root = calibrations_root(folder)
     transforms = root / TRANSFORMS_DIRNAME
     out = []
@@ -184,7 +201,9 @@ def list_records(folder=None) -> list[dict]:
         try:
             record = transform_io.load_json(path)
             item.update(source_frame=record.source_frame, target_frame=record.target_frame,
-                        created_at=record.created_at, units=record.units, kind=record.kind)
+                        frames=f"{record.source_frame} ⇄ {record.target_frame}",
+                        created_at=record.created_at, units=record.units, kind=record.kind,
+                        inverse=inverse_quality_text(record.inverse_quality()))
         except Exception as error:  # noqa: BLE001 - listed, not raised
             item["error"] = str(error)
         out.append(item)

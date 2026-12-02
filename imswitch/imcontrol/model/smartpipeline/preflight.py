@@ -36,18 +36,30 @@ def errors(checks) -> list[Check]:
     return [c for c in checks if c.level == ERROR]
 
 
-def classify_rois(rows, transform, *, axes, params, steps, ranges, context=None) -> list[dict]:
+def classify_rois(rows, transform, *, axes, params, steps, ranges, context=None, frame=None,
+                  want=None) -> list[dict]:
     """For each ROI (rows with ``id``, ``centroid`` (row, col) and ``bbox``
     (row0, col0, row1, col1) in camera pixels) what its triggered scan would
     be: ``{"id", "status": ok | clipped | skipped, "reason", "centre_um",
-    "size_um", "pixels"}``."""
-    from imswitch.imcommon.model.smartpipeline import Points, apply_transform
+    "size_um", "pixels"}``. ``frame`` is the frame the ROIs are in
+    (``detector:<camera>``) and ``want`` the one the scan takes: the
+    calibration is used in the direction they need (:func:`oriented`, as
+    the engine does); without ``frame`` (or when no direction fits) the
+    ROIs are taken to be in the transform's source frame."""
+    from imswitch.imcommon.model.smartpipeline import Points, apply_transform, oriented
     from imswitch.imcontrol.model.smartpipeline.boxes import BOX_COLUMNS, box_of_row, map_boxes, plan_box_scan
 
     rows = list(rows)
     if not rows:
         return []
-    source = Points(np.array([row["centroid"] for row in rows], dtype=float), frame=("unknown" if str(transform.source_frame) == "any" else str(transform.source_frame)),
+    orientation = oriented(transform, frame, want)
+    if orientation.ok:
+        transform = orientation.transform
+    else:
+        frame = None   # no direction fits: as before, the ROIs are taken to be in its source frame
+    if frame is None or str(transform.source_frame) != str(frame):
+        frame = "unknown" if str(transform.source_frame) == "any" else str(transform.source_frame)
+    source = Points(np.array([row["centroid"] for row in rows], dtype=float), frame=str(frame),
                     properties={key: np.array([row["bbox"][i] for row in rows], dtype=float)
                                 for i, key in enumerate(BOX_COLUMNS)})
     context = dict(context or {})
