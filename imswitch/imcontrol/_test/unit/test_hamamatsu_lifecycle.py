@@ -550,6 +550,8 @@ def test_settings_from_another_thread_are_refused_while_replacing(monkeypatch):
     ({'cameraSerialNumber': '00123'}, 1, 1),
     ({'cameraModel': 'Model-A', 'cameraSerialNumber': '00123'}, 1, 1),
     ({'cameraModel': 'wrong'}, 0, 1),
+    ({'cameraSerialNumber': 'wrong'}, 0, 1),
+    ({'cameraModel': 'Model-B', 'cameraSerialNumber': '00123'}, 0, 1),
 ])
 def test_hamamatsu_startup_identity_selection(monkeypatch, selectors, expected, enumerate_calls):
     from imswitch.imcontrol.model.interfaces import hamamatsu
@@ -616,31 +618,11 @@ def test_hamamatsu_identity_query_error_falls_back_then_mock_if_open_fails(monke
     monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', fail_enumeration)
     monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', fail_open)
     info = _info(camera_id=1)
-    info.managerProperties['cameraModel'] = 'A'
+    info.managerProperties['cameraSerialNumber'] = '001'
     manager = HamamatsuManager(info, 'Orca')
     try:
         assert opened == [1]
         assert isinstance(manager._camera, MockHamamatsu)
-        assert manager.runtimeMode is DeviceRuntimeMode.MOCK
-    finally:
-        manager.close()
-
-
-def test_a_serial_that_cannot_be_checked_does_not_open_the_camera_at_the_index(monkeypatch):
-    from imswitch.imcontrol.model.interfaces import hamamatsu
-    opened = []
-
-    def fail_enumeration():
-        raise RuntimeError('identity query unavailable')
-
-    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', fail_enumeration)
-    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR',
-                        lambda index: opened.append(index) or _FakeCamera('test'))
-    info = _info(camera_id=1)
-    info.managerProperties['cameraSerialNumber'] = '001'
-    manager = HamamatsuManager(info, 'Orca')
-    try:
-        assert opened == []
         assert manager.runtimeMode is DeviceRuntimeMode.MOCK
     finally:
         manager.close()
@@ -671,7 +653,7 @@ def test_hamamatsu_explicit_mock_bypasses_identity_selection(monkeypatch):
     ({'cameraListIndex': '1'}, 1, 'Camera list index'),
     ({'cameraListIndex': '', 'cameraModel': 'B'}, 1, 'Model'),
     ({'cameraListIndex': None, 'cameraSerialNumber': '002'}, 1, 'Serial number'),
-    ({'cameraListIndex': 0, 'cameraModel': 'wrong'}, 0, 'Camera list index (fallback)'),
+    ({'cameraListIndex': 0, 'cameraSerialNumber': 'wrong'}, 0, 'Camera list index (fallback)'),
 ])
 def test_hamamatsu_selection_and_cached_hardware_details(monkeypatch, selectors, expected_index, method):
     from imswitch.imcontrol.model.interfaces import hamamatsu
@@ -772,7 +754,7 @@ def test_hamamatsu_reconnect_updates_status_and_clears_identity_on_failure(monke
         assert not manager.getDeviceLifecycle().reconnect().success
         assert manager.runtimeMode is DeviceRuntimeMode.MOCK
         assert 'DCAM list index:' not in manager.connectionStatusDetails
-        assert 'not used in place of a configured cameraSerialNumber' in manager.connectionStatusDetails
+        assert 'no fallback cameraListIndex configured' in manager.connectionStatusDetails
         assert manager.currentCameraIdentity is None
     finally:
         manager.close()
@@ -846,29 +828,212 @@ def test_shared_service_requires_confirmation_and_publishes_group(monkeypatch):
     assert tuple(d.name for d in result.affected_device_ids) == ('A', 'B')
 
 
-@pytest.mark.parametrize('selectors', [
-    {'cameraListIndex': 0, 'cameraSerialNumber': 'wrong'},
-    {'cameraListIndex': 0, 'cameraModel': 'A', 'cameraSerialNumber': 'wrong'},
-])
-def test_a_configured_serial_that_is_not_found_never_opens_the_camera_at_the_index(
-        monkeypatch, selectors):
-    """The camera at the index may be another one: its frames would be
-    recorded under this detector's name."""
-    from imswitch.imcontrol.model.interfaces import hamamatsu
+# ---- a configured serial that is not found: the index fallback and its warning
+def _id_camera(model, camera_id, index=0):
+    cam = _FakeCamera(model)
+    cam.camera_id, cam.camera_identifier = index, camera_id
+    return cam
 
+
+def _serial_world(monkeypatch, inventory):
+    from imswitch.imcontrol.model.interfaces import hamamatsu
     opened = []
-    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities',
-                        lambda: [(0, 'A', 'S/N: 001'), (1, 'B', 'S/N: 002')])
-    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR',
-                        lambda index: opened.append(index) or _FakeCamera('A'))
-    info = _info()
-    info.managerProperties.update(selectors)
-    manager = HamamatsuManager(info, 'Orca')
+
+    def open_camera(index):
+        opened.append(index)
+        row = next(r for r in inventory if r[0] == index)
+        return _id_camera(row[1], row[2] or None, index)
+
+    monkeypatch.setattr(hamamatsu, 'enumerateCameraIdentities', lambda: list(inventory))
+    monkeypatch.setattr(hamamatsu, 'HamamatsuCameraMR', open_camera)
+    return opened
+
+
+def _serial_manager(serial, *, index=1, model=None, name='Orca'):
+    info = _info(camera_id=index)
+    info.managerProperties['cameraSerialNumber'] = serial
+    if model:
+        info.managerProperties['cameraModel'] = model
+    return HamamatsuManager(info, name)
+
+
+_INVENTORY = [(0, 'Model-A', 'S/N: 001'), (1, 'Model-B', 'S/N: 002')]
+
+
+def _warnings(caplog):
+    import logging
+    # The logger prefixes "[HamamatsuManager -> <name>] "; the text is what follows.
+    return [r.getMessage().split('] ', 1)[-1] for r in caplog.records
+            if r.levelno == logging.WARNING and 'serial' in r.getMessage()]
+
+
+@pytest.fixture
+def imswitch_log(caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    yield caplog
+
+
+def test_startup_falls_back_to_the_index_and_warns_in_plain_words(monkeypatch, imswitch_log):
+    opened = _serial_world(monkeypatch, _INVENTORY)
+    manager = _serial_manager('009', index=1, model='Model-B')
     try:
-        assert opened == []
-        assert manager.runtimeMode is DeviceRuntimeMode.MOCK
-        assert manager.currentCameraIdentity is None
-        assert 'not used in place of a configured' in manager.connectionStatusDetails
+        assert opened == [1]                      # #107's fallback is back
+        assert manager.runtimeMode is DeviceRuntimeMode.REAL
+        warnings = _warnings(imswitch_log)
+        assert len(warnings) == 1
+        text = warnings[0]
+        for part in ("'Orca'", "serial '009'", "model 'Model-B'", 'was not found',
+                     'DCAM list index 1', 'model Model-B', 'serial S/N: 002',
+                     "recorded under the name 'Orca'", 'cameraSerialNumber',
+                     'hamamatsu_cam_order.py', 'power and cable'):
+            assert part in text, part
+        assert manager.connectionStatusWarning == text
     finally:
         manager.close()
 
+
+def test_the_warning_is_part_of_the_status_and_the_detector_stays_usable(monkeypatch):
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.devices import (
+        DeviceSupervisor, device_usable, formatStartupReport, startupIssues,
+        startupNoticeText,
+    )
+    from imswitch.imcontrol.model.managers.MultiManager import MultiManager
+    _serial_world(monkeypatch, _INVENTORY)
+    manager = _serial_manager('009')
+
+    class _Multi(MultiManager):
+        def __init__(self):
+            super().__init__({}, 'detectors')
+
+    multi = _Multi()
+    multi._subManagers['Orca'] = manager
+    try:
+        assert device_usable(manager)
+        assert manager.connectionState is DeviceConnectionState.CONNECTED
+        assert manager.runtimeMode is DeviceRuntimeMode.REAL
+        statuses = DeviceSupervisor(SimpleNamespace(detectorsManager=multi)).getHardwareStatuses()
+        assert [s.warning for s in statuses] == [manager.connectionStatusWarning]
+        issues = startupIssues(statuses)
+        assert [(i.name, i.state) for i in issues] == [('Orca', 'warning')]
+        line = formatStartupReport(issues)
+        assert 'Orca (detector): warning' in line and "serial '009'" in line
+        notice = startupNoticeText(issues)
+        assert '1 running with a WARNING (Orca)' in notice
+        assert 'MOCK' not in notice and 'not connected' not in notice
+        from imswitch.imcontrol.view.widgets.HardwareStatusWidget import _health, _StatusRow
+        assert _health(_StatusRow.forHardware(statuses[0])) == 'warning'
+    finally:
+        manager.close()
+
+
+def test_no_warning_when_the_serial_is_found(monkeypatch, imswitch_log):
+    _serial_world(monkeypatch, _INVENTORY)
+    manager = _serial_manager('S/N: 002', index=0)
+    try:
+        assert manager.currentCameraIdentity.index == 1
+        assert _warnings(imswitch_log) == []
+        assert manager.connectionStatusWarning is None
+        assert manager.recordingAttributes == {
+            'Camera list index': 1, 'Camera serial': 'S/N: 002',
+            'Configured serial': 'S/N: 002', 'Serial mismatch': False}
+    finally:
+        manager.close()
+
+
+def test_driver_without_camera_ids_says_the_serial_could_not_be_checked(monkeypatch, imswitch_log):
+    _serial_world(monkeypatch, [(0, 'Model-A', ''), (1, 'Model-B', '')])
+    manager = _serial_manager('009')
+    try:
+        text, = _warnings(imswitch_log)
+        assert 'reports no camera IDs, so the serial could not be checked' in text
+        assert 'serial not reported by the driver' in text
+        assert 'was not found' not in text
+        assert manager.connectionStatusWarning == text
+        assert manager.recordingAttributes['Camera serial'] == ''
+        assert manager.recordingAttributes['Serial mismatch'] is True
+    finally:
+        manager.close()
+
+
+def test_recording_metadata_names_the_camera_that_was_opened(monkeypatch):
+    _serial_world(monkeypatch, _INVENTORY)
+    manager = _serial_manager('009', index=1)
+    try:
+        assert manager.recordingAttributes == {
+            'Camera list index': 1, 'Camera serial': 'S/N: 002',
+            'Configured serial': '009', 'Serial mismatch': True}
+    finally:
+        manager.close()
+    # Without a configured serial the opened camera is still recorded.
+    info = _info(camera_id=0)
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert manager.recordingAttributes == {
+            'Camera list index': 0, 'Camera serial': 'S/N: 001'}
+    finally:
+        manager.close()
+    mock = HamamatsuManager(_info(camera_id='mock'), 'Orca')
+    try:
+        assert mock.recordingAttributes == {'Camera serial': 'mock'}
+    finally:
+        mock.close()
+
+
+def test_every_reconnect_that_falls_back_warns_again_and_a_match_clears_it(monkeypatch, imswitch_log):
+    inventory = list(_INVENTORY)
+    opened = _serial_world(monkeypatch, inventory)
+    manager = _serial_manager('S/N: 001', index=1)
+    manager._bindDetectorLifecycleHost(_LifecycleHost(), 'Orca')
+    try:
+        assert _warnings(imswitch_log) == [] and manager.connectionStatusWarning is None
+        inventory[:] = [(0, 'Model-B', 'S/N: 002'), (1, 'Model-C', 'S/N: 003')]   # 001 is gone
+        result = manager.getDeviceLifecycle().reconnect()
+        assert result.success and opened[-1] == 1
+        text, = _warnings(imswitch_log)
+        assert "serial 'S/N: 001'" in text and 'DCAM list index 1' in text and 'serial S/N: 003' in text
+        assert manager.connectionStatusWarning == text
+        assert manager.recordingAttributes['Serial mismatch'] is True
+        inventory[:] = list(_INVENTORY)                                           # plugged in again
+        assert manager.getDeviceLifecycle().reconnect().success
+        assert manager.connectionStatusWarning is None
+        assert manager.recordingAttributes['Serial mismatch'] is False
+        assert len(_warnings(imswitch_log)) == 1
+    finally:
+        manager.close()
+
+
+def test_shared_reconnect_falls_back_to_the_index_and_warns(monkeypatch, imswitch_log):
+    managers, host, inventory, events = _shared_setup(monkeypatch)
+    managers['A']._cameraSerialSelector = '009'      # not connected; A sits at index 0
+    managers['B']._cameraSerialSelector = 'S/N: 002'
+    result = managers['B'].getDeviceLifecycle().reconnect(confirmed_shared_recovery=True)
+    assert result.success
+    text, = _warnings(imswitch_log)
+    assert "'A'" in text and "serial '009'" in text and 'DCAM list index 0' in text
+    assert 'serial S/N: 001' in text
+    assert managers['A'].connectionStatusWarning == text
+    assert managers['A'].isUsable and managers['A'].runtimeMode is DeviceRuntimeMode.REAL
+    assert managers['B'].connectionStatusWarning is None
+    assert managers['A'].recordingAttributes['Serial mismatch'] is True
+    assert managers['B'].recordingAttributes['Serial mismatch'] is False
+
+
+def test_a_model_only_selection_keeps_its_own_fallback_and_wording(monkeypatch, imswitch_log):
+    import logging
+    opened = _serial_world(monkeypatch, _INVENTORY)
+    info = _info(camera_id=1)
+    info.managerProperties['cameraModel'] = 'wrong'
+    manager = HamamatsuManager(info, 'Orca')
+    try:
+        assert opened == [1]
+        assert manager.connectionStatusWarning is None
+        assert 'Camera list index (fallback)' in manager.connectionStatusDetails
+        records = [r.getMessage() for r in imswitch_log.records if r.levelno == logging.WARNING]
+        assert any('Identity selection failed' in r and 'falling back to configured cameraListIndex' in r
+                   for r in records)
+        assert not any('recorded under the name' in r for r in records)
+        assert 'Serial mismatch' not in manager.recordingAttributes
+    finally:
+        manager.close()

@@ -721,6 +721,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             self.setSharedAttr(dName, _pixelSizeAttr, dManager.pixelSizeUm)
             self.setSharedAttr(dName, _binningAttr, dManager.binning)
             self.setSharedAttr(dName, _ROIAttr, [*dManager.frameStart, *dManager.shape])
+            for attr, value in (getattr(dManager, 'recordingAttributes', None) or {}).items():
+                self.setSharedAttr(dName, attr, value)
 
             for parameterName, parameter in dManager.parameters.items():
                 self.setSharedAttr(dName, parameterName, parameter.value, isDetectorParameter=True)

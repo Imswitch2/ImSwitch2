@@ -147,6 +147,8 @@ class HardwareStatus:
     manager_names: tuple[str, ...] = ()
     components: tuple[HardwareComponentStatus, ...] = ()
     dependencies: tuple[HardwareDependencyStatus, ...] = ()
+    #: Running, but with a fact the user must know (not an error, not a mock).
+    warning: str | None = None
 
 
 @runtime_checkable

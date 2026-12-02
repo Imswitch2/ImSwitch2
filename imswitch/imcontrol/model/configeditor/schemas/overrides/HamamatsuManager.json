@@ -1,7 +1,7 @@
 {
   "properties": {
     "cameraListIndex": {
-      "description": "Optional 0-based DCAM index, used directly, or as fallback when a configured model matches no single camera. Never used in place of a configured serial number that is not found. Leave empty for identity-only selection. Explicit mock strings force simulation.",
+      "description": "Optional 0-based DCAM index, used directly or as fallback if identity matching fails. Leave empty for identity-only selection. Explicit mock strings force simulation.",
       "type": [
         "integer",
         "string",
