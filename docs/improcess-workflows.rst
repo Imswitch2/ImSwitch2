@@ -334,14 +334,14 @@ made. Read it back:
    recordings = source_metadata(read_provenance("results/lapse_out.ome.tif")).values()
    original = max(recordings, key=lambda entry: len(entry.get("via", [])))
    print(original["path"])
-   print(original["attrs"]["Laser:488:Value"], original["attrs"]["ScanStage:axis_step_size"])
+   print(original["attrs"]["Laser:488:Value"], original["attrs"]["ScanStage:axis_step_size"].tolist())
 
 .. walkthrough: python-output
 
 .. code-block:: text
 
    lapse.h5
-   12.5 [0.05 0.05 0.5 ]
+   12.5 [0.05, 0.05, 0.5]
 
 ``source_metadata`` gives one entry per recording. When a result was made from
 a file that was itself saved by ImProcess, that saved file is listed too. The

@@ -74,6 +74,8 @@ def deviceMessages(statuses) -> Tuple[StartupMessage, ...]:
     serial was not found). ``warning`` is optional on a status."""
     messages = []
     for issue in startupIssues(statuses):
+        if issue.state == "warning":
+            continue   # a running device with a warning: the loop below
         if issue.state == "mock":
             text = "running on a MOCK instead of the real device"
         else:

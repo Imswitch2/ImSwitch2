@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     original = max(recordings, key=lambda entry: len(entry.get("via", [])))
     print("step 5: the recording was", Path(original["path"]).name)
     print("        laser 488:", original["attrs"]["Laser:488:Value"], "| scan step sizes:",
-          original["attrs"]["ScanStage:axis_step_size"])
+          original["attrs"]["ScanStage:axis_step_size"].tolist())
     ok = (original["attrs"]["Laser:488:Value"] == RECORDING_ATTRS["Laser:488:Value"]
           and np.allclose(original["attrs"]["ScanStage:axis_step_size"], RECORDING_ATTRS["ScanStage:axis_step_size"]))
     return 0 if ok else 1
