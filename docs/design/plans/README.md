@@ -4,6 +4,9 @@ Integration plans, feature rollouts, and historical "what we were going
 to do" documents.  Some are active, most are historical — kept here so
 the rationale behind the current code stays discoverable.
 
+What is deferred or not yet scheduled, one line each, is in
+[`../BACKLOG.md`](../BACKLOG.md).
+
 ## Index
 
 | File | Status | Topic |
