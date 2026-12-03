@@ -461,11 +461,15 @@ def refine_lattice(image: np.ndarray, lattice: Lattice) -> Lattice:
     fracs = -phases / (2 * np.pi)
     fracs -= np.rint(fracs)
     offset = periodogram.centre + basis @ fracs
+    # Keep the reduced basis of ``lattice`` (order and signs): the refined
+    # vectors are a small perturbation of it, while reducing them again would
+    # let rounding noise in an axis vector flip it to the opposite direction.
+    offset = basis @ (np.linalg.solve(basis, offset) % 1.0)
     return Lattice(
         a1=(float(basis[0, 0]), float(basis[1, 0])),
         a2=(float(basis[0, 1]), float(basis[1, 1])),
         offset=(float(offset[0]), float(offset[1])),
-    ).reduced()
+    )
 
 
 # ------------------------------------------------------------- dispatcher

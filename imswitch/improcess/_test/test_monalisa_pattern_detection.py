@@ -121,6 +121,21 @@ def test_refinement_removes_the_spectral_bin_error_of_the_general_detector():
     assert _worst_error(detection.lattice, truth, shape) < 0.05
 
 
+def test_refinement_keeps_the_orientation_of_the_detected_basis():
+    """Refinement leaves an axis vector with a rounding-sized off-axis part;
+    reducing the basis again used to flip it to the opposite direction and
+    reorder the pair."""
+    yy, xx = np.indices((128, 160))
+    image = np.cos(np.pi * (xx - 3.4) / 11.0) ** 6 * np.cos(np.pi * (yy - 6.1) / 13.0) ** 6
+    coarse = detect_lattice(image)
+    refined = refine_lattice(image, coarse)
+    for before, after in zip(coarse._vectors(), refined._vectors()):
+        cosine = np.dot(before, after) / (np.linalg.norm(before) * np.linalg.norm(after))
+        assert cosine > 0.999
+    np.testing.assert_allclose(refined.matrix, [[11.0, 0.0], [0.0, 13.0]], atol=2e-3)
+    assert refined.contains_point(3.4, 6.1, tol=0.001)
+
+
 def _cell_specimen(x, y):
     """Smooth structure with a diagonal ripple, clipped at zero like a cell."""
     field = np.sin(x / 37.0) * np.cos(y / 53.0) + 0.3 * np.sin((x + y) / 9.0)
