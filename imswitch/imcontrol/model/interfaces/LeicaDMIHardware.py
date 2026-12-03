@@ -7,6 +7,7 @@ _PRIVATE_MODULE_NAME = "imswitch.imcontrol.model.interfaces.LeicaDMIHardware_pri
 _PRIVATE_CLASS_NAME = "RealLeicaDMIHardware"
 _CACHE_LOCK = threading.RLock()
 _HARDWARE_CACHE = weakref.WeakKeyDictionary()
+_FAILED_INITIALIZATIONS = weakref.WeakKeyDictionary()
 
 
 def createLeicaDMIHardware(rs232Manager, *, managerProperties=None, logger=None):
@@ -28,7 +29,8 @@ def createLeicaDMIHardware(rs232Manager, *, managerProperties=None, logger=None)
     with _CACHE_LOCK:
         hardware = _HARDWARE_CACHE.get(rs232Manager)
         if hardware is not None:
-            _configureHardware(hardware, managerProperties, logger)
+            if _isConnected(hardware):
+                _configureHardware(hardware, managerProperties, logger)
             if _isConnected(hardware):
                 return hardware
 
@@ -39,6 +41,10 @@ def createLeicaDMIHardware(rs232Manager, *, managerProperties=None, logger=None)
             )
             return None
 
+        if rs232Manager in _FAILED_INITIALIZATIONS:
+            _log(logger, "warning", "Leica DMI startup previously failed; reconnect the transport before retrying.")
+            return None
+
         try:
             hardware = privateClass(
                 rs232Manager,
@@ -46,6 +52,7 @@ def createLeicaDMIHardware(rs232Manager, *, managerProperties=None, logger=None)
                 logger=logger,
             )
         except Exception as exc:
+            _FAILED_INITIALIZATIONS[rs232Manager] = str(exc)
             _log(
                 logger,
                 "error",
@@ -55,6 +62,7 @@ def createLeicaDMIHardware(rs232Manager, *, managerProperties=None, logger=None)
             return None
 
         if not _isConnected(hardware):
+            _FAILED_INITIALIZATIONS[rs232Manager] = "Leica probe failed"
             _log(
                 logger,
                 "error",
@@ -85,6 +93,8 @@ def reconnectLeicaDMIHardware(
         hardware = _HARDWARE_CACHE.get(rs232Manager)
 
         if hardware is None:
+            # This entry point is called only after a real transport reopen.
+            _FAILED_INITIALIZATIONS.pop(rs232Manager, None)
             hardware = createLeicaDMIHardware(
                 rs232Manager,
                 managerProperties=configurations[0],
@@ -117,6 +127,8 @@ def reconnectLeicaDMIHardware(
 
         for config in remaining:
             _configureHardware(hardware, config, logger)
+            if not _isConnected(hardware):
+                return None
         return hardware
 
 
