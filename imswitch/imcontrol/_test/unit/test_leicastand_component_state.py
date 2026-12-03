@@ -88,6 +88,7 @@ def controller(mock_manager, mock_widget):
         "_finishSetFluoMode",
         "_performCSModeTransition",
         "setCSMode",
+        "getLeicaCubeNames", "getLeicaCube", "setLeicaCube",
         "setCubeByName",
         "setPortSideByName",
     )
@@ -768,3 +769,79 @@ def test_port_only_startup_restore_does_not_modify_remembered_cube(controller, m
     assert controller._current_port_side == 'Right'
     assert controller._last_selected_fluo_cube_name == 'FITC'
     mock_manager.setCube.assert_not_called()
+
+
+# Direct scripting API: the same cube-only path, without a Setup Mode load.
+
+def test_cube_api_exports_use_ui_thread():
+    for name in ('getLeicaCubeNames', 'getLeicaCube', 'setLeicaCube'):
+        method = getattr(LeicaStandController, name)
+        assert method._APIExport and method._APIRunOnUIThread
+
+
+def test_cube_api_getters_are_cached_and_exclude_brightfield(controller, mock_manager):
+    assert controller.getLeicaCubeNames() == ['DAPI', 'FITC']
+    assert controller.getLeicaCube() == 'FITC'
+    controller._current_mode = 'CS'
+    assert controller.getLeicaCube() == 'FITC'
+    assert not mock_manager.mock_calls
+    del controller._cube_slot_to_name
+    assert controller.getLeicaCubeNames() == []
+    assert controller.getLeicaCube() is None
+
+
+@pytest.mark.parametrize('shutter_on', [True, False])
+def test_cube_api_waits_and_preserves_port_mode_and_shutter(controller, mock_manager, shutter_on):
+    from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+
+    controller._current_port_side = 'Right'
+    controller._settling = LeicaSettlingPreferences(delay_ms=1250)
+    mock_manager.getILshutter.return_value = int(shutter_on)
+    events = _hardware_events(mock_manager)
+    controller._sleepPumpingEvents = lambda seconds: events.append(('wait', seconds))
+    controller.setLeicaCube('DAPI')
+    expected = [('setCube', 1), ('wait', 1.25)]
+    if shutter_on:
+        expected.append(('setILshutter', 1))
+    assert events == expected
+    assert controller.getLeicaCube() == 'DAPI'
+    assert controller._current_port_side == 'Right'
+    assert controller._current_mode == 'FLUO'
+    controller._widget.setCurrentCube.assert_called_once_with('DAPI')
+    mock_manager.getCube.assert_not_called()
+
+
+@pytest.mark.parametrize('name', ['unknown', 'EMP_BF'])
+def test_cube_api_rejects_invalid_names(controller, mock_manager, name):
+    with pytest.raises(ValueError, match='Unknown fluorescence cube'):
+        controller.setLeicaCube(name)
+    mock_manager.setCube.assert_not_called()
+
+
+@pytest.mark.parametrize('condition', ['CS', 'disconnected', 'no_manager'])
+def test_cube_api_refuses_unavailable_stand_or_wrong_mode(controller, mock_manager, condition):
+    if condition == 'CS':
+        controller._current_mode = 'CS'
+    elif condition == 'disconnected':
+        mock_manager.isConnected.return_value = False
+    else:
+        controller._manager = None
+    with pytest.raises(RuntimeError, match='FLUO|not connected'):
+        controller.setLeicaCube('DAPI')
+    mock_manager.setCube.assert_not_called()
+    assert controller.getLeicaCube() == 'FITC'
+
+
+@pytest.mark.parametrize('method', ['setCube', 'setILshutter'])
+def test_cube_api_propagates_hardware_failure(controller, mock_manager, method):
+    mock_manager.getILshutter.return_value = 1
+    getattr(mock_manager, method).side_effect = RuntimeError('hardware failure')
+    with pytest.raises(RuntimeError, match='hardware failure'):
+        controller.setLeicaCube('DAPI')
+
+
+def test_cube_api_reports_superseded_settling(controller, mock_manager):
+    controller._sleepPumpingEvents = lambda _: controller._cancelPendingSettling()
+    with pytest.raises(RuntimeError, match='superseded'):
+        controller.setLeicaCube('DAPI')
+    mock_manager.setILshutter.assert_not_called()

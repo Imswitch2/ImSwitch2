@@ -6,7 +6,7 @@ from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
 )
 
 from qtpy import QtCore
-from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.controller.basecontrollers import (
     ComponentStateApplyMode,
@@ -662,6 +662,38 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         self._last_selected_fluo_cube_name = cube_name
         self._widget.setCurrentCube(cube_name)
         self._settleMovement( blocking=wait, restore_shutter=shutter_was_on)
+
+    @APIExport(runOnUIThread=True)
+    def getLeicaCubeNames(self) -> list[str]:
+        """List configured fluorescence cube names in slot order, excluding EMP_BF.
+        Returns an empty list if no stand manager was initialized."""
+        return [name for _, name in sorted(getattr(self, '_cube_slot_to_name', {}).items())
+                if name != 'EMP_BF']
+
+    @APIExport(runOnUIThread=True)
+    def getLeicaCube(self) -> str | None:
+        """Return the remembered fluorescence cube selection, or None if unknown.
+        This is not hardware readback; in CS mode it is the selection for FLUO."""
+        name = self._last_selected_fluo_cube_name
+        return name if name in self.getLeicaCubeNames() else None
+
+    @APIExport(runOnUIThread=True)
+    def setLeicaCube(self, cubeName: str) -> None:
+        """Switch only the fluorescence cube, preserving the port and mode.
+        Requires a connected stand in FLUO mode. Waits for the configured
+        settling delay and existing shutter restoration before returning.
+        Raises on invalid names, disconnected hardware or transition failure.
+        Laser settings are unchanged; manage excitation separately."""
+        if self._manager is None or not self._manager.isConnected():
+            raise RuntimeError('Leica stand is not connected')
+        if cubeName not in self.getLeicaCubeNames():
+            raise ValueError(f'Unknown fluorescence cube {cubeName!r}')
+        try:
+            self._applyFluoConfiguration(cubeName, self._current_port_side,
+                                         wait=True, setPort=False)
+        except Exception as error:
+            self._setSettlingStatus(f'Leica cube change failed: {error}', error=True)
+            raise
 
     def setCubeByName(self, cube_name):
         if cube_name not in self._cube_name_to_slot or cube_name == 'EMP_BF':

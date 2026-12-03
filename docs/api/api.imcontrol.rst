@@ -340,6 +340,20 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
+   .. method:: getLeicaCube() -> Optional[str]
+
+      Return the remembered fluorescence cube selection, or None if unknown.
+      This is not hardware readback; in CS mode it is the selection for FLUO.
+
+      Needs *LeicaStand* in ``availableWidgets``.
+
+   .. method:: getLeicaCubeNames() -> list[str]
+
+      List configured fluorescence cube names in slot order, excluding EMP_BF.
+      Returns an empty list if no stand manager was initialized.
+
+      Needs *LeicaStand* in ``availableWidgets``.
+
    .. method:: getLiveFrame(detectorName: Optional[str] = None) -> numpy.ndarray
 
       Returns the newest frame of a detector as a NumPy array
@@ -927,6 +941,16 @@ api.imcontrol
       Set the live value of a laser (legacy API).
 
       Needs *Laser* in ``availableWidgets``.
+
+   .. method:: setLeicaCube(cubeName: str) -> None
+
+      Switch only the fluorescence cube, preserving the port and mode.
+      Requires a connected stand in FLUO mode. Waits for the configured
+      settling delay and existing shutter restoration before returning.
+      Raises on invalid names, disconnected hardware or transition failure.
+      Laser settings are unchanged; manage excitation separately.
+
+      Needs *LeicaStand* in ``availableWidgets``.
 
    .. method:: setLiveViewActive(active: bool) -> None
 
