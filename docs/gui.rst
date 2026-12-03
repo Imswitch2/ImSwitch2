@@ -717,6 +717,52 @@ when an older setup file loads, with a log line asking for the edit.
   fit of the acquisition that produced it, not the table's current state.
   A frame the card never closed, or one with dropped tags, is marked
   ``FRAME INVALID`` in the footer and ``frame_valid = False`` in the file.
+  Without *Keep histograms* the file has no per-pixel histograms (no
+  ``cube_counts``): the panel's runs do not keep them.
+
+.. _lifetime-keep-histograms:
+
+* **Keep histograms (per-pixel)** (off by default, remembered with the
+  panel's other settings) -- keeps the per-pixel TCSPC histograms (the
+  cube) of the **last** Run once / Live result in RAM, so **Save** writes
+  them too (``time_resolved/cube_counts``, the card's integer counts).
+
+  - *Which detectors*: every time-resolved detector of the setup that takes
+    part in scans (its ``enabled`` parameter), not only the selected one:
+    with the box ticked, Run once and Live run them all in one scan, each
+    with its own product session and its own fit settings (the same
+    workflow as ``time_resolved_detector_names`` in a script). Switching
+    the detector, and **Show all detectors**, keep the cubes.
+  - *Which scans*: only this panel's **Run once** and **Live**. A scan
+    started from the Scan panel is *not* kept: keeping it would need a
+    product session armed for a scan the panel did not start -- before its
+    shape is known (an armed session makes the Swabian backend refuse a
+    z or time scan), in the way of a script that opens its own session
+    meanwhile, and open past the scan's end until the final frame lands.
+    That is the standing session the panel never leaves armed.
+  - *Replaced, never a history*: each finished run replaces the previous
+    cubes. In Live only the last completed scan is kept; a frame that came
+    back invalid does not replace a valid kept one (the footer says so),
+    and a stopped or failed run keeps what was kept. With **accumulate**
+    the scans' cubes are summed into *one* cube per detector as they
+    arrive (each scan's own is then dropped): unsigned 32-bit counts, as
+    the card delivers them, promoted to 64-bit only if a bin could
+    overflow -- never wrapped.
+  - *Memory*: the tooltip gives the size for the current scan (pixels ×
+    bins × 4 bytes per detector, e.g. ``64 × 64 × 391 bins: 6.1 MiB per
+    detector``); the footer says what is held (``histograms kept: 2
+    detectors, 12.2 MiB``). A run whose cubes would exceed
+    ``memory.keptHistogramsMB`` (2048 MiB by default, **Preferences →
+    Memory limits…**) is refused before it starts, with the size and the
+    limit (should the size only be known after the scan, cubes above the
+    limit are not kept and the footer says so). While a run is going, the previous cubes stay until replaced.
+    Unticking frees them at once; closing the panel frees them.
+  - *Save*: with the box ticked, the selected detector's kept products,
+    cube included -- or, with **Show all detectors** on, every kept
+    detector's, one set of files each, named
+    ``<name>_<detector>_<HHMMSS>.h5`` with a common run id, exactly what a
+    script's run of several detectors writes (see
+    :ref:`timetagger-what-is-saved`).
 
 .. image:: ./images/auto/LifetimeWidget.png
    :align: center

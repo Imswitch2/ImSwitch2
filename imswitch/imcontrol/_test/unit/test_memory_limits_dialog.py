@@ -36,9 +36,11 @@ def dialog(qapp):
 
 def test_it_shows_what_the_file_holds(dialog):
     dialog.setValues(SimpleNamespace(writerQueueMB=128, perDetectorQueueMB=64,
-                                     processingWorkingSetMB=2048, workflowCacheMB=1000))
+                                     processingWorkingSetMB=2048, workflowCacheMB=1000,
+                                     keptHistogramsMB=300))
     assert dialog.values() == {'writerQueueMB': 128, 'perDetectorQueueMB': 64,
-                               'processingWorkingSetMB': 2048, 'workflowCacheMB': 1000}
+                               'processingWorkingSetMB': 2048, 'workflowCacheMB': 1000,
+                               'keptHistogramsMB': 300}
     assert not dialog.statusLabel.isVisibleTo(dialog)
 
 
@@ -46,7 +48,8 @@ def test_a_value_the_file_cannot_use_shows_the_default_in_force_and_says_so(dial
     dialog.setValues(SimpleNamespace(writerQueueMB='lots', perDetectorQueueMB=64,
                                      processingWorkingSetMB=None))
     assert dialog.values() == {'writerQueueMB': 512, 'perDetectorQueueMB': 64,
-                               'processingWorkingSetMB': 1024, 'workflowCacheMB': 4096}
+                               'processingWorkingSetMB': 1024, 'workflowCacheMB': 4096,
+                               'keptHistogramsMB': 2048}
     assert "'lots'" in dialog.statusLabel.text()
 
 
@@ -55,18 +58,21 @@ def test_restore_defaults_puts_back_the_shipped_numbers(dialog):
                                      processingWorkingSetMB=8))
     dialog.restoreDefaults()
     assert dialog.values() == {'writerQueueMB': 512, 'perDetectorQueueMB': 256,
-                               'processingWorkingSetMB': 1024, 'workflowCacheMB': 4096}
+                               'processingWorkingSetMB': 1024, 'workflowCacheMB': 4096,
+                               'keptHistogramsMB': 2048}
 
 
 def test_save_asks_the_controller_and_does_not_close_by_itself(dialog):
     asked = []
     dialog.sigSaveRequested.connect(asked.append)
     dialog.setValues(SimpleNamespace(writerQueueMB=100, perDetectorQueueMB=50,
-                                     processingWorkingSetMB=900, workflowCacheMB=2000))
+                                     processingWorkingSetMB=900, workflowCacheMB=2000,
+                                     keptHistogramsMB=2048))
     dialog.show()
     dialog.buttons.accepted.emit()
     assert asked == [{'writerQueueMB': 100, 'perDetectorQueueMB': 50,
-                      'processingWorkingSetMB': 900, 'workflowCacheMB': 2000}]
+                      'processingWorkingSetMB': 900, 'workflowCacheMB': 2000,
+                      'keptHistogramsMB': 2048}]
     assert dialog.result() != QtWidgets.QDialog.Accepted
 
 

@@ -51,6 +51,9 @@ def _install_gui_dependency_stubs(*, matplotlib=True):
             self.contrast_limits = kwargs.get('contrast_limits', (0, 1))
             self.contrast_limits_range = self.contrast_limits
             self.protected = kwargs.get('protected', False)
+            # napari layers carry a metadata dict; the live view files a
+            # scan's geometry in it (ImageWidget._setScanGeometry).
+            self.metadata = dict(kwargs.get('metadata') or {})
 
     class _LayerList(list):
         def __init__(self):

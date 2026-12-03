@@ -62,8 +62,9 @@ that bounds memory.
 
 Three limits, each named for what it bounds, each defaulting to today's
 literal. No pooled total, no module shares, no percentages. (A fourth,
-`workflowCacheMB`, was added later for the workflow editor's cache; see the
-end of the table below.)
+`workflowCacheMB`, was added later for the workflow editor's cache, and a
+fifth, `keptHistogramsMB`, for the Lifetime panel's kept FLIM histograms; see
+the end of the table below.)
 
 ```
 writerQueueMB          = 512   # backlog the writer may hold before the
@@ -75,6 +76,8 @@ processingWorkingSetMB = 1024  # working set ImProcess may spend on automatic
                                # work: contrast sampling, the mean preview
 workflowCacheMB        = 4096  # results the workflow editor keeps between
                                # interactive runs (added with editor 2.0)
+keptHistogramsMB       = 2048  # per-pixel TCSPC histograms the Lifetime
+                               # panel keeps from its last run
 ```
 
 | Setting | Replaces | Today's literal |
@@ -83,6 +86,7 @@ workflowCacheMB        = 4096  # results the workflow editor keeps between
 | `perDetectorQueueMB` | `MAX_QUEUED_CONSUMER_BYTES` | 256 MiB, per queue |
 | `processingWorkingSetMB` | `_SAMPLE_WORKING_SET_BYTES`, and bounds `getMeanData` | 256 MiB, preview unbounded; now 1 GiB (see *Decisions*) |
 | `workflowCacheMB` | `DEFAULT_CACHE_BYTES` in `improcess/model/workfloweditor/session.py` | new with the workflow editor 2.0: 4 GiB. Automatic work, not results: least recently used entries go first and cost a re-run; the selected step's and pinned results are exempt, so it is not a hard cap (`improcess-workflow-editor-2.md` §4.5) |
+| `keptHistogramsMB` | nothing (new with *Keep histograms* in the Lifetime panel) | 2 GiB, all detectors together. Results the user asked to keep, not a cache: a run whose cubes would exceed it is refused before it starts, with the size and the limit; nothing is evicted. None of the other four bounds it (they bound queues, automatic ImProcess work and the editor's re-runnable cache) |
 
 The defaults are fixed literals, not fractions of physical RAM: every machine
 starts from the same numbers, a bug report quotes values that mean the same

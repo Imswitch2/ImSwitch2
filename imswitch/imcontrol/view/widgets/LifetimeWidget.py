@@ -27,6 +27,12 @@ GATE_COLOURS = ((255, 90, 90), (90, 160, 255), (90, 210, 120), (240, 190, 60),
                 (200, 110, 230), (90, 220, 220))
 GATE_COLORMAPS = ('red', 'blue', 'green', 'yellow', 'magenta', 'cyan')
 FIT_METHODS = ('moment', 'phasor', 'exp1')
+KEEP_HISTOGRAMS_TOOLTIP = (
+    'Keep the per-pixel TCSPC histograms (the cube) of the last Run once / Live\n'
+    'scan in RAM, for every time-resolved detector that takes part, so Save\n'
+    'writes them too (HDF5 time_resolved/cube_counts). Each Run replaces them;\n'
+    'unticking frees them. Only the runs of this panel: a scan started from\n'
+    'the Scan panel is not kept (that would need a product session left armed).')
 #: "Show all detectors": a colour-blind-friendly cycle (Okabe-Ito) for the
 #: detectors that have no usable default colormap, and the pen colour of the
 #: simple colormap names a detector may carry (``detectorsManager[name].colormap``).
@@ -100,6 +106,9 @@ class LifetimeWidget(Widget):
     sigLiveToggled = QtCore.Signal(bool)
     sigStop = QtCore.Signal()
     sigSave = QtCore.Signal()
+    #: "Keep histograms (per-pixel)": keep the last Run's per-pixel TCSPC
+    #: histograms of every detector in RAM for Save.
+    sigKeepHistogramsToggled = QtCore.Signal(bool)
     sigPileupMapToggled = QtCore.Signal(bool)
     sigTriggerLevelEdited = QtCore.Signal(str, float)  # (role, volts)
     sigGatesChanged = QtCore.Signal()
@@ -437,6 +446,15 @@ class LifetimeWidget(Widget):
         self.saveButton.setToolTip("Save the last products into the Recording widget's folder")
         self.saveButton.clicked.connect(self.sigSave)
         self._footer.addWidget(self.saveButton)
+        self.keepHistogramsCheck = QtWidgets.QCheckBox('Keep histograms (per-pixel)')
+        self.keepHistogramsCheck.setChecked(False)
+        self.keepHistogramsCheck.setToolTip(KEEP_HISTOGRAMS_TOOLTIP)
+        self.keepHistogramsCheck.toggled.connect(self.sigKeepHistogramsToggled)
+        self._footer.addWidget(self.keepHistogramsCheck)
+        #: What the kept histograms hold ("histograms kept: 2 detectors, 12 MiB").
+        self.keptStatusLabel = QtWidgets.QLabel('')
+        self.keptStatusLabel.setStyleSheet('color: grey;')
+        self._footer.addWidget(self.keptStatusLabel)
         self._footer.addStretch()
         self.footerStatus = QtWidgets.QLabel('')
         self.footerStatus.setStyleSheet('color: grey;')
@@ -522,6 +540,7 @@ class LifetimeWidget(Widget):
         self.stopButton.setEnabled(running)
         self.saveButton.setEnabled(not running)
         self.accumulateSpin.setEnabled(not running)
+        self.keepHistogramsCheck.setEnabled(not running)
         if not running and self.liveButton.isChecked():
             self.liveButton.blockSignals(True)
             self.liveButton.setChecked(False)
@@ -531,6 +550,16 @@ class LifetimeWidget(Widget):
     def setFooterStatus(self, text: str, error: bool = False):
         self.footerStatus.setText(text)
         self.footerStatus.setStyleSheet('color: #c33;' if error else 'color: grey;')
+
+    def setKeepHistogramsHint(self, detail: str):
+        """The checkbox's tooltip: what it does, then ``detail`` (the memory
+        it costs for the current scan)."""
+        self.keepHistogramsCheck.setToolTip(
+            KEEP_HISTOGRAMS_TOOLTIP + (f'\n\n{detail}' if detail else ''))
+
+    def setKeptStatus(self, text: str, error: bool = False):
+        self.keptStatusLabel.setText(text)
+        self.keptStatusLabel.setStyleSheet('color: #c33;' if error else 'color: grey;')
 
     def setStatusStrip(self, text: str, warn: bool = False):
         self._statusStrip.setText(text)

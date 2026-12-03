@@ -73,6 +73,12 @@ api.imcontrol
                          - ``z_positioner_name`` (str): name of Z positioner
                          - ``time_resolved_detector_name`` (str): detector implementing
                            the time-resolved contract
+                         - ``time_resolved_detector_names`` (list[str]): several such
+                           detectors (e.g. two FLIM channels on one Time Tagger), by
+                           name in ``facade.time_resolved_detectors``; the
+                           time-resolved workflows run on all of them in one scan and
+                           save one set of files per detector. ``facade.time_resolved``
+                           is the first.
                          - ``hwp_name`` / ``qwp_name`` (str): rotator names
                          - ``hwp_presets`` / ``qwp_presets`` (RotatorPresets)
                          - ``scan_workflow`` / ``scan_done_signal``: optional overrides;

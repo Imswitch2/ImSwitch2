@@ -69,8 +69,8 @@ holds the per-computer settings that are not part of any setup:
 * ``watcher.outputFolder``: the folder the **Watcher** panel starts on
   (default ``ImSwitchConfig/scripts``)
 * ``memory.writerQueueMB`` (512), ``memory.perDetectorQueueMB`` (256),
-  ``memory.processingWorkingSetMB`` (1024) and ``memory.workflowCacheMB``
-  (4096): memory limits in MiB, editable with **Preferences → Memory
+  ``memory.processingWorkingSetMB`` (1024), ``memory.workflowCacheMB``
+  (4096) and ``memory.keptHistogramsMB`` (2048): memory limits in MiB, editable with **Preferences → Memory
   limits…** (see :ref:`improcess-memory-limits`)
 
 .. tip::

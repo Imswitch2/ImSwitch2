@@ -41,6 +41,7 @@ The tutorials are ordered so you only switch when a new block begins:
 | scanning 06-08 | `hamamatsu_mock_scan_setup.json` | a camera triggered by a scan |
 | timetagger 01-13 | `galvo_flim_mock_scan_setup.json` | the same as scanning 05, plus a simulated Swabian Time Tagger with a FLIM detector |
 | timetagger 14 | `galvo_two_apd_counting_mock_setup.json` | the same, with two counting detectors on one simulated Time Tagger and no laser sync |
+| timetagger 15 | `galvo_two_colour_flim_mock_setup.json` | the same as timetagger 01-13, with two FLIM detectors (two inputs, one laser sync) on one simulated Time Tagger |
 | measurement 01 | `example_no_hardware.json` | two waveplates in front of a polarimeter |
 
 ## Running a tutorial
@@ -111,11 +112,12 @@ back, delete your copy and restart ImSwitch.
 | 12 | `12_gated_sted.py` | `galvo_flim_mock_scan_setup.json` | `GatedSTEDWorkflow` with a peak-relative preset from `gate_presets/`; the late/early ratio; `sted_pulse_delay()` |
 | 13 | `13_tau_sted.py` | `galvo_flim_mock_scan_setup.json` | `TauSTEDWorkflow`: the per-pixel lifetime image and what the products carry |
 | 14 | `14_several_detectors_on_one_card.py` | `galvo_two_apd_counting_mock_setup.json` | the `inputs` block; a level per detector input; two counting detectors, one scan, one card: is each image from its own input? |
+| 15 | `15_two_detectors_one_scan.py` | `galvo_two_colour_flim_mock_setup.json` | `buildWorkflowFacade(time_resolved_detector_names=...)`: two FLIM detectors, one scan, both cubes saved (one file per detector, a common run id), read back with `load_run()` |
 
 `timetagger/gate_presets/*.json` are the gate presets tutorial 12 and the
 Lifetime widget share (peak-relative gates and a ratio).
 `timetagger/timetagger_helpers.py` finds the card and the FLIM detector,
-prints tables, and (for 07 to 13) loads `timetagger/scan_params/flim_scan_64px.json`
+prints tables, and (for 07 to 13 and 15) loads `timetagger/scan_params/flim_scan_64px.json`
 into the Scan widget, switches the FLIM detector's `enabled` parameter so
 the APD can image while the card stays free, and starts a scan without
 waiting so a measurement can run during it. Every measurement that could

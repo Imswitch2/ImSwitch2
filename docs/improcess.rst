@@ -2857,7 +2857,7 @@ How much RAM ImSwitch2 may spend on buffering and on automatic work is a
 property of the computer, so it lives in the per-machine options file
 ``imcontrol_options.json`` (under the user config directory) rather than in
 the setup file, which travels between machines. The ``memory`` group holds
-four limits in MiB, each named for the one thing it bounds; the values
+five limits in MiB, each named for the one thing it bounds; the values
 shown are the defaults. Edit them in ImControl under **Preferences → Memory
 limits…**, which saves this file and applies the new limits at once, or edit
 the file by hand and restart::
@@ -2868,7 +2868,8 @@ the file by hand and restart::
             "writerQueueMB": 512,
             "perDetectorQueueMB": 256,
             "processingWorkingSetMB": 1024,
-            "workflowCacheMB": 4096
+            "workflowCacheMB": 4096,
+            "keptHistogramsMB": 2048
         }
     }
 
@@ -2910,6 +2911,13 @@ the file by hand and restart::
     is not a hard cap: the selected step's results and pinned ones are kept,
     and a result that reads lazily from its file counts only what it holds
     in memory.
+
+``keptHistogramsMB``
+    The per-pixel TCSPC histograms (cubes) the ImControl Lifetime panel keeps
+    from its last run when **Keep histograms (per-pixel)** is ticked, all
+    detectors together (see :ref:`lifetime-keep-histograms`). A run whose
+    histograms would exceed it is refused before it starts, with the size
+    and this limit in the message.
 
 None of these is a process limit and ImSwitch2 claims none: camera drivers
 allocate their own buffers, datasets and results are as large as the data.
