@@ -278,3 +278,29 @@ def test_experiment_without_roles_or_with_a_missing_mode_does_not_arm(panel, fol
     controller.arm()
     assert controller._run is None and "no setup mode 'scout'" in widget.issuesLabel.text()
     assert get_resource_registry().holder(positioner_key('Mock X')) is None
+
+
+def test_a_calibration_stored_the_other_way_round_behaves_the_same(panel, folders):
+    """cam2stage stored stage -> camera: the pipeline (camera points -> a
+    stage move) loads without a problem, the designer shows both frames,
+    Validate moves to the same place, and the run log names the frames it
+    mapped between (the same record as when stored camera -> stage)."""
+    controller, widget = panel.controller, panel.widget
+    stored = ScaleFlip('cam2stage', CAMERA, STAGE, pixel_size=(0.5, 0.5)).inverse()
+    (folders / 'calibrations' / 'cam2stage.json').write_text(json.dumps(stored.to_dict()), encoding='utf-8')
+    controller.setPipelinePath(_pipeline_file(folders))
+    assert not widget.issuesLabel.isVisible() or widget.issuesLabel.text() == ''
+    assert 'inverted' not in widget.summaryLabel.text()
+    labels = controller.designerCatalog().step('transform').attribute('transform').option_labels
+    assert 'cam2stage (stage:Mock XY ⇄ detector:Camera)' in labels
+    widget.setMode('validate')
+    controller.arm()
+    run = controller._run
+    assert run is not None and run.state == RUNNING, widget.issuesLabel.text()
+    panel.commChannel.sigUpdateImage.emit('Camera', _frame(20, 20), False, [0.1, 0.1], True)
+    _waitFor(lambda: len(run.log.events('would', step='mv')) == 1)
+    assert '(y=10.000, x=10.000)' in run.log.events('would', step='mv')[0].detail['message']
+    [frames] = run.log.events('transform-frames', step='tf')
+    assert (frames.detail['from'], frames.detail['to']) == (CAMERA, STAGE)
+    controller.stop()
+    _waitFor(lambda: run.state == STOPPED)

@@ -429,9 +429,7 @@ class TransformCalibrationController(ImConWidgetController):
             swept = fast_axis if fast_axis is not None else self._fastAxisSwept(probe)
         summary = bc.summarize_recording(path, kind, chosen, fast_axis_swept=swept)
         warnings = list(summary.warnings)
-        if role == "source" and kind == "scan":
-            warnings.append(f"{summary.detector} is a scan detector: the transform maps Moving pixels, so the "
-                            "camera recording usually goes here and the scan recording under Reference")
+        # A scan in either slot is fine: as Moving it is the same calibration fitted the other way round.
         source = CalibrationSource(
             image=summary.recording.image, name=f"{path.name} ({summary.detector})", path=path,
             lines=list(summary.lines), warnings=warnings, detectors=list(summary.detectors),
@@ -510,12 +508,17 @@ class TransformCalibrationController(ImConWidgetController):
         first, second = summary(moving), summary(reference)
         if first is None and second is None:
             return []
-        identity = self._currentCameraIdentity(first.detector) if first is not None and first.context else None
-        warnings = bc.compare_summaries(first, second, running_setup_hash=self._runningSetupHash(),
+        # Which file is the camera and which the scan, whichever slot each is in.
+        camera, scan = first, second
+        if (first is not None and first.role == "scan") or (second is not None and second.role == "camera"
+                                                              and (first is None or first.role != "camera")):
+            camera, scan = second, first
+        identity = self._currentCameraIdentity(camera.detector) if camera is not None and camera.context else None
+        warnings = bc.compare_summaries(camera, scan, running_setup_hash=self._runningSetupHash(),
                                         current_camera_identity=identity)
         if first is not None and second is not None and first.role == second.role == "camera":
-            warnings.append("both are camera recordings: the result maps pixels to pixels. For a camera -> "
-                            "scan calibration pick the APD scan recording as Reference")
+            warnings.append("both are camera recordings: the result maps pixels to pixels. For a camera <-> "
+                            "scan calibration load the APD scan recording in one of the two slots")
         return warnings
 
     def closeEvent(self):

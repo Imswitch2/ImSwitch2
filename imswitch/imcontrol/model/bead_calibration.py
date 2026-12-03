@@ -401,12 +401,34 @@ class BeadCalibration:
                  f"geometry {json.dumps(self.scan_geometry['axes'])}",
                  self.registration.report()]
         lines += [f"NOTE: {n}" for n in self.notes]
+        from imswitch.imcommon.algorithms.transforms import inverse_quality_text
+
+        lines.append(self.transform.directions_text())
+        lines.append(inverse_quality_text(self.transform.inverse_quality()))
         a0, a1 = self.registration.target_axes
         lines.append(f"use in a pipeline: transform '{self.calibration_id}', then run-scan with axes "
                      f"[\"{a0}\", \"{a1}\"] (the output columns are {a0}, {a1} in um: Advanced scan centres)")
+        lines.append(f"the same id works from either side: a step whose points are in "
+                     f"{self.transform.target_frame} gets {self.transform.source_frame} coordinates")
         for kind, path in self.paths.items():
             lines.append(f"{kind}: {path}")
         return "\n".join(lines)
+
+
+def canonical_recordings(first: Recording, second: Recording) -> tuple[Recording, Recording]:
+    """``(camera, scan)`` from two recordings given in either order: the
+    calibration is fitted in the one canonical direction
+    (:func:`~imswitch.imcommon.algorithms.transforms.canonical_direction`:
+    camera pixels -> scan µm), so swapping the files gives the identical
+    record. A recording counts as the scan when its setup inventory says
+    its detector builds the image from a scan; when neither or both do, the
+    order given is kept."""
+    from imswitch.imcommon.algorithms.transforms import canonical_direction
+
+    units = ["um" if is_scan_detector(r) else "px" for r in (first, second)]
+    if canonical_direction(units[0], units[1]) == "reference->moving":
+        return second, first
+    return first, second
 
 
 def calibrate_from_files(camera_file, scan_file, calibration_id: str = "cam_to_scan", *,
@@ -416,12 +438,13 @@ def calibrate_from_files(camera_file, scan_file, calibration_id: str = "cam_to_s
                          target_frame: str = "scanner:galvo", folder=None, save: bool = True,
                          figure: bool = True, overwrite: bool = False) -> BeadCalibration:
     """Calibrate camera pixels -> scan µm from two recordings (see the
-    module docstring); with ``save`` write the record, the pipeline entry,
+    module docstring), given in either order (:func:`canonical_recordings`:
+    the same record either way; a detector name goes with its file); with ``save`` write the record, the pipeline entry,
     the QC figure and the report into ``folder`` (default: the
     calibrations folder). Raises :class:`BeadRegistrationError` /
     :class:`BeadCalibrationError` with the reason when it cannot be trusted."""
-    camera = read_recording(camera_file, camera_detector)
-    scan = read_recording(scan_file, scan_detector)
+    camera, scan = canonical_recordings(read_recording(camera_file, camera_detector),
+                                        read_recording(scan_file, scan_detector))
     geometry = dict(scan_geometry) if scan_geometry else scan_geometry_from_recording(
         scan, fast_axis_swept=fast_axis_swept)
     camera_context, notes = camera_context_from_recording(camera)
@@ -552,11 +575,54 @@ def load_bead_calibration(calibration, folder=None) -> SpatialTransform:
     return transform_store.load_record(calibration, folder)
 
 
+def camera_frame(transform: SpatialTransform) -> str:
+    """The frame of the calibration that is camera pixels (its fitted
+    source, or the target of a record an earlier version fitted the other
+    way round)."""
+    return transform.target_frame if camera_is_target(transform) else transform.source_frame
+
+
 def predict_scan_centre(transform: SpatialTransform, row: float, col: float) -> dict:
     """The scan centre (axis -> µm) for camera pixel ``(row, col)``: what to
     enter as the Advanced scan's centre to scan around that pixel."""
-    axes = list(transform.target_context.extra.get("axes") or ("0", "1"))
-    point = transform.map_points(np.array([[float(row), float(col)]]))[0]
+    return predict_point(transform, row, col)
+
+
+def camera_is_target(transform: SpatialTransform) -> bool:
+    """Whether the record holds camera pixels on its target side (scan µm ->
+    camera pixels: only a record saved by an earlier version; new records
+    are fitted pixels -> µm, :func:`~imswitch.imcommon.algorithms.transforms.canonical_direction`)."""
+    return transform.units == "px" and transform.source_units != "px"
+
+
+def camera_to_scan(transform: SpatialTransform) -> SpatialTransform:
+    """The calibration as a camera -> scan record, however it is stored."""
+    return transform.oriented(from_frame=camera_frame(transform))
+
+
+def predict_point(transform: SpatialTransform, first: float, second: float, *, inverse: bool = False,
+                  from_frame: str | None = None) -> dict:
+    """Where the point ``(first, second)`` lands on the other side of the
+    calibration: from ``from_frame`` (default: the camera's pixels, ``row,
+    col``; with ``inverse`` the other side, e.g. ``Y, X`` µm). Returns
+    ``{axis: value}`` named by the output side's axes (``row``/``col`` for
+    pixels). The same rule in both directions: a calibration valid only on
+    its field (a polynomial) refuses a point outside it."""
+    camera = camera_frame(transform)
+    other = transform.target_frame if camera == transform.source_frame else transform.source_frame
+    from_frame = from_frame or (other if inverse else camera)
+    used = transform.oriented(from_frame=from_frame)
+    try:
+        mapped, valid = transform.map_masked(np.array([[float(first), float(second)]]), from_frame=from_frame)
+    except ValueError as error:
+        raise BeadCalibrationError(str(error)) from None
+    if not valid.all():
+        raise BeadCalibrationError(f"({first:g}, {second:g}) lies outside the calibrated field; the calibration is "
+                                   "not extrapolated (in either direction)")
+    point = mapped[0]
+    axes = list(used.target_context.extra.get("axes") or ())
+    if len(axes) != 2:
+        axes = ["row", "col"] if used.units == "px" else ["0", "1"]
     return {str(axes[0]): float(point[0]), str(axes[1]): float(point[1])}
 
 
@@ -572,6 +638,7 @@ def verify_bead_calibration(transform: SpatialTransform, camera_image, scan_imag
     camera bead within ``tolerance``."""
     from scipy import spatial
 
+    transform = camera_to_scan(transform)   # however it is stored
     axes = tuple(transform.target_context.extra.get("axes") or ())
     affine, axes = scan_geometry_affine(scan_geometry, axes or None)
     camera = detect_beads(camera_image, **dict(camera_options or {}))
@@ -579,12 +646,17 @@ def verify_bead_calibration(transform: SpatialTransform, camera_image, scan_imag
     if len(camera) == 0 or len(scan) == 0:
         raise BeadRegistrationError(f"no beads to compare: camera {len(camera)}, scan {len(scan)}")
     scan_um = affine.map_points(scan.positions)
-    mapped = transform.map_points(camera.positions)
+    # Camera beads outside a field-limited calibration's field are left out (either direction alike).
+    mapped, inside = transform.map_masked(camera.positions, from_frame=transform.source_frame)
+    mapped = mapped[inside]
+    if len(mapped) == 0:
+        raise BeadRegistrationError("every camera bead lies outside the calibrated field")
     distance, index = spatial.cKDTree(mapped).query(scan_um, k=1)
     close = distance < tolerance
     offsets = scan_um[close] - mapped[index[close]]
     report = {"axes": list(axes), "scan_beads": len(scan), "camera_beads": len(camera),
               "matched": int(close.sum()), "unmatched_scan_beads": int((~close).sum()),
+              "camera_beads_outside_field": int(np.count_nonzero(~inside)),
               "distances_um": distance[close].tolist(),
               "rms_um": float(np.sqrt(np.mean(distance[close] ** 2))) if close.any() else math.nan,
               "median_um": float(np.median(distance[close])) if close.any() else math.nan,
@@ -607,6 +679,8 @@ def verify_from_files(calibration, camera_file, scan_file, *, camera_detector=No
     context, _ = camera_context_from_recording(camera)
     report = verify_bead_calibration(transform, camera.image, scan.image, geometry, tolerance=tolerance)
     ref = SpatialTransformRef.of(transform, "verify")
+    if camera_is_target(transform):
+        ref = ref.inverse()          # an older record: the camera grid is on its target side
     report["grid_problems"] = identity_problems(ref, frame_identity_of_context(context))
     return report
 
@@ -867,7 +941,8 @@ def main(argv=None) -> int:
         epilog=_HOW_TO_RECORD, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command")
     cal = sub.add_parser("calibrate", help="fit and save a calibration (the default)")
-    cal.add_argument("camera_file")
+    cal.add_argument("camera_file", help="one of the two recordings (either order: the camera and the scan are "
+                                         "told apart by their detectors)")
     cal.add_argument("scan_file")
     cal.add_argument("--id", default="cam_to_scan", help="calibration id (pipeline transform name)")
     cal.add_argument("--camera-detector")
@@ -892,10 +967,16 @@ def main(argv=None) -> int:
     ver.add_argument("--camera-detector")
     ver.add_argument("--scan-detector")
     ver.add_argument("--folder")
-    pre = sub.add_parser("predict", help="scan centre for a camera pixel")
+    pre = sub.add_parser("predict", help="scan centre for a camera pixel, or with --inverse / --from the camera "
+                                         "pixel for a scan position (one calibration, used from either side)")
     pre.add_argument("calibration")
-    pre.add_argument("row", type=float)
-    pre.add_argument("col", type=float)
+    pre.add_argument("row", type=float, help="first coordinate (camera row; with --inverse the first target axis)")
+    pre.add_argument("col", type=float, help="second coordinate (camera column; with --inverse the second axis)")
+    pre.add_argument("--inverse", action="store_true",
+                     help="the other direction: from scan um (the target axes' order) to camera row, column")
+    pre.add_argument("--from", dest="from_frame",
+                     help="the frame the coordinates are in (the record's source or target frame); the "
+                          "direction follows from it")
     pre.add_argument("--folder")
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] not in ("calibrate", "verify", "predict", "-h", "--help"):
@@ -909,8 +990,14 @@ def main(argv=None) -> int:
             print(json.dumps({k: v for k, v in report.items() if k != "distances_um"}, indent=2))
             return 0 if not report["grid_problems"] else 2
         if args.command == "predict":
-            print(json.dumps(predict_scan_centre(load_bead_calibration(args.calibration, args.folder),
-                                                 args.row, args.col)))
+            transform = load_bead_calibration(args.calibration, args.folder)
+            # ROW COL are camera pixels unless --inverse / --from name the other side.
+            if args.from_frame and args.from_frame not in (transform.source_frame, transform.target_frame):
+                print(f"REFUSED: {args.calibration} connects {transform.frames_text()}, not "
+                      f"{args.from_frame}", file=sys.stderr)
+                return 3
+            print(json.dumps(predict_point(transform, args.row, args.col, inverse=bool(args.inverse),
+                                           from_frame=args.from_frame)))
             return 0
         if args.command is None:
             parser.print_help()

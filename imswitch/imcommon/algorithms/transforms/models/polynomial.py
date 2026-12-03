@@ -8,7 +8,9 @@ conditioned even for detector coordinates in the thousands of pixels.
 Important host limitation
 -------------------------
 Polynomial transforms are fully supported for point mapping, persistence,
-diagnostics and generic image resampling.  They are *not* currently available
+diagnostics and generic image resampling. The inverse is exact: the forward
+polynomial solved by Newton's method inside its calibrated domain
+(:class:`~.inverse.InverseTransform`), not a second fitted polynomial.  They are *not* currently available
 for ImControl's live display Apply path, because that path intentionally uses
 Napari's resample-free ``layer.affine`` property.  Enabling a polynomial live
 correction requires an explicit nonlinear live-frame resampling path; callers
@@ -21,9 +23,16 @@ from typing import Any, Mapping
 
 import numpy as np
 
-from ..base import TransformModel, as_points, register_model
+from ..base import (
+    TransformModel,
+    OutsideCalibratedField,
+    as_points,
+    outside_field_mask,
+    outside_field_message,
+    register_model,
+)
 
-__all__ = ["PolynomialTransform", "polynomial_terms", "polynomial_term_count"]
+__all__ = ["PolynomialTransform", "polynomial_terms", "polynomial_term_count", "polynomial_exponents"]
 
 
 def polynomial_term_count(degree: int) -> int:
@@ -32,6 +41,11 @@ def polynomial_term_count(degree: int) -> int:
     if degree < 1:
         raise ValueError("polynomial degree must be >= 1")
     return (degree + 1) * (degree + 2) // 2
+
+
+def polynomial_exponents(degree: int) -> list[tuple[int, int]]:
+    """``(power of y, power of x)`` of each term, in :func:`polynomial_terms` order."""
+    return [(py, total - py) for total in range(int(degree) + 1) for py in range(total, -1, -1)]
 
 
 def polynomial_terms(y: np.ndarray, x: np.ndarray, degree: int) -> np.ndarray:
@@ -61,8 +75,11 @@ class PolynomialTransform(TransformModel):
 
     ``coefficients`` has shape ``(2, n_terms)`` and maps normalized source
     coordinates directly to target pixel coordinates.  ``domain_min`` and
-    ``domain_max`` retain the calibration coverage for visualization and
-    extrapolation warnings; they do not clamp evaluation.
+    ``domain_max`` are the calibrated field (the pairs' bounding box): a
+    polynomial is only valid there, so :meth:`map_points` refuses points
+    outside it (plus a small margin) exactly as its inverse does;
+    :meth:`map_points_masked` with ``extrapolate=True`` is the explicit
+    opt-in to evaluate it anywhere.
     """
 
     kind = "polynomial"
@@ -145,7 +162,11 @@ class PolynomialTransform(TransformModel):
 
     @property
     def has_analytic_inverse(self) -> bool:
-        return False
+        return False        # no closed form ...
+
+    @property
+    def has_exact_inverse(self) -> bool:
+        return True         # ... but solved to tolerance inside the calibrated domain
 
     @classmethod
     def fit(
@@ -190,11 +211,42 @@ class PolynomialTransform(TransformModel):
             domain_max=np.max(source, axis=0),
         )
 
+    def _powers(self, points: Any) -> tuple[list, list]:
+        y, x = ((as_points(points, 2) - self._center) / self._scale).T
+        ys, xs = [np.ones_like(y)], [np.ones_like(x)]
+        for _ in range(self.degree):
+            ys.append(ys[-1] * y)
+            xs.append(xs[-1] * x)
+        return ys, xs
+
+    @property
+    def field_limited(self) -> bool:
+        return True
+
     def map_points(self, points: Any) -> np.ndarray:
+        mapped, valid = self.map_points_masked(points)
+        if not valid.all():
+            raise OutsideCalibratedField(outside_field_message(
+                np.count_nonzero(~valid), len(valid), self._domain_min, self._domain_max))
+        return mapped
+
+    def map_points_masked(self, points: Any, *, extrapolate: bool = False) -> tuple[np.ndarray, np.ndarray]:
         source = as_points(points, 2)
-        normalized = (source - self._center) / self._scale
-        design = polynomial_terms(normalized[:, 0], normalized[:, 1], self.degree)
-        return design @ self._coefficients.T
+        mapped = self._evaluate(source)
+        if extrapolate:
+            return mapped, np.all(np.isfinite(mapped), axis=1)
+        return mapped, ~outside_field_mask(source, self._domain_min, self._domain_max)
+
+    def _evaluate(self, points: Any) -> np.ndarray:
+        # Term by term from the powers (no design matrix): the inverse solver
+        # evaluates this on every pixel of a resampling grid.
+        ys, xs = self._powers(points)
+        out = np.zeros((len(ys[0]), 2))
+        for k, (py, px) in enumerate(polynomial_exponents(self.degree)):
+            term = ys[py] * xs[px]
+            out[:, 0] += self._coefficients[0, k] * term
+            out[:, 1] += self._coefficients[1, k] * term
+        return out
 
     def extrapolation_mask(self, points: Any, *, tolerance: float = 0.0) -> np.ndarray:
         """Return points outside the fitted source-coordinate bounding box."""
@@ -207,26 +259,32 @@ class PolynomialTransform(TransformModel):
             axis=1,
         )
 
-    def inverse(self) -> "PolynomialTransform":
-        """Return a numerical polynomial approximation of the inverse mapping.
+    def jacobian(self, points: Any) -> np.ndarray:
+        """``(N, 2, 2)`` analytic derivatives (from the basis derivatives):
+        ``[n, i, j] = d out_i / d in_j``, ``in`` = (row, col)."""
+        ys, xs = self._powers(points)
+        jac = np.zeros((len(ys[0]), 2, 2))
+        for k, (py, px) in enumerate(polynomial_exponents(self.degree)):
+            if py:
+                term = (py / self._scale[0]) * ys[py - 1] * xs[px]
+                jac[:, 0, 0] += self._coefficients[0, k] * term
+                jac[:, 1, 0] += self._coefficients[1, k] * term
+            if px:
+                term = (px / self._scale[1]) * ys[py] * xs[px - 1]
+                jac[:, 0, 1] += self._coefficients[0, k] * term
+                jac[:, 1, 1] += self._coefficients[1, k] * term
+        return jac
 
-        A regular calibration-domain sample is mapped forward and the same
-        polynomial degree is fitted in reverse.  This is sufficient for the
-        generic offline resampling path, but is intentionally *not* used by
-        ImControl's live Apply path (see module docstring).
-        """
-        # The inverse of a degree-N polynomial is not generally degree N.  Fit
-        # the richest currently supported inverse basis over a dense domain so
-        # the generic offline resampler gets a useful approximation without
-        # claiming analytic exactness.
-        inverse_degree = min(4, max(2, self.degree + 2))
-        counts = max(25, 6 * inverse_degree + 5)
-        ys = np.linspace(self._domain_min[0], self._domain_max[0], counts)
-        xs = np.linspace(self._domain_min[1], self._domain_max[1], counts)
-        yy, xx = np.meshgrid(ys, xs, indexing="ij")
-        source = np.column_stack([yy.ravel(), xx.ravel()])
-        target = self.map_points(source)
-        return PolynomialTransform.fit(target, source, degree=inverse_degree)
+    def inverse(self) -> "TransformModel":
+        """The exact inverse: this polynomial solved by Newton's method
+        (:class:`~.inverse.InverseTransform`), answering only inside the
+        calibrated domain; raises
+        :class:`~.inverse.InverseNotAvailable` when the polynomial folds
+        inside it. Not used by ImControl's live Apply path (see the module
+        docstring)."""
+        from .inverse import InverseTransform
+
+        return InverseTransform(self)
 
     def to_params(self) -> dict[str, Any]:
         return {

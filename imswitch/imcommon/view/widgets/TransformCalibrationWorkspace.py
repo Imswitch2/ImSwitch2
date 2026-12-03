@@ -508,7 +508,9 @@ class _TransformFieldViewer(QtWidgets.QWidget):
             self.clear()
             return
         if result is not None:
-            source = np.asarray(result.source_points, dtype=np.float64)
+            # The pairs on the side the calibration is fitted from, in its units.
+            pairs = owner.fitPairs() if hasattr(owner, "fitPairs") else None
+            source = np.asarray(pairs[0] if pairs is not None else result.source_points, dtype=np.float64)
             if source.ndim != 2 or source.shape[1] != 2 or len(source) == 0:
                 self.clear()
                 return
@@ -530,7 +532,8 @@ class _TransformFieldViewer(QtWidgets.QWidget):
         xs = np.linspace(low[1], high[1], 19) if high[1] > low[1] else np.array([low[1]])
         yy, xx = np.meshgrid(ys, xs, indexing="ij")
         samples = np.column_stack([yy.ravel(), xx.ravel()])
-        mapped = np.asarray(transform.map_points(samples), dtype=np.float64)
+        mapped = np.asarray(transform.map_masked(samples, from_frame=transform.source_frame, extrapolate=True)[0]
+                            if hasattr(transform, "map_masked") else transform.map_points(samples), dtype=np.float64)
         self._source_points = samples
         self._displacements = mapped - samples
         self._bounds = (float(low[0]), float(high[0]), float(low[1]), float(high[1]))

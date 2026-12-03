@@ -21,6 +21,8 @@ migration path for the five transform implementations this replaces.
 """
 
 from .base import (
+    DOMAIN_MARGIN,
+    OutsideCalibratedField,
     PAYLOAD_WRAPPERS,
     TransformModel,
     model_from_params,
@@ -44,19 +46,32 @@ from .estimate import (
     fit_transform,
 )
 from .io import load, load_h5, load_json, save, save_h5, save_json
-from .model import AcquisitionContext, ResidualStats, SpatialTransform
+from .model import (
+    AcquisitionContext,
+    ResidualStats,
+    SpatialTransform,
+    calibrated_domain,
+    canonical_direction,
+    inverse_quality,
+    inverse_quality_text,
+)
 from .parameters import ParameterSpec, normalize_parameter_values, parameter_defaults
 from .models import (
     AffineTransform,
     ComposedTransform,
     IdentityTransform,
+    InverseNotAvailable,
+    InverseTransform,
     PolynomialTransform,
     Rotation90Transform,
 )
+from .models.inverse import newton_solve
 
 __all__ = [
     # protocol + registry
     "TransformModel",
+    "OutsideCalibratedField",
+    "DOMAIN_MARGIN",
     "register_model",
     "model_from_params",
     "model_kinds",
@@ -70,12 +85,19 @@ __all__ = [
     "AffineTransform",
     "ComposedTransform",
     "IdentityTransform",
+    "InverseNotAvailable",
+    "InverseTransform",
+    "newton_solve",
     "PolynomialTransform",
     "Rotation90Transform",
     # record
     "SpatialTransform",
     "ResidualStats",
     "AcquisitionContext",
+    "calibrated_domain",
+    "canonical_direction",
+    "inverse_quality",
+    "inverse_quality_text",
     # fitting
     "fit_transform",
     "estimate_affine",

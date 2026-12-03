@@ -10,6 +10,7 @@ affine.
 from .affine import AffineTransform
 from .composed import ComposedTransform
 from .identity import IdentityTransform
+from .inverse import InverseNotAvailable, InverseTransform
 from .polynomial import PolynomialTransform
 from .rotation import Rotation90Transform
 
@@ -17,6 +18,8 @@ __all__ = [
     "AffineTransform",
     "ComposedTransform",
     "IdentityTransform",
+    "InverseNotAvailable",
+    "InverseTransform",
     "PolynomialTransform",
     "Rotation90Transform",
 ]

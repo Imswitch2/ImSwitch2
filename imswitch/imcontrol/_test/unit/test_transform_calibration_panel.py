@@ -134,9 +134,10 @@ def test_warnings_for_setups_grid_and_detector_kind(panel, files):
     # The camera snap given as the Reference: pixels to pixels, said so.
     panel.widget.loadPath('target', files['camera_beads_h5'])
     assert any('both are camera recordings' in w for w in panel.widget.pairWarnings())
-    # The scan given as the Moving image.
+    # The scan given as the Moving image: not a wrong slot, the same calibration the other way round.
     panel.widget.loadPath('source', files['apd_hdf5'])
-    assert 'scan detector' in panel.widget._slots['source']['warnings'].text()
+    assert 'scan detector' not in panel.widget._slots['source']['warnings'].text()
+    assert not any('Reference' in w and 'scan' in w for w in panel.widget.pairWarnings())
     # Two different setups.
     import shutil
     import h5py
@@ -383,3 +384,127 @@ def test_a_fast_axis_that_is_not_a_whole_number_of_steps_is_read_not_refused():
         assert len(recording.notes) == 1 and 'swept (galvo)' in recording.notes[0]
     mock = _scan_recording(10.05, device='Mock-X')
     assert bc.scan_geometry_from_recording(mock) == bc.scan_geometry_from_recording(mock, fast_axis_swept=False)
+
+
+def _same_record(first, second):
+    """The identical calibration: frames, units, contexts, residuals,
+    model parameters to floating-point noise."""
+    assert (first.source_frame, first.target_frame, first.units, first.kind) == \
+        (second.source_frame, second.target_frame, second.units, second.kind)
+    assert first.source_context == second.source_context and first.target_context == second.target_context
+    np.testing.assert_allclose(second.as_matrix(), first.as_matrix(), rtol=1e-9, atol=1e-12)
+    for key in ('n_points', 'n_inliers', 'mean', 'median', 'max', 'rms'):
+        assert getattr(second.residuals, key) == pytest.approx(getattr(first.residuals, key), rel=1e-9, abs=1e-12)
+    assert first.residuals.unit == second.residuals.unit
+
+
+def test_either_slot_order_gives_the_identical_calibration(panel, files, qtbot):
+    """The scan as the Moving image and the camera as the Reference: the
+    same record as the usual order (fitted camera pixels -> scan µm,
+    residuals in µm, same id); Predict, the workspace and a pipeline use it
+    from either side; saved under one id."""
+    from imswitch.imcommon.model.smartpipeline import (
+        Action, Live, SmartPipelineDocument, Transform, pipeline_notes,
+    )
+    from imswitch.imcommon.model.workflow.steps import Process, Workflow
+    from imswitch.imcontrol.model.smartpipeline.catalog import catalog as action_catalog
+
+    _load_both(panel, files)
+    _fit(panel, qtbot)
+    usual = panel.widget.transform
+    assert usual is not None
+    usual_id = panel.widget.idEdit.text()
+
+    w = panel.widget
+    assert w.loadPath('source', files['apd_hdf5'])
+    assert w.loadPath('target', files['camera_beads_h5'])
+    slots = w._slots
+    assert 'Y, X in µm' in slots['source']['coordinates'].text()
+    assert 'scan detector' not in slots['source']['warnings'].text()
+    assert w.selectedCorrespondence() == 'beads' and w.selectedModel() == 'similarity_or_affine'
+    assert w.idEdit.text() == usual_id == 'cam_to_scan'
+    assert w.fitRoles() == ('target', 'source')
+    _fit(panel, qtbot)
+    reversed_ = w.transform
+    assert reversed_ is not None, w.statusLabel.text()
+    _same_record(usual, reversed_)
+    assert (reversed_.source_frame, reversed_.target_frame) == ('detector:Camera', 'scanner:galvo')
+    assert reversed_.residuals.unit == 'um'
+    assert _field_error(reversed_).max() < 0.08
+    # The inspection workspace draws the pairs in the (camera) Reference's pixels.
+    w.openWorkspace('transform')
+    QtWidgets.QApplication.processEvents()
+    xs, ys = w._workspace.transformViewer.correspondence.mapped.getData()
+    assert len(xs) and np.all((xs > -5) & (xs < 805)) and np.all((ys > -5) & (ys < 805))
+    text = w.matrixView.toPlainText()
+    assert 'Connects detector:Camera ⇄ scanner:galvo; fitted detector:Camera pixels → scanner:galvo µm' in text
+    assert 'slot order does not matter' in text and 'Residuals in µm' in text and 'Inverse: exact' in text
+    # Predict from either side (slot terms: Reference = camera here).
+    camera_px = (FIELD - T) @ np.linalg.inv(A).T
+    there = w.predict(400.0, 400.0, inverse=True)            # a Reference (camera) pixel -> scan µm
+    np.testing.assert_allclose(list(there.values()), usual.map_points([[400.0, 400.0]])[0], atol=1e-9)
+    back = w.predict(there['Y'], there['X'], inverse=False)  # Moving (scan µm) -> camera pixel
+    np.testing.assert_allclose(list(back.values()), [400.0, 400.0], atol=1e-6)
+    # Saved once; a camera -> run-scan pipeline uses it as stored.
+    paths = w.saveToStore('cam_to_scan')
+    assert paths is not None and paths.get('pipeline') is not None
+    assert 'Inverse: exact' in paths['report'].read_text()
+    registry = load_calibrations(panel.folder)
+    ref = registry.get('cam_to_scan')
+    assert (ref.source_frame, ref.target_frame) == ('detector:Camera', 'scanner:galvo')
+    workflow = Workflow('p', [Live('cam', detector='Camera'),
+                              Process('rp', 'regionprops', {'frame': 'detector:Camera'}, inputs=['cam']),
+                              Transform('tf', 'cam_to_scan', inputs=['rp']),
+                              Action('scan', 'run-scan', {'axes': ['Y', 'X'], 'frame': 'scanner:galvo'},
+                                     inputs=['tf'])])
+    document = SmartPipelineDocument(workflow)
+    actions = action_catalog()
+    assert not [str(i) for i in document.validate(actions=actions, transforms=registry)
+                if 'tf' in str(i) and ('writes' in str(i) or 'reads' in str(i))]
+    notes = [str(n) for n in pipeline_notes(workflow, actions=actions, transforms=registry)]
+    assert notes == ["tf: 'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'"]
+    moved = apply_transform(Points(camera_px, frame='detector:Camera'), ref)
+    np.testing.assert_allclose(moved.coordinates, usual.map_points(camera_px), atol=1e-9)
+
+
+def test_a_scan_in_the_moving_slot_sets_the_same_bead_defaults(panel, files):
+    w = panel.widget
+    assert w.loadPath('source', files['apd_hdf5'])
+    assert w.selectedCorrespondence() == 'beads' and w.selectedModel() == 'similarity_or_affine'
+    assert w.residualLimitSpin.value() == pytest.approx(0.25)   # µm: fitted to the scan whichever slot it is in
+    assert w.loadPath('target', files['camera_beads_h5'])
+    assert w.residualLimitSpin.value() == pytest.approx(0.25)
+    assert w.pairWarnings() == []
+
+
+def test_either_file_order_gives_the_identical_record_from_the_script_and_the_command_line(files, tmp_path,
+                                                                                         capsys):
+    """calibrate_from_files and the command line apply the same canonical
+    direction as the panel: camera pixels -> scan µm, whichever file comes
+    first; the record is identical."""
+    from imswitch.imcommon.algorithms.transforms import io as transform_io
+
+    usual = bc.calibrate_from_files(files['camera_beads_h5'], files['apd_hdf5'], save=False).transform
+    swapped = bc.calibrate_from_files(files['apd_hdf5'], files['camera_beads_h5'], save=False).transform
+    _same_record(usual, swapped)
+    assert usual.residuals.unit == 'um'
+    one, two = tmp_path / 'one', tmp_path / 'two'
+    assert bc.main(['calibrate', files['camera_beads_h5'], files['apd_hdf5'], '--folder', str(one)]) == 0
+    assert bc.main(['calibrate', files['apd_hdf5'], files['camera_beads_h5'], '--folder', str(two)]) == 0
+    capsys.readouterr()
+    first = transform_io.load_json(one / 'transforms' / 'cam_to_scan.json')
+    second = transform_io.load_json(two / 'transforms' / 'cam_to_scan.json')
+    _same_record(first, second)
+    _same_record(usual, first)
+    # A camera pixel there and back, and the panel's record is the same one.
+    there = bc.predict_point(first, 400.0, 400.0)
+    back = bc.predict_point(first, there['Y'], there['X'], inverse=True)
+    assert back == pytest.approx({'row': 400.0, 'col': 400.0}, abs=1e-6)
+
+
+def test_two_camera_images_keep_moving_to_reference(panel, files, qtbot):
+    """Both sides pixels: no natural order, fitted Moving -> Reference as before."""
+    w = panel.widget
+    assert w.loadPath('source', files['camera_beads_h5'])
+    assert w.loadPath('target', files['camera_beads_h5'])
+    assert w.fitRoles() == ('source', 'target')

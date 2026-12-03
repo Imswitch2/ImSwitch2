@@ -393,7 +393,9 @@ def fit_point_pairs(source: Any, target: Any, model: str, *, degree: int = 2,
                 other = _ls_fit(model, source[keep], target[keep], degree, input_shape)
             except (ValueError, np.linalg.LinAlgError):
                 continue
-            loo[k] = float(np.linalg.norm(other.transform.map_points(source[k:k + 1])[0] - target[k]))
+            # The left-out pair may lie outside the others' field: explicitly extrapolated.
+            loo[k] = float(np.linalg.norm(
+                other.transform.map_points_masked(source[k:k + 1], extrapolate=True)[0][0] - target[k]))
             if rest is not None:
                 rest[k] = float(np.sqrt(np.mean(np.sum((other.mapped_points - target[keep]) ** 2, axis=1))))
     return PairFit(fit=fit, residuals=residuals, loo=loo, model=str(model), rest_rms=rest)

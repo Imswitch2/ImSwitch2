@@ -85,11 +85,14 @@ def test_an_etsted_calibration_file_becomes_a_polynomial_transform(tmp_path):
     class Flags:
         swapXY, invertX, invertY = True, True, False
 
-    points = np.array([[10.0, 20.0], [3.5, -7.0]])        # (y, x) rows
+    points = np.array([[10.0, 20.0], [3.5, 7.0]])         # (y, x) rows, on the calibrated grid
     expected = np.array([service.poly_thirdorder_transform(coefficients, service.prepare_input_coords([x, y], Flags()))
                          for y, x in points])
     out = transform.apply(points)
     assert np.allclose(out[:, 1], expected[:, 0]) and np.allclose(out[:, 0], expected[:, 1])
+    # A point off the calibrated grid: a polynomial is not extrapolated, in either direction.
+    with pytest.raises(Exception, match="outside the calibrated field"):
+        transform.apply(np.array([[3.5, -7.0]]))
     with pytest.raises(CalibrationError, match="not found"):
         read_et_coefficients(tmp_path / "nope.csv")
     with pytest.raises(Exception, match="20 coefficients"):

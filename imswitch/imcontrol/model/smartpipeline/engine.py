@@ -70,6 +70,7 @@ from imswitch.imcommon.model.smartpipeline import (
     fired_of,
     frame_of,
     kind_of,
+    oriented,
     pipeline_settings,
     points_of,
     source_step_of,
@@ -77,9 +78,10 @@ from imswitch.imcommon.model.smartpipeline import (
     value_of,
 )
 from imswitch.imcommon.model.smartpipeline.frames import finite_value
+from imswitch.imcommon.model.smartpipeline.transforms import subset_points
 from imswitch.imcommon.model.smartpipeline.steps import DEFAULT_COUNT, DEFAULT_INTERVAL_S, DONE_PORT, FIRED_PORT
 from imswitch.imcommon.model.workflow.steps import DEFAULT_PORT, SOURCE_PORT, Ref, Save, Source, Workflow
-from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, transform_record
+from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, mappable_rows, transform_record
 from imswitch.imcontrol.model.smartpipeline.ports import (
     CANCELLED,
     FAILED,
@@ -402,6 +404,10 @@ class Engine:
         self._default_ports = {step.id: ports[0] for step in self.workflow.steps
                                if (ports := getattr(step, "ports", None))}
         self._lock = threading.RLock()
+        #: Which way each transform step uses its calibration, per frame of
+        #: its points (oriented(): the same decision validation makes).
+        self._orientations: dict = {}
+        self._consumers: dict | None = None
 
     def _key(self, ref: Ref, values: dict) -> str:
         return _key(ref, values, self._default_ports)
@@ -467,8 +473,22 @@ class Engine:
             self.summary = RunSummary(mode=self.mode.value)
             self.step_states = {}
             self.armed = True
+            self._orientations = {}
+            self._consumers = None
         self.log.append(0, self.clock(), "pipeline", "armed", mode=self.mode.value, epoch=self._epoch,
                         steps=[s.id for s in self.workflow.steps])
+        from imswitch.imcommon.model.smartpipeline.document import step_orientation
+
+        catalog = getattr(self.actions, "catalog", None)
+        for step in self.workflow.steps:
+            if isinstance(step, Transform) and len(step.inputs) == 1:
+                orientation = step_orientation(self.workflow, step, self.transforms, catalog)
+                if orientation is not None and orientation.ok:
+                    # A run record says which frames each transform maps between (from -> to),
+                    # the same whichever way a calibration is stored.
+                    applied = orientation.transform
+                    self.log.append(0, self.clock(), step.id, "transform-frames", transform=step.transform,
+                                    **{"from": str(applied.source_frame), "to": str(applied.target_frame)})
 
     # -- running --------------------------------------------------------------
 
@@ -729,15 +749,32 @@ class Engine:
             if transform is None:
                 raise CoordinateError(f"unknown transform {step.transform!r}")
             context = {"frame": frame, "params": step.params}
-            if str(getattr(transform, "target_frame", "")) == "any":   # 1:1: into the frame the action takes
+            if self._consumers is None:
                 from imswitch.imcommon.model.smartpipeline.document import consumer_frames
 
-                target = consumer_frames(self.workflow, getattr(self.actions, "catalog", None)).get(step.id)
-                if target:
-                    context["target_frame"] = target
-            moved = apply_transform(inputs[0], transform, context, name=step.id)
-            map_boxes(inputs[0], moved, transform, context)   # a box column travels with its centroid
-            record = transform_record(transform)
+                self._consumers = consumer_frames(self.workflow, getattr(self.actions, "catalog", None))
+            want = self._consumers.get(step.id)
+            key = (step.id, step.transform, frame_of(inputs[0]), want)
+            orientation = self._orientations.get(key)
+            if orientation is None:
+                orientation = self._orientations[key] = oriented(transform, frame_of(inputs[0]), want)
+            # No direction fits: the stored one, whose own check says why (as before).
+            applied = orientation.transform if orientation.ok else transform
+            if str(getattr(applied, "target_frame", "")) == "any" and want:   # 1:1: into the frame the action takes
+                context["target_frame"] = want
+            # One rule whichever side the calibration is used from: rows outside a
+            # field-limited calibration's field are left out (and counted), the rest go on.
+            source = inputs[0]
+            keep = mappable_rows(source, applied, context)
+            if not keep.all():
+                source = subset_points(source, keep)
+                self.log.append(tick, now, step.id, "transform-outside-field", transform=step.transform,
+                                outside=int(np.count_nonzero(~keep)), total=int(len(keep)))
+            moved = apply_transform(source, applied, context, name=step.id)
+            map_boxes(source, moved, applied, context)   # a box column travels with its centroid
+            record = transform_record(applied)
+            if not keep.all():
+                record["outside_field"] = int(np.count_nonzero(~keep))
             meta = getattr(moved, "metadata", None)
             if isinstance(meta, dict):
                 meta["transform"] = record

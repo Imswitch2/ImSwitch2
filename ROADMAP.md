@@ -3,6 +3,7 @@
 This roadmap tracks the major milestones for the ImSwitch2 migration.
 [Achieved milestones](#achieved-milestones) are summarized at the bottom
 with links to the artefacts; the sections below are the active workstreams.
+Smaller or unscheduled items are in `docs/design/BACKLOG.md`.
 
 ---
 

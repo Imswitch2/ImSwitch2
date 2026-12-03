@@ -209,13 +209,22 @@ class PipelineRun:
         identity = getattr(self.source, "identity", None)
         if identity is None:
             return []
+        from imswitch.imcommon.model.smartpipeline import step_orientation
+
         problems: list[str] = []
+        detector = getattr(self.source, "detector", None)
+        catalog = getattr(self.engine.actions, "catalog", None)
         for step in self.document.workflow.steps:
-            if not isinstance(step, Transform):
+            if not isinstance(step, Transform) or len(step.inputs) != 1:
                 continue
             transform = self.engine.transforms.get(step.transform)
             if transform is not None:
-                problems.extend(f"{step.id}: {reason}" for reason in identity_problems(transform, identity))
+                # The direction the step uses it in decides which side's grid is the camera's.
+                orientation = step_orientation(self.document.workflow, step, self.engine.transforms, catalog)
+                if orientation is not None and orientation.ok:
+                    transform = orientation.transform
+                problems.extend(f"{step.id}: {reason}" for reason in identity_problems(
+                    transform, identity, frame=f"detector:{detector}" if detector else None))
         return problems
 
     def start(self) -> None:

@@ -126,7 +126,7 @@ def _frames(n_reference_and_baseline, *events):
     return [_scene() for _ in range(n_reference_and_baseline)] + [_scene(a, b) for a, b in events]
 
 
-def _run(frames, *, mode="experiment", dff=None, scan=None, gates=None, panel=None, interval=10.0):
+def _run(frames, *, mode="experiment", dff=None, scan=None, gates=None, panel=None, interval=10.0, transforms=None):
     payload = json.loads(DOCUMENT.read_text(encoding="utf-8"))
     for step in payload["steps"]:
         if step["id"] == "dff":
@@ -153,7 +153,8 @@ def _run(frames, *, mode="experiment", dff=None, scan=None, gates=None, panel=No
 
     source.frames = timed
     registry = bootstrap_registry(user_plugins=False)
-    transforms = TransformRegistry([ScaleFlip("cam_to_scan", CAMERA, GALVO, pixel_size=(0.5, 0.5), origin=(32.0, 32.0))])
+    transforms = transforms or TransformRegistry(
+        [ScaleFlip("cam_to_scan", CAMERA, GALVO, pixel_size=(0.5, 0.5), origin=(32.0, 32.0))])
     engine = Engine(document, source=source, steps=improcess_smartpipeline.ProcessorStepRunner(registry),
                     actions=actions, transforms=transforms, mode=mode, registry=registry, clock=lambda: clock["t"])
     summary = engine.run()
@@ -226,6 +227,32 @@ def test_dry_run_starts_no_scan_and_logs_the_rectangle_it_would_scan():
     assert plan["size_um"] == pytest.approx({"Y": 7.0, "X": 7.0})
     assert "would scan" in would[0].detail["message"]
     assert panel.centres == {"Y": 1.0, "X": -2.0}                          # untouched
+
+
+@pytest.mark.parametrize("stored", ["camera -> scan", "scan -> camera"])
+def test_cam_to_scan_stored_either_way_gives_the_same_dry_run(stored):
+    """cam_to_scan as a calibration record (an affine; the same numbers as the
+    scale-flip), stored camera px -> scan um or the other way round: the
+    Validate run plans the same scan, and its log records the same frames."""
+    from imswitch.imcommon.algorithms.transforms import AcquisitionContext, AffineTransform, SpatialTransform
+    from imswitch.imcommon.model.smartpipeline import SpatialTransformRef
+
+    record = SpatialTransform(AffineTransform.from_linear_offset(0.5 * np.eye(2), [-16.0, -16.0]), CAMERA, GALVO,
+                              units="um", source_context=AcquisitionContext(detector="Camera"),
+                              target_context=AcquisitionContext(extra={"axes": ["Y", "X"], "units": "um"}))
+    if stored == "scan -> camera":
+        record = record.inverse()
+    transforms = TransformRegistry([SpatialTransformRef.of(record, "cam_to_scan")])
+    engine, workflow, panel = _run(_frames(4, (1.0, 2.0)), mode="validate", transforms=transforms)
+    assert workflow.scans == []
+    [would] = engine.log.events("would", step="scan")
+    plan = would.detail["scan_plan"][0]
+    assert plan["skip"] is None and plan["centre_um"] == pytest.approx({"Y": 5.75, "X": 5.75})
+    assert plan["size_um"] == pytest.approx({"Y": 7.0, "X": 7.0})
+    [frames] = engine.log.events("transform-frames", step="tf")
+    assert (frames.detail["from"], frames.detail["to"]) == (CAMERA, GALVO)
+    record = would.detail["inputs"][0]["transform"]
+    assert (record["from"], record["to"]) == (CAMERA, GALVO) and "inverted" not in record
 
 
 def test_a_box_outside_the_range_is_skipped_with_a_reason_and_nothing_is_started():

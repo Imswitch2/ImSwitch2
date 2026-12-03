@@ -32,12 +32,14 @@ from imswitch.imcommon.model.workfloweditor.catalog import StepDescriptor
 PIPELINE_CATEGORY = "Pipeline"
 
 
-def _select_or_text(key: str, default: str, options, *, label: str, help: str = "") -> ParamField:
+def _select_or_text(key: str, default: str, options, *, label: str, help: str = "",
+                    option_labels=None) -> ParamField:
     """A choice when the host knows the options, free text otherwise."""
     options = tuple(str(o) for o in options)
     if options:
+        extra = {"option_labels": tuple(option_labels)} if option_labels else {}
         return ParamField(key, "select", default if default in options else options[0], label=label,
-                          help=help, options=options)
+                          help=help, options=options, **extra)
     return ParamField(key, "text", default, label=label, help=help)
 
 
@@ -101,11 +103,18 @@ def pipeline_descriptors(*, detectors=(), transforms=(), actions: ActionCatalog 
     """Descriptors for ``live``, ``transform``, ``gate``, ``action`` and ``sink``.
 
     ``detectors`` are the detector names the live source may pick from,
-    ``transforms`` the transform ids (a registry's ``ids()`` or any names),
+    ``transforms`` the transform ids (any names, or a registry: its ids,
+    labelled with the two frames each connects),
     ``actions`` the action catalogue; without them the forms take free text.
     """
     detectors = tuple(str(d) for d in detectors)
-    transform_ids = tuple(str(t) for t in transforms)
+    registry = transforms if hasattr(transforms, "ids") and hasattr(transforms, "get") else None
+    transform_ids = tuple(str(t) for t in (registry.ids() if registry is not None else transforms))
+    transform_labels = None
+    if registry is not None:
+        from imswitch.imcommon.model.smartpipeline.transforms import frames_text
+
+        transform_labels = tuple(f"{tid} ({frames_text(registry.get(tid))})" for tid in transform_ids)
     # The actions grouped by category (Scan, Motion, Light, Devices, Recording,
     # Other), each shown as "Category › Label (id)": one list, sorted.
     grouped = [(category, spec) for category, specs in (actions.by_category() if actions is not None else ())
@@ -156,7 +165,9 @@ def pipeline_descriptors(*, detectors=(), transforms=(), actions: ActionCatalog 
             "transform", "Transform", PIPELINE_CATEGORY,
             "Points from one frame of reference into another, by a calibrated transform (identity when they already match).",
             attributes=(_select_or_text("transform", "identity", transform_ids, label="Transform",
-                                        help="A calibration file's id"),),
+                                        help="A calibration file's id. A calibration connects two frames and "
+                                             "is used in whichever direction the step's points need",
+                                        option_labels=transform_labels),),
             min_inputs=1, max_inputs=1, accepted_kinds=("points",), ports=(DEFAULT_PORT,), make=make_transform,
         ),
         StepDescriptor(

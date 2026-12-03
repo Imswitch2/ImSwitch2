@@ -201,12 +201,19 @@ def test_the_points_frame_tag_must_match_the_source_and_the_transform():
     assert any("measured in 'detector:Other', but the source is detector 'Camera'" in m for m in messages)
 
     other_frame = Workflow("p", [Live("cam", detector="Camera"),
-                                Process("rp", "regionprops", {"frame": "stage:XY"}, inputs=["cam"]),
+                                Process("rp", "regionprops", {"frame": "stage:Other"}, inputs=["cam"]),
                                 Gate("g", "once", inputs=["rp"]), Process("pk", "pick", {}, inputs=["g"]),
                                 Transform("tf", "cam2stage", inputs=["pk"])])
     messages = [str(i) for i in validate_pipeline(other_frame, transforms=transforms())]
-    assert any("'cam2stage' reads 'detector:Camera', but the points are measured in 'stage:XY'" in m
-               for m in messages)
+    assert any("'cam2stage' reads 'detector:Camera', but the points are measured in 'stage:Other'" in m
+               and "'cam2stage' connects 'detector:Camera' ⇄ 'stage:XY'" in m for m in messages)
+
+    # Points in the calibration's *target* frame: it is used inverted, which is a note, not an error.
+    target_frame = Workflow("p", [Live("cam", detector="Camera"),
+                                 Process("rp", "regionprops", {"frame": "stage:XY"}, inputs=["cam"]),
+                                 Gate("g", "once", inputs=["rp"]), Process("pk", "pick", {}, inputs=["g"]),
+                                 Transform("tf", "cam2stage", inputs=["pk"])])
+    assert not any("cam2stage" in str(i) for i in validate_pipeline(target_frame, transforms=transforms()))
 
 
 def test_points_that_only_trigger_an_action_need_no_transform():
