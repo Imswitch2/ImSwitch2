@@ -10,7 +10,7 @@ from .gauss_processor import (
     make_fast_gauss_extractor,
     measure_spot_sigma,
 )
-from .localizer import localization_from_pattern, localizer
+from .localizer import localization_from_pattern
 from .params import PRESET_LEGACY
 from .result import MonalisaProcessingResult
 from .scan_geometry import get_orientation
@@ -740,7 +740,51 @@ class MonalisaLiveSession(StreamingSession):
                 num_rows=data.shape[-2],
                 num_cols=data.shape[-1],
             )
-        return localizer(data)
+        return MonalisaLiveSession._detect_grid(data, params)
+
+    @staticmethod
+    def _detect_grid(data: np.ndarray, params: dict):
+        """Auto localization of the live grid on the incoming stack.
+
+        The live extractor represents an axis-aligned rectangular grid only,
+        so the fast axis-aligned detector is always tried first: tens of
+        milliseconds on a full frame, and sub-0.01 px on a clean pattern.
+        It falls back to the general 2D detector when the frame shows a
+        tilted or staggered pattern; a result that is still not an
+        axis-aligned rectangle is refused with its measured geometry. The
+        period band and expected period come from ``localization_settings``.
+        """
+        from .localization_settings import DETECTION_AXIS_ALIGNED, LocalizationSettings
+        from .pattern_detection import detect_pattern
+
+        frames = np.asarray(data)
+        image = frames.mean(axis=0, dtype=np.float64) if frames.ndim == 3 else frames.astype(float)
+        if image.ndim != 2:
+            raise ValueError(f"Expected 2D or 3D frames, got {frames.ndim}D")
+        settings = LocalizationSettings.from_dict(params.get("localization_settings"))
+        low, high = settings.period_band_px()
+        detection = detect_pattern(
+            image,
+            detection=DETECTION_AXIS_ALIGNED,
+            min_period=low, max_period=high,
+            num_candidate_peaks=int(settings.num_candidate_peaks),
+            min_peak_significance=float(settings.min_peak_significance),
+        )
+        if detection.fell_back:
+            initLogger("MonalisaLiveSession").warning(
+                f"Live localization: {detection.describe()}"
+            )
+        try:
+            xp, xo, yp, yo = detection.lattice.to_grid_params(tol=0.02)
+        except ValueError as exc:
+            raise ValueError(
+                "Live MoNaLISA reconstruction needs an axis-aligned rectangular "
+                f"pattern: {exc}. Reconstruct the recording offline instead."
+            ) from exc
+        return localization_from_pattern(
+            row_offset=yo, col_offset=xo, row_period=yp, col_period=xp,
+            num_rows=image.shape[0], num_cols=image.shape[1],
+        )
 
     @staticmethod
     def _resolve_fit_background(params: dict) -> bool:

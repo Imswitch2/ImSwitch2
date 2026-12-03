@@ -42,7 +42,7 @@ from .extraction import (
     calibrate_haze_sigma,
 )
 from .lattice import Lattice
-from .localization_common_adapter import detect_lattice_shared
+from .pattern_detection import detect_pattern_with_settings
 from .localization_settings import LocalizationSettings
 from .dll_equivalent import DllFastExtractionOperator
 from .placement import (
@@ -162,10 +162,12 @@ class PipelineParams:
     footprint_sigma_factor: float = 2.5
     spot_mode: str = "shared"
     spot_sigma_px: float | None = None
-    # ``fast`` detects the general lattice directly from the mean frame (the
-    # variance is only a fallback) and skips per-focus centre/width refinement
-    # when a spot width is already supplied. ``full`` keeps the experimental
-    # variance selection and robust focus refinement.
+    # ``fast`` detects the lattice directly from the mean frame (the variance
+    # is only a fallback) and skips per-focus centre/width refinement when a
+    # spot width is already supplied. ``full`` keeps the experimental
+    # variance selection and robust focus refinement. Which detector reads
+    # the lattice (general 2D or fast axis-aligned) is
+    # ``localization_settings.detection``, independent of this choice.
     localization_refinement: str = "full"
     period_band_px: tuple[float, float] | None = None
     localization_settings: LocalizationSettings | None = None
@@ -736,6 +738,9 @@ class CalibrationImage:
     width_ratio: float | None = None
     """Spot width on the variance frame over that on the mean frame, before
     the widening; near ``1/sqrt(2)`` for modulation, near 1 for shot noise."""
+    detection: str = ""
+    """How the lattice was detected (:meth:`.pattern_detection.PatternDetection.describe`);
+    empty when it was supplied."""
 
 
 def choose_calibration_image(
@@ -763,12 +768,16 @@ def choose_calibration_image(
     candidates.append(("mean", mean_frame))
 
     scored = {}
+    detections = {}
     failure = None
     for name, image in candidates:
         try:
-            found = lattice if lattice is not None else detect_lattice_shared(
-                image, settings=settings, band=band,
-            )
+            if lattice is not None:
+                found = lattice
+            else:
+                detection = detect_pattern_with_settings(image, settings, band)
+                found = detection.lattice
+                detections[name] = detection.describe()
             x, y = found.points_in_frame(*image.shape)
             fit = shared_sigma_fit(image, x, y, radius=_default_radius(x, y, 2.0))
         except ValueError as exc:
@@ -796,7 +805,8 @@ def choose_calibration_image(
                 # mean, not the modulation, and says nothing the mean does not.
                 chosen = "mean"
     image, found, fit = scored[chosen]
-    return CalibrationImage(chosen, image, found, fit.sigma, contrast, width_ratio)
+    return CalibrationImage(chosen, image, found, fit.sigma, contrast, width_ratio,
+                            detection=detections.get(chosen, ""))
 
 
 @dataclass(frozen=True)
@@ -823,11 +833,15 @@ class FociFinding:
         a2 = np.linalg.norm(self.lattice.a2)
         rows, cols = self.calibration.image.shape
         count = self.points(rows, cols)[0].size
+        detection = (
+            f" by {self.calibration.detection}" if self.calibration.detection else ""
+        )
         if self.calibration.name.endswith("-fast"):
             return (
                 f"{count} foci on a lattice of {a1:.2f} x {a2:.2f} px; "
                 f"configured spot sigma {self.spot.shared_sigma:.2f} px; "
                 f"read from the {self.calibration.name.removesuffix('-fast')} frame"
+                f"{detection}"
             )
         measured = self.spot.diagnostics.get("num_measured", 0)
         contrast = ", ".join(
@@ -837,7 +851,8 @@ class FociFinding:
         return (
             f"{count} foci on a lattice of {a1:.2f} x {a2:.2f} px, "
             f"{measured} of them measured; spot sigma {self.spot.shared_sigma:.2f} px; "
-            f"read from the {self.calibration.name} frame (foci contrast: {contrast})"
+            f"read from the {self.calibration.name} frame{detection} "
+            f"(foci contrast: {contrast})"
         )
 
 
@@ -898,9 +913,12 @@ def find_localization(
     """Resolve Auto localization at the refinement level selected by ``params``.
 
     ``fast`` is intentionally close to the historical Fast-Gauss contract:
-    detect the general lattice, use the configured spot width, and stop.  It
-    avoids per-focus centre/width fitting.  The mean frame is tried first;
-    variance is only a fallback when the lattice cannot be detected there.
+    detect the lattice, use the configured spot width, and stop.  It avoids
+    per-focus centre/width fitting.  The mean frame is tried first; variance
+    is only a fallback when the lattice cannot be detected there. The
+    detector is ``localization_settings.detection``: the general 2D one, or
+    the much faster axis-aligned one for live and quick processing
+    (:func:`.pattern_detection.detect_pattern`).
 
     ``full`` delegates to :func:`find_foci`, retaining the experimental
     variance selection, per-focus measurement and lattice refinement.
@@ -920,12 +938,11 @@ def find_localization(
     chosen_name = "mean-fast"
     chosen_image = mean_frame
     found = lattice
+    detection_note = ""
     first_failure = None
     if found is None:
         try:
-            found = detect_lattice_shared(
-                chosen_image, settings=settings, band=band,
-            )
+            detection = detect_pattern_with_settings(chosen_image, settings, band)
         except ValueError as exc:
             first_failure = exc
             if modulation_frame is None:
@@ -933,11 +950,11 @@ def find_localization(
             chosen_name = "variance-fast"
             chosen_image = np.asarray(modulation_frame, dtype=float)
             try:
-                found = detect_lattice_shared(
-                    chosen_image, settings=settings, band=band,
-                )
+                detection = detect_pattern_with_settings(chosen_image, settings, band)
             except ValueError:
                 raise first_failure
+        found = detection.lattice
+        detection_note = detection.describe()
 
     x, y = found.points_in_frame(rows, cols)
     if x.size == 0:
@@ -953,7 +970,8 @@ def find_localization(
     spot = SpotModel.uniform(x, y, sigma)
     spot.diagnostics.update({"mode": "configured", "image": chosen_name})
     calibration = CalibrationImage(
-        chosen_name, chosen_image, found, sigma, contrast={}, width_ratio=None
+        chosen_name, chosen_image, found, sigma, contrast={}, width_ratio=None,
+        detection=detection_note,
     )
     return FociFinding(calibration, found, spot, np.nan)
 

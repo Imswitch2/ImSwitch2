@@ -23,6 +23,7 @@ from imswitch.improcess.reconstructors.monalisa.localization_settings import (
     LocalizationSettings,
     PeriodPrior,
 )
+from imswitch.improcess.reconstructors.monalisa.pattern_detection import refine_lattice
 
 
 def _periodic(shape=(128, 160), xp=11., yp=13., xo=3.4, yo=6.1):
@@ -50,7 +51,8 @@ def _finite(shape=(135, 180), n_cols=5, n_rows=4,
 
 def test_periodic_pipeline_fast_calls_shared_and_matches_old_numeric(monkeypatch):
     image = _periodic()
-    expected = detect_lattice(image)
+    # The pipeline refines the shared detector's lattice below the spectral bin.
+    expected = refine_lattice(image, detect_lattice(image))
     calls = []
     actual_api = monalisa_adapter.localize_pattern
 

@@ -1256,21 +1256,21 @@ def test_every_live_session_localizes_the_pattern_afresh_on_its_own_stack(
 ):
     """A live run never reuses a pattern: not the parameter fields, not a previous run's.
 
-    Each session calls the localizer once, on its own whole first stack (the
-    localizer sums it), and the pattern values in ``params`` -- what a
+    Each session detects the grid once, on its own whole first stack (the
+    detector averages it), and the pattern values in ``params`` -- what a
     parameter widget holds, possibly from an earlier session -- play no part.
     """
-    from imswitch.improcess.reconstructors.monalisa import live_session as module
-    from imswitch.improcess.reconstructors.monalisa.localizer import localizer as real_localizer
+    from imswitch.improcess.reconstructors.monalisa.live_session import MonalisaLiveSession
 
     stack, attrs, *_ = synthetic_stack
     calls = []
+    real_detect_grid = MonalisaLiveSession._detect_grid
 
-    def recording_localizer(data, *args, **kwargs):
+    def recording_detect_grid(data, params):
         calls.append(data)
-        return real_localizer(data, *args, **kwargs)
+        return real_detect_grid(data, params)
 
-    monkeypatch.setattr(module, "localizer", recording_localizer)
+    monkeypatch.setattr(MonalisaLiveSession, "_detect_grid", staticmethod(recording_detect_grid))
     stale = {"row_offset": 1.0, "col_offset": 1.0, "row_period": 20.0, "col_period": 20.0}
     runs = []
     for name, data in (("run1", stack), ("run2", np.roll(stack, 3, axis=-1))):
