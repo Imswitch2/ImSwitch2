@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import json
 import re
 
@@ -11,7 +12,7 @@ from qtpy import QtCore, QtWidgets
 from .collapsible_section import CompactSection
 from .advanced_settings import AdvancedReconstructionDialog
 from .calibration import PatternLocalization, ScanOrientation
-from .localization_settings import LocalizationSettings
+from .localization_settings import DETECTION_LABELS, DETECTIONS, LocalizationSettings
 from .localization_settings_editor import LocalizationSettingsEditor
 from .params import (
     LOCALIZATION_AUTO,
@@ -330,6 +331,24 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         loc.addWidget(self.lockedLocalizationCombo, 0, 3)
         loc.addWidget(self.renameLocalizationButton, 0, 4)
         loc.addWidget(self.deleteLocalizationButton, 0, 5)
+
+        # Auto only: which detector reads the pattern. Shares the cells of
+        # the Locked profile controls, which Auto never shows.
+        self.detectionLabel = QtWidgets.QLabel("Detection")
+        self.detectionCombo = self._combo(
+            [(DETECTION_LABELS[key], key) for key in DETECTIONS],
+            self._localization_settings.detection,
+        )
+        self.detectionCombo.setToolTip(
+            "General reads any lattice (rotated, sheared, staggered, hexagonal) "
+            "from the 2D spectrum, about a second on a full frame. Fast assumes "
+            "a rectangular grid along the camera axes and reads it from two 1D "
+            "projections in tens of milliseconds, for live and quick processing; "
+            "it checks that assumption and falls back to General when the "
+            "pattern is tilted or staggered."
+        )
+        loc.addWidget(self.detectionLabel, 0, 2)
+        loc.addWidget(self.detectionCombo, 0, 3, 1, 3)
 
         self.manualLocalizationWidget = QtWidgets.QWidget()
         manual = QtWidgets.QGridLayout(self.manualLocalizationWidget)
@@ -698,6 +717,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
     def _connect_signals(self) -> None:
         self.modeCombo.currentIndexChanged.connect(self._mode_changed)
         self.localizationModeCombo.currentIndexChanged.connect(self._localization_mode_changed)
+        self.detectionCombo.currentIndexChanged.connect(self._detection_changed)
         self.lockedLocalizationCombo.currentIndexChanged.connect(self._locked_localization_changed)
         self.orientationModeCombo.currentIndexChanged.connect(self._orientation_mode_changed)
         self.spotModeCombo.currentIndexChanged.connect(self._controlled_changed)
@@ -846,6 +866,8 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         ):
             widget.setVisible(locked)
         auto = localization_mode == LOCALIZATION_AUTO
+        self.detectionLabel.setVisible(auto)
+        self.detectionCombo.setVisible(auto)
         self.localizeButton.setEnabled(auto and not self._localization_busy)
         self.lockLocalizationButton.setEnabled(
             self._lockable_localization() is not None
@@ -1082,10 +1104,9 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             return
         self._advanced_values.update(dialog.values())
         self._localization_settings = dialog.localization_settings()
+        self._sync_detection_combo()
         if self._localization_settings != previous_localization_settings:
-            self.clear_auto_localization("Localization settings changed — localizing…")
-            if str(self._combo_data(self.localizationModeCombo)) == LOCALIZATION_AUTO:
-                self.sigLocalizeRequested.emit()
+            self._localization_settings_changed()
         self._update_ui()
         self._timingLabel.setVisible(bool(self._advanced_values["show_reconstruction_timings"])
                                      and bool(self._timingLabel.text()))
@@ -1094,6 +1115,27 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             self._controlled_changed()
 
     # --------------------------------------------------------- localization
+    def _localization_settings_changed(self) -> None:
+        """Re-resolve Auto localization after its settings changed."""
+        self.clear_auto_localization("Localization settings changed — localizing…")
+        if str(self._combo_data(self.localizationModeCombo)) == LOCALIZATION_AUTO:
+            self.sigLocalizeRequested.emit()
+
+    def _sync_detection_combo(self) -> None:
+        old = self.detectionCombo.blockSignals(True)
+        try:
+            self._set_combo_data(self.detectionCombo, self._localization_settings.detection)
+        finally:
+            self.detectionCombo.blockSignals(old)
+
+    def _detection_changed(self, *_):
+        detection = str(self._combo_data(self.detectionCombo))
+        if detection == self._localization_settings.detection:
+            return
+        self._localization_settings = replace(self._localization_settings, detection=detection)
+        self._localization_settings_changed()
+        self._update_ui()
+
     def _localization_mode_changed(self, *_):
         previous = self._localization_mode
         current = str(self._combo_data(self.localizationModeCombo))
