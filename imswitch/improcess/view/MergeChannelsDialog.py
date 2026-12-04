@@ -11,6 +11,10 @@ from imswitch.improcess.processors.channel_merge import (
 from imswitch.improcess.view.ResultInputList import ResultInputListWidget
 
 
+#: Narrowest the dialog may be made, in pixels.
+_MIN_WIDTH = 340
+
+
 class MergeChannelsDialog(QtWidgets.QDialog):
     """Choose which loaded results become the channels of one stack.
 
@@ -24,25 +28,25 @@ class MergeChannelsDialog(QtWidgets.QDialog):
     def __init__(self, results, parent=None, *, preselected=None):
         super().__init__(parent)
         self.setWindowTitle("Merge channels")
-        self.setMinimumWidth(500)
+        self.setMinimumWidth(_MIN_WIDTH)
 
         self.inputWidget = ResultInputListWidget(
             list(results), self, preselected=preselected
         )
 
         self.nameEdit = QtWidgets.QLineEdit()
-        self.compositeCheck = QtWidgets.QCheckBox(
-            "Create composite (show channels as coloured layers)"
-        )
+        self.nameEdit.setPlaceholderText("Merged channels")
+        self.compositeCheck = QtWidgets.QCheckBox("Create composite")
         self.compositeCheck.setChecked(True)
         self.compositeCheck.setToolTip(
-            "Render the merged channels as independently-scaled coloured "
-            "layers instead of a greyscale stack with a channel slider"
+            "Show the merged channels as independently-scaled coloured layers "
+            "instead of a greyscale stack with a channel slider"
         )
 
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         form.addRow("Output name:", self.nameEdit)
-        form.addRow("", self.compositeCheck)
+        form.addRow(self.compositeCheck)
 
         self.statusLabel = QtWidgets.QLabel()
         self.statusLabel.setWordWrap(True)
