@@ -54,7 +54,7 @@ def test_preview_layer_stays_in_the_viewer(panel):
     assert LABELS_PREVIEW in _names(viewer)
     labels = viewer.layers[LABELS_PREVIEW].data
     assert int(labels.max()) == 2
-    assert "2 region(s)" in widget.summaryLabel.text()
+    assert "Preview: 2 region(s)" in widget.summaryLabel.text()
 
 
 def test_preview_keeps_the_source_layer_active(panel):
