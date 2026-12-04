@@ -995,6 +995,13 @@ plot of fitted data reports the fit.  The Profile panel offers the same
 the manual distance together with the profile statistics and optional fit
 results.
 
+The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
+hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
+*Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
+or below zero are not drawn), *Export image…* and *Export on white*.  With
+*Export on white* on, *Export image…* writes a white background with dark axes,
+text and legend; the panel on screen is not changed.
+
 .. _improcess-result-parameters:
 
 Curves and their parameters
