@@ -16,6 +16,8 @@ import re
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.improcess.view.compact_buttons import iconButton
+
 from imswitch.improcess.model.metadata_tree import (
     DEFAULT_LIMITS,
     KIND_ARRAY,
@@ -76,11 +78,15 @@ class MetadataWidget(QtWidgets.QWidget):
         self.sourceLabel.setSizePolicy(
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
         )
-        self.openButton = QtWidgets.QPushButton("Open file...")
-        self.openButton.setToolTip("Read metadata from any supported file, without loading its data")
+        self.openButton = iconButton(
+            "mdi6.folder-open-outline",
+            "Open file...",
+            "Open file...: read metadata from any supported file, without loading its data",
+        )
         self.openButton.clicked.connect(self.sigOpenFileRequested)
-        self.reloadButton = QtWidgets.QPushButton("Reload")
-        self.reloadButton.setToolTip("Re-read the metadata of the current file")
+        self.reloadButton = iconButton(
+            "mdi6.reload", "Reload", "Reload: re-read the metadata of the current file"
+        )
         self.reloadButton.setEnabled(False)
         self.reloadButton.clicked.connect(self.sigReloadRequested)
 
@@ -129,21 +135,30 @@ class MetadataWidget(QtWidgets.QWidget):
         self._summary: MetadataSummary | None = None
         layout.addWidget(self.tabs, 1)
 
-        self.expandButton = QtWidgets.QPushButton("Expand all")
+        self.expandButton = iconButton(
+            "mdi6.unfold-more-horizontal", "Expand all", "Expand all entries of the tree"
+        )
         self.expandButton.clicked.connect(self.tree.expandAll)
-        self.collapseButton = QtWidgets.QPushButton("Collapse all")
+        self.collapseButton = iconButton(
+            "mdi6.unfold-less-horizontal", "Collapse all", "Collapse the tree to its top level"
+        )
         self.collapseButton.clicked.connect(self._collapseToTop)
-        self.copyButton = QtWidgets.QPushButton("Copy")
-        self.copyButton.setToolTip("Copy the selected rows as tab-separated text")
+        self.copyButton = iconButton(
+            "mdi6.content-copy", "Copy", "Copy the selected rows as tab-separated text"
+        )
         self.copyButton.clicked.connect(self._onCopy)
-        self.exportButton = QtWidgets.QPushButton("Export...")
-        self.exportButton.setToolTip(
-            "Save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
-            "or the summary as text"
+        self.exportButton = iconButton(
+            "mdi6.export",
+            "Export...",
+            "Export...: save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
+            "or the summary as text",
         )
         self.exportButton.clicked.connect(self._onExport)
-        self.pushButton = QtWidgets.QPushButton("To Results")
-        self.pushButton.setToolTip("Send the visible metadata entries to the Results table")
+        self.pushButton = iconButton(
+            "mdi6.table-arrow-right",
+            "To Results",
+            "To Results: send the visible metadata entries to the Results table",
+        )
         self.pushButton.clicked.connect(self.pushToResults)
 
         buttonRow = QtWidgets.QHBoxLayout()
@@ -156,6 +171,7 @@ class MetadataWidget(QtWidgets.QWidget):
             self.pushButton,
         ):
             buttonRow.addWidget(button)
+        buttonRow.addStretch(1)
         layout.addLayout(buttonRow)
 
         self.statusLabel = QtWidgets.QLabel("")
@@ -287,6 +303,7 @@ class MetadataWidget(QtWidgets.QWidget):
         if byUser and self._summary is not None and not getattr(self, "_settingTab", False):
             self._preferredTab = index
         self.copyButton.setText("Copy summary" if onSummary else "Copy")
+        self.copyButton.setAccessibleName(self.copyButton.text())
         self.copyButton.setToolTip(
             "Copy the summary as plain text" if onSummary else "Copy the selected rows as tab-separated text"
         )

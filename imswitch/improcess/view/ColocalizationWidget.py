@@ -13,8 +13,17 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+import numpy as np
+
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.processors import ColocalizationProcessor
+from imswitch.improcess.processors._extraction import resolve_axis
+
+#: The axes "Auto" looks for, in this order (the processor's own list).
+AUTO_AXIS_CANDIDATES = ("C", "T", "Z")
+
+#: Style of the small grey explanation lines.
+HINT_STYLE = "color:#888; font-size:8pt;"
 
 
 class ColocalizationWidget(QtWidgets.QWidget):
@@ -36,26 +45,50 @@ class ColocalizationWidget(QtWidgets.QWidget):
 
         self.axisCombo = QtWidgets.QComboBox()
         self.axisCombo.addItems(["Auto", "C", "T", "Z", "D0", "D1", "D2"])
+        self.axisCombo.setToolTip(
+            "The axis whose planes are compared. Auto takes C, else T, else Z "
+            "(the first with at least two planes)."
+        )
+        self.sourceCombo.setToolTip(
+            "Compare the whole image, or only inside the ROIs of the ROI Manager"
+        )
+        self.axisHintLabel = QtWidgets.QLabel("")
+        self.axisHintLabel.setWordWrap(True)
+        self.axisHintLabel.setStyleSheet(HINT_STYLE)
 
         self.indexASpin = QtWidgets.QSpinBox()
         self.indexASpin.setRange(0, 999999)
         self.indexASpin.setValue(0)
+        self.indexASpin.setToolTip("Plane A along the compare axis; 0 is the first plane")
 
         self.indexBSpin = QtWidgets.QSpinBox()
         self.indexBSpin.setRange(0, 999999)
         self.indexBSpin.setValue(1)
+        self.indexBSpin.setToolTip("Plane B along the compare axis; 0 is the first plane")
 
         self.thresholdASpin = QtWidgets.QDoubleSpinBox()
         self.thresholdASpin.setDecimals(6)
         self.thresholdASpin.setRange(-1e12, 1e12)
         self.thresholdASpin.setValue(0.0)
+        self.thresholdASpin.setToolTip(
+            "Pixels of plane A at or below this value (in the image's own "
+            "intensity units) do not count as signal"
+        )
 
         self.thresholdBSpin = QtWidgets.QDoubleSpinBox()
         self.thresholdBSpin.setDecimals(6)
         self.thresholdBSpin.setRange(-1e12, 1e12)
         self.thresholdBSpin.setValue(0.0)
+        self.thresholdBSpin.setToolTip(
+            "Pixels of plane B at or below this value (in the image's own "
+            "intensity units) do not count as signal"
+        )
 
-        self.runButton = QtWidgets.QPushButton("Run")
+        self.runButton = QtWidgets.QPushButton("Run colocalization")
+        self.runButton.setToolTip(
+            "Measure the overlap of the two planes and publish the metrics "
+            "to the Results table and the Graph panel"
+        )
         self.runButton.setEnabled(False)
 
         self._selectText = (
@@ -70,31 +103,39 @@ class ColocalizationWidget(QtWidgets.QWidget):
             self._selectText
         )
         self.summaryLabel.setWordWrap(True)
-        self.summaryLabel.setStyleSheet("color:#888; font-size:8pt;")
+        self.summaryLabel.setStyleSheet(HINT_STYLE)
 
         form = QtWidgets.QFormLayout()
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         form.addRow("Source", self.sourceCombo)
         form.addRow("Compare axis", self.axisCombo)
+        form.addRow("", self.axisHintLabel)
         form.addRow("Index A", self.indexASpin)
         form.addRow("Index B", self.indexBSpin)
         form.addRow("Threshold A", self.thresholdASpin)
         form.addRow("Threshold B", self.thresholdBSpin)
+        # The inputs grey out together while there is nothing to run on.
+        self.formWidget = QtWidgets.QWidget()
+        self.formWidget.setLayout(form)
+        form.setContentsMargins(0, 0, 0, 0)
 
-        controls = QtWidgets.QHBoxLayout()
-        controls.addLayout(form)
-        controls.addWidget(self.runButton)
-        controls.addStretch()
-        self._runState = RunState(self.runButton, controls, self.sigCancelRequested.emit)
-        self.cancelButton = self._runState.cancelButton
-
+        # Same shape as the generic processor panels: the form on top, the
+        # status line, then Run across the full width at the bottom.
         layout = QtWidgets.QVBoxLayout()
         layout.setContentsMargins(4, 4, 4, 4)
-        layout.addLayout(controls)
+        layout.addWidget(self.formWidget)
         layout.addWidget(self.summaryLabel)
+        layout.addWidget(self.runButton)
+        self._runState = RunState(self.runButton, layout, self.sigCancelRequested.emit)
+        self.cancelButton = self._runState.cancelButton
         layout.addStretch()
         self.setLayout(layout)
 
         self.runButton.clicked.connect(self.run)
+        self.axisCombo.currentIndexChanged.connect(self._updateAxisHint)
+        self.formWidget.setEnabled(False)
+        self._updateAxisHint()
 
     def run(self) -> None:
         if self._currentResult is None:
@@ -136,12 +177,34 @@ class ColocalizationWidget(QtWidgets.QWidget):
         self._currentResult = result
         accepted = self._acceptsResult(result)
         self._allowRun(accepted)
+        self.formWidget.setEnabled(accepted)
+        self._updateAxisHint()
         if result is None:
             self.summaryLabel.setText(self._selectText)
         elif accepted:
             self.summaryLabel.setText(self._readyText)
         else:
             self.summaryLabel.setText(self._incompatibleText)
+
+    def _updateAxisHint(self, *_args) -> None:
+        """Say which axis the planes are compared along, and how many there are."""
+        result = self._currentResult
+        if result is None or not self._acceptsResult(result):
+            self.axisHintLabel.setText("")
+            return
+        try:
+            label = resolve_axis(
+                result,
+                AUTO_AXIS_CANDIDATES,
+                requested=self.axisCombo.currentText(),
+            )
+            labels = list(result.axis_labels)
+            planes = int(np.asarray(result.data).shape[labels.index(label)])
+        except Exception as exc:
+            self.axisHintLabel.setText(str(exc))
+            return
+        prefix = "Auto: " if self.axisCombo.currentText() == "Auto" else ""
+        self.axisHintLabel.setText(f"{prefix}axis {label}, {planes} planes (0 to {planes - 1})")
 
     def _allowRun(self, allowed: bool) -> None:
         """Whether Run may be pressed, were nothing running."""

@@ -995,6 +995,21 @@ plot of fitted data reports the fit.  The Profile panel offers the same
 the manual distance together with the profile statistics and optional fit
 results.
 
+The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
+hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
+*Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
+or below zero are not drawn), *Export image…* and *Export on white*.  With
+*Export on white* on, *Export image…* writes a white background with dark axes,
+text and legend; the panel on screen is not changed.
+
+The Results table has the same compact toolbar: the filter, then *Copy*, *Save
+CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
+or the whole table with its header when none are selected, on the clipboard as
+tab-separated text, ready to paste into a spreadsheet; rows hidden by the
+filter are left out.  A click on a column header sorts by it (numbers by value).
+The plot row (type, columns and the plot button) appears once the table has
+columns.
+
 .. _improcess-result-parameters:
 
 Curves and their parameters
@@ -1246,7 +1261,10 @@ ROI statistics panel at startup, or open it with **Tools → ROI stats**
 standard deviation, min, max and sum for either the full active image layer or
 a rectangle ROI drawn in the reconstruction viewer.  The standard deviation
 here and in the ROI manager is the sample standard deviation (``n - 1``), as
-in ImageJ, so a single-pixel ROI reports ``NaN``.
+in ImageJ, so a single-pixel ROI reports ``NaN``.  The toolbar is the mode
+choice and three icon buttons (hover for names): *Update* measures again,
+*Clear ROI* removes the rectangle drawn for this panel, and *Push to table*
+appends the numbers as one row to the Results table.
 
 ROI manager panel
 =================
@@ -1545,7 +1563,13 @@ reconstruction list.  Selecting the result shows Pearson correlation, Manders
 M1/M2, overlap coefficient and mean intensities in the results table (with
 CSV export) and the intensity scatter in the graph panel.  The panel's ROI
 Manager sourcing is forwarded to the ``colocalization`` processor via the
-``rois`` parameter.
+``rois`` parameter.  The panel is laid out like the other processor panels:
+the inputs on top (greyed out until a compatible result is selected), the
+status line, and **Run colocalization** across the full width at the bottom.
+With *Compare axis* on *Auto* a line under it says which axis is used and how
+many planes it has; *Index A* and *Index B* pick the two planes along it
+(counting from 0), and *Threshold A* and *Threshold B* are intensities in the
+image's own units, below or at which a pixel does not count as signal.
 
 Multicolor panel
 ================
