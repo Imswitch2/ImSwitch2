@@ -1002,6 +1002,14 @@ or below zero are not drawn), *Export image…* and *Export on white*.  With
 *Export on white* on, *Export image…* writes a white background with dark axes,
 text and legend; the panel on screen is not changed.
 
+The Results table has the same compact toolbar: the filter, then *Copy*, *Save
+CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
+or the whole table with its header when none are selected, on the clipboard as
+tab-separated text, ready to paste into a spreadsheet; rows hidden by the
+filter are left out.  A click on a column header sorts by it (numbers by value).
+The plot row (type, columns and the plot button) appears once the table has
+columns.
+
 .. _improcess-result-parameters:
 
 Curves and their parameters
