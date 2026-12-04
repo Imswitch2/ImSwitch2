@@ -3,6 +3,74 @@ from qtpy import QtCore, QtWidgets
 
 from .guitools import BetterPushButton
 
+#: Size a data view asks for, and the smallest it may shrink to, in pixels.
+#: pyqtgraph's own hint is 640 x 480 per view, which made the dialog 1464 px
+#: wide before anything was loaded.
+_VIEW_HINT = QtCore.QSize(420, 320)
+_VIEW_MIN = QtCore.QSize(160, 120)
+
+#: The dark-frame view is a side panel: it asks for less than the main view.
+_SIDE_VIEW_HINT = QtCore.QSize(240, 320)
+
+#: Width of the frame-number box, in digits it can show.
+_FRAME_BOX_DIGITS = 6
+
+#: Share of the extra width the main view gets against the dark-frame view.
+_MAIN_VIEW_STRETCH = 2
+_SIDE_VIEW_STRETCH = 1
+
+#: Size the dialog opens at, in pixels; the content then resizes freely.
+_DEFAULT_SIZE = QtCore.QSize(760, 440)
+
+
+class _DataView(pg.GraphicsLayoutWidget):
+    """An image view whose size hint is ours rather than pyqtgraph's."""
+
+    def __init__(self, hint=_VIEW_HINT, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._hint = QtCore.QSize(hint)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
+
+    def sizeHint(self):
+        return QtCore.QSize(self._hint)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(_VIEW_MIN)
+
+
+class _ElidedLabel(QtWidgets.QLabel):
+    """A one-line label that shortens long text instead of widening its row."""
+
+    def __init__(self, text="", *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._full = ""
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = str(text)
+        self.setToolTip(self._full)
+        self._elide()
+
+    def sizeHint(self):
+        return QtCore.QSize(0, self.fontMetrics().height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def fullText(self):
+        return self._full
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self):
+        shown = self.fontMetrics().elidedText(
+            self._full, QtCore.Qt.ElideMiddle, max(self.width(), 0)
+        )
+        super().setText(shown)
+
 
 class DataEditDialog(QtWidgets.QDialog):
     """For future data editing window, for example to remove rearrange frames
@@ -18,7 +86,7 @@ class DataEditDialog(QtWidgets.QDialog):
         self.setWindowTitle('Data Edit/Complement')
 
         # Data view Widget
-        imageWidget = pg.GraphicsLayoutWidget()
+        imageWidget = _DataView(_VIEW_HINT)
         self.imgVb = imageWidget.addViewBox(row=0, col=0)
         self.imgVb.setMouseMode(pg.ViewBox.PanMode)
         self.img = pg.ImageItem(axisOrder='row-major')
@@ -35,10 +103,12 @@ class DataEditDialog(QtWidgets.QDialog):
         frameLabel = QtWidgets.QLabel('Frame # ')
         self.frameNum = QtWidgets.QLineEdit('0')
         self.frameNum.textChanged.connect(self.frameNumberChanged)
-        self.frameNum.setFixedWidth(45)
+        self.frameNum.setFixedWidth(
+            self.frameNum.fontMetrics().averageCharWidth() * _FRAME_BOX_DIGITS
+        )
 
-        self.dataName = QtWidgets.QLabel('File:')
-        self.datasetName = QtWidgets.QLabel('Dataset:')
+        self.dataName = _ElidedLabel('File:')
+        self.datasetName = _ElidedLabel('Dataset:')
         numFramesLabel = QtWidgets.QLabel('No. frames:')
         self.numFrames = QtWidgets.QLabel('')
 
@@ -53,7 +123,7 @@ class DataEditDialog(QtWidgets.QDialog):
         self.actionBtns.sigSetDarkFrame.connect(self.sigSetDarkFrameClicked)
 
         # Dark frame view widget
-        dfWidget = pg.GraphicsLayoutWidget()
+        dfWidget = _DataView(_SIDE_VIEW_HINT)
         self.dfVb = dfWidget.addViewBox(row=0, col=0)
         self.dfVb.setMouseMode(pg.ViewBox.PanMode)
         self.df = pg.ImageItem(axisOrder='row-major')
@@ -63,20 +133,31 @@ class DataEditDialog(QtWidgets.QDialog):
         self.dfHist = pg.HistogramLUTItem(image=self.df)
         dfWidget.addItem(self.dfHist, row=0, col=1)
 
+        # Top to bottom: what is open, how to move through it, then the data
+        # view with the dark-frame view and its action beside it.
         layout = QtWidgets.QGridLayout()
         self.setLayout(layout)
 
-        layout.addWidget(self.dataName, 0, 0, 1, 4)
-        layout.addWidget(self.datasetName, 0, 4, 1, 2)
+        layout.addWidget(self.dataName, 0, 0, 1, 2)
+        layout.addWidget(self.datasetName, 0, 2, 1, 3)
         layout.addWidget(self.showMeanBtn, 1, 0)
-        layout.addWidget(self.slider, 1, 1, 1, 3)
-        layout.addWidget(frameLabel, 1, 4)
-        layout.addWidget(self.frameNum, 1, 5)
-        layout.addWidget(numFramesLabel, 2, 4)
-        layout.addWidget(self.numFrames, 2, 5)
-        layout.addWidget(imageWidget, 3, 0, 1, 6)
-        layout.addWidget(self.actionBtns, 0, 6)
-        layout.addWidget(dfWidget, 0, 7, -1, 1)
+        layout.addWidget(self.slider, 1, 1)
+        layout.addWidget(frameLabel, 1, 2)
+        layout.addWidget(self.frameNum, 1, 3)
+        layout.addWidget(numFramesLabel, 1, 4)
+        layout.addWidget(self.numFrames, 1, 5)
+        layout.addWidget(imageWidget, 2, 0, 1, 6)
+        layout.setColumnStretch(1, _MAIN_VIEW_STRETCH)
+        layout.setRowStretch(2, 1)
+
+        side = QtWidgets.QVBoxLayout()
+        side.addWidget(self.actionBtns)
+        side.addWidget(dfWidget, 1)
+        layout.addLayout(side, 0, 6, -1, 1)
+        layout.setColumnStretch(6, _SIDE_VIEW_STRETCH)
+        layout.setColumnMinimumWidth(6, _VIEW_MIN.width())
+
+        self.resize(_DEFAULT_SIZE)
 
     def sliderMoved(self):
         frameNumber = self.slider.value()
@@ -116,6 +197,7 @@ class DataEditActions(QtWidgets.QFrame):
         setDarkFrameBtn.clicked.connect(self.sigSetDarkFrame)
 
         layout = QtWidgets.QGridLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         self.setLayout(layout)
 
         layout.addWidget(setDarkFrameBtn, 0, 0)
