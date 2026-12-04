@@ -1,5 +1,7 @@
 """Generic graph panel for ImProcess results."""
 
+import os
+
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
@@ -11,6 +13,10 @@ from imswitch.improcess.model.plotting import (
     build_graph_delta_x_record,
     payload_summary_records,
 )
+
+
+#: A PNG export is this many times the plot's size on screen.
+PNG_EXPORT_SCALE = 2
 
 
 class GraphWidget(QtWidgets.QWidget):
@@ -59,6 +65,12 @@ class GraphWidget(QtWidgets.QWidget):
         )
         self.pushMeasurementButton.clicked.connect(self._pushMeasurement)
 
+        self.exportImageButton = QtWidgets.QPushButton("Export image…", icon=instrumentIcon('export'))
+        self.exportImageButton.setToolTip(
+            "Save the plot as it is shown as a PNG picture or an SVG vector drawing"
+        )
+        self.exportImageButton.clicked.connect(self._onExportImage)
+
         self.measurementLabel = QtWidgets.QLabel("")
         self.measurementLabel.setToolTip(
             "Marker positions and their horizontal peak-to-peak distance"
@@ -71,6 +83,7 @@ class GraphWidget(QtWidgets.QWidget):
         toolbar.addWidget(self.unpinButton, 0)
         toolbar.addWidget(self.measureButton, 0)
         toolbar.addWidget(self.pushMeasurementButton, 0)
+        toolbar.addWidget(self.exportImageButton, 0)
         toolbar.addWidget(self.measurementLabel, 0)
 
         self.plot = pg.PlotWidget()
@@ -146,6 +159,7 @@ class GraphWidget(QtWidgets.QWidget):
         # Pushing reports the plot itself, so it no longer waits for a manual
         # Δx measurement to exist.
         self.pushMeasurementButton.setEnabled(has_payloads)
+        self.exportImageButton.setEnabled(has_payloads)
         self.overlayButton.setEnabled(len(payloads) > 1)
         self.unpinButton.setEnabled(bool(self._pinnedPayloads))
 
@@ -180,6 +194,7 @@ class GraphWidget(QtWidgets.QWidget):
         self._measurementRegion = None
         self.measurementLabel.clear()
         self.pushMeasurementButton.setEnabled(False)
+        self.exportImageButton.setEnabled(False)
         self.stack.setCurrentWidget(self.emptyLabel)
 
     def _renderPayload(self, payload: PlotPayload) -> None:
@@ -309,6 +324,41 @@ class GraphWidget(QtWidgets.QWidget):
                 if key not in columns:
                     columns.append(key)
         self.sigResultPushed.emit(columns, records)
+
+    def exportImage(self, path) -> str:
+        """Write the plot as shown to ``path``; ``.svg`` gives a vector drawing, else PNG.
+
+        Returns the path written. A name without a known ending gets ``.png``.
+        """
+        import pyqtgraph.exporters as exporters
+
+        path = str(path)
+        ending = os.path.splitext(path)[1].lower().lstrip(".")
+        if ending == "svg":
+            exporters.SVGExporter(self.plot.plotItem).export(path)
+            return path
+        if ending != "png":
+            path += ".png"
+        exporter = exporters.ImageExporter(self.plot.plotItem)
+        # Twice the size on screen, so the picture stays sharp on a slide.
+        exporter.parameters()["width"] = int(self.plot.plotItem.width() * PNG_EXPORT_SCALE)
+        exporter.export(path)
+        return path
+
+    def _onExportImage(self) -> None:
+        if self._currentPayload() is None:
+            return
+        path, chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export graph image", "", "PNG picture (*.png);;SVG vector drawing (*.svg)"
+        )
+        if not path:
+            return
+        if not os.path.splitext(path)[1] and "svg" in chosen:
+            path += ".svg"
+        try:
+            self.exportImage(path)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Export graph image", f"Could not write {path}:\n{exc}")
 
     def _currentPayload(self) -> PlotPayload | None:
         payloads = self._allPayloads()

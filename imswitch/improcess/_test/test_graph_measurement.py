@@ -161,3 +161,30 @@ def test_selecting_another_plot_recreates_measurement_for_its_x_range():
     assert not widget.measureButton.isChecked()
     assert widget._measurementRegion is None
     assert not widget.pushMeasurementButton.isEnabled()
+
+
+def test_the_plot_is_exported_as_png_and_svg(qapp, tmp_path):
+    from qtpy import QtGui
+
+    from imswitch.improcess.view.GraphWidget import PNG_EXPORT_SCALE, GraphWidget
+
+    widget = GraphWidget()
+    assert not widget.exportImageButton.isEnabled()
+    widget.resize(600, 400)
+    widget.setPlotPayloads([_payload()])
+    widget.show()
+    qapp.processEvents()
+    assert widget.exportImageButton.isEnabled()
+
+    png = widget.exportImage(tmp_path / "curve.png")
+    image = QtGui.QImage(png)
+    assert not image.isNull()
+    assert image.width() == int(widget.plot.plotItem.width() * PNG_EXPORT_SCALE)
+
+    svg = widget.exportImage(tmp_path / "curve.svg")
+    text = open(svg, encoding="utf-8").read()
+    assert "<svg" in text and "<path" in text
+
+    # A name without an ending is a PNG.
+    assert widget.exportImage(tmp_path / "bare").endswith("bare.png")
+    widget.close()
