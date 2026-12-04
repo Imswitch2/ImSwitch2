@@ -23,10 +23,11 @@ import os
 import re
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import glob
-from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint
+from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QPalette, QColor
+from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialogButtonBox,
     QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
@@ -69,6 +70,15 @@ except Exception as e:
     logging.getLogger(__name__).warning(f"Failed to import model helpers: {e}")
     pass
 
+from imswitch.imcontrol.view.configeditor import section_form as _section_form
+from imswitch.imcontrol.view.configeditor.section_form import (  # noqa: F401  (re-exported)
+    _MISSING, _INTEGER_TEXT, _NUMBER_TEXT, _OPTION_ESCAPES, FieldWidget,
+    _build_default_section, _display_to_json, _field_default,
+    _field_option_label, _json_to_display, _option_label, _parse_freeform_value,
+    _parse_number,
+)
+
+
 # =============================================================================
 # Authoritative category registry
 # =============================================================================
@@ -86,7 +96,7 @@ _FALLBACK_CATEGORY_REGISTRY = {
     "rs232devices": ("RS232 Devices", "rs232"),
     "slms": ("SLMs", "slms"),
     "flipMirrors": (None, "flipMirrors"),
-    "pulsegen": (None, "pulsegen"),
+    "pulseGenerators": (None, "pulsegen"),
     "stands": (None, "stands"),
 }
 _CATEGORY_REGISTRY = (
@@ -138,7 +148,46 @@ def _imswitch_user_root() -> Path:
 
 
 def _default_setup_dir() -> Path:
+    """The setup folder ImSwitch uses when ``setupFolder`` is not set."""
     return _imswitch_user_root() / "imcontrol_setups"
+
+
+def _read_options(options_path) -> dict:
+    """The contents of an ``imcontrol_options.json``; {} when unreadable."""
+    if not options_path:
+        return {}
+    try:
+        with open(options_path, encoding="utf-8") as fh:
+            options = json.load(fh)
+        return options if isinstance(options, dict) else {}
+    except Exception:
+        return {}
+
+
+def _configured_setup_dir(options_path=None) -> Path:
+    """The setup folder ImSwitch takes setups from: ``setupFolder`` of the
+    options file (Preferences > Setup folder…), else the default one. Without
+    ``options_path`` the options file is looked for where ImSwitch keeps it."""
+    if options_path is None:
+        options_path = next(
+            (str(Path(root) / "imcontrol_options.json")
+             for root in MainWindow._OPTIONS_SEARCH_ROOTS
+             if (Path(root) / "imcontrol_options.json").is_file()),
+            "",
+        )
+    setting = str(_read_options(options_path).get("setupFolder") or "").strip()
+    return Path(os.path.expanduser(setting)) if setting else _default_setup_dir()
+
+
+def _is_within(path, folder) -> bool:
+    """Whether ``path`` is ``folder`` or lies anywhere below it."""
+    if not path or not folder:
+        return False
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def _default_config_dir() -> Path:
@@ -271,24 +320,11 @@ def _load_category_schemas() -> dict:
 def _load_section_schemas() -> dict:
     """Load singleton-section schemas from builtin_templates/sections/.
 
-    Returns a dict keyed by the top-level JSON key (e.g. ``"focusLock"``,
-    ``"scan"``). Each value has the same shape as a device schema but with a
-    flat ``fields`` list (no ``top``/``props``/``nested``), plus ``section``,
-    ``group`` (``"system"`` or ``"extras"``), and optional ``legacy`` flags.
+    The loading itself lives in :mod:`.section_form`, which ImControl also
+    uses to configure a panel at run time; the editor adds the resolution of
+    its dynamic option placeholders.
     """
-    sections: dict = {}
-    base = Path(__file__).resolve().parent / "builtin_templates" / "sections"
-    if base.is_dir():
-        for f in sorted(base.glob("*.json")):
-            try:
-                with open(f, encoding="utf-8") as fh:
-                    data = json.load(fh)
-            except Exception:
-                continue
-            key = data.get("key") or f.stem
-            _resolve_section_dynamic_options(data)
-            sections[key] = data
-    return sections
+    return _section_form.load_section_schemas(_resolve_section_dynamic_options)
 
 
 #: Plugin lists used when ImProcess cannot be imported — the Config Studio is
@@ -299,6 +335,7 @@ def _load_section_schemas() -> dict:
 IMPROCESS_RECONSTRUCTOR_FALLBACK = [
     "beadrec",
     "monalisa",
+    "monalisa-lattice",
     "monalisa-legacy",
     "polarisation-map",
     "smlm-localizer",
@@ -328,6 +365,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "multicolor-apply",
     "multicolor-registration",
     "projection",
+    "psf-bead-select",
     "psf-resolution",
     "python",
     "resize",
@@ -353,9 +391,12 @@ def _resolve_section_dynamic_options(schema: dict) -> None:
     """Replace supported option placeholders with runtime-discovered values."""
     global PLUGIN_DISCOVERY_ERROR
 
+    from imswitch.imcontrol.model.scan_cloak import SCAN_CLOAKS
+
     resolved = {
         "__improcess_reconstructors__": list(IMPROCESS_RECONSTRUCTOR_FALLBACK),
         "__improcess_processors__": list(IMPROCESS_PROCESSOR_FALLBACK),
+        "__scan_cloaks__": [None, *sorted(SCAN_CLOAKS)],
     }
     try:
         from imswitch.improcess.reconstructors import available_reconstructor_ids
@@ -486,37 +527,8 @@ for _lst in CAT_MANAGERS.values():
 # =============================================================================
 # Helpers for reading / writing device data
 # =============================================================================
-def _json_to_display(value, field_type: str) -> str:
-    """Convert a JSON value to a display string for a text/select widget."""
-    if _coercion_module is not None:
-        return _coercion_module.json_to_display(value, field_type)
-    # Fallback implementation
-    if value is None:
-        return "null"
-    if field_type in ("int", "float"):
-        return str(value)
-    return str(value)
+# _json_to_display / _display_to_json live in section_form.py.
 
-
-def _display_to_json(text: str, field_type: str):
-    """Convert a display string back to the correct Python type."""
-    if _coercion_module is not None:
-        return _coercion_module.display_to_json(text, field_type)
-    # Fallback implementation
-    text = text.strip()
-    if text.lower() == "null":
-        return None
-    if field_type == "int":
-        try:
-            return int(text)
-        except ValueError:
-            return text
-    if field_type == "float":
-        try:
-            return float(text)
-        except ValueError:
-            return text
-    return text
 
 
 def _get_category_for_manager(manager_name: str) -> str | None:
@@ -769,11 +781,33 @@ def _schema_for_manager(manager_name: str) -> dict:
     json_schema = _plugin_schema_for_manager(manager_name)
 
     if _schema_module is not None:
-        return _schema_module.materialize_device_schema(
+        schema = _schema_module.materialize_device_schema(
             template=template, json_schema=json_schema,
             kind_schema=_kind_schema_for_manager(manager_name),
         )
+        if _get_category_for_manager(manager_name) == "detectors":
+            _offer_colormaps(schema)
+        return schema
     return copy.deepcopy(template) if template else {}
+
+
+def _offer_colormaps(schema: dict) -> None:
+    """Make a detector's ``colormap`` a drop-down of the colormaps ImSwitch offers.
+
+    The empty choice is ``null`` (the default, ``grayclip``). The list is
+    plain names from ``imcommon``: reading it must not import napari. A value
+    a file holds that is not in the list stays selectable, so opening and
+    saving never changes it.
+    """
+    from imswitch.imcommon.model.colormaps import COLORMAP_NAMES, DEFAULT_LIVE_COLORMAP
+
+    for field in schema.get("top", []):
+        if field.get("key") == "colormap":
+            field["type"] = "select"
+            field["opts"] = [None, *COLORMAP_NAMES]
+            field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
+            field["default"] = None
+            field["nullable"] = True
 
 
 def _kind_schema_for_category(category: str | None) -> dict | None:
@@ -873,39 +907,8 @@ def _build_default_device(manager_name: str) -> dict:
     return d
 
 
-def _build_default_section(schema: dict) -> dict:
-    """Return a new section dict pre-filled with this schema's field defaults."""
-    out: dict = {}
-    for f in schema.get("fields", []):
-        v = f.get("default", "")
-        tp = f.get("type", "text")
-        if tp == "bool":
-            out[f["key"]] = bool(v) if isinstance(v, bool) else False
-        elif tp == "multiselect":
-            if isinstance(v, list):
-                out[f["key"]] = list(v)
-            elif isinstance(v, str) and v.strip():
-                out[f["key"]] = [x.strip() for x in v.split(",") if x.strip()]
-            else:
-                out[f["key"]] = []
-        elif tp == "json":
-            if isinstance(v, str) and v.strip():
-                try:
-                    out[f["key"]] = json.loads(v)
-                except json.JSONDecodeError:
-                    out[f["key"]] = {}
-            elif v == "":
-                out[f["key"]] = {}
-            else:
-                # A default stated as a value keeps its kind -- None included.
-                out[f["key"]] = v
-        elif v == "null":
-            out[f["key"]] = None
-        elif v == "" and tp in ("ref", "text", "path", "select"):
-            out[f["key"]] = ""
-        else:
-            out[f["key"]] = _display_to_json(str(v), tp) if not isinstance(v, (int, float, bool)) else v
-    return out
+# _build_default_section lives in section_form.py.
+
 
 
 # Maps each widget in availableWidgets that needs a section to the section key.
@@ -943,6 +946,25 @@ def _diagnostic_message_to_html(diag) -> str:
     return msg
 
 
+def _beta_timing_editor_issues(data: dict) -> list[tuple[str, str]]:
+    """Warn without migrating old hardware setups or seeding fallback values."""
+    scan = data.get("scan") or {}
+    if scan.get("scanDesigner") != "BetaScanDesigner":
+        return []
+    params = scan.get("scanDesignerParams") or {}
+    if not isinstance(params, dict):
+        return []
+    from imswitch.imcontrol.model.beta_scan_timing import missing_beta_timing_keys
+    missing = missing_beta_timing_keys(params)
+    if not missing:
+        return []
+    return [("warning",
+             "Beta scan stage timing is not configured ("
+             + ", ".join(missing)
+             + "); the 2 ms stage defaults will be used. "
+             "<a href='fixsection:scan'>Configure…</a>")]
+
+
 def _collect_xref_issues(data: dict) -> list[tuple[str, str]]:
     """Collect cross-reference diagnostics as ``(severity, html_message)`` pairs.
 
@@ -966,11 +988,12 @@ def _collect_xref_issues(data: dict) -> list[tuple[str, str]]:
             build_default_registry(discover=True),
             context=context,
         )
-        return [
+        issues = [
             (diag.severity, _diagnostic_message_to_html(diag))
             for diag in report.diagnostics
-            if diag.code.startswith(("xref.", "widget.", "legacy."))
+            if diag.code.startswith(("xref.", "widget.", "legacy.", "value."))
         ]
+        return issues + _beta_timing_editor_issues(data)
     except Exception:
         issues = []
         widgets = data.get("availableWidgets") or []
@@ -981,7 +1004,7 @@ def _collect_xref_issues(data: dict) -> list[tuple[str, str]]:
                     f"Widget '{widget}' is enabled but no '{section_key}' section is configured. "
                     f"<a href='fixsection:{section_key}'>Configure…</a>",
                 ))
-        return issues
+        return issues + _beta_timing_editor_issues(data)
 
 
 # =============================================================================
@@ -2192,301 +2215,8 @@ class ComparisonSummary(QWidget):
             self.sig_config_requested.emit(path)
 
 
-_MISSING = object()
+# The field-row widget and its value helpers live in section_form.py.
 
-#: A number as a setup file writes one: an optional sign, digits with an
-#: optional fraction, an optional exponent. Nothing else -- no digit
-#: separators (``int("1_000")`` is 1000), no ``nan``/``inf``, no hex -- so
-#: what is read back is what the operator plainly typed and what JSON holds.
-_INTEGER_TEXT = re.compile(r"[-+]?\d+")
-_NUMBER_TEXT = re.compile(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?")
-
-
-def _parse_number(text: str):
-    """What an edited numeric field means: an int, else a float, else the text.
-
-    Empty is null -- clearing a box is how a nullable number is unset -- and
-    text that is not a plain finite number is kept exactly as typed rather
-    than lost or reinterpreted; Apply says so, and validation says what is
-    wrong with it.
-    """
-    stripped = text.strip()
-    if not stripped or stripped.lower() == "null":
-        return None
-    if _INTEGER_TEXT.fullmatch(stripped):
-        return int(stripped)
-    if _NUMBER_TEXT.fullmatch(stripped):
-        number = float(stripped)
-        if math.isfinite(number):
-            return number
-    return stripped
-
-
-def _field_default(field_def: dict):
-    """The value a field starts from when the file has no such key.
-
-    Templates write a ``json`` field's default as JSON *text* (``"{}"``), and
-    the widget must never guess whether a string is text-that-is-JSON or a
-    string value -- that guess is how a saved ``"5"`` became ``5``. So the
-    decoding happens here, once, on the template side of the boundary.
-    """
-    default = field_def.get("default", "")
-    if field_def.get("type") == "json" and isinstance(default, str):
-        if not default.strip():
-            return {}
-        try:
-            return json.loads(default)
-        except (ValueError, TypeError):
-            return {}
-    return default
-
-
-_OPTION_ESCAPES = {"\\": "\\\\", "\r": "\\r", "\n": "\\n", "\t": "\\t"}
-
-
-def _option_label(option) -> str:
-    """How a select option reads in its combo box.
-
-    A line ending is an option like any other, but a carriage return shown
-    as itself is an invisible item. Control characters are written as their
-    escapes, and so is a backslash: the two characters ``\\r`` an older
-    editor saved must read differently from the carriage return it meant.
-    """
-    text = str(option)
-    if not any(ch in _OPTION_ESCAPES or ord(ch) < 32 for ch in text):
-        return text
-    return "".join(
-        _OPTION_ESCAPES.get(ch, f"\\x{ord(ch):02x}" if ord(ch) < 32 else ch)
-        for ch in text
-    )
-
-
-def _field_option_label(field_def: dict, option) -> str:
-    """Return an optional schema-supplied display label for a select value."""
-    labels = field_def.get("option_labels") or {}
-    return str(labels.get(str(option), _option_label(option)))
-
-
-def _parse_freeform_value(text: str):
-    """Parse the value typed for a freeform field: JSON, then a Python
-    literal, else the text itself as a string. Empty text is ``None``."""
-    stripped = text.strip()
-    if not stripped:
-        return None
-    try:
-        return json.loads(stripped)
-    except json.JSONDecodeError:
-        try:
-            return ast.literal_eval(stripped)
-        except Exception:
-            return stripped
-
-
-# =============================================================================
-# FieldWidget – single editable field row
-# =============================================================================
-class FieldWidget(QWidget):
-    def __init__(self, field_def: dict, current_value, parent=None, device_pool: dict | None = None):
-        super().__init__(parent)
-        self._def = field_def
-        # device_pool: {category_name: [device_name, ...]} — used to populate
-        # ref-type combo boxes that reference devices in the live config.
-        self._device_pool = device_pool or {}
-        # The value as the file had it. Until the operator interacts with the
-        # widget, get_value() returns exactly this object: a widget can alter a
-        # value it merely displays -- a spin box clamps and rounds, a check box
-        # turns None into False, a text box turns the string "null" into null
-        # -- and none of that is an edit anyone made.
-        self._original = current_value
-        self._touched = False
-        self._init_widget(current_value)
-        self._watch_for_edits()
-
-    def _init_widget(self, value):
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        tp = self._def["type"]
-        if tp == "bool":
-            self._w = QCheckBox()
-            self._w.setChecked(bool(value) if value is not None else False)
-        elif tp == "bool_auto":
-            # Tri-state boolean: "Automatic" means the key stays ABSENT from
-            # the saved config so the consumer's fallback applies (e.g.
-            # smoothScan's device-name heuristic). Apply omits the key for
-            # Automatic instead of writing a default.
-            self._w = QComboBox()
-            self._w.addItem("Automatic (not set)", None)
-            self._w.addItem("On", True)
-            self._w.addItem("Off", False)
-            if value is None or value == "null":
-                self._w.setCurrentIndex(0)
-            else:
-                self._w.setCurrentIndex(1 if bool(value) else 2)
-        elif tp in ("int", "float"):
-            # A plain line edit: no spin box, and no keystroke validator.
-            # A spin box is a C++ int that clamps and rounds; a validator
-            # drops every keystroke it refuses, so "8000.5" typed into an
-            # integer-kind box became 80005 and was saved. The kind is the
-            # editor's preference for how to read the text back, not a
-            # constraint -- the schema deliberately emits none -- so what is
-            # typed stays as typed, and Apply reads it as a number when it is
-            # one and warns when it is not.
-            self._w = QLineEdit("" if value is None else str(value))
-        elif tp == "select":
-            self._w = QComboBox()
-            options = self._def.get("opts", [])
-            if _coercion_module is not None:
-                options = _coercion_module.options_like(options, value)
-            for option in options:
-                self._w.addItem(_field_option_label(self._def, option), option)
-            # Configs can outlive their template/plugin version.  Keeping the
-            # saved value selectable prevents an open-and-save cycle from
-            # silently changing it to the first currently known option.
-            idx = self._w.findData(value) if value is not None else -1
-            if idx < 0 and value is not None:
-                # A ``"9600"`` saved by an older editor should still land on
-                # the 9600 entry rather than gaining a second, identical one.
-                idx = self._w.findText(_option_label(value))
-            if idx < 0 and value is not None:
-                self._w.addItem(_option_label(value), value)
-                idx = self._w.findData(value)
-            if idx >= 0:
-                self._w.setCurrentIndex(idx)
-        elif tp == "multiselect":
-            self._w = QListWidget()
-            self._w.setMinimumHeight(92)
-            self._w.setMaximumHeight(150)
-            selected = set(value if isinstance(value, list) else [])
-            options = list(self._def.get("opts", []) or [])
-            # Keep choices from newer templates/plugins visible and checked.
-            for selected_value in selected:
-                if selected_value not in {str(option) for option in options}:
-                    options.append(selected_value)
-            for opt in options:
-                item = QListWidgetItem(str(opt))
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked if str(opt) in selected else Qt.Unchecked)
-                self._w.addItem(item)
-        elif tp == "ref":
-            # Cross-reference to a device in the live config. opts is the list
-            # of categories ("detectors", "positioners", ...) to draw names from.
-            self._w = QComboBox()
-            self._w.setEditable(True)  # allow names that don't exist yet
-            self._w.addItem("")
-            seen: set = set()
-            for cat in self._def.get("opts", []) or []:
-                for name in self._device_pool.get(cat, []):
-                    if name not in seen:
-                        self._w.addItem(name)
-                        seen.add(name)
-            current = "" if value is None else str(value)
-            if current and self._w.findText(current) < 0:
-                self._w.addItem(current)  # preserve dangling reference
-            idx = self._w.findText(current)
-            if idx >= 0:
-                self._w.setCurrentIndex(idx)
-        elif tp == "json":
-            # Free-form JSON value rendered as a single-line edit, parsed on
-            # read. Used for dicts like scanDesignerParams, and for any
-            # property no schema can type -- so it must round-trip *every*
-            # value. A string shows quoted and None shows as null: showing them
-            # bare made "5" come back as 5 and null come back as {}.
-            self._w = QLineEdit(json.dumps(value))
-        elif tp == "path":
-            row = QWidget()
-            rl = QHBoxLayout(row)
-            rl.setContentsMargins(0, 0, 0, 0)
-            self._w = QLineEdit(str(value) if value is not None else "")
-            btn = QPushButton("…")
-            btn.setFixedWidth(28)
-            btn.clicked.connect(self._pick_path)
-            rl.addWidget(self._w)
-            rl.addWidget(btn)
-            lay.addWidget(row)
-            if self._def.get("tip"):
-                self._w.setToolTip(self._def["tip"])
-            return
-        else:  # text
-            if isinstance(value, list):
-                display = ", ".join(str(v) for v in value)
-            elif value is None:
-                display = "null"
-            else:
-                display = str(value)
-            self._w = QLineEdit(display)
-        lay.addWidget(self._w)
-        if self._def.get("tip"):
-            self._w.setToolTip(self._def["tip"])
-
-    def _watch_for_edits(self):
-        """Mark the field touched on user interaction, never on construction.
-
-        Signals that also fire programmatically (``valueChanged``,
-        ``itemChanged``) are connected only after the initial value is in
-        place, so construction cannot trip them; ``textEdited``, ``clicked``
-        and ``activated`` are user-only by contract.
-        """
-        def touch(*_args):
-            self._touched = True
-
-        w = self._w
-        if isinstance(w, QCheckBox):
-            w.clicked.connect(touch)
-        elif isinstance(w, QComboBox):
-            w.activated.connect(touch)
-            if w.isEditable():
-                w.lineEdit().textEdited.connect(touch)
-        elif isinstance(w, QListWidget):
-            w.itemChanged.connect(touch)
-        elif isinstance(w, QLineEdit):
-            w.textEdited.connect(touch)
-
-    def is_touched(self) -> bool:
-        """Whether the operator interacted with this field since it was built."""
-        return self._touched
-
-    def _pick_path(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Select file")
-        if path:
-            self._w.setText(path)
-            self._touched = True
-
-    def get_value(self):
-        if not self._touched:
-            return self._original
-        tp = self._def["type"]
-        if tp == "bool":
-            return self._w.isChecked()
-        if tp == "bool_auto":
-            return self._w.currentData()  # None (Automatic) / True / False
-        if tp in ("int", "float"):
-            return _parse_number(self._w.text())
-        if tp == "select":
-            return self._w.currentData()
-        if tp == "multiselect":
-            return [
-                self._w.item(i).text()
-                for i in range(self._w.count())
-                if self._w.item(i).checkState() == Qt.Checked
-            ]
-        if tp == "ref":
-            txt = self._w.currentText().strip()
-            return txt if txt else ""
-        if tp == "json":
-            txt = self._w.text().strip()
-            if not txt or txt.lower() == "null":
-                return None
-            try:
-                return json.loads(txt)
-            except json.JSONDecodeError:
-                return txt  # caller validates; preserve raw on error
-        # text / path
-        txt = self._w.text().strip()
-        if tp == "path" or _coercion_module is None:
-            if txt.lower() == "null":
-                return None
-            return txt
-        return _coercion_module.text_to_json(txt, self._original, tp)
 
 
 # =============================================================================
@@ -2499,8 +2229,13 @@ class PropertyEditor(QWidget):
     sig_modified = pyqtSignal()               # any change to config settings (widgets, sections)
     sig_show_config = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_identity_provider = runtime_identity_provider
+        self._identity_panel = None
+        self._identity_timer = QTimer(self)
+        self._identity_timer.setInterval(750)
+        self._identity_timer.timeout.connect(self._refresh_detected_identity)
         self.setMinimumWidth(320)
         self._cat = ""
         self._name = ""
@@ -2724,6 +2459,8 @@ class PropertyEditor(QWidget):
 
     def _show_config_view(self):
         """Switch to Config Settings view (hide device form)."""
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._name_lbl.setText("Config Settings")
         self._hdr.setVisible(True)
         self._rename_btn.setVisible(False)
@@ -2803,6 +2540,7 @@ class PropertyEditor(QWidget):
         is_custom = new_mgr == "__custom__"
         self._custom_mgr_edit.setVisible(is_custom)
         if is_custom:
+            self._refresh_detected_identity()
             return  # user types the manager name; rebuild happens on Apply
         if new_mgr and new_mgr != self._device.get("managerName"):
             default = _build_default_device(new_mgr)
@@ -2811,6 +2549,8 @@ class PropertyEditor(QWidget):
             self._rebuild_form()
 
     def _rebuild_form(self):
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._tabs.clear()
         self._field_widgets.clear()
         # What the file had, so Apply can leave alone what it did not have:
@@ -2891,6 +2631,9 @@ class PropertyEditor(QWidget):
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
 
+            if (grp == "Basic" and mgr == "HamamatsuManager"
+                    and self._cat == "detectors" and self._runtime_identity_provider is not None):
+                self._add_detected_identity_row(form)
             scroll.setWidget(inner)
             self._tabs.addTab(scroll, grp)
 
@@ -2920,6 +2663,88 @@ class PropertyEditor(QWidget):
             _make_raw_tab(unknown_props, "raw_prop", "Properties")
         if unknown_top:
             _make_raw_tab(unknown_top, "raw", "Other")
+
+    def _add_detected_identity_row(self, form):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 4, 0, 4)
+        self._identity_label = QLabel()
+        self._identity_label.setTextFormat(Qt.PlainText)
+        self._identity_label.setWordWrap(True)
+        layout.addWidget(self._identity_label)
+        self._identity_import_btn = QPushButton("Use detected identity")
+        self._identity_import_btn.setToolTip(
+            "Populate the model and serial number from the connected camera. "
+            "Review, Apply Changes and Save as usual; the index is retained."
+        )
+        self._identity_import_btn.clicked.connect(self._import_detected_identity)
+        layout.addWidget(self._identity_import_btn)
+        form.addRow(panel)
+        self._identity_panel = panel
+        for key in ("cameraModel", "cameraSerialNumber", "cameraListIndex"):
+            field = self._field_widgets.get(("props", key))
+            if field is not None:
+                field.sig_edited.connect(self._refresh_detected_identity)
+        self._refresh_detected_identity()
+        # Refresh cached data only, never query hardware. The action also
+        # rechecks synchronously before importing, including after confirmation.
+        self._identity_timer.start()
+
+    def _detected_identity_and_updates(self):
+        if (self._identity_panel is None or self._runtime_identity_provider is None
+                or self._mgr_combo.currentData() != "HamamatsuManager"):
+            return None, {}
+        index = self._field_widgets.get(("props", "cameraListIndex"))
+        if index is not None and str(index.get_value()).strip().lower().startswith("mock"):
+            return None, {}
+        model = self._field_widgets.get(("props", "cameraModel"))
+        serial = self._field_widgets.get(("props", "cameraSerialNumber"))
+        if model is None or serial is None or not self._enabled:
+            return None, {}
+        identity = self._runtime_identity_provider(self._cat, self._name, self._setup)
+        if identity is None:
+            return None, {}
+        return identity, identity.config_updates(model.get_value(), serial.get_value())
+
+    def _refresh_detected_identity(self):
+        if self._identity_panel is None:
+            return
+        identity, updates = self._detected_identity_and_updates()
+        self._identity_panel.setVisible(identity is not None)
+        self._identity_import_btn.setEnabled(bool(updates))
+        if identity is not None:
+            serial = identity.serial_number or "Unavailable (not confirmed by DCAM)"
+            self._identity_label.setText(
+                f"Detected model: {identity.model or 'Unavailable'}\n"
+                f"Detected serial number: {serial}"
+            )
+
+    def _import_detected_identity(self):
+        identity, updates = self._detected_identity_and_updates()
+        if not updates:
+            self._refresh_detected_identity()
+            return
+        replacements = []
+        for key, value in updates.items():
+            old = self._field_widgets[("props", key)].get_value()
+            if old is not None and str(old).strip():
+                replacements.append(f"{key}: {old!r} → {value!r}")
+        if replacements:
+            answer = QMessageBox.question(
+                self, "Replace configured camera identity?",
+                "The currently connected camera differs from the entered identity. "
+                "Only proceed if this is the intended physical camera.\n\n"
+                + "\n".join(replacements),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        if self._detected_identity_and_updates() != (identity, updates):
+            self._refresh_detected_identity()
+            return
+        for key, value in updates.items():
+            self._field_widgets[("props", key)].set_imported_text(value)
+        self._refresh_detected_identity()
 
     def _collect_unknown(self, schema: dict):
         """Return (unknown_props dict, unknown_top dict) — fields not covered by schema."""
@@ -3067,6 +2892,13 @@ class PropertyEditor(QWidget):
 
         # Validate required fields
         warnings = []
+        manager_schema = _plugin_schema_for_manager(mgr) or {}
+        if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
+            if not any(v is not None and str(v).strip() for v in (
+                props.get("cameraListIndex"), props.get("cameraModel"),
+                props.get("cameraSerialNumber"),
+            )):
+                warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):
             if f["req"]:
                 v = new_device.get(f["key"]) if f in schema.get("top", []) else props.get(f["key"])
@@ -3391,7 +3223,13 @@ class PropertyEditor(QWidget):
         current = self._data.get(key) if isinstance(self._data.get(key), dict) else None
         dlg = SectionEditorDialog(key, schema, current, self._data, self)
         if dlg.exec_() == QDialog.Accepted:
-            self._data[key] = dlg.result_data
+            # The form's fields over the section as it was: a key the form
+            # does not show (a newer one, a comment) is kept, not dropped --
+            # applying the Scan form used to lose scan.engine (review
+            # 2026-10-16).
+            merged = dict(current or {})
+            merged.update(dlg.result_data)
+            self._data[key] = merged
             self._refresh_sections()
             self.sig_modified.emit()
 
@@ -3638,7 +3476,7 @@ def _load_widget_registry() -> dict:
         "LeicaStand": "Microscope",
         # Analysis
         "FFT": "Analysis",
-        "FLIMHist": "Analysis",
+        "Lifetime": "Analysis",
         "BeadRec": "Analysis",
         "AlignAverage": "Analysis",
         "AlignXY": "Analysis",
@@ -3681,7 +3519,7 @@ def _load_widget_registry() -> dict:
         ],
         "Analysis": [
             ("FFT",            "Live FFT tool"),
-            ("FLIMHist",       "FLIM lifetime histogram (needs a FLIM detector)"),
+            ("Lifetime",       "Lifetime: FLIM, tau-STED and the Time Tagger's signals (needs a FLIM detector)"),
             ("BeadRec",        "Bead reconstruction"),
             ("AlignAverage",   "Axial alignment tool"),
             ("AlignXY",        "Rotational alignment tool"),
@@ -3856,242 +3694,14 @@ class SectionPickerDialog(QDialog):
 # =============================================================================
 # SectionEditorDialog – schema-driven editor for singleton sections
 # =============================================================================
-class SectionEditorDialog(QDialog):
-    """Modal form editor for one top-level system section (focusLock, scan, …).
+class SectionEditorDialog(_section_form.SectionEditorDialog):
+    """The section form (see :mod:`.section_form`), offering refs from every
+    device category the editor knows."""
 
-    Reuses :class:`FieldWidget` so its inputs match the device editor.
-    Ref-type fields are populated from the live config data dict so that
-    e.g. ``focusLock.camera`` is a dropdown of existing detector names.
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("device_categories", DEVICE_CATS)
+        super().__init__(*args, **kwargs)
 
-    With ``allow_custom_fields`` the dialog also lists the keys of
-    ``current`` that the schema does not define, in a "Custom" tab, and
-    offers "Add property" to add more; Apply writes them back with the
-    schema fields instead of dropping them.
-    """
-
-    def __init__(self, key: str, schema: dict, current: dict | None, data: dict, parent=None, *,
-                 title_prefix="Edit section", allow_custom_fields=False):
-        super().__init__(parent)
-        self._key = key
-        self._schema = schema
-        self._data = data  # reference, used to populate ref combos
-        self._result: dict = {}
-        self._allow_custom = allow_custom_fields
-        self._custom_widgets: dict = {}  # key → QLineEdit
-
-        legacy = schema.get("legacy")
-        title = f"{title_prefix}: {schema.get('display', key)}"
-        if legacy:
-            title += " (legacy)"
-        self.setWindowTitle(title)
-        self.resize(560, 520)
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
-
-        # ── Header summary ──
-        summary = schema.get("summary", "")
-        if summary:
-            hint = QLabel(f"<span style='color:#666;font-size:9pt;'>{summary}</span>")
-            hint.setTextFormat(Qt.RichText)
-            hint.setWordWrap(True)
-            lay.addWidget(hint)
-        requires = schema.get("requires_widget")
-        if requires:
-            req = QLabel(
-                f"<span style='color:#3A7FC1;font-size:8pt;'>Pairs with widget: "
-                f"<b>{requires}</b></span>"
-            )
-            req.setTextFormat(Qt.RichText)
-            lay.addWidget(req)
-        if legacy and schema.get("legacy_note"):
-            warn = QLabel(
-                f"<span style='color:#C04000;font-size:8pt;'>⚠ legacy — "
-                f"{schema['legacy_note']}</span>"
-            )
-            warn.setTextFormat(Qt.RichText)
-            warn.setWordWrap(True)
-            lay.addWidget(warn)
-
-        # ── Build device pool for ref fields ──
-        pool: dict = {}
-        for cat in DEVICE_CATS:
-            pool[cat] = sorted(list((self._data.get(cat) or {}).keys()))
-
-        # ── Tabs grouped by `grp` ──
-        tabs = QTabWidget()
-        tabs.setDocumentMode(True)
-        lay.addWidget(tabs, 1)
-
-        self._field_widgets: dict = {}  # key → FieldWidget
-        groups: dict[str, list] = {}
-        for f in schema.get("fields", []):
-            groups.setdefault(f.get("grp", "Basic"), []).append(f)
-        ordered = sorted(groups.keys(), key=lambda g: (0 if g == "Basic" else 2 if g == "Advanced" else 1))
-
-        for grp in ordered:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            inner = QWidget()
-            form = QFormLayout(inner)
-            form.setContentsMargins(8, 8, 8, 8)
-            form.setSpacing(6)
-            form.setLabelAlignment(Qt.AlignRight)
-            for f in groups[grp]:
-                cur = (current or {}).get(f["key"], _MISSING)
-                if cur is _MISSING:
-                    cur = _field_default(f)
-                    # Normalize the template's null sentinel.
-                    if cur == "null":
-                        cur = None
-                fw = FieldWidget(f, cur, device_pool=pool)
-                label = f["label"]
-                if f.get("req"):
-                    label = f"<b>{label}</b> *"
-                lbl = QLabel(label)
-                lbl.setTextFormat(Qt.RichText)
-                lbl.setToolTip(f.get("tip", ""))
-                form.addRow(lbl, fw)
-                self._field_widgets[f["key"]] = fw
-            scroll.setWidget(inner)
-            tabs.addTab(scroll, grp)
-
-        # ── Custom tab: keys the schema does not define ──
-        if self._allow_custom:
-            scroll = QScrollArea()
-            scroll.setWidgetResizable(True)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-            inner = QWidget()
-            self._custom_form = QFormLayout(inner)
-            self._custom_form.setContentsMargins(8, 8, 8, 8)
-            self._custom_form.setSpacing(4)
-            self._custom_empty_lbl = QLabel(
-                "<span style='color:#888;font-size:8pt;'>No custom properties. "
-                "Use ⊕ Add property to add one.</span>"
-            )
-            self._custom_empty_lbl.setTextFormat(Qt.RichText)
-            self._custom_form.addRow(self._custom_empty_lbl)
-            known = {f["key"] for f in schema.get("fields", [])}
-            for k, v in (current or {}).items():
-                if k not in known:
-                    self._add_custom_row(k, v)
-            scroll.setWidget(inner)
-            self._custom_tab = scroll
-            tabs.addTab(scroll, "Custom")
-            self._tabs = tabs
-
-            add_row = QHBoxLayout()
-            add_prop_btn = QPushButton("⊕ Add property")
-            add_prop_btn.setFixedHeight(22)
-            add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
-            add_prop_btn.setToolTip("Add an arbitrary key to these settings")
-            add_prop_btn.clicked.connect(self._prompt_custom_field)
-            add_row.addWidget(add_prop_btn)
-            add_row.addStretch()
-            lay.addLayout(add_row)
-
-        # ── Validation label ──
-        self._err_lbl = QLabel()
-        self._err_lbl.setStyleSheet("color:#C04000; font-size:8pt;")
-        self._err_lbl.setWordWrap(True)
-        lay.addWidget(self._err_lbl)
-
-        # ── Buttons ──
-        btns = QHBoxLayout()
-        btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
-        cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
-        ok_btn.setDefault(True)
-        ok_btn.setStyleSheet(
-            "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"
-            "QPushButton:hover { background:#2A6FAF; }"
-        )
-        ok_btn.clicked.connect(self._try_apply)
-        btns.addWidget(cancel_btn)
-        btns.addWidget(ok_btn)
-        lay.addLayout(btns)
-
-    def _try_apply(self):
-        out: dict = {}
-        missing: list = []
-        for f in self._schema.get("fields", []):
-            fw = self._field_widgets.get(f["key"])
-            if fw is None:
-                continue
-            val = fw.get_value()
-            if f.get("req") and (val is None or val == "" or val == []):
-                missing.append(f["label"])
-            out[f["key"]] = val
-        if missing:
-            self._err_lbl.setText(
-                "Missing required: " + ", ".join(missing)
-            )
-            return
-        for k, le in self._custom_widgets.items():
-            original = le.property("originalValue")
-            if _coercion_module is not None:
-                out[k] = _coercion_module.raw_text_to_json(le.text(), original)
-            else:
-                out[k] = _parse_freeform_value(le.text())
-        self._result = out
-        self.accept()
-
-    def add_custom_field(self, key: str, value) -> str:
-        """Add a custom key; returns an error message, or "" on success."""
-        if not self._allow_custom:
-            return "These settings take no custom properties."
-        key = key.strip()
-        if not key:
-            return "Key name is empty."
-        if key in self._field_widgets or key in self._custom_widgets:
-            return f"'{key}' already exists in these settings."
-        self._add_custom_row(key, value)
-        self._tabs.setCurrentWidget(self._custom_tab)
-        return ""
-
-    def _prompt_custom_field(self):
-        key, ok = QInputDialog.getText(self, "Add Property", "Key name:")
-        if not ok or not key.strip():
-            return
-        val_str, ok2 = QInputDialog.getText(
-            self, "Add Property",
-            'Value  (JSON: 42, true, "text", null, [1,2], {...}):',
-            text="null",
-        )
-        if not ok2:
-            return
-        self._err_lbl.setText(self.add_custom_field(key, _parse_freeform_value(val_str)))
-
-    def _add_custom_row(self, key: str, value):
-        le = QLineEdit(json.dumps(value) if not isinstance(value, str) else value)
-        # Bare text cannot say whether "5" was a string or a number; the
-        # read-back asks the original rather than guessing.
-        le.setProperty("originalValue", value)
-        row = QWidget()
-        row_lay = QHBoxLayout(row)
-        row_lay.setContentsMargins(0, 0, 0, 0)
-        row_lay.setSpacing(2)
-        row_lay.addWidget(le, 1)
-        del_btn = QPushButton("×")
-        del_btn.setFixedSize(20, 20)
-        del_btn.setToolTip(f"Remove '{key}'")
-        del_btn.clicked.connect(lambda _, k=key, r=row: self._remove_custom_row(k, r))
-        row_lay.addWidget(del_btn)
-        self._custom_form.addRow(QLabel(key), row)
-        self._custom_widgets[key] = le
-        self._custom_empty_lbl.setVisible(False)
-
-    def _remove_custom_row(self, key: str, row: QWidget):
-        self._custom_widgets.pop(key, None)
-        self._custom_form.removeRow(row)
-        self._custom_empty_lbl.setVisible(not self._custom_widgets)
-
-    @property
-    def result_data(self) -> dict:
-        return self._result
 
 
 class WidgetPickerDialog(QDialog):
@@ -4415,7 +4025,10 @@ class LeftPanel(QWidget):
 
         open_btn = QPushButton("Folder…")
         open_btn.setFixedHeight(22)
-        open_btn.setToolTip("Choose the folder containing ImSwitch setup JSON files")
+        open_btn.setToolTip(
+            "Browse another folder of setup JSON files. ImSwitch keeps taking its "
+            "setups from its setup folder (Preferences > Setup folder…)."
+        )
         open_btn.clicked.connect(self._open_folder)
         config_hdr.addWidget(open_btn)
 
@@ -4552,9 +4165,19 @@ class LeftPanel(QWidget):
             return ""
         return str(items[0].data(0, Qt.UserRole) or "")
 
+    def _file_items(self):
+        """Every config item of the list, at any depth (folder items, which
+        carry no path, are skipped)."""
+        pending = [self._file_list.topLevelItem(index)
+                   for index in range(self._file_list.topLevelItemCount())]
+        while pending:
+            item = pending.pop(0)
+            if item.data(0, Qt.UserRole):
+                yield item
+            pending[0:0] = [item.child(index) for index in range(item.childCount())]
+
     def select_config_path(self, path: str) -> bool:
-        for index in range(self._file_list.topLevelItemCount()):
-            item = self._file_list.topLevelItem(index)
+        for item in self._file_items():
             item_path = str(item.data(0, Qt.UserRole) or "")
             if self._same_path(item_path, path):
                 self._file_list.setCurrentItem(item)
@@ -4584,6 +4207,8 @@ class LeftPanel(QWidget):
 
     def _file_context_menu(self, pos) -> None:
         item = self._file_list.itemAt(pos)
+        if item is not None and not item.data(0, Qt.UserRole):
+            item = None  # a subfolder: offer what empty space offers
         if item is None:
             menu = QMenu(self)
             new_action = menu.addAction("New Config")
@@ -4617,7 +4242,7 @@ class LeftPanel(QWidget):
 
     def _open_folder(self):
         d = QFileDialog.getExistingDirectory(self, "Open Config Folder",
-                                             str(_default_setup_dir()))
+                                             str(self._config_dir or _default_setup_dir()))
         if d:
             self._config_dir = d
             count = self._refresh_file_list(d)
@@ -4643,8 +4268,7 @@ class LeftPanel(QWidget):
         self._current_config_path = str(current_path or "")
         self._active_config_path = str(active_path or "")
         self._current_modified = bool(modified)
-        for index in range(self._file_list.topLevelItemCount()):
-            item = self._file_list.topLevelItem(index)
+        for item in self._file_items():
             path = str(item.data(0, Qt.UserRole) or "")
             self._decorate_file_item(item, Path(path))
         self._update_config_action_state()
@@ -4665,25 +4289,65 @@ class LeftPanel(QWidget):
         item.setFont(0, font)
 
     def _apply_file_filter(self, text: str = "") -> None:
+        """Hide the configs whose path below the listed folder (subfolder
+        names included, so "mock" finds the mock setups) does not contain the
+        text, and the subfolders left with nothing to show."""
         needle = str(text or "").strip().casefold()
-        for index in range(self._file_list.topLevelItemCount()):
-            item = self._file_list.topLevelItem(index)
+        for item in self._file_items():
             path = str(item.data(0, Qt.UserRole) or "")
-            filename = Path(path).name.casefold()
-            item.setHidden(bool(needle) and needle not in filename)
+            shown = str(item.data(0, Qt.UserRole + 1) or Path(path).name).casefold()
+            item.setHidden(bool(needle) and needle not in shown)
+
+        def hide_empty(item) -> bool:
+            if item.data(0, Qt.UserRole):
+                return not item.isHidden()
+            visible = [hide_empty(item.child(i)) for i in range(item.childCount())]
+            item.setHidden(not any(visible))
+            return any(visible)
+
+        for index in range(self._file_list.topLevelItemCount()):
+            hide_empty(self._file_list.topLevelItem(index))
         self._update_config_action_state()
 
+    def _folder_item(self, folders: dict, relative: PurePosixPath):
+        """The tree item of a subfolder (``relative`` to the listed folder),
+        made with its parents on first use; None for the folder itself."""
+        if str(relative) in ("", "."):
+            return None
+        key = relative.as_posix()
+        if key not in folders:
+            parent = self._folder_item(folders, relative.parent)
+            item = QTreeWidgetItem([relative.name])
+            item.setFlags(Qt.ItemIsEnabled)
+            item.setIcon(0, self.style().standardIcon(QStyle.SP_DirIcon))
+            item.setToolTip(0, key)
+            if parent is None:
+                self._file_list.addTopLevelItem(item)
+            else:
+                parent.addChild(item)
+            folders[key] = item
+        return folders[key]
+
     def _refresh_file_list(self, folder: str) -> int:
+        """List the configs of ``folder`` and its subfolders as a tree: those
+        at the top first, then one branch per subfolder."""
         selected_before = self.selected_config_path()
         self._file_list.clear()
         count = 0
         preferred_item = None
         current_item = None
-        for p in sorted(Path(folder).glob("*.json")):
+        folders: dict = {}
+        for name in _setupfolder.listSetupFiles(folder):
+            p = Path(folder) / name
             item = QTreeWidgetItem()
             item.setData(0, Qt.UserRole, str(p))
+            item.setData(0, Qt.UserRole + 1, name)
             self._decorate_file_item(item, p)
-            self._file_list.addTopLevelItem(item)
+            parent = self._folder_item(folders, PurePosixPath(name).parent)
+            if parent is None:
+                self._file_list.addTopLevelItem(item)
+            else:
+                parent.addChild(item)
             if selected_before and self._same_path(str(p), selected_before):
                 preferred_item = item
             if self._current_config_path and self._same_path(
@@ -4691,6 +4355,7 @@ class LeftPanel(QWidget):
             ):
                 current_item = item
             count += 1
+        self._file_list.expandAll()
         if preferred_item is not None:
             self._file_list.setCurrentItem(preferred_item)
         elif current_item is not None:
@@ -4706,6 +4371,19 @@ class LeftPanel(QWidget):
     def set_folder(self, folder: str):
         self._config_dir = folder
         self._refresh_file_list(folder)
+
+    def folder_for(self, path: str) -> str:
+        """The folder the list shows once ``path`` is open: the listed one
+        when ``path`` is in it or in one of its subfolders, else the file's
+        own folder."""
+        if self._config_dir and _is_within(path, self._config_dir):
+            return str(self._config_dir)
+        return str(Path(path).parent)
+
+    def show_folder_of(self, path: str) -> None:
+        """Re-list so that ``path`` is shown, keeping the listed folder when
+        ``path`` is anywhere below it."""
+        self.set_folder(self.folder_for(path))
 
     def reload_folder(self):
         if not self._config_dir:
@@ -5060,8 +4738,14 @@ class MainWindow(QMainWindow):
     #: what the session wrote; a standalone run has nothing connected.
     sig_closed = pyqtSignal()
 
-    def __init__(self, start_folder: str = "", parent=None):
+    def __init__(self, start_folder: str = "", parent=None, *,
+                 runtime_setup_path=None, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_setup_path = self._resolved_path(runtime_setup_path) if runtime_setup_path else None
+        self._runtime_identity_provider = runtime_identity_provider
+        self._runtime_documents = {}
+        # A name reused after a structural edit is not proof of physical identity.
+        self._runtime_invalid_names = set()
         self.setWindowTitle("ImSwitch Config Studio")
         self.resize(1280, 780)
         self._data: dict = {}
@@ -5088,6 +4772,7 @@ class MainWindow(QMainWindow):
 
         self._adopt_dark_theme()
         self._build_toolbar()
+        self._build_menu()
         self._build_ui()
         self._build_status_bar()
 
@@ -5150,6 +4835,17 @@ class MainWindow(QMainWindow):
 
         self.addAction(self._make_shortcut("Ctrl+S", self._save_active_pane))
         self.addAction(self._make_shortcut("Ctrl+N", self._new_file))
+
+    def _build_menu(self):
+        """Preferences: settings of this computer that ImSwitch reads from
+        ``imcontrol_options.json`` -- the same ones as in ImSwitch's own
+        Preferences menu."""
+        preferences = self.menuBar().addMenu("&Preferences")
+        preferences.setToolTipsVisible(True)
+        self._setup_folder_action = QAction("Setup folder…", self)
+        self._setup_folder_action.triggered.connect(self._open_setup_folder_dialog)
+        preferences.addAction(self._setup_folder_action)
+        self._setup_folder_dialog = None
 
     def _make_shortcut(self, key, slot):
         a = QAction(self)
@@ -5328,7 +5024,9 @@ class MainWindow(QMainWindow):
         self._editor_source_lbl.setStyleSheet("padding:5px 8px; font-size:8pt;")
         self._editor_source_lbl.setVisible(False)
         editor_lay.addWidget(self._editor_source_lbl)
-        self._editor = PropertyEditor()
+        self._editor = PropertyEditor(runtime_identity_provider=(
+            self._runtime_identity_for_device if self._runtime_identity_provider is not None else None
+        ))
         self._editor.sig_apply.connect(self._on_editor_apply)
         self._editor.sig_rename.connect(self._on_device_rename)
         self._editor.sig_enabled_changed.connect(self._on_device_enabled_changed)
@@ -5387,6 +5085,32 @@ class MainWindow(QMainWindow):
 
     def _pane_path(self, pane: str) -> str:
         return self._compare_path if pane == "compare" else self._path
+
+    def _is_running_setup(self, path):
+        return bool(path and self._runtime_setup_path
+                    and self._resolved_path(path) == self._runtime_setup_path)
+
+    def _remember_runtime_document(self, pane):
+        self._runtime_documents.pop(pane, None)
+        if self._is_running_setup(self._pane_path(pane)):
+            self._runtime_documents[pane] = self._pane_data(pane)
+
+    def _invalidate_runtime_device(self, pane, cat, *names):
+        if cat == "detectors" and self._is_running_setup(self._pane_path(pane)):
+            self._runtime_invalid_names.update(names)
+
+    def _runtime_identity_for_device(self, cat, name, setup):
+        pane = self._editor_pane
+        if (cat != "detectors" or name in self._runtime_invalid_names
+                or self._runtime_identity_provider is None
+                or not self._is_running_setup(self._pane_path(pane))
+                or self._runtime_documents.get(pane) is not setup
+                or self._pane_data(pane) is not setup):
+            return None
+        device, enabled = _locate_device(setup, cat, name)
+        if not enabled or not device or device.get("managerName") != "HamamatsuManager":
+            return None
+        return self._runtime_identity_provider(name)
 
     def _pane_name(self, pane: str) -> str:
         path = self._pane_path(pane)
@@ -5504,7 +5228,8 @@ class MainWindow(QMainWindow):
         if not folder:
             return []
         paths = []
-        for path in sorted(Path(folder).glob("*.json")):
+        for name in _setupfolder.listSetupFiles(folder):
+            path = Path(folder) / name
             if self._path and LeftPanel._same_path(str(path), self._path):
                 continue
             paths.append(str(path))
@@ -5614,6 +5339,7 @@ class MainWindow(QMainWindow):
                 else:
                     with open(self._compare_path, encoding="utf-8") as fh:
                         self._compare_data = json.load(fh)
+                self._remember_runtime_document("compare")
                 self._refresh_comparison_view()
         except Exception:
             self._compare_data = {}
@@ -5651,6 +5377,7 @@ class MainWindow(QMainWindow):
 
         self._compare_data = data
         self._compare_path = path
+        self._remember_runtime_document("compare")
         self._compare_modified = False
         self._compare_pane.set_selected_path(path)
         self._compare_summary.set_selected_path(path)
@@ -5701,7 +5428,7 @@ class MainWindow(QMainWindow):
     def _open_file(self):
         if not self._confirm_discard():
             return
-        start_dir = str(Path(self._path).parent if self._path else _default_setup_dir())
+        start_dir = str(Path(self._path).parent if self._path else self._setup_dir())
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Config", start_dir, "JSON files (*.json)"
         )
@@ -5718,13 +5445,9 @@ class MainWindow(QMainWindow):
     def _load_file(self, path: str):
         compare_conflict = False
         if self._compare_mode and self._compare_path:
-            compare_conflict = LeftPanel._same_path(path, self._compare_path)
-            try:
-                compare_conflict = compare_conflict or (
-                    Path(path).parent.resolve() != Path(self._compare_path).parent.resolve()
-                )
-            except Exception:
-                pass
+            compare_conflict = LeftPanel._same_path(path, self._compare_path) or (
+                not _is_within(self._compare_path, self._left.folder_for(path))
+            )
         if (
             compare_conflict and self._compare_modified
             and not self._confirm_compare_changes("opening this file as the main config")
@@ -5738,7 +5461,8 @@ class MainWindow(QMainWindow):
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
             self._path = path
-            self._left.set_folder(str(Path(path).parent))
+            self._remember_runtime_document("primary")
+            self._left.show_folder_of(path)
             self._set_modified(False)
             self._left.select_config_path(path)
             self._refresh_canvas()
@@ -5760,8 +5484,7 @@ class MainWindow(QMainWindow):
     def _on_folder_reloaded(self, folder: str, count: int):
         if self._compare_mode:
             compare_outside_folder = (
-                self._compare_path
-                and Path(self._compare_path).parent.resolve() != Path(folder).resolve()
+                self._compare_path and not _is_within(self._compare_path, folder)
             )
             if (
                 compare_outside_folder and self._compare_modified
@@ -5858,7 +5581,7 @@ class MainWindow(QMainWindow):
         try:
             shutil.copy2(source, target)
             self._note_saved(str(target))
-            self._left.set_folder(str(source.parent))
+            self._left.show_folder_of(str(target))
             self._left.select_config_path(str(target))
             self._status.setText(f"Duplicated {source.name} as {target.name}")
         except Exception as exc:
@@ -5885,10 +5608,13 @@ class MainWindow(QMainWindow):
             source.rename(target)
             if was_active:
                 try:
-                    self._write_active_setup_name(target.name)
+                    self._write_active_setup_name(self._setup_name_for(str(target)))
                 except Exception:
                     target.rename(source)
                     raise
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             if was_current:
                 self._path = str(target)
             if was_compare:
@@ -5896,7 +5622,7 @@ class MainWindow(QMainWindow):
             if old_resolved in self._saved_files:
                 self._saved_files.discard(old_resolved)
                 self._saved_files.add(self._resolved_path(target))
-            self._left.set_folder(str(target.parent))
+            self._left.show_folder_of(str(target))
             self._left.select_config_path(str(target))
             if self._compare_mode:
                 self._refresh_compare_choices(auto_load=False)
@@ -5943,6 +5669,9 @@ class MainWindow(QMainWindow):
 
         try:
             source.unlink()
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             self._saved_files.discard(self._resolved_path(source))
             if is_compare:
                 self._compare_path = ""
@@ -5952,13 +5681,13 @@ class MainWindow(QMainWindow):
             if is_current:
                 self._path = ""
                 self._set_modified(False)
-                active_after = self._active_setup_path(str(source.parent))
+                active_after = self._active_setup_path(self._left.config_dir)
                 if active_after:
                     self._load_file(active_after)
                 else:
                     self._new_file()
             else:
-                self._left.set_folder(str(source.parent))
+                self._left.show_folder_of(str(source))
                 if self._compare_mode:
                     self._refresh_compare_choices(auto_load=True)
                 self._update_active_banner()
@@ -5979,7 +5708,7 @@ class MainWindow(QMainWindow):
         self._write_file(self._path)
 
     def _save_as(self):
-        start_path = self._path or str(_default_setup_dir() / "new_setup.json")
+        start_path = self._path or str(self._setup_dir() / "new_setup.json")
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Config As", start_path, "JSON files (*.json)"
         )
@@ -6019,6 +5748,9 @@ class MainWindow(QMainWindow):
                     del data_to_write["others"]
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
+            if (state.get("_runtime_setup_path") and self._is_running_setup(path)
+                    and self._runtime_documents.get("primary") is not self._data):
+                self._runtime_invalid_names.update(self._data.get("detectors", {}))
             self._path = path
             # Save As may move the editor to a different setup folder. Refresh
             # that list so the newly written file and its EDITING marker appear
@@ -6026,7 +5758,7 @@ class MainWindow(QMainWindow):
             # non-UI tests/embedders that intentionally do not construct LeftPanel.
             left = state.get("_left")
             if left is not None:
-                left.set_folder(str(Path(path).parent))
+                left.show_folder_of(path)
             self._set_modified(False)
             if left is not None:
                 left.select_config_path(path)
@@ -6118,9 +5850,11 @@ class MainWindow(QMainWindow):
     def _on_editor_apply(self, cat: str, name: str, new_device: dict):
         pane = self._editor_pane if self._compare_mode else "primary"
         data = self._pane_data(pane)
-        _, enabled = _locate_device(data, cat, name)
+        old_device, enabled = _locate_device(data, cat, name)
         if enabled is None:
             enabled = True
+        if not old_device or old_device.get("managerName") != new_device.get("managerName"):
+            self._invalidate_runtime_device(pane, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = new_device
         self._mark_pane_modified(pane)
@@ -6144,6 +5878,7 @@ class MainWindow(QMainWindow):
             return
         section = _device_section(data, cat, enabled=enabled)
         section[new_name] = section.pop(old_name)
+        self._invalidate_runtime_device(pane, cat, old_name, new_name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, new_name)
@@ -6234,6 +5969,7 @@ class MainWindow(QMainWindow):
             QMessageBox.Yes | QMessageBox.No,
         )
         if r == QMessageBox.Yes:
+            self._invalidate_runtime_device(pane, cat, name)
             _remove_device(data, cat, name)
             self._mark_pane_modified(pane)
             self._refresh_pane(pane)
@@ -6270,6 +6006,7 @@ class MainWindow(QMainWindow):
             base = f"{name_signal}_copy{i}"
             i += 1
         section[base] = copy.deepcopy(original)
+        self._invalidate_runtime_device(pane, cat_signal, base)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat_signal, base)
@@ -6325,6 +6062,7 @@ class MainWindow(QMainWindow):
             _remove_device(data, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = copy.deepcopy(device)
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._validate_pane(pane)
@@ -6364,6 +6102,7 @@ class MainWindow(QMainWindow):
                 i += 1
             name = f"{base}_{i}"
         active[name] = device
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, name)
@@ -6436,6 +6175,16 @@ class MainWindow(QMainWindow):
                 break
         self._update_active_banner()
 
+    def _setup_dir(self) -> Path:
+        """The folder ImSwitch takes its setups from (Preferences > Setup
+        folder…), as the options file found says."""
+        return _configured_setup_dir(self._options_path)
+
+    def _setup_name_for(self, path: str) -> str:
+        """How the options file names the setup at ``path``: relative to the
+        setup folder ('mock/x.json'), or absolute when outside it."""
+        return _setupfolder.setupNameFor(path, self._setup_dir())
+
     def _active_setup_name(self) -> str:
         """The setup file name ``imcontrol_options.json`` marks as active."""
         if not self._options_path:
@@ -6456,17 +6205,23 @@ class MainWindow(QMainWindow):
         name = self._active_setup_name()
         if not name:
             return ""
-        roots = []
         if start_folder:
-            roots.append(Path(start_folder))
-        roots.append(_default_setup_dir())
-        for root in roots:
             try:
-                candidate = Path(root) / name
+                candidate = Path(start_folder) / name
                 if candidate.is_file():
                     return str(candidate)
             except Exception:
-                continue
+                pass
+        # In the setup folder, the name is relative to it (subfolders
+        # included); a bare name ImSwitch has not yet followed into the
+        # subfolder it was sorted into is found there too.
+        try:
+            setup_dir = self._setup_dir()
+            found = _setupfolder.findSetupFile(setup_dir, name)
+            if found is not None:
+                return _setupfolder.setupFilePath(str(setup_dir), found)
+        except Exception:
+            pass
         return ""
 
     def _open_active_config(self, start_folder: str = "") -> None:
@@ -6533,6 +6288,15 @@ class MainWindow(QMainWindow):
             else "Open or save a config file first" if not self._path
             else f"Set {Path(self._path).name} as the active ImSwitch config"
         )
+
+        action = self.__dict__.get("_setup_folder_action")
+        if action is not None:
+            action.setEnabled(bool(self._options_path))
+            action.setToolTip(
+                f"Where ImSwitch takes its setups from: {self._setup_dir()}"
+                if self._options_path else
+                "No imcontrol_options.json was found: start ImSwitch once first"
+            )
 
         # Reset is useful only while the primary editing config has unsaved
         # changes. Keep the normal identity bar uncluttered otherwise.
@@ -6610,12 +6374,16 @@ class MainWindow(QMainWindow):
 
     def _write_active_setup_name(self, name: str) -> None:
         """Persist the active setup name without exposing a half-written options file."""
+        self._write_options({"setupFileName": name})
+
+    def _write_options(self, changes: dict) -> None:
+        """Update keys of the options file without exposing a half-written one."""
         if not self._options_path:
             raise RuntimeError("No imcontrol_options.json was found")
         options_path = Path(self._options_path)
         with open(options_path, encoding="utf-8") as fh:
             opts = json.load(fh)
-        opts["setupFileName"] = name
+        opts.update(changes)
         temp_path = options_path.with_name(options_path.name + ".tmp")
         try:
             with open(temp_path, "w", encoding="utf-8") as fh:
@@ -6635,9 +6403,10 @@ class MainWindow(QMainWindow):
             self._set_as_active_config()
             return
         try:
-            self._write_active_setup_name(Path(path).name)
+            name = self._setup_name_for(path)
+            self._write_active_setup_name(name)
             self._update_active_banner()
-            self._status.setText(f"Active config set to: {Path(path).name}")
+            self._status.setText(f"Active config set to: {name}")
         except Exception as exc:
             QMessageBox.critical(
                 self, "Error", f"Could not update options file:\n{exc}"
@@ -6661,13 +6430,66 @@ class MainWindow(QMainWindow):
                     return
 
         try:
-            self._write_active_setup_name(Path(self._path).name)
+            name = self._setup_name_for(self._path)
+            self._write_active_setup_name(name)
             self._update_active_banner()
-            self._status.setText(
-                f"Active config set to: {Path(self._path).name}"
-            )
+            self._status.setText(f"Active config set to: {name}")
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Could not update options file:\n{e}")
+
+    # ── Preferences > Setup folder… ───────────────────────────────────────
+    def _open_setup_folder_dialog(self) -> None:
+        """Show the setup-folder editor, seeded from the options file."""
+        if not self._options_path:
+            return
+        if self._setup_folder_dialog is None:
+            from imswitch.imcontrol.view.SetupFolderDialog import SetupFolderDialog
+
+            self._setup_folder_dialog = SetupFolderDialog(
+                self,
+                appliesWhen="ImSwitch uses them from its next start.",
+            )
+            self._setup_folder_dialog.sigSaveRequested.connect(self._save_setup_folder)
+        self._setup_folder_dialog.setValues(str(self._setup_dir()), self._active_setup_name())
+        self._setup_folder_dialog.show()
+        self._setup_folder_dialog.raise_()
+        self._setup_folder_dialog.activateWindow()
+
+    def _save_setup_folder(self, values: dict) -> None:
+        """Write the setup folder and the setup chosen from it to the options
+        file, and list that folder. A running ImSwitch is not switched: it
+        offers a restart when this window closes (active_config_changed)."""
+        from imswitch.imcommon.model import dirtools
+
+        dialog = self._setup_folder_dialog
+        try:
+            folder = dirtools.checkedFolderPath(values.get("setupFolder"))
+        except ValueError as exc:
+            dialog.setStatus(str(exc))
+            return
+        name = str(values.get("setupFileName") or "")
+        if name and not Path(_setupfolder.setupFilePath(folder, name)).is_file():
+            name = ""
+        try:
+            os.makedirs(folder, exist_ok=True)
+            self._write_options({
+                "setupFolder": _setupfolder.setupFolderSetting(folder),
+                **({"setupFileName": name} if name else {}),
+            })
+        except Exception as exc:
+            dialog.setStatus(f"Could not save the setup folder: {exc}")
+            return
+        dialog.setStatus("")
+        dialog.accept()
+        self._left.set_folder(folder)
+        self._update_active_banner()
+        if name:
+            self._status.setText(f"Setup folder set to {folder}; active config: {name}")
+        else:
+            self._status.setText(
+                f"Setup folder set to {folder}. It holds no setup yet: save one there "
+                f"and use Set as Active before ImSwitch starts again."
+            )
 
     # ── What this session changed ─────────────────────────────────────────
     def _note_saved(self, path: str) -> None:
@@ -7028,7 +6850,7 @@ def main():
     if len(sys.argv) > 1:
         folder = sys.argv[1]
     else:
-        _default = _default_setup_dir()
+        _default = _configured_setup_dir()
         folder = str(_default) if _default.is_dir() else ""
     win = MainWindow(start_folder=folder)
     win.show()

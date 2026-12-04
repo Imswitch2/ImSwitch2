@@ -85,6 +85,9 @@ class _Task:
         self.closeCalls = 0
         self.writes = []
         self.events = events
+        # what a driver reports for a task configured at the scan clock
+        # (NidaqManager verifies every task against it before arming)
+        self.timing = SimpleNamespace(samp_clk_max_rate=2.0e6, samp_clk_rate=100000.0)
 
     def write(self, values, auto_start=False):
         self.writes.append((np.asarray(values), auto_start))
@@ -401,6 +404,32 @@ def test_stale_input_completion_cannot_close_new_same_named_task():
 
     assert manager.inputTaskDone("APD", 22) is True
     assert task.closeCalls == 1
+    assert done == [True]
+
+
+def test_a_detector_teardown_closes_its_task_and_completes_the_scan_after():
+    """A detector closing its input task inside its own teardown must not run
+    the scan-done listeners there: the final one releases the detector
+    leases, whose stop waits on that teardown (APD quarantined on the rig)."""
+    simulator = _Simulator()
+    manager = _simulatedManager(simulator=simulator)
+    task = _Task()
+    manager.tasks["APD"] = task
+    manager._taskGenerations["APD"] = 23
+    manager._scanGeneration = 23
+    manager._scanTransactionActive = False
+    manager.signalSent = False
+    manager.busy = True
+    done = []
+    manager.sigScanDone.connect(lambda: done.append(True))
+
+    assert manager.inputTaskDone("APD", 23, completeScan=False) is True
+    assert task.closeCalls == 1
+    assert done == []
+
+    assert manager.completeScanIfIdle() is True
+    assert done == [True]
+    manager.completeScanIfIdle()                 # reported once
     assert done == [True]
 
 

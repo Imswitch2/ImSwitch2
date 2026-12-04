@@ -4,7 +4,10 @@ import numpy as np
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import pythontools, APIExport, SharedAttributes
 from imswitch.imcommon.model import initLogger
-from .WorkflowServices import BeadRecWorkflowService, ScanWorkflowService
+from .WorkflowServices import (
+    BeadRecWorkflowService, LiveScreeningWorkflowService, RecordingWorkflowService,
+    ScanWorkflowService,
+)
 
 if TYPE_CHECKING:
     from .controllers._beadrec_scan_source import BeadRecScanSource
@@ -87,6 +90,7 @@ class CommunicationChannel(SignalInterface):
     sigAcquisitionStopped = Signal()
     sigAdjustFrame = Signal(object)  # (shape)
     sigDetectorSwitched = Signal(str, str)  # (newDetectorName, oldDetectorName)
+    sigDetectorParametersChanged = Signal(str)  # (detectorName)
     sigNewFrame = Signal()
 
     # View-layer overlay and viewer item events.
@@ -95,8 +99,15 @@ class CommunicationChannel(SignalInterface):
     sigCrosshairToggled = Signal(bool)  # (enabled)
     sigAddItemToVb = Signal(object)  # (item)
     sigRemoveItemFromVb = Signal(object)  # (item)
+    # (detectorName, DisplayedScanGeometry or None): the scan geometry of what
+    # the detector's live layer now shows, emitted when it changes.
+    sigScanGeometryShown = Signal(str, object)
     sigSetVisibleLayers = Signal(object)  # (detectorNameTuple) — Snouty setup switching
     sigSetConfig = Signal(str)  # (configName) — Snouty setup switching
+    # Named, stable viewer layers for products that update in place (the
+    # Lifetime widget's lifetime / intensity / overlay images).
+    sigUpsertStaticLayer = Signal(str, np.ndarray, object, object)  # (name, image, scale, options: colormap/rgb/contrast_limits)
+    sigRemoveStaticLayer = Signal(str)  # (name)
 
     # Recording events.
     sigRecordingStarted = Signal()
@@ -198,6 +209,8 @@ class CommunicationChannel(SignalInterface):
         self._focusLock = None
         self._create_event_groups()
         self.scanWorkflow = ScanWorkflowService(self)
+        self.liveScreeningWorkflow = LiveScreeningWorkflowService(self)
+        self.recordingWorkflow = RecordingWorkflowService(self)
         self.beadRecWorkflow = BeadRecWorkflowService(self)
         self.__main._moduleCommChannel.sigExecutionFinished.connect(self.executionFinished)
 
@@ -209,6 +222,7 @@ class CommunicationChannel(SignalInterface):
             'acquisitionStopped': self.sigAcquisitionStopped,
             'adjustFrame': self.sigAdjustFrame,
             'detectorSwitched': self.sigDetectorSwitched,
+            'detectorParametersChanged': self.sigDetectorParametersChanged,
             'newFrame': self.sigNewFrame,
         })
         self.viewEvents = pythontools.dictToROClass({
@@ -216,6 +230,7 @@ class CommunicationChannel(SignalInterface):
             'crosshairToggled': self.sigCrosshairToggled,
             'addItemToVb': self.sigAddItemToVb,
             'removeItemFromVb': self.sigRemoveItemFromVb,
+            'scanGeometryShown': self.sigScanGeometryShown,
         })
         self.recordingEvents = pythontools.dictToROClass({
             'recordingStarted': self.sigRecordingStarted,
@@ -690,6 +705,11 @@ class CommunicationChannel(SignalInterface):
 
     @APIExport(runOnUIThread=True)
     def acquireImage(self) -> None:
+        """ Legacy, kept for old scripts: appends the live view's current
+        image to a list that a script the Watcher widget runs gets, and that
+        nothing reads. Outside such a script it raises AttributeError. To get
+        images, use snapImage(True), getLiveFrame or recordFramesToMemory,
+        which return them. """
         image = self.get_image()
         self.output.append(image)
 
@@ -747,6 +767,7 @@ class CommunicationChannel(SignalInterface):
             'recordingEnded': self.sigRecordingEnded,
             'recordingFailed': self.sigRecordingFailed,
             'scanStarting': self.sigScanStarting,
+            'scanBuilt': self.sigScanBuilt,
             'scanStarted': self.sigScanStarted,
             'scanDone': self.sigScanDone,
             'scanEnded': self.sigScanEnded,

@@ -426,6 +426,71 @@ def test_next_lapse_defers_start_while_previous_recording_active(monkeypatch):
     assert timer.timeout.cb == ctrl.nextLapse
 
 
+def test_panel_scan_series_uses_snapshotted_interval_after_completed_point(
+    monkeypatch,
+):
+    import types
+
+    import imswitch.imcontrol.controller.controllers.RecordingController as rc_mod
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+    from imswitch.imcontrol.model import RecMode
+
+    class _Signal:
+        def __init__(self):
+            self.cb = None
+
+        def connect(self, cb):
+            self.cb = cb
+
+    class _Timer:
+        created = []
+
+        def __init__(self, singleShot=False):
+            self.timeout = _Signal()
+            self.started_ms = None
+            _Timer.created.append(self)
+
+        def start(self, ms):
+            self.started_ms = ms
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(rc_mod, 'Timer', _Timer)
+    request = types.SimpleNamespace(intervalSeconds=2.5)
+    ctrl = types.SimpleNamespace(
+        _recordingCycleTerminalHandled=False,
+        _shutdownRequested=False,
+        recMode=RecMode.ScanLapse,
+        stopRequested=False,
+        lapseCurrent=0,
+        lapseTotal=3,
+        _seriesRequest=request,
+        _acceptedScanCompletion=object(),
+        _exactScanCompletionHandled=True,
+        _scanLifecycleEndedObserved=True,
+        _recordingFailureHandled=False,
+        _recordingFailureAwaitingScanEnd=False,
+        _recordingFailedCurrent=False,
+        timer=None,
+        nextLapse=lambda: None,
+        _widget=types.SimpleNamespace(
+            isRecButtonChecked=lambda: True,
+            updateRecLapseNum=lambda _value: None,
+        ),
+        _RecordingController__logger=types.SimpleNamespace(
+            error=lambda *_args, **_kwargs: None,
+        ),
+    )
+
+    RecordingController.recordingCycleEnded(ctrl)
+
+    assert ctrl.lapseCurrent == 1
+    assert _Timer.created[-1].started_ms == 2500
+
+
 def test_camera_lapse_uses_deadlines_and_starts_fresh_one_frame_session(
     monkeypatch,
 ):
@@ -825,6 +890,7 @@ def test_new_recording_resets_previous_scan_and_writer_terminals_first():
         _shutdownRequested=False,
         _finalizingRecCycle=False,
         recording=False,
+        recMode=RecMode.SpecFrames,
         doneScan=True,
         endedRecording=True,
         _master=types.SimpleNamespace(
@@ -836,6 +902,7 @@ def test_new_recording_resets_previous_scan_and_writer_terminals_first():
         _handleRecordingFailure=(
             lambda message, **kwargs: failures.append((message, kwargs))
         ),
+        _recordingAcquisitionStartAllowed=lambda: True,
     )
 
     def stopAfterInitialState(**_kwargs):
@@ -1007,6 +1074,7 @@ def test_scanlapse_two_cycle_drain_and_progression(monkeypatch):
         lapseTotal=2,
         timer=None,
         _finalizingRecCycle=False,
+        _recordingScanSource=None,
         _scanStartPublished=False,
         _scanRequestAccepted=False,
         _acceptedScanRunToken=None,
@@ -1016,6 +1084,9 @@ def test_scanlapse_two_cycle_drain_and_progression(monkeypatch):
         _recordingOperationActive=True,
         _recordingManagerGeneration=None,
         _recordingGenerationBeforeOperation=None,
+        _activeScanSeriesSettings=types.SimpleNamespace(
+            timepoints=2, interval_s=0.0, single_file=False,
+        ),
         _usesDetailedRecordingSignals=True,
         savename='/tmp/rec/test_rec',
         recordingArgs={
@@ -1278,6 +1349,98 @@ def test_late_recording_failure_does_not_abort_unowned_scan():
     )
 
     assert events == ['cycle-ended']
+
+
+def _preSessionFailureController(manager):
+    import types
+
+    from imswitch.imcontrol.model import RecMode
+
+    published = []
+    ctrl = types.SimpleNamespace(
+        recMode=RecMode.ScanOnce,
+        _recordingOperationActive=True,
+        _recordingManagerGeneration=None,
+        _recordingGenerationBeforeOperation=4,
+        _recordingFailureHandled=False,
+        _recordingFailedCurrent=False,
+        _scanStartPublished=False,
+        _scanRequestAccepted=False,
+        _acceptedScanRunToken=None,
+        stopRequested=False,
+        recording=True,
+        endedRecording=False,
+        doneScan=False,
+        _commChannel=types.SimpleNamespace(
+            sigRecordingFailed=types.SimpleNamespace(emit=published.append),
+        ),
+        _master=types.SimpleNamespace(recordingManager=manager),
+        _RecordingController__logger=types.SimpleNamespace(
+            error=lambda *_args, **_kwargs: None
+        ),
+        recordingCycleEnded=lambda: published.append('cycle-ended'),
+    )
+    return ctrl, published
+
+
+def test_a_recording_refused_before_its_session_starts_still_fails_publicly():
+    """A scan-once recording whose scan the designer refuses fails while
+    reading the scan geometry, before the manager opens a session. With no
+    session there was nothing to report the failure into, so no
+    recordingEnded/recordingFailed reached scripts and a caller waiting for
+    one hung until its timeout."""
+    import types
+
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+
+    reported = []
+    manager = types.SimpleNamespace(
+        recordingGeneration=4,
+        reportRecordingFailure=lambda *args: reported.append(args),
+    )
+    ctrl, published = _preSessionFailureController(manager)
+
+    RecordingController._handleRecordingFailure(
+        ctrl, 'Pixel dwell time too short', abortManager=False
+    )
+    # The re-entry a legacy comm-channel connection makes is a no-op.
+    RecordingController._handleRecordingFailure(
+        ctrl, 'Pixel dwell time too short', abortManager=False
+    )
+
+    assert published == ['Pixel dwell time too short', 'cycle-ended']
+    assert reported == []
+    assert ctrl.recording is False
+
+
+def test_a_session_opened_and_failed_while_starting_reports_into_the_manager():
+    """When the manager did open a session before startRecording raised, it
+    owns the terminal (and publishes it at most once); the controller must not
+    publish a second one of its own."""
+    import types
+
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+    from imswitch.imcontrol.model.managers.RecordingManager import FailureKind
+
+    reported = []
+    manager = types.SimpleNamespace(
+        recordingGeneration=5,
+        reportRecordingFailure=lambda *args: reported.append(args),
+    )
+    ctrl, published = _preSessionFailureController(manager)
+
+    RecordingController._handleRecordingFailure(
+        ctrl, 'worker thread did not start', abortManager=False
+    )
+
+    assert reported == [
+        ('worker thread did not start', 5, FailureKind.UNKNOWN)
+    ]
+    assert published == ['cycle-ended']
 
 
 def test_rejected_scan_request_aborts_recorder_without_broadcasting_scan_abort():
@@ -5518,6 +5681,71 @@ def test_a_slow_camera_that_declares_nothing_keeps_the_floor(qtbot, tmp_path):
     assert 'exposure' in failures[0]
 
 
+class _WaitingCamera(_PacedCamera):
+    """A scan-triggered camera whose first frame comes only after the scan's
+    own wait (a time-lapse interval before the first timepoint)."""
+
+    def __init__(self, wait, period):
+        super().__init__(period, declare=False)
+        self._wait = wait
+
+    def readChunk(self, _key):
+        if self._t0 is None or time.time() - self._t0 < self._wait:
+            return []
+        due = 1 + int((time.time() - self._t0 - self._wait) // self._period)
+        if due > self._delivered:
+            self._delivered += 1
+            return [np.zeros(self.shape, dtype=self.dtype)]
+        return []
+
+
+def _record_scan_with_a_wait(qtbot, tmp_path, idle_s):
+    from imswitch.imcontrol.model.managers.RecordingManager import (
+        RecMode, RecordingManager, SaveFormat, SaveMode,
+    )
+
+    manager = RecordingManager(_OneCamera(_WaitingCamera(wait=0.8, period=0.05)))
+    failures, ended = [], []
+    manager.sigRecordingFailed.connect(failures.append)
+    manager.sigRecordingEndedDetailed.connect(ended.append)
+    manager.startRecording(
+        detectorNames=['Cam'], recMode=RecMode.ScanOnce,
+        savename=str(tmp_path / 'waiting'), saveMode=SaveMode.RAM,
+        saveFormat=SaveFormat.HDF5, attrs={'Cam': {}},
+        recFrames=3, numCamTTL={'Cam': 1}, stallTimeout=0.3,
+    )
+    try:
+        assert manager.waitForAcquisitionStarted(2.0)
+        info = {'scan_samples_total': 100, 'scan_time_step': 0.01}
+        if idle_s is not None:
+            info['scan_longest_idle_s'] = idle_s
+        assert manager.markScanStarted(info, manager.recordingGeneration)
+        try:
+            qtbot.waitUntil(lambda: bool(failures or ended), timeout=6000)
+        except Exception:
+            pass
+    finally:
+        manager.endRecording(emitSignal=False, wait=True)
+    return failures, ended
+
+
+def test_a_scan_wait_before_the_first_frame_is_not_a_camera_stall(qtbot, tmp_path):
+    """A scan that waits (here 0.8 s, on the rig a 27 s time-lapse interval)
+    before its first frame says so in its scan info; the watchdog allows the
+    camera that long on top of its floor instead of failing the recording at
+    frame zero with a message about camera triggering."""
+    failures, ended = _record_scan_with_a_wait(qtbot, tmp_path, idle_s=0.8)
+    assert not failures, failures
+    assert ended
+
+
+def test_a_scan_that_declares_no_wait_keeps_the_camera_floor(qtbot, tmp_path):
+    """The control: the same camera, the scan declaring no idle stretch, is
+    a stall after the floor, as before."""
+    failures, _ended = _record_scan_with_a_wait(qtbot, tmp_path, idle_s=None)
+    assert failures and 'stalled' in failures[0]
+
+
 # ----------------------------------------------------------------------
 # Frames reach disk on time, not only on count
 # ----------------------------------------------------------------------
@@ -5628,3 +5856,53 @@ def test_writer_finalize_phase_has_its_own_longer_bound(monkeypatch):
     _enqueue_chunks(writer, nChunks=1, framesPerChunk=2)
     writer.finish()
     assert storer.finalized and not storer.aborted
+
+
+def test_recording_savename_inserts_scan_suffix_before_rec_marker():
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        _compose_recording_savename,
+    )
+
+    assert _compose_recording_savename('/tmp/cell') == '/tmp/cell_rec'
+    assert _compose_recording_savename('', 'RESOLFT') == 'RESOLFT_rec'
+    assert _compose_recording_savename('', '') == 'rec'
+    assert (
+        _compose_recording_savename('/tmp/cell', 'RESOLFT_ON1ms_OFF2ms_RO1ms')
+        == '/tmp/cell_RESOLFT_ON1ms_OFF2ms_RO1ms_rec'
+    )
+
+
+def test_recording_filename_suffix_is_snapshotted_once_per_recording():
+    import types
+
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+
+    suffix = {'value': 'RESOLFT_ON1ms'}
+    source = types.SimpleNamespace(
+        getRecordingFilenameSuffix=lambda: suffix['value']
+    )
+    ctrl = types.SimpleNamespace(
+        _recordingBaseSavename='/tmp/cell',
+        _recordingFilenameSuffix=None,
+        _recordingFilenameSuffixFrozen=False,
+        recordingArgs={'savename': '/tmp/cell_rec'},
+        savename='/tmp/cell_rec',
+        _RecordingController__logger=types.SimpleNamespace(
+            warning=lambda *_args, **_kwargs: None,
+        ),
+        _refreshScanFilenameSuffixPreview=lambda: None,
+    )
+    ctrl._scanFilenameSuffixFromSource = types.MethodType(
+        RecordingController._scanFilenameSuffixFromSource, ctrl
+    )
+
+    RecordingController._freezeRecordingFilenameSuffix(ctrl, source)
+    assert ctrl.savename == '/tmp/cell_RESOLFT_ON1ms_rec'
+    assert ctrl.recordingArgs['savename'] == ctrl.savename
+
+    suffix['value'] = 'Confocal_RO1ms'
+    RecordingController._freezeRecordingFilenameSuffix(ctrl, source)
+    assert ctrl.savename == '/tmp/cell_RESOLFT_ON1ms_rec'
+    assert ctrl._recordingFilenameSuffix == 'RESOLFT_ON1ms'

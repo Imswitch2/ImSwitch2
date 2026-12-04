@@ -10,6 +10,10 @@ module is and what else it can do, see :doc:`imcontrol`; for the
 shortcuts and state-saving that apply across every module, see
 :doc:`working-in-imswitch2`.
 
+Which widgets appear is decided by ``availableWidgets`` in the setup file;
+many of them can also be added to a running session with **View → Add
+panel…** (see :ref:`adding-panels`).
+
 .. note::
 
    The screenshots on this page live under ``docs/images/auto/`` and
@@ -232,6 +236,24 @@ excluded for the rest of the session — the stop is only retried at shutdown,
 so recovering it means restarting ImSwitch2.
 
 
+Summing over line steps, z or time in the view
+-----------------------------------------------
+
+A scan with line steps, a z stack or a time series reaches the viewer as a
+stack with a slider. While a live frame has such a dimension, a box for it
+appears under the levels tool on the left, named as the detector names the
+dimension: **Sum line steps**, **Sum z**, **Sum time**. Ticked, every live
+layer with that dimension shows the sum over it, levelled anew; unticked, the
+slider is back. A 2-D scan shows no boxes. The panel can be hidden from its
+title bar, which unticks every sum; it cannot be closed.
+It changes what is shown only: the frame the detector delivers and the
+recording keep every dimension. The sum is taken in floating point, so
+counts never wrap, and **Auto levels** runs on the summed image, so a
+summed stack is not clipped to one step's range. The choice is kept with
+the panel's state, so a line-step rig opens summed if that is how it was
+left.
+
+
 Viewer tools
 ------------
 
@@ -305,37 +327,101 @@ the plotted curves themselves, both as CSV.
    :align: center
    :width: 500px
 
-FLIM lifetime histogram
------------------------
+Lifetime (FLIM / STED)
+----------------------
 
-Shows, for a FLIM detector, the distribution of the lifetimes fitted per
-pixel, or the photon-arrival decay summed over the image.  It is meant for the
-Swabian Time Tagger (``SwabianTimeTaggerManager``, see
-:doc:`devices/detectors`), whose frames hold one lifetime per pixel in
-nanoseconds; pixels below the manager's ``min_counts_per_pixel`` are left out.
+One panel for a time-resolved detector such as the Swabian Time Tagger
+(``SwabianTimeTaggerManager``, see :doc:`devices/detectors` and
+:doc:`timetagger/index`): the fitted lifetimes of a FLIM scan, the
+tau-STED view, and the card's live signals. ``Lifetime`` in
+``availableWidgets`` loads it (*Lifetime (FLIM / STED)*, in the right dock
+next to Scan); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
+when an older setup file loads, with a log line asking for the edit.
 
-``FLIMHist`` in ``availableWidgets`` loads the panel (*FLIM Lifetime
-Histogram*).  It follows the detector selected in the Detector Settings panel.
+* **Detector** and **Mode** -- the time-resolved detector the panel follows
+  and the view: **FLIM**, **Tau STED** or **Signals**.
+* **Decay** (always shown) -- the photon-arrival histogram summed over the
+  valid pixels of the last ready frame, in forward time whatever the
+  card's direction, with the IRF peak (red), the background level (dotted)
+  and **log**; the line under it names the direction, the peak, the
+  global lifetime, the photons and the window.
+* **Fit and display** (FLIM and Tau STED) -- the detector's ``fit_method``,
+  ``min_counts_per_pixel``, ``laser_rep_rate_mhz``, ``binwidth_ps``,
+  ``n_bins``, ``t0_ps`` and ``background_rate_hz``, written through as
+  you edit them (a refused write shows in the footer and the field reverts).
+  **Measure rep rate** runs the laser-sync measurement of tutorial 04 and
+  writes the result; **Find t0 from decay** moves ``t0_ps`` by where the
+  last decay peaks. **Colour range** bounds the lifetime colours, and
+  **Show** picks the viewer layer: the lifetime image, the intensity image,
+  an intensity-weighted lifetime overlay (hue = lifetime, brightness =
+  photons) or none. The layer is one stable napari layer per detector
+  (``FLIM › lifetime``), updated in place with every frame.
+* **FLIM** -- the histogram of the per-pixel lifetimes (bins; **Pool scans**
+  pools the final lifetimes of every scan since ticked) with the mean marked,
+  the number of valid pixels, and the decay's phasor ``(g, s)`` at the laser
+  frequency.
+* **Tau STED** -- lifetime against intensity per pixel, the median lifetime,
+  and **Pile-up map layer**: photons per excitation pulse per pixel, from the
+  configured rep rate (above 10 % the histogram is biased).
+* **Gated STED** -- a table of time gates (name, from, to, and whether the
+  bounds are measured from the IRF **peak** or **absolute** on the axis),
+  drawn as draggable coloured regions on the decay; **+** / **−**;
+  **presets** from ``tutorial/timetagger/gate_presets`` (the files tutorial
+  12 loads); **Gate layers in viewer** puts each gate image of the last
+  frame in its own layer (``FLIM › gate:late``) and **Ratio layer** the
+  last gate over the first; **Measure STED pulse** marks where the STED
+  photodiode's pulse sits on the decay (needs the ``sted_pulse`` role).
+  Gate edits apply on the next Run.
+* **Signals** -- what every role of the card counts, sampled every second,
+  its trigger level (editable; refused with a message while a scan holds the
+  card), the TCSPC direction, the filter state and the overflow count;
+  **Trigger sweep** sweeps a role's level and prints the plateau, **Scope
+  snapshot** lists one line's worth of clock edges, **Pre-flight** runs
+  tutorial 10's checklist in colour. All three take seconds and run on a
+  worker thread.
+* **Status strip** -- the rates, the worst pile-up of the last frame, the
+  overflows since the panel opened, and ``[mock]`` on the simulated card;
+  orange when there is something to look at.
+* **Run once**, **Live**, **Stop** -- run the Scan widget's current scan
+  with the detector's products configured for this run only (the same
+  workflow path the scripts use, so the files are identical), repeatedly
+  in Live; **accumulate** sums that many scans into one result (intensities
+  and decays add, the lifetime image is the intensity-weighted mean);
+  **Stop** aborts the scan. A script's product session is never touched:
+  a run that overlaps one is refused.
+* **name** and **Save** -- write the last result (HDF5 and TIFFs, as a
+  workflow would) into the Recording widget's folder, with the gates and
+  fit of the acquisition that produced it, not the table's current state.
+  A frame the card never closed, or one with dropped tags, is marked
+  ``FRAME INVALID`` in the footer and ``frame_valid = False`` in the file.
 
-* **Live update** — redraw with every incoming frame.  Unticked, the panel
-  ignores frames.
-* **Mode:** — **Lifetime dist.** is a histogram of the per-pixel lifetimes,
-  with the mean marked by a red line.  **Decay** plots the photon-arrival
-  histogram summed over all valid pixels, with the red line at the global
-  lifetime fitted with the manager's ``fit_method``.
-* **Bins:**, **Min (ns):** and **Max (ns):** — the binning of the lifetime
-  histogram.  They take effect with the next frame and do not apply to the
-  decay.
-* **Accumulate** — in lifetime mode, pool the final image of every scan
-  completed since the box was ticked instead of showing the current one.  The
-  histogram is then redrawn when a scan ends; unticking empties the pool.
-
-The label on the right gives the number of valid pixels and their mean
-lifetime, or, in decay mode, the global lifetime and the photon count.
-
-.. image:: ./images/auto/FLIMHistWidget.png
+.. image:: ./images/auto/LifetimeWidget.png
    :align: center
    :width: 600px
+
+The FLIM view: the decay with the IRF peak, the lifetime histogram and the
+phasor readout.
+
+.. image:: ./images/auto/LifetimeWidget-gated.png
+   :align: center
+   :width: 600px
+
+The Gated STED view: the gate table, the regions on the decay, the preset
+and the STED-pulse marker.
+
+.. image:: ./images/auto/LifetimeWidget-tau.png
+   :align: center
+   :width: 600px
+
+The Tau STED view: lifetime against intensity per pixel and the pile-up map
+toggle.
+
+.. image:: ./images/auto/LifetimeWidget-signals.png
+   :align: center
+   :width: 600px
+
+The Signals view: live rates and trigger levels per role, and the pre-flight
+checklist.
 
 
 Hardware control
@@ -359,6 +445,15 @@ SCAN value does not itself write acquisition power to hardware or emit light.
 LIVE and SCAN have separate preset namespaces. Selecting a preset loads it
 immediately in the visible context; **More…** contains update, save-as,
 save-to, rename, delete and clear-selection actions.
+
+A laser that does not answer at start-up does not take the panel with it.  If
+switching it off or setting its minimum power fails, the error is logged naming
+the laser, its row is greyed out with the reason as tooltip, it is listed in
+the hardware notice and in Hardware status, and the other lasers work as
+usual.  A laser whose switch-off failed is shown as "state unknown", never as
+off.  Commands to a greyed-out laser are refused.  Reconnecting it from
+Hardware status brings its controls back; on shutdown ImSwitch still tries to
+switch every laser off, including that one.
 
 Which lasers participate in an acquisition still comes from the scan
 configuration.  While a scan is running the entire LaserWidget is read-only.
@@ -496,7 +591,12 @@ has no peak, always within the searched range.
 ``Autofocus`` in ``availableWidgets`` loads the panel.  It needs an
 ``autofocus`` section in the setup file naming the ``camera`` and the
 ``positioner``, which must have a ``Z`` axis (see :doc:`setupinfo-reference`);
-without it the panel loads but its button does nothing.  ``settleTimeMs``
+without it the dock reads *Autofocus is not configured* and offers
+**Configure…**, which asks for the section while ImSwitch runs (see
+:ref:`adding-panels`).  The camera runs only while a search does: the panel
+takes it when **Autofocus** is pressed and lets go when the search is over,
+so having the panel starts no camera (a camera already in live view keeps
+running).  ``settleTimeMs``
 (default 150) is the wait after each move before the frame is taken.  The
 sharpness is computed over the whole frame: the ``frameCrop*`` and
 ``updateFreq`` keys that section requires are not read by this widget.
@@ -586,8 +686,9 @@ Standa mounts (``StandaRotatorManager``); on Kinesis and Elliptec mounts they
 log an error and do nothing.  Saved widget state keeps each mount's step and
 speed, never its angle.
 
-Scripts can turn a mount to an angle with
-``api.imcontrol.moveAbs(name, angle)``.
+Scripts turn a mount with ``api.imcontrol.setRotatorPosition(name,
+degrees)`` (absolute) and ``moveRotator(name, degrees)`` (relative), and
+read it with ``getRotatorPosition(name)``; see :doc:`api/api.imcontrol`.
 
 .. image:: ./images/auto/RotatorWidget.png
    :align: center
@@ -744,9 +845,77 @@ derive from the abstract ``SignalDesigner``).
    :align: center
    :width: 432px
 
-Four widget variants exist — ``Base``, ``PointScan``, ``MoNaLISA`` and
-``Advanced`` — selected by ``scan.scanWidgetType`` in the setup JSON; see
-:doc:`setupinfo-reference`.
+Five scan widget variants exist — ``Base``, ``PointScan``, ``MoNaLISA``,
+``Advanced`` and ``Expert`` — selected by ``scan.scanWidgetType``. An optional
+``scan.cloak`` selects a compatible simplified frontend; see
+:doc:`setupinfo-reference`. ``Expert`` edits a whole scan program (dimensions,
+positioners, what happens within one step, pauses and triggers, recording) and
+runs it on the scan engine its devices are on, with a **Simple** view that lists
+its values; see :doc:`expert-scanning`.
+``SimplePointScan`` is a
+beginner's point-scan panel over the Advanced one: **Simple / Advanced** in
+its header switches between the two, on the same scan.
+
+- **Overview** scans live at about one frame per second, and shows the
+  measured frame rate. Its **Size** slider sets the field (default 60 µm,
+  up to what the scanners reach); pixels and dwell follow it, and nothing
+  else changes them. The measured rate also counts the re-arm between
+  frames, which the one second leaves out, so on a rig it reads lower.
+- **Acquisition** scans a chosen region, with sliders for pixel size
+  (overview to Nyquist) and dwell, and an estimate of the scan time.
+- While a scan runs, a progress bar under the scan time shows the elapsed
+  and expected time, and the frame number in Live, as in the Advanced panel.
+- Each mode shows only its own controls: the overview's size and channel in
+  Overview, the region numbers and sampling sliders in Acquisition.
+- **Draw in viewer** draws the region as a rectangle on the live image (on
+  the ``Scan region`` layer). Moving or resizing it changes the region;
+  editing the numbers moves it. Drawing needs an image the scanners made,
+  so start the overview first. **Accept as ROI** keeps the region and takes
+  the rectangle and its layer off the viewer; going back to Overview does
+  the same.
+- Live overview frames overwrite the previous frame line by line, as a
+  repeated Advanced scan does; the image starts blank only when the field
+  changes.
+- **Lasers and channels:** drag a laser from the palette onto a channel,
+  onto *Drop a laser here for a new channel*, or between channels; the ×
+  or a drag back to the palette removes it. Lasers in one channel fire
+  together; each channel is its own line pass, and a laser can be in
+  several channels.
+
+``galvo_apd_simple_mock_scan_setup.json`` runs it without hardware; its
+simulated APDs image a synthetic sample, so the region drawn on the overview
+is visibly the region acquired.
+
+``SimpleMoNaLISA`` is the profile-driven MoNaLISA cloak over Advanced. Its
+profile selector chooses an ordered illumination recipe while the mode selector
+enables a subset of that recipe (for example RESOLFT versus Confocal). Sequence
+steps have ON/OFF/READOUT/CUSTOM roles, but roles may repeat and a step may
+drive several TTL devices synchronously. A mode may also enable only selected
+devices inside one enabled step, which supports alignment pulses where several
+lasers share one timing window. The ``…`` menu beside Profile creates,
+duplicates, edits, renames and deletes profiles in the active setup. Profile
+editing changes setup configuration, whereas normal duration/geometry edits
+change only the current acquisition. Advanced edits that no longer match the
+explicitly selected profile/mode return Simple to **Advanced / custom** rather
+than silently selecting another profile. With separated Live/Scan laser powers,
+the top Live role row lets ON/OFF/Readout roles participate independently.
+Those checkboxes change only laser enable state; power stays editable in the
+Laser widget. **Live**, **Stop** and **Acquire** stay together in the top action
+row. Live keeps the existing camera acquisition running but switches the Readout
+camera to internal trigger, Stop switches off only the screening lasers (while
+Acquire runs, Stop ends the acquisition at once, as in every scan panel), and
+Acquire uses external frame trigger plus the normal scan powers. The Live action
+is disabled for coupled laser-power setups. **Setup…** opens persistent setup
+editing, including detector-derived FOV/readout policies and slider ranges.
+Camera-derived FOV/readout track the current detector ROI/timings; camera
+readout is shown read-only in Simple and Auto/Manual editing stays in Setup.
+uLens period is either fixed by
+setup or owned by the selected profile (never by a mode), while a profile may
+independently choose one-uLens or manual lateral scan extent. The sequence view
+is role-first and wavelength-coloured for ON/OFF/READOUT steps. CUSTOM steps
+show their active non-detector device names directly, one badge per device,
+while a separate red acquisition marker appears automatically on any step that
+drives a detector.
 
 Controls shared by the variants
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -757,7 +926,15 @@ The dimension selectors on the right set which positioner is the first (pixel),
 second (line) and third (slice) scan axis; a positioner not chosen for any
 dimension is moved to its **Center** before the scan starts.  **Run Scan**
 starts one scan and is greyed out while it runs; with **Repeat** ticked the scan
-starts again each time it ends, until **Repeat** is unticked.  **Save Scan** and
+starts again each time it ends, until **Repeat** is unticked.  **Stop** (beside
+**Run Scan**, enabled while a scan runs) ends it at once: every laser line goes
+to its off level, a laser's analog power to its off, and the scanners return to
+where the scan started, no faster than their positioners' ``vel_max`` and
+``acc_max`` allow (a positioner that declares neither stays where the stop
+found it, and the log says so).  The frame in progress is dropped; a recording
+keeps the frames completed before it and its file says it stopped early
+(``recording:completion_outcome``).  Unticking **Repeat** instead lets the scan
+in progress finish.  **Save Scan** and
 **Load Scan** write and read the panel's settings as a JSON file, by default in
 the ``imcontrol_scans`` folder of the user directory.
 
@@ -866,19 +1043,30 @@ each pixel's dwell time:
   but do not apply them to a stage or galvo waveform; do not rely on this
   control for hardware movement.
 
-**Dwell time (ms)** is the time spent per pixel; the widget shows the resulting
-**Dead time** so you can see how much of each pixel is not being used.
-**Delay [sampl.] D2** is the galvo's response lag, by which the detector
-readout is delayed, and **D3** the settling time before each slice step of a 3-D scan.  Both
-are entered in microseconds, whatever the D2 label says, and start from
-``phase_delay`` / ``d3step_delay`` in ``scan.scanDesignerParams`` of the setup
-file.  **Plot** previews the generated waveforms, with **include TTL** to
+**Dwell time (ms)** is the time spent per pixel; its label names the scan
+clock (*10 µs clock* at ``scan.sampleRate`` 100 kHz, *1 µs* at 1 MHz), since a
+dwell is a whole number of its samples -- one between two runs as the next one
+up, and the timing note says so. The widget shows the resulting **Dead time**
+so you can see how much of each pixel is not being used.
+**Phase delay D2 (µs)** is the galvo's response lag: the detectors read, and the
+laser and camera lines play, that much after the command, so a gate follows
+the beam (the dark first or last pixel of fast scans was the gate closing on
+command time). It changes with the scan speed, so it stays a field, and starts from
+``phase_delay`` in ``scan.scanDesignerParams`` of the setup file. There is no
+D3 field: the pause before every slice of a 3-D scan is what the slice
+positioner declares it needs to settle, ``settleTimeS`` in its
+``managerProperties``, and the timing note says it (*Every slice starts after
+a 2000 µs pause: Z declares settleTimeS 0.002 s*, or that no slice positioner
+declares one).  **Plot** previews the generated waveforms, with **include TTL** to
 overlay the device gating.
 
 With point detectors, a line-step scan produces one frame per scan holding all
-steps, saved as ``(T, C, Y, X)`` with one channel per step.  The PMT's live
-view shows the steps summed into one image, but its recordings keep them as
-separate channels, as the APD's do — see :doc:`devices/detectors`.
+steps, saved as ``(T, C, Y, X)`` with one channel per step.  Outside a
+recording the PMT's live view shows the steps as a stack, as the APD's does
+(the **Sum line steps** box sums them); while it records, it shows its own
+sum of the steps, so the box comes and goes with the recording. Its
+recordings keep the steps as separate channels, as the APD's do — see
+:doc:`devices/detectors`.
 
 .. image:: ./images/auto/ScanWidgetAdvanced.png
    :align: center
@@ -903,6 +1091,10 @@ drives the stage, and it is what cell targeting operates on.
 
 See :doc:`tiling` for the controls in detail, cell detection, illumination
 correction, multi-detector runs, the saved output and the controller API.
+
+Without a ``tiling`` section in the setup file the dock reads *Tiling is not
+configured* and offers **Configure…**; the panel can also be added to a
+running session with **View → Add panel…** (see :ref:`adding-panels`).
 
 
 TriggerScope panels
@@ -1297,6 +1489,8 @@ The controls work as in EtSTED, with these differences:
    :align: center
    :width: 600px
 
+.. _etsnouty-widget:
+
 EtSnouty widget
 ---------------
 
@@ -1332,6 +1526,15 @@ does not load the pipeline itself.
   saves every analysed and raw frame as PNG in ``recordings/logs_et/frames``.
 * The value beside **Fast laser, power(mW)** is never applied; set the power in
   the Laser widget.
+* **Slow scan** chooses what an event starts. **TriggerScope pLSR routine**,
+  the default, is the scan described above. A scan panel instead --
+  ``Scan``, for the Expert panel (:doc:`expert-scanning`) -- runs that
+  panel's program once per event, on whatever engine runs it, through the
+  same request any workflow makes. The run carries the event that started it
+  as the shared attribute ``ScanEvent:triggeredBy`` (JSON: the pipeline, the
+  fast detector, the event's position in its pixels, when it was detected),
+  so a recording of that run says why it was taken; the attribute is blank
+  again when the run ends.
 
 .. image:: ./images/auto/EtSnoutyWidget.png
    :align: center
@@ -1533,6 +1736,17 @@ file is what survives a crash, or a startup that never reached a window, which
 no panel can help with.  The panel and ImProcess's own Log panel are two views
 of one log, so a recording in ImControl and ImProcess reacting to it appear in
 both.
+
+**When the window stops responding.**  Start ImSwitch2 with
+``imswitch --gui-stall-seconds 2`` (or set ``IMSWITCH_GUI_STALL_SECONDS=2``;
+off by default).  Whenever the window has not handled events for that long, the
+stack of the GUI thread -- the call it is stuck in -- and of every other thread
+is appended to ``ImSwitchConfig/logs/gui_stall.log``, again every 2 s while it
+lasts, followed by a line saying how long it was; each stall also puts a
+WARNING in the normal log.  Stopping a scan additionally logs one line per step
+of the stop (``[scan stop] step "..." took N ms on thread ...``, and the same for
+``scan finish`` and ``scan end``) at INFO level in ``imswitch.log``, so one log
+from a rig shows where the time of a stop went.
 
 File watcher
 ------------

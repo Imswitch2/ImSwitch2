@@ -370,8 +370,10 @@ cached position.
 **Vendor library**
 
 ``thorlabs_apt_device.devices.kdc101.KDC101`` from
-``thorlabs-apt-device``.  If the package or device is unavailable,
-the manager logs an error and leaves the device disabled.
+``thorlabs-apt-device``.  If the package or device is unavailable the stage
+is left absent: reported not connected, every command refused with its name
+(nothing is silently ignored), and reconnectable from Hardware status. A
+reconnect re-reads the position and never homes or moves.
 
 **Source**
 
@@ -615,6 +617,12 @@ Marzhauser XY stage driven over RS-232.
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required (subscripted, no default).
+   * - ``useMockOnFailure``
+     - bool
+     - Optional, default ``false``. When the ``rs232device`` cannot be looked
+       up, ``false`` makes that an error that names it (the stage is
+       reported as failed in Hardware status); ``true`` runs the stage on a
+       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -633,9 +641,10 @@ Not supported.
 
 **Low-level dependencies**
 
-* ``rs232sManager[<rs232device>]`` — used for all stage I/O.  On
-  any exception during lookup the manager falls back to
-  ``MockRS232Driver`` and logs a warning.
+* ``rs232sManager[<rs232device>]`` — used for all stage I/O.  If the
+  lookup fails the stage raises an error naming the device, unless
+  ``useMockOnFailure`` is true (then ``MockRS232Driver`` stands in and
+  the status is a reported mock).
 
 **Vendor library**
 
@@ -750,6 +759,11 @@ Beta scan designers also read ``minVolt`` / ``maxVolt`` of each scanned
 positioner and refuse a scan whose signal would leave that range
 (*Signal voltages outside scanner ranges*).
 
+``settleTimeS`` (seconds, optional) is read by the galvo scan designer, not
+by this manager: on a slice axis, every slice of a 3-D scan starts after it
+(the longest declaration wins; :doc:`../setupinfo-reference`). Absent, no
+slice pause.
+
 **PositionerInfo fields used**
 
 * ``axes`` — must have length 1 (otherwise ``RuntimeError``).
@@ -831,6 +845,14 @@ optional analog joystick (e.g. C-819.20).
      - ``500``
      - Positive runtime command timeout in milliseconds, applied to both
        daisy-chain axes after PI startup completes.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - A stage that cannot be opened (or loses its USB link) is reported
+       **not connected**: it keeps its last known position, moves are refused
+       with the stage's name, and a reconnect from Hardware status brings the
+       real stage back without moving it. ``true`` runs a reported mock that
+       does move.
 
 **PositionerInfo fields used**
 
@@ -857,10 +879,10 @@ None.
 
 ``imswitch.imcontrol.model.interfaces.pipython.pidevice.GCSDevice``
 and ``pidevice.gcs2.gcs2pitools`` (PI Python wrapper bundled with
-ImSwitch2), imported at module top.  No mock fallback — if USB
-enumeration or connection fails the manager logs a warning and sets
-``self.device = None``; subsequent ``move`` / ``setPosition`` calls
-return without doing anything.
+ImSwitch2), imported at module top.  If USB enumeration or connection fails the stage
+is reported not connected: ``move`` / ``setPosition`` raise
+``PIStageUnavailableError`` naming the stage until it is reconnected in
+Hardware status (a reported mock only with ``useMockOnFailure``).
 
 **Source**
 
@@ -901,6 +923,12 @@ Piezoconcept Z-piezo over RS-232 (original firmware).
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
+   * - ``useMockOnFailure``
+     - bool
+     - Optional, default ``false``. When the ``rs232device`` cannot be looked
+       up, ``false`` makes that an error that names it (the stage is
+       reported as failed in Hardware status); ``true`` runs the stage on a
+       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -918,8 +946,9 @@ Not supported.
 **Low-level dependencies**
 
 * ``rs232sManager[<rs232device>]`` — used for all device I/O via
-  ``query()``.  If the lookup fails, the manager logs a warning and
-  continues on a ``MockRS232Driver``.
+  ``query()``.  If the lookup fails the manager raises an error naming
+  the device, unless ``useMockOnFailure`` is true (then it continues on a
+  ``MockRS232Driver``, reported as a mock).
 
 **Vendor library**
 
@@ -968,6 +997,12 @@ Piezoconcept Z-piezo over RS-232 (variant the docstring describes as
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
+   * - ``useMockOnFailure``
+     - bool
+     - Optional, default ``false``. When the ``rs232device`` cannot be looked
+       up, ``false`` makes that an error that names it (the stage is
+       reported as failed in Hardware status); ``true`` runs the stage on a
+       simulated serial driver instead (a reported mock).
    * - ``range_um``
      - number
      - Total travel range in µm.  Required for the auto-centering
@@ -991,8 +1026,9 @@ Not supported.
 **Low-level dependencies**
 
 * ``rs232sManager[<rs232device>]`` — used for all device I/O via
-  ``query()``.  If the lookup fails, the manager logs a warning and
-  continues on a ``MockRS232Driver``.
+  ``query()``.  If the lookup fails the manager raises an error naming
+  the device, unless ``useMockOnFailure`` is true (then it continues on a
+  ``MockRS232Driver``, reported as a mock).
 
 **Vendor library**
 
@@ -1039,6 +1075,12 @@ that exposes a ``_squid`` attribute with ``move_x_usteps`` /
      - str
      - Name of the RS-232 channel registered in ``rs232sManager``.
        Required.
+   * - ``useMockOnFailure``
+     - bool
+     - Optional, default ``false``. When the ``rs232device`` cannot be looked
+       up, ``false`` makes that an error that names it (the stage is
+       reported as failed in Hardware status); ``true`` runs the stage on a
+       simulated serial driver instead (a reported mock).
 
 **PositionerInfo fields used**
 
@@ -1057,10 +1099,10 @@ Not supported.
 **Low-level dependencies**
 
 * ``rs232sManager[<rs232device>]`` — must expose a ``_squid``
-  attribute providing the microstep-move API.  On any exception the
-  manager falls back to ``MockRS232Driver`` and logs a warning (note
-  that the mock does not provide ``_squid``, so moves on the
-  fallback will fail).
+  attribute providing the microstep-move API.  If the lookup fails the
+  manager raises an error naming the device, unless ``useMockOnFailure``
+  is true (then a ``MockRS232Driver`` carrying a small mock board stands
+  in; moves are accepted and logged, and the status is a reported mock).
 
 **Vendor library**
 
@@ -1157,3 +1199,68 @@ when resetOnClose is set to True."*
 **Source**
 
 `SmarACTPositionerManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/positioners/SmarACTPositionerManager.py>`_
+
+
+StepBoardPositionerManager
+==========================
+
+A positioner on a step board's DAC: a board that speaks the step-engine
+protocol (:doc:`step-engine-protocol`), such as the TriggerScope once its
+firmware is rewritten to it. In a scan the board's engine
+(``StepProtocolScanEngine``, :doc:`scan_engines`) drives it; by hand this
+manager sets it through the protocol's ``SET``, between runs.
+
+**Setup JSON**
+
+.. code-block:: json
+
+    "positioners": {
+        "Z": {
+            "managerName": "StepBoardPositionerManager",
+            "managerProperties": {"conversionFactor": 10.0, "minVolt": 0, "maxVolt": 10},
+            "analogChannel": "triggerscope/dac0",
+            "axes": ["Z"],
+            "forPositioning": true,
+            "forScanning": true
+        }
+    }
+
+**managerProperties**
+
+.. list-table::
+   :widths: 22 12 60
+   :header-rows: 1
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``conversionFactor``
+     - float
+     - µm per volt. The engine converts a scan's positions with it too.
+   * - ``minVolt``
+     - float
+     - The lowest voltage a move may command (optional): a move below it
+       stops there.
+   * - ``maxVolt``
+     - float
+     - The highest voltage a move may command (optional).
+
+**PositionerInfo fields used**
+
+* ``axes`` -- must have length 1 (otherwise ``RuntimeError``).
+* ``analogChannel`` -- the board's ``<engine>/dac<i>``.
+
+**Axes**
+
+Single-axis only. The DAC holds what it was last set to and has no readback:
+the tracked position is the one commanded. A board that refuses (it runs a
+program, the value is outside its DAC) leaves it unchanged and logs why.
+
+**Low-level dependencies**
+
+* ``scanEngineNamed`` -- the setup's scan engines, looked up when the
+  positioner moves (the engines are built after the devices).
+
+**Source**
+
+`StepBoardPositionerManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/positioners/StepBoardPositionerManager.py>`_

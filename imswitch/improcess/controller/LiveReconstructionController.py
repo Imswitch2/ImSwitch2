@@ -348,7 +348,9 @@ class LiveReconstructionController(QtCore.QObject):
     @QtCore.Slot(object)
     def _on_opened(self, stack_info) -> None:
         """Record the stack metadata and allocate the shared raw buffer."""
-        if self._finishing:
+        # A queued delivery can arrive after the run was torn down (Live switched
+        # off straight after it was switched on): the workers are gone by then.
+        if self._finishing or self._stream_worker is None:
             return
 
         self._stack_info = stack_info
@@ -381,8 +383,8 @@ class LiveReconstructionController(QtCore.QObject):
         WAITING already happened off the UI thread; ``begin()`` itself is a
         one-time localize/allocate step.
         """
-        if self._finishing:
-            return
+        if self._finishing or self._stream_worker is None:
+            return          # the run was torn down while this was queued
         stack_info = self._stack_info
         init_obj = StreamInit(
             name=self._run_name or getattr(self._source, "name", "live"),
@@ -426,8 +428,8 @@ class LiveReconstructionController(QtCore.QObject):
     @QtCore.Slot(object)
     def _on_session_begun(self, plan) -> None:
         """Session is ready (off-thread) -- wire the stream->process hot path."""
-        if self._finishing:
-            return
+        if self._finishing or self._stream_worker is None or self._process_worker is None:
+            return          # the run was torn down while this was queued
         self._logger.debug(
             f"Session initialized with output shape {getattr(plan, 'out_shape', '?')}"
         )

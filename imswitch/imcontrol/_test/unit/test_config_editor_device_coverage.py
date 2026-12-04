@@ -16,16 +16,16 @@ def test_authoritative_category_registry_exists():
     """All 9 categories from the registry must be present in DEVICE_CATS."""
     expected = {
         "detectors", "lasers", "positioners", "rotators",
-        "rs232devices", "slms", "flipMirrors", "pulsegen", "stands"
+        "rs232devices", "slms", "flipMirrors", "pulseGenerators", "stands"
     }
     assert expected <= set(editor.DEVICE_CATS), \
         f"Missing categories: {expected - set(editor.DEVICE_CATS)}"
 
 
 def test_missing_categories_present():
-    """flipMirrors, pulsegen, stands must be in DEVICE_CATS."""
+    """flipMirrors, pulseGenerators, stands must be in DEVICE_CATS."""
     assert "flipMirrors" in editor.DEVICE_CATS
-    assert "pulsegen" in editor.DEVICE_CATS
+    assert "pulseGenerators" in editor.DEVICE_CATS
     assert "stands" in editor.DEVICE_CATS
 
 
@@ -219,7 +219,9 @@ def test_section_dialog_without_custom_fields_is_unchanged(_qapp):
     dlg = editor.SectionEditorDialog("lasers", editor.CATEGORY_SCHEMAS["lasers"], {"x": 1}, {})
     assert dlg.add_custom_field("y", 2) != ""
     dlg._try_apply()
-    assert dlg.result_data == {"powerMode": "coupled"}
+    # No custom properties are offered; a key the form does not show is
+    # kept as it was, as every section form keeps it.
+    assert dlg.result_data == {"powerMode": "coupled", "x": 1}
 
 
 def test_parse_freeform_value():

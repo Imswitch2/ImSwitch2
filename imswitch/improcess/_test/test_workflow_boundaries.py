@@ -202,9 +202,9 @@ def test_the_editor_document_shows_the_input_without_a_path(registry, tmp_path):
     assert document.interactive and any("from_fiji" in note for note in document.notes)
     step = document.workflow.step("from_fiji")
     assert step.source.path is None
-    from imswitch.improcess.view.workfloweditor.steplist import _target
+    from imswitch.improcess.model.workfloweditor.nodes import node_infos
 
-    assert _target(step) == "(bound at run)"
+    assert node_infos(document)["from_fiji"].summary == ("bound when run",)
 
 
 def _controller(result):

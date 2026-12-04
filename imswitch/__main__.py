@@ -1,24 +1,52 @@
 import argparse
 import importlib
 import os
+import sys
 import traceback
 
 import imswitch
 from imswitch.imcommon import prepareApp, launchApp
 from imswitch.imcommon.controller import ModuleCommunicationChannel, MultiModuleWindowController
 from imswitch.imcommon.model import dirtools, modulesconfigtools, pythontools, initLogger
+from imswitch.imcommon.model.gui_diagnostics import (
+    startGuiStallWatchdog, stallThresholdFromEnvironment,
+)
 from imswitch.imcommon.model.logging import attachLogFile, setLogLevel
 from imswitch.imcommon.view import MultiModuleWindow, ModuleLoadErrorView
 
+# --setup value that asks for the setup in a dialog instead of naming it.
+_CHOOSE_SETUP = 'choose'
+
 
 def main():
-    parser = argparse.ArgumentParser(prog='imswitch', description='ImSwitch launcher')
+    # No abbreviations: a restart that drops --setup looks for it spelled out.
+    parser = argparse.ArgumentParser(prog='imswitch', description='ImSwitch launcher',
+                                     allow_abbrev=False)
     parser.add_argument('--debug', action='store_true',
                         help='Enable DEBUG-level log output from all managers.')
     parser.add_argument('--scale', type=float, default=None, metavar='FACTOR',
                         help='Scale the entire UI by this factor (e.g. 0.8 for 80%%). '
                              'Overrides the IMSWITCH_UI_SCALE environment variable.')
+    parser.add_argument('--setup', default=None, metavar='SETUP',
+                        help='Start with this hardware setup for this run only; the setup '
+                             'ImSwitch normally starts with is left as it is. '
+                             'SETUP is a file in the setup folder, with or without '
+                             '.json: "name", "subfolder/name", or a bare name that '
+                             'exactly one subfolder holds. Anything outside the '
+                             'setup folder is refused. '
+                             f'"{_CHOOSE_SETUP}" asks for it in the setup dialog.')
+    parser.add_argument('--demo', default=None, metavar='NAME',
+                        help='Start on a simulated microscope that ships with ImSwitch, '
+                             'for this run only. "python -m imswitch.demo" lists them.')
+    parser.add_argument('--gui-stall-seconds', type=float, default=None, metavar='N',
+                        help='Diagnostics: when the window has not handled events for N '
+                             'seconds, write the stacks of all threads to '
+                             'logs/gui_stall.log in the ImSwitch user folder (again every N '
+                             'seconds while it lasts). Off by default. Overrides the '
+                             'IMSWITCH_GUI_STALL_SECONDS environment variable.')
     args, _unused = parser.parse_known_args()
+    if args.demo is not None and args.setup is not None:
+        parser.error('--demo brings its own setup; leave --setup out.')
     if args.debug:
         setLogLevel('DEBUG')
 
@@ -32,6 +60,37 @@ def main():
     logger.info(f'Starting ImSwitch {imswitch.__version__}')
 
     app = prepareApp(scale=args.scale)
+
+    if args.demo is not None:
+        # After prepareApp, like --setup below, and turned into it: a restart
+        # then comes back on the same setup without placing it again.
+        from imswitch import demo
+        try:
+            args.setup = demo.placeSetup(args.demo)
+        except ValueError as e:
+            logger.error(f'--demo: {e}')
+            parser.error(f'--demo: {e}')
+        sys.argv[1:] = demo.withSetupInsteadOfDemo(sys.argv[1:], args.setup)
+    stallSeconds = (args.gui_stall_seconds if args.gui_stall_seconds is not None
+                    else stallThresholdFromEnvironment())
+    if stallSeconds:
+        # Kept referenced for the life of the process: the heartbeat timer and
+        # the watching thread stop when it is collected.
+        stallWatchdog = startGuiStallWatchdog(
+            stallSeconds, os.path.join(dirtools.UserFileDirs.Root, 'logs'))
+
+    if args.setup is not None:
+        # After prepareApp: importing imcontrol pulls in the Qt bindings it picks.
+        from imswitch.imcontrol.model import configfiletools
+        if args.setup == _CHOOSE_SETUP:
+            setupFileName = _chooseSetup(configfiletools, logger)
+        else:
+            try:
+                setupFileName = configfiletools.resolveSetupArgument(args.setup)
+            except ValueError as e:
+                logger.error(f'--setup: {e}')
+                parser.error(f'--setup: {e}')
+        configfiletools.useSetupForThisRun(setupFileName)
 
     enabledModuleIds = modulesconfigtools.getEnabledModuleIds()
     if 'imscripting' in enabledModuleIds:
@@ -102,6 +161,26 @@ def main():
             app.processEvents()  # Draw window before continuing
 
     launchApp(app, multiModuleWindow, moduleMainControllers.values())
+
+
+def _chooseSetup(configfiletools, logger):
+    """ The setup picked in the setup dialog for ``--setup choose``, with the
+    setup ImSwitch normally starts with preselected. The command line then
+    names it, so a restart comes back with it rather than asking again. """
+    from imswitch.imcontrol.view.PickSetupDialog import askForSetup
+
+    setupFileName = askForSetup(
+        configfiletools.getSetupList(),
+        configfiletools.loadOptions()[0].setupFileName,
+        information='Select the hardware setup for this run (the setup ImSwitch '
+                    'normally starts with stays as it is):',
+    )
+    if not setupFileName:
+        logger.critical('User did not pick a setup to use')
+        sys.exit()
+    sys.argv[1:] = configfiletools.restartArgumentsForSetupChoice() + [
+        configfiletools.SETUP_ARGUMENT, setupFileName]
+    return setupFileName
 
 
 if __name__ == '__main__':

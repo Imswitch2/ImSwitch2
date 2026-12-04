@@ -528,6 +528,9 @@ class TilingController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def startTiling(self) -> None:
+        """ Starts a tiling run with the Tiling widget's settings. Does
+        nothing on a setup without a ``tiling`` section, or while a run or
+        cell targeting is busy. """
         tilingInfo = self._setupInfo.tiling
         if tilingInfo is None:
             return
@@ -611,6 +614,7 @@ class TilingController(ImConWidgetController):
 
     @APIExport()
     def stopTiling(self) -> None:
+        """ Asks the running tiling run, or cell targeting, to stop. """
         self._stopRequested = True
         self._cellCancelEvent().set()
 
@@ -671,6 +675,7 @@ class TilingController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def setTileLabel(self, label: str) -> None:
+        """ Sets the label the Tiling widget puts into the tiles' names. """
         self._widget.setLabel(label)
 
     @APIExport()
@@ -681,6 +686,8 @@ class TilingController(ImConWidgetController):
 
     @APIExport()
     def getStitchedImage(self) -> Optional[np.ndarray]:
+        """ Returns the stitched overview of the tiling run as an array, or
+        None before the first run. """
         if self._stitcher is None:
             return None
         return self._stitcher.get_overview()
@@ -1950,9 +1957,15 @@ class TilingController(ImConWidgetController):
         startup, which is the failure this codebase already hit once with
         ``cameraPixelSizeUm``.
         """
+        try:
+            started = set(self._master.detectorsManager.getAllDeviceNames())
+        except Exception:
+            started = None      # cannot tell: offer every configured detector
         names = [
             name for name, info in self._setupInfo.detectors.items()
             if getattr(info, 'forAcquisition', False)
+            # A detector that failed to start cannot be tiled with.
+            and (started is None or name in started)
         ]
         self._widget.setDetectors(names)
         if preferredName and preferredName in names:
