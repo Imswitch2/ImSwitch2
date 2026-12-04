@@ -18,6 +18,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.icons import improcessIcon
+from imswitch.improcess.view.compact_buttons import iconButton
 from imswitch.improcess.model.metadata_tree import (
     DEFAULT_LIMITS,
     KIND_ARRAY,
@@ -78,11 +79,15 @@ class MetadataWidget(QtWidgets.QWidget):
         self.sourceLabel.setSizePolicy(
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
         )
-        self.openButton = QtWidgets.QPushButton("Open file...", icon=instrumentIcon('open-folder'))
-        self.openButton.setToolTip("Read metadata from any supported file, without loading its data")
+        self.openButton = iconButton(
+            instrumentIcon('open-folder'),
+            "Open file...",
+            "Open file...: read metadata from any supported file, without loading its data",
+        )
         self.openButton.clicked.connect(self.sigOpenFileRequested)
-        self.reloadButton = QtWidgets.QPushButton("Reload", icon=instrumentIcon('refresh'))
-        self.reloadButton.setToolTip("Re-read the metadata of the current file")
+        self.reloadButton = iconButton(
+            instrumentIcon('refresh'), "Reload", "Reload: re-read the metadata of the current file"
+        )
         self.reloadButton.setEnabled(False)
         self.reloadButton.clicked.connect(self.sigReloadRequested)
 
@@ -131,21 +136,30 @@ class MetadataWidget(QtWidgets.QWidget):
         self._summary: MetadataSummary | None = None
         layout.addWidget(self.tabs, 1)
 
-        self.expandButton = QtWidgets.QPushButton("Expand all", icon=instrumentIcon('expand'))
+        self.expandButton = iconButton(
+            instrumentIcon('expand'), "Expand all", "Expand all entries of the tree"
+        )
         self.expandButton.clicked.connect(self.tree.expandAll)
-        self.collapseButton = QtWidgets.QPushButton("Collapse all", icon=instrumentIcon('collapse'))
+        self.collapseButton = iconButton(
+            instrumentIcon('collapse'), "Collapse all", "Collapse the tree to its top level"
+        )
         self.collapseButton.clicked.connect(self._collapseToTop)
-        self.copyButton = QtWidgets.QPushButton("Copy", icon=instrumentIcon('duplicate'))
-        self.copyButton.setToolTip("Copy the selected rows as tab-separated text")
+        self.copyButton = iconButton(
+            instrumentIcon('duplicate'), "Copy", "Copy the selected rows as tab-separated text"
+        )
         self.copyButton.clicked.connect(self._onCopy)
-        self.exportButton = QtWidgets.QPushButton("Export...", icon=instrumentIcon('export'))
-        self.exportButton.setToolTip(
-            "Save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
-            "or the summary as text"
+        self.exportButton = iconButton(
+            instrumentIcon('export'),
+            "Export...",
+            "Export...: save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
+            "or the summary as text",
         )
         self.exportButton.clicked.connect(self._onExport)
-        self.pushButton = QtWidgets.QPushButton("To Results", icon=improcessIcon("append-table"))
-        self.pushButton.setToolTip("Send the visible metadata entries to the Results table")
+        self.pushButton = iconButton(
+            improcessIcon("append-table"),
+            "To Results",
+            "To Results: send the visible metadata entries to the Results table",
+        )
         self.pushButton.clicked.connect(self.pushToResults)
 
         buttonRow = QtWidgets.QHBoxLayout()
@@ -158,6 +172,7 @@ class MetadataWidget(QtWidgets.QWidget):
             self.pushButton,
         ):
             buttonRow.addWidget(button)
+        buttonRow.addStretch(1)
         layout.addLayout(buttonRow)
 
         self.statusLabel = QtWidgets.QLabel("")
@@ -289,6 +304,7 @@ class MetadataWidget(QtWidgets.QWidget):
         if byUser and self._summary is not None and not getattr(self, "_settingTab", False):
             self._preferredTab = index
         self.copyButton.setText("Copy summary" if onSummary else "Copy")
+        self.copyButton.setAccessibleName(self.copyButton.text())
         self.copyButton.setToolTip(
             "Copy the summary as plain text" if onSummary else "Copy the selected rows as tab-separated text"
         )

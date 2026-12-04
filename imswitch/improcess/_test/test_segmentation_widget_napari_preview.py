@@ -1,0 +1,150 @@
+"""The Segmentation panel's preview, driven against a real napari viewer model.
+
+The other preview tests use a fake viewer whose layer list has no events, so
+they could not see this: napari makes a freshly added layer the active one,
+the panel listens for active-layer changes to drop a stale preview, and so
+pressing Preview removed the very layer it had just added. The summary still
+read as if a preview were on screen.
+"""
+
+import os
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+pytest.importorskip("napari")
+from napari.components import ViewerModel  # noqa: E402
+
+from imswitch.improcess.controller.ResultProcessorController import (  # noqa: E402
+    ResultProcessorController,
+)
+from imswitch.improcess.model.array_result import ArrayProcessingResult  # noqa: E402
+from imswitch.improcess.view.SegmentationWidget import SegmentationWidget  # noqa: E402
+
+LABELS_PREVIEW = SegmentationWidget._preview_layer_name
+MASK_PREVIEW = SegmentationWidget._binary_preview_layer_name
+SPOT_VALUE = 100.0
+
+
+def _two_spots(shape=(64, 64)):
+    image = np.zeros(shape, dtype=np.float32)
+    image[..., 8:20, 8:20] = SPOT_VALUE
+    image[..., 36:56, 30:50] = SPOT_VALUE
+    return image
+
+
+def _names(viewer):
+    return [layer.name for layer in viewer.layers]
+
+
+@pytest.fixture
+def panel(qtbot):
+    viewer = ViewerModel()
+    viewer.add_image(_two_spots(), name="spots")
+    widget = SegmentationWidget(viewer)
+    qtbot.addWidget(widget)
+    return viewer, widget
+
+
+def test_preview_layer_stays_in_the_viewer(panel):
+    viewer, widget = panel
+    widget.previewButton.click()
+    assert LABELS_PREVIEW in _names(viewer)
+    labels = viewer.layers[LABELS_PREVIEW].data
+    assert int(labels.max()) == 2
+    assert "Preview: 2 region(s)" in widget.summaryLabel.text()
+
+
+def test_preview_keeps_the_source_layer_active(panel):
+    viewer, widget = panel
+    widget.previewButton.click()
+    assert viewer.layers.selection.active.name == "spots"
+
+
+def test_mask_preview_layer_stays_in_the_viewer(panel):
+    viewer, widget = panel
+    widget.previewModeCombo.setCurrentIndex(1)
+    widget.previewButton.click()
+    assert MASK_PREVIEW in _names(viewer)
+    assert LABELS_PREVIEW not in _names(viewer)
+
+
+def test_a_second_preview_updates_the_same_layer(panel):
+    viewer, widget = panel
+    widget.previewButton.click()
+    widget.previewButton.click()
+    assert _names(viewer).count(LABELS_PREVIEW) == 1
+
+
+def test_selecting_another_layer_still_drops_the_preview(panel):
+    viewer, widget = panel
+    widget.previewButton.click()
+    other = viewer.add_image(_two_spots(), name="other")
+    viewer.layers.selection.active = other
+    assert LABELS_PREVIEW not in _names(viewer)
+    assert MASK_PREVIEW not in _names(viewer)
+
+
+def test_preview_of_one_plane_of_a_stack(qtbot):
+    viewer = ViewerModel()
+    viewer.add_image(_two_spots((3, 64, 64)), name="stack")
+    widget = SegmentationWidget(viewer)
+    qtbot.addWidget(widget)
+    widget.previewButton.click()
+    assert LABELS_PREVIEW in _names(viewer)
+    # Moving to another plane makes the preview describe the wrong image.
+    viewer.dims.set_current_step(0, 2)
+    assert LABELS_PREVIEW not in _names(viewer)
+
+
+class _Signal:
+    def __init__(self):
+        self._slots = []
+
+    def connect(self, slot):
+        self._slots.append(slot)
+
+    def emit(self, *args):
+        for slot in list(self._slots):
+            slot(*args)
+
+
+class _Comm:
+    def __init__(self):
+        self.sigCurrentResultChanged = _Signal()
+        self.sigResultsChanged = _Signal()
+        self.sigResultProduced = _Signal()
+        self.produced = []
+        self.sigResultProduced.connect(lambda result, name: self.produced.append(result))
+
+    def getAllResults(self):
+        return []
+
+    def getSelectedResults(self):
+        return []
+
+
+def test_segment_publishes_through_the_controller(qtbot, panel):
+    viewer, widget = panel
+    comm = _Comm()
+    controller = ResultProcessorController(
+        commChannel=comm, widget=widget, factory=None, moduleCommChannel=None
+    )
+    try:
+        result = ArrayProcessingResult("spots", _two_spots(), ["Y", "X"])
+        comm.sigCurrentResultChanged.emit(result)
+        widget.previewButton.click()
+        assert LABELS_PREVIEW in _names(viewer)
+        assert widget.runButton.isEnabled()
+        widget.runButton.click()
+        qtbot.waitUntil(lambda: len(comm.produced) == 1, timeout=10000)
+        produced = comm.produced[0]
+        assert int(np.asarray(produced.analysis.labels).max()) == 2
+        # The published result becomes the panel's current one, and the
+        # region actions work from it.
+        qtbot.waitUntil(lambda: not widget.isRunning(), timeout=10000)
+        assert widget._last_analysis is produced.analysis
+    finally:
+        controller.shutdown(3000)

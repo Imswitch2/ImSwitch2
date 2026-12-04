@@ -282,16 +282,16 @@ def test_no_card_scrolls_sideways_or_hides_a_row(qtbot, files, result_tree, name
 
 
 def test_narrow_tables_fold_columns_instead_of_scrolling(qtbot, files):
-    # The panel has a minimum width of its own (its button row), so a card
-    # cannot be made arbitrarily narrow through the widget. Two things are
-    # checked instead: at every panel width the table is no wider than its
-    # card, and the table itself folds its last columns when it is given
-    # less room than they need.
+    # At every panel width the table is no wider than its card; in the
+    # compact 380 px panel the laser table already folds its last columns,
+    # and the table itself folds when given less room than its columns need.
     for width in (380, 300):
         widget = _widget(qtbot, read_metadata_tree(files["scan"]), width=width)
         lasers = next(frame for frame in widget.summaryView.cardFrames() if frame.card.title == "Lasers")
         table = next(table for table in lasers.tables if table.columnTitles()[0] == "Laser")
         assert table.width() <= lasers.width(), f"the laser table is wider than its card at {width} px"
+        if width == 380:
+            assert table.foldedColumns(), "the laser table is wider than a 380 px card"
     plan = table._plan(160)
     assert any(info.get("folded") for _rect, _cell, info in plan.cells), \
         "the laser table does not fold its columns in 160 px"

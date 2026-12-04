@@ -12,7 +12,7 @@ import numpy as np
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.improcess.view.icons import improcessIcon
+from imswitch.improcess.view.icons import improcessIcon, namedIcon
 from imswitch.imcommon.view.guitools.naparitools import NapariROISetOverlay
 from imswitch.imcommon.view.guitools.viewer_tools import (
     WINDOW_MODE_UNSUPPORTED_TOOLTIP,
@@ -116,6 +116,7 @@ from .ResultsTableWidget import format_table_value
 from .ROIMeasurementsDialog import ROIMeasurementsDialog
 from .ROIPropertiesDialog import ROIPropertiesDialog, ROISpecifyDialog
 from .ROIPreflightDialog import ROIPreflightDialog
+from .toolbar_tools import FlowLayout, iconToolButton, menuToolButton, toolGroup
 
 #: Verdict for an ROI whose capture frame the set does not know — an ROI that
 #: predates provenance, or one imported from a file. Deliberately not a
@@ -206,6 +207,21 @@ class ROIManagerWidget(QtWidgets.QWidget):
     _FIXED_LEADING = ["Visible", "Name", "Type"]
     _FIXED_TRAILING = ["Note"]
 
+    #: Layout of the panel. The toolbar wraps, so none of these sets a
+    #: minimum panel width; they only keep the table from starting cramped.
+    PANEL_MARGIN = 4
+    PANEL_SPACING = 3
+    #: Characters of a set name the set chooser shows before eliding.
+    SET_NAME_CHARS = 6
+    #: Width of the name filter, in digit widths (see _charWidth).
+    FILTER_CHARS = 10
+    #: Starting widths of the table's columns, in digit widths. The user can
+    #: drag any of them; the last column takes what is left.
+    NAME_COLUMN_CHARS = 10
+    TYPE_COLUMN_CHARS = 8
+    VALUE_COLUMN_CHARS = 8
+    MIN_COLUMN_CHARS = 3
+
     @property
     def _set(self) -> ROISet:
         """The active set. Assigning to it writes back into the collection."""
@@ -277,172 +293,211 @@ class ROIManagerWidget(QtWidgets.QWidget):
             "What the next drag draws. Add Shape captures whatever is on the "
             "layer, so shapes of different kinds can be added together."
         )
-        self.drawButton = QtWidgets.QPushButton("Draw", icon=instrumentIcon('brush'))
-        self.drawButton.setToolTip(
-            "Take the viewer tool and start drawing the chosen shape"
+        # The toolbar: the actions used on every ROI are icon buttons with a
+        # tooltip; the rest sit in four menus (Edit, Measure, File, Sets) that
+        # keep their full labels. The groups wrap onto a new line rather than
+        # forcing the dock wider, so nothing is squeezed or clipped in a
+        # narrow panel. Menu entries keep their old ``...Button`` attribute
+        # names (now QActions) so callers that enable or query them still do.
+        self.drawButton = iconToolButton(
+            instrumentIcon('brush'), text="Draw",
+            toolTip="Draw: take the viewer's drawing tool and draw the chosen "
+                    "shape",
         )
-        self.captureButton = QtWidgets.QPushButton("Add Shape", icon=instrumentIcon('roi'))
-        self.captureButton.setToolTip(
-            "Add every shape drawn on the current layer, points included"
+        self.captureButton = iconToolButton(
+            instrumentIcon('roi'), text="Add Shape",
+            toolTip="Add Shape: add every shape drawn on the current layer to "
+                    "the list, points included",
         )
-        self.renameButton = QtWidgets.QPushButton("Rename", icon=instrumentIcon('edit'))
-        self.duplicateButton = QtWidgets.QPushButton("Duplicate", icon=instrumentIcon('duplicate'))
-        self.deleteButton = QtWidgets.QPushButton("Delete", icon=instrumentIcon('trash'))
-        self.clearButton = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
-        self.refreshButton = QtWidgets.QPushButton("Refresh Stats", icon=instrumentIcon('refresh'))
-        self.showAllCheck = QtWidgets.QCheckBox("Show All")
-        self.showAllCheck.setChecked(True)
-        self.showAllCheck.setToolTip("Draw every visible ROI in the viewer")
-        self.labelsCheck = QtWidgets.QCheckBox("Labels")
-        self.labelsCheck.setToolTip("Label each drawn ROI with its name")
-        self.associateSlicesCheck = QtWidgets.QCheckBox("Associate with slices")
-        self.associateSlicesCheck.setToolTip(
-            "Record the slice each ROI was drawn on. Off by default, as in "
-            "ImageJ, where an ROI applies to every slice."
+        self.updateButton = iconToolButton(
+            instrumentIcon('refresh'), text="Update",
+            toolTip="Update: replace the selected ROI's geometry with the shape "
+                    "now drawn, keeping its name and identity",
         )
-        self.removeSliceInfoButton = QtWidgets.QPushButton("Remove Slice Info", icon=improcessIcon("detach-slice"))
-        self.removeSliceInfoButton.setToolTip(
-            "Detach every ROI from the slice it was drawn on"
+        self.deleteButton = iconToolButton(
+            instrumentIcon('trash'), text="Delete",
+            toolTip="Delete the selected ROIs",
         )
-        self.undoButton = QtWidgets.QPushButton("Undo", icon=instrumentIcon('undo'))
-        self.redoButton = QtWidgets.QPushButton("Redo", icon=instrumentIcon('redo'))
+        self.undoButton = iconToolButton(
+            instrumentIcon('undo'), text="Undo", toolTip="Nothing to undo",
+        )
+        self.redoButton = iconToolButton(
+            instrumentIcon('redo'), text="Redo", toolTip="Nothing to redo",
+        )
         for button in (self.undoButton, self.redoButton):
             button.setEnabled(False)
-        self.measurementsButton = QtWidgets.QPushButton("Measurements…", icon=instrumentIcon('measure'))
-        self.measurementsButton.setToolTip(
-            "Choose which measurements are taken (ImageJ's Set Measurements)"
+        self.measureButton = iconToolButton(
+            improcessIcon("measure-roi", self), text="Measure",
+            toolTip="Measure: send the selected ROIs (or every ROI, if none is "
+                    "selected) to the Results table",
         )
-        self.measureButton = QtWidgets.QPushButton("Measure", icon=improcessIcon("measure-roi"))
-        self.measureButton.setToolTip(
-            "Push the selected ROI — or every ROI, if none is selected — to "
-            "the Results table"
+        self.cancelButton = iconToolButton(
+            instrumentIcon('cancel'), text="Cancel",
+            toolTip="Stop the running measurement",
         )
-        self.multiMeasureButton = QtWidgets.QPushButton("Multi Measure", icon=improcessIcon("measure-stack"))
-        self.multiMeasureButton.setToolTip(
-            "Measure every ROI on every slice of a stack axis"
-        )
-        self.multiPlotButton = QtWidgets.QPushButton("Multi Plot", icon=improcessIcon("overlay-curves"))
-        self.multiPlotButton.setToolTip(
-            "Plot the last Multi Measure: one curve per ROI along the stack axis"
-        )
-        self.multiPlotButton.setEnabled(False)
-        self.acrossResultsButton = QtWidgets.QPushButton("Across Results", icon=improcessIcon("measure-results"))
-        self.acrossResultsButton.setToolTip(
-            "Measure this ROI set on every loaded result, gated by spatial "
-            "compatibility"
-        )
-        self.acrossResultsButton.setEnabled(False)
-        self.cancelButton = QtWidgets.QPushButton("Cancel", icon=instrumentIcon('cancel'))
-        self.cancelButton.setToolTip("Stop the running measurement")
         self.cancelButton.setVisible(False)
+        self.showAllCheck = iconToolButton(
+            namedIcon("mdi6.eye-outline", owner=self), text="Show All", checkable=True,
+            toolTip="Show All: draw every visible ROI in the viewer",
+        )
+        self.showAllCheck.setChecked(True)
+        self.labelsCheck = iconToolButton(
+            namedIcon("mdi6.tag-text-outline", owner=self), text="Labels", checkable=True,
+            toolTip="Labels: write each ROI's name next to it in the viewer",
+        )
         self.progressBar = QtWidgets.QProgressBar()
         self.progressBar.setVisible(False)
         self.progressBar.setTextVisible(True)
+
+        # Edit menu, with the shape operations as a submenu.
+        self.editButton = menuToolButton(
+            "Edit", "Rename, copy, sort and reshape ROIs, and their slice links",
+        )
+        self.editMenu = self.editButton.menu()
+        self.renameButton = self._menuAction(
+            self.editMenu, "Rename…", self.rename_selected,
+            "Give the selected ROI a new name", icon=instrumentIcon('edit'),
+        )
+        self.propertiesButton = self._menuAction(
+            self.editMenu, "Properties…", self.edit_properties,
+            "Name, group and style of the selected ROIs",
+            icon=instrumentIcon('settings'),
+        )
+        self.specifyButton = self._menuAction(
+            self.editMenu, "Specify…", self.specify_roi,
+            "Create an ROI at exact coordinates", icon=instrumentIcon('edit'),
+        )
+        self.duplicateButton = self._menuAction(
+            self.editMenu, "Duplicate", self.duplicate_selected,
+            "Add a copy of each selected ROI", icon=instrumentIcon('duplicate'),
+        )
+        self.clearButton = self._menuAction(
+            self.editMenu, "Clear", self.clear_rois,
+            "Remove every ROI from this set", icon=instrumentIcon('clear'),
+        )
+        self.editMenu.addSeparator()
+        self.deselectButton = self._menuAction(
+            self.editMenu, "Deselect", self.deselect,
+            "Clear the selection, so actions apply to every ROI again",
+            icon=instrumentIcon('cancel'),
+        )
+        self.sortButton = self._menuAction(
+            self.editMenu, "Sort", self.sort_rois, "Order the list by name",
+            icon=instrumentIcon('sort'),
+        )
+        self.editMenu.addSeparator()
+        self.associateSlicesCheck = self.editMenu.addAction("Associate with slices")
+        self.associateSlicesCheck.setCheckable(True)
+        self.associateSlicesCheck.setToolTip(
+            "Record the slice each new ROI is drawn on. Off by default, as in "
+            "ImageJ, where an ROI applies to every slice."
+        )
+        self.removeSliceInfoButton = self._menuAction(
+            self.editMenu, "Remove Slice Info", self.remove_slice_info,
+            "Detach every ROI from the slice it was drawn on",
+            icon=improcessIcon("detach-slice", self),
+        )
+        self.editMenu.addSeparator()
+        self.moreMenu = self.editMenu.addMenu(instrumentIcon('settings'), "Shape operations")
+        self.moreMenu.setToolTipsVisible(True)
+        self.moreMenu.menuAction().setToolTip(
+            "Set and shape operations on the selected ROIs"
+        )
+        self._buildMoreMenu()
+
+        self.measureMenuButton = menuToolButton(
+            "Measure", "Measurement choices, stack and multi-result measuring",
+        )
+        self.measureMenu = self.measureMenuButton.menu()
+        self.measurementsButton = self._menuAction(
+            self.measureMenu, "Measurements…", self.edit_measurements,
+            "Choose which measurements are taken (ImageJ's Set Measurements)",
+            icon=instrumentIcon('measure'),
+        )
+        self.refreshButton = self._menuAction(
+            self.measureMenu, "Refresh Stats", self.refresh_stats,
+            "Measure every ROI in the table again", icon=instrumentIcon('refresh'),
+        )
+        self.measureMenu.addSeparator()
+        self.multiMeasureButton = self._menuAction(
+            self.measureMenu, "Multi Measure", self.multi_measure,
+            "Measure every ROI on every slice of a stack axis",
+            icon=improcessIcon("measure-stack", self),
+        )
+        self.multiPlotButton = self._menuAction(
+            self.measureMenu, "Multi Plot", self.multi_plot,
+            "Plot the last Multi Measure: one curve per ROI along the stack axis",
+            icon=improcessIcon("overlay-curves", self),
+        )
+        self.multiPlotButton.setEnabled(False)
+        self.acrossResultsButton = self._menuAction(
+            self.measureMenu, "Across Results", self.measure_across_results,
+            "Measure this ROI set on every loaded result whose pixel grid "
+            "matches. Needs two or more loaded results.",
+            icon=improcessIcon("measure-results", self),
+        )
+        self.acrossResultsButton.setEnabled(False)
+
+        self.fileButton = menuToolButton(
+            "File", "Save, open, import and export ROIs and the table",
+        )
+        self.fileButton.setIcon(instrumentIcon('document'))
+        self.fileButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.fileMenu = self.fileButton.menu()
+        self._buildFileMenu()
+
         self.setCombo = QtWidgets.QComboBox()
         self.setCombo.setToolTip(
             "The active ROI set. Sets keep their own frames and measurement "
             "configuration, so regions drawn on two results do not mix."
         )
-        self.setCombo.setMinimumWidth(120)
-        self.setsButton = QtWidgets.QToolButton()
-        self.setsButton.setText("Sets")
+        self.setCombo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.setCombo.setMinimumContentsLength(self.SET_NAME_CHARS)
+        self.setsButton = menuToolButton(
+            "Sets", "Create, copy, rename, merge and compare ROI sets",
+        )
         self.setsButton.setIcon(instrumentIcon('stack'))
         self.setsButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.setsButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        self.setsMenu = QtWidgets.QMenu(self.setsButton)
+        self.setsMenu = self.setsButton.menu()
         self._buildSetsMenu()
-        self.setsButton.setMenu(self.setsMenu)
 
-        self.deselectButton = QtWidgets.QPushButton("Deselect", icon=instrumentIcon('cancel'))
-        self.deselectButton.setToolTip(
-            "Clear the selection, so actions apply to every ROI again"
-        )
-        self.updateButton = QtWidgets.QPushButton("Update", icon=instrumentIcon('refresh'))
-        self.updateButton.setToolTip(
-            "Replace the selected ROI's geometry with the shape now drawn, "
-            "keeping its identity"
-        )
-        self.propertiesButton = QtWidgets.QPushButton("Properties…", icon=instrumentIcon('settings'))
-        self.specifyButton = QtWidgets.QPushButton("Specify…", icon=instrumentIcon('edit'))
-        self.specifyButton.setToolTip("Create an ROI at exact coordinates")
-        self.sortButton = QtWidgets.QPushButton("Sort", icon=instrumentIcon('sort'))
-        self.sortButton.setToolTip("Order the list by name")
         self.filterEdit = QtWidgets.QLineEdit()
-        self.filterEdit.setPlaceholderText("Filter by name…")
+        self.filterEdit.setPlaceholderText("Filter…")
         self.filterEdit.setClearButtonEnabled(True)
-        self.filterEdit.setMaximumWidth(160)
+        filterWidth = self._charWidth() * self.FILTER_CHARS
+        self.filterEdit.setMinimumWidth(filterWidth)
+        self.filterEdit.setMaximumWidth(filterWidth)
         self.filterEdit.setToolTip(
-            "Hide rows whose name does not match. A view only — nothing is "
+            "Show only ROIs whose name contains this text. A view only — nothing is "
             "removed, and actions still apply to the selection."
         )
 
-        self.moreButton = QtWidgets.QToolButton()
-        self.moreButton.setText("More")
-        self.moreButton.setIcon(instrumentIcon('settings'))
-        self.moreButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.moreButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        self.moreButton.setToolTip("Set and shape operations on the selected ROIs")
-        self.moreMenu = QtWidgets.QMenu(self.moreButton)
-        self._buildMoreMenu()
-        self.moreButton.setMenu(self.moreMenu)
-        self.exportCsvButton = QtWidgets.QPushButton("Export CSV", icon=instrumentIcon('export'))
-        self.exportJsonButton = QtWidgets.QPushButton("Export JSON", icon=instrumentIcon('export'))
-        self.fileButton = QtWidgets.QToolButton()
-        self.fileButton.setText("File")
-        self.fileButton.setIcon(instrumentIcon('document'))
-        self.fileButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
-        self.fileButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-        self.fileMenu = QtWidgets.QMenu(self.fileButton)
-        self._buildFileMenu()
-        self.fileButton.setMenu(self.fileMenu)
-
-        # Grouped the way ImageJ groups them — draw, edit, measure, files —
-        # rather than as one row of twenty buttons in the order they were
-        # written. Two rows, because one would not fit a docked panel.
-        controls = QtWidgets.QVBoxLayout()
-        controls.setSpacing(2)
+        #: The wrapping row of button groups above the table.
+        self.toolbar = QtWidgets.QWidget()
+        flow = FlowLayout(self.toolbar)
         for group in (
             (self.shapeCombo, self.drawButton, self.captureButton,
-             self.updateButton, None,
-             self.renameButton, self.propertiesButton, self.specifyButton,
-             self.duplicateButton, self.deleteButton, self.clearButton, None,
-             self.undoButton, self.redoButton, self.deselectButton,
-             self.sortButton, self.moreButton),
-            (self.refreshButton, self.measurementsButton, self.measureButton,
-             self.multiMeasureButton, self.multiPlotButton,
-             self.acrossResultsButton, self.cancelButton, None,
-             self.exportCsvButton, self.exportJsonButton, self.fileButton, None,
-             self.setCombo, self.setsButton),
+             self.updateButton),
+            (self.deleteButton, self.undoButton, self.redoButton,
+             self.editButton),
+            (self.measureButton, self.cancelButton, self.measureMenuButton),
+            (self.showAllCheck, self.labelsCheck, self.fileButton),
+            (self.setCombo, self.setsButton),
+            (self.filterEdit,),
         ):
-            row = QtWidgets.QHBoxLayout()
-            row.setSpacing(3)
-            for widget in group:
-                if widget is None:
-                    separator = QtWidgets.QFrame()
-                    separator.setFrameShape(QtWidgets.QFrame.VLine)
-                    separator.setFrameShadow(QtWidgets.QFrame.Sunken)
-                    row.addWidget(separator)
-                    continue
-                row.addWidget(widget)
-            row.addStretch()
-            controls.addLayout(row)
-
-        options = QtWidgets.QHBoxLayout()
-        options.setSpacing(3)
-        options.addWidget(self.showAllCheck)
-        options.addWidget(self.labelsCheck)
-        options.addWidget(self.associateSlicesCheck)
-        options.addWidget(self.removeSliceInfoButton)
-        options.addStretch()
-        options.addWidget(self.filterEdit)
-        controls.addLayout(options)
+            flow.addWidget(toolGroup(*group))
 
         #: Measurement ids in column order, filled in by _applyColumns().
         self._columnIds: tuple[str, ...] = ()
+        #: Column labels the user hid from the header's menu. By label, so a
+        #: hidden column stays hidden when Set Measurements rebuilds the header.
+        self._hiddenColumns: set[str] = set()
         self.table = QtWidgets.QTableWidget(0, 0)
+        self._configureTable()
         self._applyColumns("px")
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         # Extended, not single: the set operations need two ROIs, and there is
         # no way to express "these two" with a single-selection table.
@@ -455,8 +510,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.summaryLabel.setStyleSheet("color:#888; font-size:8pt;")
 
         layout = QtWidgets.QVBoxLayout()
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.addLayout(controls)
+        layout.setContentsMargins(*(self.PANEL_MARGIN,) * 4)
+        layout.setSpacing(self.PANEL_SPACING)
+        layout.addWidget(self.toolbar)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.progressBar)
         layout.addWidget(self.summaryLabel)
@@ -465,41 +521,26 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.drawButton.clicked.connect(self._startDrawing)
         self.shapeCombo.currentIndexChanged.connect(self._drawModeChanged)
         self.captureButton.clicked.connect(self.add_current_rectangle)
-        self.renameButton.clicked.connect(self.rename_selected)
-        self.duplicateButton.clicked.connect(self.duplicate_selected)
         self.deleteButton.clicked.connect(self.delete_selected)
-        self.clearButton.clicked.connect(self.clear_rois)
-        self.deselectButton.clicked.connect(self.deselect)
         self.updateButton.clicked.connect(self.update_selected)
-        self.propertiesButton.clicked.connect(self.edit_properties)
-        self.specifyButton.clicked.connect(self.specify_roi)
-        self.sortButton.clicked.connect(self.sort_rois)
         self.filterEdit.textChanged.connect(self._filterChanged)
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._tableMenu)
         self.undoButton.clicked.connect(self.undo)
         self.redoButton.clicked.connect(self.redo)
-        self.refreshButton.clicked.connect(self.refresh_stats)
-        self.measurementsButton.clicked.connect(self.edit_measurements)
         self.measureButton.clicked.connect(self.measure)
-        self.multiMeasureButton.clicked.connect(self.multi_measure)
-        self.multiPlotButton.clicked.connect(self.multi_plot)
-        self.acrossResultsButton.clicked.connect(self.measure_across_results)
         self.cancelButton.clicked.connect(self.cancel_measurement)
         # Queued by construction — the runner's callbacks fire on the worker
         # thread, and these slots touch widgets.
         self.sigJobFinished.connect(self._onJobFinished)
         self.sigJobProgress.connect(self._onJobProgress)
         self.sigJobDiscarded.connect(self._onJobDiscarded)
-        self.exportCsvButton.clicked.connect(self.export_csv)
-        self.exportJsonButton.clicked.connect(self.export_json)
         self.setCombo.currentIndexChanged.connect(self._setSelected)
         self._refreshSetCombo()
         self.table.itemChanged.connect(self._item_changed)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.showAllCheck.toggled.connect(self._overlay.set_visible)
         self.labelsCheck.toggled.connect(self._overlay.set_labels_visible)
-        self.removeSliceInfoButton.clicked.connect(self.remove_slice_info)
         # The broker owns "what am I measuring", so the overlay lines up with
         # the same image the statistics are read from.
         self._toolService.sigTargetLayerChanged.connect(self._onTargetLayerChanged)
@@ -1026,6 +1067,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.table.setRowCount(0)
         self.table.setColumnCount(len(labels))
         self.table.setHorizontalHeaderLabels(labels)
+        self._sizeColumns()
 
     def _populate_table(self, records) -> None:
         """Render one row per ROI in the model.
@@ -1704,6 +1746,113 @@ class ROIManagerWidget(QtWidgets.QWidget):
                     "(pip install roifile)"
                 )
             self.fileMenu.setToolTipsVisible(True)
+        self.fileMenu.addSeparator()
+        self.exportCsvButton = self._menuAction(
+            self.fileMenu, "Export CSV…", self.export_csv,
+            "Save the ROI and statistics table as a CSV file",
+            icon=instrumentIcon('export'),
+        )
+        self.exportJsonButton = self._menuAction(
+            self.fileMenu, "Export JSON…", self.export_json,
+            "Save the ROIs and their statistics as a JSON file",
+            icon=instrumentIcon('export'),
+        )
+
+    def _menuAction(self, menu, text, slot, toolTip, *, icon=None) -> QtWidgets.QAction:
+        """Add ``text`` to ``menu``, calling ``slot()`` with no arguments.
+
+        Not ``triggered.connect(slot)``: ``triggered`` carries a ``checked``
+        flag, which a slot with an optional first parameter
+        (``multi_measure(axis_label=None)``) would take as its argument.
+        """
+        action = menu.addAction(text)
+        action.setToolTip(toolTip)
+        if icon is not None:
+            action.setIcon(icon)
+        action.triggered.connect(lambda _checked=False: slot())
+        return action
+
+    def _configureTable(self) -> None:
+        """Column sizing for a narrow dock: compact starting widths that the
+        user can drag, the last column taking the rest, long text elided, and
+        a header menu to hide columns that are not needed."""
+        header = self.table.horizontalHeader()
+        charWidth = self._charWidth()
+        header.setMinimumSectionSize(charWidth * self.MIN_COLUMN_CHARS)
+        header.setDefaultSectionSize(charWidth * self.VALUE_COLUMN_CHARS)
+        header.setSectionResizeMode(QtWidgets.QHeaderView.Interactive)
+        header.setStretchLastSection(True)
+        header.setTextElideMode(QtCore.Qt.ElideRight)
+        self.table.setTextElideMode(QtCore.Qt.ElideRight)
+        self.table.setWordWrap(False)
+        header.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+        header.customContextMenuRequested.connect(self._headerMenu)
+
+    def _sizeColumns(self) -> None:
+        """Starting widths and the remembered hidden columns, after the
+        header has been rebuilt."""
+        header = self.table.horizontalHeader()
+        charWidth = self._charWidth()
+        # What each header label needs, room for the sort arrow included
+        # (there are no rows yet, so this is the label alone).
+        header.setSortIndicatorShown(True)
+        header.resizeSections(QtWidgets.QHeaderView.ResizeToContents)
+        fitted = [header.sectionSize(col) for col in range(self.table.columnCount())]
+        widths = {
+            "Name": self.NAME_COLUMN_CHARS,
+            "Type": self.TYPE_COLUMN_CHARS,
+        }
+        for col in range(self.table.columnCount()):
+            label = self.table.horizontalHeaderItem(col).text()
+            if label == "Visible":
+                # Just the label and the checkbox under it.
+                header.resizeSection(col, fitted[col])
+            else:
+                header.resizeSection(
+                    col, charWidth * widths.get(label, self.VALUE_COLUMN_CHARS)
+                )
+            # The full label, for when the column is too narrow to show it.
+            self.table.horizontalHeaderItem(col).setToolTip(
+                f"{label}. Right-click to show or hide columns."
+            )
+            self.table.setColumnHidden(col, label in self._hiddenColumns)
+
+    def _charWidth(self) -> int:
+        """Width of a digit: a fair per-character unit for names and numbers
+        (``averageCharWidth`` is skewed wide by capitals and symbols)."""
+        return self.fontMetrics().horizontalAdvance("0")
+
+    def _headerMenu(self, position) -> None:
+        """Right-click on the header: a tick per column to show or hide it.
+        Name cannot be hidden, since it is what the filter and the rows are."""
+        menu = QtWidgets.QMenu(self.table)
+        for col in range(self.table.columnCount()):
+            label = self.table.horizontalHeaderItem(col).text()
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(not self.table.isColumnHidden(col))
+            action.setEnabled(label != "Name")
+            action.toggled.connect(
+                lambda shown, name=label: self.set_column_shown(name, shown)
+            )
+        menu.addSeparator()
+        menu.addAction("Show all columns", self.show_all_columns)
+        menu.exec_(self.table.horizontalHeader().mapToGlobal(position))
+
+    def set_column_shown(self, label: str, shown: bool) -> None:
+        """Show or hide the column ``label`` (a view setting only)."""
+        if shown:
+            self._hiddenColumns.discard(label)
+        else:
+            self._hiddenColumns.add(label)
+        col = self.column_index(label)
+        if col >= 0:
+            self.table.setColumnHidden(col, not shown)
+
+    def show_all_columns(self) -> None:
+        self._hiddenColumns.clear()
+        for col in range(self.table.columnCount()):
+            self.table.setColumnHidden(col, False)
 
     def save_set(self) -> None:
         path, _ = QtWidgets.QFileDialog.getSaveFileName(

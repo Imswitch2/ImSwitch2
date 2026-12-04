@@ -1154,6 +1154,21 @@ plot of fitted data reports the fit.  The Profile panel offers the same
 the manual distance together with the profile statistics and optional fit
 results.
 
+The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
+hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
+*Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
+or below zero are not drawn), *Export image…* and *Export on white*.  With
+*Export on white* on, *Export image…* writes a white background with dark axes,
+text and legend; the panel on screen is not changed.
+
+The Results table has the same compact toolbar: the filter, then *Copy*, *Save
+CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
+or the whole table with its header when none are selected, on the clipboard as
+tab-separated text, ready to paste into a spreadsheet; rows hidden by the
+filter are left out.  A click on a column header sorts by it (numbers by value).
+The plot row (type, columns and the plot button) appears once the table has
+columns.
+
 .. _improcess-result-parameters:
 
 Curves and their parameters
@@ -1405,7 +1420,10 @@ ROI statistics panel at startup, or open it with **Tools → ROI stats**
 standard deviation, min, max and sum for either the full active image layer or
 a rectangle ROI drawn in the reconstruction viewer.  The standard deviation
 here and in the ROI manager is the sample standard deviation (``n - 1``), as
-in ImageJ, so a single-pixel ROI reports ``NaN``.
+in ImageJ, so a single-pixel ROI reports ``NaN``.  The toolbar is the mode
+choice and three icon buttons (hover for names): *Update* measures again,
+*Clear ROI* removes the rectangle drawn for this panel, and *Push to table*
+appends the numbers as one row to the Results table.
 
 ROI manager panel
 =================
@@ -1420,6 +1438,15 @@ Captured ROIs are drawn in a read-only overlay, and clicking one there
 selects its row.  Actions apply to the selected ROIs; with nothing selected,
 *Measure* and *Create Mask* use every visible ROI.
 
+The toolbar above the table wraps onto a second or third line in a narrow
+dock instead of making the panel wider.  The everyday actions are icon
+buttons (hover one for its name): **Draw**, **Add Shape**, **Update**,
+**Delete**, **Undo**, **Redo**, **Measure**, **Show All** and **Labels**
+(the last two are toggles), plus **Cancel** while a measurement runs.  The
+rest are in four menus: **Edit**, **Measure**, **File** and **Sets**.
+Right-click the table header to hide or show columns; hover a narrow
+column's header for its full name.
+
 **Drawing and editing**
 
 * Pick a shape — Rectangle, Ellipse, Polygon, Freehand, Line or Points — and
@@ -1429,34 +1456,37 @@ selects its row.  Actions apply to the selected ROIs; with nothing selected,
   keeping its identity; **Specify…** creates an ROI at exact coordinates,
   optionally centred; **Properties…** sets name, group and style for one ROI
   or a whole selection, and has no geometry fields.
-* **Rename** (``F2``), **Duplicate**, **Delete** (``Del``), **Clear**,
-  **Sort** (by name), **Deselect** (``Ctrl+D``) and the name filter work as in
-  ImageJ.  The right-click menu offers Rename…, Properties…, Duplicate,
-  Delete, Measure and Deselect.
+* **Delete** (``Del``) and the name filter work as in ImageJ, and so do
+  **Rename…** (``F2``), **Duplicate**, **Clear**, **Sort** (by name) and
+  **Deselect** (``Ctrl+D``) in the Edit menu, where **Specify…** and
+  **Properties…** are too.  The right-click menu offers Rename…,
+  Properties…, Duplicate, Delete, Measure and Deselect.
 * **Undo** and **Redo** (``Ctrl+Z``, ``Ctrl+Y``) cover every edit; an import
   counts as one step.  Switching to another set clears the history.
-* **Show All** draws every visible ROI, **Labels** names them.  **Associate
-  with slices** records the slice each new ROI is drawn on (off by default,
-  so an ROI applies to every slice, as in ImageJ); **Remove Slice Info**
-  detaches them again.
+* **Show All** draws every visible ROI, **Labels** names them.  **Edit →
+  Associate with slices** records the slice each new ROI is drawn on (off by
+  default, so an ROI applies to every slice, as in ImageJ); **Edit → Remove
+  Slice Info** detaches them again.
 
 **Measuring**
 
-* The table shows the measurements chosen in **Measurements…** (ImageJ's *Set
-  Measurements*) for each ROI on the plane on screen, and follows slice and
-  result changes; **Refresh Stats** recomputes it.  Point ROIs report count,
-  coordinates and nearest-neighbour distances; the intensity at a point is
-  the pixel it lands in, and area-like values are left blank.
-* **Measure** pushes rows to the Results dock.  **Multi Measure** measures
-  every ROI on every slice of a stack axis, and **Multi Plot** draws that run
-  as one curve per ROI in the Graph panel.
-* **Across Results** measures the set on every loaded result.  An ROI is
-  measured on another result only when that result's pixel grid matches the
-  one it was drawn on; an ROI that would be clipped is measured only after
-  you confirm it, and everything else is refused.  **More → Rescale to this
-  result…** maps ROIs into the result on screen first.  Long runs show
-  progress and can be cancelled.
-* **Export CSV** and **Export JSON** write the ROI and statistics table.
+* The table shows the measurements chosen in **Measure → Measurements…**
+  (ImageJ's *Set Measurements*) for each ROI on the plane on screen, and
+  follows slice and result changes; **Measure → Refresh Stats** recomputes
+  it.  Point ROIs report count, coordinates and nearest-neighbour distances;
+  the intensity at a point is the pixel it lands in, and area-like values are
+  left blank.
+* The **Measure** button pushes rows to the Results dock.  **Measure →
+  Multi Measure** measures every ROI on every slice of a stack axis, and
+  **Multi Plot** draws that run as one curve per ROI in the Graph panel.
+* **Measure → Across Results** measures the set on every loaded result.  An
+  ROI is measured on another result only when that result's pixel grid
+  matches the one it was drawn on; an ROI that would be clipped is measured
+  only after you confirm it, and everything else is refused.  **Edit → Shape
+  operations → Rescale to this result…** maps ROIs into the result on screen
+  first.  Long runs show progress and can be cancelled.
+* **File → Export CSV…** and **File → Export JSON…** write the ROI and
+  statistics table.
 
 **Sets** (the set chooser and the **Sets** menu)
 
@@ -1467,7 +1497,7 @@ two can be compared), **Rename set…**, **Delete set**, **Merge from…** (asks
 for a policy only when the same ROI was edited two ways), **Compare with…**
 and **Default appearance…**, the style for ROIs that have none of their own.
 
-**Shape operations** (the **More** menu)
+**Shape operations** (**Edit → Shape operations**)
 
 AND (intersection), OR (union), XOR, Subtract, Split, Enlarge…, Make Band…,
 To Bounding Box, Convex Hull, Make Inverse, Translate… and Rescale to this
@@ -1514,28 +1544,47 @@ Set ``"segmentationPanel": true`` in the ``processing`` block to show a
 threshold and connected-component segmentation panel at startup, or open it
 from **Tools → Segmentation**.  It operates on the currently selected
 reconstruction result and produces a new ``SegmentationResult`` in the
-reconstruction list when you click **Segment**.  The *Method* list offers
-``otsu``, ``manual``, ``triangle``, ``yen``, ``local`` and ``watershed``,
-with minimum-area filtering, optional Gaussian smoothing, a top-hat
-background radius, morphological opening/closing, hole filling and border
-clearing.  Region tables can be exported as CSV/JSON, and **Add ROIs** pushes
-the exact segmented component masks into the ROI manager.
+reconstruction list when you click **Segment**.
 
-*Region* restricts the run to an ROI from the ROI manager (see
-:ref:`improcess-region`); the threshold is then computed from that region's
-pixels alone, so a bright structure elsewhere cannot set the level.
+The panel is laid out for a narrow dock and reads top to bottom:
+
+* *Method*: ``Otsu``, ``Triangle``, ``Yen``, ``Manual``, ``Local
+  (adaptive)`` or ``Watershed`` (an Otsu threshold whose touching objects
+  are split).  Only the selected method's own settings are shown: *Threshold*
+  for Manual, *Block* and *Offset* for Local, *Seed gap* (the smallest
+  distance between two object centres) for Watershed.
+* *Min area* drops objects smaller than that many pixels.
+* *Region* restricts the run to an ROI from the ROI manager (see
+  :ref:`improcess-region`); the threshold is then computed from that region's
+  pixels alone, so a bright structure elsewhere cannot set the level.
+  *Outside* (mask or crop) appears once a region is chosen.
+* *Clean-up* (collapsed; its header says how many steps are on): Gaussian
+  *Smooth*, top-hat *Background* subtraction, morphological *Open/close*,
+  *Fill holes* and *Clear border*.
+
+Sizes and radii are in pixels, shown in the spin boxes; each label's tooltip
+says what it does.
 
 **Preview** segments the active layer with the current settings and shows
-the result as an ephemeral layer, either as *Segmentation labels* (at 50 %
-opacity) or as a green *Binarization mask* (*Preview mode*), next to an
-intensity histogram of the pixels it considered with a marker at the
-threshold found.  Nothing recomputes until **Preview** is pressed again;
-changing the slice or the active layer removes the preview with a note
-instead of leaving it over the wrong image, and **Hide preview** removes it
-by hand.  Clicking **Segment** commits the final segmentation as a
-reconstruction-list result (not a floating napari layer), allowing you to
-save, reload, and reprocess segmentations alongside other processing
-results.
+the result as an ephemeral layer, either as *Labels* or as a green *Mask* of
+the thresholded pixels (*Show*), at the *Opacity* chosen next to it (50 % to
+start; changing it restyles the overlay on screen).  An intensity histogram of
+the pixels it considered appears under the buttons with a marker at the
+threshold found, and the line under it gives the number of regions, the
+threshold and, for a mask, the foreground share.  Nothing recomputes until
+**Preview** is pressed again, unless *Live* is ticked: the preview then
+follows each change of a setting, the slice or the layer, once you have
+stopped typing for a moment.  Without *Live*, changing the slice or the
+active layer removes the preview with a note instead of leaving it over the
+wrong image; **Clear** removes it (and turns *Live* off).
+
+Clicking **Segment** commits the final segmentation as a reconstruction-list
+result (not a floating napari layer), allowing you to save, reload, and
+reprocess segmentations alongside other processing results.  The last
+committed segmentation feeds the bottom row: **Add N ROIs** pushes the exact
+segmented component masks into the ROI manager, named with the *Name* prefix,
+and **Export** saves the region table as CSV, or the labels and table as
+JSON.  Both are greyed until a segmentation is selected.
 
 PSF resolution panel
 ====================
@@ -1545,7 +1594,9 @@ bead/PSF resolution panel.  With an image selected it runs ``psf-resolution``.
 The panel shows what it will analyse (``3-D stack 114 × 408 × 776 (Z, Y, X);
 voxel 200 × 200 × 200 nm (from metadata)``); only *Beads*, *Optics* and
 *Outputs* are open, while *Calibration override* and *Advanced* are
-collapsed.  The panel reads top to bottom in the order of the work: setup,
+collapsed.  The data line is one line (a warning about missing calibration
+is orange): the full text is its tooltip, and a click shows all of it.  The panel
+reads top to bottom in the order of the work: setup,
 **Preview beads**, the bead selection, **Fit**.
 
 **Preview beads** runs the detection, the fits and the selection without
@@ -1671,7 +1722,13 @@ reconstruction list.  Selecting the result shows Pearson correlation, Manders
 M1/M2, overlap coefficient and mean intensities in the results table (with
 CSV export) and the intensity scatter in the graph panel.  The panel's ROI
 Manager sourcing is forwarded to the ``colocalization`` processor via the
-``rois`` parameter.
+``rois`` parameter.  The panel is laid out like the other processor panels:
+the inputs on top (greyed out until a compatible result is selected), the
+status line, and **Run colocalization** across the full width at the bottom.
+With *Compare axis* on *Auto* a line under it says which axis is used and how
+many planes it has; *Index A* and *Index B* pick the two planes along it
+(counting from 0), and *Threshold A* and *Threshold B* are intensities in the
+image's own units, below or at which a pixel does not count as signal.
 
 Multicolor panel
 ================
@@ -1688,7 +1745,11 @@ calibration preview and **Apply** publishes the aligned sample stack as
 results in the reconstruction list (the same result types the
 ``multicolor-registration`` / ``multicolor-apply`` processors return).  The
 split-boundary rectangles and detected-bead markers are ephemeral
-tuning/diagnostic overlays, like the segmentation preview.
+tuning/diagnostic overlays, like the segmentation preview.  The panel fits a
+narrow dock: the bead sigma, minimum distance, threshold, match distance and
+RANSAC settings are in an *Advanced* section that starts closed (their values
+are used whether or not it is open), and the action buttons wrap onto a second
+row.
 
 The usual workflow is:
 
@@ -2706,12 +2767,13 @@ only useful together with ``napariStormViewer``.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
-  sigma; the fixed XY and Z sigmas are entered in nanometres with the
-  corresponding FWHM shown alongside, since papers quote FWHM while the
-  renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
+  sigma; the fixed XY and Z sigmas (shown only in fixed mode) are entered in
+  nanometres with the corresponding FWHM shown alongside, since papers quote
+  FWHM while the renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
   colormap and is available for 3D results in fixed-width mode.
-* **Render range** — per-axis lower and upper bounds, as fractions of the
-  dataset extent, restricting the drawn sub-volume without copying the data.
+* **Crop range** — one row per axis (X, Y, Z) with a lower and an upper bound,
+  as percentages of the dataset extent, restricting the drawn sub-volume
+  without copying the data; *Show all* clears it.
 * **Appearance** — colormap and opacity, which recolour the cloud without
   rebuilding any geometry.
 

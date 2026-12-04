@@ -11,7 +11,11 @@ from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 from imswitch.improcess.analysis.roi_stats import ROIStats, compute_roi_stats
 from imswitch.improcess.analysis.roi_frame_adapter import world_to_data
 from imswitch.improcess.layer_selection import active_image_layer
+from imswitch.improcess.view.compact_buttons import iconButton
 from .ResultsTableWidget import ResultsTableWidget
+
+#: The shortest the mode drop-down may get, in characters ("Rectangle ROI").
+MODE_COMBO_MIN_CHARS = 8
 
 
 class ROIStatsWidget(QtWidgets.QWidget):
@@ -35,18 +39,32 @@ class ROIStatsWidget(QtWidgets.QWidget):
 
         self.modeCombo = QtWidgets.QComboBox()
         self.modeCombo.addItems(["Full image", "Rectangle ROI"])
-        self.runButton = QtWidgets.QPushButton("Update", icon=instrumentIcon('refresh'))
-        self.clearButton = QtWidgets.QPushButton("Clear ROI", icon=instrumentIcon('clear'))
-        self.pushButton = QtWidgets.QPushButton("Push to table", icon=improcessIcon('append-table'))
+        self.modeCombo.setToolTip(
+            "Measure the whole image, or a rectangle you draw on it"
+        )
+        self.modeCombo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.modeCombo.setMinimumContentsLength(MODE_COMBO_MIN_CHARS)
+        self.runButton = iconButton(
+            instrumentIcon('refresh'), "Update", "Measure again with the current image and rectangle"
+        )
+        self.clearButton = iconButton(
+            instrumentIcon('clear'), "Clear ROI", "Remove the rectangle drawn for this panel"
+        )
+        self.pushButton = iconButton(
+            improcessIcon('append-table'),
+            "Push to table",
+            "Append these statistics as one row to the Results table",
+        )
 
-        self.table = ResultsTableWidget(show_filter=False, show_csv=False)
+        self.table = ResultsTableWidget(show_filter=False, show_csv=False, show_copy=False)
 
         controls = QtWidgets.QHBoxLayout()
-        controls.addWidget(self.modeCombo)
+        controls.addWidget(self.modeCombo, 1)
         controls.addWidget(self.runButton)
         controls.addWidget(self.clearButton)
         controls.addWidget(self.pushButton)
-        controls.addStretch()
 
         layout = QtWidgets.QVBoxLayout()
         layout.setContentsMargins(4, 4, 4, 4)
