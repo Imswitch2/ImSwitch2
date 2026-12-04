@@ -1261,7 +1261,10 @@ ROI statistics panel at startup, or open it with **Tools → ROI stats**
 standard deviation, min, max and sum for either the full active image layer or
 a rectangle ROI drawn in the reconstruction viewer.  The standard deviation
 here and in the ROI manager is the sample standard deviation (``n - 1``), as
-in ImageJ, so a single-pixel ROI reports ``NaN``.
+in ImageJ, so a single-pixel ROI reports ``NaN``.  The toolbar is the mode
+choice and three icon buttons (hover for names): *Update* measures again,
+*Clear ROI* removes the rectangle drawn for this panel, and *Push to table*
+appends the numbers as one row to the Results table.
 
 ROI manager panel
 =================

@@ -175,10 +175,10 @@ class ResultsTableWidget(QtWidgets.QWidget):
             self.plotRow.setVisible(False)
             layout.addWidget(self.plotRow)
 
-        if show_copy:
-            QtWidgets.QShortcut(
-                QtGui.QKeySequence.Copy, self.table, self.copy_to_clipboard
-            ).setContext(QtCore.Qt.WidgetShortcut)
+        # Ctrl+C copies even where the button is left out.
+        QtWidgets.QShortcut(
+            QtGui.QKeySequence.Copy, self.table, self.copy_to_clipboard
+        ).setContext(QtCore.Qt.WidgetShortcut)
 
     def _make_result_table(self) -> QtWidgets.QTableWidget:
         """Creates a QTableWidget configured exactly like the reference implementation."""
