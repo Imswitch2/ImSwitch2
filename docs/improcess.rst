@@ -1530,7 +1530,13 @@ reconstruction list.  Selecting the result shows Pearson correlation, Manders
 M1/M2, overlap coefficient and mean intensities in the results table (with
 CSV export) and the intensity scatter in the graph panel.  The panel's ROI
 Manager sourcing is forwarded to the ``colocalization`` processor via the
-``rois`` parameter.
+``rois`` parameter.  The panel is laid out like the other processor panels:
+the inputs on top (greyed out until a compatible result is selected), the
+status line, and **Run colocalization** across the full width at the bottom.
+With *Compare axis* on *Auto* a line under it says which axis is used and how
+many planes it has; *Index A* and *Index B* pick the two planes along it
+(counting from 0), and *Threshold A* and *Threshold B* are intensities in the
+image's own units, below or at which a pixel does not count as signal.
 
 Multicolor panel
 ================
