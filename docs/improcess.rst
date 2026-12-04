@@ -1355,28 +1355,47 @@ Set ``"segmentationPanel": true`` in the ``processing`` block to show a
 threshold and connected-component segmentation panel at startup, or open it
 from **Tools → Segmentation**.  It operates on the currently selected
 reconstruction result and produces a new ``SegmentationResult`` in the
-reconstruction list when you click **Segment**.  The *Method* list offers
-``otsu``, ``manual``, ``triangle``, ``yen``, ``local`` and ``watershed``,
-with minimum-area filtering, optional Gaussian smoothing, a top-hat
-background radius, morphological opening/closing, hole filling and border
-clearing.  Region tables can be exported as CSV/JSON, and **Add ROIs** pushes
-the exact segmented component masks into the ROI manager.
+reconstruction list when you click **Segment**.
 
-*Region* restricts the run to an ROI from the ROI manager (see
-:ref:`improcess-region`); the threshold is then computed from that region's
-pixels alone, so a bright structure elsewhere cannot set the level.
+The panel is laid out for a narrow dock and reads top to bottom:
+
+* *Method*: ``Otsu``, ``Triangle``, ``Yen``, ``Manual``, ``Local
+  (adaptive)`` or ``Watershed`` (an Otsu threshold whose touching objects
+  are split).  Only the selected method's own settings are shown: *Threshold*
+  for Manual, *Block* and *Offset* for Local, *Seed gap* (the smallest
+  distance between two object centres) for Watershed.
+* *Min area* drops objects smaller than that many pixels.
+* *Region* restricts the run to an ROI from the ROI manager (see
+  :ref:`improcess-region`); the threshold is then computed from that region's
+  pixels alone, so a bright structure elsewhere cannot set the level.
+  *Outside* (mask or crop) appears once a region is chosen.
+* *Clean-up* (collapsed; its header says how many steps are on): Gaussian
+  *Smooth*, top-hat *Background* subtraction, morphological *Open/close*,
+  *Fill holes* and *Clear border*.
+
+Sizes and radii are in pixels, shown in the spin boxes; each label's tooltip
+says what it does.
 
 **Preview** segments the active layer with the current settings and shows
-the result as an ephemeral layer, either as *Segmentation labels* (at 50 %
-opacity) or as a green *Binarization mask* (*Preview mode*), next to an
-intensity histogram of the pixels it considered with a marker at the
-threshold found.  Nothing recomputes until **Preview** is pressed again;
-changing the slice or the active layer removes the preview with a note
-instead of leaving it over the wrong image, and **Hide preview** removes it
-by hand.  Clicking **Segment** commits the final segmentation as a
-reconstruction-list result (not a floating napari layer), allowing you to
-save, reload, and reprocess segmentations alongside other processing
-results.
+the result as an ephemeral layer, either as *Labels* or as a green *Mask* of
+the thresholded pixels (*Show*), at the *Opacity* chosen next to it (50 % to
+start; changing it restyles the overlay on screen).  An intensity histogram of
+the pixels it considered appears under the buttons with a marker at the
+threshold found, and the line under it gives the number of regions, the
+threshold and, for a mask, the foreground share.  Nothing recomputes until
+**Preview** is pressed again, unless *Live* is ticked: the preview then
+follows each change of a setting, the slice or the layer, once you have
+stopped typing for a moment.  Without *Live*, changing the slice or the
+active layer removes the preview with a note instead of leaving it over the
+wrong image; **Clear** removes it (and turns *Live* off).
+
+Clicking **Segment** commits the final segmentation as a reconstruction-list
+result (not a floating napari layer), allowing you to save, reload, and
+reprocess segmentations alongside other processing results.  The last
+committed segmentation feeds the bottom row: **Add N ROIs** pushes the exact
+segmented component masks into the ROI manager, named with the *Name* prefix,
+and **Export** saves the region table as CSV, or the labels and table as
+JSON.  Both are greyed until a segmentation is selected.
 
 PSF resolution panel
 ====================
