@@ -1261,6 +1261,15 @@ Captured ROIs are drawn in a read-only overlay, and clicking one there
 selects its row.  Actions apply to the selected ROIs; with nothing selected,
 *Measure* and *Create Mask* use every visible ROI.
 
+The toolbar above the table wraps onto a second or third line in a narrow
+dock instead of making the panel wider.  The everyday actions are icon
+buttons (hover one for its name): **Draw**, **Add Shape**, **Update**,
+**Delete**, **Undo**, **Redo**, **Measure**, **Show All** and **Labels**
+(the last two are toggles), plus **Cancel** while a measurement runs.  The
+rest are in four menus: **Edit**, **Measure**, **File** and **Sets**.
+Right-click the table header to hide or show columns; hover a narrow
+column's header for its full name.
+
 **Drawing and editing**
 
 * Pick a shape — Rectangle, Ellipse, Polygon, Freehand, Line or Points — and
@@ -1270,34 +1279,37 @@ selects its row.  Actions apply to the selected ROIs; with nothing selected,
   keeping its identity; **Specify…** creates an ROI at exact coordinates,
   optionally centred; **Properties…** sets name, group and style for one ROI
   or a whole selection, and has no geometry fields.
-* **Rename** (``F2``), **Duplicate**, **Delete** (``Del``), **Clear**,
-  **Sort** (by name), **Deselect** (``Ctrl+D``) and the name filter work as in
-  ImageJ.  The right-click menu offers Rename…, Properties…, Duplicate,
-  Delete, Measure and Deselect.
+* **Delete** (``Del``) and the name filter work as in ImageJ, and so do
+  **Rename…** (``F2``), **Duplicate**, **Clear**, **Sort** (by name) and
+  **Deselect** (``Ctrl+D``) in the Edit menu, where **Specify…** and
+  **Properties…** are too.  The right-click menu offers Rename…,
+  Properties…, Duplicate, Delete, Measure and Deselect.
 * **Undo** and **Redo** (``Ctrl+Z``, ``Ctrl+Y``) cover every edit; an import
   counts as one step.  Switching to another set clears the history.
-* **Show All** draws every visible ROI, **Labels** names them.  **Associate
-  with slices** records the slice each new ROI is drawn on (off by default,
-  so an ROI applies to every slice, as in ImageJ); **Remove Slice Info**
-  detaches them again.
+* **Show All** draws every visible ROI, **Labels** names them.  **Edit →
+  Associate with slices** records the slice each new ROI is drawn on (off by
+  default, so an ROI applies to every slice, as in ImageJ); **Edit → Remove
+  Slice Info** detaches them again.
 
 **Measuring**
 
-* The table shows the measurements chosen in **Measurements…** (ImageJ's *Set
-  Measurements*) for each ROI on the plane on screen, and follows slice and
-  result changes; **Refresh Stats** recomputes it.  Point ROIs report count,
-  coordinates and nearest-neighbour distances; the intensity at a point is
-  the pixel it lands in, and area-like values are left blank.
-* **Measure** pushes rows to the Results dock.  **Multi Measure** measures
-  every ROI on every slice of a stack axis, and **Multi Plot** draws that run
-  as one curve per ROI in the Graph panel.
-* **Across Results** measures the set on every loaded result.  An ROI is
-  measured on another result only when that result's pixel grid matches the
-  one it was drawn on; an ROI that would be clipped is measured only after
-  you confirm it, and everything else is refused.  **More → Rescale to this
-  result…** maps ROIs into the result on screen first.  Long runs show
-  progress and can be cancelled.
-* **Export CSV** and **Export JSON** write the ROI and statistics table.
+* The table shows the measurements chosen in **Measure → Measurements…**
+  (ImageJ's *Set Measurements*) for each ROI on the plane on screen, and
+  follows slice and result changes; **Measure → Refresh Stats** recomputes
+  it.  Point ROIs report count, coordinates and nearest-neighbour distances;
+  the intensity at a point is the pixel it lands in, and area-like values are
+  left blank.
+* The **Measure** button pushes rows to the Results dock.  **Measure →
+  Multi Measure** measures every ROI on every slice of a stack axis, and
+  **Multi Plot** draws that run as one curve per ROI in the Graph panel.
+* **Measure → Across Results** measures the set on every loaded result.  An
+  ROI is measured on another result only when that result's pixel grid
+  matches the one it was drawn on; an ROI that would be clipped is measured
+  only after you confirm it, and everything else is refused.  **Edit → Shape
+  operations → Rescale to this result…** maps ROIs into the result on screen
+  first.  Long runs show progress and can be cancelled.
+* **File → Export CSV…** and **File → Export JSON…** write the ROI and
+  statistics table.
 
 **Sets** (the set chooser and the **Sets** menu)
 
@@ -1308,7 +1320,7 @@ two can be compared), **Rename set…**, **Delete set**, **Merge from…** (asks
 for a policy only when the same ROI was edited two ways), **Compare with…**
 and **Default appearance…**, the style for ROIs that have none of their own.
 
-**Shape operations** (the **More** menu)
+**Shape operations** (**Edit → Shape operations**)
 
 AND (intersection), OR (union), XOR, Subtract, Split, Enlarge…, Make Band…,
 To Bounding Box, Convex Hull, Make Inverse, Translate… and Rescale to this
