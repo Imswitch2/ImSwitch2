@@ -87,6 +87,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **ImProcess Segmentation: Preview shows its layer again.** Pressing **Preview** added the preview layer and removed it at once (napari makes a new layer the active one, and the panel took that for a change of view), so nothing appeared while the summary reported a threshold and a region count; in labels mode the summary showed ``Cannot select item that is not in list`` instead. The preview now stays until the slice or the active layer really changes, or **Hide preview** is pressed.
 - **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
