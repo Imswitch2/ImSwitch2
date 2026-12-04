@@ -1417,7 +1417,9 @@ bead/PSF resolution panel.  With an image selected it runs ``psf-resolution``.
 The panel shows what it will analyse (``3-D stack 114 × 408 × 776 (Z, Y, X);
 voxel 200 × 200 × 200 nm (from metadata)``); only *Beads*, *Optics* and
 *Outputs* are open, while *Calibration override* and *Advanced* are
-collapsed.  The panel reads top to bottom in the order of the work: setup,
+collapsed.  The data line is one line (a warning about missing calibration
+is orange): the full text is its tooltip, and a click shows all of it.  The panel
+reads top to bottom in the order of the work: setup,
 **Preview beads**, the bead selection, **Fit**.
 
 **Preview beads** runs the detection, the fits and the selection without
@@ -1560,7 +1562,11 @@ calibration preview and **Apply** publishes the aligned sample stack as
 results in the reconstruction list (the same result types the
 ``multicolor-registration`` / ``multicolor-apply`` processors return).  The
 split-boundary rectangles and detected-bead markers are ephemeral
-tuning/diagnostic overlays, like the segmentation preview.
+tuning/diagnostic overlays, like the segmentation preview.  The panel fits a
+narrow dock: the bead sigma, minimum distance, threshold, match distance and
+RANSAC settings are in an *Advanced* section that starts closed (their values
+are used whether or not it is open), and the action buttons wrap onto a second
+row.
 
 The usual workflow is:
 
@@ -2561,12 +2567,13 @@ only useful together with ``napariStormViewer``.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
-  sigma; the fixed XY and Z sigmas are entered in nanometres with the
-  corresponding FWHM shown alongside, since papers quote FWHM while the
-  renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
+  sigma; the fixed XY and Z sigmas (shown only in fixed mode) are entered in
+  nanometres with the corresponding FWHM shown alongside, since papers quote
+  FWHM while the renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
   colormap and is available for 3D results in fixed-width mode.
-* **Render range** — per-axis lower and upper bounds, as fractions of the
-  dataset extent, restricting the drawn sub-volume without copying the data.
+* **Crop range** — one row per axis (X, Y, Z) with a lower and an upper bound,
+  as percentages of the dataset extent, restricting the drawn sub-volume
+  without copying the data; *Show all* clears it.
 * **Appearance** — colormap and opacity, which recolour the cloud without
   rebuilding any geometry.
 

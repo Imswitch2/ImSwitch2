@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.guitools.CollapsibleSection import CollapsibleSection
 from imswitch.improcess.analysis.multicolor import (
     alignment_summary,
     apply_alignment,
@@ -29,6 +30,38 @@ from imswitch.improcess.processors.multicolor_apply import MulticolorApplyResult
 from imswitch.improcess.processors.multicolor_registration import (
     MulticolorRegistrationResult,
 )
+
+
+#: Outer margin and spacing of the panel, in pixels.
+_PANEL_MARGIN = 4
+_ROW_SPACING = 4
+
+#: Action buttons per row. Three keep every label readable in a 340 px dock;
+#: the grid wraps to a second row instead of widening the panel.
+_BUTTON_COLUMNS = 3
+
+#: Characters a combo box or path box needs at minimum, so the form can narrow.
+_COMBO_MIN_CHARS = 8
+_PATH_MIN_CHARS = 6
+
+#: Lines of the result log shown by default; it grows with the panel.
+_LOG_VISIBLE_LINES = 4
+
+#: Font size of the "Advanced" heading, in pixels (the helper's default is
+#: smaller than the form labels).
+_SECTION_FONT_PX = 12
+
+
+class _LogBox(QtWidgets.QPlainTextEdit):
+    """Read-only log that asks for a few lines and may grow beyond them."""
+
+    def sizeHint(self):
+        line = self.fontMetrics().lineSpacing()
+        margins = 2 * (self.frameWidth() + int(self.document().documentMargin()))
+        return QtCore.QSize(0, _LOG_VISIBLE_LINES * line + margins)
+
+    def minimumSizeHint(self):
+        return QtCore.QSize(0, self.sizeHint().height() // 2)
 
 
 class _MulticolorSource:
@@ -79,7 +112,10 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.axisCombo.setToolTip("Axis along which the dataset is split")
 
         self.boundsEdit = QtWidgets.QLineEdit()
-        self.boundsEdit.setPlaceholderText("blank = equal slices, or b0,b1,...,bN")
+        self.boundsEdit.setPlaceholderText("equal slices, or b0,b1,...")
+        self.boundsEdit.setToolTip(
+            "Leave blank for equal slices, or give the boundaries b0,b1,...,bN"
+        )
 
         self.previewSplitCheck = QtWidgets.QCheckBox("Show split preview")
         self.previewSplitCheck.setChecked(False)
@@ -148,9 +184,11 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.summaryLabel.setWordWrap(True)
         self.summaryLabel.setStyleSheet("color:#888; font-size:8pt;")
 
-        self.resultsText = QtWidgets.QPlainTextEdit()
+        self.resultsText = _LogBox()
         self.resultsText.setReadOnly(True)
-        self.resultsText.setMaximumHeight(150)
+        self.resultsText.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding
+        )
         self.resultsText.setPlaceholderText(
             "Bead counts and final transform values appear here."
         )
@@ -166,35 +204,75 @@ class MulticolorWidget(QtWidgets.QWidget):
         split_row.addWidget(self.axisCombo)
         split_row.addStretch()
 
-        form = QtWidgets.QFormLayout()
+        for combo in (self.axisCombo, self.modeCombo):
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
+        self.alignmentPathEdit.setMinimumWidth(
+            self.alignmentPathEdit.fontMetrics().averageCharWidth() * _PATH_MIN_CHARS
+        )
+        self.alignmentPathEdit.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed
+        )
+
+        form = self._make_form()
         form.addRow("Slices", split_row)
         form.addRow("Bounds", self.boundsEdit)
-        form.addRow("", self.previewSplitCheck)
+        form.addRow(self.previewSplitCheck)
         form.addRow("Mode", self.modeCombo)
         form.addRow("Reference", self.referenceSpin)
         form.addRow("Timepoint", self.timeSpin)
         form.addRow("Alignment", file_row)
-        form.addRow("Bead sigma", self.beadSigmaSpin)
-        form.addRow("Bead min dist", self.beadMinDistSpin)
-        form.addRow("Bead threshold", self.beadThresholdSpin)
-        form.addRow("Match max dist", self.matchMaxDistSpin)
-        form.addRow("RANSAC iter", self.ransacIterSpin)
-        form.addRow("RANSAC inlier px", self.ransacInlierSpin)
 
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addWidget(self.findBeadsButton)
-        buttons.addWidget(self.registerButton)
-        buttons.addWidget(self.loadButton)
-        buttons.addWidget(self.applyButton)
-        buttons.addWidget(self.saveCurrentButton)
-        buttons.addStretch()
+        # The registration tuning knobs rarely change from their defaults, so
+        # they sit in a section that starts closed. The spin boxes still exist
+        # and are read exactly as before whether or not it is open.
+        advanced = self._make_form()
+        advanced.addRow("Bead sigma", self.beadSigmaSpin)
+        advanced.addRow("Bead min dist", self.beadMinDistSpin)
+        advanced.addRow("Bead threshold", self.beadThresholdSpin)
+        advanced.addRow("Match max dist", self.matchMaxDistSpin)
+        advanced.addRow("RANSAC iter", self.ransacIterSpin)
+        advanced.addRow("RANSAC inlier px", self.ransacInlierSpin)
+        self.advancedSection = CollapsibleSection(
+            "Advanced", parent=self, fontsize=_SECTION_FONT_PX
+        )
+        self.advancedSection.setToolTip(
+            "Bead detection and matching settings. The defaults suit most "
+            "calibration images."
+        )
+        self.advancedSection.setContentLayout(advanced)
+
+        # Workflow order, wrapping onto a second row in a narrow panel.
+        buttons = QtWidgets.QGridLayout()
+        buttons.setSpacing(_ROW_SPACING)
+        self.loadButton.setToolTip("Load the alignment file named above")
+        self.applyButton.setToolTip(
+            "Apply the registered or loaded alignment to the selected result"
+        )
+        self.saveCurrentButton.setToolTip("Save the current alignment to the file above")
+        actions = (
+            self.findBeadsButton,
+            self.registerButton,
+            self.applyButton,
+            self.loadButton,
+            self.saveCurrentButton,
+        )
+        for index, button in enumerate(actions):
+            button.setSizePolicy(
+                QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
+            )
+            buttons.addWidget(button, index // _BUTTON_COLUMNS, index % _BUTTON_COLUMNS)
 
         layout = QtWidgets.QVBoxLayout()
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(*(_PANEL_MARGIN,) * 4)
+        layout.setSpacing(_ROW_SPACING)
         layout.addLayout(form)
+        layout.addWidget(self.advancedSection)
         layout.addLayout(buttons)
         layout.addWidget(self.summaryLabel)
-        layout.addWidget(self.resultsText)
+        layout.addWidget(self.resultsText, 1)
         self.setLayout(layout)
 
         self.findBeadsButton.clicked.connect(self.find_beads)
@@ -210,6 +288,14 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.axisCombo.currentTextChanged.connect(self._refresh_split_preview)
         self.boundsEdit.editingFinished.connect(self._refresh_split_preview)
         self.timeSpin.valueChanged.connect(self._refresh_split_preview)
+
+    @staticmethod
+    def _make_form() -> QtWidgets.QFormLayout:
+        form = QtWidgets.QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setVerticalSpacing(_ROW_SPACING)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+        return form
 
     def find_beads(self) -> None:
         """Step 1 of the two-step workflow: detect beads and mark them."""
