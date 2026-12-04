@@ -4,6 +4,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC
 from imswitch.improcess.model.lapse_source import TIME_LAPSE_SOURCE_KIND
 from imswitch.improcess.model.timepoint_scope import logical_time_lapse_identity
 
@@ -42,6 +43,7 @@ class LoadedDataFrame(QtWidgets.QFrame):
         self.sourceCombo = QtWidgets.QComboBox()
         self.sourceCombo.addItem("Files", "files")
         self.sourceCombo.addItem("Zarr", "zarr")
+        self.sourceCombo.addItem("Tiling folder", "tiling")
         self.sourceCombo.setToolTip(
             "Choose which operating-system picker Quick Load opens. "
             "Files supports multiple selection."
@@ -195,6 +197,9 @@ class LoadedDataFrame(QtWidgets.QFrame):
         if len(selected) == 1:
             data_obj = selected[0]
             open_viewer = menu.addAction("Open in viewer")
+            open_viewer.setEnabled(
+                getattr(data_obj, "sourceKind", "image") != TILING_MANIFEST_SPEC.id
+            )
             open_viewer.triggered.connect(
                 lambda _checked=False, obj=data_obj: self.sigOpenViewerRequested.emit(obj)
             )
@@ -206,6 +211,10 @@ class LoadedDataFrame(QtWidgets.QFrame):
         add_multi = menu.addAction(
             "Add selected to Multi-data" if len(selected) > 1 else "Add to Multi-data"
         )
+        add_multi.setEnabled(any(
+            getattr(obj, "sourceKind", "image") != TILING_MANIFEST_SPEC.id
+            for obj in selected
+        ))
         add_multi.triggered.connect(self.sigAddToMultiDataRequested)
         menu.addSeparator()
         remove = menu.addAction(
@@ -253,7 +262,7 @@ class LoadedDataFrame(QtWidgets.QFrame):
         item.setData(0, QtCore.Qt.UserRole, data_obj)
         name = str(getattr(data_obj, "name", "") or "")
         dataset = str(getattr(data_obj, "datasetName", "") or "")
-        if dataset and dataset not in {"time-lapse", name}:
+        if dataset and dataset not in {"time-lapse", TILING_MANIFEST_SPEC.id, name}:
             label = f"{name} · {dataset}"
         else:
             label = name or dataset or "Data"

@@ -366,3 +366,63 @@ def test_layout_cache_key_tracks_geometry_inputs_only(tmp_path):
     assert selection_changed == first
     assert option_changed != first
     assert artifact_changed != first
+
+
+def test_loaded_tiling_queue_reopens_one_metadata_source_and_stitches(tmp_path):
+    from imswitch.improcess.controller.FileIOController import _tiling_data_obj
+    from imswitch.improcess.controller.ProcessingQueueController import ProcessingQueueController
+    from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC, resolve_dataset_source
+    from imswitch.improcess.model.processing_queue import ProcessingQueue, ExecutionRequirement
+    from imswitch.improcess.model.timepoint_scope import TimepointScope
+    from imswitch.improcess.reconstructors.run import run_reconstruction
+
+    folder = _write_run(tmp_path / 'run', [
+        ('a.tiff', np.full((16, 16), 100, np.uint16), (0, 0)),
+        ('b.tiff', np.full((16, 16), 200, np.uint16), (0, 16)),
+    ])
+    a, b = (_tiling_data_obj(resolve_dataset_source(
+        folder / name, allowed_specs=[TILING_MANIFEST_SPEC]
+    )) for name in ('a.tiff', 'b.tiff'))
+    plugin = TilingReconstructor()
+    ctl = SimpleNamespace(
+        _main=SimpleNamespace(_activeReconstructor=plugin),
+        _sessionController=SimpleNamespace(session=None),
+        _snapshot_params=lambda _plugin: _params(),
+        _externalSources={},
+        queue=ProcessingQueue(),
+        _emit_changed=lambda: None,
+        _process_next=lambda: None,
+        _external_source_id=ProcessingQueueController._external_source_id,
+        _source_kind=ProcessingQueueController._source_kind,
+        _planned_timepoints=ProcessingQueueController._planned_timepoints,
+    )
+    enqueue = ProcessingQueueController.enqueueLoadedDataObjs.__get__(ctl)
+    reopen = ProcessingQueueController._data_objs_for_source.__get__(ctl)
+
+    assert ctl._external_source_id(a) == ctl._external_source_id(b)
+    assert enqueue([a, b]) == 1
+    assert enqueue([b]) == 0
+    job, = ctl.queue.waiting
+    assert job.source == 'loaded'
+    assert job.execution_requirement == ExecutionRequirement.FINITE
+    assert job.timepoint_scope == TimepointScope.all()
+    assert job.timepoint_total is None
+    assert ctl._externalSources[job.dataset_id] is a
+    a.checkAndUnloadData()
+    worker_obj, = reopen(a, timepoint_scope=job.timepoint_scope)
+    assert worker_obj is not a
+    assert worker_obj.sourceReady and not worker_obj.dataLoaded
+    assert worker_obj.sourceMetadata is a.sourceMetadata
+    assert worker_obj.sourceFingerprint == a.sourceFingerprint
+    result = run_reconstruction(plugin, worker_obj, job.params).result
+    assert result.data.shape == (16, 32)
+    assert result.data[0, 0] == pytest.approx(100)
+    assert result.data[0, -1] == pytest.approx(200)
+
+    # A queued job cannot quietly switch to a different manifest revision.
+    manifest = folder / MANIFEST_NAME
+    manifest.write_text(manifest.read_text(encoding='utf-8') + '\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='manifest changed'):
+        plugin.estimate_resources(worker_obj, job.params)
+    with pytest.raises(ValueError, match='not a timepoint range'):
+        reopen(a, timepoint_scope=TimepointScope.single(0))

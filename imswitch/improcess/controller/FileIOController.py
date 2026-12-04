@@ -21,6 +21,7 @@ from imswitch.improcess.model.dataset_sources import (
     LOCALIZATIONS_SPEC,
     LOCATOR_DIRECTORY,
     MEASUREMENT_RUN_SOURCE_KIND,
+    SOURCE_SPECS,
     TILING_MANIFEST_SPEC,
     file_dialog_filter,
     preferred_source_spec,
@@ -54,6 +55,33 @@ def _accepts_time_lapse(reconstructor) -> bool:
     return TIME_LAPSE_SOURCE_KIND in tuple(
         getattr(reconstructor, 'accepted_source_kinds', ()) or ()
     )
+
+
+def _quick_load_specs(active_specs):
+    """Image containers and tiling runs are catalog sources, not plugin filters."""
+    specs = [*SOURCE_SPECS, TILING_MANIFEST_SPEC]
+    for spec in active_specs or ():
+        if spec.id not in {item.id for item in specs}:
+            specs.append(spec)
+    return specs
+
+
+def _tiling_data_obj(source):
+    """Keep the existing main-branch manifest-only inspection contract."""
+    from imswitch.imcommon.algorithms.tile_mosaic import (
+        inspect_dataset,
+        manifest_fingerprint,
+    )
+
+    manifest = source.path.resolve()
+    index, completeness = inspect_dataset(manifest)
+    data_obj = DataObj.fromMetadataSource(
+        manifest.parent.name, manifest, TILING_MANIFEST_SPEC.id, index,
+        originalPath=source.original_path,
+    )
+    data_obj.sourceSummary = completeness
+    data_obj.sourceFingerprint = manifest_fingerprint(manifest)
+    return data_obj
 
 
 def _picked_dataset(source) -> str | None:
@@ -152,6 +180,7 @@ class FileIOController(ImProcessWidgetController):
             frame is not None and not frame.keepHistory()
         )
         promoted = False
+        tiling_paths = {}
         try:
             for dataPath in paths:
                 self._logger.debug(f'Loading data at: {dataPath}')
@@ -159,6 +188,7 @@ class FileIOController(ImProcessWidgetController):
                     dataPath,
                     prefer_as_current=not promoted,
                     route_to_loaded=True,
+                    quick_load_tiling_paths=tiling_paths,
                 )
                 if outcome == 'current':
                     promoted = True
@@ -170,20 +200,23 @@ class FileIOController(ImProcessWidgetController):
             # The current load operation is the natural reconstruction scope.
             # This selects every source chosen together while the first one is
             # still the only item promoted to Current data.
-            frame.selectSources(paths)
+            frame.selectSources([
+                tiling_paths.get(Path(path), path) for path in paths
+            ])
         if hasattr(self._widget, 'raiseLoadedDataDock'):
             self._widget.raiseLoadedDataDock()
 
     def _requestQuickLoadPaths(self):
         frame = getattr(self._widget, "loadedDataFrame", None)
         mode = frame.sourceMode() if frame is not None else "files"
-        if mode == "zarr":
+        if mode in {"zarr", "tiling"}:
+            caption = "Quick Load tiling run" if mode == "tiling" else "Quick Load Zarr"
             path = guitools.askForFolderPath(
-                self._widget, caption='Quick Load Zarr', defaultFolder=self._dataFolder
+                self._widget, caption=caption, defaultFolder=self._dataFolder
             )
             return [path] if path else []
 
-        specs = self._activeSourceSpecs()
+        specs = _quick_load_specs(self._activeSourceSpecs())
         file_specs = [
             spec for spec in (specs or [])
             if spec.locator != LOCATOR_DIRECTORY
@@ -261,7 +294,9 @@ class FileIOController(ImProcessWidgetController):
 
     def revealLoadedSource(self, data_obj) -> None:
         path = str(
-            getattr(data_obj, 'sourceOriginalPath', None)
+            (getattr(data_obj, 'dataPath', None)
+             if getattr(data_obj, 'sourceKind', None) == TILING_MANIFEST_SPEC.id
+             else getattr(data_obj, 'sourceOriginalPath', None))
             or getattr(data_obj, 'dataPath', '')
             or ''
         )
@@ -419,6 +454,7 @@ class FileIOController(ImProcessWidgetController):
         virtual_current: bool = False,
         route_to_loaded: bool = False,
         add_to_multidata: bool = False,
+        quick_load_tiling_paths: dict[Path, Path] | None = None,
     ) -> str:
         """Unified loader for one file path.
 
@@ -433,10 +469,13 @@ class FileIOController(ImProcessWidgetController):
                 is added to the multi-data list.
             virtual_current: When promoting a single dataset, open only the
                 lazy source handle instead of materializing the full data array.
-            route_to_loaded: Register ordinary image sources in the Quick Load
-                catalog instead of routing multi-selection to MultiData.
+            route_to_loaded: Register sources in the Quick Load catalog instead
+                of routing multi-selection to MultiData.
             add_to_multidata: Also reference catalogued sources from the
                 Multi-data; does not change Current data.
+            quick_load_tiling_paths: Per-picker mapping of selected tile paths
+                to canonical manifests. Avoid inspecting a run more than once
+                and select its one logical catalog row.
 
         Returns:
             ``'current'``     — routed to the current DataObj (and raised),
@@ -463,9 +502,27 @@ class FileIOController(ImProcessWidgetController):
             return self._loadMeasurementRunAsCurrent(dataPath)
 
         try:
-            source = resolve_dataset_source(dataPath, allowed_specs=self._activeSourceSpecs())
+            specs = self._activeSourceSpecs()
+            if route_to_loaded and not add_to_multidata:
+                specs = _quick_load_specs(specs)
+            source = resolve_dataset_source(dataPath, allowed_specs=specs)
             dataPath = str(source.path)
             if source.format_id == TILING_MANIFEST_SPEC.id:
+                if route_to_loaded and not add_to_multidata:
+                    manifest = source.path.resolve()
+                    if (quick_load_tiling_paths is not None
+                            and manifest in quick_load_tiling_paths.values()):
+                        quick_load_tiling_paths[source.original_path] = manifest
+                        return 'loaded'
+                    outcome = self._routeCatalogDataObj(
+                        _tiling_data_obj(source),
+                        prefer_as_current=prefer_as_current,
+                        add_to_multidata=False,
+                    )
+                    if (quick_load_tiling_paths is not None
+                            and outcome in {'current', 'loaded'}):
+                        quick_load_tiling_paths[source.original_path] = manifest
+                    return outcome
                 return self._loadMetadataAsCurrent(source)
             lapseItemToPick = False
             accepts_lapse = _accepts_time_lapse(
@@ -691,22 +748,8 @@ class FileIOController(ImProcessWidgetController):
 
     def _loadMetadataAsCurrent(self, source) -> str:
         """Inspect and route a non-array source without asking DataObj to open it."""
-        from imswitch.imcommon.algorithms.tile_mosaic import (
-            inspect_dataset,
-            manifest_fingerprint,
-        )
-
         try:
-            index, completeness = inspect_dataset(source.path)
-            data_obj = DataObj.fromMetadataSource(
-                source.path.parent.name,
-                source.path,
-                source.format_id,
-                index,
-                originalPath=source.original_path,
-            )
-            data_obj.sourceSummary = completeness
-            data_obj.sourceFingerprint = manifest_fingerprint(source.path)
+            data_obj = _tiling_data_obj(source)
         except Exception as exc:
             self._logger.error(
                 f"Could not inspect tiling source {source.original_path}: {exc}"
@@ -843,6 +886,16 @@ class FileIOController(ImProcessWidgetController):
         thread. Quick Load must stay lightweight too: ordinary entries are
         enriched only after they are actually opened as Current data.
         """
+        if getattr(data_obj, 'sourceKind', 'image') == TILING_MANIFEST_SPEC.id:
+            index = data_obj.sourceMetadata
+            count = len(index.tiles)
+            acquisition = f"Tiling · {count} tiles"
+            tooltip = f"{acquisition}\nManifest: {data_obj.dataPath}"
+            summary = getattr(data_obj, 'sourceSummary', None)
+            if summary is not None and summary.missing_paths:
+                tooltip += f"\n{len(summary.missing_paths)} declared artifact(s) missing"
+            return acquisition, tooltip
+
         if getattr(data_obj, 'sourceKind', 'image') == TIME_LAPSE_SOURCE_KIND:
             index = getattr(data_obj, 'sourceMetadata', None)
             count = (
@@ -916,14 +969,22 @@ class FileIOController(ImProcessWidgetController):
             # Multi-data keep their own references to any older objects.
             self._loadedDataObjs.clear()
             self._replaceLoadedCatalogOnNextRegistration = False
-        for existing in self._loadedDataObjs:
+        for i, existing in enumerate(self._loadedDataObjs):
+            if (getattr(data_obj, 'sourceKind', None) == TILING_MANIFEST_SPEC.id
+                    and getattr(existing, 'sourceKind', None) == TILING_MANIFEST_SPEC.id
+                    and data_obj.dataPath == existing.dataPath):
+                # An explicit reload is a new manifest snapshot (and possibly
+                # a new tile selection). Replace the row, not the queued object.
+                self._loadedDataObjs[i] = data_obj
+                break
             try:
                 same = data_obj.describesSameAs(existing)
             except Exception:
                 same = False
             if same:
                 return existing, None
-        self._loadedDataObjs.append(data_obj)
+        else:
+            self._loadedDataObjs.append(data_obj)
         acquisition, tooltip = self._loadedDataDescription(data_obj)
         frame = getattr(self._widget, 'loadedDataFrame', None)
         if frame is not None:
@@ -944,6 +1005,9 @@ class FileIOController(ImProcessWidgetController):
         source_kind = str(getattr(data_obj, 'sourceKind', 'image') or 'image')
         if source_kind == 'image':
             self.multiDataFrameController.addDataObj(data_obj)
+            return
+        if source_kind == TILING_MANIFEST_SPEC.id:
+            self._logger.warning("A tiling run is one mosaic source, not Multi-data images")
             return
         if source_kind != TIME_LAPSE_SOURCE_KIND:
             return

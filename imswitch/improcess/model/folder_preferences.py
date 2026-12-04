@@ -88,14 +88,14 @@ def save_folder_preferences(preferences: FolderPreferences, path=None) -> None:
 
 
 def load_quick_load_source(path=None) -> str:
-    """Return the persisted Quick Load picker family (``files`` or ``zarr``)."""
+    """Return the persisted Quick Load picker family (``files``, ``zarr`` or ``tiling``)."""
     path = path or options_file_path()
     try:
         content = _read(path)
     except Exception:
         return 'files'
     value = str(content.get(_QUICK_LOAD_SOURCE_KEY, 'files') or 'files').lower()
-    return value if value in {'files', 'zarr'} else 'files'
+    return value if value in {'files', 'zarr', 'tiling'} else 'files'
 
 
 def save_quick_load_source(value: str, path=None) -> None:
@@ -106,7 +106,7 @@ def save_quick_load_source(value: str, path=None) -> None:
     except Exception:
         content = {}
     value = str(value or 'files').lower()
-    content[_QUICK_LOAD_SOURCE_KEY] = value if value in {'files', 'zarr'} else 'files'
+    content[_QUICK_LOAD_SOURCE_KEY] = value if value in {'files', 'zarr', 'tiling'} else 'files'
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8') as file:
         json.dump(content, file, indent=4, sort_keys=True)

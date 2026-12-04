@@ -7,7 +7,7 @@ import zarr
 import time
 
 from imswitch.imcommon.model import initLogger, memory_limits
-from imswitch.improcess.model.dataset_sources import resolve_dataset_source
+from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC, resolve_dataset_source
 from imswitch.improcess.model.lapse_source import TIME_LAPSE_SOURCE_KIND
 from imswitch.improcess.model.acquisition_layout_resolver import (
     ResolvedAcquisitionLayout,
@@ -535,6 +535,11 @@ class DataObj:
 
     def checkAndUnloadData(self):
         self._releaseBackingSource()
+        # A tiling index is a metadata-only catalog source: there are no
+        # image pixels to unload. Preserve the manifest snapshot so switching
+        # Current data does not invalidate this Loaded row or its provenance.
+        if self.sourceKind == TILING_MANIFEST_SPEC.id:
+            return
         self._data = None
         self._attrs = None
         self._axis_labels = None

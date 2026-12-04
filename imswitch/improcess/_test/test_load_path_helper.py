@@ -369,3 +369,13 @@ def test_basename_used_for_data_obj_name(monkeypatch, dataPath, expected):
     ctl = _make_controller_stub()
     ctl._loadFromPath(dataPath)
     assert ctl.multiDataFrameController.added[0][0] == expected
+
+
+def test_quick_load_tiling_folder_uses_folder_dialog(monkeypatch):
+    ctl = _make_controller_stub()
+    ctl._widget.loadedDataFrame = SimpleNamespace(sourceMode=lambda: 'tiling')
+    monkeypatch.setattr(
+        'imswitch.improcess.controller.FileIOController.guitools.askForFolderPath',
+        lambda *_args, **_kwargs: '/picked/tiling_run',
+    )
+    assert ctl._requestQuickLoadPaths() == ['/picked/tiling_run']

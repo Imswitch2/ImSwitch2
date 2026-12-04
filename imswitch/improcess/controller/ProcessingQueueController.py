@@ -26,6 +26,7 @@ from imswitch.improcess.live.job import (
     watcher_entry_for_source,
 )
 from imswitch.improcess.model.DataObj import DataObj
+from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC
 from imswitch.improcess.model.lapse_source import (
     TIME_LAPSE_SOURCE_KIND,
     discover_time_lapse,
@@ -428,6 +429,7 @@ class ProcessingQueueController(ImProcessWidgetController):
         data_objs = list(data_objs or ())
         requested_scope = coerce_timepoint_scope(timepoint_scope)
         jobs = []
+        submitted_external_ids = set()
         for data_obj in data_objs:
             if data_obj is None:
                 continue
@@ -452,7 +454,7 @@ class ProcessingQueueController(ImProcessWidgetController):
                 continue
 
             source_kind = str(getattr(data_obj, "sourceKind", "image") or "image")
-            if source_kind not in {"image", TIME_LAPSE_SOURCE_KIND}:
+            if source_kind not in {"image", TIME_LAPSE_SOURCE_KIND, TILING_MANIFEST_SPEC.id}:
                 continue
             # Batch jobs must be reopenable independently of the Current-data
             # object. Quick Load normally satisfies this; reject RAM-only
@@ -464,6 +466,11 @@ class ProcessingQueueController(ImProcessWidgetController):
                 )
                 continue
             source_id = self._external_source_id(data_obj)
+            # A rejected duplicate must not replace the source snapshot of a
+            # waiting/running job (notably its tiling manifest fingerprint).
+            if self.queue.contains_dataset(source_id) or source_id in submitted_external_ids:
+                continue
+            submitted_external_ids.add(source_id)
             self._externalSources[source_id] = data_obj
             scope = (
                 requested_scope
@@ -499,6 +506,8 @@ class ProcessingQueueController(ImProcessWidgetController):
         )
         dataset = str(getattr(data_obj, "datasetName", "") or "")
         kind = str(getattr(data_obj, "sourceKind", "image") or "image")
+        if kind == TILING_MANIFEST_SPEC.id:
+            path = str(Path(data_obj.dataPath).resolve())
         index = getattr(data_obj, "sourceMetadata", None)
         anchor = getattr(index, "anchor", None)
         anchor_dataset = str(getattr(anchor, "dataset", "") or "")
@@ -952,6 +961,8 @@ class ProcessingQueueController(ImProcessWidgetController):
     @staticmethod
     def _source_kind(source) -> str:
         if isinstance(source, DataObj):
+            if getattr(source, "sourceKind", None) == TILING_MANIFEST_SPEC.id:
+                return "tiling"
             return (
                 "time-lapse"
                 if str(getattr(source, "sourceKind", "image") or "image")
@@ -1233,6 +1244,12 @@ class ProcessingQueueController(ImProcessWidgetController):
             self._finish_current(
                 error="MoNaLISA Legacy is not yet supported by the shared processing queue"
             )
+            return
+
+        if (self._source_kind(source) == "tiling"
+                and TILING_MANIFEST_SPEC.id not in getattr(
+                    reconstructor, "accepted_source_kinds", ("image",))):
+            self._finish_current(error="Select Tiling mosaic to reconstruct a tiling run")
             return
 
         self._currentSourceTimepoints = self._planned_timepoints(source)
@@ -1538,6 +1555,21 @@ class ProcessingQueueController(ImProcessWidgetController):
 
         if isinstance(source, DataObj):
             source_kind = str(getattr(source, "sourceKind", "image") or "image")
+            if source_kind == TILING_MANIFEST_SPEC.id:
+                if scope.bounded or allowed_timepoints is not None:
+                    raise ValueError("A tiling mosaic is one finite source, not a timepoint range")
+                if source.sourceMetadata is None or not source.dataPath:
+                    raise ValueError("Tiling source has no manifest index")
+                # Recreate a separate worker-owned object, retaining the
+                # selected manifest version. The tiling reconstructor checks
+                # its fingerprint during preflight/process, just as on main.
+                obj = DataObj.fromMetadataSource(
+                    source.name, source.dataPath, source_kind, source.sourceMetadata,
+                    originalPath=source.sourceOriginalPath,
+                )
+                obj.sourceSummary = source.sourceSummary
+                obj.sourceFingerprint = source.sourceFingerprint
+                return [obj]
             if source_kind != "image":
                 return []
             path = getattr(source, "dataPath", None)

@@ -348,3 +348,87 @@ def test_saved_ome_tiff_embeds_payload_provenance(tmp_path):
     assert saved["kind"] == "imswitch-tiling-mosaic-provenance/1"
     assert saved["detector"] == "Camera"
     assert saved["skipped"] == [{"reason": "incomplete", "tile_id": 3}]
+
+
+def test_quick_load_tiles_form_one_selected_catalog_entry(qapp, tmp_path, monkeypatch):
+    """The active image plugin must not control Quick Load's acquisition type."""
+    from imswitch.improcess.view.LoadedDataFrame import LoadedDataFrame
+    from imswitch.improcess.model.dataset_sources import HDF5_SPEC, TIFF_SPEC
+    from importlib import import_module
+
+    module = import_module("imswitch.improcess.controller.FileIOController")
+    first = _write_run(tmp_path / "first")
+    second = _write_run(tmp_path / "second")
+    tile0 = first.parent / "payload_0.tiff"
+    tile1 = first.parent / "payload_1.tiff"
+    paths = [str(tile0), str(tile1), str(second.parent)]
+    frame = LoadedDataFrame()
+    frame.setKeepHistory(True)
+    emitted = []
+    ctl = FileIOController.__new__(FileIOController)
+    ctl._main = SimpleNamespace(
+        _currentDataObj=None,
+        _activeReconstructor=SimpleNamespace(
+            accepted_source_kinds=("image",), file_extensions=["h5", "tiff"],
+        ),
+    )
+    ctl._widget = SimpleNamespace(
+        loadedDataFrame=frame,
+        raiseCurrentDataDock=lambda: None,
+    )
+    ctl._logger = SimpleNamespace(
+        debug=lambda *_: None,
+        error=lambda msg: pytest.fail(msg),
+    )
+    ctl._commChannel = SimpleNamespace(
+        sigCurrentDataChanged=SimpleNamespace(emit=emitted.append),
+    )
+    ctl._loadedDataObjs = []
+    ctl._replaceLoadedCatalogOnNextRegistration = False
+    ctl._requestQuickLoadPaths = lambda: paths
+    monkeypatch.setattr(DataObj, "_open", staticmethod(
+        lambda *_a, **_kw: pytest.fail("Tile image opened during Quick Load")
+    ))
+    monkeypatch.setattr(DataObj, "getDatasetNames", staticmethod(
+        lambda *_a, **_kw: pytest.fail("Tile image datasets enumerated")
+    ))
+    real_factory = module._tiling_data_obj
+    inspected = []
+    def create(source):
+        inspected.append(source.path)
+        return real_factory(source)
+    monkeypatch.setattr(module, "_tiling_data_obj", create)
+
+    ctl.quickLoadData()
+
+    a, b = ctl._loadedDataObjs
+    assert inspected == [first, second]
+    assert frame.count() == 2
+    assert frame.selectedDataObjs() == [a, b]
+    assert ctl._main._currentDataObj is a
+    assert emitted == [a]
+    assert a.sourceKind == "tiling-manifest"
+    assert a.dataPath == str(first.resolve())
+    assert a.sourceOriginalPath == str(tile0)
+    assert a.sourceReady and not a.sourceLoaded and not a.dataLoaded
+    assert frame.dataList.topLevelItem(0).text(1) == "Tiling · 2 tiles"
+
+    # Switching Current data must not invalidate a metadata-only catalog row.
+    assert ctl.setLoadedAsCurrent(b) == "current"
+    assert ctl.setLoadedAsCurrent(a) == "current"
+    assert emitted[-1] is a
+
+    # Reload through another tile. Keep one row, select it, remember the new
+    # explicit selection for the reconstructor picker's existing escape route.
+    paths[:] = [str(tile1)]
+    ctl.quickLoadData()
+    fresh = ctl._loadedDataObjs[0]
+    assert frame.count() == 2
+    assert fresh is not a
+    assert fresh.sourceOriginalPath == str(tile1)
+    assert frame.selectedDataObjs() == [fresh]
+    assert ctl._main._currentDataObj is fresh
+    assert a.sourceFingerprint == fresh.sourceFingerprint
+    assert HDF5_SPEC in module._quick_load_specs([TIFF_SPEC])
+    assert TILING_MANIFEST_SPEC in module._quick_load_specs([TIFF_SPEC])
+    frame.deleteLater()

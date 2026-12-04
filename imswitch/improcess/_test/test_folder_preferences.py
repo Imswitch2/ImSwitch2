@@ -251,3 +251,14 @@ def test_the_preferences_menu_offers_it_and_the_app_entries_join_it(qapp):
     finally:
         window.deleteLater()
         view.deleteLater()
+
+
+def test_quick_load_tiling_picker_preference_persists(tmp_path):
+    from imswitch.improcess.model.folder_preferences import (
+        load_quick_load_source, save_quick_load_source,
+    )
+    path = tmp_path / 'improcess_options.json'
+    save_quick_load_source('tiling', path)
+    assert load_quick_load_source(path) == 'tiling'
+    save_quick_load_source('files', path)
+    assert load_quick_load_source(path) == 'files'
