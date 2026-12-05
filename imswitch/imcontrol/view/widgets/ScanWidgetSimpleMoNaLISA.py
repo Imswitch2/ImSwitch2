@@ -332,7 +332,10 @@ class MoNaLISAView(ScanCloakView):
         self.screeningButton.clicked.connect(self.sigScreeningRequested.emit)
         self.stopButton.setText('STOP')
         self.stopButton.setToolTip(
-            'Stop Live screening and prepare the acquisition camera for a scan.'
+            'During Live screening: switch off its lasers and prepare the acquisition '
+            'camera for external frame trigger (camera live view keeps running). '
+            'During Acquire: stop after the current frame or timepoint; click again to '
+            'stop now (the unfinished frame is dropped).'
         )
 
         self.liveSourcesButton = QtWidgets.QToolButton()
@@ -360,8 +363,8 @@ class MoNaLISAView(ScanCloakView):
 
         self.scanStopButton = QtWidgets.QPushButton('STOP')
         self.scanStopButton.setToolTip(
-            'Stop the timelapse after the current scan finishes. If waiting '
-            'between timepoints, stop immediately.'
+            'Stop the timelapse after the current timepoint (waiting between '
+            'timepoints: at once). Click again to stop now.'
         )
         self.scanStopButton.clicked.connect(self.sigScanStopClicked.emit)
         self.scanStopButton.hide()
@@ -835,6 +838,10 @@ class MoNaLISAView(ScanCloakView):
                 self.seriesEnabledCheck.setChecked(False)
         finally:
             self._updating = False
+        self._updateControlState()
+
+    def setStopState(self, state, message=''):
+        self._stopState = (state, message)
         self._updateControlState()
 
     def setAcquisitionSeriesActive(self, active: bool):
@@ -1327,12 +1334,27 @@ class MoNaLISAView(ScanCloakView):
         self.seriesSingleFileCheck.setEnabled(
             seriesEditable and seriesEnabled and timepoints > 1
         )
-        # LIVE Stop belongs only to screening. A recorded multi-timepoint
-        # acquisition gets its own graceful STOP in the RUN SCAN row.
-        self.stopButton.setEnabled(screening)
+        # The top-row Stop ends screening, or is the common Stop of the
+        # acquisition that is running (docs/gui.rst, "Stop"). A recorded
+        # multi-timepoint acquisition also has a STOP in the RUN SCAN row:
+        # the same common Stop, after the current timepoint, then now.
+        self.stopButton.setEnabled(screening or running)
         scanStoppable = seriesActive and self._seriesStopAvailable
         self.scanStopButton.setVisible(scanStoppable)
         self.scanStopButton.setEnabled(scanStoppable)
+        # The common Stop (docs/gui.rst, "Stop"): both STOPs say what it is
+        # doing; while it waits for the current timepoint either takes the
+        # second click that stops now.
+        stopState = getattr(self, '_stopState', ('idle', ''))[0]
+        if stopState != 'idle' and (running or seriesActive):
+            self._applyStopState(self.stopButton)
+            if scanStoppable:
+                self._applyStopState(self.scanStopButton)
+        else:
+            if stopState != 'idle':
+                self._stopState = ('idle', '')
+            self._applyStopState(self.stopButton)
+            self._applyStopState(self.scanStopButton)
         self.screeningButton.setEnabled(
             bound and self._liveAvailable and not busy and not screening
         )

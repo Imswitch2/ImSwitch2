@@ -81,6 +81,7 @@ DCAM_DEFAULT_ARG = 0
 DCAM_IDPROP_EXPOSURETIME = int("0x001F0110", 0)
 
 DCAM_IDSTR_MODEL = int("0x04000104", 0)
+DCAM_IDSTR_CAMERAID = int("0x04000102", 0)
 
 
 # Hamamatsu structures.
@@ -150,6 +151,8 @@ class DCAMException(Exception):
 dcam = None
 n_cameras = -1
 _dcam_state_lock = threading.RLock()
+_dcam_session_generation = 0
+_partial_camera_backends = []
 
 
 
@@ -180,18 +183,107 @@ def initDcam():
         n_cameras = temp.value
 
 
-def resetDcamSessionSingleCamera():
-    """Reset the process-global legacy DCAM3 session for one camera.
+def _readCameraIdentityString(camera_id, string_id):
+    """Read a DCAM3 identity string without opening a camera handle."""
+    buf = ctypes.create_string_buffer(256)
+    result = dcam.dcam_getmodelinfo(
+        ctypes.c_int32(camera_id), ctypes.c_int32(string_id),
+        buf, ctypes.c_int(len(buf)),
+    )
+    if result != DCAMERR_NOERROR:
+        return None
+    return buf.value.decode('utf-8', errors='replace').strip() or None
 
-    This is intentionally a narrow recovery primitive. The caller must ensure
-    that the application has exactly one configured Hamamatsu camera and that
-    its HDCAM has already been closed. Multi-camera coordination belongs above
-    this low-level wrapper because ``dcam_uninit`` invalidates the entire
-    process-wide DCAM session.
 
-    Returns the number of cameras discovered by the new DCAM session.
+def enumerateCameraIdentities():
+    """Return (index, model, camera ID) for the current DCAM session.
+
+    An unsupported identity query does not prevent reading other cameras or
+    fields. CAMERAID is the SDK's camera ID (usually the serial number, but
+    some cameras return a bus-specific ID instead).
     """
-    global n_cameras
+    with _dcam_state_lock:
+        initDcam()
+        return [
+            (index, _readCameraIdentityString(index, DCAM_IDSTR_MODEL),
+             _readCameraIdentityString(index, DCAM_IDSTR_CAMERAID))
+            for index in range(n_cameras)
+        ]
+
+
+def _normalizeCameraSerial(value):
+    """Accept the bare serial or the DCAM 'S/N: ...' spelling; keep zeros."""
+    value = (value or '').strip()
+    if value[:4].casefold() == 's/n:':
+        value = value[4:].strip()
+    return value.casefold()
+
+
+def resolveCameraIndex(identities, *, model='', serial=''):
+    """Return the unique matching index; raise on no/ambiguous match.
+
+    All supplied criteria must match exactly (ignoring case and surrounding
+    whitespace). The caller decides whether to fall back to a configured index.
+    """
+    model = (model or '').strip().casefold()
+    serial = _normalizeCameraSerial(serial)
+    if not model and not serial:
+        raise ValueError('No Hamamatsu identity criteria supplied')
+    matches = [
+        index for index, found_model, found_id in identities
+        if (not model or (found_model or '').strip().casefold() == model)
+        and (not serial or _normalizeCameraSerial(found_id) == serial)
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f'Hamamatsu identity model={model!r}, serial={serial!r}: '
+            f'{len(matches)} matching cameras (indices {matches})'
+        )
+    return matches[0]
+
+
+def _retirePartialCamera(camera):
+    """Keep a failed constructor's still-live handle reachable for recovery."""
+    handle = getattr(camera, 'camera_handle', None)
+    if handle is None or not getattr(handle, 'value', 0):
+        return
+    with _dcam_state_lock:
+        try:
+            camera.shutdown()
+        except Exception:
+            if camera not in _partial_camera_backends:
+                _partial_camera_backends.append(camera)
+        else:
+            if camera in _partial_camera_backends:
+                _partial_camera_backends.remove(camera)
+
+
+def prepareSharedDcamReset(is_disconnection_error):
+    """Retry failed construction cleanup before a coordinated session reset."""
+    with _dcam_state_lock:
+        for camera in tuple(_partial_camera_backends):
+            try:
+                camera.shutdown()
+            except Exception as exc:
+                if not is_disconnection_error(exc):
+                    raise DCAMException(f'Cannot retire partially opened camera: {exc}') from exc
+            else:
+                _partial_camera_backends.remove(camera)
+
+
+def getDcamSessionGeneration():
+    """Changes when the old native session has actually been invalidated."""
+    with _dcam_state_lock:
+        return _dcam_session_generation
+
+
+def resetDcamSession():
+    """Reset process-wide DCAM after all live handles have been retired.
+
+    The caller coordinates camera maintenance and must ensure that no other
+    camera SDK calls are in progress. Returns the newly discovered count.
+    """
+    global n_cameras, _dcam_session_generation
 
     with _dcam_state_lock:
         if dcam is None:
@@ -213,9 +305,16 @@ def resetDcamSessionSingleCamera():
                     f"(hex=0x{result_u32:08X})"
                 )
             n_cameras = -1
+            _dcam_session_generation += 1
+            _partial_camera_backends.clear()
 
         initDcam()
         return n_cameras
+
+
+def resetDcamSessionSingleCamera():
+    """Compatibility entry point for existing single-camera recovery."""
+    return resetDcamSession()
 
 
 
@@ -310,6 +409,13 @@ class HamamatsuCamera:
         self.camera_handle = ctypes.c_void_p(0)
         try:
             self.camera_model = self.getModelInfo(camera_id)
+            self.camera_identifier = None
+            try:
+                self.camera_identifier = _readCameraIdentityString(camera_id, DCAM_IDSTR_CAMERAID)
+            except Exception:
+                # Some legacy DCAM drivers do not expose CAMERAID. A missing
+                # diagnostic identifier must not break an index-only connection.
+                pass
             self.checkStatus(
                 dcam.dcam_open(
                     ctypes.byref(self.camera_handle),
@@ -322,13 +428,7 @@ class HamamatsuCamera:
             self.max_width = self.getPropertyValue("image_width")[0]
             self.max_height = self.getPropertyValue("image_height")[0]
         except Exception:
-            handle = self.camera_handle
-            if handle is not None and getattr(handle, 'value', 0):
-                try:
-                    dcam.dcam_close(handle)
-                except Exception:
-                    pass
-            self.camera_handle = ctypes.c_void_p(0)
+            _retirePartialCamera(self)
             raise
 
     # ## captureSetup
@@ -983,10 +1083,7 @@ class HamamatsuCameraMR(HamamatsuCamera):
             # The base camera may already be open when MR-specific setup fails.
             # Retire that partial handle so a reconnect does not leak a DCAM
             # camera object. shutdown() is deliberately idempotent.
-            try:
-                self.shutdown()
-            except Exception:
-                pass
+            _retirePartialCamera(self)
             raise
 
     # ## getFrames

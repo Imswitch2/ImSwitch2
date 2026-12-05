@@ -18,6 +18,10 @@ from imswitch.imcontrol.model.managers._scan_execution import (
     ScanExecutionCoordinator,
     getSharedScanExecutionCoordinator,
 )
+from imswitch.imcontrol.model.stop_coordinator import (
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
+    request_common_stop, start_refusal, stop_coordinator_of,
+)
 
 
 class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
@@ -27,6 +31,17 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
     details. They call :meth:`_startTriggerScopeScan` with the resolved laser
     devices, firmware parameters and scan type.
     """
+
+    #: BeadRec's frame boundary for this source. ``sigScanBuilt`` is emitted
+    #: before the parameter upload, about a second before the scan command, so
+    #: a free-running camera would pour that second into the reconstruction;
+    #: ``sigScanStarted`` is emitted just before the command, while the
+    #: firmware is still idle (see ScanManagerTriggerScope._startFirmwareScan).
+    beadRecBoundary = 'started'
+
+    #: How long the board may take to accept a scan's parameters and command
+    #: before the start is given up. A raster scan needs about a second.
+    _triggerScopeUploadTimeoutS = 30.0
 
     def _initTriggerScopeScanLifecycle(self):
         coordinator = getattr(
@@ -56,6 +71,8 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
         self._triggerScopeBoundCompletions = []
         self._triggerScopeRunOutcome = None
         self._scanStopRequested = False
+        self._triggerScopeStartInFlight = None
+        self._triggerScopeUploadHandle = None
 
         self._master.scanManager.sigScanStarted.connect(
             self._onTriggerScopeScanStarted
@@ -63,6 +80,9 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
         self._master.scanManager.sigScanDone.connect(
             self._onTriggerScopeScanDone
         )
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onTriggerScopeCommonStopStateChanged)
 
     def _startTriggerScopeScan(
         self,
@@ -74,6 +94,19 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
         isNonFinalPartOfSequence=False,
     ):
         """Reserve, announce, arm and start one firmware iteration."""
+        if self.__dict__.get('_triggerScopeStartInFlight') is not None:
+            # The previous request is still handing its parameters to the
+            # board. A second click or API call is ignored, not queued: the
+            # first one owns the run, and the start button stays disabled.
+            reason = (
+                'Ignoring a TriggerScope scan start while the previous start '
+                'is still being sent to the board.'
+            )
+            self._logger.warning(reason)
+            self._setTriggerScopeScanButtonChecked(True)
+            ScanLifecycleMixin._recordScanStartRejection(self, reason)
+            return False
+
         localRun = self._triggerScopeRunToken
         activeRun = self._scanCoordinator.runForOwner(self)
         activeIteration = self._scanCoordinator.tokenForOwner(self)
@@ -112,6 +145,15 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             self._triggerScopeStartingPublished = False
 
         isNewRun = activeRun is None
+        if isNewRun:
+            # Nothing starts while the common Stop is stopping something.
+            refusal = start_refusal(self.__dict__.get('_commChannel'), 'The scan')
+            if refusal:
+                self._logger.warning(refusal)
+                self.isRunning = False
+                self._setTriggerScopeScanButtonChecked(False)
+                ScanLifecycleMixin._recordScanStartRejection(self, refusal)
+                return False
         try:
             runToken = self._scanCoordinator.reserveRun(self)
         except ScanBusyError as error:
@@ -134,6 +176,8 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             self.__dict__.setdefault('_triggerScopeBoundCompletions', []).append(completion)
         if isNewRun:
             self._scanStopRequested = False
+            self._registerTriggerScopeStopParticipant(
+                external=bool(sigScanStartingEmitted))
 
         # A recording armed for "whichever scan you start next" binds to this
         # controller here, while nothing has been announced and no hardware has
@@ -183,13 +227,44 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
         self.emitScanSignal(self._commChannel.sigScanBuilt, devices)
 
         def startFirmware():
-            started = self._master.scanManager.runScan(
-                parameters, scan_type=scanType
-            )
-            if started is False:
+            scanManager = self._master.scanManager
+            runAsync = getattr(scanManager, 'runScanAsync', None)
+            if not callable(runAsync):
+                started = scanManager.runScan(parameters, scan_type=scanType)
+                if started is False:
+                    raise RuntimeError(
+                        f'TriggerScope refused scan type "{scanType}".'
+                    )
+                return
+            # The parameter upload (a ~50 ms pause per PARAMETER line) and the
+            # serial writes run on the uploader thread; this thread returns at
+            # once and learns the outcome in _onTriggerScopeUploadFinished.
+            iterationToken = self._scanCoordinator.tokenForOwner(self)
+            self._triggerScopeStartInFlight = iterationToken
+            try:
+                handle = runAsync(
+                    parameters, scanType,
+                    lambda ok, message: self._deliverOnControllerThread(
+                        lambda: self._onTriggerScopeUploadFinished(
+                            iterationToken, ok, message
+                        )
+                    ),
+                )
+            except BaseException:
+                self._triggerScopeStartInFlight = None
+                raise
+            if handle is False:
+                self._triggerScopeStartInFlight = None
                 raise RuntimeError(
                     f'TriggerScope refused scan type "{scanType}".'
                 )
+            self._triggerScopeUploadHandle = handle
+            QtCore.QTimer.singleShot(
+                int(self._triggerScopeUploadTimeoutS * 1000),
+                lambda: self._onTriggerScopeUploadTimeout(
+                    iterationToken, handle
+                ),
+            )
 
         try:
             self._scanCoordinator.armWithStarter(
@@ -216,6 +291,41 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 self._releaseTriggerScopeRun(runToken)
             return False
         return True
+
+    def _onTriggerScopeUploadFinished(self, iterationToken, ok, message):
+        """Outcome of the off-thread upload; runs on the controller thread."""
+        if self.__dict__.get('_triggerScopeStartInFlight') is iterationToken:
+            self._triggerScopeStartInFlight = None
+            self._triggerScopeUploadHandle = None
+        if ok or self._scanCoordinator.tokenForOwner(self) is not iterationToken:
+            # Either the board has the scan, or the iteration was already
+            # failed, force-stopped or finished and there is nothing to undo.
+            return
+        text = f'TriggerScope could not start the scan: {message}'
+        self._logger.error(text)
+        ScanLifecycleMixin._recordScanStartRejection(self, text)
+        self._failTriggerScopeScan(text)
+
+    def _onTriggerScopeUploadTimeout(self, iterationToken, handle):
+        if (
+            self.__dict__.get('_triggerScopeUploadHandle') is not handle
+            or self._scanCoordinator.tokenForOwner(self) is not iterationToken
+        ):
+            return
+        handle.cancel()
+        self._onTriggerScopeUploadFinished(
+            iterationToken, False,
+            f'no answer from the board within '
+            f'{self._triggerScopeUploadTimeoutS:g} s',
+        )
+
+    def _cancelTriggerScopeUpload(self):
+        """Stop an upload that is still being written; nothing more is sent."""
+        handle = self.__dict__.get('_triggerScopeUploadHandle')
+        self._triggerScopeStartInFlight = None
+        self._triggerScopeUploadHandle = None
+        if handle is not None:
+            handle.cancel()
 
     def _prepareRecordingForTriggerScopeScan(self) -> bool:
         """Ask an armed recording to bind to this scan. False vetoes the start.
@@ -260,6 +370,7 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             with self._triggerScopeTerminalLock:
                 if self._triggerScopeRunToken is runToken:
                     self._triggerScopeRunToken = None
+            self._endTriggerScopeStopParticipant()
             self._scanCoordinator.releaseRun(runToken)
             self._resolveTriggerScopeCompletions(
                 runToken, False,
@@ -438,6 +549,7 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 self._setTriggerScopeAbortPending(False)
                 return False
             self._triggerScopeRepeatPending = False
+            self._cancelTriggerScopeUpload()
             self._scanStopRequested = True
             self.doingNonFinalPartOfSequence = False
             self.isRunning = False
@@ -492,6 +604,7 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 )
             finally:
                 self._scanCoordinator.finalizeRunRelease(runToken)
+                self._endTriggerScopeStopParticipant()
 
         accepted = self._scanCoordinator.releaseRun(
             runToken,
@@ -576,6 +689,88 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 )
                 if not accepted and completion in bound:
                     bound.remove(completion)
+
+    # ------------------------------------------------------------------
+    # The common Stop (docs/gui.rst, "Stop")
+    # ------------------------------------------------------------------
+
+    def _registerTriggerScopeStopParticipant(self, *, external):
+        """Take part in the common Stop for the run just reserved.
+
+        Graceful is this family's stop as it always was: the firmware runs
+        the scan in flight autonomously (it has no abort command), so it
+        finishes and no repeat or further part follows. Now is the panel's
+        force stop where it has one (Raster: ImSwitch ends the run and
+        disarms its lasers although the firmware may still be scanning);
+        elsewhere graceful == now."""
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        self._endTriggerScopeStopParticipant()
+
+        def alive():
+            if self.__dict__.get('_triggerScopeRunToken') is not None or self.isRunning:
+                return True
+            try:
+                return self._scanCoordinator.runForOwner(self) is not None
+            except Exception:
+                return True
+
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            'TriggerScope scan', unit='scan',
+            requestGraceful=self._requestTriggerScopeGracefulStop,
+            requestNow=self._requestTriggerScopeStopNow,
+            parent=STOP_PARENT_AUTO if external else None,
+            alive=alive,
+        )
+
+    def _endTriggerScopeStopParticipant(self):
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+
+    def _requestTriggerScopeGracefulStop(self):
+        self.abortScan()
+        return True
+
+    def _requestTriggerScopeStopNow(self):
+        forceStop = getattr(self, 'forceStopScan', None)
+        if (callable(forceStop) and self.isRunning
+                and self.__dict__.get('_scanStopRequested', False)):
+            forceStop()
+        else:
+            self.abortScan()
+        return True
+
+    def _onTriggerScopePanelStopClicked(self):
+        """A TriggerScope panel's Stop: the common Stop. Without anything
+        registered with it, this panel's own stop as before."""
+        def ownStop():
+            if (self.__dict__.get('_scanStopRequested', False)
+                    and callable(getattr(self, 'forceStopScan', None))):
+                self.forceStopScan()
+            else:
+                self.abortScan()
+        try:
+            request_common_stop(self._commChannel, fallback=ownStop)
+        except Exception:
+            self._logger.error('Stop failed', exc_info=True)
+
+    def _onTriggerScopeCommonStopStateChanged(self):
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        show = getattr(self._widget, 'setStopState', None)
+        if not callable(show):
+            return
+        if participant is not None and coordinator is not None and participant.stopping:
+            state = coordinator.state()
+            if state.stage == STOP_GRACEFUL:
+                self.__dict__['_commonStopShown'] = True
+                show('graceful', state.buttonText())
+                return
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            show('idle')
 
     def _deliverOnControllerThread(self, callback):
         try:

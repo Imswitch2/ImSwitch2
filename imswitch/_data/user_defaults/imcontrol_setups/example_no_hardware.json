@@ -33,9 +33,39 @@
             },
             "forAcquisition": true,
             "forFocusLock": false
+        },
+        "Mock point detector": {
+            "managerName": "APDManager",
+            "managerProperties": {
+                "ctrInputLine": "Dev1/ctr0",
+                "terminal": "PFI0",
+                "displayRotation": "0",
+                "displayFlipX": "False",
+                "displayFlipY": "False",
+                "mockSample": {
+                    "axes": {
+                        "Galvo X": 5.0,
+                        "Galvo Y": 5.0
+                    }
+                }
+            },
+            "analogChannel": null,
+            "digitalLine": null,
+            "forAcquisition": true,
+            "forFocusLock": false
         }
     },
-    "lasers": {},
+    "lasers": {
+        "Mock 488 laser": {
+            "analogChannel": null,
+            "digitalLine": "Dev1/port0/line1",
+            "managerName": "NidaqLaserManager",
+            "managerProperties": {},
+            "wavelength": 488,
+            "valueRangeMin": 0,
+            "valueRangeMax": 200
+        }
+    },
     "rotators": {
         "Mock K10CR1": {
             "managerName": "KinesisRotatorManager",
@@ -68,23 +98,64 @@
         "Mock power meter": {
             "managerName": "MockPowerMeterManager",
             "transient": true,
-            "managerProperties": {"powerW": 0.001}
+            "managerProperties": {
+                "powerW": 0.001
+            }
         },
         "Mock PAX": {
             "managerName": "MockPAXManager",
             "transient": true,
-            "managerProperties": {"plate1Rotator": "Mock QWP", "plate2Rotator": "Mock HWP"}
+            "managerProperties": {
+                "plate1Rotator": "Mock QWP",
+                "plate2Rotator": "Mock HWP"
+            }
         }
     },
     "positioners": {
+        "Galvo X": {
+            "analogChannel": "Dev1/ao0",
+            "digitalLine": null,
+            "managerName": "NidaqPositionerManager",
+            "managerProperties": {
+                "conversionFactor": 5.0,
+                "minVolt": -10,
+                "maxVolt": 10,
+                "vel_max": 0.1,
+                "acc_max": 0.0001
+            },
+            "axes": [
+                "X"
+            ],
+            "forScanning": true,
+            "forPositioning": true
+        },
+        "Galvo Y": {
+            "analogChannel": "Dev1/ao1",
+            "digitalLine": null,
+            "managerName": "NidaqPositionerManager",
+            "managerProperties": {
+                "conversionFactor": 5.0,
+                "minVolt": -10,
+                "maxVolt": 10,
+                "vel_max": 0.1,
+                "acc_max": 0.0001
+            },
+            "axes": [
+                "Y"
+            ],
+            "forScanning": true,
+            "forPositioning": true
+        },
         "Mock X": {
             "analogChannel": null,
             "digitalLine": null,
             "managerName": "MockPositionerManager",
             "managerProperties": {},
-            "axes": ["X"],
+            "axes": [
+                "X"
+            ],
             "forPositioning": true,
-            "forScanning": true,
+            "forScanning": false,
             "resetOnClose": false
         },
         "Mock Y": {
@@ -92,9 +163,11 @@
             "digitalLine": null,
             "managerName": "MockPositionerManager",
             "managerProperties": {},
-            "axes": ["Y"],
+            "axes": [
+                "Y"
+            ],
             "forPositioning": true,
-            "forScanning": true,
+            "forScanning": false,
             "resetOnClose": false
         },
         "Mock Kinesis XY": {
@@ -105,7 +178,10 @@
                 "snr": "MOCK_MLS203",
                 "homeOnInit": false
             },
-            "axes": ["X", "Y"],
+            "axes": [
+                "X",
+                "Y"
+            ],
             "forPositioning": true,
             "forScanning": false,
             "resetOnClose": false
@@ -114,17 +190,13 @@
     "rs232devices": {},
     "slms": {},
     "scan": {
-        "scanWidgetType": "Base",
-        "scanDesigner": "BetaScanDesigner",
-        "scanDesignerParams": {
-            "return_time": 0.01,
-            "move_time": 0.002,
-            "settle_time": 0.002
-        },
-        "TTLCycleDesigner": "BetaTTLCycleDesigner",
+        "scanWidgetType": "Advanced",
+        "scanDesigner": "GalvoScanDesigner",
+        "scanDesignerParams": {},
+        "TTLCycleDesigner": "AdvancedScanTTLCycleDesigner",
         "TTLCycleDesignerParams": {},
         "sampleRate": 100000,
-        "maxScanTimeMin": 1,
+        "maxScanTimeMin": 0,
         "lineClockLine": null,
         "frameStartClockLine": null,
         "frameEndClockLine": null
@@ -143,7 +215,9 @@
         "View",
         "Recording",
         "Image",
+        "Laser",
         "Positioner",
+        "Scan",
         "Rotator",
         "ViewerTools",
         "LineProfile"
@@ -151,11 +225,28 @@
     "widgetLayout": {
         "right": [],
         "left": [
-            ["Settings"],
-            ["View"],
-            ["Positioner"],
-            ["ViewerTools", "LineProfile"],
-            ["Recording"]
+            [
+                "Settings"
+            ],
+            [
+                "View"
+            ],
+            [
+                "Laser"
+            ],
+            [
+                "Positioner"
+            ],
+            [
+                "Scan"
+            ],
+            [
+                "ViewerTools",
+                "LineProfile"
+            ],
+            [
+                "Recording"
+            ]
         ]
     }
 }
