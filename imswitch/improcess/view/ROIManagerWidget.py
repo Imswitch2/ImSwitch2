@@ -217,6 +217,16 @@ class ROIManagerWidget(QtWidgets.QWidget):
     VALUE_COLUMN_CHARS = 8
     MIN_COLUMN_CHARS = 3
 
+    #: Toolbar button (attribute name) for each shortcut action id that has
+    #: one. The keys themselves are not known here: the controller hands over
+    #: the live bindings (see :meth:`setShortcutKeys`) so a rebound key shows.
+    SHORTCUT_BUTTONS = {
+        "roi.add": "captureButton",
+        "roi.delete": "deleteButton",
+        "roi.undo": "undoButton",
+        "roi.redo": "redoButton",
+    }
+
     @property
     def _set(self) -> ROISet:
         """The active set. Assigning to it writes back into the collection."""
@@ -479,6 +489,8 @@ class ROIManagerWidget(QtWidgets.QWidget):
         #: True while the panel itself resizes or hides columns, so those moves
         #: are not mistaken for the user's.
         self._applyingColumns = False
+        #: Key sequence per shortcut action id, for the tooltips.
+        self._shortcutKeys: dict[str, str] = {}
         self.table = QtWidgets.QTableWidget(0, 0)
         self._configureTable()
         self._applyColumns("px")
@@ -1623,14 +1635,46 @@ class ROIManagerWidget(QtWidgets.QWidget):
         """
         self.undoButton.setEnabled(self._commands.can_undo)
         self.redoButton.setEnabled(self._commands.can_redo)
-        self.undoButton.setToolTip(
+        self.undoButton.setToolTip(self._withShortcut(
             f"Undo {self._commands.undo_label}" if self._commands.can_undo
-            else "Nothing to undo"
-        )
-        self.redoButton.setToolTip(
+            else "Nothing to undo",
+            "roi.undo",
+        ))
+        self.redoButton.setToolTip(self._withShortcut(
             f"Redo {self._commands.redo_label}" if self._commands.can_redo
-            else "Nothing to redo"
-        )
+            else "Nothing to redo",
+            "roi.redo",
+        ))
+
+    def _withShortcut(self, text: str, actionId: str) -> str:
+        key = self._shortcutKeys.get(actionId)
+        return f"{text} ({key})" if key else text
+
+    def setShortcutKeys(self, bindings: dict) -> None:
+        """Show the keyboard shortcuts in the toolbar tooltips.
+
+        ``bindings`` maps shortcut action ids to a key sequence, a list of
+        them (the first is shown) or ``None`` for unbound; ids this panel has
+        no button for are ignored. Call it again after a key is rebound.
+        """
+        keys: dict[str, str] = {}
+        for actionId in self.SHORTCUT_BUTTONS:
+            value = bindings.get(actionId)
+            if isinstance(value, (list, tuple)):
+                value = value[0] if value else None
+            if value:
+                keys[actionId] = str(value)
+        self._shortcutKeys = keys
+        for actionId, attribute in self.SHORTCUT_BUTTONS.items():
+            if actionId in ("roi.undo", "roi.redo"):
+                continue  # their tooltip changes with the history
+            button = getattr(self, attribute)
+            base = button.property("baseToolTip")
+            if base is None:
+                base = button.toolTip()
+                button.setProperty("baseToolTip", base)
+            button.setToolTip(self._withShortcut(str(base), actionId))
+        self._refreshUndoButtons()
 
     def _markDirty(self) -> None:
         """Ask for an autosave soon (crash recovery, C-13/A-25).
