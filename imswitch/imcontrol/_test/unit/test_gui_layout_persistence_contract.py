@@ -17,10 +17,11 @@ def test_imcon_main_view_exposes_persistable_dock_layout_state():
     assert 'class _LayoutPreservingDockArea(DockArea):' in source
     assert "return {\n            'dock_area': self.dockArea.saveState()," in source
     assert "dockAreaState = state.get('dock_area')" in source
-    assert (
-        "self.dockArea.restoreState(dockAreaState, missing='ignore', extra='bottom')"
-        in source
-    )
+    # Restored through panel_docks, which places docks the saved layout does
+    # not mention by their default placement (test_default_dock_placement).
+    assert 'panel_docks.restoreLayout(self, dockAreaState)' in source
+    docks = (ROOT / 'imswitch' / 'imcommon' / 'view' / 'guitools' / 'docks.py').read_text()
+    assert "area.restoreState(state, missing='ignore', extra='bottom')" in docks
     assert "self.__logger.warning(f'Failed to restore GUI dock layout: {e}')" in source
 
 

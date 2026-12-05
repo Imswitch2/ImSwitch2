@@ -107,3 +107,122 @@ class _DockLabel(DockLabel):
 def titledDock(name: str, **kwargs) -> Dock:
     """Create a standard dock with a Midnight Porcelain title."""
     return Dock(name, label=_DockLabel(name), **kwargs)
+
+
+# --------------------------------------------------------------------------
+# Default placement (see imswitch.imcommon.model.dock_placement)
+# --------------------------------------------------------------------------
+
+def _inArea(area, dock) -> bool:
+    return dock is not None and getattr(dock, 'area', None) is area
+
+
+def _joinedStacks(area) -> dict:
+    """{key: Placement} of the docks in ``area`` that joined a relative's
+    stack rather than their own (see ``placeDock``)."""
+    return area.__dict__.setdefault('_joinedStacks', {})
+
+
+def placeDock(area, docks, key, dock, placementFor, centreKey=None, pending=(),
+              keepCurrentTab=False):
+    """Dock ``dock`` (panel ``key``) into ``area`` where
+    ``dock_placement.chooseAnchor`` puts it among the other docks of
+    ``docks`` ({key: Dock}) that are in ``area`` and not ``pending``.
+
+    ``placementFor(key)`` gives each panel's ``Placement``; ``centreKey`` is
+    the viewer's key. A new tab comes to the front, as pyqtgraph does it,
+    unless ``keepCurrentTab``. Returns (position, anchor dock or None).
+    """
+    import dataclasses
+
+    from imswitch.imcommon.model.dock_placement import chooseAnchor
+
+    joined = _joinedStacks(area)
+    others = {k: d for k, d in docks.items()
+              if k != key and k not in pending and d is not dock and _inArea(area, d)}
+    placed = {k: joined.get(k) or placementFor(k) for k in others if k != centreKey}
+    target = placementFor(key)
+    position, anchorKey = chooseAnchor(target, placed,
+                                       centreKey if centreKey in others else None)
+    anchor = others.get(anchorKey) if anchorKey is not None else None
+    # A panel that joined the tabs of a relative placed elsewhere (by a
+    # setup's own layout) is where that relative is, for the panels after it.
+    joined.pop(key, None)
+    if position in ('above', 'below') and placed[anchorKey].stack != target.stack:
+        joined[key] = dataclasses.replace(placed[anchorKey], tabRank=target.tabRank,
+                                          order=target.order)
+    current = None
+    if keepCurrentTab and position in ('above', 'below') and anchor is not None:
+        container = anchor.container()
+        if container is not None and container.type() == 'tab':
+            current = container.stack.currentWidget()
+        else:
+            current = anchor
+    area.addDock(dock, position, anchor)
+    if current is not None:
+        try:
+            current.raiseDock()
+        except Exception:  # noqa: BLE001 -- cosmetic only
+            pass
+    return position, anchor
+
+
+def placeDocks(area, docks, keys, placementFor, centreKey=None, keepCurrentTab=False):
+    """Place the docks of ``keys`` one by one, in default-layout order."""
+    order = sorted(keys, key=lambda k: placementFor(k).sortKey())
+    pending = set(order)
+    for key in order:
+        pending.discard(key)
+        placeDock(area, docks, key, docks[key], placementFor, centreKey, pending,
+                  keepCurrentTab=keepCurrentTab)
+    return order
+
+
+def raiseFirstTabs(area, docks, placementFor):
+    """Bring the first tab (lowest tab rank) of every tab stack to the front."""
+    stacks = {}
+    for key, dock in docks.items():
+        container = dock.container() if _inArea(area, dock) else None
+        if container is not None and container.type() == 'tab':
+            stacks.setdefault(id(container), []).append(key)
+    for keys in stacks.values():
+        first = min(keys, key=lambda k: placementFor(k).sortKey())
+        try:
+            docks[first].raiseDock()
+        except Exception:  # noqa: BLE001 -- cosmetic only
+            pass
+
+
+def stateDockNames(state) -> set:
+    """Titles of every dock a ``DockArea.saveState()`` mentions."""
+    names = set()
+
+    def walk(node):
+        if not node:
+            return
+        if node[0] == 'dock':
+            names.add(node[1])
+        else:
+            for child in node[1]:
+                walk(child)
+
+    if isinstance(state, dict):
+        walk(state.get('main'))
+        for floating in state.get('float') or ():
+            walk((floating[0] or {}).get('main'))
+    return names
+
+
+def restoreLayout(area, docks, state, placementFor, centreKey=None):
+    """``area.restoreState(state)``, except that docks the saved layout does
+    not mention (panels that came after it was saved) go where the default
+    placement puts them -- as tabs of their stack when it is there -- not in
+    a full-width row under everything, where pyqtgraph puts them. The user's
+    current tab of a stack that gains one stays in front. Returns the keys
+    of those docks."""
+    named = stateDockNames(state)
+    missing = [key for key, dock in docks.items()
+               if getattr(dock, 'area', None) is not None and dock.name() not in named]
+    area.restoreState(state, missing='ignore', extra='bottom')
+    placeDocks(area, docks, missing, placementFor, centreKey, keepCurrentTab=True)
+    return missing
