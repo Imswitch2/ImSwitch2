@@ -314,12 +314,54 @@ Both identity fields default to an empty string (disabled). At startup and
 reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
 If one or both identity fields are set, it requires a unique match of all
 supplied fields (case-insensitive, with surrounding whitespace ignored).
-Missing, ambiguous or unreadable identities produce a warning and use the
-configured list index instead, if supplied. With no fallback index, or if
-opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
-check the log and physical assignment before acquiring data. DCAM may expose a
-bus-specific ID rather than a serial on some models. The fallback policy above
-applies to startup and individual reconnects.
+What happens when the identity does not match:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - Configured
+     - If no single camera matches
+   * - ``cameraModel`` and/or ``cameraSerialNumber``, with ``cameraListIndex``
+     - The camera at the list index is opened (*Camera list index
+       (fallback)*). A model-only selection logs one warning and shows the
+       fallback in Hardware Status. When a **serial number** was configured,
+       the camera at the index may be a different physical camera than the
+       one the setup describes, so ImSwitch warns loudly, see below. The
+       same holds when the driver reports no camera IDs at all: the serial
+       cannot be checked, and the camera at the index is opened with the same
+       warning.
+   * - ``cameraModel`` and/or ``cameraSerialNumber``, no index
+     - The usual mock fallback.
+
+If opening the selected camera fails, the usual mock fallback applies. DCAM
+may expose a bus-specific ID rather than a serial on some models; the
+configured value is compared with whatever the camera reports, with or without
+the ``S/N:`` prefix. These rules apply to startup, to individual reconnects
+and to the shared reconnect of several cameras.
+``scripts/diagnostics/hamamatsu_cam_order.py`` (Windows, with ImSwitch closed)
+prints each connected camera's list index, model and camera ID, which is what
+to put in these fields.
+
+**Warning when the configured serial number is not found.** The detector runs
+(it is neither an error nor a mock), but frames recorded from it may come from
+another physical camera than the one the setup names. This is shown in three
+places:
+
+- The log: one ``WARNING`` line per detector, at start-up and at every
+  reconnect that falls back, naming the detector, the serial (and model) the
+  setup asked for, that it was not found (or that the driver reports no camera
+  IDs, so it could not be checked), the camera opened instead (list index,
+  model and serial as the driver reports them, or "not reported by the
+  driver"), that its frames are recorded under the detector's name, and what to
+  do (check power and cable, or correct ``cameraSerialNumber``).
+- Hardware status and the start-up notice: the detector is listed as
+  *Connected, with a warning* (orange) with the same text, separate from
+  "mock" and "not connected". It stays usable.
+- The recording metadata: ``Detector:<name>:Camera serial`` holds the serial
+  of the camera that was actually opened, ``Configured serial`` the one the
+  setup names, and ``Serial mismatch`` is ``True`` when they differ. See
+  :doc:`../Hdf5datafile`.
 
 With multiple real-intended Hamamatsu detectors configured, Reconnect in
 Hardware Status asks for confirmation and then closes all of their backends,
