@@ -46,6 +46,14 @@ _PANEL_SYMBOLS = {
     'Make RGB': 'improcess/make-rgb', 'Stack/Combine': 'improcess/stack-combine',
     'Split stack': 'improcess/split-stack', 'Crop/Substack': 'improcess/crop-substack',
 }
+_PANEL_SYMBOLS.update({
+    'Timelapse': 'timer', 'Script Runner': 'code', 'Smart Pipeline': 'workflow',
+    'Live Reconstruction': 'improcess/reconstruct', 'Transform Calibration': 'align',
+    'Bead FWHM': 'beads', 'Spot count': 'points', 'Tile spots': 'tiles',
+    'ROI dF/F': 'improcess/roi-stats', 'Region properties': 'improcess/measure-roi',
+    'Pick point': 'crosshair', 'Points in cell mask': 'mask', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
+    'etSTED analysis pipeline': 'donut',
+})
 
 
 def panelIcon(title: str) -> QtGui.QIcon:

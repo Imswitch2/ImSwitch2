@@ -1,0 +1,26 @@
+# Register a drifting time-lapse with a map: every frame against frame 0.
+#
+# The indices of a map are independent, so the only reference they can share
+# is one made before the loop (here frame 0, read by every index). That works
+# while the sample still looks like it did at the start; see
+# drift_running_reference_fold.yaml for the fold that follows it as it changes.
+name: drift-against-first-frame
+schema: 1
+steps:
+  - {step: source, id: raw}
+  - {step: reconstruct, id: view, reconstructor: view-only, inputs: [raw]}
+  - {step: process, id: first, processor: projection, params: {axis: T, mode: max, start: 0, stop: 1},
+     inputs: [view]}
+  - step: map
+    id: registered
+    input: view
+    over: T
+    body:
+      - {step: process, id: pair, processor: stack-combine, params: {mode: stack, axis_label: T},
+         inputs: [first, $item]}
+      - {step: process, id: align, processor: drift-correct,
+         params: {mode: reference, reference_frame: 0, upsample_factor: 20}, inputs: [pair]}
+      - {step: process, id: frame, processor: projection, params: {axis: T, mode: max, start: 1, stop: 2},
+         inputs: [align]}
+    output: frame
+  - {step: save, id: registered_map, input: registered, fmt: tiff}
