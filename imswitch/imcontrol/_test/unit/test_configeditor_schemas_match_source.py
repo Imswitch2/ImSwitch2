@@ -141,11 +141,19 @@ def test_hamamatsu_camera_list_index_narrowing_comes_from_the_override(generated
     override is what makes an object invalid -- and "x" stays valid."""
     schema = json.loads(generated["managers/HamamatsuManager.json"])
     prop = schema["properties"]["cameraListIndex"]
-    assert prop["type"] == ["integer", "string"]
+    assert prop["type"] == ["integer", "string", "null"]
     assert prop["x-imswitch-kind"] == ["integer", "string"]
     validator = jsonschema.Draft202012Validator(schema)
     assert not validator.is_valid({"cameraListIndex": {"a": 1}, "hamamatsu": {}})
     assert validator.is_valid({"cameraListIndex": "x", "hamamatsu": {}})
+    for selectors in ({"cameraListIndex": 0}, {"cameraModel": "A"},
+                      {"cameraSerialNumber": "001"},
+                      {"cameraListIndex": "", "cameraSerialNumber": "001"},
+                      {"cameraListIndex": None, "cameraModel": "A"}):
+        assert validator.is_valid({"hamamatsu": {}, **selectors})
+    for selectors in ({}, {"cameraListIndex": None},
+                      {"cameraListIndex": " ", "cameraModel": "", "cameraSerialNumber": "  "}):
+        assert not validator.is_valid({"hamamatsu": {}, **selectors})
 
 
 def test_generated_schemas_never_narrow_without_an_override(generated):

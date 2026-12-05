@@ -415,6 +415,12 @@ class SettingsWidget(Widget):
         self.detectorList.addItem(f'{detectorModel} ({detectorName})', detectorName)
         self.nextDetectorButton.setVisible(True)
 
+    def updateDetectorLabel(self, detectorName, detectorModel):
+        """Refresh the label without replacing the item or its selection state."""
+        index = self.detectorList.findData(detectorName)
+        if index >= 0:
+            self.detectorList.setItemText(index, f'{detectorModel} ({detectorName})')
+
     def setDisplayedDetector(self, detectorName):
         # Guard: detectorName must exist; otherwise self.stackWidgets[...]
         # and self.trees[...] below would raise KeyError.

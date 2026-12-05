@@ -115,7 +115,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
-    assert report.keys == 289
+    assert report.keys == 291
     assert report.alias_spellings == 9
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -125,7 +125,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # RS232-backed laser. 62 with Lifetime 2.0: SwabianTimeTagger's three
     # channels are read only without a timeTagger block, so the schema no
     # longer requires them. 64 with main's instruments: PM100/PAX serial.
-    assert report.required == 64, ("60 under the guard-aware rule, RS232Manager's port and "
+    assert report.required == 63, ("60 under the guard-aware rule, RS232Manager's port and "
                                    "recv_termination, the step-board positioner's "
                                    "conversionFactor, CoolLED/MPB rs232device, PM100/PAX "
                                    "serial, minus the three Swabian channels")
@@ -137,7 +137,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 212 with main: the instrument managers' optional keys, the seven
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    assert report.optional == 225
+    assert report.optional == 228
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -176,7 +176,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
-    assert (report.docs_agree, report.docs_documented) == (208, 208)
+    assert (report.docs_agree, report.docs_documented) == (210, 210)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -191,7 +191,7 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # with main: the 16 instrument keys read through float()/int()/str() and
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 139
+    assert report.typed_by_code == 142
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys
@@ -313,11 +313,12 @@ def test_hamamatsu_vendor_dict_is_an_object_with_no_sub_keys(extractions):
     assert not any(key.startswith("hamamatsu.") for key in props)
 
 
-def test_camera_list_index_is_a_union_from_the_examples(extractions):
-    """int in some shipped setups, "mock" in others -- so the widget is a text box."""
+def test_camera_list_index_is_optional_in_code(extractions):
+    """The optional blank default is a string; the override keeps the union widget."""
     spec = extractions["HamamatsuManager"].properties["cameraListIndex"]
-    assert spec.kind == [ex.KIND_INTEGER, ex.KIND_STRING]
-    assert spec.constraint is None, "a union from usage is never a constraint"
+    assert spec.required == ex.OPTIONAL
+    assert spec.kind == ex.KIND_STRING
+    assert spec.constraint is None
 
 
 # ── the snapshot ──────────────────────────────────────────────────────────

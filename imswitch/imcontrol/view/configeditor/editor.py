@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path, PurePosixPath
 import glob
-from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint
+from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QPalette, QColor
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model import setupfolder as _setupfolder
@@ -782,11 +782,33 @@ def _schema_for_manager(manager_name: str) -> dict:
     json_schema = _plugin_schema_for_manager(manager_name)
 
     if _schema_module is not None:
-        return _schema_module.materialize_device_schema(
+        schema = _schema_module.materialize_device_schema(
             template=template, json_schema=json_schema,
             kind_schema=_kind_schema_for_manager(manager_name),
         )
+        if _get_category_for_manager(manager_name) == "detectors":
+            _offer_colormaps(schema)
+        return schema
     return copy.deepcopy(template) if template else {}
+
+
+def _offer_colormaps(schema: dict) -> None:
+    """Make a detector's ``colormap`` a drop-down of the colormaps ImSwitch offers.
+
+    The empty choice is ``null`` (the default, ``grayclip``). The list is
+    plain names from ``imcommon``: reading it must not import napari. A value
+    a file holds that is not in the list stays selectable, so opening and
+    saving never changes it.
+    """
+    from imswitch.imcommon.model.colormaps import COLORMAP_NAMES, DEFAULT_LIVE_COLORMAP
+
+    for field in schema.get("top", []):
+        if field.get("key") == "colormap":
+            field["type"] = "select"
+            field["opts"] = [None, *COLORMAP_NAMES]
+            field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
+            field["default"] = None
+            field["nullable"] = True
 
 
 def _kind_schema_for_category(category: str | None) -> dict | None:
@@ -2208,8 +2230,13 @@ class PropertyEditor(QWidget):
     sig_modified = pyqtSignal()               # any change to config settings (widgets, sections)
     sig_show_config = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_identity_provider = runtime_identity_provider
+        self._identity_panel = None
+        self._identity_timer = QTimer(self)
+        self._identity_timer.setInterval(750)
+        self._identity_timer.timeout.connect(self._refresh_detected_identity)
         self.setMinimumWidth(320)
         self._cat = ""
         self._name = ""
@@ -2433,6 +2460,8 @@ class PropertyEditor(QWidget):
 
     def _show_config_view(self):
         """Switch to Config Settings view (hide device form)."""
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._name_lbl.setText("Config Settings")
         self._hdr.setVisible(True)
         self._rename_btn.setVisible(False)
@@ -2512,6 +2541,7 @@ class PropertyEditor(QWidget):
         is_custom = new_mgr == "__custom__"
         self._custom_mgr_edit.setVisible(is_custom)
         if is_custom:
+            self._refresh_detected_identity()
             return  # user types the manager name; rebuild happens on Apply
         if new_mgr and new_mgr != self._device.get("managerName"):
             default = _build_default_device(new_mgr)
@@ -2520,6 +2550,8 @@ class PropertyEditor(QWidget):
             self._rebuild_form()
 
     def _rebuild_form(self):
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._tabs.clear()
         self._field_widgets.clear()
         # What the file had, so Apply can leave alone what it did not have:
@@ -2600,6 +2632,9 @@ class PropertyEditor(QWidget):
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
 
+            if (grp == "Basic" and mgr == "HamamatsuManager"
+                    and self._cat == "detectors" and self._runtime_identity_provider is not None):
+                self._add_detected_identity_row(form)
             scroll.setWidget(inner)
             self._tabs.addTab(scroll, grp)
 
@@ -2629,6 +2664,88 @@ class PropertyEditor(QWidget):
             _make_raw_tab(unknown_props, "raw_prop", "Properties")
         if unknown_top:
             _make_raw_tab(unknown_top, "raw", "Other")
+
+    def _add_detected_identity_row(self, form):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 4, 0, 4)
+        self._identity_label = QLabel()
+        self._identity_label.setTextFormat(Qt.PlainText)
+        self._identity_label.setWordWrap(True)
+        layout.addWidget(self._identity_label)
+        self._identity_import_btn = QPushButton("Use detected identity")
+        self._identity_import_btn.setToolTip(
+            "Populate the model and serial number from the connected camera. "
+            "Review, Apply Changes and Save as usual; the index is retained."
+        )
+        self._identity_import_btn.clicked.connect(self._import_detected_identity)
+        layout.addWidget(self._identity_import_btn)
+        form.addRow(panel)
+        self._identity_panel = panel
+        for key in ("cameraModel", "cameraSerialNumber", "cameraListIndex"):
+            field = self._field_widgets.get(("props", key))
+            if field is not None:
+                field.sig_edited.connect(self._refresh_detected_identity)
+        self._refresh_detected_identity()
+        # Refresh cached data only, never query hardware. The action also
+        # rechecks synchronously before importing, including after confirmation.
+        self._identity_timer.start()
+
+    def _detected_identity_and_updates(self):
+        if (self._identity_panel is None or self._runtime_identity_provider is None
+                or self._mgr_combo.currentData() != "HamamatsuManager"):
+            return None, {}
+        index = self._field_widgets.get(("props", "cameraListIndex"))
+        if index is not None and str(index.get_value()).strip().lower().startswith("mock"):
+            return None, {}
+        model = self._field_widgets.get(("props", "cameraModel"))
+        serial = self._field_widgets.get(("props", "cameraSerialNumber"))
+        if model is None or serial is None or not self._enabled:
+            return None, {}
+        identity = self._runtime_identity_provider(self._cat, self._name, self._setup)
+        if identity is None:
+            return None, {}
+        return identity, identity.config_updates(model.get_value(), serial.get_value())
+
+    def _refresh_detected_identity(self):
+        if self._identity_panel is None:
+            return
+        identity, updates = self._detected_identity_and_updates()
+        self._identity_panel.setVisible(identity is not None)
+        self._identity_import_btn.setEnabled(bool(updates))
+        if identity is not None:
+            serial = identity.serial_number or "Unavailable (not confirmed by DCAM)"
+            self._identity_label.setText(
+                f"Detected model: {identity.model or 'Unavailable'}\n"
+                f"Detected serial number: {serial}"
+            )
+
+    def _import_detected_identity(self):
+        identity, updates = self._detected_identity_and_updates()
+        if not updates:
+            self._refresh_detected_identity()
+            return
+        replacements = []
+        for key, value in updates.items():
+            old = self._field_widgets[("props", key)].get_value()
+            if old is not None and str(old).strip():
+                replacements.append(f"{key}: {old!r} → {value!r}")
+        if replacements:
+            answer = QMessageBox.question(
+                self, "Replace configured camera identity?",
+                "The currently connected camera differs from the entered identity. "
+                "Only proceed if this is the intended physical camera.\n\n"
+                + "\n".join(replacements),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        if self._detected_identity_and_updates() != (identity, updates):
+            self._refresh_detected_identity()
+            return
+        for key, value in updates.items():
+            self._field_widgets[("props", key)].set_imported_text(value)
+        self._refresh_detected_identity()
 
     def _collect_unknown(self, schema: dict):
         """Return (unknown_props dict, unknown_top dict) — fields not covered by schema."""
@@ -2776,6 +2893,13 @@ class PropertyEditor(QWidget):
 
         # Validate required fields
         warnings = []
+        manager_schema = _plugin_schema_for_manager(mgr) or {}
+        if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
+            if not any(v is not None and str(v).strip() for v in (
+                props.get("cameraListIndex"), props.get("cameraModel"),
+                props.get("cameraSerialNumber"),
+            )):
+                warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):
             if f["req"]:
                 v = new_device.get(f["key"]) if f in schema.get("top", []) else props.get(f["key"])
@@ -4615,8 +4739,14 @@ class MainWindow(QMainWindow):
     #: what the session wrote; a standalone run has nothing connected.
     sig_closed = pyqtSignal()
 
-    def __init__(self, start_folder: str = "", parent=None):
+    def __init__(self, start_folder: str = "", parent=None, *,
+                 runtime_setup_path=None, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_setup_path = self._resolved_path(runtime_setup_path) if runtime_setup_path else None
+        self._runtime_identity_provider = runtime_identity_provider
+        self._runtime_documents = {}
+        # A name reused after a structural edit is not proof of physical identity.
+        self._runtime_invalid_names = set()
         self.setWindowTitle("ImSwitch Config Studio")
         from imswitch.imcommon.view.guitools.stylesheet import configEditorIcon
         self.setWindowIcon(configEditorIcon())
@@ -4897,7 +5027,9 @@ class MainWindow(QMainWindow):
         self._editor_source_lbl.setStyleSheet("padding:5px 8px; font-size:8pt;")
         self._editor_source_lbl.setVisible(False)
         editor_lay.addWidget(self._editor_source_lbl)
-        self._editor = PropertyEditor()
+        self._editor = PropertyEditor(runtime_identity_provider=(
+            self._runtime_identity_for_device if self._runtime_identity_provider is not None else None
+        ))
         self._editor.sig_apply.connect(self._on_editor_apply)
         self._editor.sig_rename.connect(self._on_device_rename)
         self._editor.sig_enabled_changed.connect(self._on_device_enabled_changed)
@@ -4956,6 +5088,32 @@ class MainWindow(QMainWindow):
 
     def _pane_path(self, pane: str) -> str:
         return self._compare_path if pane == "compare" else self._path
+
+    def _is_running_setup(self, path):
+        return bool(path and self._runtime_setup_path
+                    and self._resolved_path(path) == self._runtime_setup_path)
+
+    def _remember_runtime_document(self, pane):
+        self._runtime_documents.pop(pane, None)
+        if self._is_running_setup(self._pane_path(pane)):
+            self._runtime_documents[pane] = self._pane_data(pane)
+
+    def _invalidate_runtime_device(self, pane, cat, *names):
+        if cat == "detectors" and self._is_running_setup(self._pane_path(pane)):
+            self._runtime_invalid_names.update(names)
+
+    def _runtime_identity_for_device(self, cat, name, setup):
+        pane = self._editor_pane
+        if (cat != "detectors" or name in self._runtime_invalid_names
+                or self._runtime_identity_provider is None
+                or not self._is_running_setup(self._pane_path(pane))
+                or self._runtime_documents.get(pane) is not setup
+                or self._pane_data(pane) is not setup):
+            return None
+        device, enabled = _locate_device(setup, cat, name)
+        if not enabled or not device or device.get("managerName") != "HamamatsuManager":
+            return None
+        return self._runtime_identity_provider(name)
 
     def _pane_name(self, pane: str) -> str:
         path = self._pane_path(pane)
@@ -5184,6 +5342,7 @@ class MainWindow(QMainWindow):
                 else:
                     with open(self._compare_path, encoding="utf-8") as fh:
                         self._compare_data = json.load(fh)
+                self._remember_runtime_document("compare")
                 self._refresh_comparison_view()
         except Exception:
             self._compare_data = {}
@@ -5221,6 +5380,7 @@ class MainWindow(QMainWindow):
 
         self._compare_data = data
         self._compare_path = path
+        self._remember_runtime_document("compare")
         self._compare_modified = False
         self._compare_pane.set_selected_path(path)
         self._compare_summary.set_selected_path(path)
@@ -5304,6 +5464,7 @@ class MainWindow(QMainWindow):
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
             self._path = path
+            self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
             self._left.select_config_path(path)
@@ -5454,6 +5615,9 @@ class MainWindow(QMainWindow):
                 except Exception:
                     target.rename(source)
                     raise
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             if was_current:
                 self._path = str(target)
             if was_compare:
@@ -5508,6 +5672,9 @@ class MainWindow(QMainWindow):
 
         try:
             source.unlink()
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             self._saved_files.discard(self._resolved_path(source))
             if is_compare:
                 self._compare_path = ""
@@ -5584,6 +5751,9 @@ class MainWindow(QMainWindow):
                     del data_to_write["others"]
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
+            if (state.get("_runtime_setup_path") and self._is_running_setup(path)
+                    and self._runtime_documents.get("primary") is not self._data):
+                self._runtime_invalid_names.update(self._data.get("detectors", {}))
             self._path = path
             # Save As may move the editor to a different setup folder. Refresh
             # that list so the newly written file and its EDITING marker appear
@@ -5683,9 +5853,11 @@ class MainWindow(QMainWindow):
     def _on_editor_apply(self, cat: str, name: str, new_device: dict):
         pane = self._editor_pane if self._compare_mode else "primary"
         data = self._pane_data(pane)
-        _, enabled = _locate_device(data, cat, name)
+        old_device, enabled = _locate_device(data, cat, name)
         if enabled is None:
             enabled = True
+        if not old_device or old_device.get("managerName") != new_device.get("managerName"):
+            self._invalidate_runtime_device(pane, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = new_device
         self._mark_pane_modified(pane)
@@ -5709,6 +5881,7 @@ class MainWindow(QMainWindow):
             return
         section = _device_section(data, cat, enabled=enabled)
         section[new_name] = section.pop(old_name)
+        self._invalidate_runtime_device(pane, cat, old_name, new_name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, new_name)
@@ -5799,6 +5972,7 @@ class MainWindow(QMainWindow):
             QMessageBox.Yes | QMessageBox.No,
         )
         if r == QMessageBox.Yes:
+            self._invalidate_runtime_device(pane, cat, name)
             _remove_device(data, cat, name)
             self._mark_pane_modified(pane)
             self._refresh_pane(pane)
@@ -5835,6 +6009,7 @@ class MainWindow(QMainWindow):
             base = f"{name_signal}_copy{i}"
             i += 1
         section[base] = copy.deepcopy(original)
+        self._invalidate_runtime_device(pane, cat_signal, base)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat_signal, base)
@@ -5890,6 +6065,7 @@ class MainWindow(QMainWindow):
             _remove_device(data, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = copy.deepcopy(device)
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._validate_pane(pane)
@@ -5929,6 +6105,7 @@ class MainWindow(QMainWindow):
                 i += 1
             name = f"{base}_{i}"
         active[name] = device
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, name)

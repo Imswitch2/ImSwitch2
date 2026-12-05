@@ -860,7 +860,24 @@ class ImConMainView(QtWidgets.QMainWindow):
             if widgetKey in undo:
                 self._defaultDockState = undo.pop(widgetKey)
         if widget is not None:
+            self._closeGraphicsViews(widget)
             widget.deleteLater()
+
+    @staticmethod
+    def _closeGraphicsViews(widget):
+        """ Empty the pyqtgraph views of a panel that is about to be deleted.
+
+        Left to Qt, a view's scene is torn down item by item in its own order,
+        and an item asked for its bounds after its ViewBox is gone (an
+        InfiniteLine does that) raises inside the destructor: the process
+        crashes at the next event. Closing the view first clears the scene
+        while every item is still whole. """
+        import pyqtgraph as pg
+        for view in widget.findChildren(pg.GraphicsView):
+            try:
+                view.close()
+            except Exception:
+                pass
 
     def replacePlaceholder(self, widgetKey):
         """ Build the real widget of a panel that waited for its section, in

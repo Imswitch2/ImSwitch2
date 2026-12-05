@@ -43,6 +43,10 @@ manager in this category the consumed ``DetectorInfo`` fields are:
 * ``forFocusLock`` (default ``false``) — read by the base
   ``DetectorManager``; flags the detector as the focus-lock camera.
 
+* ``colormap`` (default ``null``) — read by the Image controller: the napari
+  colormap the detector's live layer starts with (``"red"``, ``"hot"``, …).
+  ``null`` is ``grayclip`` whatever the detector is called.
+
 At least one of ``forAcquisition`` / ``forFocusLock`` MUST be ``true``,
 otherwise the base class raises ``ValueError`` at construction time.
 
@@ -288,7 +292,13 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - Meaning
    * - ``cameraListIndex``
      - int or str
-     - Index of the camera in the DCAM-enumerated list (0-based).  Set to an invalid value (e.g. ``"mock"``) to force the mock fallback.
+     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"mock"`` forces simulation even when an identity is supplied.
+   * - ``cameraModel``
+     - str
+     - Optional exact DCAM model name, e.g. ``"C13440-20CU"``.
+   * - ``cameraSerialNumber``
+     - str
+     - Optional DCAM camera ID/serial number, e.g. ``"001234"`` or ``"S/N: 001234"``. Use a string to preserve leading zeros.
    * - ``hamamatsu``
      - dict
      - Dictionary of DCAM API property name → value pairs applied via ``setPropertyValue`` at startup.
@@ -296,7 +306,45 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - object or null
      - Simulation only (mock camera on a simulated NI-DAQ): the frames show the synthetic sample (cells and beads) under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Without it the mock frames are uniform noise.
 
-``cameraListIndex`` and ``hamamatsu`` are **required**; ``mockSample`` defaults to ``null``.
+``hamamatsu`` is **required**, along with at least one nonempty selector:
+``cameraListIndex``, ``cameraModel`` or ``cameraSerialNumber``.
+The index can be omitted or left blank for identity-only selection;
+``mockSample`` defaults to ``null``.
+Both identity fields default to an empty string (disabled). At startup and
+reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
+If one or both identity fields are set, it requires a unique match of all
+supplied fields (case-insensitive, with surrounding whitespace ignored).
+Missing, ambiguous or unreadable identities produce a warning and use the
+configured list index instead, if supplied. With no fallback index, or if
+opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
+check the log and physical assignment before acquiring data. DCAM may expose a
+bus-specific ID rather than a serial on some models. The fallback policy above
+applies to startup and individual reconnects.
+
+With multiple real-intended Hamamatsu detectors configured, Reconnect in
+Hardware Status asks for confirmation and then closes all of their backends,
+resets DCAM once and restores the current runtime camera settings. Stop live
+acquisition, scans and recording before doing this. Explicit mock cameras are
+excluded. Cameras are assigned uniquely: configured identity first (serial
+before model-only), then the last successfully connected serial remembered
+in memory, then an unclaimed configured index only when no reliable previous
+serial exists. A model-only match must not substitute a different known serial.
+Missing cameras or unresolved conflicts fall back to mock; successful peers
+remain connected. No configuration is written, and acquisition remains stopped.
+Single-real-camera recovery retains the existing individual reconnect path.
+Hardware Status shows the actual connection method, resolved index, model and
+DCAM camera ID (when available), including warnings for index fallback. The
+information is cached on connection/reconnection, not queried by the status UI.
+
+When Config Studio is opened from a running ImSwitch, select the Hamamatsu
+camera in the setup actually loaded by that session. **Use detected identity**
+can populate its model and serial number from the cached connected-camera
+identity. The action retains the list index, asks before replacing nonempty
+identity fields, and does not change the running camera or write to disk.
+Review the fields, use Apply Changes, then Save as usual. Only an explicitly
+serial-labelled DCAM camera ID (``S/N: ...``) is imported as a serial number;
+other camera IDs remain visible in Hardware Status. No unavailable field is
+cleared by the import.
 
 **Low-level dependencies**
 
