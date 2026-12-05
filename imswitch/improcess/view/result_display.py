@@ -73,7 +73,9 @@ class ResultDisplay(Protocol):
 
     def setViewModes(self, viewModes, selectedName=None) -> None:
         """Offer these ``ViewMode`` objects; None or empty restores the defaults.
-        ``selectedName`` is the one to show (the first when it is not offered)."""
+
+        ``selectedName`` names the mode to select; unknown or None selects the first.
+        """
 
     def getViewName(self):
         """Name of the selected view mode."""

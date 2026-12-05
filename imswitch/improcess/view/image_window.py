@@ -680,12 +680,15 @@ class ImageWindow(QtWidgets.QWidget):
     def _identity(result, shape, labels, scales, unit, view_mode=None) -> dict:
         return spatial_identity(result, shape, labels, scales, unit, view_mode)
 
-    def _setViewModesQuietly(self, modes) -> None:
+    def _setViewModesQuietly(self, modes, selectedName=None) -> None:
         self._view_modes = list(modes or [])
         self._modeCombo.blockSignals(True)
         self._modeCombo.clear()
         for mode in self._view_modes:
             self._modeCombo.addItem(mode.name)
+        names = [mode.name for mode in self._view_modes]
+        if selectedName in names:
+            self._modeCombo.setCurrentIndex(names.index(selectedName))
         self._modeCombo.blockSignals(False)
         self._modeCombo.setVisible(len(self._view_modes) > 1)
 
@@ -1280,12 +1283,7 @@ class ImageWindow(QtWidgets.QWidget):
     # ------------------------------------------------------------------
 
     def setViewModes(self, viewModes, selectedName=None) -> None:
-        self._setViewModesQuietly(viewModes)
-        names = [mode.name for mode in self._view_modes]
-        if selectedName in names:
-            self._modeCombo.blockSignals(True)
-            self._modeCombo.setCurrentIndex(names.index(selectedName))
-            self._modeCombo.blockSignals(False)
+        self._setViewModesQuietly(viewModes, selectedName)
 
     def getViewName(self):
         mode = self._currentMode()

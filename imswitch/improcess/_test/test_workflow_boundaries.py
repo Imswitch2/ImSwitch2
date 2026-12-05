@@ -202,8 +202,9 @@ def test_the_editor_document_shows_the_input_without_a_path(registry, tmp_path):
     assert document.interactive and any("from_fiji" in note for note in document.notes)
     step = document.workflow.step("from_fiji")
     assert step.source.path is None
-    # Workflow editor 2.0 (main) shows a path-less source as one to bind at
-    # run time; editor 1.0's steplist._target label no longer exists.
+    from imswitch.improcess.model.workfloweditor.nodes import node_infos
+
+    assert node_infos(document)["from_fiji"].summary == ("bound when run",)
 
 
 def _controller(result):

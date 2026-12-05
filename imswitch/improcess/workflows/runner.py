@@ -388,6 +388,9 @@ def run(
                         # A bound source stands for the recording: its port is the source's.
                         ports = {SOURCE_PORT: ports[DEFAULT_PORT]}
                     for port, result in ports.items():
+                        if isinstance(step, Source) and port == DEFAULT_PORT:
+                            # A bound input source stands under the source port.
+                            port = SOURCE_PORT
                         report.results[f"{step.id}.{port}"] = result
                         report.bound.append(f"{step.id}.{port}")
                     first = next(iter(ports.values()))
