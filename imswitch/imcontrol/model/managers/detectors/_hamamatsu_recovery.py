@@ -18,8 +18,10 @@ def resolve_group(requests, inventory):
     """requests: name -> (model, serial, index, last CameraIdentity).
 
     Resolve globally in priority passes. Conflicting equal-priority claims
-    are quarantined, not assigned in declaration order. Never use an index
-    to replace a known missing serial. Return selections and failure reasons.
+    are quarantined, not assigned in declaration order. A configured serial
+    that is not found falls back to the index, like at start-up (the manager
+    then warns loudly); a serial remembered from the last connection that is
+    not found never does. Return selections and failure reasons.
     """
     identities = [CameraIdentity.from_dcam(*row) for row in inventory]
     available = {c.index for c in identities}
@@ -130,6 +132,7 @@ def recover_group(lifecycle, device_ids):
             for manager in managers.values():
                 manager._retiredCameraBackends.clear()
             inventory = hamamatsu.enumerateCameraIdentities()
+            inventoryHasIds = any(row[2] for row in inventory)
             selections, errors = resolve_group(requests, inventory)
         except Exception as exc:
             # Uninit can succeed even if init then fails. Those handles are
@@ -151,7 +154,7 @@ def recover_group(lifecycle, device_ids):
                 try:
                     if name not in selections:
                         raise RuntimeError(errors.get(name, 'No matching camera'))
-                    manager._openSharedRecoveryCamera(selections[name], replays[name])
+                    manager._openSharedRecoveryCamera(selections[name], replays[name], inventoryHasIds)
                 except Exception as exc:
                     errors[name] = str(exc)
                     mock_ok = manager._installSharedRecoveryMock(replays[name], str(exc))
