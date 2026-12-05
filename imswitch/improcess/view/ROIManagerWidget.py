@@ -217,6 +217,16 @@ class ROIManagerWidget(QtWidgets.QWidget):
     VALUE_COLUMN_CHARS = 8
     MIN_COLUMN_CHARS = 3
 
+    #: Toolbar button (attribute name) for each shortcut action id that has
+    #: one. The keys themselves are not known here: the controller hands over
+    #: the live bindings (see :meth:`setShortcutKeys`) so a rebound key shows.
+    SHORTCUT_BUTTONS = {
+        "roi.add": "captureButton",
+        "roi.delete": "deleteButton",
+        "roi.undo": "undoButton",
+        "roi.redo": "redoButton",
+    }
+
     @property
     def _set(self) -> ROISet:
         """The active set. Assigning to it writes back into the collection."""
@@ -472,6 +482,15 @@ class ROIManagerWidget(QtWidgets.QWidget):
         #: Column labels the user hid from the header's menu. By label, so a
         #: hidden column stays hidden when Set Measurements rebuilds the header.
         self._hiddenColumns: set[str] = set()
+        #: Widths the user dragged, by column label, in pixels. Kept apart from
+        #: the table so a column that is not shown right now (the measurement
+        #: selection changed) keeps its width for when it comes back.
+        self._columnWidths: dict[str, int] = {}
+        #: True while the panel itself resizes or hides columns, so those moves
+        #: are not mistaken for the user's.
+        self._applyingColumns = False
+        #: Key sequence per shortcut action id, for the tooltips.
+        self._shortcutKeys: dict[str, str] = {}
         self.table = QtWidgets.QTableWidget(0, 0)
         self._configureTable()
         self._applyColumns("px")
@@ -867,6 +886,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self._refreshTimer.stop()
         image = self._current_image_2d()
         if image is None:
+            # No measuring, but the ROIs may still have changed.
+            if self._syncSet():
+                self._markDirty()
             self._stats_rows = []
             self._applyColumns("px")
             self._populate_table(None)
@@ -991,6 +1013,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         if rois == self._set.rois:
             return False
         self._set = self._set.with_rois(rois)
+        # The chooser's "(n)" is len(set.rois), so it goes stale the moment
+        # the set does; this is the one place the set changes.
+        self._refreshSetCombo()
         return True
 
     def _applyColumns(self, unit: str) -> None:
@@ -1610,14 +1635,46 @@ class ROIManagerWidget(QtWidgets.QWidget):
         """
         self.undoButton.setEnabled(self._commands.can_undo)
         self.redoButton.setEnabled(self._commands.can_redo)
-        self.undoButton.setToolTip(
+        self.undoButton.setToolTip(self._withShortcut(
             f"Undo {self._commands.undo_label}" if self._commands.can_undo
-            else "Nothing to undo"
-        )
-        self.redoButton.setToolTip(
+            else "Nothing to undo",
+            "roi.undo",
+        ))
+        self.redoButton.setToolTip(self._withShortcut(
             f"Redo {self._commands.redo_label}" if self._commands.can_redo
-            else "Nothing to redo"
-        )
+            else "Nothing to redo",
+            "roi.redo",
+        ))
+
+    def _withShortcut(self, text: str, actionId: str) -> str:
+        key = self._shortcutKeys.get(actionId)
+        return f"{text} ({key})" if key else text
+
+    def setShortcutKeys(self, bindings: dict) -> None:
+        """Show the keyboard shortcuts in the toolbar tooltips.
+
+        ``bindings`` maps shortcut action ids to a key sequence, a list of
+        them (the first is shown) or ``None`` for unbound; ids this panel has
+        no button for are ignored. Call it again after a key is rebound.
+        """
+        keys: dict[str, str] = {}
+        for actionId in self.SHORTCUT_BUTTONS:
+            value = bindings.get(actionId)
+            if isinstance(value, (list, tuple)):
+                value = value[0] if value else None
+            if value:
+                keys[actionId] = str(value)
+        self._shortcutKeys = keys
+        for actionId, attribute in self.SHORTCUT_BUTTONS.items():
+            if actionId in ("roi.undo", "roi.redo"):
+                continue  # their tooltip changes with the history
+            button = getattr(self, attribute)
+            base = button.property("baseToolTip")
+            if base is None:
+                base = button.toolTip()
+                button.setProperty("baseToolTip", base)
+            button.setToolTip(self._withShortcut(str(base), actionId))
+        self._refreshUndoButtons()
 
     def _markDirty(self) -> None:
         """Ask for an autosave soon (crash recovery, C-13/A-25).
@@ -1653,6 +1710,8 @@ class ROIManagerWidget(QtWidgets.QWidget):
                 "show_all": self.showAllCheck.isChecked(),
                 "labels": self.labelsCheck.isChecked(),
                 "associate_slices": self.associateSlicesCheck.isChecked(),
+                "hidden_columns": sorted(self._hiddenColumns),
+                "column_widths": dict(self._columnWidths),
             },
         )
 
@@ -1673,7 +1732,17 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.associateSlicesCheck.setChecked(
             bool(options.get("associate_slices", False))
         )
+        self._hiddenColumns = {
+            str(label) for label in options.get("hidden_columns") or ()
+        }
+        self._columnWidths = {
+            str(label): int(width)
+            for label, width in (options.get("column_widths") or {}).items()
+            if isinstance(width, (int, float)) and width > 0
+        }
         self._loadActiveSet()
+        # The header may already be built, in which case it is not rebuilt.
+        self._sizeColumns()
         if dropped:
             self.summaryLabel.setText(
                 f"{dropped} restored ROI(s) had no stored frame and were "
@@ -1737,10 +1806,18 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.table.setWordWrap(False)
         header.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._headerMenu)
+        header.sectionResized.connect(self._columnResized)
 
     def _sizeColumns(self) -> None:
         """Starting widths and the remembered hidden columns, after the
         header has been rebuilt."""
+        self._applyingColumns = True
+        try:
+            self._sizeColumnsUnguarded()
+        finally:
+            self._applyingColumns = False
+
+    def _sizeColumnsUnguarded(self) -> None:
         header = self.table.horizontalHeader()
         charWidth = self._charWidth()
         # What each header label needs, room for the sort arrow included
@@ -1754,7 +1831,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         }
         for col in range(self.table.columnCount()):
             label = self.table.horizontalHeaderItem(col).text()
-            if label == "Visible":
+            if label in self._columnWidths:
+                header.resizeSection(col, self._columnWidths[label])
+            elif label == "Visible":
                 # Just the label and the checkbox under it.
                 header.resizeSection(col, fitted[col])
             else:
@@ -1789,20 +1868,40 @@ class ROIManagerWidget(QtWidgets.QWidget):
         menu.addAction("Show all columns", self.show_all_columns)
         menu.exec_(self.table.horizontalHeader().mapToGlobal(position))
 
+    def _columnResized(self, col: int, _old: int, new: int) -> None:
+        """Remember a width the user dragged."""
+        if self._applyingColumns or new <= 0 or self.table.isColumnHidden(col):
+            return
+        item = self.table.horizontalHeaderItem(col)
+        if item is None:
+            return
+        self._columnWidths[item.text()] = int(new)
+        self._markDirty()
+
     def set_column_shown(self, label: str, shown: bool) -> None:
-        """Show or hide the column ``label`` (a view setting only)."""
+        """Show or hide the column ``label`` (kept with the panel's state)."""
         if shown:
             self._hiddenColumns.discard(label)
         else:
             self._hiddenColumns.add(label)
         col = self.column_index(label)
         if col >= 0:
-            self.table.setColumnHidden(col, not shown)
+            self._applyingColumns = True
+            try:
+                self.table.setColumnHidden(col, not shown)
+            finally:
+                self._applyingColumns = False
+        self._markDirty()
 
     def show_all_columns(self) -> None:
         self._hiddenColumns.clear()
-        for col in range(self.table.columnCount()):
-            self.table.setColumnHidden(col, False)
+        self._applyingColumns = True
+        try:
+            for col in range(self.table.columnCount()):
+                self.table.setColumnHidden(col, False)
+        finally:
+            self._applyingColumns = False
+        self._markDirty()
 
     def save_set(self) -> None:
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
@@ -1920,6 +2019,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
             self.setsMenu.addAction(text, handler)
 
     def _refreshSetCombo(self) -> None:
+        """Rebuild the chooser; each entry reads "name (number of ROIs)"."""
         self.setCombo.blockSignals(True)
         try:
             self.setCombo.clear()
