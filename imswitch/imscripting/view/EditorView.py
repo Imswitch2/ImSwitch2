@@ -210,7 +210,9 @@ class EditorInstanceView(QtWidgets.QWidget):
         return super().eventFilter(source, event)
 
     def _emitRunSelection(self):
-        text = self.getSelectedText()
+        # Whole lines: a selection started after a line's indentation would
+        # run its first line less indented than the rest.
+        text = self.scintilla.selectedLines()
         if text.strip():
             self.sigRunSelectedClicked.emit(text, self.scintilla.selectionFirstLine())
         else:
@@ -243,6 +245,12 @@ class EditorInstanceView(QtWidgets.QWidget):
     def setText(self, text):
         """ Sets the text in the editor instance. """
         self.scintilla.setText(text)
+
+    def insertCode(self, text):
+        """ Inserts code at the cursor as a paste does: re-indented to the
+        cursor's line. """
+        self.scintilla.insertCode(text)
+        self.scintilla.setFocus()
 
     def setStopping(self, stopping):
         """ Disables the stop button and labels it while a script is being

@@ -87,6 +87,8 @@ Unreleased
 
 **Bug Fixes**
 
+- **Editing a script no longer causes indentation errors.** The Scripting editor (and ImProcess's Python step) indented with tab characters on Enter, Tab, Backspace and Shift+Tab, so editing one of the shipped, space-indented scripts ended in ``TabError``. It now always indents with four spaces, adds a level after a line ending in ``:``, cleans tabs, non-breaking spaces and Windows line ends from pasted text, converts a file indented only with tabs on opening (a file mixing both is reported with line numbers), runs a selection as whole lines, and an ``IndentationError`` in the Output names the line and whether a tab is involved. See :ref:`scripting-editor`.
+
 - **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A

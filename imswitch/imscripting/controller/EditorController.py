@@ -3,7 +3,9 @@ import os
 from imswitch.imcommon.model import dirtools
 from imswitch.imscripting.model import ScriptExecutor, ScriptStore, ScriptEntry, cellAt
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
+from imswitch.imscripting.model.ScriptStore import editorText
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.sourcetext import normalizeNewlines
 from imswitch.imscripting.view import guitools
 from .basecontrollers import ImScrWidgetController
 
@@ -98,13 +100,22 @@ class EditorController(ImScrWidgetController):
         scriptEntry = ScriptEntry.loadFromFile(scriptPath)
         instance = self._widget.addEditor(os.path.basename(scriptPath))
 
+        code, notice = editorText(scriptEntry.code, os.path.basename(scriptPath))
         self.loadingFile = True
         try:
-            instance.setText(scriptEntry.code)
+            instance.setText(code)
         finally:
             self.loadingFile = False
 
         self.scriptStore[instance.getID()] = scriptEntry
+        if code != normalizeNewlines(scriptEntry.code):
+            # Only the tab conversion counts as an edit; line ends are
+            # written as \n on the next save anyway.
+            scriptEntry.unsaved = True
+            self._widget.setEditorName(instance.getID(), f'{self.getScriptName(instance.getID())}*')
+        if notice:
+            self.__logger.warning(notice)
+            self._commChannel.sigOutputAppended.emit(notice + '\n')
 
     def saveFile(self):
         """ Saves the current file. If it's not already saved to a file, the

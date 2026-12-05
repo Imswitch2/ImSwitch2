@@ -90,6 +90,39 @@ run a step at a time, and it reads only the scripting API, so every line in
 it is one you could have written. ``api.imcontrol.getRecordingSettings()``
 is what it reads of the Recording widget.
 
+.. _scripting-editor:
+
+Editing scripts
+===============
+
+The editor indents the way Python's style guide (PEP 8) asks: **four spaces
+per level, never a tab character**. Python refuses a file in which some
+lines are indented with tabs and others with spaces (``TabError``), so:
+
+* **Tab** inserts spaces up to the next level; with several lines selected
+  it indents them all. **Shift+Tab** takes the line (or the selected lines)
+  one level left, wherever the cursor is; **Backspace** in the indentation
+  removes a whole level.
+* **Enter** starts the new line at the indentation of the statement above,
+  one level deeper after a line ending in ``:`` (``if``, ``for``, ``def``,
+  ``with``) or inside an unclosed bracket. A statement spread over several
+  lines counts from its first line.
+* **Pasting** turns tabs in the indentation into spaces, non-breaking
+  spaces (common in code copied from web pages) into ordinary ones, and
+  Windows line ends into ``\n``. Several lines pasted on an indented empty
+  line keep their indentation relative to each other and move to the
+  cursor's level.
+* **Opening a file** with Windows line ends shows it with ``\n`` (saved
+  that way). A file indented with tabs only is converted to four spaces per
+  tab, the Output says so and the tab shows the file as changed; save to
+  keep it. A file that mixes tabs and spaces is left as it is and the Output
+  names a line of each kind, to be fixed by hand.
+* **Run selection** runs whole lines, even when the selection starts after
+  a line's indentation; a selection or cell whose lines are all indented
+  (code from inside a loop) is shifted left before it runs.
+* When a script fails with ``IndentationError`` or ``TabError``, the Output
+  adds a line that names the line and says whether a tab is involved.
+
 Threading model and waiting for events
 ======================================
 
