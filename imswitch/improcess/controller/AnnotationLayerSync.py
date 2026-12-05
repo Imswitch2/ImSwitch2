@@ -40,6 +40,7 @@ from imswitch.improcess.model.annotations import (
     RECTANGLE,
     SCALEBAR,
     TEXT,
+    DEFAULT_SCALEBAR_THICKNESS_PT,
     Annotation,
     AnnotationSet,
     AnnotationStyle,
@@ -125,6 +126,8 @@ class AnnotationLayerSync:
         self._schedule = schedule or (lambda fn: fn())
         self.annotations: AnnotationSet | None = None
         self.default_style = AnnotationStyle()
+        #: Thickness (pt) of the next scale bar.
+        self.default_scalebar_thickness_pt = DEFAULT_SCALEBAR_THICKNESS_PT
         self.pending_kind = LINE
         self.plane_mode = PLANE_ALL
         self._items = None
@@ -494,7 +497,8 @@ class AnnotationLayerSync:
                 length = _round_significant(abs(points[1][1] - points[0][1]), SCALEBAR_DRAWN_DIGITS)
                 if length <= 0:
                     return None
-                return Annotation(SCALEBAR, [left], style, plane=plane, length=length)
+                return Annotation(SCALEBAR, [left], style, plane=plane, length=length,
+                                  thickness_pt=self.default_scalebar_thickness_pt)
             kind = ARROW if self.pending_kind == ARROW else LINE
             return Annotation(kind, points[:2], style, plane=plane)
         if shape_type in ("path", "polyline"):
@@ -634,7 +638,8 @@ class AnnotationLayerSync:
         plane = self.plane() if self.plane_mode == PLANE_THIS else None
         margin = width * DUPLICATE_OFFSET_FRACTION * 2
         return self.add(Annotation(SCALEBAR, [(y1 - margin, x1 - margin - length)],
-                                   copy.deepcopy(self.default_style), plane=plane, length=length))
+                                   copy.deepcopy(self.default_style), plane=plane, length=length,
+                                   thickness_pt=self.default_scalebar_thickness_pt))
 
     def remove(self, ids) -> None:
         ids = set(ids)

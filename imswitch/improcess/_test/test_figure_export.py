@@ -137,6 +137,15 @@ def test_placed_scale_bar_annotation_is_exact():
     assert float(rect.get("x")) == pytest.approx((1.0 / PIXEL_UM + 0.5) * PT_PER_PX)
 
 
+def test_placed_scale_bar_height_is_its_own_thickness():
+    # a thick line width does not make a thick bar: the bar's thickness decides
+    thin = Annotation(SCALEBAR, [(8.0, 1.0)], AnnotationStyle(line_width_pt=6.0), length=3.0,
+                      thickness_pt=2.0)
+    thick = Annotation(SCALEBAR, [(4.0, 1.0)], length=3.0, thickness_pt=9.0)
+    rects = _root(_spec(annotations=[thin, thick])).findall(f".//{SVG}g[@id='annotations']/{SVG}rect")
+    assert [float(r.get("height")) for r in rects] == [pytest.approx(2.0), pytest.approx(9.0)]
+
+
 def test_automatic_scale_bar_is_a_nice_length():
     assert nice_length(3.7) == 2.0
     assert nice_length(10.0) == 10.0

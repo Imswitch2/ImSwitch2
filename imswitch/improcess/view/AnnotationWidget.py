@@ -34,6 +34,8 @@ from imswitch.improcess.model.annotations import (
     LINE,
     POLYLINE,
     RECTANGLE,
+    MAX_SCALEBAR_THICKNESS_PT,
+    MIN_SCALEBAR_THICKNESS_PT,
     SCALEBAR,
     TEXT,
     AnnotationSet,
@@ -54,9 +56,6 @@ STYLE_DECIMALS = 1
 PERCENT = 100
 LIST_MIN_HEIGHT_PX = 120
 JSON_FILTER = "Annotations (*.json)"
-#: A scale bar is this many times thicker than the line width set for it
-#: (the defaults: 1.5 pt lines, 3 pt bars).
-SCALEBAR_THICKNESS_PER_LINE_WIDTH = 2.0
 COLOR_SWATCH_PX = 10
 #: Space before a style-bar label, so it reads with its own box.
 LABEL_GAP_PX = 4
@@ -141,6 +140,10 @@ class AnnotationWidget(QtWidgets.QWidget):
         self.colorButton.setToolTip("Colour of the next item and of the selected items")
         self.lineWidthSpin = _spin(MIN_LINE_WIDTH_PT, MAX_LINE_WIDTH_PT, style.line_width_pt,
                                    " pt", "Line width in the exported figure")
+        self.barThicknessSpin = _spin(
+            MIN_SCALEBAR_THICKNESS_PT, MAX_SCALEBAR_THICKNESS_PT,
+            self.sync.default_scalebar_thickness_pt, " pt",
+            "Thickness of a scale bar in the exported figure (selected bar and next ones)")
         self.fontSpin = _spin(MIN_FONT_PT, MAX_FONT_PT, style.font_size_pt, " pt",
                               "Font size in the exported figure")
         self.fillCheck = QtWidgets.QCheckBox("Fill")
@@ -164,13 +167,18 @@ class AnnotationWidget(QtWidgets.QWidget):
         fontLabel.setBuddy(self.fontSpin)
         for label in (lineLabel, fontLabel):
             label.setContentsMargins(LABEL_GAP_PX, 0, 0, 0)
+        barLabel = QtWidgets.QLabel("Bar")
+        barLabel.setBuddy(self.barThicknessSpin)
+        barLabel.setContentsMargins(LABEL_GAP_PX, 0, 0, 0)
         styleRow.addWidget(toolGroup(self.colorButton, lineLabel, self.lineWidthSpin,
                                      fontLabel, self.fontSpin, parent=self))
+        styleRow.addWidget(toolGroup(barLabel, self.barThicknessSpin, parent=self))
         styleRow.addWidget(toolGroup(self.fillCheck, self.fillOpacitySpin, self.planeCombo, parent=self))
         layout.addLayout(styleRow)
         self.colorButton.sigColorChanged.connect(lambda c: self._styleChanged(color=c))
         self.lineWidthSpin.valueChanged.connect(lambda v: self._styleChanged(line_width_pt=float(v)))
         self.fontSpin.valueChanged.connect(lambda v: self._styleChanged(font_size_pt=float(v)))
+        self.barThicknessSpin.valueChanged.connect(self._barThicknessChanged)
         self.fillCheck.toggled.connect(lambda v: self._styleChanged(fill=bool(v)))
         self.fillCheck.toggled.connect(self.fillOpacitySpin.setEnabled)
         self.fillOpacitySpin.setEnabled(style.fill)
@@ -335,10 +343,17 @@ class AnnotationWidget(QtWidgets.QWidget):
             setattr(style, key, value)
         ids = self.selectedIds()
         if ids:
-            if "line_width_pt" in changes:
-                # A selected scale bar takes the width as its thickness.
-                changes = {**changes, "thickness_pt": changes["line_width_pt"] * SCALEBAR_THICKNESS_PER_LINE_WIDTH}
             self.sync.apply_style(ids, **changes)
+
+    def _barThicknessChanged(self, value) -> None:
+        """The thickness of the selected scale bars, and of the next one."""
+        self.sync.default_scalebar_thickness_pt = float(value)
+        annotations = self.sync.annotations
+        ids = [item_id for item_id in self.selectedIds()
+               if annotations is not None and annotations.find(item_id) is not None
+               and annotations.find(item_id).kind == SCALEBAR]
+        if ids:
+            self.sync.apply_style(ids, thickness_pt=float(value))
 
     def _planeModeChanged(self, _index=None) -> None:
         self.sync.plane_mode = str(self.planeCombo.currentData())
@@ -447,6 +462,11 @@ class AnnotationWidget(QtWidgets.QWidget):
 
     def _updateEditField(self) -> None:
         item = self._selectedItem()
+        if item is not None and item.kind == SCALEBAR:
+            # Show the selected bar's own thickness without editing it.
+            blocked = self.barThicknessSpin.blockSignals(True)
+            self.barThicknessSpin.setValue(float(item.thickness_pt))
+            self.barThicknessSpin.blockSignals(blocked)
         editable = item is not None and item.kind in (TEXT, SCALEBAR)
         self.editField.setEnabled(editable)
         if not editable:

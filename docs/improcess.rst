@@ -1872,7 +1872,9 @@ at the bottom right of the view; type another length in the box below the
 list, or drag its end), then **Undo** and **Redo**.
 
 The style bar sets the colour, line width and font size (both in points of
-the exported figure), fill and fill opacity, and whether new items are shown
+the exported figure), the thickness of scale bars (*Bar*, also in points: it
+changes the selected scale bar and is the thickness of the next one), fill and
+fill opacity, and whether new items are shown
 on **all planes** of a stack (the default, so nothing disappears when a
 slider moves) or on **this plane** only. A change applies to the next item
 and to the items selected in the list.
@@ -1903,8 +1905,10 @@ Where annotations are kept
 
 Annotations belong to a result. Saving the result writes them beside the
 pixels (an ``improcess_annotations`` attribute of HDF5 and Zarr files, and
-in the description of a TIFF), and opening an HDF5 or Zarr file again brings
-them back; the TIFF reader does not read them back yet. They are not recorded
+in the description of a TIFF), and opening the file again brings them back.
+A TIFF from another program has none, and a TIFF whose annotation block is
+damaged opens without them (the log says so once); the image always loads.
+They are not recorded
 in the result's provenance, since they do not change the data. A result made
 by a processor does not inherit them; when another loaded result on the same
 pixel grid has annotations and the selected one has none, the panel offers to
@@ -1919,7 +1923,7 @@ colours are computed from the annotation model. The on-screen view is an
 editing aid and approximates some of it, because napari's Shapes layer cannot
 draw it exactly:
 
-- line widths and font sizes are shown as if the image were printed 85 mm
+- line widths, scale-bar thickness and font sizes are shown as if the image were printed 85 mm
   wide, so they look thinner or thicker than in a figure of another size;
 - napari draws all text of a layer at one size (the largest text
   annotation's), centred on a faint box that is what you drag;
