@@ -1509,7 +1509,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
         # get_processor now raises KeyError with helpful diagnostic if not found
         processor = get_registry().get_processor(processor_id)
-        return ResultProcessorWidget(processor)
+        # The viewer is what a Preview computes on and draws in; panels of
+        # processors that do not offer one ignore it.
+        return ResultProcessorWidget(
+            processor, napariViewer=self.reconstructionWidget.napariViewer
+        )
 
     def getRuntimeAnalysisWidget(self, tool_id: str):
         attr_name = self._runtimeAnalysisToolAttributes().get(tool_id)
