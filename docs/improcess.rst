@@ -125,13 +125,14 @@ five always-visible toolbars — *File tools*, *Image*, *Image operations*,
 of the active reconstructor.
 
 The **File** menu loads data (*Quick load data…*, *Virtual load data…*),
-saves results (see :ref:`improcess-saving`), and exports and runs workflows
+saves results (see :ref:`improcess-saving`), exports the displayed image as a
+figure (*Export figure…*, see :ref:`improcess-figures`), and exports and runs workflows
 (*Export workflow of current result…*, *Run workflow…*, *Run workflow on
 selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load and *Save reconstruction…*.
+toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
@@ -1603,6 +1604,122 @@ The usual workflow is:
 The same functionality is available as registered processors:
 ``multicolor-registration`` extracts and optionally saves the transform, while
 ``multicolor-apply`` applies a saved HDF5 transform to later data.
+
+.. _improcess-figures:
+
+Annotations and figure export
+=============================
+
+Two tools turn the displayed result into a figure: the **Annotations**
+panel adds text, arrows, shapes and scale bars, and the **Export figure**
+dialog writes what the viewer shows — with its overlays and annotations — as
+SVG, PDF, PNG or TIFF.
+
+Exporting a figure
+------------------
+
+*File → Export figure…* (also on the *File tools* toolbar, and as the last
+button of the Annotations panel) opens a small dialog with a live preview:
+
+- **Format** — *SVG* and *PDF* are vector figures: the image is embedded as a
+  bitmap with one bitmap pixel per image pixel (no resampling), and text,
+  shapes, the scale bar, channel names and the colour bar are vector
+  elements; text stays text, with its size in points. *PNG* and *TIFF* are
+  images at the chosen resolution.
+- **Size** — *Width* is the printed width of the image in mm (85 mm, a
+  journal column, by default) at the given **Resolution** (DPI); *Pixel
+  scale* makes each image pixel N output pixels at that DPI. Font sizes and
+  line widths are in points, so they keep their printed size whatever the
+  image size.
+- **Area** — the whole image or only the part visible in the viewer.
+- **Background** — black, white or transparent, behind the colour bar and
+  its labels (the image itself is drawn on black, as in the viewer).
+- **Include** — overlays (visible label masks, ROI outlines, points layers),
+  annotations, a scale bar, the channel names in their colours, and a colour
+  bar (for a single-channel image).
+- **Scale bar** — automatic (the largest 1-2-5 length up to a fifth of the
+  image width) or a given length, its corner, colour, thickness and font
+  size, with or without its label.
+
+The figure's scale bar is its own; napari's scale bar toggle in the viewer is
+not changed by it.
+
+What the figure shows is read from the viewer: for every visible image layer
+the plane on screen (the current slider positions), its colormap, contrast
+limits, gamma, opacity and blending. The colours are those of the viewer —
+napari's colormaps are copied exactly and channels blended with *additive*
+blending are summed and clipped as on screen. The first visible image is the
+reference grid; a layer on another grid is resampled onto it (nearest
+pixel), and rotated or sheared layers are not supported. The dialog works on
+a 2-D view; switch a 3-D view back to 2-D to export.
+
+Annotating
+----------
+
+*Tools → Visualization → Annotations* opens the panel for the selected
+result. Its toolbar holds the tools: **Select** (move, resize and select with
+napari's own tools), **Text** (adds a label in the middle of the view;
+type its text in the *Text* box below the list), **Arrow** (drag from the
+tail to the tip), **Line**, **Rectangle**, **Ellipse**, **Freehand** (hold
+the mouse button and drag) and **Scale bar** (places a bar of a round length
+at the bottom right of the view; type another length in the box below the
+list, or drag its end), then **Undo** and **Redo**.
+
+The style bar sets the colour, line width and font size (both in points of
+the exported figure), fill and fill opacity, and whether new items are shown
+on **all planes** of a stack (the default, so nothing disappears when a
+slider moves) or on **this plane** only. A change applies to the next item
+and to the items selected in the list.
+
+The list shows every item, the one drawn on top first, with its colour and
+the planes it is shown on (*All planes* or e.g. *Z=3*). Tick or untick an item
+to show or hide it; selecting rows selects the shapes in the viewer and the
+other way round. Below the list are *Duplicate*, *Move up* / *Move down*
+(drawing order), *Plane* (switch between this plane and all planes),
+*Delete*, *Clear all* (Undo brings the items back), *Save annotations…* and
+*Load annotations…* (a JSON file, to reuse a set on another image) and
+*Export figure…*.
+
+Annotations are positioned in the **physical units** of the result (its
+``scale_unit``, e.g. µm), or in pixels when the result has no calibration;
+the status line says which. A set loaded onto another image is converted:
+exactly between metric units (nm, µm, mm), and through the pixel size when
+one side is in pixels. Annotations belong to the two axes they were drawn on
+(normally Y and X); in a side view they are hidden until the view is back.
+
+Annotations are not ROIs. They live on their own *Annotations* layer (and a
+locked *Annotation details* layer for arrowheads and scale-bar labels), never
+on the ROI tool layer; the ROI manager does not list them and no measurement
+sees them.
+
+Where annotations are kept
+--------------------------
+
+Annotations belong to a result. Saving the result writes them beside the
+pixels (an ``improcess_annotations`` attribute of HDF5 and Zarr files, and
+in the description of a TIFF), and opening an HDF5 or Zarr file again brings
+them back; the TIFF reader does not read them back yet. They are not recorded
+in the result's provenance, since they do not change the data. A result made
+by a processor does not inherit them; when another loaded result on the same
+pixel grid has annotations and the selected one has none, the panel offers to
+copy them.
+
+Exact in the export, approximate on screen
+------------------------------------------
+
+The export is exact: positions, lengths (the scale bar is drawn at exactly
+its length), line widths and font sizes in points, arrowheads, fills and
+colours are computed from the annotation model. The on-screen view is an
+editing aid and approximates some of it, because napari's Shapes layer cannot
+draw it exactly:
+
+- line widths and font sizes are shown as if the image were printed 85 mm
+  wide, so they look thinner or thicker than in a figure of another size;
+- napari draws all text of a layer at one size (the largest text
+  annotation's), centred on a faint box that is what you drag;
+- arrowheads and scale-bar labels are drawn on the locked *Annotation
+  details* layer and scale with the zoom;
+- napari's own scale bar and the placed or exported scale bars are separate.
 
 .. _improcess-python-step:
 
