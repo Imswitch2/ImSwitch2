@@ -63,6 +63,11 @@ DEFAULT_LINE_WIDTH_PT = 1.5
 DEFAULT_FONT_SIZE_PT = 10.0
 DEFAULT_FILL_OPACITY = 0.3
 DEFAULT_SCALEBAR_THICKNESS_PT = 3.0
+#: Before a scale bar had a thickness of its own it was this many times its
+#: line width; a file saved without the field loads with that value.
+LEGACY_SCALEBAR_THICKNESS_PER_LINE_WIDTH = 2.0
+MIN_SCALEBAR_THICKNESS_PT = 0.25
+MAX_SCALEBAR_THICKNESS_PT = 40.0
 
 #: Metres per unit, for exact conversion between metric units.
 _METRES_PER_UNIT = {
@@ -161,6 +166,8 @@ class Annotation:
         known = {key: data[key] for key in cls.__dataclass_fields__ if key in data and key != "style"}
         if "id" not in known or not known["id"]:
             known["id"] = new_id()
+        if known.get("kind") == SCALEBAR and "thickness_pt" not in known:
+            known["thickness_pt"] = style.line_width_pt * LEGACY_SCALEBAR_THICKNESS_PER_LINE_WIDTH
         return cls(style=style, **known)
 
     def duplicate(self, offset: tuple[float, float] = (0.0, 0.0)) -> "Annotation":

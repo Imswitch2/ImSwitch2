@@ -56,6 +56,25 @@ def test_json_round_trip_keeps_everything():
     assert restored.items[6].length == 5.0
 
 
+def test_scale_bar_thickness_is_its_own_and_survives_json():
+    bar = Annotation(SCALEBAR, [(1.0, 1.0)], AnnotationStyle(line_width_pt=2.0), length=4.0,
+                     thickness_pt=7.5)
+    restored = Annotation.from_dict(json.loads(json.dumps(bar.to_dict())))
+    assert restored.thickness_pt == 7.5
+
+
+def test_a_scale_bar_saved_without_thickness_gets_twice_its_line_width():
+    from imswitch.improcess.model.annotations import LEGACY_SCALEBAR_THICKNESS_PER_LINE_WIDTH
+
+    data = Annotation(SCALEBAR, [(1.0, 1.0)], AnnotationStyle(line_width_pt=2.5), length=4.0).to_dict()
+    del data["thickness_pt"]
+    old = Annotation.from_dict(data)
+    assert old.thickness_pt == 2.5 * LEGACY_SCALEBAR_THICKNESS_PER_LINE_WIDTH == 5.0
+    # a bar that does carry the field keeps it, whatever its line width
+    data["thickness_pt"] = 1.0
+    assert Annotation.from_dict(data).thickness_pt == 1.0
+
+
 def test_unknown_schema_is_refused():
     with pytest.raises(ValueError):
         AnnotationSet.from_dict({"schema": "something else", "items": []})
@@ -356,6 +375,26 @@ def test_panel_scale_bar_length_edit(panel):
     widget.editField.setText("2.5")
     widget._applyEdit()
     assert bar.length == 2.5
+
+
+def test_panel_scale_bar_thickness_is_separate_from_line_width(panel):
+    from imswitch.improcess.model.annotations import DEFAULT_SCALEBAR_THICKNESS_PT
+
+    viewer, widget, result = panel
+    widget.toolButtons[SCALEBAR].click()
+    bar = annotations_of(result).items[0]
+    assert bar.thickness_pt == DEFAULT_SCALEBAR_THICKNESS_PT
+    widget.lineWidthSpin.setValue(6.0)
+    assert bar.thickness_pt == DEFAULT_SCALEBAR_THICKNESS_PT  # the line width no longer moves it
+    widget.barThicknessSpin.setValue(8.0)
+    assert bar.thickness_pt == 8.0
+    # the next bar starts from the value last set
+    widget.toolButtons[SCALEBAR].click()
+    assert annotations_of(result).items[-1].thickness_pt == 8.0
+    # selecting a bar shows its own thickness
+    bar.thickness_pt = 5.0
+    widget._selectRows([bar.id])
+    assert widget.barThicknessSpin.value() == 5.0
 
 
 def test_panel_style_applies_to_selection_and_defaults(panel):
