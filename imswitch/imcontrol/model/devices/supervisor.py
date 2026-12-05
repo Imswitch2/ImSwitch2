@@ -201,6 +201,7 @@ def resolveDeviceStatus(device_id: DeviceId, manager) -> DeviceStatus:
             summary=summary,
             details=details,
             failure_kind=failure_kind,
+            warning=manager.connectionStatusWarning,
         )
 
     provider = getattr(type(manager), "getDeviceStatus", None)
@@ -619,6 +620,7 @@ class DeviceSupervisor:
             failure_kind=selected.failure_kind,
             manager_names=managers,
             components=components,
+            warning=next((s.warning for s in [selected, *health_sources] if s.warning), None),
         )
 
     @staticmethod
@@ -631,6 +633,7 @@ class DeviceSupervisor:
             summary=status.summary,
             details=status.details,
             failure_kind=status.failure_kind,
+            warning=status.warning,
         )
 
     @staticmethod

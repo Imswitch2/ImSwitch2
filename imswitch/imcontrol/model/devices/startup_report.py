@@ -17,7 +17,9 @@ class StartupIssue:
     name: str
     category: str
     #: ``"not connected"`` (absent or failed, nothing stands in for it) or
-    #: ``"mock"`` (the real device failed and a simulation stands in for it).
+    #: ``"mock"`` (the real device failed and a simulation stands in for it) or
+    #: ``"warning"`` (the device runs, but with a fact the user must know,
+    #: e.g. a Hamamatsu camera opened by list index instead of its serial).
     state: str
     summary: str
     details: str | None = None
@@ -34,7 +36,8 @@ class StartupIssue:
 
 
 def startupIssues(statuses) -> tuple[StartupIssue, ...]:
-    """The devices among ``statuses`` (``HardwareStatus`` objects) that failed.
+    """The devices among ``statuses`` (``HardwareStatus`` objects) that failed
+    or run with a warning.
 
     Left out: a configured mock (the setup asked for it) and a transient
     device that is absent by declaration -- neither is a failure.
@@ -45,7 +48,17 @@ def startupIssues(statuses) -> tuple[StartupIssue, ...]:
         connection = status.connection
         failed = connection in (
             DeviceConnectionState.ERROR, DeviceConnectionState.DISCONNECTED)
-        if mode is DeviceRuntimeMode.ABSENT or not failed:
+        warning = getattr(status, "warning", None)
+        if mode is DeviceRuntimeMode.ABSENT or (not failed and not warning):
+            continue
+        if not failed:
+            # Running (real, usable) but not as the setup declared it.
+            issues.append(StartupIssue(
+                name=status.name,
+                category=str(getattr(status.category, "value", status.category)),
+                state="warning",
+                summary=" ".join(warning.split()),
+            ))
             continue
         issues.append(StartupIssue(
             name=status.name,
@@ -54,7 +67,8 @@ def startupIssues(statuses) -> tuple[StartupIssue, ...]:
             summary=status.summary or "",
             details=status.details,
         ))
-    return tuple(sorted(issues, key=lambda issue: (issue.state, issue.name.casefold())))
+    order = {"mock": 0, "not connected": 1, "warning": 2}
+    return tuple(sorted(issues, key=lambda issue: (order[issue.state], issue.name.casefold())))
 
 
 def formatStartupReport(issues) -> str:
@@ -68,6 +82,7 @@ def startupNoticeText(issues) -> str:
         return ""
     absent = [i for i in issues if i.state == "not connected"]
     mocked = [i for i in issues if i.state == "mock"]
+    warned = [i for i in issues if i.state == "warning"]
     parts = []
     if absent:
         parts.append(f"{len(absent)} device{'s' if len(absent) != 1 else ''} not connected")
@@ -75,4 +90,7 @@ def startupNoticeText(issues) -> str:
         parts.append(
             f"{len(mocked)} running on a MOCK instead of the real device"
             if len(mocked) != 1 else "1 running on a MOCK instead of the real device")
+    if warned:
+        parts.append(
+            f"{len(warned)} running with a WARNING ({', '.join(i.name for i in warned)})")
     return "Hardware: " + ", ".join(parts) + ". Reconnect from Hardware → Hardware status."
