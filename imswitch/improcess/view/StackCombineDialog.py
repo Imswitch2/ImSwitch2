@@ -179,8 +179,13 @@ class StackCombineDialog(QtWidgets.QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        # The heading wraps rather than setting the dialog's minimum width
+        # (on one line it is nearly as wide as a narrow dock).
+        heading = QtWidgets.QLabel("Inputs (checked, in output order):")
+        heading.setWordWrap(True)
+
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(QtWidgets.QLabel("Inputs (checked, in output order):"))
+        layout.addWidget(heading)
         layout.addWidget(self.inputWidget)
         layout.addLayout(form)
         layout.addWidget(self.planLabel)

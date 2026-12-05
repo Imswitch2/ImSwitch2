@@ -691,7 +691,6 @@ Unreleased
   tooltip, and *Use the file's values*). The SMLM panel now shows the pixel
   size a run will use (**Pixel size used**), from the same function the run
   calls.
-
 - **ImProcess workflows: a parameter written in the file always wins.**  A
   MoNaLISA (or lattice) step that wrote ``pixel_size_nm: 77.0`` -- the
   default -- was silently given the input's voxel size (200 nm after a

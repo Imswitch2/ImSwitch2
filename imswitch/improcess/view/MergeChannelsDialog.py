@@ -57,8 +57,14 @@ class MergeChannelsDialog(QtWidgets.QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        # The heading wraps rather than setting the dialog's minimum width:
+        # on one line it alone is about as wide as a narrow dock, and wider
+        # than that with a wider system font.
+        heading = QtWidgets.QLabel("Channels (checked, in channel order):")
+        heading.setWordWrap(True)
+
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(QtWidgets.QLabel("Channels (checked, in channel order):"))
+        layout.addWidget(heading)
         layout.addWidget(self.inputWidget)
         layout.addLayout(form)
         layout.addWidget(self.statusLabel)

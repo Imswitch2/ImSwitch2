@@ -54,8 +54,10 @@ def records_from_csv(text: str) -> tuple[list[str], list[dict]]:
     return columns, records
 
 
-#: The shortest a column-choice drop-down may get, in characters.
-COMBO_MIN_CHARS = 6
+#: The shortest a column-choice drop-down may get, in characters. Two of them
+#: share a row, so each character here counts twice in the panel's minimum
+#: width; five keeps that row inside a narrow dock with a wider font too.
+COMBO_MIN_CHARS = 5
 
 #: Margins around the panel's content, in pixels (left, top, right, bottom).
 PANEL_MARGINS = (4, 4, 4, 4)

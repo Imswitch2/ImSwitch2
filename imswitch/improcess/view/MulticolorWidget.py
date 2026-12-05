@@ -33,6 +33,7 @@ from imswitch.improcess.processors.multicolor_apply import MulticolorApplyResult
 from imswitch.improcess.processors.multicolor_registration import (
     MulticolorRegistrationResult,
 )
+from imswitch.improcess.view.compact_buttons import iconButton
 
 
 #: Outer margin and spacing of the panel, in pixels.
@@ -186,7 +187,9 @@ class MulticolorWidget(QtWidgets.QWidget):
         )
         self.loadButton = QtWidgets.QPushButton("Load", icon=instrumentIcon('open-folder'))
         self.applyButton = QtWidgets.QPushButton("Apply", icon=instrumentIcon('apply'))
-        self.saveCurrentButton = QtWidgets.QPushButton("Save Current", icon=instrumentIcon('save'))
+        # "Save", paired with "Load": the tooltip says it is the current
+        # alignment. The longer label made its grid column the widest one.
+        self.saveCurrentButton = QtWidgets.QPushButton("Save", icon=instrumentIcon('save'))
 
         self.summaryLabel = QtWidgets.QLabel("Run registration or load an alignment.")
         self.summaryLabel.setWordWrap(True)
@@ -212,11 +215,13 @@ class MulticolorWidget(QtWidgets.QWidget):
         split_row.addWidget(self.axisCombo)
         split_row.addStretch()
 
-        for combo in (self.axisCombo, self.modeCombo):
-            combo.setSizeAdjustPolicy(
-                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
-            )
-            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
+        # The axis combo only ever says X, Y or Z: sized to that, not to the
+        # mode names, so the Slices row stays well inside a narrow dock.
+        self.axisCombo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.modeCombo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.modeCombo.setMinimumContentsLength(_COMBO_MIN_CHARS)
         self.alignmentPathEdit.setMinimumWidth(
             self.alignmentPathEdit.fontMetrics().averageCharWidth() * _PATH_MIN_CHARS
         )

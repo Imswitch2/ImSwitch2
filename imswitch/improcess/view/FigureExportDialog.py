@@ -201,10 +201,12 @@ class FigureExportDialog(QtWidgets.QDialog):
                                     tooltip="Output pixels per image pixel")
         sizeRow = QtWidgets.QHBoxLayout()
         sizeRow.setSpacing(4)
-        sizeRow.addWidget(self.sizeModeCombo)
         sizeRow.addWidget(self.widthSpin, 1)
         sizeRow.addWidget(self.pixelScaleSpin, 1)
-        form.addRow("Size", sizeRow)
+        # The mode choice is the row's label ("Width" or "Pixel scale"). Beside
+        # a "Size" label, the label, the combo and the spin box together were
+        # about as wide as the dialog's 340 px, and wider with a wider font.
+        form.addRow(self.sizeModeCombo, sizeRow)
         self.dpiSpin = _spin(MIN_DPI, MAX_DPI, DEFAULT_DPI, suffix=" dpi",
                              tooltip="Resolution: pixels per inch of PNG/TIFF, and the "
                                      "printed size of a pixel scale")
