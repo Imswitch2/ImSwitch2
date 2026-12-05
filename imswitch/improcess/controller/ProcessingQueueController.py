@@ -23,8 +23,9 @@ from imswitch.improcess.controller.reconstruction_worker import (
 from imswitch.improcess.live.job import LiveJobState
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC
-from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, interim_auto_source
-from imswitch.improcess.model.tiling_source import open_tiling_source
+from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, auto_source_supported
+from imswitch.improcess.model.tiling_source import open_tiling_source, tiling_completion_state
+from imswitch.improcess.model.session_navigation import matches_auto_directory
 from imswitch.improcess.model.lapse_source import (
     TIME_LAPSE_SOURCE_KIND,
     discover_time_lapse,
@@ -54,7 +55,7 @@ from imswitch.improcess.execution.auto_timepoints import (
     AutoTimepointState, CompletedTimepointBatch, probe_completed_prefix,
 )
 from imswitch.improcess.execution.readiness import (
-    Readiness, ReadinessState, probe_scope,
+    Readiness, ReadinessState, probe_scope, probe_tiling,
 )
 from imswitch.improcess.execution.result_assembly import ResultAssemblyPlan
 from imswitch.improcess.execution.result_publication import (
@@ -165,10 +166,10 @@ class ProcessingQueueController(ImProcessWidgetController):
     def hasAutoWorkAwaitingInput(self, dataset_ids: set[str]) -> bool:
         """Conservative switch guard using existing queue/readiness state.
 
-        No IO or new admission policy here. A sealed finite job may continue
-        in the background; a waiting job without verified readiness may still
-        depend on the writer. Progressive batches and readers are conservative
-        until the acquisition is known terminal (P3 integrates the full guard).
+        A sealed finite job may continue in the background. Reuse the
+        throttled metadata readiness probe for waiting jobs, including when
+        another reconstruction is occupying the execution slot. An active
+        incremental reader conservatively blocks until it releases its input.
         """
         def admitted(job):
             return (job is not None and job.source == "session"
@@ -183,9 +184,19 @@ class ProcessingQueueController(ImProcessWidgetController):
             if not admitted(job):
                 continue
             ready = self._readinessCached.get(str(job.id))
-            if (str(job.id) in self._autoTimepointStates or ready is None
-                    or ready.state != ReadinessState.READY):
-                return True
+            resolver = getattr(self, "_resolve_job_source", None)
+            source = resolver(job) if callable(resolver) else None
+            if callable(resolver) and source is None:
+                continue  # source removed; job will report the missing source
+            probe = getattr(self, "_probe_auto_readiness", None)
+            if source is not None and callable(probe):
+                ready = probe(job, source)
+            if ready is not None and ready.state == ReadinessState.READY:
+                continue
+            if (getattr(source, "kind", "") == "tiling" and ready is not None
+                    and ready.state == ReadinessState.INVALID):
+                continue  # terminal manual-only run
+            return True
         return False
 
     def setAutoEnabled(self, enabled: bool) -> None:
@@ -258,11 +269,16 @@ class ProcessingQueueController(ImProcessWidgetController):
         for dataset_id in dict.fromkeys(str(item) for item in dataset_ids):
             dataset = session.dataset_by_id(dataset_id)
             if (dataset is None or getattr(dataset, "raw_deleted", False)
-                    or not interim_auto_source(session, dataset)
-                    or (getattr(reconstructor, "consumes_logical_lapse", False)
-                        and getattr(dataset, "kind", "") != "time-lapse")
                     or self.queue.contains_dataset(dataset_id)
                     or self._sessionController.isDatasetProcessed(dataset_id)):
+                continue
+            directory = recipe.get("auto_directory")
+            if directory is not None and not matches_auto_directory(session, dataset, Path(directory)):
+                continue
+            if not auto_source_supported(dataset, reconstructor):
+                report = getattr(self._sessionController, "reportAutoSkipped", None)
+                if callable(report):
+                    report(dataset, "Selected reconstruction does not support this acquisition type")
                 continue
             # If the terminal was discovered before the first Auto admission,
             # run only its independently verified prefix, not missing future T.
@@ -282,7 +298,8 @@ class ProcessingQueueController(ImProcessWidgetController):
                 timepoint_scope=scope,
             )
             job.execution_requirement = (
-                ExecutionRequirement.FINITE if scope != TimepointScope.all() else
+                ExecutionRequirement.FINITE if (scope != TimepointScope.all()
+                                                 or getattr(dataset, "kind", "") == "tiling") else
                 ExecutionRequirement(
                     recipe.get("execution_requirement", ExecutionRequirement.FINITE.value)
                 )
@@ -405,7 +422,7 @@ class ProcessingQueueController(ImProcessWidgetController):
                                                not getattr(dataset, "raw_deleted", False)):
                 continue
             kind = getattr(dataset, "kind", "")
-            if origin == ProcessingOrigin.AUTO and not interim_auto_source(session, dataset):
+            if origin == ProcessingOrigin.AUTO and not auto_source_supported(dataset, reconstructor):
                 continue
             if kind in FOLDER_KINDS and (kind != "tiling" or
                     TILING_MANIFEST_SPEC.id not in getattr(reconstructor, "accepted_source_kinds", ())):
@@ -758,11 +775,14 @@ class ProcessingQueueController(ImProcessWidgetController):
                 ReadinessState.UNKNOWN, "Waiting for source metadata"))
         self._readinessDue[job_id] = now + 2.0
         try:
-            probe_source = self._inspection_lapse_readiness_source(job, source)
-            status = probe_scope(
-                probe_source, job, is_lapse=self._source_kind(source) == "time-lapse",
-                inspected=self._readinessInspected.setdefault(job_id, {}),
-            )
+            if self._source_kind(source) == "tiling":
+                status = probe_tiling(source)
+            else:
+                probe_source = self._inspection_lapse_readiness_source(job, source)
+                status = probe_scope(
+                    probe_source, job, is_lapse=self._source_kind(source) == "time-lapse",
+                    inspected=self._readinessInspected.setdefault(job_id, {}),
+                )
         except (ValueError, TypeError, IndexError, OSError, KeyError) as exc:
             status = Readiness(ReadinessState.UNKNOWN, f"Readiness unavailable: {exc}")
         self._readinessCached[job_id] = status
@@ -796,6 +816,7 @@ class ProcessingQueueController(ImProcessWidgetController):
         selected_failure = ""
         selected_auto_batch = ()
         selected_auto_refs = ()
+        selected_manifest_fingerprint = None
         for position, candidate in enumerate(waiting):
             source = self._resolve_job_source(candidate)
             reconstructor = get_registry().get_reconstructor(
@@ -842,6 +863,13 @@ class ProcessingQueueController(ImProcessWidgetController):
                             self._emit_changed()
                         continue
                 readiness = self._probe_auto_readiness(candidate, source)
+                if (self._source_kind(source) == "tiling"
+                        and readiness.state == ReadinessState.INVALID):
+                    # A published but unsuccessful/unverified tiling is
+                    # manual-only. Retire this job with a clear terminal reason.
+                    selected = position
+                    selected_failure = readiness.reason
+                    break
                 if readiness.state != ReadinessState.READY:
                     growing = readiness.state == ReadinessState.ACQUIRING
                     choice = choose_execution(
@@ -874,6 +902,7 @@ class ProcessingQueueController(ImProcessWidgetController):
                         continue
                 else:
                     selected_auto_refs = readiness.verified_references
+                    selected_manifest_fingerprint = getattr(readiness, "manifest_fingerprint", None)
                     choice = choose_execution(
                         candidate, self._source_kind(source), reconstructor,
                     )
@@ -978,11 +1007,11 @@ class ProcessingQueueController(ImProcessWidgetController):
             if selected_choice.path == ExecutionPath.INCREMENTAL_FOLLOW:
                 self._finish_current(error="Growing acquisition has no compatible reader")
                 return
-        self._start_offline(
-            job, source, reconstructor,
-            ready_timepoints=selected_auto_batch or None,
-            ready_references=selected_auto_refs or None,
-        )
+        kwargs = dict(ready_timepoints=selected_auto_batch or None,
+                      ready_references=selected_auto_refs or None)
+        if selected_manifest_fingerprint is not None:
+            kwargs["ready_manifest_fingerprint"] = selected_manifest_fingerprint
+        self._start_offline(job, source, reconstructor, **kwargs)
 
     @staticmethod
     def _source_kind(source) -> str:
@@ -1230,7 +1259,8 @@ class ProcessingQueueController(ImProcessWidgetController):
         self._finish_current()
 
     def _start_offline(self, job, source, reconstructor, *,
-                       ready_timepoints=None, ready_references=None) -> None:
+                       ready_timepoints=None, ready_references=None,
+                       ready_manifest_fingerprint=None) -> None:
         self._logger.info(
             "Processing dataset %s: kind=%s origin=%s runner=offline timepoints=%s",
             job.label,
@@ -1266,10 +1296,21 @@ class ProcessingQueueController(ImProcessWidgetController):
                 # detector/time-axis/incomplete-point options.
                 data_objs = [self._whole_lapse_inspection_source(source, scope)]
             else:
-                data_objs = self._data_objs_for_source(
-                    source, timepoint_scope=scope, allowed_timepoints=allowed_t,
-                    verified_references=ready_references,
-                )
+                if ready_manifest_fingerprint is not None:
+                    # Readiness is independently verified; the observer's
+                    # presentation may still be one poll behind publication.
+                    data_obj = open_tiling_source(source.primary_path)
+                    state, reason = tiling_completion_state(source.primary_path,
+                                                           data_obj.sourceMetadata,
+                                                           data_obj.sourceSummary)
+                    if state != "ready":
+                        raise ValueError(reason)
+                    data_objs = [data_obj]
+                else:
+                    data_objs = self._data_objs_for_source(
+                        source, timepoint_scope=scope, allowed_timepoints=allowed_t,
+                        verified_references=ready_references,
+                    )
         except Exception as exc:
             # Manual finite membership is resolved at execution time. A
             # transient discovery error must also release the queue slot.
@@ -1279,6 +1320,11 @@ class ProcessingQueueController(ImProcessWidgetController):
         if not data_objs:
             self._finish_current(error="No readable source units found")
             return
+        if ready_manifest_fingerprint is not None:
+            if (len(data_objs) != 1 or
+                    getattr(data_objs[0], "sourceFingerprint", None) != ready_manifest_fingerprint):
+                self._finish_current(error="Tiling manifest changed after Auto readiness validation; reconstruct manually")
+                return
 
         # A finite lapse is one logical result, including when individual
         # completed timepoints are published progressively. Never renumber

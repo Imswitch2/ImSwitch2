@@ -38,6 +38,7 @@ IMPROCESS_ICON_NAMES = {
     "plugin-folder": "mdi6.folder-open-outline",
     "plugin-reload": "mdi6.reload",
     "plugin-add": "mdi6.file-plus-outline",
+    "session-auto-folder": "mdi6.subdirectory-arrow-right",
 }
 
 _FALLBACK_STANDARDS = {
@@ -71,23 +72,24 @@ _FALLBACK_STANDARDS = {
     "plugin-folder": QtWidgets.QStyle.SP_DirOpenIcon,
     "plugin-reload": QtWidgets.QStyle.SP_BrowserReload,
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
+    "session-auto-folder": QtWidgets.QStyle.SP_ArrowRight,
 }
 
 _QTAWESOME_MISSING_WARNED = False
 _QTAWESOME_ICON_WARNED: set[str] = set()
 
 
-def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
-    """Return a semantic toolbar icon, falling back to Qt built-ins."""
+def improcessIcon(action_id: str, owner=None, *, color: str | None = None) -> QtGui.QIcon:
+    """Return a semantic toolbar icon, optionally overriding the palette color."""
     icon_name = IMPROCESS_ICON_NAMES.get(str(action_id))
     if icon_name:
-        icon = _qtawesomeIcon(icon_name, owner)
+        icon = _qtawesomeIcon(icon_name, owner, color=color)
         if icon is not None:
             return icon
     return _fallbackIcon(str(action_id), owner)
 
 
-def _qtawesomeIcon(icon_name: str, owner=None) -> QtGui.QIcon | None:
+def _qtawesomeIcon(icon_name: str, owner=None, *, color: str | None = None) -> QtGui.QIcon | None:
     global _QTAWESOME_MISSING_WARNED
     try:
         import qtawesome as qta
@@ -101,7 +103,7 @@ def _qtawesomeIcon(icon_name: str, owner=None) -> QtGui.QIcon | None:
             _QTAWESOME_MISSING_WARNED = True
         return None
     try:
-        return qta.icon(icon_name, color=_paletteIconColor(owner))
+        return qta.icon(icon_name, color=color or _paletteIconColor(owner))
     except Exception as exc:
         if icon_name not in _QTAWESOME_ICON_WARNED:
             _iconsLogger().warning(

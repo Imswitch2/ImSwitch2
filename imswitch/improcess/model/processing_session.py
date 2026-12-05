@@ -218,8 +218,8 @@ class SessionDataset:
     @property
     def manual_available(self) -> bool:
         return (not self.raw_deleted and self.kind != "tiling-timelapse"
-                and (self.kind != "tiling" or self.acquisition_state in
-                     {"ready", "incomplete", "unverified"}))
+                and (self.kind != "tiling" or (self.tile_count != 0 and self.acquisition_state in
+                     {"ready", "incomplete", "unverified"})))
 
     @property
     def status(self) -> str:
@@ -444,29 +444,19 @@ class ProcessingSession:
                 dataset.acquisition_state = "unsupported"
                 dataset.acquisition_detail = "Tiled timelapse reconstruction is not yet supported"
                 return dataset
-            from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset
+            from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset, manifest_fingerprint
+            from imswitch.improcess.model.tiling_source import tiling_completion_state
+            fingerprint = manifest_fingerprint(manifest)
             index, summary = inspect_dataset(manifest)
+            state, detail = tiling_completion_state(manifest, index, summary)
+            if manifest_fingerprint(manifest) != fingerprint:
+                raise ValueError("Manifest changed during inspection")
         except (ValueError, OSError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
             dataset.acquisition_detail = f"Awaiting valid manifest: {exc}"
             return dataset
         dataset.tile_count = len(index.tiles)
-        if not index.tiles:
-            dataset.acquisition_detail = "Manifest contains no tiles"
-            return dataset
-        complete = (summary.total_tiles > 0
-                    and summary.alignment_files_present == summary.total_tiles
-                    and not summary.missing_paths
-                    and all(summary.payloads_complete.get(name, 0) == summary.total_tiles
-                            for name in summary.payloads_declared))
-        if payload.get("completed") is False or not complete:
-            dataset.acquisition_state = "incomplete"
-            dataset.acquisition_detail = "Incomplete tiling; manual reconstruction subject to preflight"
-        elif payload.get("completed") is True:
-            dataset.acquisition_state = "ready"
-            dataset.acquisition_detail = "Completed tiling"
-        else:
-            dataset.acquisition_state = "unverified"
-            dataset.acquisition_detail = "Completion not declared; manual reconstruction only"
+        dataset.acquisition_state = state
+        dataset.acquisition_detail = detail
         return dataset
 
     @staticmethod

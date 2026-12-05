@@ -44,8 +44,8 @@ def test_directory_projection_does_not_expose_acquisition_members(tmp_path):
     assert dataset_directory(session, session.dataset_by_id("deleted")) == tmp_path / "gone/inner"
     assert nearest_directory(tmp_path, tmp_path / "A/nested/missing", folders) == tmp_path / "A/nested"
     assert nearest_directory(tmp_path, tmp_path.parent, folders) == tmp_path
-    assert relative_display(tmp_path, tmp_path / "A/nested") == "/ A/nested"
-    assert relative_display(tmp_path, tmp_path) == "/"
+    assert relative_display(tmp_path, tmp_path / "A/nested") == "A/nested"
+    assert relative_display(tmp_path, tmp_path) == "Root"
     assert matches_auto_directory(session, session.dataset_by_id("tiling"), tmp_path / "A")
     assert not matches_auto_directory(session, session.dataset_by_id("lapse"), tmp_path / "A")
     assert not matches_auto_directory(session, session.dataset_by_id("a"), tmp_path)
@@ -77,7 +77,7 @@ def _projection_controller(root, widget):
                            _widget=widget, _queue_states=lambda: {}, _dataset_entry=_entry,
                            _stagedHdf5Paths=set(), _renderSelected=lambda: None)
     return _bind(fake, cls, "_render", "browseDirectory", "_sync_folder_controls", "_renderDataset",
-                 "_selected_dataset_ids", "_current_selected_dataset")
+                 "_selected_dataset_ids", "_current_selected_dataset", "_auto_target_allowed")
 
 
 def test_controller_projects_only_immediate_acquisitions(tmp_path):
@@ -113,9 +113,12 @@ def test_controller_projects_only_immediate_acquisitions(tmp_path):
 
 def _auto_controller(root):
     cls = _controller_class()
+    for directory in (root / "A" / "nested", root / "B", root / "empty"):
+        directory.mkdir(parents=True, exist_ok=True)
     notices, calls = [], []
     queue = SimpleNamespace(autoPolicy=SimpleNamespace(enabled=False),
-                            captureAutoRecipe=lambda: {"reconstructor_id": "monalisa"})
+                            captureAutoRecipe=lambda: {"reconstructor_id": "monalisa"},
+                            hasAutoWorkAwaitingInput=lambda _ids: False)
     queue.setAutoEnabled = lambda v: (calls.append(("auto", v)), setattr(queue.autoPolicy, "enabled", v))
     queue.setProcessWhileAcquiring = lambda v: calls.append(("live", v))
     fake = SimpleNamespace(_session=_catalog(root), _sessionMode="follow", _browseDirectory=root,
@@ -129,24 +132,22 @@ def _auto_controller(root):
     return fake, queue, notices, calls
 
 
-def test_auto_is_explicit_root_only_until_recursive_monitor(tmp_path):
+def test_auto_is_explicit_and_exact_folder_scoped(tmp_path):
     fake, queue, notices, calls = _auto_controller(tmp_path)
     fake._browseDirectory = tmp_path / "A"
     fake.setAutoProcessingEnabled(True)
-    assert not queue.autoPolicy.enabled and fake._autoDirectory is None
-    assert "Session root" in notices[-1]
-    calls.clear()
-    fake._browseDirectory = tmp_path
-    fake.setAutoProcessingEnabled(True)
     assert calls == [("drain", False), ("auto", True)]
-    assert fake._autoDirectory == tmp_path
+    assert fake._autoDirectory == tmp_path / "A"
+    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "new.h5")) is None
+    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "A/nested/new.h5")) is None
+    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "A/new.h5"))["auto_directory"] == str(tmp_path / "A")
+    tiling = tmp_path / "A/tiling_123456"
+    tiling.mkdir()
+    assert fake._capture_scoped_auto_recipe(queue, str(tiling))["auto_directory"] == str(tmp_path / "A")
+    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "A/nested")) is None
     fake._browseDirectory = tmp_path / "B"
     fake.moveAutoToBrowseDirectory()
-    assert fake._autoDirectory == tmp_path and queue.autoPolicy.enabled
-    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "B/new.h5")) is None
-    (tmp_path / "tiling_123456").mkdir()
-    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "tiling_123456")) is None
-    assert fake._capture_scoped_auto_recipe(queue, str(tmp_path / "new.h5"))["auto_directory"] == str(tmp_path)
+    assert fake._autoDirectory == tmp_path / "B" and queue.autoPolicy.enabled
     fake.setAutoProcessingEnabled(False)
     assert fake._autoDirectory is None and not queue.autoPolicy.enabled
 
@@ -154,9 +155,6 @@ def test_auto_is_explicit_root_only_until_recursive_monitor(tmp_path):
 def test_switch_contract_keeps_live_and_blocks_pending_admitted_work(tmp_path):
     fake, queue, notices, calls = _auto_controller(tmp_path)
     fake.setAutoProcessingEnabled(True)
-    # Exercise the switch contract with a permitted nested target; P3 will
-    # enable that target after recursive watcher support is in place.
-    fake._auto_target_allowed = lambda _path: True
     fake._browseDirectory = tmp_path / "A"
     fake._watchAutoArrivals[str(tmp_path / "pending.h5")] = {}
     fake.moveAutoToBrowseDirectory()
@@ -280,8 +278,7 @@ def test_navigation_row_only_when_needed(qtbot, tmp_path):
     assert not frame.navigationRow.isHidden()
     frame.setFolderNavigation(tmp_path, tmp_path, [child])
     assert frame.navigationRow.isHidden()
-    # P3 will permit Auto in nested folders. At root, keep only the
-    # remote Auto target and its controls visible in that case.
+    # At root, keep only the remote Auto target and its controls visible.
     frame.setAutoDirectory(child)
     assert not frame.navigationRow.isHidden()
     assert frame.upFolderBtn.isHidden() and frame.browsePathLabel.isHidden()
@@ -289,3 +286,108 @@ def test_navigation_row_only_when_needed(qtbot, tmp_path):
     assert not frame.autoHereBtn.isHidden()
     frame.setSessionActive(False)
     assert frame.navigationRow.isHidden()
+
+
+def test_compact_auto_destination_controls(qtbot, tmp_path):
+    from imswitch.improcess.view.ProcessingSessionFrame import ProcessingSessionFrame
+    frame = ProcessingSessionFrame()
+    qtbot.addWidget(frame)
+    child = tmp_path / "Cell_1"
+    deep = tmp_path / "Cell_2" / ("long_folder_" * 12)
+    frame.setSessionActive(True, "Experiment")
+    frame.setFolderNavigation(tmp_path, child, [])
+    frame.setAutoDirectory(tmp_path)
+    assert frame.browsePathLabel.fullText() == "Cell_1"
+    assert frame.autoFolderLabel.text() == "Auto: Root"
+    assert frame.autoFolderJumpBtn.text() == ""
+    assert frame.autoFolderJumpBtn.autoRaise()
+    assert frame.autoFolderJumpBtn.iconSize().width() == 16
+    assert not frame.autoFolderJumpBtn.icon().isNull()
+    assert not frame.autoFolderSeparator.isHidden()
+    assert frame.autoFolderJumpBtn.toolTip() == f"Go to Auto folder: {tmp_path}"
+    assert frame.autoHereBtn.toolTip() == "Redirect automatic reconstruction to the current folder"
+    # The green style is scoped to the label, not to the tooltip or button.
+    assert frame.autoFolderLabel.styleSheet().startswith("QLabel#sessionAutoFolderStatus {")
+    assert frame.autoFolderJumpBtn.objectName() == "sessionAutoFolderJump"
+    jump_style = frame.autoFolderJumpBtn.styleSheet()
+    assert jump_style.startswith("QToolButton#sessionAutoFolderJump {")
+    assert "background: transparent" in jump_style
+    assert "border: 1px solid transparent" in jump_style
+    frame.setAutoDirectory(child)
+    assert frame.autoFolderLabel.text() == "● Auto here"
+    from qtpy import QtWidgets
+    assert type(frame.autoFolderLabel) is QtWidgets.QLabel
+    assert frame.autoFolderLabel.sizePolicy().horizontalPolicy() == QtWidgets.QSizePolicy.Fixed
+    frame.autoFolderLabel.resize(1, frame.autoFolderLabel.sizeHint().height())
+    assert frame.autoFolderLabel.text() == "● Auto here"
+    assert frame.autoFolderJumpBtn.isHidden() and frame.autoHereBtn.isHidden()
+    frame.setAutoDirectory(deep, can_move=False, reason="Waiting for acquisition")
+    assert frame.autoFolderLabel.text() == f"Auto: {deep.relative_to(tmp_path).as_posix()}"
+    assert str(deep) in frame.autoFolderJumpBtn.toolTip()
+    frame.autoFolderLabel.resize(1, frame.autoFolderLabel.sizeHint().height())
+    assert frame.autoFolderLabel.text() == f"Auto: {deep.relative_to(tmp_path).as_posix()}"
+    assert frame.autoHereBtn.toolTip() == "Waiting for acquisition"
+    assert not frame.autoHereBtn.isEnabled()
+    # Short paths should use their natural width with unused space on the right.
+    frame.setAutoDirectory(tmp_path)
+    frame.resize(800, 500)
+    frame.show()
+    qtbot.waitUntil(lambda: frame.autoHereBtn.geometry().width() > 0)
+    assert frame.autoHereBtn.geometry().right() < frame.navigationRow.width() - 10
+    # The real layout must reserve the full status width, even in a narrow dock.
+    for target, expected in ((child, "● Auto here"), (tmp_path, "Auto: Root"),
+                             (tmp_path / "Cell_2" / "Longer_condition",
+                              "Auto: Cell_2/Longer_condition")):
+        frame.setAutoDirectory(target)
+        frame.resize(240, 500)
+        qtbot.waitUntil(lambda: frame.autoFolderLabel.width() >=
+                        frame.autoFolderLabel.sizeHint().width())
+        assert frame.autoFolderLabel.text() == expected
+    frame.setFolderNavigation(tmp_path, tmp_path, [child])
+    frame.setAutoDirectory(child)
+    assert frame.autoFolderSeparator.isHidden()
+    assert not frame.autoFolderJumpBtn.isHidden()
+    assert frame.autoFolderLabel.text() == "Auto: Cell_1"
+
+
+def test_browse_path_uses_available_width_without_spreading_auto_controls(qtbot, tmp_path):
+    from imswitch.improcess.view.ProcessingSessionFrame import ProcessingSessionFrame
+    frame = ProcessingSessionFrame()
+    qtbot.addWidget(frame)
+    child = tmp_path / ("long_folder_" * 25)
+    frame.setSessionActive(True, "Experiment")
+    frame.setFolderNavigation(tmp_path, child, [])
+    frame.setAutoDirectory(tmp_path)
+    frame.resize(450, 500)
+    frame.show()
+    label = frame.browsePathLabel
+    qtbot.waitUntil(lambda: label.width() > 0 and frame.autoHereBtn.isVisible())
+    assert label.text() != label.fullText()
+    first_width = label.width()
+    first_row_width = frame.navigationRow.width()
+    frame.resize(frame.width() + 160, 500)
+    qtbot.waitUntil(lambda: label.width() > first_width)
+    gained = frame.navigationRow.width() - first_row_width
+    # With a still-elided path, added row space must go to the path, not
+    # the spacer or the Auto controls.
+    assert gained > 0
+    assert label.width() - first_width >= gained - 2
+    assert frame.autoFolderLabel.text() == "Auto: Root"
+    frame.resize(frame.width() + label.sizeHint().width(), 500)
+    qtbot.waitUntil(lambda: label.text() == label.fullText())
+    assert label.width() == label.maximumWidth()
+    assert label.toolTip() == str(child)
+    # Shrinking and changing paths must recompute the displayed text.
+    frame.resize(450, 500)
+    qtbot.waitUntil(lambda: label.text() != label.fullText())
+    frame.setFolderNavigation(tmp_path, tmp_path / "Cell_1", [])
+    frame.resize(800, 500)
+    qtbot.waitUntil(lambda: label.text() == "Cell_1")
+    assert frame.autoHereBtn.geometry().right() < frame.navigationRow.width() - 10
+    # Auto visibility changes also free or reserve path space.
+    frame.setFolderNavigation(tmp_path, child, [])
+    frame.resize(450, 500)
+    qtbot.waitUntil(lambda: label.text() != label.fullText())
+    old_width = label.width()
+    frame.setAutoDirectory(None)
+    qtbot.waitUntil(lambda: label.width() > old_width)

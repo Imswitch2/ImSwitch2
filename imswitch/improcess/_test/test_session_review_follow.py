@@ -31,9 +31,10 @@ class _Signal:
 class _FakeWatcher:
     instances = []
 
-    def __init__(self, root, include_tiff_files=False, parent=None):
+    def __init__(self, root, include_tiff_files=False, parent=None, **kwargs):
         self.root = root
         self.include_tiff_files = include_tiff_files
+        self.sigFoldersChanged = _Signal()
         self.sigEntryFound = _Signal()
         self.sigEntryChanged = _Signal()
         self.sigEntryRemoved = _Signal()
@@ -45,8 +46,12 @@ class _FakeWatcher:
     def running(self):
         return self.started
 
-    def scan_once(self):
-        return ["/tmp/old.zarr", "/tmp/unreadable.h5"]
+    def poll_now(self):
+        return True
+
+    @property
+    def observed_entries(self):
+        return {"/tmp/old.zarr", "/tmp/unreadable.h5"}
 
     def start(self):
         self.started = True
@@ -64,7 +69,9 @@ def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
     _FakeWatcher.instances = []
     monkeypatch.setattr(module, "DirectoryWatcher", _FakeWatcher)
     events = []
-    session = SimpleNamespace(raw_root="/tmp", datasets=[SimpleNamespace(id="old")])
+    session = SimpleNamespace(raw_root="/tmp", results_root="/tmp/results",
+                              _known_folder_boundaries=lambda: {},
+                              datasets=[SimpleNamespace(id="old")])
 
     def reconcile():
         events.append("reconcile")
@@ -91,6 +98,7 @@ def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
         _sessionKnowsRootEntry=lambda path: path == "/tmp/old.zarr",
         # The mocked watcher only records signal connections; callbacks are
         # not fired here. Still provide the slots added to the real controller.
+        _sessionFoldersChanged=lambda folders: None,
         _sessionPathFound=lambda path: None,
         _sessionPathChanged=lambda path: None,
         _sessionPathRemoved=lambda path: None,

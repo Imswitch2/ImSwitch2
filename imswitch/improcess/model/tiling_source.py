@@ -1,5 +1,6 @@
 """Shared manifest-only source opening for Quick Load and Session."""
 from pathlib import Path
+import json
 
 from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset, manifest_fingerprint
 from imswitch.improcess.model.DataObj import DataObj
@@ -21,3 +22,24 @@ def open_tiling_source(manifest, *, original_path=None):
     obj.sourceSummary = completeness
     obj.sourceFingerprint = fingerprint
     return obj
+
+
+def tiling_completion_state(manifest, index, summary) -> tuple[str, str]:
+    """Explicit producer completion plus all declared payloads (no pixel IO)."""
+    payload = json.loads(Path(manifest).read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("Manifest must be an object")
+    if payload.get("completed") is False:
+        return "incomplete", "Acquisition interrupted; manual reconstruction only"
+    if not index.tiles:
+        return "incomplete", "Manifest contains no tiles"
+    complete = (summary.total_tiles > 0
+                and summary.alignment_files_present == summary.total_tiles
+                and not summary.missing_paths
+                and all(summary.payloads_complete.get(name, 0) == summary.total_tiles
+                        for name in summary.payloads_declared))
+    if not complete:
+        return "incomplete", "Incomplete tiling payloads; manual reconstruction subject to preflight"
+    if payload.get("completed") is True:
+        return "ready", "Completed tiling"
+    return "unverified", "Completion not declared; manual reconstruction only"

@@ -198,30 +198,18 @@ def test_tiff_file_watcher_reports_final_metadata_change(tmp_path):
     assert (found, changed, removed) == ([], [str(path)], [])
 
 
-def test_nested_tiff_file_change_is_visible_via_detail_watch(tmp_path):
+def test_nested_tiff_file_change_is_visible_by_exact_path(tmp_path):
     from imswitch.improcess.live.discovery import DirectoryWatcher
-    from imswitch.improcess.controller.ProcessingSessionController import ProcessingSessionController
 
     folder = tmp_path / "capture"
     path = _write(folder / "recording_CAM.ome.tiff", outcome=None)
     session = ProcessingSession(tmp_path, tmp_path / "results")
     session.reconcile_all()
-    watcher = DirectoryWatcher(str(tmp_path), include_tiff_files=True)
-    assert watcher.scan_once() == [str(folder), str(tmp_path / "results")]
-
-    details = {}
-    fake = SimpleNamespace(
-        _session=session, _directoryWatcher=SimpleNamespace(
-            set_detail_paths=lambda value: details.update(value)
-        ), _acquisitionProgress={},
-        _watch_entry_for_source=lambda value: ProcessingSessionController._watch_entry_for_source(fake, value),
-        _zarr_watch_metadata_paths=ProcessingSessionController._zarr_watch_metadata_paths,
-    )
-    ProcessingSessionController._update_watcher_detail_paths(fake)
-    assert str(path) in details[str(folder)]
-    watcher.set_detail_paths(details)
+    watcher = DirectoryWatcher(str(tmp_path), include_tiff_files=True,
+                               session_results_root=session.results_root)
+    assert watcher.scan_once() == [str(path)]
     _finalize(path)
-    assert watcher.scan_updates()[1] == [str(folder)]
+    assert watcher.scan_updates()[1] == [str(path)]
 
 
 def test_real_imcontrol_tiff_finalization_is_auto_ready(tmp_path):
@@ -341,17 +329,19 @@ def test_auto_nested_tiff_arrival_reconciles_before_admission(tmp_path):
     path = _write(folder / "movie_time0_CAM.ome.tiff", outcome=None)
     session = ProcessingSession(raw, tmp_path / "results")
     session.reconcile_all()
-    fake, emitted, admit = _auto_arrival_harness(session, folder)
+    fake, emitted, admit = _auto_arrival_harness(session, path, recipe={
+        "reconstructor_id": "monalisa", "auto_directory": str(folder),
+    })
     admit()
     assert not emitted
-    assert str(folder) in fake._watchAutoArrivals
+    assert str(path) in fake._watchAutoArrivals
 
     _finalize(path, lapse=(0, 2))
-    session.reconcile_path(folder)
+    session.reconcile_path(path)
     assert session.datasets[0].kind == "time-lapse"
     admit()
     assert emitted[0][0] == (session.datasets[0].id,)
-    assert str(folder) not in fake._watchAutoArrivals
+    assert str(path) not in fake._watchAutoArrivals
 
 
 def test_auto_tiff_stopped_early_is_never_admitted(tmp_path):

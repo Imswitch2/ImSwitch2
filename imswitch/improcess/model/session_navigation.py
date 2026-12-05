@@ -44,7 +44,7 @@ def direct_children(directory: Path, folders: set[Path]) -> list[Path]:
 
 def relative_display(root: Path, directory: Path) -> str:
     relative = directory.relative_to(root)
-    return "/" if relative == Path(".") else "/ " + relative.as_posix()
+    return "Root" if relative == Path(".") else relative.as_posix()
 
 
 def matches_auto_directory(session, dataset, directory: Path | None) -> bool:

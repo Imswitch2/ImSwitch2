@@ -7,6 +7,8 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.improcess.model.session_navigation import relative_display
 
+from .icons import improcessIcon
+
 
 _FAVORITE_COL_W = 24
 _ACQUISITION_COL_W = 118
@@ -59,13 +61,55 @@ class _ElidingLabel(QtWidgets.QLabel):
         super().setText(shown)
 
 
-class _AutoFolderLabel(_ElidingLabel):
-    clicked = QtCore.Signal()
+class _NavigationPathLabel(_ElidingLabel):
+    """Claim available row width, but never more than the full path needs."""
 
-    def mouseReleaseEvent(self, event):
-        if event.button() == QtCore.Qt.LeftButton and self.cursor().shape() == QtCore.Qt.PointingHandCursor:
-            self.clicked.emit()
-        super().mouseReleaseEvent(event)
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setTextFormat(QtCore.Qt.PlainText)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
+        self._syncNaturalWidth()
+
+    def setText(self, text):
+        changed = str(text or "") != self.fullText()
+        super().setText(text)
+        if changed:
+            self._syncNaturalWidth()
+
+    def _horizontalPadding(self):
+        margins = self.contentsMargins()
+        indent = self.indent()
+        if indent < 0:
+            indent = (self.fontMetrics().horizontalAdvance("x") // 2
+                      if self.frameWidth() else 0)
+        return margins.left() + margins.right() + 2 * self.margin() + indent + 2
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setWidth(self.fontMetrics().horizontalAdvance(self.fullText())
+                      + self._horizontalPadding())
+        return hint
+
+    def _syncNaturalWidth(self):
+        # The path has first claim on flexible space in the row. Cap it at
+        # its natural width so that short paths keep Auto controls beside them.
+        self.setMaximumWidth(self.sizeHint().width())
+        self.updateGeometry()
+        self._updateElidedText()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (hasattr(self, "_fullText") and event.type() in
+                (QtCore.QEvent.FontChange, QtCore.QEvent.StyleChange)):
+            self._syncNaturalWidth()
+
+    def _updateElidedText(self):
+        shown = self.fontMetrics().elidedText(
+            self.fullText(), QtCore.Qt.ElideRight,
+            max(0, self.width() - self._horizontalPadding()),
+        )
+        if shown != self.text():
+            QtWidgets.QLabel.setText(self, shown)
 
 
 class _WatchingSwitch(QtWidgets.QAbstractButton):
@@ -889,23 +933,53 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.upFolderBtn.setToolTip("Parent folder")
         self.upFolderBtn.setAutoRaise(True)
         self.upFolderBtn.clicked.connect(self._browseParent)
-        self.browsePathLabel = _ElidingLabel("/")
-        self.autoFolderLabel = _AutoFolderLabel("")
-        self.autoFolderLabel.clicked.connect(self._jumpToAutoFolder)
-        self.autoFolderLabel.setStyleSheet("color: #27865d;")
+        self.browsePathLabel = _NavigationPathLabel("Root")
+        self.autoFolderSeparator = QtWidgets.QFrame()
+        self.autoFolderSeparator.setFrameShape(QtWidgets.QFrame.VLine)
+        self.autoFolderSeparator.setFrameShadow(QtWidgets.QFrame.Sunken)
+        # Auto status and destination are always shown in full. Only the
+        # browsed path may shrink when the dock is narrow.
+        self.autoFolderLabel = QtWidgets.QLabel("")
+        self.autoFolderLabel.setTextFormat(QtCore.Qt.PlainText)
+        self.autoFolderLabel.setSizePolicy(
+            QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Preferred
+        )
+        self.autoFolderLabel.setObjectName("sessionAutoFolderStatus")
+        # Scope the accent to the label itself: an unqualified color rule can
+        # leak into Qt's tooltip widget and make tooltip text hard to read.
+        self.autoFolderLabel.setStyleSheet("QLabel#sessionAutoFolderStatus { color: #27865d; }")
         self.autoFolderJumpBtn = QtWidgets.QToolButton()
-        self.autoFolderJumpBtn.setText("↗")
         self.autoFolderJumpBtn.setAutoRaise(True)
+        self.autoFolderJumpBtn.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
+        self.autoFolderJumpBtn.setIconSize(QtCore.QSize(16, 16))
+        # QDarkStyle draws a background even for auto-raised tool buttons.
+        # Scope the override to this button so other buttons/tooltips keep their style.
+        self.autoFolderJumpBtn.setObjectName("sessionAutoFolderJump")
+        self.autoFolderJumpBtn.setStyleSheet(
+            "QToolButton#sessionAutoFolderJump { background: transparent; "
+            "border: 1px solid transparent; padding: 1px; }"
+            "QToolButton#sessionAutoFolderJump:hover, "
+            "QToolButton#sessionAutoFolderJump:focus { border-color: #455364; }"
+            "QToolButton#sessionAutoFolderJump:pressed { background: transparent; "
+            "border-color: #708090; }"
+        )
+        self.autoFolderJumpBtn.setIcon(
+            improcessIcon("session-auto-folder", self.autoFolderJumpBtn, color="#ffffff")
+        )
+        self.autoFolderJumpBtn.setAccessibleName("Go to Auto folder")
         self.autoFolderJumpBtn.clicked.connect(self._jumpToAutoFolder)
         self.autoHereBtn = QtWidgets.QToolButton()
         self.autoHereBtn.setText("Auto here")
-        self.autoHereBtn.setToolTip("Move Auto to the displayed folder")
+        self.autoHereBtn.setToolTip("Redirect automatic reconstruction to the current folder")
         self.autoHereBtn.clicked.connect(self.sigAutoHereRequested)
         nav.addWidget(self.upFolderBtn)
-        nav.addWidget(self.browsePathLabel, 2)
-        nav.addWidget(self.autoFolderLabel, 1)
+        nav.addWidget(self.browsePathLabel, 1)
+        nav.addWidget(self.autoFolderSeparator)
+        nav.addWidget(self.autoFolderLabel)
         nav.addWidget(self.autoFolderJumpBtn)
         nav.addWidget(self.autoHereBtn)
+        # Only absorb surplus space after the path has reached its full width.
+        nav.addStretch(0)
         root.addWidget(self.navigationRow)
         self.navigationRow.hide()
 
@@ -1520,7 +1594,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
                          reason: str = "") -> None:
         self._autoDirectory = Path(directory) if directory is not None else None
         self.autoHereBtn.setEnabled(bool(can_move))
-        self.autoHereBtn.setToolTip(reason or "Move Auto to the displayed folder")
+        self.autoHereBtn.setToolTip(reason or "Redirect automatic reconstruction to the current folder")
         self._syncAutoFolderControls()
 
     def _syncAutoFolderControls(self) -> None:
@@ -1534,14 +1608,14 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.navigationRow.setVisible(bool(below_root or elsewhere))
         self.upFolderBtn.setVisible(bool(below_root))
         self.browsePathLabel.setVisible(bool(below_root))
+        self.autoFolderSeparator.setVisible(bool(below_root and active))
         self.autoFolderLabel.setVisible(bool(active))
         self.autoFolderJumpBtn.setVisible(bool(elsewhere))
         self.autoHereBtn.setVisible(bool(elsewhere))
-        self.autoFolderLabel.setCursor(QtCore.Qt.PointingHandCursor if elsewhere else QtCore.Qt.ArrowCursor)
         if active:
             path = relative_display(self._navigationRoot, self._autoDirectory)
             self.autoFolderLabel.setText(f"Auto: {path}" if elsewhere else "● Auto here")
-            self.autoFolderLabel.setToolTip(str(self._autoDirectory))
+            self.autoFolderLabel.setToolTip(f"Auto folder: {self._autoDirectory}")
             self.autoFolderJumpBtn.setToolTip(f"Go to Auto folder: {self._autoDirectory}")
 
     def _browseParent(self) -> None:

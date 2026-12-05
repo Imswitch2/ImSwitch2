@@ -14,7 +14,7 @@ from imswitch.improcess.controller.session_save_worker import SessionSaveWorker
 from imswitch.improcess.live.discovery import DirectoryWatcher
 from imswitch.improcess.live.discovery_retry import UnresolvedDiscoveryRetry
 from imswitch.improcess.model.DataObj import DataObj
-from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest, interim_auto_source
+from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest
 from imswitch.improcess.model.tiling_source import open_tiling_source
 from imswitch.improcess.model.session_navigation import (
     dataset_directory, direct_children, matches_auto_directory,
@@ -212,7 +212,6 @@ class ProcessingSessionController(ImProcessWidgetController):
         # One transient calibration update per job, after its first scientific
         # timepoint. Provisional live frames are not resolved calibrations.
         self._autoCalibrationSeenJobs: set[str] = set()
-        self._watchLapseChildren: dict[str, frozenset[str]] = {}
         self._watchReconcileTimer = QtCore.QTimer(self)
         self._watchReconcileTimer.setSingleShot(True)
         self._watchReconcileTimer.setInterval(150)
@@ -345,15 +344,15 @@ class ProcessingSessionController(ImProcessWidgetController):
         session = self._session
         browse = getattr(self, "_browseDirectory", None)
         directory = getattr(self, "_autoDirectory", None)
-        # P2 deliberately keeps root-only Auto until P3 replaces the
-        # non-recursive watcher. Browsing elsewhere must not disarm root Auto.
-        can_move = bool(session is not None and browse == Path(session.raw_root))
+        can_move = bool(session is not None and browse is not None
+                        and self._auto_target_allowed(browse))
         setter(directory, can_move=can_move,
-               reason="" if can_move else "Auto is currently available only at the Session root.")
+               reason="" if can_move else "Choose an existing organizational folder.")
 
     def _auto_target_allowed(self, directory: Path) -> bool:
-        return bool(self._session is not None and directory == Path(self._session.raw_root)
-                    and directory.is_dir())
+        return bool(self._session is not None and directory.is_dir()
+                    and (directory == Path(self._session.raw_root)
+                         or directory in getattr(self._session, "organizational_folders", ())))
 
     def _auto_switch_has_pending_input(self, directory: Path) -> bool:
         """Use admitted work only; historical unfinished data never blocks a move."""
@@ -374,16 +373,23 @@ class ProcessingSessionController(ImProcessWidgetController):
         if target == previous:
             return
         if not self._auto_target_allowed(target):
-            self._widget.setStatus("Auto is currently available only at the Session root.")
+            self._widget.setStatus("Choose an existing organizational folder for Auto.")
             return
         if self._directoryWatcher is None or not self._directoryWatcher.poll_now():
             self._widget.setStatus("Could not establish Auto baseline; check Monitor and try again.")
             return
+        # Drain the previous target's pending discoveries before deciding
+        # whether admitted work still needs input. The poll may also have
+        # discovered removal of either directory.
+        flush = getattr(self, "_flushWatcherReconcile", None)
+        if callable(flush) and (self._watchPendingPaths or self._watchNeedsFullReconcile):
+            flush()
+        if self._autoDirectory != previous or not self._auto_target_allowed(target):
+            return
         if self._auto_switch_has_pending_input(previous):
             self._widget.setStatus("Auto cannot move while an admitted acquisition still needs incoming data.")
             return
-        # Currently unreachable for distinct targets (root-only P2). P3 will
-        # extend the target gate; the old scope was drained before switching.
+        # The old scope was drained before switching; retain Live and jobs.
         self._autoDirectory = target
         self._sync_folder_controls()
 
@@ -542,7 +548,6 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._watchAutoArrivals.clear()
         getattr(self, "_stagedHdf5Paths", set()).clear()
         self._observedStagedPublicPaths = set()
-        self._watchLapseChildren.clear()
         self._reset_add_queue()
         self._session = None
         self._browseDirectory = self._autoDirectory = None
@@ -646,7 +651,6 @@ class ProcessingSessionController(ImProcessWidgetController):
         getattr(self, "_stagedHdf5Paths", set()).clear()
         self._observedStagedPublicPaths = set()
         self._autoCalibrationSeenJobs.clear()
-        self._watchLapseChildren.clear()
         self._widget.setSessionMode("review")
         self._disableSessionAuto()
         self._session = session
@@ -686,18 +690,32 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._stopDirectoryWatcher()
         watcher = DirectoryWatcher(
             str(session.raw_root), include_tiff_files=True, parent=self,
+            session_results_root=session.results_root,
+            known_acquisition_folders=session._known_folder_boundaries,
         )
         # Establish the baseline *before* reconciling: an entry already in
         # Review must never become a new Follow arrival just because it was
         # previously unreadable. A fresh arrival during reconcile will still
         # be discovered by start()'s subsequent snapshot.
-        initial_entries = watcher.scan_once()
+        if not watcher.poll_now():
+            watcher.deleteLater()
+            self._sessionMode = "review"
+            self._widget.setSessionMode("review")
+            self._disableSessionAuto()
+            self._widget.setStatus("Could not read the Session folder; Monitor not started.")
+            return
+        initial_entries = sorted(watcher.observed_entries)
         self._observedStagedPublicPaths = {
             ProcessingSessionController._staged_public_path(path)
             for path in initial_entries if ProcessingSessionController._is_hdf5_stage(path)
         }
+        # Abandoned unresolved arrivals may have disappeared while Monitor
+        # was off. Only prune after a successful complete baseline.
+        present = set(initial_entries) | self._observedStagedPublicPaths
+        for path in tuple(self._watchAutoArrivals):
+            if path not in present:
+                self._watchAutoArrivals.pop(path, None)
         before_ids = {str(dataset.id) for dataset in session.datasets}
-        before_folders = set(getattr(session, "organizational_folders", ()))
         try:
             session.reconcile_all()
         except Exception as exc:
@@ -712,12 +730,13 @@ class ProcessingSessionController(ImProcessWidgetController):
             str(dataset.id) for dataset in session.datasets
             if str(dataset.id) not in before_ids
         )
-        if added_ids or before_folders != set(getattr(session, "organizational_folders", ())):
-            self._render()
-            self.sigCatalogChanged.emit()
-            # Existing entries are catalogued but are not Auto arrivals.
-            if added_ids:
-                self.sigDatasetsAdded.emit(added_ids)
+        # A known tiling may have completed while Monitor was off; its
+        # identity stays unchanged, but its displayed readiness must refresh.
+        self._render()
+        self.sigCatalogChanged.emit()
+        # Existing entries are catalogued but are not Auto arrivals.
+        if added_ids:
+            self.sigDatasetsAdded.emit(added_ids)
         # Entries that are not recognizable yet need a slow retry even if
         # their root mtime remains unchanged while nested Zarr data appears.
         self._watchUnresolvedPaths = {
@@ -726,11 +745,12 @@ class ProcessingSessionController(ImProcessWidgetController):
             if not self._pathBelongsToResults(path)
             and not ProcessingSessionController._is_hdf5_stage(path)
             and not str(path).lower().endswith(TERMINAL_SUFFIX)
-            and not self._sessionKnowsRootEntry(path)
+            and ProcessingSessionController._watch_path_needs_reconcile(self, path)
         }
         for path in self._watchUnresolvedPaths:
             self._watchRetrySchedule.track(path)
         self._admit_resolved_arrivals(initial_entries)
+        watcher.sigFoldersChanged.connect(self._sessionFoldersChanged)
         watcher.sigEntryFound.connect(self._sessionPathFound)
         watcher.sigEntryChanged.connect(self._sessionPathChanged)
         watcher.sigEntryRemoved.connect(self._sessionPathRemoved)
@@ -888,12 +908,16 @@ class ProcessingSessionController(ImProcessWidgetController):
         if session is None:
             return None
         try:
-            relative = Path(path).resolve().relative_to(session.raw_root.resolve())
+            source = Path(path).resolve()
+            if not source.is_relative_to(session.raw_root.resolve()):
+                return None
         except (ValueError, OSError):
             return None
-        if not relative.parts:
-            return None
-        return str((session.raw_root / relative.parts[0]).resolve())
+        # The Session watcher reports exact physical sources; only manifest
+        # sources are watched under their acquisition-directory identity.
+        if source.name in {"tiles.json", "timelapse.json"}:
+            return str(source.parent)
+        return str(source)
 
     def _update_watcher_detail_paths(self) -> None:
         watcher = self._directoryWatcher
@@ -925,12 +949,8 @@ class ProcessingSessionController(ImProcessWidgetController):
                 metadata = self._zarr_watch_metadata_paths(
                     source, getattr(ref, "dataset", None)
                 )
-                if getattr(dataset, "kind", "") in FOLDER_KINDS:
-                    metadata = (*metadata, source)
-                if Path(source).suffix.lower() in {".tif", ".tiff"}:
-                    # Parent directory stat alone does not change when an
-                    # existing nested TIFF gains final OME metadata.
-                    metadata = (*metadata, source)
+                # Manifest and TIFF signatures are tracked directly by the
+                # recursive watcher; only growing Zarr needs detail paths.
                 if metadata:
                     details.setdefault(entry, set()).update(metadata)
         setter({key: tuple(value) for key, value in details.items()})
@@ -1109,7 +1129,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 self._watchRetrySchedule.discard(path)
             elif not Path(path).exists():
                 self._sessionPathRemoved(path)
-            elif self._sessionKnowsRootEntry(path):
+            elif not ProcessingSessionController._watch_path_needs_reconcile(self, path):
                 # A manual/full refresh may already have resolved it.
                 self._watchUnresolvedPaths.discard(path)
                 self._watchRetrySchedule.discard(path)
@@ -1176,8 +1196,25 @@ class ProcessingSessionController(ImProcessWidgetController):
                     continue
         return False
 
+    def _watch_path_needs_reconcile(self, path: str) -> bool:
+        """Retry unidentified sources and manifests that exist but failed parsing.
+
+        A missing manifest needs only its filesystem publication event. A
+        present but temporarily unreadable manifest may recover without a stat
+        change, so use the existing bounded discovery retry scheduler.
+        """
+        if not self._sessionKnowsRootEntry(path):
+            return True
+        for dataset in self._session.datasets:
+            if (getattr(dataset, "kind", "") in FOLDER_KINDS
+                    and getattr(dataset, "acquisition_state", "") == "pending"
+                    and _same_path(Path(dataset.primary_path).parent, path)
+                    and Path(dataset.primary_path).is_file()):
+                return True
+        return False
+
     @staticmethod
-    def _tiff_auto_arrival_state(dataset) -> str:
+    def _tiff_auto_arrival_state(dataset, arrival_path=None) -> str:
         """Gate TIFF *admission* on its final physical and logical identity.
 
         A new BigTIFF is already readable before ImControl writes the closing
@@ -1188,7 +1225,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         Returns ``ready``, ``pending`` or ``discard``. This is deliberately
         TIFF-only; HDF5/Zarr retain their existing arrival and queue policy.
         """
-        path = Path(str(getattr(dataset, "primary_path", "") or ""))
+        path = Path(str(arrival_path or getattr(dataset, "primary_path", "") or ""))
         if path.suffix.lower() not in {".tif", ".tiff"}:
             return "ready"
         from imswitch.improcess.execution.readiness import (
@@ -1200,9 +1237,12 @@ class ProcessingSessionController(ImProcessWidgetController):
         primary = next((ref for ref in refs
                         if _same_path(getattr(ref, "path", ""), path)), None)
         logical_t = int(getattr(primary, "timepoint_index", 0) or 0)
+        detector = getattr(primary, "dataset", None)
+        if detector is None and _same_path(path, dataset.primary_path):
+            detector = getattr(dataset, "primary_dataset", None)
         try:
             evidence = inspect_physical_reference(PhysicalReference(
-                str(path), getattr(dataset, "primary_dataset", None), logical_t,
+                str(path), detector, logical_t,
             ))
         except Exception:
             # An actively written TIFF can have transiently unreadable IFDs.
@@ -1274,22 +1314,26 @@ class ProcessingSessionController(ImProcessWidgetController):
                 )
                 if dataset is None:
                     continue  # Catalog changed again; retain the arrival recipe.
-                # Two TIFF timepoints can be discovered before T0 finalizes.
-                # Once they resolve into one logical lapse, only its anchor
-                # owns the Auto arrival; later members are not new jobs.
-                if (getattr(dataset, "kind", "") == "time-lapse"
-                        and Path(path).suffix.lower() in {".tif", ".tiff"}
-                        and not _same_path(path, dataset.primary_path)):
-                    self._watchAutoArrivals.pop(str(path), None)
-                    continue
+                # Once recordings resolve to a logical lapse, only its first
+                # timepoint owns the arrival. This prevents backfill/requeue
+                # from later members, even after the first job was abandoned.
+                if getattr(dataset, "kind", "") == "time-lapse":
+                    refs = tuple(getattr(dataset, "source_refs", ()))
+                    indexed = any(getattr(ref, "timepoint_index", None) is not None
+                                  for ref in refs)
+                    anchors = ([ref.path for ref in refs if getattr(ref, "timepoint_index", None) == 0]
+                               if indexed else [dataset.primary_path])
+                    if not any(_same_path(path, anchor) for anchor in anchors):
+                        self._watchAutoArrivals.pop(str(path), None)
+                        continue
                 scope = recipe.get("auto_directory")
                 if scope is not None and not matches_auto_directory(session, dataset, Path(scope)):
                     self._watchAutoArrivals.pop(str(path), None)
                     continue
-                if not interim_auto_source(session, dataset):
+                if getattr(dataset, "kind", "") == "tiling-timelapse":
                     self._watchAutoArrivals.pop(str(path), None)
                     continue
-                state = ProcessingSessionController._tiff_auto_arrival_state(dataset)
+                state = ProcessingSessionController._tiff_auto_arrival_state(dataset, path)
                 if state == "pending":
                     # Keep the original Auto recipe until a watcher notification
                     # reconciles the finalized TIFF as a scan or logical lapse.
@@ -1298,17 +1342,6 @@ class ProcessingSessionController(ImProcessWidgetController):
                 if state == "discard":
                     continue
                 self.sigAutoAcquisitionsAdmitted.emit(distinct, recipe)
-
-    @staticmethod
-    def _lapse_entry_children(path: str) -> frozenset[str]:
-        """Cheap listing, only for a pending multi-file lapse root directory."""
-        try:
-            import os
-            with os.scandir(path) as entries:
-                return frozenset(e.name for e in entries
-                    if e.is_dir() or e.name.lower().endswith((".h5", ".hdf5", ".tif", ".tiff")))
-        except OSError:
-            return frozenset()
 
     @staticmethod
     def _is_hdf5_stage(path: str) -> bool:
@@ -1323,6 +1356,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         session = self._session
         if session is None:
             return set()
+        observed = getattr(getattr(self, "_directoryWatcher", None), "observed_entries", None)
+        if observed is not None:
+            return {path for path in observed if self._is_hdf5_stage(path)}
         paths = set()
         # Catalog discovery has already classified organizational directories;
         # do not enter a logical acquisition or a Zarr store to list stages.
@@ -1353,7 +1389,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             if any(_tiff_member_of_lapse(path, ds) for ds in session.datasets):
                 return True
         name = Path(path).name
-        normalized = re.sub(r"(?i)_scan\d+(?=_)", "_scan", name)
+        normalized = re.sub(r"(?i)_(scan|time)\d+(?=_|\.)", r"_\1", name)
         if normalized == name:  # Not an ImControl multi-file scanN name.
             return False
         for dataset in session.datasets:
@@ -1361,7 +1397,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 continue
             for ref in getattr(dataset, "source_refs", ()):
                 if (Path(ref.path).parent == Path(path).parent
-                        and re.sub(r"(?i)_scan\d+(?=_)", "_scan", Path(ref.path).name)
+                        and re.sub(r"(?i)_(scan|time)\d+(?=_|\.)", r"_\1", Path(ref.path).name)
                         == normalized):
                     return True
         return False
@@ -1407,9 +1443,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             return
         # Refresh the *sealed* logical lapse membership before checking status
         # or queueing manual work; the original T0 discovery may predate T1.
-        entry = (anchor if Path(anchor).parent == session.raw_root
-                 else str(Path(anchor).parent))
-        self._watchPendingPaths.add(str(entry))
+        self._watchPendingPaths.add(anchor)
         ids = self._dataset_ids_for_watch_path(anchor)
         if ids:
             self._queue_acquisition_probes(ids, activity_observed=True)
@@ -1419,13 +1453,35 @@ class ProcessingSessionController(ImProcessWidgetController):
         directory = self._autoDirectory
         if directory is None or Path(path).parent != directory:
             return None
-        # P2: no folder acquisitions or nested organizational arrivals enter
-        # Auto. Zarr is an atomic recording and remains eligible.
+        # The recursive watcher emits only raw sources and atomic acquisition
+        # directories, never organizational folders as candidate arrivals.
         candidate = Path(path)
         if candidate.is_dir() and not candidate.name.lower().endswith(".zarr"):
-            return None
+            boundary = acquisition_manifest(candidate)
+            if boundary is None or boundary[0] != "tiling":
+                return None
         recipe = queue.captureAutoRecipe()
         return {**recipe, "auto_directory": str(directory)} if recipe is not None else None
+
+    @QtCore.Slot(object)
+    def _sessionFoldersChanged(self, folders) -> None:
+        """Organizational folders affect navigation, never Auto admission."""
+        session = self._session
+        if session is None or self._sessionMode != "follow":
+            return
+        folders = set(folders)
+        changed = folders != session.organizational_folders
+        session.organizational_folders = folders
+        target = self._autoDirectory
+        if target is not None and not self._auto_target_allowed(target):
+            self._disableSessionAuto()
+            self._widget.setStatus("Auto folder is no longer available; Auto disabled.")
+        if changed:
+            self._render()
+            self.sigCatalogChanged.emit()
+
+    def reportAutoSkipped(self, dataset, reason: str) -> None:
+        self._widget.setStatus(f"Auto skipped {dataset.label}: {reason}")
 
     @QtCore.Slot(str)
     def _sessionPathFound(self, path: str) -> None:
@@ -1455,6 +1511,16 @@ class ProcessingSessionController(ImProcessWidgetController):
         was_staged = path in self._observedStagedPublicPaths
         self._observedStagedPublicPaths.discard(path)
         if self._sessionKnowsRootEntry(path):
+            # A member may already be referenced by a logical lapse, but its
+            # publication still matters for readiness. Never grant a new token.
+            changed = getattr(self, "_sessionPathChanged", None)
+            if callable(changed):
+                changed(path)
+            if path in self._watchAutoArrivals:
+                # Publication can already be in the catalog after a manual
+                # refresh. Do not lose an earlier granted staged-file recipe.
+                self._watchPendingPaths.add(path)
+                self._watchReconcileTimer.start()
             return
         queue = self._queue_controller()
         known_lapse = getattr(self, "_is_known_lapse_member", None)
@@ -1513,28 +1579,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 queue_probe(known_ids, activity_observed=True)
             self._watchReconcileTimer.start()
         if path not in self._watchUnresolvedPaths:
-            # Known growing Zarr/HDF5 entries are NOT reopened on every
-            # metadata update. Only inspect directory children for a pending
-            # multi-file logical acquisition whose next file might have arrived.
-            queue_getter = getattr(self, "_queue_controller", None)
-            queue = queue_getter() if callable(queue_getter) else None
-            if queue is None or not Path(path).is_dir() or not any(
-                str(job.dataset_id) == str(dataset.id)
-                for job in getattr(queue.queue, "waiting", ())
-                if str(getattr(job.origin, "value", job.origin)) == "auto"
-                for dataset in self._session.datasets
-                if getattr(dataset, "kind", "") == "time-lapse"
-                if any(
-                    str(ref.path).startswith(path + os.sep)
-                    or str(ref.path) == path
-                    for ref in getattr(dataset, "source_refs", ())
-                )
-            ):
-                return
-            children = self._lapse_entry_children(path)
-            if children == self._watchLapseChildren.get(path):
-                return
-            self._watchLapseChildren[path] = children
+            return  # known raw data uses metadata progress, not rediscovery
         self._watchPendingPaths.add(path)
         self._watchReconcileTimer.start()
 
@@ -1560,7 +1605,6 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._watchRetrySchedule.discard(str(path))
         self._syncWatchRetryTimer()
         self._watchAutoArrivals.pop(str(path), None)
-        self._watchLapseChildren.pop(str(path), None)
         # A removed physical member may belong to a logical lapse spanning
         # siblings.  Let the complete reconciler settle that safely.
         self._watchNeedsFullReconcile = True
@@ -1589,7 +1633,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                         self._watchUnresolvedPaths.discard(path)
                         self._watchRetrySchedule.discard(path)
                         self._watchAutoArrivals.pop(path, None)
-                    elif self._sessionKnowsRootEntry(path):
+                    elif not ProcessingSessionController._watch_path_needs_reconcile(self, path):
                         self._watchUnresolvedPaths.discard(path)
                         self._watchRetrySchedule.discard(path)
                         admitted.add(path)
@@ -1601,8 +1645,12 @@ class ProcessingSessionController(ImProcessWidgetController):
                     )
                     changed = reconciled or changed
                     if reconciled:
-                        self._watchUnresolvedPaths.discard(path)
-                        self._watchRetrySchedule.discard(path)
+                        if ProcessingSessionController._watch_path_needs_reconcile(self, path):
+                            self._watchUnresolvedPaths.add(path)
+                            self._watchRetrySchedule.track(path)
+                        else:
+                            self._watchUnresolvedPaths.discard(path)
+                            self._watchRetrySchedule.discard(path)
                         acquisition_ids.update(self._dataset_ids_for_watch_path(path))
         except Exception:
             self._logger.exception("Could not reconcile Session filesystem update")
@@ -3637,7 +3685,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         if enabled:
             target = self._browseDirectory
             if target is None or not self._auto_target_allowed(target):
-                self._widget.setStatus("Auto is currently available only at the Session root.")
+                self._widget.setStatus("Choose an existing organizational folder for Auto.")
                 enabled = False
             elif not supports_session_auto(getattr(self._main, "_activeReconstructor", None)):
                 self._widget.setStatus("Selected reconstruction does not support Auto.")
@@ -3646,6 +3694,9 @@ class ProcessingSessionController(ImProcessWidgetController):
                 # A file already on disk but not observed by the previous
                 # poll must not become an Auto arrival merely by arming now.
                 self._widget.setStatus("Could not establish Auto baseline; check Monitor and try again.")
+                enabled = False
+            elif not self._auto_target_allowed(target):
+                self._widget.setStatus("Auto folder is no longer available.")
                 enabled = False
             else:
                 self._autoDirectory = target

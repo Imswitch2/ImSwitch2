@@ -36,6 +36,35 @@ class Readiness:
     live_readable: bool = False
     progress: AcquisitionProgress | None = None
     verified_references: tuple[PhysicalReference, ...] = ()
+    manifest_fingerprint: tuple | None = None
+
+
+def probe_tiling(source) -> Readiness:
+    """A tiling is one finite source, gated by its final manifest.
+
+    INVALID is terminal here only for a valid manifest that cannot prove a
+    complete run. Missing/malformed/replaced manifests are retryable. Never
+    probe tile pixels or use the ordinary frame-reader readiness path.
+    """
+    from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset, manifest_fingerprint
+    from imswitch.improcess.model.tiling_source import tiling_completion_state
+
+    manifest = Path(source.primary_path)
+    if not manifest.is_file():
+        return Readiness(ReadinessState.ACQUIRING, "Waiting for tiling manifest")
+    if manifest.is_symlink():
+        return Readiness(ReadinessState.INVALID, "Linked tiling manifest is not supported")
+    try:
+        fingerprint = manifest_fingerprint(manifest)
+        index, summary = inspect_dataset(manifest)
+        state, reason = tiling_completion_state(manifest, index, summary)
+        if manifest_fingerprint(manifest) != fingerprint:
+            raise ValueError("Manifest changed during inspection")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+        return Readiness(ReadinessState.UNKNOWN, f"Awaiting valid tiling manifest: {exc}")
+    if state != "ready":
+        return Readiness(ReadinessState.INVALID, reason)
+    return Readiness(ReadinessState.READY, manifest_fingerprint=fingerprint)
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ import pytest
 import tifffile
 
 from imswitch.improcess.model.DataObj import DataObj
-from imswitch.improcess.model.acquisition_folders import interim_auto_source, walk_sources
+from imswitch.improcess.model.acquisition_folders import auto_source_supported, walk_sources
 from imswitch.improcess.model.processing_session import ProcessingSession, SavedReconstruction
 from imswitch.improcess.model.tiling_source import open_tiling_source
 
@@ -106,7 +106,8 @@ def test_manifest_readiness_is_not_just_readability(tmp_path, completed, missing
     session.refresh()
     ds = session.datasets[0]
     assert ds.acquisition_state == expected and ds.manual_available
-    assert not interim_auto_source(session, ds)
+    from imswitch.improcess.execution.readiness import probe_tiling, ReadinessState
+    assert probe_tiling(ds).state == ReadinessState.INVALID
 
 
 def test_renamed_run_missing_manifest_after_reopen_remains_atomic(tmp_path):
@@ -157,8 +158,10 @@ def test_nested_folders_and_tiled_series_boundaries(tmp_path):
     assert session.reconcile_path(series / 't00' / 'tiles.json', reconcile_saved_results=False)
     assert sum(ds.kind == 'tiling-timelapse' for ds in session.datasets) == 1
     assert not any(ds.kind == 'tiling' for ds in session.datasets)
-    assert interim_auto_source(session, next(ds for ds in session.datasets if ds.primary_path == str(normal)))
-    assert not interim_auto_source(session, next(ds for ds in session.datasets if ds.primary_path == str(nested)))
+    plugin = SimpleNamespace(accepted_source_kinds=("image",))
+    assert auto_source_supported(next(ds for ds in session.datasets if ds.primary_path == str(normal)), plugin)
+    assert auto_source_supported(next(ds for ds in session.datasets if ds.primary_path == str(nested)), plugin)
+    assert not auto_source_supported(tiled, plugin)
 
 
 def test_cleanup_protects_folder_acquisitions(tmp_path):
