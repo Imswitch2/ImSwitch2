@@ -328,7 +328,13 @@ back (see :doc:`improcess-napari-plugins`).
 
 The **View** menu shows or hides each dock, shows or hides the
 *Reconstructions list* pane, and *Reset layout* restores the default dock
-arrangement.
+arrangement: *Parameters*, *Actions* and the *Current data* / *Multidata
+management* / *Directory watcher* tabs in a column left of the viewer, and
+the *Results* table in a strip under it.  A tool opened from **Tools ▾** or
+**Plugins ▾** becomes a tab of a column right of the viewer (about 380 px
+wide at 1920 × 1080); *Graph* and *Profile* become tabs next to *Results*.
+A layout you arranged is saved and restored as it was; a tool it does not
+mention is placed by the same rule.
 
 The **Shortcuts** menu lists the current key bindings and opens the editor
 (*Configure shortcuts…*).  The defaults follow Fiji: ``Ctrl+O`` quick load,
