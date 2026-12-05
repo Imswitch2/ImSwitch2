@@ -30,7 +30,7 @@ startup, so only add files you trust.
 | File | Shows |
 |---|---|
 | `invert.py` | The minimal plugin: an image→image processor with no parameters, declared explicitly (`default_params` returns `{}`). |
-| `gaussian_blur.py` | A real parameter widget (`get_values`), the matching `default_params` declaration, and a lazily-imported optional dependency (`scipy`). |
+| `gaussian_blur.py` | A real parameter widget (`get_values`), the matching `default_params` declaration, a lazily-imported optional dependency (`scipy`), and the panel's **Preview** (`supports_preview = True` with `preserves_grid = True`). |
 | `photophysics_suite.py` | A multi-mode analysis with a custom `curve` result: every effective parameter declared (hidden fallbacks included), and the result saved through the staged protocol (`supported_formats`, `plan_save`, `write_files`) as CSV plus a provenance companion. |
 | `frame_average.py` | A **reconstructor**: raw `DataObj` in, one averaged image out, with a spin-box parameter and the pixel size carried through from the file. |
 | `lisai_restore.py` | A bridge to an optional external package, [LISAI](https://github.com/GuillaumeMinet/LISAI-resolft) (deep-learning denoising / sub-sampled restoration for RESOLFT). Always registers; checks at run time that LISAI is installed and set up, and lists its installed promoted models. Needs LISAI in the same environment, its `configs/local_config.yml` written (run any `lisai` command once), and a model from `lisai models download <name> --install`. |
@@ -58,6 +58,23 @@ there is no acquisition metadata to ask for) and
 compute on `data_obj.data`, and return a result whose last two axes are
 `Y, X`. One file may define both kinds. Built-in ids always win a collision, so
 a plugin cannot shadow a core plugin by reusing its id.
+
+**Preview (optional).** A processor whose output sits on the input's pixel
+grid and that works plane by plane can offer the panel's **Preview** / **Clear**
+/ *Live* row with two class attributes:
+
+```python
+preserves_grid = True     # the output is pixel-aligned with the input
+supports_preview = True   # one plane previews faithfully, and quickly
+```
+
+Preview then calls `apply` with a 2-D result holding only the plane the viewer
+shows (labels such as `["Y", "X"]`, the input's scales and unit), on a worker
+thread, on a fresh instance of your class, with a copy of the parameters, and
+draws the first result over the image as a temporary `Preview: <name>` layer.
+Nothing is published, saved or recorded. Leave it off when one plane does not
+give the numbers a full run gives for that plane (anything computed over the
+whole stack) or is slow (a model loaded per run). `gaussian_blur.py` opts in.
 
 ImProcess compares the widget with the declaration when the panel opens; for
 your own tests use

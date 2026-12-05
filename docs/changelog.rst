@@ -7,6 +7,10 @@ Unreleased
 
 **Changes**
 
+- **ROI manager remembers its table layout.** The columns you hide and the widths you drag are kept with the ROI sets between sessions.
+- **ROI manager tooltips show the keyboard shortcuts.** Add Shape, Delete, Undo and Redo name their current key, including one you rebound.
+- **ImProcess Segmentation preview no longer stalls the window.** The preview is computed in the background on a snapshot of the plane on screen: the panel stays responsive, its status line says *Computing preview…* until the overlay appears, only the newest request is drawn (with *Live*, a result for settings or a plane you have already changed is dropped), and errors appear in the status line. See "Segmentation panel" in :doc:`improcess`.
+- **ImProcess processor panels: Preview on the plane on screen.** The Filter, Threshold, Subtract background and Deconvolve (Richardson-Lucy) panels get the Segmentation panel's **Preview** / **Clear** / *Live* row: Preview runs the processor in the background on the plane the viewer shows (the slice and, for multi-channel data, the channel on screen) and draws the output over the image as a temporary ``Preview: <processor>`` layer, an image you can hide to compare with the original or, for Threshold, a half-transparent overlay. It is never added to the results, never saved and records no provenance, and it goes away on Clear, when the result or the plane changes, and when the processor runs for real. *Live* (off to start) follows each change once typing pauses. A processor plugin opts in with ``supports_preview = True`` alongside ``preserves_grid = True``; the ``gaussian_blur.py`` example does. See "Previewing a processor on one plane" in :doc:`improcess`.
 - **Tiling: a lost focus lock is relocked once before a tile, even with
   "Pause focus lock during moves" off.**  In free-running tiling, if the lock
   is ``lost`` before a tile, the focus lock's own bounded relock is tried
@@ -64,6 +68,7 @@ Unreleased
   ``getFocusLockStatus`` gains ``warnings`` and loses ``thresholdsLearned``.
   Simulated only; not yet tried on a rig.
 
+- **ROI manager: the set chooser's count follows the ROIs.** The number in "ROIs (5)" was the ROIs stored in the set at the last save or switch, so it read 0 beside a full table; it now updates as ROIs are added, deleted, duplicated, undone or restored.
 - **The image viewer keeps live layers only for detectors that delivered a
   frame, and Lock image.** A detector gets its ``Live:`` layer with its
   first frame or when a scan it takes part in is armed (every engine, now

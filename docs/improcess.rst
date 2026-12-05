@@ -1537,6 +1537,45 @@ output stays pixel-aligned with the input, and sets the pixels outside to
 revision, it was restricted to.  PSF resolution and Colocalization take ROIs
 their own way (below).
 
+.. _improcess-processor-preview:
+
+Previewing a processor on one plane
+===================================
+
+The Filter, Threshold, Subtract background and Deconvolve (Richardson-Lucy)
+panels have a **Preview** / **Clear** / *Live* row under their settings, the
+same row as the Segmentation panel's.  **Preview** runs the processor on the
+plane the viewer shows now -- the current slider positions, so for a stack
+the slice on screen and for multi-channel data the channel on screen -- and
+draws the output over the image as a temporary layer named ``Preview:
+<processor>`` (``Preview: Filter``).  An image output is drawn opaque on top,
+so hiding the layer (its eye in the layer list) compares it with the
+original; a mask or labels output (Threshold) is drawn as a half-transparent
+overlay.  The status line says which plane was previewed.
+
+The preview is computed in the background: the window stays responsive, the
+status line says *Computing preview…*, and only the newest request is drawn.
+Nothing recomputes until **Preview** is pressed again, unless *Live* (off to
+start) is ticked: the preview then follows each change of a setting, the
+input or the plane, once you have stopped typing for a moment.  The preview
+layer is removed by **Clear** (which also turns *Live* off), when the
+selected result or the plane on screen changes, and when you run the
+processor for real.
+
+A preview is never a result: it is not added to the results list, cannot be
+saved, records no provenance and leaves the panel's settings as they were.
+It covers the whole plane (the *Region* chooser applies to runs only) and
+works on the Y-X view; for another view the status line says so.
+
+Which processors offer it: those whose output sits on the input's pixel grid
+and that work plane by plane, so the preview of a plane has the numbers a full
+run gives for that plane, and that are quick on one plane.  Denoise does not
+(it loads a neural network for every run, which is anything but quick), nor
+do the processors that change the grid (crop, resize, projection, channel
+operations) or combine several inputs.  A processor plugin opts in with one
+class attribute (see `What a plugin gets for free, and what it must
+declare`_).
+
 Segmentation panel
 ==================
 
@@ -1577,6 +1616,14 @@ follows each change of a setting, the slice or the layer, once you have
 stopped typing for a moment.  Without *Live*, changing the slice or the
 active layer removes the preview with a note instead of leaving it over the
 wrong image; **Clear** removes it (and turns *Live* off).
+
+The preview is computed in the background, on the plane shown when
+**Preview** was pressed (or *Live* asked again): the window stays responsive,
+the status line says *Computing preview…* until it is ready, and only the
+newest request is drawn. A preview for settings or a plane you have already
+moved on from is dropped rather than drawn; an error is shown in the status
+line.  The same row and the same background computation serve the processor
+panels' preview (:ref:`improcess-processor-preview`).
 
 Clicking **Segment** commits the final segmentation as a reconstruction-list
 result (not a floating napari layer), allowing you to save, reload, and
@@ -3481,6 +3528,16 @@ Beyond parameters, the checklist an author should walk through:
   ``preserves_grid = True`` says the output is
   pixel-aligned with its input, which is what lets ROIs and imported napari
   layers share its coordinate space.
+* **Preview is opt-in**: ``supports_preview = True`` (together with
+  ``preserves_grid = True``) gives the processor's panel the **Preview** /
+  **Clear** / *Live* row (:ref:`improcess-processor-preview`).  ``apply`` is
+  then also called with a 2-D result holding just the plane on screen (its
+  ``axis_labels`` are the plane's, usually ``["Y", "X"]``, with the scales
+  and unit of the input), on a worker thread, on a fresh instance of the
+  class, with a copy of the parameters; the first result it returns is
+  drawn over the image, and nothing is recorded.  Opt in only when one plane
+  gives the numbers a full run gives for that plane (the processor works
+  plane by plane, not over the stack) and is quick to compute.
 * **Custom result types**: never override ``save()`` — that is the protocol
   itself, and overriding it skips staging, the provenance companion and the
   receipt.  Set ``kind``, ``supported_formats``, and implement ``plan_save``
