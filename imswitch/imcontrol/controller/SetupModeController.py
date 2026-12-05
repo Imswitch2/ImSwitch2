@@ -16,6 +16,7 @@ from .basecontrollers import (
     ComponentStateApplyMode,
     SetupModeApplyPriority,
     StatefulComponentMixin,
+    SetupModeComponentApplyResult,
 )
 
 
@@ -72,6 +73,11 @@ class SetupModeController:
         # Compatibility alias for code/tests that still inspect the original
         # single-group marker directly.
         self._lastAppliedModeName = None
+        # Selection is distinct from hardware verification: an applied preset
+        # can be modified by another group without becoming unselected.
+        self._selectedModeByGroup = {}
+        self._warningApplyByGroup = {}
+        self._lastLoadResult = None
 
         self._modeDir = os.path.join(dirtools.UserFileDirs.Root, 'imcontrol_setup_modes')
         self._groupsPath = os.path.join(
@@ -335,17 +341,14 @@ class SetupModeController:
 
     @APIExport()
     def setSetupModeGroupOwnership(self, groupId, ownedState):
-        """Persist semantic state ownership for a group after validation.
+        """Persist group scope; overlaps are advisory, never a save blocker.
 
-        Ownership is intentionally group-level: every preset in the group may
-        use only these controls.  A state item cannot be owned by two active
-        groups because independently applied presets would otherwise fight.
+        Each preset remains scoped to its group's controls. Across groups the
+        same semantic item may be applied by either; the last applied value
+        wins and the other group's status is re-evaluated.
         """
         groupId = self._validateExistingGroupId(groupId)
         normalized = self._normalizeOwnedState(ownedState)
-        conflicts = self._findOwnershipConflicts(groupId, normalized)
-        if conflicts:
-            raise ValueError(self._formatOwnershipConflicts(conflicts))
 
         data = self._readGroups()
         target = None
@@ -432,11 +435,6 @@ class SetupModeController:
             if explicit and scope is None:
                 reason = 'Not permitted by this group. Edit group Controls… first.'
             elif not explicit:
-                conflicts = self._findOwnershipConflicts(
-                    groupId, {componentName: {'kind': 'all'}}
-                )
-                if conflicts:
-                    reason = self._formatOwnershipConflicts(conflicts)
                 scope = {'kind': 'all'}
             summary = ''
             if scope is not None:
@@ -1016,20 +1014,28 @@ class SetupModeController:
                     # saved payload dormant.  Do not let it actuate hardware.
                     continue
                 if scope.get('kind') == 'items':
-                    componentWarnings = controller.applySetupModeState(
+                    componentResult = controller.applySetupModeState(
                         modeState[componentName],
                         applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
                         selectedItems=list(scope.get('items') or []),
                     )
-                elif registry is not None and registry.isRegistered(componentName):
-                    # Preserve the existing unified whole-component path.
-                    componentWarnings = registry.applyComponentState(
-                        componentName,
-                        modeState[componentName],
-                        apply_mode=ComponentStateApplyMode.SETUP_MODE_APPLY
-                    )
                 else:
-                    componentWarnings = [f'{componentName} has no apply method']
+                    # Apply directly through the component contract: the
+                    # registry intentionally converts exceptions into *warning
+                    # strings* for startup persistence. That would conceal a
+                    # hard failure from a strict Requires dependency.
+                    componentResult = controller.applyComponentState(
+                        modeState[componentName],
+                        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+                    )
+                if isinstance(componentResult, SetupModeComponentApplyResult):
+                    componentWarnings = list(componentResult.warnings)
+                    if componentResult.failed:
+                        reason = componentResult.failureReason or 'application failed'
+                        warnings.append(f'Failed to apply "{componentName}": {reason}')
+                        self._appendUnique(failedComponents, componentName)
+                else:
+                    componentWarnings = list(componentResult or [])
             except Exception as e:
                 self._logger.error(f'Failed to apply setup mode component: {componentName}')
                 self._logger.error(traceback.format_exc())
@@ -1040,6 +1046,13 @@ class SetupModeController:
             if componentWarnings:
                 warnings.extend([f'{componentName}: {warning}' for warning in componentWarnings])
                 self._appendUnique(warningComponents, componentName)
+
+        if isFullModeApply:
+            self._selectedModeByGroup[groupId] = mode['name']
+            if warnings:
+                self._warningApplyByGroup[groupId] = mode['name']
+            else:
+                self._warningApplyByGroup.pop(groupId, None)
 
         if isFullModeApply and not warnings:
             self._lastAppliedModeByGroup[groupId] = mode['name']
@@ -1052,39 +1065,262 @@ class SetupModeController:
             warningComponents=warningComponents,
         )
 
+    def _presetControlValues(self, mode):
+        """Produce semantic values only where the component supports them.
+
+        A whole-component fallback remains opaque unless both presets own the
+        full component, in which case exact payload comparison is meaningful.
+        """
+        result = {}
+        for componentName in self._includedComponentsForMode(mode):
+            state = (mode.get('state') or {}).get(componentName)
+            scope = self._scopeForModeComponent(mode, componentName)
+            if state is None or scope is None:
+                continue
+            controller = self._getModeAwareControllers().get(componentName)
+            values = {}
+            if controller is not None:
+                try:
+                    values = controller.getSetupModeStateItemValues(state) or {}
+                except Exception:
+                    values = {}
+            if scope.get('kind') == 'items':
+                values = {item: values[item] for item in scope.get('items') or []
+                          if item in values}
+            result[componentName] = {'scope': scope, 'values': values,
+                                     'payload': state}
+        return result
+
+    def _differentSharedControls(self, earlier, later):
+        left = self._presetControlValues(earlier)
+        right = self._presetControlValues(later)
+        differences = []
+        for component in sorted(set(left) & set(right)):
+            a, b = left[component], right[component]
+            aScope, bScope = a['scope'], b['scope']
+            aItems = (set(aScope.get('items') or []) if aScope.get('kind') == 'items'
+                      else set(a['values']))
+            bItems = (set(bScope.get('items') or []) if bScope.get('kind') == 'items'
+                      else set(b['values']))
+            for item in sorted(aItems & bItems):
+                if item in a['values'] and item in b['values'] and a['values'][item] != b['values'][item]:
+                    differences.append({
+                        'component': component, 'itemId': item,
+                        'previous': deepcopy(a['values'][item]),
+                        'next': deepcopy(b['values'][item]),
+                    })
+            # No item-values contract: both whole-component snapshots still
+            # provide a reliable exact comparison, but not an item-level diff.
+            if (aScope.get('kind') == 'all' and bScope.get('kind') == 'all'
+                    and not (a['values'] or b['values'])
+                    and a['payload'] != b['payload']):
+                differences.append({'component': component, 'itemId': None,
+                                    'previous': None, 'next': None})
+        return differences
+
+    @APIExport()
+    def getSetupModeApplyConflicts(self, modeName, selectedModeNames=None):
+        """Report *known differing* values that an apply would override.
+
+        Same-value overlap is quiet. Unknown/opaque state is not presented as
+        a definite value conflict. Required presets are evaluated in actual
+        dependency order; other selected groups precede the requested chain.
+        """
+        sequence = self._resolveSetupModeApplySequence(modeName)
+        planned = [self._loadModeByName(name) for name in sequence]
+        affected = {mode.get('groupId', self.defaultGroupId) for mode in planned}
+        selected = (selectedModeNames if selectedModeNames is not None
+                    else self._selectedModeByGroup)
+        earlier = []
+        for groupId, selectedName in (selected or {}).items():
+            if groupId in affected or not selectedName:
+                continue
+            try:
+                mode = self._loadModeByName(selectedName)
+            except (KeyError, FileNotFoundError, ValueError):
+                continue
+            if mode.get('groupId', self.defaultGroupId) == groupId:
+                earlier.append(mode)
+        conflicts = []
+        for current in planned:
+            for previous in earlier:
+                if previous.get('groupId') == current.get('groupId'):
+                    continue
+                for diff in self._differentSharedControls(previous, current):
+                    itemId = diff['itemId']
+                    title = f'{diff["component"]} / {itemId}' if itemId else diff['component']
+                    if itemId:
+                        explanation = (f'{current["name"]} overrides {previous["name"]}: '
+                                       f'{title} ({diff["previous"]!r} → {diff["next"]!r})')
+                    else:
+                        explanation = (f'{current["name"]} may override {previous["name"]}: '
+                                       f'{title} (different whole-component states)')
+                    conflicts.append(dict(diff, earlierPreset=previous['name'],
+                                          laterPreset=current['name'], message=explanation))
+            earlier.append(current)
+        return conflicts
+
+    @APIExport()
+    def getSetupModeSelectionStatuses(self, selectedModeNames=None):
+        """Read-only, best-effort comparison with live component state.
+
+        'applied' requires every controlled value to be verifiably equal.
+        'modified' requires a verifiable mismatch. If any controller cannot
+        provide the needed readback, use 'unverified', never a false success.
+        No hardware changes are performed here.
+        """
+        selected = (selectedModeNames if selectedModeNames is not None
+                    else self._selectedModeByGroup)
+        statuses = {}
+        controllers = self._getModeAwareControllers()
+        # Read each component only once per reconciliation.
+        liveCache = {}
+        for groupId, name in (selected or {}).items():
+            if not name:
+                continue
+            try:
+                mode = self._loadModeByName(name)
+            except (KeyError, FileNotFoundError, ValueError):
+                continue
+            if mode.get('groupId', self.defaultGroupId) != groupId:
+                continue
+            if self._selectedModeByGroup.get(groupId) != name:
+                statuses[groupId] = 'selected'
+                continue
+            if self._warningApplyByGroup.get(groupId) == name:
+                statuses[groupId] = 'unverified'
+                continue
+            state = mode.get('state') or {}
+            unknown = False
+            modified = False
+            for componentName in self._includedComponentsForMode(mode):
+                controller = controllers.get(componentName)
+                scope = self._scopeForModeComponent(mode, componentName)
+                saved = state.get(componentName)
+                if controller is None or scope is None or saved is None:
+                    unknown = True
+                    continue
+                if componentName not in liveCache:
+                    try:
+                        liveCache[componentName] = controller.getComponentState()
+                    except Exception:
+                        liveCache[componentName] = None
+                live = liveCache[componentName]
+                if live is None:
+                    unknown = True
+                    continue
+                # Named-mode snapshots can contain semantic fields absent
+                # from startup state (notably Settings.currentDetector).
+                # Reconstruct that read-only capture view before comparing.
+                try:
+                    live = controller.prepareSetupModeState(
+                        deepcopy(live), captureOptions=None,
+                        previousState=saved,
+                    )
+                except Exception:
+                    unknown = True
+                    continue
+                if live is None:
+                    unknown = True
+                    continue
+                if scope.get('kind') == 'all':
+                    # Identical native snapshots certify equality; different
+                    # shapes (e.g. SLM config references) cannot be safely
+                    # interpreted as a mismatch unless item values also match.
+                    if saved != live:
+                        try:
+                            wanted = controller.getSetupModeStateItemValues(saved) or {}
+                            actual = controller.getSetupModeStateItemValues(live) or {}
+                        except Exception:
+                            wanted, actual = {}, {}
+                        if any(key in actual and actual[key] != value
+                               for key, value in wanted.items()):
+                            modified = True
+                        elif (isinstance(saved, dict) and isinstance(live, dict)
+                              and saved.keys() == live.keys()):
+                            # Native payloads with the same top-level schema
+                            # are directly comparable when the controller
+                            # explicitly returns them as live state.
+                            modified = True
+                        else:
+                            unknown = True
+                else:
+                    try:
+                        wanted = controller.getSetupModeStateItemValues(saved) or {}
+                        actual = controller.getSetupModeStateItemValues(live) or {}
+                    except Exception:
+                        unknown = True
+                        continue
+                    for item in scope.get('items') or []:
+                        if item not in wanted or item not in actual:
+                            unknown = True
+                        elif wanted[item] != actual[item]:
+                            modified = True
+            statuses[groupId] = ('modified' if modified else
+                                 'unverified' if unknown else 'applied')
+        return statuses
+
+    @APIExport()
+    def reconcileSetupModeSelections(self, selectedModeNames=None):
+        """Re-evaluate clean markers after a manual/shared-control switch."""
+        if selectedModeNames is not None:
+            self._selectedModeByGroup.update(selectedModeNames)
+        statuses = self.getSetupModeSelectionStatuses()
+        for groupId, name in list(self._selectedModeByGroup.items()):
+            if statuses.get(groupId) == 'applied':
+                self._lastAppliedModeByGroup[groupId] = name
+            else:
+                self._lastAppliedModeByGroup.pop(groupId, None)
+        self._lastAppliedModeName = self._lastAppliedModeByGroup.get(self.defaultGroupId)
+        return statuses
+
     @staticmethod
     def _appendUnique(values, value):
         if value not in values:
             values.append(value)
 
+    @APIExport()
+    def getLastSetupModeLoadResult(self):
+        """Outcome of the latest explicit load, separate from warning text."""
+        return deepcopy(self._lastLoadResult)
+
     @APIExport(runOnUIThread=True)
     def loadSetupMode(self, name, componentNames=None):
-        """Apply a saved setup mode, establishing cross-group requirements first.
+        """Apply required presets first; only actual failures block dependents.
 
-        Partial/component-only applies intentionally bypass dependencies.  A
-        normal preset apply resolves its dependency graph, applies requirements
-        dependency-first, and stops if a requirement cannot be established
-        cleanly.
+        Warnings (including unavailable optional hardware) are reported but
+        allow the requested preset to be attempted. No automatic reapply occurs
+        when a shared item is later changed by another group.
         """
         if componentNames is not None:
-            return self.applySetupMode(name, componentNames).warnings
+            outcome = self.applySetupMode(name, componentNames)
+            self._lastLoadResult = {
+                'requestedName': name, 'blocked': bool(outcome.failedComponents),
+                'blockedBy': name if outcome.failedComponents else None,
+                'appliedPresets': [name] if not outcome.failedComponents else [],
+            }
+            return outcome.warnings
 
+        self._lastLoadResult = {
+            'requestedName': name, 'blocked': False, 'blockedBy': None,
+            'appliedPresets': [],
+        }
         warnings = []
         sequence = self._resolveSetupModeApplySequence(name)
         for presetName in sequence:
             outcome = self.applySetupMode(presetName)
-            if outcome.warnings:
-                prefix = (
-                    f'Required setup mode "{presetName}": '
-                    if presetName != name else ''
+            prefix = f'Required setup mode "{presetName}": ' if presetName != name else ''
+            warnings.extend(prefix + warning for warning in outcome.warnings)
+            self._lastLoadResult['appliedPresets'].append(presetName)
+            if presetName != name and outcome.failedComponents:
+                self._lastLoadResult['blocked'] = True
+                self._lastLoadResult['blockedBy'] = presetName
+                warnings.append(
+                    f'Setup mode "{name}" was not applied because required preset '
+                    f'"{presetName}" failed: {", ".join(outcome.failedComponents)}.'
                 )
-                warnings.extend([prefix + warning for warning in outcome.warnings])
-                if presetName != name:
-                    warnings.append(
-                        f'Setup mode "{name}" was not applied because required preset '
-                        f'"{presetName}" did not apply cleanly.'
-                    )
-                    break
+                break
+        self.reconcileSetupModeSelections()
         return warnings
 
     @APIExport()
@@ -1889,6 +2125,37 @@ class SetupModeController:
                     })
         return conflicts
 
+    @APIExport()
+    def getSetupModeGroupOverlaps(self, groupId, ownedState=None):
+        """Advisory overlap metadata, not a validation error.
+
+        Only explicitly scoped *other* groups are considered, matching the
+        migration-friendly ownership catalogue. Implicit legacy ownership is
+        included below via effective ownership to avoid hiding older presets.
+        """
+        groupId = self._validateExistingGroupId(groupId)
+        ownership = (self._normalizeOwnedState(ownedState)
+                     if ownedState is not None
+                     else self.getSetupModeGroupOwnership(groupId))
+        overlaps = self._findOwnershipConflicts(groupId, ownership)
+        for group in self.listSetupModeGroups():
+            otherId = group.get('id')
+            if otherId == groupId or 'ownedState' in group:
+                continue
+            other = self.getSetupModeGroupOwnership(otherId)
+            for component in sorted(set(ownership) & set(other)):
+                a, b = ownership[component], other[component]
+                if a.get('kind') == 'all' or b.get('kind') == 'all':
+                    items = None
+                else:
+                    items = sorted(set(a.get('items') or []) & set(b.get('items') or []))
+                    if not items:
+                        continue
+                overlaps.append({'component': component, 'items': items,
+                                 'groupId': otherId,
+                                 'groupLabel': group.get('label', otherId)})
+        return overlaps
+
     @staticmethod
     def _formatOwnershipConflicts(conflicts):
         entries = []
@@ -1924,10 +2191,9 @@ class SetupModeController:
         prospective = deepcopy(ownership)
         for componentName in componentNames:
             prospective[componentName] = {'kind': 'all'}
-        if allowImplicitExpansion:
-            conflicts = self._findOwnershipConflicts(groupId, prospective)
-            if conflicts:
-                raise ValueError(self._formatOwnershipConflicts(conflicts))
+        # Inferred legacy groups may overlap explicitly scoped groups. This
+        # is now advisory, not a hard error; applying a preset can warn about
+        # concrete differing values instead of rejecting legitimate use.
         return {name: deepcopy(prospective[name]) for name in componentNames}
 
     def _scopeForModeComponent(self, mode, componentName):

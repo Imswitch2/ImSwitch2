@@ -442,6 +442,14 @@ class SettingsWidget(Widget):
 
         self.stack.setCurrentWidget(self.stackWidgets[detectorName])
 
+        # Detector changes can originate from Setup Modes, scripts, or another
+        # controller. Keep the selector consistent without emitting another
+        # sigDetectorChanged / triggering a second hardware switch.
+        detectorIndex = self.detectorList.findData(detectorName)
+        if detectorIndex >= 0 and detectorIndex != self.detectorList.currentIndex():
+            with QtCore.QSignalBlocker(self.detectorList):
+                self.detectorList.setCurrentIndex(detectorIndex)
+
         newParamTree = self.trees[detectorName]
         newParamTree.horizontalScrollBar().setValue(scrollX)
         newParamTree.verticalScrollBar().setValue(scrollY)

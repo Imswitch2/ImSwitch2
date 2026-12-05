@@ -165,6 +165,22 @@ class SetupModeStateItemSpec:
     editor: dict | None = None
 
 
+@dataclass(frozen=True)
+class SetupModeComponentApplyResult:
+    """Optional explicit apply result for components with hard failures.
+
+    Legacy components return list[str] warnings unchanged. A controller may
+    instead report failed=True for a required hardware operation that could
+    not be established, without relying on fragile warning-string parsing.
+    The consumer still reports warnings and leaves subsequent non-dependent
+    component application to the existing component ordering.
+    """
+
+    warnings: tuple[str, ...] = ()
+    failed: bool = False
+    failureReason: str = ''
+
+
 class StatefulComponentMixin:
     """Mixin for controllers that provide unified component state snapshots.
     
@@ -201,7 +217,7 @@ class StatefulComponentMixin:
         state: dict,
         *,
         applyMode: 'ComponentStateApplyMode',
-    ) -> list[str]:
+    ) -> list[str] | SetupModeComponentApplyResult:
         """Restore component state from a snapshot.
         
         Args:
@@ -209,9 +225,10 @@ class StatefulComponentMixin:
             applyMode: Controls which actions are permitted (see spec Section 2).
         
         Returns:
-            A list of warning strings for recoverable issues (e.g., missing
-            devices, value clamps, skipped unavailable presets). An empty list
-            indicates full success.
+            A list of warnings for recoverable issues (e.g., unavailable
+            optional devices, value clamps). For a definite failed operation,
+            return SetupModeComponentApplyResult(failed=True, ...), or raise.
+            An empty list indicates full success.
         
         Raises:
             MUST NOT raise for recoverable schema mismatches, missing optional

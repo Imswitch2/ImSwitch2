@@ -301,6 +301,15 @@ def load_setup_mode_module(monkeypatch):
     basecontrollers_module.StatefulComponentMixin = StatefulComponentMixin
     basecontrollers_module.ComponentStateApplyMode = ComponentStateApplyMode
     basecontrollers_module.SetupModeApplyPriority = SetupModeApplyPriority
+    from dataclasses import dataclass
+
+    @dataclass(frozen=True)
+    class SetupModeComponentApplyResult:
+        warnings: tuple[str, ...] = ()
+        failed: bool = False
+        failureReason: str = ''
+
+    basecontrollers_module.SetupModeComponentApplyResult = SetupModeComponentApplyResult
     monkeypatch.setitem(sys.modules, f"{package_name}.basecontrollers", basecontrollers_module)
 
     # Create a minimal model module for getWidgetStatePersistence
@@ -1050,10 +1059,14 @@ def test_grouped_setup_modes_keep_independent_active_markers(tmp_path, monkeypat
     setup_modes.loadSetupMode("Imaging")
     setup_modes.loadSetupMode("Intermediate")
 
-    assert setup_modes.getLastAppliedModeName() == "Imaging"
+    # Both groups own the *same entire Laser* component. The latest apply
+    # necessarily changes Imaging's value; it must not remain falsely applied.
+    assert setup_modes.getLastAppliedModeName() is None
     assert setup_modes.getLastAppliedModeNames() == {
-        "general": "Imaging",
         "observation_plane": "Intermediate",
+    }
+    assert setup_modes.getSetupModeSelectionStatuses() == {
+        "general": "modified", "observation_plane": "applied",
     }
 
     laser.state = {"power": 30}
@@ -1062,9 +1075,9 @@ def test_grouped_setup_modes_keep_independent_active_markers(tmp_path, monkeypat
     )
     setup_modes.loadSetupMode("Intermediate 2")
     assert setup_modes.getLastAppliedModeNames() == {
-        "general": "Imaging",
         "observation_plane": "Intermediate 2",
     }
+
 
 
 def test_nonempty_setup_mode_group_cannot_be_deleted(tmp_path, monkeypatch):
@@ -1149,36 +1162,22 @@ def test_granular_group_captures_and_applies_only_owned_items(tmp_path, monkeypa
     assert optics.partial_applies == [["plane_mirror", "focal_length"]]
 
 
-def test_explicit_group_ownership_rejects_overlap(tmp_path, monkeypatch):
+def test_explicit_group_ownership_allows_overlap_and_reports_advisory(tmp_path, monkeypatch):
     calls = []
     optics = GranularSetupModeController(
-        "Optics",
-        {"plane_mirror": 0, "mode_mirror": 0},
-        calls,
+        "Optics", {"plane_mirror": 0, "mode_mirror": 0}, calls,
         ["plane_mirror", "mode_mirror"],
     )
     setup_modes = make_controller(tmp_path, monkeypatch, {"Optics": optics})
     setup_modes.createSetupModeGroup("Observation plane")
     setup_modes.createSetupModeGroup("Imaging mode")
-
-    setup_modes.setSetupModeGroupOwnership(
-        "observation_plane",
-        {"Optics": {"kind": "items", "items": ["plane_mirror"]}},
-    )
-
-    with pytest.raises(ValueError, match="ownership conflict"):
-        setup_modes.setSetupModeGroupOwnership(
-            "imaging_mode",
-            {"Optics": {"kind": "items", "items": ["plane_mirror"]}},
-        )
-
-    setup_modes.setSetupModeGroupOwnership(
-        "imaging_mode",
-        {"Optics": {"kind": "items", "items": ["mode_mirror"]}},
-    )
-    assert setup_modes.getSetupModeGroupOwnership("imaging_mode") == {
-        "Optics": {"kind": "items", "items": ["mode_mirror"]}
-    }
+    scope = {"Optics": {"kind": "items", "items": ["plane_mirror"]}}
+    setup_modes.setSetupModeGroupOwnership("observation_plane", scope)
+    setup_modes.setSetupModeGroupOwnership("imaging_mode", scope)
+    overlaps = setup_modes.getSetupModeGroupOverlaps("imaging_mode")
+    assert len(overlaps) == 1
+    assert overlaps[0]['component'] == 'Optics'
+    assert overlaps[0]['items'] == ['plane_mirror']
 
 
 def test_legacy_unconfigured_groups_can_overlap_until_customized(tmp_path, monkeypatch):
@@ -1423,7 +1422,7 @@ def test_new_component_capture_failure_keeps_preset_valid(tmp_path, monkeypatch)
     assert mode['state'] == {'Laser': {'power': 10}}
 
 
-def test_implicit_capture_scope_warns_before_hard_ownership_conflict(tmp_path, monkeypatch):
+def test_implicit_capture_scope_allows_shared_ownership(tmp_path, monkeypatch):
     calls = []
     mirror = DummySetupModeController('FlipMirror', {'state': 1}, calls)
     modes = make_controller(tmp_path, monkeypatch, {'FlipMirror': mirror})
@@ -1432,5 +1431,150 @@ def test_implicit_capture_scope_warns_before_hard_ownership_conflict(tmp_path, m
         'observation_plane', {'FlipMirror': {'kind': 'all'}}
     )
     choices = modes.getSetupModeGroupCaptureChoices('general')
-    assert choices['FlipMirror']['allowed'] is False
-    assert 'ownership conflict' in choices['FlipMirror']['reason']
+    assert choices['FlipMirror']['allowed'] is True
+    assert not choices['FlipMirror']['reason']
+
+
+def test_requires_warning_continues_but_actual_failure_blocks(tmp_path, monkeypatch):
+    calls = []
+    prerequisite = WarningSetupModeController('Path', {'name': 'ML'}, calls,
+                                               ['Optional mirror disconnected'])
+    modality = DummySetupModeController('Modality', {'name': '3D'}, calls)
+    modes = make_controller(tmp_path, monkeypatch,
+                            {'Path': prerequisite, 'Modality': modality})
+    modes.createSetupModeGroup('Imaging path')
+    modes.setSetupModeGroupOwnership('imaging_path', {'Path': {'kind': 'all'}})
+    modes.setSetupModeGroupOwnership('general', {'Modality': {'kind': 'all'}})
+    modes.saveSetupMode('ML', componentNames=['Path'], groupId='imaging_path')
+    modes.saveSetupMode('3D', componentNames=['Modality'])
+    modes.setSetupModeDependencies('3D', {'imaging_path': 'ML'})
+
+    warnings = modes.loadSetupMode('3D')
+    assert calls == ['Path', 'Modality']
+    assert any('Optional mirror disconnected' in warning for warning in warnings)
+    assert not any('was not applied' in warning for warning in warnings)
+
+    calls.clear()
+    prerequisite.applyComponentState = lambda *a, **kw: (_ for _ in ()).throw(
+        RuntimeError('Required camera unavailable'))
+    warnings = modes.loadSetupMode('3D')
+    assert calls == []
+    assert any('was not applied' in warning for warning in warnings)
+
+
+def test_explicit_component_failure_blocks_requires(tmp_path, monkeypatch):
+    calls = []
+    prerequisite = DummySetupModeController('Path', {'name': 'ML'}, calls)
+    modality = DummySetupModeController('Modality', {'name': '3D'}, calls)
+    modes = make_controller(tmp_path, monkeypatch,
+                            {'Path': prerequisite, 'Modality': modality})
+    modes.createSetupModeGroup('Imaging path')
+    modes.saveSetupMode('ML', componentNames=['Path'], groupId='imaging_path')
+    modes.saveSetupMode('3D', componentNames=['Modality'])
+    modes.setSetupModeDependencies('3D', {'imaging_path': 'ML'})
+    base = __import__('sys').modules['imswitch.imcontrol.controller.basecontrollers']
+    prerequisite.applyComponentState = lambda *_a, **_kw: base.SetupModeComponentApplyResult(
+        failed=True, failureReason='Cannot set camera trigger')
+    warnings = modes.loadSetupMode('3D')
+    assert any('Cannot set camera trigger' in warning for warning in warnings)
+    assert any('was not applied' in warning for warning in warnings)
+    assert calls == []
+    load = modes.getLastSetupModeLoadResult()
+    assert load['requestedName'] == '3D'
+    assert load['blocked'] is True
+    assert load['blockedBy'] == 'ML'
+
+
+def test_shared_detector_roi_preserved_and_group_status_recovers(tmp_path, monkeypatch):
+    calls = []
+    optics = GranularSetupModeController(
+        'Detector', {'current_detector': 'Cam1', 'cam1_roi': (4, 6, 256, 256)},
+        calls, ['current_detector', 'cam1_roi'])
+    modes = make_controller(tmp_path, monkeypatch, {'Detector': optics})
+    modes.createSetupModeGroup('Observation plane')
+    modes.setSetupModeGroupOwnership('general', {
+        'Detector': {'kind': 'items',
+                     'items': ['current_detector', 'cam1_roi']}})
+    modes.setSetupModeGroupOwnership('observation_plane', {
+        'Detector': {'kind': 'items', 'items': ['current_detector']}})
+    modes.saveSetupMode('ML', componentNames=['Detector'])
+    modes.saveSetupMode('Sample', componentNames=['Detector'],
+                        groupId='observation_plane')
+    optics.state['current_detector'] = 'IntermCam'
+    modes.saveSetupMode('Intermediate', componentNames=['Detector'],
+                        groupId='observation_plane')
+    modes.loadSetupMode('ML')
+    modes.loadSetupMode('Sample')
+    assert modes.getSetupModeSelectionStatuses() == {
+        'general': 'applied', 'observation_plane': 'applied'}
+    modes.loadSetupMode('Intermediate')
+    assert tuple(optics.state['cam1_roi']) == (4, 6, 256, 256)
+    assert optics.state['current_detector'] == 'IntermCam'
+    assert modes.getSetupModeSelectionStatuses() == {
+        'general': 'modified', 'observation_plane': 'applied'}
+    assert modes.getLastAppliedModeNames() == {
+        'observation_plane': 'Intermediate'}
+    conflicts = modes.getSetupModeApplyConflicts('Sample')
+    assert conflicts == []  # same detector as ML, no differing values
+    modes.loadSetupMode('Sample')
+    assert optics.state['current_detector'] == 'Cam1'
+    assert tuple(optics.state['cam1_roi']) == (4, 6, 256, 256)
+    assert modes.getSetupModeSelectionStatuses() == {
+        'general': 'applied', 'observation_plane': 'applied'}
+
+
+def test_shared_control_value_conflict_is_advisory_and_scoped(tmp_path, monkeypatch):
+    calls = []
+    detector = GranularSetupModeController(
+        'Detector', {'current_detector': 'Cam1', 'cam1_roi': 'fixed'},
+        calls, ['current_detector', 'cam1_roi'])
+    modes = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    modes.createSetupModeGroup('Observation plane')
+    modes.setSetupModeGroupOwnership('general', {'Detector': {'kind': 'items',
+        'items': ['current_detector', 'cam1_roi']}})
+    modes.setSetupModeGroupOwnership('observation_plane', {'Detector': {
+        'kind': 'items', 'items': ['current_detector']}})
+    modes.saveSetupMode('ML', componentNames=['Detector'])
+    detector.state['current_detector'] = 'IntermCam'
+    modes.saveSetupMode('Intermediate', componentNames=['Detector'],
+                        groupId='observation_plane')
+    modes.loadSetupMode('ML')
+    conflicts = modes.getSetupModeApplyConflicts('Intermediate')
+    assert len(conflicts) == 1
+    assert conflicts[0]['itemId'] == 'current_detector'
+    assert conflicts[0]['previous'] == 'Cam1'
+    assert conflicts[0]['next'] == 'IntermCam'
+    modes.loadSetupMode('Intermediate')
+    assert detector.state == {'current_detector': 'IntermCam', 'cam1_roi': 'fixed'}
+
+
+def test_unreadable_live_component_status_is_unverified(tmp_path, monkeypatch):
+    calls = []
+    laser = DummySetupModeController('Laser', {'power': 10}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Laser': laser})
+    modes.saveSetupMode('Align', componentNames=['Laser'])
+    modes.loadSetupMode('Align')
+    laser.getComponentState = lambda: None
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'unverified'
+
+
+def test_status_readback_uses_named_setup_mode_semantic_fields(tmp_path, monkeypatch):
+    class Detector(GranularSetupModeController):
+        def getComponentState(self):
+            # Startup snapshots omit current-detector identity, as in SettingsController.
+            return {'roi': self.state['roi']}
+
+        def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None):
+            return {**fullState, 'current_detector': self.state['current_detector']}
+
+    calls = []
+    detector = Detector('Detector', {'current_detector': 'Cam1', 'roi': 128}, calls,
+                        ['current_detector', 'roi'])
+    modes = make_controller(tmp_path, monkeypatch, {'Detector': detector})
+    modes.setSetupModeGroupOwnership('general', {
+        'Detector': {'kind': 'items', 'items': ['current_detector']}})
+    modes.saveSetupMode('Cam1', componentNames=['Detector'])
+    modes.loadSetupMode('Cam1')
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'applied'
+    detector.state['current_detector'] = 'IntermCam'
+    assert modes.getSetupModeSelectionStatuses()['general'] == 'modified'

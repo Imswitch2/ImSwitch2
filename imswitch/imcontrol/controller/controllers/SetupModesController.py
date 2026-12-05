@@ -160,9 +160,11 @@ class SetupModesController(ImConWidgetController):
             }
             self._selectedModeNames = dict(selectedNames)
 
+            statuses = self._selectionStatuses(selectedNames)
             self._widget.setBackendAvailable(True)
             if hasattr(self._widget, 'setModeGroups'):
-                self._widget.setModeGroups(groups, summaries, selectedNames)
+                self._widget.setModeGroups(groups, summaries, selectedNames,
+                                           statuses=statuses)
             else:
                 self._widget.setModes(summaries, selectedName)
             self._rebuildShortcuts(summaries)
@@ -211,6 +213,8 @@ class SetupModesController(ImConWidgetController):
             groups=self._setupModeController.listSetupModeGroups(),
             selectedName=self._widget.getSelectedModeName(),
             activeNames=self._activeModeMapping(),
+            statuses=self._selectionStatuses(getattr(self, '_selectedModeNames', {})),
+            selectedNames=dict(getattr(self, '_selectedModeNames', {})),
         )
 
     def _collectModeDetails(self):
@@ -241,6 +245,8 @@ class SetupModesController(ImConWidgetController):
             groups=self._setupModeController.listSetupModeGroups(),
             selectedName=selectedName,
             activeNames=self._activeModeMapping(),
+            statuses=self._selectionStatuses(getattr(self, '_selectedModeNames', {})),
+            selectedNames=dict(getattr(self, '_selectedModeNames', {})),
         )
 
     def loadModeFromManager(self, modeName):
@@ -808,6 +814,21 @@ class SetupModesController(ImConWidgetController):
                 return False
 
         try:
+            conflictReader = getattr(self._setupModeController,
+                                     'getSetupModeApplyConflicts', None)
+            sharedConflicts = (conflictReader(
+                modeName, selectedModeNames=getattr(self, '_selectedModeNames', {})
+            ) if callable(conflictReader) else [])
+            if not isinstance(sharedConflicts, (list, tuple)):
+                sharedConflicts = []
+        except Exception:
+            # Conflict previews are advisory: never interfere with safety
+            # confirmation or prevent a valid hardware apply.
+            self._logger.error('Failed to analyze shared setup controls')
+            self._logger.error(traceback.format_exc())
+            sharedConflicts = []
+
+        try:
             warnings = self._setupModeController.loadSetupMode(modeName)
         except Exception as e:
             self._logger.error(f'Failed to apply setup mode "{modeName}"')
@@ -815,8 +836,37 @@ class SetupModesController(ImConWidgetController):
             self._widget.showError("Apply setup mode", f"Could not apply setup mode: {e}")
             return False
 
-        if warnings:
-            self._showWarnings("Setup mode applied with warnings", warnings)
+        loadDetailsReader = getattr(self._setupModeController,
+                                    'getLastSetupModeLoadResult', None)
+        loadDetails = loadDetailsReader() if callable(loadDetailsReader) else None
+        # A blocked strict requirement may leave later presets unapplied.
+        # Only report override notices for steps actually attempted.
+        if isinstance(loadDetails, dict):
+            appliedNames = set(loadDetails.get('appliedPresets') or [])
+            sharedConflicts = [entry for entry in sharedConflicts
+                               if entry.get('laterPreset') in appliedNames]
+        notices = list(warnings)
+        notices.extend(entry['message'] for entry in sharedConflicts)
+        if notices:
+            self._showWarnings('Setup mode application notices', notices)
+
+        if isinstance(loadDetails, dict):
+            if not hasattr(self, '_selectedModeNames'):
+                self._selectedModeNames = {}
+            for appliedName in loadDetails.get('appliedPresets') or []:
+                try:
+                    appliedMode = self._setupModeController.getSetupMode(appliedName)
+                except Exception:
+                    continue
+                self._selectedModeNames[
+                    appliedMode.get('groupId', 'general')
+                ] = appliedName
+        if isinstance(loadDetails, dict) and loadDetails.get('blocked'):
+            # A failed strict requirement did not load the requested preset.
+            # Do not retain the user's provisional combo-box selection.
+            self.refreshModes()
+            self._refreshModeManager()
+            return False
 
         # The backend map intentionally contains *only cleanly applied* modes.
         # Do not turn a warning-producing apply into a clean active marker just
@@ -942,6 +992,19 @@ class SetupModesController(ImConWidgetController):
             )
             return
         try:
+            overlaps = self._setupModeController.getSetupModeGroupOverlaps(groupId)
+            if overlaps:
+                lines = [
+                    f'{entry["component"]}'
+                    + (f' ({", ".join(entry["items"])})' if entry.get('items') else ' (All settings)')
+                    + f' is also controlled by {entry["groupLabel"]}.'
+                    for entry in overlaps
+                ]
+                self._widget.showWarnings("Shared controls (allowed)", lines)
+        except Exception:
+            self._logger.error('Could not display advisory group overlaps')
+            self._logger.error(traceback.format_exc())
+        try:
             self._activeModeNames = self._setupModeController.getLastAppliedModeNames()
             self._activeModeName = self._activeModeNames.get('general')
         except Exception:
@@ -1051,6 +1114,20 @@ class SetupModesController(ImConWidgetController):
         self._clearActiveMode(modeName)
         self.refreshModes(modeName)
         self._refreshModeManager(modeName)
+
+    def _selectionStatuses(self, selectedNames):
+        if self._setupModeController is None:
+            return {}
+        method = getattr(self._setupModeController, 'getSetupModeSelectionStatuses', None)
+        if not callable(method):
+            return {}
+        try:
+            value = method(selectedNames)
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            self._logger.error('Failed to inspect setup mode selection status')
+            self._logger.error(traceback.format_exc())
+            return {}
 
     def _activeModeMapping(self):
         if not hasattr(self, '_activeModeNames'):

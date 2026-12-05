@@ -543,3 +543,55 @@ def test_missing_followed_preset_keeps_existing_fallback_during_update():
     )
 
     assert binding['fallbackPowers'] == {'405': 10.0, '488': 20.0}
+
+
+def test_granular_live_and_scan_powers_do_not_restore_other_lasers():
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state())
+    state = controller.selectSetupModeStateItems(
+        saved, selectedItems=['laser/405/live_power', 'laser/488/scan_power']
+    )
+    assert state['livePowers'] == {'405': 1.0}
+    assert state['scanPowers'] == {'488': 20.0}
+    assert state['enabled'] == {}
+
+    controller._testCalls.clear()
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['laser/405/live_power', 'laser/488/scan_power'],
+    )
+    assert warnings == []
+    assert controller._testCalls == [('value', '405', 1.0), ('scan', '488', 20.0)]
+
+
+def test_granular_coupled_scan_power_is_saved_dormant_without_live_changes():
+    controller = _controller(power_mode=LaserPowerMode.COUPLED)
+    saved = controller.prepareSetupModeState(_full_state())
+    scan = controller.selectSetupModeStateItems(
+        saved, selectedItems=['laser/488/scan_power']
+    )
+    assert scan['scanPowers'] == {'488': 20.0}
+    controller._testCalls.clear()
+    warnings = controller.applySetupModeState(
+        scan, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['laser/488/scan_power'],
+    )
+    assert warnings == []
+    assert controller._testCalls == [('scan', '488', 20.0)]
+
+
+def test_granular_laser_does_not_enable_after_failed_power_restore():
+    controller = _controller()
+    controller.setLaserValue = Mock(side_effect=RuntimeError('bad setpoint'))
+    state = {
+        'granularLaserSetupModeVersion': 1,
+        'livePowers': {'405': 99}, 'scanPowers': {},
+        'enabled': {'405': True},
+    }
+    warnings = controller.applySetupModeState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['laser/405/live_power', 'laser/405/enabled'],
+    )
+    assert any('bad setpoint' in text for text in warnings)
+    assert any('kept OFF' in text for text in warnings)
+    assert ('active', '405', True) not in controller._testCalls

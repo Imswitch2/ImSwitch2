@@ -476,10 +476,20 @@ class ImageWidget(QtWidgets.QWidget):
         for detectorName, layer in self.imgLayers.items():
             liveLayers[detectorName] = bool(getattr(layer, 'visible', True))
 
+        selected = getattr(self.napariViewer.layers.selection, 'active', None)
         return {
             'layers': layers,
             'liveLayers': liveLayers,
+            'activeLayer': getattr(selected, 'name', None),
         }
+
+    def selectActiveLayer(self, name):
+        """Select a layer by name without forcing its visibility or the detector."""
+        layer = self._findLayerByName(name)
+        if layer is None:
+            return [f'Napari layer {name!r} is not available.']
+        self.napariViewer.layers.selection.active = layer
+        return []
 
     def applyLayerVisibilityState(self, state):
         """Apply saved napari visibility to layers that currently exist."""
