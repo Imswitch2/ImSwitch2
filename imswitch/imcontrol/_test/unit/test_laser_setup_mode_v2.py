@@ -674,7 +674,7 @@ def test_update_preview_marks_only_changed_followed_laser_section(changedSection
 
     controller = _controller()
     controller._setupInfo.laserPresets = {
-        'Live': {'405': {'value': 1.0}, '488': {'value': 2.0}},
+        'Live': {'context': 'live', 'powers': {'405': {'value': 1.0}, '488': {'value': 2.0}}},
         'Scan': {'405': {'value': 1.0}, '488': {'value': 20.0}},
     }
     raw = _full_state()
@@ -832,3 +832,118 @@ def test_manager_catalog_uses_independent_grouped_items_even_with_all_permission
     assert rows[0]['valueText'] == 'Fixed · 2 lasers'
     assert all(row['editable'] and not row['fullBinding'] for row in rows)
     assert not controller._testCalls
+
+
+@pytest.mark.parametrize('mode', [LaserPowerMode.COUPLED, LaserPowerMode.SEPARATED])
+def test_grouped_disconnected_readback_cannot_certify_hardware_groups(mode):
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+    controller = _controller(mode)
+    raw = _full_state()
+    saved = controller.prepareSetupModeState(raw)
+    controller._master.lasersManager['405'].isUsable = False
+    backend = SetupModeController.__new__(SetupModeController)
+    entries = backend._bindingControlComparisons(controller, saved, raw,
+        {'kind': 'all'}, controller.getSetupModeBindingItems(saved))
+    assert entries['laser/enabled'].status.value == 'unverified'
+    if mode is LaserPowerMode.COUPLED:
+        assert entries['laser/scan'].status.value == 'unverified'
+    else:
+        assert entries['laser/live'].status.value == 'unverified'
+        assert entries['laser/scan'].status.value == 'match'
+    assert controller.prepareSetupModeState(raw) == saved
+    assert not controller._testCalls
+
+
+def test_grouped_enable_snapshot_changed_binary_capability_is_unverified():
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+    controller = _controller()
+    raw = _full_state()
+    saved = controller.prepareSetupModeState(raw, selectedItems=['laser/enabled'])
+    controller._master.lasersManager['405'].isBinary = True
+    backend = SetupModeController.__new__(SetupModeController)
+    assert backend._compareBindingControls(controller, saved, raw, {'kind': 'all'}, {}) == 'unverified'
+
+
+def test_cross_mode_update_does_not_report_scan_label_or_dormant_live_as_change():
+    controller = _controller()
+    raw = _full_state(scan_powers={'405': 1.0, '488': 2.0})
+    saved = controller.prepareSetupModeState(raw, selectedItems=['laser/scan'])
+    controller._powerMode = LaserPowerMode.COUPLED
+    candidate = controller.prepareSetupModeState(raw, previousState=saved,
+        captureOptions=controller.getSetupModeUpdateCaptureOptions(saved))
+    assert candidate['capturedPowerMode'] == 'coupled'
+    diff = controller.describeSetupModeUpdate(saved, candidate)
+    assert not diff['changed']
+    assert [s['label'] for s in diff['sections']] == ['Powers']
+    saved['items']['laser/live'] = {'kind': 'fixed', 'value': {'405': 10, '488': 20}}
+    assert not controller.describeSetupModeUpdate(saved, candidate)['changed']
+    raw['lasers']['488']['value'] = 3.0
+    candidate = controller.prepareSetupModeState(raw, previousState=saved,
+        captureOptions=controller.getSetupModeUpdateCaptureOptions(saved))
+    assert [s['id'] for s in controller.describeSetupModeUpdate(saved, candidate)['sections']
+            if s['changed']] == ['laser/scan']
+
+
+def test_capture_rejects_new_wrong_context_reference_but_retains_existing_follow():
+    controller = _controller()
+    controller._setupInfo.laserPresets = {'Scan': {'context': 'scan', 'powers': {'488': {'value': 20}}}}
+    options = {'sections': [{'id': 'laser/live', 'bindingKind': 'preset', 'presetName': 'Scan'}]}
+    with pytest.raises(ValueError, match='Unavailable Laser preset'):
+        controller.prepareSetupModeState(_full_state(), captureOptions=options)
+    old = controller.prepareSetupModeState(_full_state(), selectedItems=['laser/live'])
+    old['items']['laser/live'] = {'kind': 'follow', 'reference': 'Scan',
+                                  'fallback': {'405': 1, '488': 20}}
+    assert controller.prepareSetupModeState(_full_state(), previousState=old,
+        captureOptions=controller.getSetupModeUpdateCaptureOptions(old))['items'] == old['items']
+
+
+def test_manager_accepts_current_coupled_choices_for_previously_separated_powers():
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state(), selectedItems=['laser/scan'])
+    controller._powerMode = LaserPowerMode.COUPLED
+    controller._setupInfo.laserPresets = {'Live': {'context': 'live', 'powers': {'488': {'value': 50}}}}
+    edited = controller.patchSetupModeStateItemValues(saved, {
+        'laser/scan': {'kind': 'follow', 'reference': 'Live'}})
+    assert edited['items']['laser/scan']['reference'] == 'Live'
+    # Editing only the binding cannot remove the separated -> coupled dark policy.
+    assert edited['capturedPowerMode'] == 'separated'
+    assert controller._groupedLaserApplyTargets(edited)[4]
+    assert not controller._testCalls
+
+
+@pytest.mark.parametrize('invalid', [False, [], '', None, {'405': 1}])
+def test_malformed_enable_snapshot_is_rejected_before_hardware_writes(invalid):
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state())
+    saved['items']['laser/enabled'] = invalid
+    with pytest.raises(ValueError, match='Invalid saved Live ON/OFF snapshot'):
+        controller.applySetupModeState(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert not controller._testCalls
+
+
+def test_grouped_snapshot_does_not_acquire_new_laser_enable_or_power_ownership():
+    controller = _controller(LaserPowerMode.COUPLED)
+    saved = controller.prepareSetupModeState(_full_state())
+    controller._master.lasersManager._items['561'] = _Laser()
+    controller._widget.active['561'] = True
+    controller._livePowerValues['561'] = 55.0
+    warnings = controller.applySetupModeState(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('no saved value for: 561' in w for w in warnings)
+    assert any('no saved state for: 561' in w for w in warnings)
+    assert all(call[1] != '561' for call in controller._testCalls)
+    assert controller._widget.active['561'] is True
+    assert controller._livePowerValues['561'] == 55.0
+
+
+def test_grouped_cross_mode_scan_does_not_reenable_affected_lasers():
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state(enabled=True, scan_powers={'405': 90, '488': 100}),
+        selectedItems=['laser/scan', 'laser/enabled'])
+    controller._powerMode = LaserPowerMode.COUPLED
+    controller._widget.active = {'405': True, '488': True}
+    assert not controller.getComponentStateHazards(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    warnings = controller.applySetupModeState(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('kept OFF' in w for w in warnings)
+    assert controller._testCalls == [('active', '405', False), ('value', '405', 90),
+                                     ('active', '488', False), ('value', '488', 100)]
+    assert controller._widget.active == {'405': False, '488': False}

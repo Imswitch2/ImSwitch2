@@ -2237,7 +2237,34 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         values = self.getSetupModeStateItemValues(state)
         return {self._ENABLE_ITEM: values[self._ENABLE_ITEM]} if self._ENABLE_ITEM in values else {}
 
+    def getSetupModeUnavailableExpectedItems(self, state):
+        """An enable snapshot cannot verify a changed binary capability."""
+        grouped = self._groupedLaserState(state)
+        captured = grouped.get('binaryCapabilities', {})
+        known = dict(self._master.lasersManager)
+        for name in grouped['items'].get(self._ENABLE_ITEM, {}):
+            if name in captured and name in known and captured[name] != known[name].isBinary:
+                return {self._ENABLE_ITEM: f'Laser {name!r} has changed binary capability'}
+        return {}
+
     def getSetupModeObservedItemValues(self, rawState):
+        """Do not certify hardware-backed groups from stale cached readback.
+
+        Separated Scan powers are software setpoints; they remain observable
+        even when a device is disconnected. Capture still uses the configured
+        snapshot, so this check does not alter startup or capture semantics.
+        """
+        values = self._setupModeCapturedItemValues(rawState)
+        unavailable = {name for name, laser in self._master.lasersManager
+                       if not device_usable(laser)}
+        powerItem = (self._SCAN_ITEM if self._setupModePowerMode() is LaserPowerMode.COUPLED
+                     else self._LIVE_ITEM)
+        for item in (powerItem, self._ENABLE_ITEM):
+            if unavailable.intersection(values.get(item, {})):
+                values.pop(item, None)
+        return values
+
+    def _setupModeCapturedItemValues(self, rawState):
         lasers = rawState.get('lasers') or {}
         live = {name: row['value'] for name, row in lasers.items()
                 if not row.get('isBinary') and row.get('value') is not None}
@@ -2309,8 +2336,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 reference = target['reference']
                 if prior['kind'] == 'follow' and prior['reference'] == reference:
                     continue
-                if reference not in {c['value'] for c in self._setupModePresetChoices(
-                        item, grouped['capturedPowerMode'])}:
+                # Validate against the same choices as the Manager's current
+                # editor. The saved power mode can differ from today's mode.
+                if reference not in {c['value'] for c in self._setupModePresetChoices(item)}:
                     raise ValueError(f'Unavailable Laser preset {reference!r}')
                 try:
                     expected, _ = self._resolveSetupModePowerBinding(prior)
@@ -2369,7 +2397,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         rows = {aliases.get(key, key): row for key, row in rows.items()}
         if 'sections' in options and (selectedItems is None or captureOptions is not None):
             selected.intersection_update(rows)
-        raw = self.getSetupModeObservedItemValues(fullState)
+        raw = self._setupModeCapturedItemValues(fullState)
         result = self._emptyGroupedLaserState(mode)
         for item in self.getSetupModeStateItems():
             key = item.id
@@ -2390,6 +2418,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 row['fallbackPowers'] = prior.get('fallbackPowers', {})
             else:
                 row.pop('fallbackPowers', None)
+                if row.get('bindingKind') == 'preset' and row.get('presetName') not in {
+                        choice['value'] for choice in self._setupModePresetChoices(key)}:
+                    raise ValueError(f'Unavailable Laser preset {row.get("presetName")!r} for {item.label}')
             context = LaserPowerContext.LIVE if key == self._LIVE_ITEM or mode is LaserPowerMode.COUPLED else LaserPowerContext.SCAN
             result['items'][key] = self._makeSetupModePowerBinding(row, raw[key], context)
         return result
@@ -2436,11 +2467,21 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def describeSetupModeUpdate(self, oldState, candidateState):
         old, new = self._groupedLaserState(oldState), self._groupedLaserState(candidateState)
         sections = []
+        mode = self._setupModePowerMode()
+        available = {spec.id for spec in self.getSetupModeStateItems()}
         for item in dict.fromkeys([*old['items'], *new['items']]):
+            # Dormant controls cannot be updated in the current power mode.
+            # Compare using a single presentation context: Scan -> Powers is
+            # a label change, not a change to the stored power values.
+            if item not in available:
+                continue
             before, after = old['items'].get(item), new['items'].get(item)
-            oldLines = self._describeGroupedLaserItem(item, before, old['capturedPowerMode']) if before is not None else []
-            newLines = self._describeGroupedLaserItem(item, after, new['capturedPowerMode']) if after is not None else []
-            lines = self._orderedSetupModeLineDiff(oldLines, newLines)
+            if before == after:
+                lines = []
+            else:
+                oldLines = self._describeGroupedLaserItem(item, before, mode) if before is not None else []
+                newLines = self._describeGroupedLaserItem(item, after, mode) if after is not None else []
+                lines = self._orderedSetupModeLineDiff(oldLines, newLines)
             # A refreshed fallback alone is not a runtime change. Follow
             # mismatches are added centrally from the raw runtime snapshot.
             sections.append({'id': item, 'label': self._setupModeItemLabel(item),
@@ -2456,7 +2497,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         current = self._setupModePowerMode()
         live = items.get(self._LIVE_ITEM)
         scan = items.get(self._SCAN_ITEM)
-        enabled = deepcopy(items.get(self._ENABLE_ITEM) or {})
+        enabled = deepcopy(items.get(self._ENABLE_ITEM, {}))
         if not isinstance(enabled, dict) or any(not isinstance(active, bool) for active in enabled.values()):
             raise ValueError('Invalid saved Live ON/OFF snapshot')
         warnings = []
@@ -2467,7 +2508,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             live, scan = scan, None
             forceOff = captured is LaserPowerMode.SEPARATED and live is not None
             if forceOff:
-                warnings.append('Separated Scan powers applied to coupled setpoints; lasers kept OFF.')
+                warnings.append('Separated Scan powers applied to coupled setpoints; affected lasers kept OFF.')
         elif captured is LaserPowerMode.COUPLED and scan is not None:
             warnings.append('Coupled powers applied to Scan only.')
         return grouped, live, scan, enabled, forceOff, warnings
@@ -2498,6 +2539,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 warnings.append(f'Cannot resolve Laser powers: {exc}')
                 return None
         live, scan = resolve(liveBinding), resolve(scanBinding)
+        applicablePowers = {name for name, laser in known.items() if not laser.isBinary}
+        for label, binding, powers in (('Live', liveBinding, live), ('Scan', scanBinding, scan)):
+            if binding is not None and powers is not None:
+                missing = applicablePowers - set(powers)
+                if missing:
+                    warnings.append(f'{label} powers have no saved value for: {", ".join(sorted(missing))}; left unchanged.')
+        if self._ENABLE_ITEM in grouped['items']:
+            missing = set(known) - set(enabled)
+            if missing:
+                warnings.append(f'Live ON/OFF has no saved state for: {", ".join(sorted(missing))}; not enabled by this mode.')
         # Disable before writing a controlled Live power when also controlling
         # emission. Power-only changes preserve enable except forced-dark
         # cross-mode conversion and invalid targets (existing safety policy).
