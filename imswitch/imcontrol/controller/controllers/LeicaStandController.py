@@ -1,3 +1,5 @@
+import time
+
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
     LeicaSettlingPreferences, load_preferences, save_preferences,
@@ -35,6 +37,9 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
 
     FLUO_SHUTTER_DELAY_MS = 800  # default; configurable at runtime
     STAND_MODE_ITEM = 'stand/mode'
+    FLUO_CUBE_ITEM = 'stand/fluorescence_cube'
+    PORT_ITEM = 'stand/port'
+    # Keep the original paired item for existing group ownership / presets.
     FLUO_CONFIG_ITEM = 'stand/fluorescence_configuration'
 
     def __init__(self, *args, **kwargs):
@@ -126,9 +131,15 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             "portSide": self._current_port_side,
         }
 
-    # Two *semantic* items, not independent cube/port controls. Selecting the
-    # fluorescence pair never implicitly switches the stand to FLUO.
+    # Cube and port are separate Setup Mode controls. Stand mode transitions
+    # still have their normal physical side effects (notably CS selecting Left).
+    # The paired item remains available for previously configured groups.
     def getSetupModeStateItems(self):
+        cubes = [
+            {'label': name, 'value': name}
+            for name in sorted(getattr(self, '_cube_name_to_slot', {}))
+            if name != 'EMP_BF'
+        ]
         return [
             SetupModeStateItemSpec(
                 id=self.STAND_MODE_ITEM, label='Stand mode (FLUO / CS)',
@@ -140,22 +151,40 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
                 ]},
             ),
             SetupModeStateItemSpec(
-                id=self.FLUO_CONFIG_ITEM, label='Fluorescence cube + port',
+                id=self.FLUO_CUBE_ITEM, label='Fluorescence cube',
                 section='Leica stand',
-                description='Requires stand mode FLUO; cube and port are controlled together.',
+                description='Requires FLUO; changes the cube without changing the port.',
+                editor={'kind': 'enum', 'choices': cubes} if cubes else None,
+            ),
+            SetupModeStateItemSpec(
+                id=self.PORT_ITEM, label='Port (Left / Right)',
+                section='Leica stand',
+                description='Changes only the port, in either FLUO or CS mode.',
+                editor={'kind': 'enum', 'choices': [
+                    {'label': 'Left', 'value': 'Left'},
+                    {'label': 'Right', 'value': 'Right'},
+                ]},
+            ),
+            SetupModeStateItemSpec(
+                id=self.FLUO_CONFIG_ITEM, label='Cube + port (legacy)',
+                section='Leica stand',
+                description='Compatibility for older presets. New groups should select Cube and/or Port separately.',
             ),
         ]
 
     def selectSetupModeStateItems(self, state: dict, *, selectedItems: list[str],
                                   previousState: dict | None = None) -> dict:
         source = state or {}
+        selected = set(selectedItems)
         result = {}
-        if self.STAND_MODE_ITEM in selectedItems and 'mode' in source:
+        if self.STAND_MODE_ITEM in selected and 'mode' in source:
             result['mode'] = source['mode']
-        if self.FLUO_CONFIG_ITEM in selectedItems:
-            for key in ('lastSelectedFluoCubeName', 'portSide'):
-                if key in source:
-                    result[key] = source[key]
+        if (self.FLUO_CUBE_ITEM in selected or self.FLUO_CONFIG_ITEM in selected):
+            if 'lastSelectedFluoCubeName' in source:
+                result['lastSelectedFluoCubeName'] = source['lastSelectedFluoCubeName']
+        if (self.PORT_ITEM in selected or self.FLUO_CONFIG_ITEM in selected):
+            if 'portSide' in source:
+                result['portSide'] = source['portSide']
         return result
 
     def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
@@ -163,6 +192,10 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         result = {}
         if 'mode' in state:
             result[self.STAND_MODE_ITEM] = state['mode']
+        if 'lastSelectedFluoCubeName' in state:
+            result[self.FLUO_CUBE_ITEM] = state['lastSelectedFluoCubeName']
+        if 'portSide' in state:
+            result[self.PORT_ITEM] = state['portSide']
         if 'lastSelectedFluoCubeName' in state or 'portSide' in state:
             cube = state.get('lastSelectedFluoCubeName') or '—'
             port = state.get('portSide') or '—'
@@ -172,11 +205,20 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
     def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
         updated = dict(state or {})
         for name, value in values.items():
-            if name != self.STAND_MODE_ITEM:
-                raise ValueError('Fluorescence cube/port is edited by capturing the stand state')
-            if value not in ('FLUO', 'CS'):
-                raise ValueError('Invalid Leica stand mode')
-            updated['mode'] = value
+            if name == self.STAND_MODE_ITEM:
+                if value not in ('FLUO', 'CS'):
+                    raise ValueError('Invalid Leica stand mode')
+                updated['mode'] = value
+            elif name == self.FLUO_CUBE_ITEM:
+                if value not in getattr(self, '_cube_name_to_slot', {}) or value == 'EMP_BF':
+                    raise ValueError(f'Unknown fluorescence cube {value!r}')
+                updated['lastSelectedFluoCubeName'] = value
+            elif name == self.PORT_ITEM:
+                if value not in ('Left', 'Right'):
+                    raise ValueError(f'Invalid Leica port {value!r}')
+                updated['portSide'] = value
+            else:
+                raise ValueError(f'Leica setup-mode value {name!r} is not editable')
         return updated
 
     def applySetupModeState(self, state: dict, *, applyMode: ComponentStateApplyMode,
@@ -184,51 +226,71 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         if selectedItems is None:
             return self.applyComponentState(state, applyMode=applyMode)
         selected = set(selectedItems)
-        unknown = selected - {self.STAND_MODE_ITEM, self.FLUO_CONFIG_ITEM}
+        supported = {self.STAND_MODE_ITEM, self.FLUO_CUBE_ITEM,
+                     self.PORT_ITEM, self.FLUO_CONFIG_ITEM}
+        unknown = selected - supported
         if unknown:
             return SetupModeComponentApplyResult(
                 failed=True, failureReason=f'Unknown Leica controls: {sorted(unknown)}')
+
+        mode_selected = self.STAND_MODE_ITEM in selected
+        cube_selected = bool(selected & {self.FLUO_CUBE_ITEM, self.FLUO_CONFIG_ITEM})
+        port_selected = bool(selected & {self.PORT_ITEM, self.FLUO_CONFIG_ITEM})
         if applyMode == ComponentStateApplyMode.STARTUP_RESTORE:
-            # Restore remembered fluorescence configuration passively; never
-            # move physical hardware from startup persistence.
-            if self.FLUO_CONFIG_ITEM in selected:
-                self._restoreRememberedFluorescence(state)
+            # Only restore the selected remembered values; never move hardware.
+            remembered = {}
+            if cube_selected:
+                remembered['lastSelectedFluoCubeName'] = (state or {}).get('lastSelectedFluoCubeName')
+            if port_selected:
+                remembered['portSide'] = (state or {}).get('portSide')
+            self._restoreRememberedFluorescence(remembered)
             return []
         if self._manager is None or not self._manager.isConnected():
             return SetupModeComponentApplyResult(
                 failed=True, failureReason='Leica stand is disconnected')
         try:
-            mode_selected = self.STAND_MODE_ITEM in selected
-            fluo_selected = self.FLUO_CONFIG_ITEM in selected
+            state = state or {}
             name = port = None
-            if fluo_selected:
+            if cube_selected:
                 name = state.get('lastSelectedFluoCubeName')
-                port = state.get('portSide')
                 if name not in self._cube_name_to_slot or name == 'EMP_BF':
                     raise ValueError(f'Unknown fluorescence cube {name!r}')
+            if port_selected:
+                port = state.get('portSide')
                 if port not in ('Left', 'Right'):
-                    raise ValueError(f'Invalid fluorescence port {port!r}')
+                    raise ValueError(f'Invalid Leica port {port!r}')
             mode = state.get('mode') if mode_selected else self._current_mode
-            if fluo_selected and mode != 'FLUO':
-                raise ValueError('Fluorescence cube/port requires FLUO; '
+            if cube_selected and mode != 'FLUO':
+                raise ValueError('Fluorescence cube requires FLUO; '
                                  'add a Requires dependency establishing FLUO')
             if mode_selected:
                 if mode == 'FLUO':
-                    if fluo_selected:
+                    if cube_selected:
                         self._last_selected_fluo_cube_name = name
                         self._widget.setCurrentCube(name)
                     self._performFluoModeTransition(
                         raiseOnError=True, waitForShutter=True,
-                        portSide=port if fluo_selected else None,
+                        portSide=port if port_selected else None,
                     )
                 elif mode == 'CS':
                     self._performCSModeTransition(
                         raiseOnError=True, waitForCompletion=True,
+                        portSide=port if port_selected else None,
                     )
                 else:
                     raise ValueError(f'Invalid Leica stand mode: {mode!r}')
-            elif fluo_selected:
-                self._applyFluoConfiguration(name, port, wait=True)
+            elif cube_selected:
+                # If only Cube is owned, leave port untouched. If both are
+                # owned, do one movement/settle sequence for the pair.
+                self._applyFluoConfiguration(
+                    name, port, wait=True, setPort=port_selected,
+                )
+            elif port_selected:
+                # Port is meaningful in either mode and need not select a cube.
+                restore = self._current_mode == 'FLUO' and self._shutterWasOn()
+                self._cancelPendingSettling()
+                self.setPortSideByName(port, raiseOnError=True)
+                self._settleMovement(blocking=True, restore_shutter=restore)
         except Exception as error:
             return SetupModeComponentApplyResult(
                 failed=True, failureReason=f'Leica stand control failed: {error}')

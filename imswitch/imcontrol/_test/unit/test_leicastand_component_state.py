@@ -63,6 +63,8 @@ def controller(mock_manager, mock_widget):
         FLUO_SHUTTER_DELAY_MS=LeicaStandController.FLUO_SHUTTER_DELAY_MS,
         STAND_MODE_ITEM=LeicaStandController.STAND_MODE_ITEM,
         FLUO_CONFIG_ITEM=LeicaStandController.FLUO_CONFIG_ITEM,
+        FLUO_CUBE_ITEM=LeicaStandController.FLUO_CUBE_ITEM,
+        PORT_ITEM=LeicaStandController.PORT_ITEM,
         _settle_token=0,
         _illumination_intended_on=True,
     )
@@ -497,12 +499,13 @@ def test_leicastand_apply_ordering_and_hardware_components():
     )
     assert LeicaStandController.setupModeHardwareCritical is True
 
-# Setup Mode v2: two semantic controls with a FLUO compatibility boundary.
+# Setup Mode: independent mode / cube / port controls, plus the legacy pair.
 
-def test_leica_granular_items_are_mode_and_atomic_fluorescence_pair(controller):
+def test_leica_granular_items_keep_legacy_fluorescence_pair(controller):
     items = LeicaStandController.getSetupModeStateItems(controller)
     assert [item.id for item in items] == [
-        'stand/mode', 'stand/fluorescence_configuration',
+        'stand/mode', 'stand/fluorescence_cube', 'stand/port',
+        'stand/fluorescence_configuration',
     ]
     saved = controller.getComponentState()
     assert controller.selectSetupModeStateItems(
@@ -650,3 +653,118 @@ def test_leica_settling_preferences_persist_per_setup(tmp_path):
     assert load_preferences('Monalisa2', path=path) == LeicaSettlingPreferences(delay_ms=1200)
     save_preferences('Monalisa2', LeicaSettlingPreferences(delay_ms=1300), path=path)
     assert json.loads(path.read_text(encoding='utf-8'))['setups']['Monalisa2'] == {'delay_ms': 1300}
+
+
+# Independent Leica cube and port ownership (on top of the legacy pair).
+
+def test_leica_can_capture_only_port_or_only_cube(controller):
+    ids = {item.id for item in controller.getSetupModeStateItems()}
+    assert {'stand/mode', 'stand/fluorescence_cube', 'stand/port'} <= ids
+    assert 'stand/fluorescence_configuration' in ids  # old presets still valid
+
+    state = {'mode': 'FLUO', 'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Right'}
+    assert controller.selectSetupModeStateItems(
+        state, selectedItems=['stand/port'],
+    ) == {'portSide': 'Right'}
+    assert controller.selectSetupModeStateItems(
+        state, selectedItems=['stand/fluorescence_cube'],
+    ) == {'lastSelectedFluoCubeName': 'DAPI'}
+    assert controller.getSetupModeStateItemValues(state)['stand/port'] == 'Right'
+    assert controller.getSetupModeStateItemValues(state)['stand/fluorescence_cube'] == 'DAPI'
+
+
+def test_port_only_changes_port_without_cube_or_mode(controller, mock_manager):
+    controller._current_mode = 'FLUO'
+    result = controller.applySetupModeState(
+        {'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/port'],
+    )
+    assert result == []
+    mock_manager.setMagn1.assert_called_once_with()
+    mock_manager.setCube.assert_not_called()
+    mock_manager.setCS.assert_not_called()
+    assert controller._current_port_side == 'Right'
+    assert controller._last_selected_fluo_cube_name == 'FITC'
+
+
+def test_port_only_is_valid_even_in_cs(controller, mock_manager):
+    controller._current_mode = 'CS'
+    result = controller.applySetupModeState(
+        {'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/port'],
+    )
+    assert result == []
+    mock_manager.setMagn1.assert_called_once_with()
+    mock_manager.setCube.assert_not_called()
+    mock_manager.setILshutter.assert_not_called()
+
+
+def test_cube_only_preserves_port(controller, mock_manager):
+    controller._current_port_side = 'Right'
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_cube'],
+    )
+    assert result == []
+    mock_manager.setCube.assert_called_once_with(1)
+    mock_manager.setMagn1.assert_not_called()
+    mock_manager.setMagnScan.assert_not_called()
+    assert controller._current_port_side == 'Right'
+
+
+def test_cube_only_requires_fluo_but_port_only_does_not(controller, mock_manager):
+    from imswitch.imcontrol.controller.basecontrollers import SetupModeComponentApplyResult
+    controller._current_mode = 'CS'
+    result = controller.applySetupModeState(
+        {'lastSelectedFluoCubeName': 'DAPI'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/fluorescence_cube'],
+    )
+    assert isinstance(result, SetupModeComponentApplyResult) and result.failed
+    assert 'requires FLUO' in result.failureReason
+    mock_manager.setCube.assert_not_called()
+
+
+def test_mode_plus_port_does_not_require_cube_in_snapshot(controller, mock_manager):
+    controller._current_mode = 'FLUO'
+    result = controller.applySetupModeState(
+        {'mode': 'CS', 'portSide': 'Right'},
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['stand/mode', 'stand/port'],
+    )
+    assert result == []
+    mock_manager.setMagn1.assert_called_once_with()
+    assert controller._current_mode == 'CS'
+    assert controller._current_port_side == 'Right'
+
+
+def test_port_and_cube_saved_values_are_independently_editable(controller):
+    specs = {spec.id: spec for spec in controller.getSetupModeStateItems()}
+    assert specs['stand/port'].editor['kind'] == 'enum'
+    assert specs['stand/fluorescence_cube'].editor['kind'] == 'enum'
+    state = {'portSide': 'Right', 'lastSelectedFluoCubeName': 'FITC'}
+    assert controller.patchSetupModeStateItemValues(
+        state, {'stand/port': 'Left'},
+    ) == {'portSide': 'Left', 'lastSelectedFluoCubeName': 'FITC'}
+    assert controller.patchSetupModeStateItemValues(
+        state, {'stand/fluorescence_cube': 'DAPI'},
+    ) == {'portSide': 'Right', 'lastSelectedFluoCubeName': 'DAPI'}
+    with pytest.raises(ValueError):
+        controller.patchSetupModeStateItemValues(state, {'stand/port': 'Top'})
+    with pytest.raises(ValueError):
+        controller.patchSetupModeStateItemValues(state, {'stand/fluorescence_cube': 'EMP_BF'})
+
+
+def test_port_only_startup_restore_does_not_modify_remembered_cube(controller, mock_manager):
+    result = controller.applySetupModeState(
+        {'portSide': 'Right', 'lastSelectedFluoCubeName': 'DAPI'},
+        applyMode=ComponentStateApplyMode.STARTUP_RESTORE,
+        selectedItems=['stand/port'],
+    )
+    assert result == []
+    assert controller._current_port_side == 'Right'
+    assert controller._last_selected_fluo_cube_name == 'FITC'
+    mock_manager.setCube.assert_not_called()
