@@ -113,4 +113,64 @@ def execute_run(processor, inputs, params: dict, logger, *, token=None, on_outpu
     return RunOutcome(results=list(results), failures=list(failures))
 
 
-__all__ = ["RunOutcome", "execute_run"]
+def _preview_outputs(output) -> list:
+    """What a preview's ``apply`` returned, as a flat list, with nothing attached.
+
+    Deliberately not :func:`~imswitch.improcess.processors.base.normalize_processor_output`:
+    that records the run's footprint and identity on each result, and a
+    preview is not a step anyone took. Anything ``apply`` returns is accepted
+    (a panel's own preview job may return a plain object).
+    """
+    from imswitch.improcess.processors.base import ProcessorOutput
+
+    if output is None:
+        return []
+    if isinstance(output, ProcessorOutput):
+        return list(output.results)
+    if isinstance(output, (list, tuple)):
+        return list(output)
+    return [output]
+
+
+def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_output=None) -> RunOutcome:
+    """Run ``processor.apply`` once for a preview: same arguments as :func:`execute_run`.
+
+    The difference is what is *not* done. No provenance or footprint is
+    attached, no ROI restriction or auto-indexing is applied around the call
+    (a preview is handed exactly the input it should compute on, typically one
+    plane), and ``params`` is copied first, so a processor that keeps or edits
+    what it is given cannot change the caller's parameters. A failure is a
+    ``(input, message)`` failure, as for a run; a cancelled preview is reported
+    as cancelled.
+    """
+    from imswitch.improcess.processors.run import Failure
+
+    token = token if token is not None else CancelToken()
+    inputs = list(inputs) if isinstance(inputs, (list, tuple)) else [inputs]
+    source = inputs[0] if inputs else None
+    setCurrentCancelToken(token)
+    try:
+        routed = (
+            routeThisThreadsOutputTo(_CallbackSink(on_output))
+            if on_output is not None
+            else contextlib.nullcontext()
+        )
+        with routed:
+            outputs = _preview_outputs(processor.apply(source, dict(params or {})))
+    except OperationCancelled:
+        return RunOutcome(cancelled=True)
+    except Exception as exc:  # noqa: BLE001 - a preview reports, it never raises
+        if logger is not None:
+            logger.debug(
+                "Preview of %s failed", getattr(processor, "id", type(processor).__name__),
+                exc_info=True,
+            )
+        return RunOutcome(failures=[(source, Failure(exc))])
+    finally:
+        clearCurrentCancelToken()
+    if token.isStopRequested():
+        return RunOutcome(cancelled=True)
+    return RunOutcome(results=outputs)
+
+
+__all__ = ["RunOutcome", "execute_preview", "execute_run"]

@@ -1419,6 +1419,13 @@ stopped typing for a moment.  Without *Live*, changing the slice or the
 active layer removes the preview with a note instead of leaving it over the
 wrong image; **Clear** removes it (and turns *Live* off).
 
+The preview is computed in the background, on the plane shown when
+**Preview** was pressed (or *Live* asked again): the window stays responsive,
+the status line says *Computing preview…* until it is ready, and only the
+newest request is drawn. A preview for settings or a plane you have already
+moved on from is dropped rather than drawn; an error is shown in the status
+line.
+
 Clicking **Segment** commits the final segmentation as a reconstruction-list
 result (not a floating napari layer), allowing you to save, reload, and
 reprocess segmentations alongside other processing results.  The last
