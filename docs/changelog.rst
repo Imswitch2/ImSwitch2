@@ -123,6 +123,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **ROI manager: the set chooser's count follows the ROIs.** The number in "ROIs (5)" was the ROIs stored in the set at the last save or switch, so it read 0 beside a full table; it now updates as ROIs are added, deleted, duplicated, undone or restored.
 - **ImProcess Segmentation: Preview shows its layer again.** Pressing **Preview** added the preview layer and removed it at once (napari makes a new layer the active one, and the panel took that for a change of view), so nothing appeared while the summary reported a threshold and a region count; in labels mode the summary showed ``Cannot select item that is not in list`` instead. The preview now stays until the slice or the active layer really changes, or **Hide preview** is pressed.
 - **ImProcess: a result carries the complete metadata of the recording it
   was made from.**  A saved result had the pixel size, axes and the

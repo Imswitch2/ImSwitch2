@@ -867,6 +867,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self._refreshTimer.stop()
         image = self._current_image_2d()
         if image is None:
+            # No measuring, but the ROIs may still have changed.
+            if self._syncSet():
+                self._markDirty()
             self._stats_rows = []
             self._applyColumns("px")
             self._populate_table(None)
@@ -991,6 +994,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         if rois == self._set.rois:
             return False
         self._set = self._set.with_rois(rois)
+        # The chooser's "(n)" is len(set.rois), so it goes stale the moment
+        # the set does; this is the one place the set changes.
+        self._refreshSetCombo()
         return True
 
     def _applyColumns(self, unit: str) -> None:
@@ -1920,6 +1926,7 @@ class ROIManagerWidget(QtWidgets.QWidget):
             self.setsMenu.addAction(text, handler)
 
     def _refreshSetCombo(self) -> None:
+        """Rebuild the chooser; each entry reads "name (number of ROIs)"."""
         self.setCombo.blockSignals(True)
         try:
             self.setCombo.clear()
