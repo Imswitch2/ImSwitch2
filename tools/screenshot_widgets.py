@@ -525,14 +525,79 @@ def _grab(widget, path: Path) -> None:
     # Logical size: at --scale 2 an empty 22x22 frame is 44x44 pixels.
     ratio = pixmap.devicePixelRatio() or 1
     width, height = pixmap.width() / ratio, pixmap.height() / ratio
-    if width < 32 or height < 32:
+    if width < 32 or height < 32 or _is_blank(pixmap):
         # A widget whose content its controller adds renders as an empty
-        # frame of a few pixels; a blank image is worse than none.
+        # frame; a blank image is worse than none.
         raise RuntimeError(
             f"empty capture ({width:g}x{height:g}): its content is "
             "added by the controller; use --mock-setup for a populated one"
         )
     pixmap.save(str(path), "PNG")
+
+
+def _is_blank(pixmap) -> bool:
+    """True when everything inside the frame's border is one flat colour.
+
+    An empty panel (``ScanWidgetExpert``, ``SLMsWidget`` before their
+    controllers fill them) grabs as a rounded frame around nothing; its
+    border is anti-aliased, so only the inside is checked.
+    """
+    from qtpy import QtGui
+
+    image = pixmap.toImage().convertToFormat(QtGui.QImage.Format_RGB32)
+    w, h = image.width(), image.height()
+    mx, my = max(4, w // 16), max(4, h // 16)
+    colours = set()
+    for y in range(my, h - my, max(1, (h - 2 * my) // 64)):
+        for x in range(mx, w - mx, max(1, (w - 2 * mx) // 64)):
+            colours.add(image.pixel(x, y))
+            if len(colours) > 2:
+                return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Dialogs
+#
+# Start-up dialogs that are not ``Widget`` subclasses, built as the
+# application builds them and saved as ``<name>.png``.
+# ---------------------------------------------------------------------------
+
+
+def _dialog_setup_picker():
+    """The setup picker of a first start, as ``imcontrol.getMainViewAndController`` shows it."""
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.view.PickSetupDialog import PickSetupDialog
+
+    dialog = PickSetupDialog()
+    # The setups shipped in the package, which a first start copies into
+    # ImSwitchConfig/imcontrol_setups; written as the user's own folder.
+    from imswitch.imcommon.model.dirtools import DataFileDirs
+    shipped = Path(DataFileDirs.UserDefaults) / "imcontrol_setups"
+    setups = configfiletools.getSetupList(str(shipped))
+    dialog.setFolder(os.path.join("~", "ImSwitchConfig", "imcontrol_setups"))
+    dialog.setSetups(setups)
+    dialog.setSelectedSetup(configfiletools._defaultSetupFileName(setups))
+    return dialog
+
+
+def _dialog_module_selection():
+    """Preferences -> Set active modules..., with every module of a new installation enabled."""
+    from imswitch.imcommon.model import modulesconfigtools
+    from imswitch.imcommon.view.PickModulesDialog import PickModulesDialog
+
+    dialog = PickModulesDialog()
+    modules = modulesconfigtools.getAvailableModules()
+    dialog.setModules(modules)
+    dialog.setSelectedModules(list(modules))
+    return dialog
+
+
+#: Output name (without ``.png``) -> builder of the dialog to capture.
+DIALOGS = {
+    "setup-picker": _dialog_setup_picker,
+    "module-selection": _dialog_module_selection,
+}
 
 
 def _capture_mock_setup(setup_name: str) -> int:
@@ -628,6 +693,21 @@ def _capture_one(name: str) -> int:
     # after importing only pyqtgraph); import it here to match.
     import pyqtgraph.dockarea  # noqa: F401
 
+    if name in DIALOGS:
+        out = OUT_DIR / f"{name}.png"
+        try:
+            dialog = DIALOGS[name]()
+            _grab(dialog, out)
+            dialog.deleteLater()
+            app.processEvents()
+            print(f"  wrote {_display_path(out)}")
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            print(f"  skip {name}: {type(exc).__name__}: {exc}")
+            if os.environ.get("IMSWITCH_SCREENSHOT_DEBUG"):
+                traceback.print_exc(limit=3)
+            return 1
+
     target = None
     for cand_name, cls in _discover_widget_classes():
         if cand_name == name:
@@ -662,7 +742,7 @@ def _capture_one(name: str) -> int:
 
 
 def _enumerate_names() -> list[str]:
-    return [name for name, _cls in _discover_widget_classes()]
+    return [name for name, _cls in _discover_widget_classes()] + list(DIALOGS)
 
 
 def main() -> int:

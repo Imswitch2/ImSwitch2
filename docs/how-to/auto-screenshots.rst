@@ -92,12 +92,21 @@ Output goes to ``docs/images/auto/`` (or the ``--out`` folder):
 
 * ``<WidgetClass>.png`` for each standalone capture, for example
   ``LaserWidget.png``.
+* ``setup-picker.png`` and ``module-selection.png``: the setup picker of a
+  first start (``example_no_hardware.json`` preselected) and
+  **Preferences → Set active modules…** with every module enabled.  These
+  dialogs are not ``Widget`` subclasses; the script builds them from the
+  ``DIALOGS`` table in ``tools/screenshot_widgets.py``, and they can be named
+  on the command line like a widget.
 * ``mock-main-window.png`` for the ImControl window of the mock-setup pass
   (the ImControl module only, not the multi-module application window).
 * ``mock-<dock>.png`` for each dock of that window, where ``<dock>`` is the
   dock's key: a name from the setup's ``availableWidgets`` (``View``,
   ``Recording``, ``Scan``, …) or ``Image``.  A dock whose capture comes out
   empty, for example one hidden behind another dock's tab, is skipped.
+  Only the docks the docs show are committed: ``mock-View.png`` from the
+  default setup, ``mock-FlipMirror.png`` and ``mock-SetupModes.png`` from
+  ``--mock-setup mock/lightsheet/example_snouty_smart_modes.json``.
 
 The mock-setup pass runs first, then the standalone captures.  Every
 skipped capture is reported, and the script exits with a non-zero status if
@@ -114,9 +123,10 @@ per-laser rows, per-positioner axes, and live plots are absent unless a
 populator (below) fills them in.  The script applies the application's
 dark style sheet (the one ``prepareApp`` installs), so the captures look
 like the running program; ``--light`` leaves it off.  A widget that comes
-out smaller than 32 pixels in either direction — an empty frame whose
-content only its controller adds, such as ``WellPlateWidget`` — is skipped
-rather than written.
+out smaller than 32 pixels in either direction, or with nothing but one
+flat colour inside its frame — an empty frame whose content only its
+controller adds, such as ``ScanWidgetExpert`` — is skipped rather than
+written.
 
 **Mock-setup (``--mock-setup``).**  Builds the full ImControl main window
 with a setup from ``imswitch/_data/user_defaults/imcontrol_setups/`` (the
@@ -139,6 +149,19 @@ Run the mock-setup pass with ``--show``.  Qt's ``offscreen`` platform
 provides no OpenGL context, and the pass builds napari's OpenGL image
 viewer, so offscreen it crashes and is reported as
 ``mock setup: child killed by signal 11``.
+
+On a headless Linux machine, give it a virtual display.  The dock images in
+the docs are at twice the density, like the standalone ones; the full
+window is at 1920 × 1080:
+
+.. code-block:: bash
+
+   # mock-main-window.png
+   xvfb-run -a -s "-screen 0 1920x1080x24" \
+       python tools/screenshot_widgets.py --mock-only --show
+   # mock-<dock>.png at twice the density
+   QT_SCALE_FACTOR=2 xvfb-run -a -s "-screen 0 3840x2160x24" \
+       python tools/screenshot_widgets.py --mock-only --show
 
 The window is requested at 1920 × 1080 but cannot be larger than the
 screen it is shown on, so the full-window capture is roomiest on a large
