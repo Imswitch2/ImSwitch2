@@ -306,8 +306,8 @@ Viewer tools
 ------------
 
 Drawing and reference tools for the image viewer.  ``ViewerTools`` in
-``availableWidgets`` loads the panel, by default in the left column below
-*Image Controls*; it draws on the viewer of the ``Image`` panel, which has to
+``availableWidgets`` loads the panel, by default as the first tab of the
+viewer-tools stack in the column right of the image; it draws on the viewer of the ``Image`` panel, which has to
 be listed too.
 
 One tool is active at a time, and choosing any tool, **Pan** included, clears
@@ -335,8 +335,8 @@ Line profile
 
 Plots profiles of the live image: the intensity along a line, the mean
 projections of a rectangle, or the mean inside a rectangle over time.
-``LineProfile`` in ``availableWidgets`` loads it, by default below *Viewer
-Tools* in the left column; list ``Image`` as well.  It is the same panel as
+``LineProfile`` in ``availableWidgets`` loads it, by default as a tab next
+to *Viewer Tools* in the column right of the image; list ``Image`` as well.  It is the same panel as
 ImProcess's *Profile* panel (see :doc:`improcess`), so the two behave alike.
 
 Draw with the panel's mode buttons or with the Viewer Tools panel:
@@ -382,8 +382,8 @@ One panel for a time-resolved detector such as the Swabian Time Tagger
 (``SwabianTimeTaggerManager``, see :doc:`devices/detectors` and
 :doc:`timetagger/index`): the fitted lifetimes of a FLIM scan, the
 tau-STED view, and the card's live signals. ``Lifetime`` in
-``availableWidgets`` loads it (*Lifetime (FLIM / STED)*, in the right dock
-next to Scan); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
+``availableWidgets`` loads it (*Lifetime (FLIM / STED)*, in the right-hand
+column under the Recording and Scan tabs); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
 when an older setup file loads, with a log line asking for the edit.
 
 * **Detector** and **Mode** -- the time-resolved detector the panel follows
@@ -689,7 +689,7 @@ complements the Positioner widget, which moves the same stage in relative
 steps.
 
 The panel is loaded by ``BSC203`` in ``availableWidgets`` and docks in the
-right-hand column as *BSC203 Stage*.  It controls the positioner named exactly
+left-hand column, as a tab next to the other stage panels, as *BSC203 Stage*.  It controls the positioner named exactly
 ``BSC203``, whose ``managerName`` is ``BSC203StageManager`` (see
 :doc:`devices/positioners`); if there is no such entry, or the controller did
 not connect, the panel is greyed out.
@@ -716,7 +716,7 @@ Rotator widget
 --------------
 
 Turns motorized rotation mounts, such as wave plates.  It is loaded by
-``Rotator`` in ``availableWidgets``, docks in the right-hand column, and shows
+``Rotator`` in ``availableWidgets``, docks in the left-hand column with the stages, and shows
 one block per entry of the setup file's ``rotators`` section (see
 :doc:`devices/rotators`).
 
@@ -749,7 +749,7 @@ Steps the polarization through a list of angles during a scan, one angle per
 frame, by turning every mount in ``rotators`` (for example a half- and a
 quarter-wave plate) to calibrated positions.  It is loaded by
 ``RotationScan`` in ``availableWidgets`` and docks in the right-hand column as
-*RotationScan*.
+*RotationScan*, a tab next to *Recording*.
 
 A calibration maps each polarization angle to a position of every mount.
 **Calibrate polarization** asks, in the grey field, for linear polarization at
@@ -791,7 +791,7 @@ Switches motorized two-position flip mounts (Thorlabs MFF101/MFF102) and can
 tie one mirror to another so that it follows it.
 
 The panel is loaded by ``FlipMirror`` in ``availableWidgets`` and docks in the
-right-hand column as *Flip Mirrors*.  It shows one row per entry of the setup
+left-hand column, as a tab next to the laser panels, as *Flip Mirrors*.  It shows one row per entry of the setup
 file's ``flipMirrors`` section (see :doc:`setupinfo-reference`); without that
 section it shows only its header.
 
@@ -863,7 +863,7 @@ Correction collar widget
 
 Meant to set the motorized correction collar of a Leica glycerol objective
 (STED WHITE motCORR) through the microscope stand.  It is loaded by
-``MotCorr`` in ``availableWidgets``, docks in the right-hand column as
+``MotCorr`` in ``availableWidgets``, docks in the left-hand column with the stages as
 *Motorized Correction Collar*, and sends its value to the stand configured
 under ``microscopeStand`` (see :doc:`devices/stands`).
 
@@ -1352,6 +1352,10 @@ stage from well to well.  ``WellPlate`` in ``availableWidgets`` loads it
 ``forPositioning`` set (see :doc:`devices/positioners`).  Clicking a well does
 not move the stage yet: it only writes the well's name to the debug log.
 
+.. image:: ./images/auto/WellPlateWidget.png
+   :alt: Well plate selector with 96 labeled wells.
+   :width: 460px
+
 .. warning::
 
    Do not enable this panel on a working microscope yet.  When ImSwitch2
@@ -1738,8 +1742,8 @@ Console
 -------
 
 A Python prompt inside the running ImSwitch2 (pyqtgraph's console), for quick
-checks.  ``Console`` in ``availableWidgets`` loads it, by default at the bottom
-of the left column.
+checks.  ``Console`` in ``availableWidgets`` loads it, by default in a strip under
+the image, only as wide as the image.
 
 Code typed at the ``>>>`` prompt runs in the ImSwitch2 process itself, on the
 thread that draws the window, so a long command freezes the GUI until it

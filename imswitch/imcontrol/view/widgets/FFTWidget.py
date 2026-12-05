@@ -1,6 +1,7 @@
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import pyqtgraphtools
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -21,7 +22,7 @@ class FFTWidget(Widget):
         # Graphical elements
         self.showCheck = QtWidgets.QCheckBox('Show FFT')
         self.showCheck.setCheckable(True)
-        self.posCheck = guitools.BetterPushButton('Period (pix)')
+        self.posCheck = guitools.BetterPushButton('Period (pix)', icon=instrumentIcon('measure'))
         self.posCheck.setCheckable(True)
         self.linePos = QtWidgets.QLineEdit('4')
         self.lineRate = QtWidgets.QLineEdit('0')
