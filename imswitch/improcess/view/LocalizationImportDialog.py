@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 from imswitch.improcess.analysis.smlm_import import (
     LENGTH_UNIT_CHOICES,
@@ -34,7 +34,7 @@ _ROW_LABELS: dict[str, str] = {
     "y_nm": "Y position",
     "z_nm": "Z position",
     "frame": "Frame",
-    "photons": "Photons / intensity",
+    "photons": "Photons",
     "sigma_x_nm": "PSF width X",
     "sigma_y_nm": "PSF width Y",
     "sigma_z_nm": "PSF width Z",
@@ -44,6 +44,9 @@ _ROW_LABELS: dict[str, str] = {
 }
 
 _NOT_MAPPED = "— not in file —"
+
+#: Characters a column box keeps visible at minimum; header names can be long.
+_COMBO_MIN_CHARS = 12
 
 
 class LocalizationImportDialog(QtWidgets.QDialog):
@@ -67,6 +70,7 @@ class LocalizationImportDialog(QtWidgets.QDialog):
         layout.addWidget(intro)
 
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self._combos: dict[str, QtWidgets.QComboBox] = {}
         for canonical in LOCALIZATION_COLUMNS:
             combo = QtWidgets.QComboBox()
@@ -79,11 +83,16 @@ class LocalizationImportDialog(QtWidgets.QDialog):
             label = _ROW_LABELS.get(canonical, canonical)
             if canonical in REQUIRED_INPUT_COLUMNS:
                 label = f"{label} *"
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
             form.addRow(f"{label}:", combo)
             self._combos[canonical] = combo
         layout.addLayout(form)
 
         options = QtWidgets.QFormLayout()
+        options.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         self._unit = QtWidgets.QComboBox()
         self._unit.addItems(LENGTH_UNIT_CHOICES)
         detected = guess_length_unit(self._headers)
@@ -109,10 +118,22 @@ class LocalizationImportDialog(QtWidgets.QDialog):
         options.addRow("First frame number:", self._frameBase)
         layout.addLayout(options)
 
+        # What will be assumed, in one short line; the whole text is its
+        # tooltip and the "Details" button shows it in place.
         self._warning = QtWidgets.QLabel()
         self._warning.setWordWrap(True)
         self._warning.setStyleSheet("color: palette(link);")
-        layout.addWidget(self._warning)
+        self._detailsButton = QtWidgets.QToolButton()
+        self._detailsButton.setText("Details")
+        self._detailsButton.setCheckable(True)
+        self._detailsButton.setToolTip("Show everything that will be assumed.")
+        self._detailsButton.toggled.connect(lambda _on: self._showWarning())
+        note = QtWidgets.QHBoxLayout()
+        note.addWidget(self._warning, 1)
+        note.addWidget(self._detailsButton, 0, QtCore.Qt.AlignTop)
+        layout.addLayout(note)
+        self._fullWarning = ""
+        self._shortWarning = ""
 
         self._buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
@@ -171,28 +192,52 @@ class LocalizationImportDialog(QtWidgets.QDialog):
             return "Positions are in pixels, so a camera pixel size is needed."
         return None
 
-    def _advice(self) -> str:
-        """Non-blocking notes about what will be assumed."""
+    def _advice_notes(self) -> list[tuple[str, str]]:
+        """Non-blocking notes about what will be assumed: (name, full text)."""
         notes = []
         if self.pixel_size_nm() is None:
-            notes.append(
+            notes.append((
+                "pixel size",
                 "No pixel size: coordinates are unaffected, but the preview "
-                "scale and any pixel-native export will use an assumed value."
-            )
+                "scale and any pixel-native export will use an assumed value.",
+            ))
         mapping = self.column_mapping()
         if "photons" not in mapping:
-            notes.append("No photon column: intensity-based filtering will be unavailable.")
+            notes.append((
+                "photon column",
+                "No photon column: intensity-based filtering will be unavailable.",
+            ))
         if not {"lp_x_nm", "lp_y_nm"} & set(mapping):
-            notes.append(
+            notes.append((
+                "precision column",
                 "No precision column: rendering falls back to PSF width, which "
-                "is broader than a localization uncertainty."
-            )
-        return " ".join(notes)
+                "is broader than a localization uncertainty.",
+            ))
+        return notes
+
+    def _advice(self) -> str:
+        """The full text of every note."""
+        return " ".join(full for _name, full in self._advice_notes())
+
+    def _advice_summary(self) -> str:
+        """One short line naming what is missing; the details say what follows."""
+        names = ", ".join(name for name, _full in self._advice_notes())
+        return f"Not set: {names}." if names else ""
 
     def _revalidate(self) -> None:
         problem = self._problem()
         self._buttons.button(QtWidgets.QDialogButtonBox.Ok).setEnabled(problem is None)
-        self._warning.setText(problem or self._advice())
+        self._fullWarning = problem or self._advice()
+        self._shortWarning = problem or self._advice_summary()
+        self._showWarning()
+
+    def _showWarning(self) -> None:
+        """A short line, with the whole text in the tooltip and under Details."""
+        full, short = self._fullWarning, self._shortWarning
+        shortened = short != full
+        self._detailsButton.setVisible(shortened)
+        self._warning.setText(full if self._detailsButton.isChecked() else short)
+        self._warning.setToolTip(full)
 
     # -- entry point ------------------------------------------------------
 

@@ -7,6 +7,8 @@ opening so HDF5, legacy Zarr, and OME-NGFF Zarr can share one dataset contract.
 
 from __future__ import annotations
 
+import json
+import logging
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
@@ -31,6 +33,11 @@ from imswitch.imcommon.model.acquisition_metadata import (
 
 
 install_zarr_create_array_compat()
+
+_logger = logging.getLogger(__name__)
+#: Files whose unreadable annotation block was already reported: opening a
+#: file resolves its image more than once, and one warning is enough.
+_warned_annotation_files: set[tuple[str, int]] = set()
 
 
 _ZarrGroup = getattr(zarr, "Group", None) or getattr(getattr(zarr, "hierarchy", None), "Group", None)
@@ -463,7 +470,69 @@ def _tiff_series_attrs(file: tiff.TiffFile, series_index: int, series: Any) -> d
     }
     attrs.update(_ome_pixels_attrs(file, series_index))
     attrs.update(_ome_map_annotation_attrs(file, series_index))
+    attrs.update(_figure_annotation_attrs(file, series_index, series))
     return attrs
+
+
+def _tiff_description_text(file: tiff.TiffFile, image_index: int, series: Any) -> str | None:
+    """The text ImProcess wrote into this series' description, if any.
+
+    In an OME-TIFF it is the image's OME ``Description``; in a plain TIFF the
+    first page's ``ImageDescription``. Anything else (ImageJ's header, a
+    camera's text) is returned as text too -- the caller only looks for its
+    own key in it.
+    """
+    metadata = getattr(file, "ome_metadata", None)
+    if metadata:
+        try:
+            images = ET.fromstring(metadata).findall("{*}Image")
+            if image_index < len(images):
+                node = images[image_index].find("{*}Description")
+                if node is not None and node.text:
+                    return node.text
+        except ET.ParseError:
+            pass
+    try:
+        description = series.pages[0].description
+    except Exception:
+        return None
+    return description if isinstance(description, str) and description else None
+
+
+def _file_key(file: tiff.TiffFile) -> tuple[str, int]:
+    import os
+
+    name = str(getattr(file, "filename", "") or "this TIFF")
+    try:
+        return name, os.stat(file.filehandle.path).st_mtime_ns
+    except Exception:
+        return name, 0
+
+
+def _figure_annotation_attrs(file: tiff.TiffFile, image_index: int, series: Any) -> dict[str, Any]:
+    """The figure annotations a TIFF carries, as the ``attrs`` entry HDF5 uses.
+
+    A file without them (any foreign TIFF) gives nothing. A block that is
+    there but cannot be read gives nothing and one warning: annotations are
+    decoration, so they never make a file fail to open.
+    """
+    from imswitch.improcess.model.annotations import ANNOTATIONS_KEY, AnnotationSet
+
+    text = _tiff_description_text(file, image_index, series)
+    if not text or ANNOTATIONS_KEY not in text:
+        return {}
+    try:
+        payload = json.loads(text)[ANNOTATIONS_KEY]
+        if isinstance(payload, (str, bytes)):
+            payload = json.loads(payload)
+        AnnotationSet.from_dict(payload)  # validates, the way a load will use it
+        return {ANNOTATIONS_KEY: json.dumps(payload, ensure_ascii=False)}
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        key = _file_key(file)
+        if key not in _warned_annotation_files:
+            _warned_annotation_files.add(key)
+            _logger.warning("Ignoring the figure annotations stored in %s: %s", key[0], exc)
+        return {}
 
 
 def _ome_pixels_attrs(file: tiff.TiffFile, image_index: int) -> dict[str, Any]:

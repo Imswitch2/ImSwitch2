@@ -12,9 +12,9 @@ The panel reads top to bottom, in the order the work happens:
    collapsed.
 2. **Beads**: Preview detects, fits and selects the beads without publishing
    anything and marks every candidate in the viewer (green = used, other
-   colours = why not). It runs on the controller's thread like a fit
-   (sigPreviewRequested -> previewFinished), so the window stays alive and
-   Cancel works. The histogram's shaded range is the lateral FWHM
+   colours = why not). It runs on the controller's preview thread
+   (sigPreviewRequested -> previewFinished, the mechanism the Segmentation
+   and processor panels share), so the window stays alive and Cancel works. The histogram's shaded range is the lateral FWHM
    selection: dragging it (or editing the bounds) re-selects live, no
    refitting. Fit then publishes the measurement with that selection.
 3. **Result** (a measurement is selected, e.g. right after a fit): the
@@ -51,6 +51,105 @@ _SELECTION_KEYS = {f.key for f in SELECTION_FIELDS}
 _MUTED = "#9a9a9a"
 _WARN = "#e0a030"
 
+#: Characters a combo box or number box keeps visible at minimum, so a form row
+#: can shrink with the panel instead of running off its right edge.
+_COMBO_MIN_CHARS = 8
+_SPIN_MIN_CHARS = 8
+
+#: Margin around the data banner text, in pixels.
+_BANNER_MARGIN = 2
+
+
+class _Banner(QtWidgets.QLabel):
+    """A one-line message that shortens itself; a click shows all of it.
+
+    The panel's data line can run to several sentences (what the data is, then
+    what is missing and how to fix it). Wrapped, that pushed the whole form
+    down; here it takes one line, ends in "…" when it does not fit, and the
+    full text is the tooltip and appears on a click.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._expanded = False
+        self._color = QtGui.QColor(_MUTED)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+
+    def setMessage(self, text: str, color: str = _MUTED) -> None:
+        """Show ``text`` (plain) in ``color``; collapsed again."""
+        self._color = QtGui.QColor(color)
+        self.setText(text)
+        self._setExpanded(False)
+        self.setToolTip(f"{text}\n(click to show all)" if text else "")
+        self.setCursor(QtCore.Qt.PointingHandCursor if text else QtCore.Qt.ArrowCursor)
+
+    def isExpanded(self) -> bool:
+        return self._expanded
+
+    def mousePressEvent(self, event):
+        if self.text():
+            self._setExpanded(not self._expanded)
+        super().mousePressEvent(event)
+
+    def _setExpanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
+        self.setWordWrap(self._expanded)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Ignored,
+            QtWidgets.QSizePolicy.Preferred if self._expanded else QtWidgets.QSizePolicy.Fixed,
+        )
+        self.updateGeometry()
+        self.update()
+
+    def sizeHint(self):
+        if self._expanded:
+            return super().sizeHint()
+        return QtCore.QSize(0, self.fontMetrics().height() + 2 * _BANNER_MARGIN)
+
+    def minimumSizeHint(self):
+        if self._expanded:
+            return super().minimumSizeHint()
+        return self.sizeHint()
+
+    def paintEvent(self, event):
+        if self._expanded or not self.text():
+            palette = self.palette()
+            palette.setColor(QtGui.QPalette.WindowText, self._color)
+            self.setPalette(palette)
+            super().paintEvent(event)
+            return
+        painter = QtGui.QPainter(self)
+        painter.setPen(self._color)
+        rect = self.rect().adjusted(0, _BANNER_MARGIN, 0, -_BANNER_MARGIN)
+        shown = self.fontMetrics().elidedText(self.text(), QtCore.Qt.ElideRight, rect.width())
+        painter.drawText(rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, shown)
+
+
+def _fit_form_rows(form: QtWidgets.QWidget) -> None:
+    """Let every row of a parameter form shrink with the panel.
+
+    Number boxes size themselves for the widest value their range allows (a
+    ``1e12`` limit makes them ~130 px), and combo boxes for their longest
+    option; either pushed the right edge of the rows out of a narrow dock.
+    Here they may narrow to a few characters, and a row too long for the panel
+    puts its label above the field.
+    """
+    for section in form.sections.values():
+        section.form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
+        section.form.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+    for control in form.controls.values():
+        chars = control.fontMetrics().averageCharWidth()
+        if isinstance(control, QtWidgets.QComboBox):
+            control.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            control.setMinimumContentsLength(_COMBO_MIN_CHARS)
+        elif isinstance(control, QtWidgets.QAbstractSpinBox):
+            control.setMinimumWidth(chars * _SPIN_MIN_CHARS)
+            control.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Fixed)
+            if control.specialValueText():
+                # "no bead-size correction" is longer than the narrowed box:
+                # show its start rather than its middle.
+                control.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+
 
 class PSFResolutionWidget(QtWidgets.QWidget):
     """Measure the PSF from the beads of the selected image; show a measurement."""
@@ -61,6 +160,9 @@ class PSFResolutionWidget(QtWidgets.QWidget):
     sigPreviewRequested = QtCore.Signal(object, object, dict)
     """``(processor, inputs, params)``: run this, then call ``previewFinished``
     with the outcome instead of publishing it."""
+    #: The bead preview is the slow first half of a fit: while it computes the
+    #: panel shows a run's state (Run off, Cancel on) and Cancel stops it.
+    previewUsesRunState = True
 
     def __init__(self, napariViewer, roiManagerWidget=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -82,8 +184,7 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         self._readyText = "Preview shows which beads a fit would use; Fit publishes the measurement."
         self._incompatibleText = "The selected result is neither an image nor a PSF measurement."
 
-        self.dataLabel = QtWidgets.QLabel("")
-        self.dataLabel.setWordWrap(True)
+        self.dataLabel = _Banner(self)
 
         # --- 1. setup ------------------------------------------------------ #
         spec = [f for f in self.fitProcessor.param_spec() if f.key not in _SELECTION_KEYS]
@@ -120,6 +221,8 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         self.requirementLabel.setWordWrap(True)
         self.requirementLabel.setStyleSheet(f"color:{_WARN};")
         self.requirementLabel.setVisible(False)
+
+        _fit_form_rows(self.form)
 
         self.setupBox = QtWidgets.QWidget(self)
         setup = QtWidgets.QVBoxLayout(self.setupBox)
@@ -161,6 +264,7 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         self.histogram, self.region = self._make_histogram()
         self.selectForm = build_form(self, SELECTION_FIELDS, collapsed=("Selection",))
         self.selectForm.sections["Selection"].setTitle("Selection bounds")
+        _fit_form_rows(self.selectForm)
         self.autoButton = QtWidgets.QPushButton("Automatic range")
         self.autoButton.setToolTip("Back to the automatic ranges (median ± k MAD) and thresholds.")
         self.applySelectionButton = QtWidgets.QPushButton("Re-select")
@@ -406,26 +510,25 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         self._updateRequirements()
         result = self._currentResult
         if self._isMeasurement(result):
-            self.dataLabel.setText(
-                f"<span style='color:{_MUTED}'>PSF measurement of <b>{_html(result.source_name)}</b>: "
-                f"{_html(result.run.layout.describe())}</span>"
+            self.dataLabel.setMessage(
+                f"PSF measurement of {result.source_name}: {result.run.layout.describe()}"
             )
             return
         if result is None or not self._fitAccepts(result):
-            self.dataLabel.setText("")
+            self.dataLabel.setMessage("")
             return
         try:
             layout = input_layout(result, self.form.get_values())
         except Exception as exc:
-            self.dataLabel.setText(f"Data: {exc}")
+            self.dataLabel.setMessage(f"Data: {exc}")
             return
         uncalibrated = layout.pixel_size is None
         color = _WARN if uncalibrated or layout.note else _MUTED
-        text = f"<span style='color:{color}'>Data: {layout.describe()}"
+        text = f"Data: {layout.describe()}"
         if uncalibrated:
             text += (" Physical widths, the diffraction-limit comparison and aberrations need the "
                      "pixel size (and z step): fix the metadata or open 'Calibration override'.")
-        self.dataLabel.setText(text + "</span>")
+        self.dataLabel.setMessage(text, color)
         section = getattr(self.form, "sections", {}).get(CALIBRATION_GROUP)
         if section is not None and uncalibrated and not section.isExpanded():
             section.setExpanded(True)

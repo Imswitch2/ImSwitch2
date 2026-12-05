@@ -67,6 +67,10 @@ class RichardsonLucyProcessor(Processor):
     # Output is pixel-for-pixel aligned with the input, so an ROI drawn
     # on one measures the same features on the other.
     preserves_grid = True
+    # Each Y/X plane is deconvolved on its own with the same OTF, so a preview
+    # of the plane on screen has exactly the full run's numbers there; one
+    # plane costs a fraction of the stack.
+    supports_preview = True
     # Cropping to a region deconvolves that region alone (with reflective
     # edges), which answers the same question about it as the full frame;
     # the cost scales with the frame, so crop is offered first.
