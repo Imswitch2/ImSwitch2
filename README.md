@@ -6,15 +6,17 @@
   <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="ImSwitch²" width="320"/>
 </picture>
 
-<!-- 80-second tour.  Leave the bare URL below exactly as it is: an uploaded attachment URL is
-     the only form GitHub expands into a player.  Wrapping it in a markdown link leaves a link,
-     and a <video> tag is stripped by the README sanitizer.  The same film is committed at
-     docs/images/imswitch2-demo.mp4; its 1080p master is in docs/promo/20s-demo/video-v6/
-     (that tree is not tracked). -->
-
-https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
-
-<sub>An 80-second tour — widefield, confocal/STED, and a custom super-resolution setup, all from one configuration.</sub>
+<!-- 80-second tour: temporarily taken out because the film shows the previous interface
+     (before the Midnight Porcelain look).  Put it back once it is re-recorded with the new UI.
+     To restore, paste this attachment URL back here on a line of its own, with a blank line
+     above and below:
+         https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
+     followed by the caption
+         <sub>An 80-second tour — widefield, confocal/STED, and a custom super-resolution setup, all from one configuration.</sub>
+     Leave the URL bare: an uploaded attachment URL is the only form GitHub expands into a
+     player.  Wrapping it in a markdown link leaves a link, and a <video> tag is stripped by the
+     README sanitizer.  The same (old) film is committed at docs/images/imswitch2-demo.mp4; its
+     1080p master is in docs/promo/20s-demo/video-v6/ (that tree is not tracked). -->
 
 **Modular, configuration-driven microscope control — built for safety, testability, and AI-assisted development.**
 
