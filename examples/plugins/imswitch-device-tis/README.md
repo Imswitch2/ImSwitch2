@@ -60,6 +60,10 @@ Two of these bit us:
   a TriggerScope pulse. Frames still arrive, delayed by the pulse width — skewed
   timing rather than an obvious failure. Set `trigger_activation` explicitly.
 
+## Camera not found, lost, and reconnecting
+
+A camera that cannot be opened at start-up (unplugged, held by another program, IC4 or its GenTL producer missing) does not stop ImSwitch2: the detector starts on a mock camera and says so. The start-up report, the hardware notice and Hardware status list it as failed, with the driver's message and the serial that was asked for. Once the camera is available, press *Reconnect* for it in Hardware status; ImSwitch2 stops its acquisition, reopens the camera in place and restores its exposure, gain, trigger mode and region, leaving acquisition stopped. A camera that disappears while running (USB unplugged) is reported as lost in the same way and is not replaced by the mock until Reconnect is pressed. A setup that names a `MOCK_` serial uses the mock on purpose and reports no error.
+
 ## This plugin does not claim the name `TISManager`
 
 Deliberately, and unlike the sibling `imswitch-device-thorlabs` plugin.
