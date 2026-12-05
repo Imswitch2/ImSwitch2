@@ -1,0 +1,19 @@
+{
+  "title": "Tubulin (AF488) and vimentin (ATTO 647N), two-colour",
+  "description": "Screenshot specimen: the geometry of ImSwitch's shipped 'tubulin' and 'vimentin' phantoms superimposed as two stains of one field (tubulin labelled with AF488, vimentin with ATTO 647N). Both are procedural phantoms; see their READMEs.",
+  "source": "ImSwitch shipped virtual samples 'tubulin' and 'vimentin' (procedural phantoms, no experimental pixels).",
+  "fieldUm": [44.4, 35.2],
+  "pixelSizeUm": 0.02,
+  "channels": [
+    {"name": "tubulin", "fluorophore": "AF488", "geometry": {
+      "file": "cell_tubulin_vimentin/tubulin_centerlines.npz", "kind": "filaments",
+      "shellRadiusUm": 0.023, "labelsPerUm": 262.5, "jitterUm": 0.003,
+      "brightnessShape": 2.0, "seed": 12871}},
+    {"name": "vimentin", "fluorophore": "ATTO647N", "geometry": {
+      "file": "cell_tubulin_vimentin/vimentin_centerlines.npz", "kind": "filaments",
+      "shellRadiusUm": 0.015, "labelsPerUm": 206.25, "jitterUm": 0.003,
+      "brightnessShape": 2.0, "seed": 66241}}
+  ],
+  "labels": {"file": "cell_tubulin_vimentin/compartments.png", "pixelSizeUm": 0.02,
+             "names": ["none", "cytoplasm", "nucleus"]}
+}
