@@ -863,8 +863,9 @@ class SetupModeController:
                 present = controller.getSetupModeStateItemValues(existing or {}) or {}
             except Exception as error:
                 raise ValueError(f'Cannot read saved {name} settings: {error}') from error
+            requireCapture = getattr(type(controller), 'setupModeEditsRequireCapturedItems', False) is True
             missingIds = [item for item in scope['items']
-                          if item not in present and item not in edits.get(name, {})]
+                          if item not in present and (requireCapture or item not in edits.get(name, {}))]
             if missingIds:
                 missingByComponent[name] = missingIds
             if existing is None and name not in missingByComponent:
@@ -897,8 +898,7 @@ class SetupModeController:
                     )
 
         # Components with multiple on-disk representations may provide an
-        # optional per-item draft conversion. In particular, a granular Laser
-        # selection must be a fixed numeric payload, never a live preset link.
+        # optional per-item draft conversion.
         for name, scope in scopes.items():
             prepare = getattr(controllers[name], 'prepareSetupModeItemDraft', None)
             if scope.get('kind') == 'items' and callable(prepare):
@@ -928,6 +928,13 @@ class SetupModeController:
         self._resolveSetupModeApplySequence(
             modeName, dependencyOverrides={modeName: dependencies},
         )
+        for component in requested:
+            scope = self._capturedExplicitScope(component, state.get(component), scopes.get(component),
+                                                controllers.get(component))
+            if scope is None:
+                raise ValueError(f'{component}: no captured controls')
+            scopes[component] = scope
+
         draft.update({
             'name': newName,
             'description': str(description or ''),
@@ -1242,6 +1249,16 @@ class SetupModeController:
                     componentName not in snapshot['state']):
                 raise ValueError('Cannot capture selected settings: ' + '; '.join(snapshot['warnings']))
 
+        for component in list(snapshot['includedComponents']):
+            scope = self._capturedExplicitScope(component, snapshot['state'][component],
+                                                stateScopes.get(component), modeAwareControllers[component])
+            if scope is None:
+                snapshot['includedComponents'].remove(component)
+                snapshot['state'].pop(component, None)
+                stateScopes.pop(component, None)
+            else:
+                stateScopes[component] = scope
+
         if description is None and existingMode is not None:
             description = existingMode.get('description', '')
         if shortcut is None and existingMode is not None:
@@ -1333,6 +1350,17 @@ class SetupModeController:
             'state': savedState,
             'requires': deepcopy((existingMode or {}).get('requires') or {}),
         }
+        controllers = self._getModeAwareControllers()
+        for component in list(mode['includedComponents']):
+            controller = controllers.get(component)
+            hook = getattr(type(controller), 'getSetupModeExplicitItemScope', None)
+            if callable(hook) and controller.getSetupModeExplicitItemScope(savedState.get(component)) is not None:
+                scope = self._scopeForModeComponent(mode, component)
+                if scope is None:
+                    mode['includedComponents'].remove(component)
+                    mode['controlScopes'].pop(component, None)
+                else:
+                    mode['controlScopes'][component] = scope
         self._writeMode(mode)
         return {'mode': mode, 'warnings': []}
 
@@ -2037,7 +2065,10 @@ class SetupModeController:
     def getSetupModeHazards(self, name, applyMode, context=None):
         """Return hazards for a preset and any presets it requires."""
         hazards = []
-        for presetName in self._resolveSetupModeApplySequence(name):
+        sequence = self._resolveSetupModeApplySequence(name)
+        if len(sequence) > 1:
+            context = {**(context or {}), 'setupModeSequence': True}
+        for presetName in sequence:
             mode = self._loadModeByName(presetName)
             state = mode.get('state') or {}
             activeState = {
@@ -2045,6 +2076,18 @@ class SetupModeController:
                 for componentName in self._includedComponentsForMode(mode)
                 if componentName in state
             }
+            controllers = self._getModeAwareControllers()
+            for componentName, payload in list(activeState.items()):
+                controller = controllers.get(componentName)
+                hook = getattr(type(controller), 'getSetupModeExplicitItemScope', None)
+                if not callable(hook) or controller.getSetupModeExplicitItemScope(payload) is None:
+                    continue
+                scope = self._scopeForModeComponent(mode, componentName)
+                if scope is None:
+                    activeState.pop(componentName)
+                elif scope.get('kind') == 'items':
+                    activeState[componentName] = controller.selectSetupModeStateItems(
+                        payload, selectedItems=scope['items'])
             for hazard in self.getModeHazards(activeState, applyMode, context):
                 hazard = dict(hazard)
                 hazard.setdefault('setupModeName', presetName)
@@ -2855,6 +2898,26 @@ class SetupModeController:
         # concrete differing values instead of rejecting legitimate use.
         return {name: deepcopy(prospective[name]) for name in componentNames}
 
+    def _capturedExplicitScope(self, componentName, state, scope, controller=None):
+        """Some compound components own only the items present in a snapshot.
+
+        All remains a group permission, not an instruction to acquire missing
+        items in an existing preset. Components opt in via a saved-state hook.
+        """
+        if scope is None:
+            return None
+        if controller is None:
+            controller = self._getModeAwareControllers().get(componentName)
+        hook = getattr(type(controller), 'getSetupModeExplicitItemScope', None)
+        if not callable(hook):
+            return deepcopy(scope)
+        ids = controller.getSetupModeExplicitItemScope(state)
+        if ids is None:
+            return deepcopy(scope)
+        permitted = None if scope.get('kind') == 'all' else set(scope.get('items') or [])
+        items = [item for item in ids if permitted is None or item in permitted]
+        return {'kind': 'items', 'items': items} if items else None
+
     def _scopeForModeComponent(self, mode, componentName):
         if componentName not in self._includedComponentsForMode(mode):
             return None
@@ -2867,12 +2930,14 @@ class SetupModeController:
             return None
         chosen = (mode.get('controlScopes') or {}).get(componentName, allowed)
         if chosen.get('kind') == 'all':
-            return deepcopy(allowed)
-        if allowed.get('kind') == 'all':
-            return deepcopy(chosen)
-        permitted = set(allowed.get('items') or [])
-        items = [item for item in chosen.get('items') or [] if item in permitted]
-        return {'kind': 'items', 'items': items} if items else None
+            scope = allowed
+        elif allowed.get('kind') == 'all':
+            scope = chosen
+        else:
+            permitted = set(allowed.get('items') or [])
+            items = [item for item in chosen.get('items') or [] if item in permitted]
+            scope = {'kind': 'items', 'items': items} if items else None
+        return self._capturedExplicitScope(componentName, (mode.get('state') or {}).get(componentName), scope)
 
     def _validateGroupLabel(self, label):
         if not isinstance(label, str):

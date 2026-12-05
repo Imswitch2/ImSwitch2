@@ -2186,6 +2186,9 @@ class SetupModesWidget(Widget):
                         sectionCheck.setChecked(bool(section.get('included', True)))
                         optionsLayout.addWidget(sectionCheck)
 
+                    if section.get('snapshotOnly'):
+                        sectionControls[sectionId] = {'check': sectionCheck, 'source': None, 'preset': None}
+                        continue
                     sourceRow = QtWidgets.QWidget()
                     sourceLayout = QtWidgets.QHBoxLayout(sourceRow)
                     sourceLayout.setContentsMargins(
@@ -2219,7 +2222,7 @@ class SetupModesWidget(Widget):
                     sectionControls[sectionId] = {
                         'check': sectionCheck,
                         'source': sourceCombo,
-                        'preset': presetCombo,
+                        'preset': presetCombo, 'row': sourceRow,
                     }
 
                 optionsWidget.setEnabled(check.isChecked())
@@ -2271,6 +2274,14 @@ class SetupModesWidget(Widget):
                             visibleIds = {item['id'] for item in (scoped or {}).get('items', [])}
                             for itemId, control in controls['items'].items():
                                 control['row'].setVisible(itemId in visibleIds)
+                        elif controls['metadata'].get('itemScoped'):
+                            visibleIds = {item['id'] for item in (scoped or {}).get('sections', [])}
+                            for itemId, control in controls['sections'].items():
+                                visible = itemId in visibleIds
+                                if control['check'] is not None:
+                                    control['check'].setVisible(visible)
+                                if control.get('row') is not None:
+                                    control['row'].setVisible(visible)
             groupHint.setText(
                 "Only group-permitted settings will be saved. "
                 "Configure group controls in the Manager to change this scope."
@@ -2306,14 +2317,15 @@ class SetupModesWidget(Widget):
                 for sectionMeta in metadata.get('sections', []):
                     sectionId = sectionMeta.get('id')
                     control = controls['sections'].get(sectionId)
-                    if control is None:
+                    if control is None or (metadata.get('itemScoped') and
+                            control['check'] is not None and control['check'].isHidden()):
                         continue
                     included = (
                         control['check'] is None or control['check'].isChecked()
                     )
                     anyIncluded = anyIncluded or included
-                    bindingKind = control['source'].currentData()
-                    presetName = control['preset'].currentData()
+                    bindingKind = control['source'].currentData() if control['source'] is not None else 'snapshot'
+                    presetName = control['preset'].currentData() if control['preset'] is not None else None
                     if validate and included and bindingKind == 'preset' and not presetName:
                         QtWidgets.QMessageBox.warning(
                             dialog, 'Save setup mode',
@@ -2329,10 +2341,10 @@ class SetupModesWidget(Widget):
                         'presetName': presetName,
                         'fallbackPowers': sectionMeta.get('fallbackPowers') or {},
                     })
-                if validate and metadata.get('powerMode') == 'separated' and not anyIncluded:
+                if validate and (metadata.get('itemScoped') or metadata.get('powerMode') == 'separated') and not anyIncluded:
                     QtWidgets.QMessageBox.warning(
                         dialog, 'Save setup mode',
-                        f'Select Live, Scan, or both for {component}.'
+                        f'Select at least one setting for {component}.'
                     )
                     return None
                 collected[component] = {
@@ -2496,7 +2508,7 @@ class SetupModesWidget(Widget):
                     sectionId = section.get('id')
                     if not sectionId:
                         continue
-                    separated = powerMode == 'separated'
+                    separated = options.get('itemScoped') or powerMode == 'separated'
                     if separated and sectionId not in visibleSectionIds:
                         continue
                     sectionCheck = None
@@ -2523,6 +2535,10 @@ class SetupModesWidget(Widget):
                     )
                     sectionLayout.addWidget(diffHolder)
 
+                    if section.get('snapshotOnly'):
+                        sectionControls[sectionId] = {'check': sectionCheck, 'source': None, 'preset': None}
+                        bodyLayout.addWidget(sectionContainer)
+                        continue
                     sourceRow = QtWidgets.QWidget()
                     sourceLayout = QtWidgets.QHBoxLayout(sourceRow)
                     sourceLayout.setContentsMargins(18 if separated else 0, 0, 0, 0)
@@ -2634,8 +2650,8 @@ class SetupModesWidget(Widget):
                     selected = control['check'] is None or control['check'].isChecked()
                     if selected:
                         selectedSectionIds.append(sectionId)
-                    bindingKind = control['source'].currentData()
-                    presetName = control['preset'].currentData()
+                    bindingKind = control['source'].currentData() if control['source'] is not None else 'snapshot'
+                    presetName = control['preset'].currentData() if control['preset'] is not None else None
                     if validate and selected and bindingKind == 'preset' and not presetName:
                         QtWidgets.QMessageBox.warning(
                             dialog, "Update setup mode",
@@ -2655,11 +2671,11 @@ class SetupModesWidget(Widget):
                         'fallbackPowers': sectionMeta.get('fallbackPowers') or {},
                     })
 
-                if metadata.get('powerMode') == 'separated':
+                if metadata.get('itemScoped') or metadata.get('powerMode') == 'separated':
                     if validate and controls['sections'] and not selectedSectionIds:
                         QtWidgets.QMessageBox.warning(
                             dialog, "Update setup mode",
-                            f'Select Live, Scan, or both for {componentName}, '
+                            f'Select at least one setting for {componentName}, '
                             'or uncheck this component.'
                         )
                         return None

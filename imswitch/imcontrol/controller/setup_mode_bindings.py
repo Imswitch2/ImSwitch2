@@ -259,13 +259,19 @@ def bindingCaptureOptions(items, previousBindings=None):
 def scopeCaptureOptions(options, scope, *, presentItems=None):
     """Filter choices for a group/preset, never expand its ownership.
 
-    Laser's grouped power bindings are full-component only. Granular power
-    items are ordinary fixed numeric settings.
+    Section-based capture descriptors may opt into semantic item scoping.
     """
     if not options or not scope:
         return None
     if options.get('kind') == 'power_bindings':
-        return deepcopy(options) if scope.get('kind') == 'all' else None
+        if not options.get('itemScoped'):
+            return deepcopy(options) if scope.get('kind') == 'all' else None
+        allowed = None if scope.get('kind') == 'all' else set(scope.get('items') or [])
+        result = deepcopy(options)
+        result['sections'] = [row for row in result.get('sections', [])
+                              if (allowed is None or row['id'] in allowed)
+                              and (presentItems is None or row['id'] in presentItems)]
+        return result if result['sections'] else None
     if options.get('kind') != 'bindings':
         return deepcopy(options)
     allowed = None if scope.get('kind') == 'all' else set(scope.get('items') or [])
