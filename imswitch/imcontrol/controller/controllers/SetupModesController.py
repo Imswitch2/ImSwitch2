@@ -870,8 +870,27 @@ class SetupModesController(ImConWidgetController):
             self._logger.error(traceback.format_exc())
             sharedConflicts = []
 
+        # A blocking requirement failure is a decision, not a suppressible
+        # post-application warning. Keep its already presented details out of
+        # the later ordinary notices dialog.
+        acknowledgedWarnings = set()
+        confirmedFailures = set()
+
+        def confirmFailure(requestedName, requiredName, outcome):
+            answer = self._widget.confirmRequiredSetupModeFailure(
+                requestedName, requiredName, list(outcome.warnings),
+                list(outcome.failedComponents),
+            )
+            confirmedFailures.add(requiredName)
+            acknowledgedWarnings.update(
+                f'Required setup mode "{requiredName}": {warning}'
+                for warning in outcome.warnings
+            )
+            return answer is True
+
         try:
-            warnings = self._setupModeController.loadSetupMode(modeName)
+            warnings = self._setupModeController.loadSetupModeWithRequirementConfirmation(
+                modeName, confirmFailure)
         except Exception as e:
             self._logger.error(f'Failed to apply setup mode "{modeName}"')
             self._logger.error(traceback.format_exc())
@@ -887,10 +906,15 @@ class SetupModesController(ImConWidgetController):
             appliedNames = set(loadDetails.get('appliedPresets') or [])
             sharedConflicts = [entry for entry in sharedConflicts
                                if entry.get('laterPreset') in appliedNames]
-        notices = list(warnings)
+        if (isinstance(loadDetails, dict) and loadDetails.get('blockedBy') in confirmedFailures):
+            acknowledgedWarnings.add(loadDetails.get('blockingNotice'))
+        notices = [warning for warning in warnings if warning not in acknowledgedWarnings]
         notices.extend(entry['message'] for entry in sharedConflicts)
         if notices:
-            self._showWarnings('Setup mode application notices', notices)
+            title = ('Setup mode stopped — other notices'
+                     if isinstance(loadDetails, dict) and loadDetails.get('blocked')
+                     else 'Setup mode application notices')
+            self._showWarnings(title, notices)
 
         if isinstance(loadDetails, dict):
             if not hasattr(self, '_selectedModeNames'):
@@ -903,13 +927,6 @@ class SetupModesController(ImConWidgetController):
                 self._selectedModeNames[
                     appliedMode.get('groupId', 'general')
                 ] = appliedName
-        if isinstance(loadDetails, dict) and loadDetails.get('blocked'):
-            # A failed strict requirement did not load the requested preset.
-            # Do not retain the user's provisional combo-box selection.
-            self.refreshModes()
-            self._refreshModeManager()
-            return False
-
         # The backend map intentionally contains *only cleanly applied* modes.
         # Do not turn a warning-producing apply into a clean active marker just
         # to keep the combo box selected.  UI selection is a separate concern.
@@ -919,8 +936,15 @@ class SetupModesController(ImConWidgetController):
         except Exception:
             # Legacy backends do not expose group-aware clean status.  Avoid
             # claiming a warning-producing apply was fully successful.
-            if not warnings:
+            if not warnings and not (isinstance(loadDetails, dict) and loadDetails.get('blocked')):
                 self._setActiveMode(modeName, mode)
+        if isinstance(loadDetails, dict) and loadDetails.get('blocked'):
+            # A failed strict requirement did not load the requested preset.
+            # Do not retain the user's provisional combo-box selection.
+            self.refreshModes()
+            self._refreshModeManager()
+            return False
+
         if not hasattr(self, '_selectedModeNames'):
             self._selectedModeNames = {}
         self._selectedModeNames.update(self._activeModeMapping())

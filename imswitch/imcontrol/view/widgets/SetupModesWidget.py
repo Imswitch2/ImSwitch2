@@ -3104,6 +3104,28 @@ class SetupModesWidget(Widget):
         self._execDialog(box)
         return box.clickedButton() == applyButton
 
+    def confirmRequiredSetupModeFailure(self, requestedName, requiredName, warnings,
+                                        failedComponents):
+        """Ask whether to continue a paused load; never offer suppression."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Warning)
+        box.setWindowTitle("Required Setup Mode failed")
+        box.setTextFormat(QtCore.Qt.PlainText)
+        box.setText(f'Setup mode "{requestedName}" has not been applied.')
+        box.setInformativeText(
+            f'The required setup mode "{requiredName}" could not be fully applied.\n'
+            f'Failed components: {", ".join(failedComponents)}.\n\n'
+            + "\n".join(warnings)
+            + "\n\nSome settings may already have changed. Cancel stops the sequence; "
+              "Apply anyway continues despite the failed requirement."
+        )
+        applyButton = box.addButton("Apply anyway", QtWidgets.QMessageBox.AcceptRole)
+        cancelButton = box.addButton(QtWidgets.QMessageBox.Cancel)
+        box.setDefaultButton(cancelButton)
+        box.setEscapeButton(cancelButton)
+        self._execDialog(box)
+        return box.clickedButton() == applyButton
+
     def showWarnings(self, title, warnings, allowSuppress=False):
         if not warnings:
             return False

@@ -354,7 +354,7 @@ def test_warning_apply_retains_selection_without_claiming_clean_hardware_state()
     mode = {"name": "3D 600", "groupId": "general"}
     groups = [{"id": "general", "label": "Mode"}]
     controller = _make_selection_controller(widget, backend, {"3D 600": mode}, groups)
-    backend.loadSetupMode.return_value = ["SLM: device not connected"]
+    backend.loadSetupModeWithRequirementConfirmation.return_value = ["SLM: device not connected"]
     backend.getLastAppliedModeNames.return_value = {}
 
     assert controller._applyMode("3D 600", source="selection") is True
@@ -380,7 +380,7 @@ def test_warning_apply_preserves_clean_dependency_selection_in_other_group():
         {"id": "imaging_path", "label": "Imaging path"},
     ]
     controller = _make_selection_controller(widget, backend, modes, groups)
-    backend.loadSetupMode.return_value = ["Laser: mock fallback"]
+    backend.loadSetupModeWithRequirementConfirmation.return_value = ["Laser: mock fallback"]
     backend.getLastAppliedModeNames.return_value = {"imaging_path": "Camera A"}
 
     assert controller._applyMode("Align", source="selection") is True
@@ -401,7 +401,7 @@ def test_failed_apply_restores_prior_selected_preset():
         widget, backend, modes, [{"id": "general", "label": "Mode"}]
     )
     controller._selectedModeNames = {"general": "Old"}
-    backend.loadSetupMode.side_effect = RuntimeError("device failed")
+    backend.loadSetupModeWithRequirementConfirmation.side_effect = RuntimeError("device failed")
     backend.getLastAppliedModeNames.return_value = {}
 
     controller.modeSelected("New")
@@ -600,3 +600,45 @@ def test_update_preview_forwards_original_snapshot_and_keeps_follow_choice():
         stateScopes=scopes)
     assert preview[0]['captureOptions'] == options['Settings']
     assert preview[0]['selected']
+
+
+@pytest.mark.parametrize('proceed', [False, True])
+def test_interactive_failed_requirement_is_a_decision_not_a_generic_warning(proceed):
+    from types import SimpleNamespace
+    widget, backend = Mock(), Mock()
+    modes = {
+        'Old': {'name': 'Old', 'groupId': 'general'},
+        'New': {'name': 'New', 'groupId': 'general'},
+        'Path': {'name': 'Path', 'groupId': 'path'},
+    }
+    groups = [{'id': 'general', 'label': 'Mode'}, {'id': 'path', 'label': 'Path'}]
+    controller = _make_selection_controller(widget, backend, modes, groups)
+    controller._selectedModeNames = {'general': 'Old'}
+    controller._activeModeNames = {'general': 'Old', 'path': 'Path'}
+    widget.confirmRequiredSetupModeFailure.return_value = proceed
+    failure = 'Failed to apply "Leica": refused move'
+    prefix = 'Required setup mode "Path": '
+    blocked = 'Setup mode "New" was not applied because required preset "Path" failed: Leica.'
+    continued = 'Setup mode "New" was attempted with unsatisfied requirements: Path. It is not verified.'
+
+    def load(name, confirm):
+        assert name == 'New'
+        answer = confirm(name, 'Path', SimpleNamespace(warnings=[failure], failedComponents=['Leica']))
+        assert answer is proceed
+        backend.getLastSetupModeLoadResult.return_value = {
+            'blocked': not proceed, 'blockedBy': None if proceed else 'Path',
+            'blockingNotice': None if proceed else blocked,
+            'appliedPresets': ['Path', 'New'] if proceed else ['Path'],
+        }
+        backend.getLastAppliedModeNames.return_value = {} if proceed else {'general': 'Old'}
+        return [prefix + failure, continued if proceed else blocked]
+
+    backend.loadSetupModeWithRequirementConfirmation.side_effect = load
+    assert controller._applyMode('New', source='selection') is proceed
+    widget.confirmRequiredSetupModeFailure.assert_called_once_with('New', 'Path', [failure], ['Leica'])
+    assert controller._selectedModeNames == {'general': 'New' if proceed else 'Old', 'path': 'Path'}
+    assert controller._activeModeMapping() == ({} if proceed else {'general': 'Old'})
+    if proceed:
+        controller._showWarnings.assert_called_once_with('Setup mode application notices', [continued])
+    else:
+        controller._showWarnings.assert_not_called()

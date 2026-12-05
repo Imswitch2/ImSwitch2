@@ -2243,3 +2243,132 @@ def test_read_saved_ownership_does_not_query_live_item_catalog(tmp_path, monkeyp
         raise AssertionError('Persisted ownership should not read the runtime catalog')
     monkeypatch.setattr(modes, 'getSetupModeStateItems', unavailable_catalog)
     assert modes.getSetupModeGroupOwnership('general') == scope
+
+
+def test_requirement_override_resumes_once_and_keeps_dependents_unverified(tmp_path, monkeypatch):
+    calls = []
+    path = RaisingSetupModeController('Path', {'position': 1}, calls)
+    optics = DummySetupModeController('Optics', {'position': 2}, calls)
+    independent = DummySetupModeController('Camera', {'position': 3}, calls)
+    modality = DummySetupModeController('Modality', {'position': 4}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {
+        'Path': path, 'Optics': optics, 'Camera': independent, 'Modality': modality,
+    })
+    for group, preset, component in [('Path', 'Path A', 'Path'),
+                                    ('Optics', 'Optics A', 'Optics'),
+                                    ('Camera', 'Camera A', 'Camera')]:
+        modes.createSetupModeGroup(group)
+        modes.saveSetupMode(preset, componentNames=[component], groupId=group.lower())
+    modes.saveSetupMode('3D', componentNames=['Modality'])
+    modes.setSetupModeDependencies('Optics A', {'path': 'Path A'})
+    modes.setSetupModeDependencies('3D', {'optics': 'Optics A', 'camera': 'Camera A'})
+    confirmations = []
+
+    def confirm(requested, required, outcome):
+        assert calls == ['Camera', 'Path']
+        confirmations.append((requested, required, outcome.failedComponents))
+        # A nested load cannot repeat or interleave with the current sequence.
+        with pytest.raises(RuntimeError, match='already in progress'):
+            modes.loadSetupMode('3D')
+        return True
+
+    warnings = modes.loadSetupModeWithRequirementConfirmation('3D', confirm)
+    assert calls == ['Camera', 'Path', 'Optics', 'Modality']
+    assert confirmations == [('3D', 'Path A', ['Path'])]
+    result = modes.getLastSetupModeLoadResult()
+    assert not result['blocked']
+    assert result['overriddenRequirements'] == ['Path A']
+    assert result['appliedPresets'] == ['Camera A', 'Path A', 'Optics A', '3D']
+    assert any('unsatisfied requirements' in warning for warning in warnings)
+    assert modes.getSetupModeSelectionStatuses() == {
+        'path': 'unverified', 'optics': 'unverified',
+        'camera': 'applied', 'general': 'unverified',
+    }
+    assert modes.getLastAppliedModeNames() == {'camera': 'Camera A'}
+    assert not modes.canSkipSetupModeReapply('3D')
+    assert modes.getSetupMode('3D')['requires'] == {'optics': 'Optics A', 'camera': 'Camera A'}
+
+    # The override is not persisted; the next normal load retries and can block.
+    calls.clear()
+    modes.loadSetupMode('3D')
+    assert calls == ['Camera', 'Path']
+    assert modes.getLastSetupModeLoadResult()['blocked']
+    assert not modes.getLastSetupModeLoadResult()['overriddenRequirements']
+    # A subsequent successful load clears the degraded markers.
+    path.applyComponentState = lambda *a, **kw: calls.append('Path') or []
+    calls.clear()
+    assert modes.loadSetupMode('3D') == []
+    assert calls == ['Camera', 'Path', 'Optics', 'Modality']
+    assert all(v == 'applied' for v in modes.getSetupModeSelectionStatuses().values())
+    assert modes.canSkipSetupModeReapply('3D')
+
+
+def test_requirement_override_can_cancel_at_second_failure(tmp_path, monkeypatch):
+    calls = []
+    first = RaisingSetupModeController('First', {}, calls)
+    second = RaisingSetupModeController('Second', {}, calls)
+    target = DummySetupModeController('Target', {}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {
+        'First': first, 'Second': second, 'Target': target,
+    })
+    for component in ('First', 'Second'):
+        modes.createSetupModeGroup(component)
+        modes.saveSetupMode(component, componentNames=[component], groupId=component.lower())
+    modes.saveSetupMode('Target', componentNames=['Target'])
+    modes.setSetupModeDependencies('Target', {'first': 'First', 'second': 'Second'})
+    asked = []
+
+    def confirm(requested, required, outcome):
+        asked.append(required)
+        return required == 'First'
+
+    warnings = modes.loadSetupModeWithRequirementConfirmation('Target', confirm)
+    assert calls == ['First', 'Second']
+    assert asked == ['First', 'Second']
+    result = modes.getLastSetupModeLoadResult()
+    assert result['blocked'] and result['blockedBy'] == 'Second'
+    assert result['overriddenRequirements'] == ['First']
+    assert result['blockingNotice'] in warnings
+    assert 'general' not in modes.getLastAppliedModeNames()
+
+
+def test_interactive_requirement_warning_does_not_prompt(tmp_path, monkeypatch):
+    calls = []
+    path = WarningSetupModeController('Path', {}, calls, ['optional device unavailable'])
+    target = RaisingSetupModeController('Target', {}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Path': path, 'Target': target})
+    modes.createSetupModeGroup('Path')
+    modes.saveSetupMode('Path', componentNames=['Path'], groupId='path')
+    modes.saveSetupMode('Target', componentNames=['Target'])
+    modes.setSetupModeDependencies('Target', {'path': 'Path'})
+
+    def confirm(*args):
+        pytest.fail('Ordinary warnings and failures of the requested mode must not prompt')
+
+    warnings = modes.loadSetupModeWithRequirementConfirmation('Target', confirm)
+    assert calls == ['Path', 'Target']
+    assert any('optional device unavailable' in w for w in warnings)
+    assert any('boom' in w for w in warnings)
+    assert not modes.getLastSetupModeLoadResult()['blocked']
+
+
+def test_cancelled_reload_invalidates_previous_dependent_clean_marker(tmp_path, monkeypatch):
+    calls = []
+    path = DummySetupModeController('Path', {'position': 1}, calls)
+    target = DummySetupModeController('Target', {'position': 2}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Path': path, 'Target': target})
+    modes.createSetupModeGroup('Path')
+    modes.saveSetupMode('Path', componentNames=['Path'], groupId='path')
+    modes.saveSetupMode('Target', componentNames=['Target'])
+    modes.setSetupModeDependencies('Target', {'path': 'Path'})
+    modes.loadSetupMode('Target')
+    assert modes.canSkipSetupModeReapply('Target')
+    calls.clear()
+    def fail(*args, **kwargs):
+        calls.append('Path')
+        raise RuntimeError('failed')
+    path.applyComponentState = fail
+    modes.loadSetupModeWithRequirementConfirmation('Target', lambda *args: False)
+    assert calls == ['Path']
+    assert modes.getSetupModeSelectionStatuses() == {'general': 'unverified', 'path': 'unverified'}
+    assert not modes.canSkipSetupModeReapply('Target')

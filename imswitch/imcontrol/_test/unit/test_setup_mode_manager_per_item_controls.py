@@ -408,3 +408,23 @@ def test_scan_update_has_independent_changed_sections(qtbot, monkeypatch):
     result = widget.showUpdateModeDialog('Test', [{'name': 'Scan', 'label': 'Scan',
         'available': True, 'selected': True, 'diff': diff}], [])
     assert result['selectedParts'] == {'Scan': ['scan/pulses']}
+
+
+@pytest.mark.parametrize('proceed', [False, True])
+def test_required_mode_failure_dialog_has_safe_default(qtbot, monkeypatch, proceed):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+
+    def choose(dialog):
+        assert dialog.windowTitle() == 'Required Setup Mode failed'
+        assert 'has not been applied' in dialog.text()
+        assert 'refused move' in dialog.informativeText()
+        assert dialog.checkBox() is None
+        cancel = dialog.button(QtWidgets.QMessageBox.Cancel)
+        assert dialog.defaultButton() == cancel
+        assert dialog.escapeButton() == cancel
+        apply = next(button for button in dialog.buttons() if button.text() == 'Apply anyway')
+        (apply if proceed else cancel).click()
+
+    monkeypatch.setattr(widget, '_execDialog', choose)
+    assert widget.confirmRequiredSetupModeFailure('3D', 'Path', ['refused move'], ['Leica']) is proceed

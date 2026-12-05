@@ -1909,36 +1909,99 @@ class SetupModeController:
         allow the requested preset to be attempted. No automatic reapply occurs
         when a shared item is later changed by another group.
         """
-        if componentNames is not None:
-            outcome = self.applySetupMode(name, componentNames)
-            self._lastLoadResult = {
-                'requestedName': name, 'blocked': bool(outcome.failedComponents),
-                'blockedBy': name if outcome.failedComponents else None,
-                'appliedPresets': [name] if not outcome.failedComponents else [],
-            }
-            return outcome.warnings
+        return self._loadSetupMode(name, componentNames=componentNames)
 
-        self._lastLoadResult = {
-            'requestedName': name, 'blocked': False, 'blockedBy': None,
-            'appliedPresets': [],
-        }
-        warnings = []
-        sequence = self._resolveSetupModeApplySequence(name)
-        for presetName in sequence:
-            outcome = self.applySetupMode(presetName)
-            prefix = f'Required setup mode "{presetName}": ' if presetName != name else ''
-            warnings.extend(prefix + warning for warning in outcome.warnings)
-            self._lastLoadResult['appliedPresets'].append(presetName)
-            if presetName != name and outcome.failedComponents:
-                self._lastLoadResult['blocked'] = True
-                self._lastLoadResult['blockedBy'] = presetName
-                warnings.append(
-                    f'Setup mode "{name}" was not applied because required preset '
-                    f'"{presetName}" failed: {", ".join(outcome.failedComponents)}.'
-                )
-                break
-        self.reconcileSetupModeSelections()
-        return warnings
+    def loadSetupModeWithRequirementConfirmation(self, name, confirmFailure):
+        """Interactive-only entry point; the exported API remains strict.
+
+        ``confirmFailure(requestedName, requiredName, outcome)`` is called
+        synchronously after a required preset fails and before any further
+        preset is attempted. Only explicit confirmation permits continuation.
+        """
+        return self._loadSetupMode(name, confirmFailure=confirmFailure)
+
+    def _loadSetupMode(self, name, componentNames=None, confirmFailure=None):
+        # A modal confirmation runs a nested Qt event loop. Do not allow a
+        # second load to interleave with the paused sequence.
+        if getattr(self, '_loadingSetupMode', False):
+            raise RuntimeError('A setup mode load is already in progress.')
+        self._loadingSetupMode = True
+        try:
+            if componentNames is not None:
+                outcome = self.applySetupMode(name, componentNames)
+                self._lastLoadResult = {
+                    'requestedName': name, 'blocked': bool(outcome.failedComponents),
+                    'blockedBy': name if outcome.failedComponents else None,
+                    'appliedPresets': [name] if not outcome.failedComponents else [],
+                }
+                return outcome.warnings
+
+            result = {
+                'requestedName': name, 'blocked': False, 'blockedBy': None,
+                'appliedPresets': [], 'overriddenRequirements': [],
+            }
+            self._lastLoadResult = result
+            warnings = []
+            sequence = self._resolveSetupModeApplySequence(name)
+            # Keep the dependency graph for this operation. An independent
+            # sibling must not become unverified just because another failed.
+            planned = {preset: self._loadModeByName(preset) for preset in sequence}
+            degraded = set()
+
+            def markUnverified(presetName):
+                mode = planned[presetName]
+                groupId = mode.get('groupId', self.defaultGroupId)
+                if self._selectedModeByGroup.get(groupId) != presetName:
+                    return
+                # Reconciliation must not certify a dependent as clean
+                # merely because its own component values match.
+                self._warningApplyByGroup[groupId] = presetName
+                self._lastAppliedModeByGroup.pop(groupId, None)
+                if groupId == self.defaultGroupId:
+                    self._lastAppliedModeName = None
+
+            try:
+                for presetName in sequence:
+                    outcome = self.applySetupMode(presetName)
+                    prefix = f'Required setup mode "{presetName}": ' if presetName != name else ''
+                    warnings.extend(prefix + warning for warning in outcome.warnings)
+                    result['appliedPresets'].append(presetName)
+                    if presetName in degraded:
+                        markUnverified(presetName)
+                    if presetName != name and outcome.failedComponents:
+                        degraded.add(presetName)
+                        # Propagate through the planned dependency graph, even
+                        # if the user cancels. A previously selected dependent
+                        # may still be visible but is no longer verified.
+                        for dependent in sequence:
+                            if degraded.intersection((planned[dependent].get('requires') or {}).values()):
+                                degraded.add(dependent)
+                                markUnverified(dependent)
+                        result['blocked'] = True
+                        result['blockedBy'] = presetName
+                        if confirmFailure is not None and confirmFailure(name, presetName, outcome) is True:
+                            result['blocked'] = False
+                            result['blockedBy'] = None
+                            result['overriddenRequirements'].append(presetName)
+                            continue
+                        notice = (
+                            f'Setup mode "{name}" was not applied because required preset '
+                            f'"{presetName}" failed: {", ".join(outcome.failedComponents)}.'
+                        )
+                        result['blockingNotice'] = notice
+                        warnings.append(notice)
+                        break
+                if not result['blocked'] and result['overriddenRequirements']:
+                    failed = ', '.join(result['overriddenRequirements'])
+                    warnings.append(
+                        f'Setup mode "{name}" was attempted with unsatisfied requirements: {failed}. '
+                        'It is not verified.'
+                    )
+            finally:
+                self.reconcileSetupModeSelections()
+            return warnings
+        finally:
+            self._loadingSetupMode = False
 
     @APIExport()
     def getSetupModeComponentStates(self, componentName):
