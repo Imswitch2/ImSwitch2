@@ -46,7 +46,10 @@ class SessionResultStore:
     @classmethod
     def autosave_stem(cls, dataset, result, display_name: str = "") -> str:
         source_path = Path(dataset.primary_path)
-        source_stem = _clean_name(source_path.stem)
+        is_tiling = getattr(dataset, "kind", "") == "tiling"
+        if is_tiling:
+            source_path = source_path.parent
+        source_stem = _clean_name(source_path.name if is_tiling else source_path.stem)
         label = str(
             display_name
             or getattr(result, "name", "reconstruction")

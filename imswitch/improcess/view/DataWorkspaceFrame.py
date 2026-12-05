@@ -78,6 +78,10 @@ class DataWorkspaceFrame(QtWidgets.QFrame):
 
     def _sessionSelectionChanged(self, count: int) -> None:
         self.actionsFrame.setSelectionCount('session', count)
+        getter = getattr(self.sessionFrame, 'selectedActionAvailability', None)
+        setter = getattr(self.actionsFrame, 'setSessionSelectionAvailability', None)
+        if callable(getter) and callable(setter):
+            setter(*getter())
         getter = getattr(self.sessionFrame, 'selectedTimeLapseDescriptor', None)
         descriptor = getter() if callable(getter) else None
         self.actionsFrame.setTimeLapseSelection('session', descriptor)

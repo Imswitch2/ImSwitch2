@@ -1522,6 +1522,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             item is None
             or int(column) == 0
             or bool(item.data(0, QtCore.Qt.UserRole + 2))
+            or not (item.data(0, QtCore.Qt.UserRole + 1) or {}).get("manual_available", True)
         ):
             return
         if self.datasetList.currentItem() is not item:
@@ -1530,7 +1531,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
     def _dataset_context_menu(self, point) -> None:
         item = self.datasetList.itemAt(point)
-        if item is None:
+        if item is None or not item.data(0, QtCore.Qt.UserRole):
             return
         if not item.isSelected():
             self.datasetList.clearSelection()
@@ -1544,6 +1545,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         if (
             len(selected_items) == 1
             and not bool(selected_items[0].data(0, QtCore.Qt.UserRole + 2))
+            and selected_entries[0].get("image_actions_available", True)
         ):
             open_viewer = menu.addAction("Open in viewer")
             open_viewer.triggered.connect(self.sigOpenViewerRequested)
@@ -1562,7 +1564,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             unfavorite.triggered.connect(
                 lambda _checked=False: self.sigSetSelectedFavoriteRequested.emit(False)
             )
-        if selected_entries and self._processingAvailable:
+        if self._processingAvailable and self.selectedActionAvailability()[0]:
             reconstruct_next = menu.addAction(
                 "Reconstruct selected next" if len(selected_items) > 1 else "Reconstruct next"
             )
@@ -1610,7 +1612,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             )
             menu.addSeparator()
 
-        if selected:
+        if selected and self.selectedActionAvailability()[1]:
             action = menu.addAction(
                 "Add selected to Multi-data" if len(selected) > 1 else "Add to Multi-data"
             )
@@ -1623,7 +1625,9 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         menu.addSeparator()
         delete = menu.addAction("Delete raw data…")
         delete.triggered.connect(self.sigDeleteRawRequested)
-        delete.setEnabled(not all(bool(it.data(0, QtCore.Qt.UserRole + 2)) for it in self.datasetList.selectedItems()))
+        delete.setEnabled(bool(selected_entries) and all(
+            entry.get("kind") not in {"tiling", "tiling-timelapse"} for entry in selected_entries
+        ) and not all(bool(it.data(0, QtCore.Qt.UserRole + 2)) for it in selected_items))
         menu.exec(self.datasetList.viewport().mapToGlobal(point))
 
     def _saved_changed(self, current, _previous):
@@ -1646,10 +1650,11 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.processSelectedBtn.setText(
             "Reconstruct ▾" if count <= 1 else f"Reconstruct {count} ▾"
         )
+        can_process, can_add = self.selectedActionAvailability()
         self.processSelectedBtn.setEnabled(
-            bool(self._sessionActive and self._processingAvailable and count)
+            bool(self._sessionActive and self._processingAvailable and can_process)
         )
-        self.addWorkingSetBtn.setEnabled(bool(self._sessionActive and count))
+        self.addWorkingSetBtn.setEnabled(bool(self._sessionActive and can_add))
 
     def _pause_resume_clicked(self) -> None:
         if bool(self.pauseResumeBtn.property("queuePaused")):
@@ -1759,6 +1764,14 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             if value:
                 ids.append(str(value))
         return list(dict.fromkeys(ids))
+
+    def selectedActionAvailability(self) -> tuple[bool, bool]:
+        """Whether the current selection supports reconstruction / Multi-data."""
+        entries = [item.data(0, QtCore.Qt.UserRole + 1) or {}
+                   for item in self.datasetList.selectedItems()
+                   if item.data(0, QtCore.Qt.UserRole)]
+        return (any(entry.get("manual_available", True) for entry in entries),
+                any(entry.get("image_actions_available", True) for entry in entries))
 
     def selectedTimeLapseDescriptor(self) -> dict | None:
         items = self.datasetList.selectedItems()

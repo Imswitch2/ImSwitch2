@@ -23,6 +23,8 @@ from imswitch.improcess.controller.reconstruction_worker import (
 from imswitch.improcess.live.job import LiveJobState
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC
+from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, interim_auto_source
+from imswitch.improcess.model.tiling_source import open_tiling_source
 from imswitch.improcess.model.lapse_source import (
     TIME_LAPSE_SOURCE_KIND,
     discover_time_lapse,
@@ -230,6 +232,7 @@ class ProcessingQueueController(ImProcessWidgetController):
         for dataset_id in dict.fromkeys(str(item) for item in dataset_ids):
             dataset = session.dataset_by_id(dataset_id)
             if (dataset is None or getattr(dataset, "raw_deleted", False)
+                    or not interim_auto_source(session, dataset)
                     or (getattr(reconstructor, "consumes_logical_lapse", False)
                         and getattr(dataset, "kind", "") != "time-lapse")
                     or self.queue.contains_dataset(dataset_id)
@@ -372,7 +375,14 @@ class ProcessingQueueController(ImProcessWidgetController):
         jobs = []
         for dataset_id in dataset_ids:
             dataset = session.dataset_by_id(str(dataset_id))
-            if dataset is None or getattr(dataset, "raw_deleted", False):
+            if dataset is None or not getattr(dataset, "manual_available",
+                                               not getattr(dataset, "raw_deleted", False)):
+                continue
+            kind = getattr(dataset, "kind", "")
+            if origin == ProcessingOrigin.AUTO and not interim_auto_source(session, dataset):
+                continue
+            if kind in FOLDER_KINDS and (kind != "tiling" or
+                    TILING_MANIFEST_SPEC.id not in getattr(reconstructor, "accepted_source_kinds", ())):
                 continue
             scope = (
                 requested_scope
@@ -1548,6 +1558,14 @@ class ProcessingQueueController(ImProcessWidgetController):
                 return [DataObj(Path(str(path)).name, str(dataset_name), path=str(path))]
             return []
 
+        if self._source_kind(source) == "tiling":
+            if scope.bounded or allowed_timepoints is not None:
+                raise ValueError("A tiling mosaic is one finite source, not a timepoint range")
+            if not getattr(source, "manual_available", False):
+                raise ValueError("Tiling manifest is not ready for manual reconstruction")
+            return [open_tiling_source(source.primary_path)]
+        if self._source_kind(source) == "tiling-timelapse":
+            return []
         refs = list(getattr(source, "source_refs", ()) or ())
         is_lapse = self._source_kind(source) == "time-lapse"
         if not is_lapse:

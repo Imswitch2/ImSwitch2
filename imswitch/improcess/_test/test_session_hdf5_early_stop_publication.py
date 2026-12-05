@@ -193,6 +193,7 @@ def test_staged_file_only_creates_a_nonreconstructable_ui_placeholder(tmp_path):
     assert shown[0][0]["status"] == "Acquiring"
     assert shown[0][0]["id"] is None
     assert shown[0][0]["provisional"] is True
+    assert shown[0][0]["timestamp"] == stage.stat().st_mtime
 
 
 def test_manual_request_retires_stopped_auto_job_waiting_for_missing_timepoints():

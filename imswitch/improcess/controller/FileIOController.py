@@ -68,20 +68,9 @@ def _quick_load_specs(active_specs):
 
 def _tiling_data_obj(source):
     """Keep the existing main-branch manifest-only inspection contract."""
-    from imswitch.imcommon.algorithms.tile_mosaic import (
-        inspect_dataset,
-        manifest_fingerprint,
-    )
+    from imswitch.improcess.model.tiling_source import open_tiling_source
 
-    manifest = source.path.resolve()
-    index, completeness = inspect_dataset(manifest)
-    data_obj = DataObj.fromMetadataSource(
-        manifest.parent.name, manifest, TILING_MANIFEST_SPEC.id, index,
-        originalPath=source.original_path,
-    )
-    data_obj.sourceSummary = completeness
-    data_obj.sourceFingerprint = manifest_fingerprint(manifest)
-    return data_obj
+    return open_tiling_source(source.path, original_path=source.original_path)
 
 
 def _picked_dataset(source) -> str | None:

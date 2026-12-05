@@ -24,12 +24,12 @@ import shutil
 from typing import Iterable
 
 from imswitch.improcess.model.DataObj import DataObj
+from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, walk_sources, acquisition_manifest
 from imswitch.improcess.model.lapse_source import NotATimeLapse, discover_time_lapse
 from imswitch.improcess.model.provenance_io import ProvenanceReadError, read_provenance
 
 
 SESSION_FILENAME = "session.improcess.json"
-_RAW_SUFFIXES = (".h5", ".hdf5", ".hdf", ".zarr", ".tif", ".tiff")
 _RESULT_SUFFIXES = (
     ".h5", ".hdf5", ".hdf", ".zarr", ".ome.zarr",
     ".tif", ".tiff", ".ome.tif", ".ome.tiff",
@@ -72,11 +72,6 @@ def _dimension_filter_label(tag: str | None) -> str:
     spatial = canonical[:-1] if timed else canonical
     alias = _SPATIAL_DISPLAY_ALIASES.get(spatial)
     return f"{canonical} ({alias})" if canonical and alias else canonical
-
-
-def _is_supported_raw(path: Path) -> bool:
-    name = path.name.lower()
-    return any(name.endswith(suffix) for suffix in _RAW_SUFFIXES)
 
 
 def _tiff_member_of_lapse(path: str | Path, lapse: "SessionDataset") -> bool:
@@ -179,7 +174,7 @@ class SavedReconstruction:
 class SessionDataset:
     id: str
     label: str
-    kind: str  # "scan" | "time-lapse"
+    kind: str  # "scan" | "time-lapse" | "tiling" | "tiling-timelapse"
     primary_path: str
     primary_dataset: str | None
     # Stable Session-relative logical identity, separate from the legacy ``id``.
@@ -204,6 +199,27 @@ class SessionDataset:
     # only automatic submission skips this logical dataset.
     auto_process_ignored: bool = False
     saved_reconstructions: list[SavedReconstruction] = field(default_factory=list)
+    # Derived on discovery, never used as proof of queue readiness.
+    acquisition_state: str = ""  # pending, ready, incomplete, unverified, unsupported
+    acquisition_detail: str = ""
+    tile_count: int | None = None
+
+    @property
+    def acquisition_root(self) -> Path | None:
+        return Path(self.primary_path).parent if self.kind in FOLDER_KINDS else None
+
+    @property
+    def folder_path(self) -> Path:
+        if self.source_key == "folder|.":
+            return self.acquisition_root
+        return (self.acquisition_root.parent if self.acquisition_root is not None
+                else Path(self.primary_path).parent)
+
+    @property
+    def manual_available(self) -> bool:
+        return (not self.raw_deleted and self.kind != "tiling-timelapse"
+                and (self.kind != "tiling" or self.acquisition_state in
+                     {"ready", "incomplete", "unverified"}))
 
     @property
     def status(self) -> str:
@@ -267,7 +283,11 @@ class ProcessingSession:
     def __init__(self, raw_root: str | Path, results_root: str | Path):
         self.raw_root = Path(raw_root).expanduser().resolve()
         self.results_root = Path(results_root).expanduser().resolve()
+        if self.raw_root.is_relative_to(self.results_root):
+            raise ValueError("Results directory must not contain the raw Session root")
         self.datasets: list[SessionDataset] = []
+        self.organizational_folders: set[Path] = set()
+        self._remembered_folder_manifests: dict[Path, Path] = {}
 
     @property
     def manifest_path(self) -> Path:
@@ -294,6 +314,24 @@ class ProcessingSession:
         remembered_auto_ignored = self._auto_ignored_ids_from_payload(payload)
         remembered_auto_ignored_keys = self._auto_ignored_source_keys_from_payload(payload)
         remembered_deleted = self._deleted_datasets_from_payload(payload)
+        # Remember a previously recognized renamed acquisition even when its
+        # manifest is temporarily missing on reopening. Only Session-relative
+        # folder identities are accepted; never follow external paths.
+        self._remembered_folder_manifests = {}
+        for entry in payload.get("datasets", ()) or ():
+            if not isinstance(entry, dict) or entry.get("kind") not in FOLDER_KINDS:
+                continue
+            key = str(entry.get("source_key", ""))
+            if not key.startswith("folder|"):
+                continue
+            root = self.raw_root / key.split("|", 1)[1]
+            try:
+                if not root.resolve().is_relative_to(self.raw_root):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            name = "tiles.json" if entry["kind"] == "tiling" else "timelapse.json"
+            self._remembered_folder_manifests[root] = root / name
         self.datasets = self._discover_raw_datasets()
         for dataset in self.datasets:
             dataset.favorite = (
@@ -341,38 +379,95 @@ class ProcessingSession:
         except (ValueError, OSError):
             return False
 
+    def _source_boundary_for_path(self, entry: Path) -> Path:
+        """Normalize a detail-path event to its outermost acquisition boundary."""
+        known = self._known_folder_boundaries()
+        for parent in (entry, *entry.parents):
+            if not parent.is_relative_to(self.raw_root):
+                break
+            if parent.is_dir() and (parent.name.lower().endswith('.zarr')
+                                    or parent in known or acquisition_manifest(parent)):
+                entry = parent
+        return entry
+
     def _candidate_raw_sources_for_entry(self, entry: Path) -> list[Path]:
-        """Supported raw stores represented by one immediate Session-root entry."""
-        if self._entry_is_results(entry):
-            return []
-        if _is_supported_raw(entry):
-            return [entry]
-        if not entry.is_dir():
-            return []
-        out: list[Path] = []
-        try:
-            children = sorted(entry.iterdir(), key=lambda p: p.name.lower())
-        except OSError:
-            return []
-        for child in children:
-            if self._entry_is_results(child):
-                continue
-            if _is_supported_raw(child):
-                out.append(child)
-        return out
+        """Classify before descending, including an event inside a known run."""
+        entry = self._source_boundary_for_path(entry)
+        folders: set[Path] = set()
+        candidates = list(walk_sources(entry, self.raw_root, self.results_root, folders,
+                                       known=self._known_folder_boundaries()))
+        self.organizational_folders = {
+            folder for folder in self.organizational_folders
+            if not folder.is_relative_to(entry)
+        } | folders
+        return candidates
+
+    def _known_folder_boundaries(self) -> dict[Path, Path]:
+        return {**self._remembered_folder_manifests,
+                **{ds.acquisition_root: Path(ds.primary_path) for ds in self.datasets
+                   if ds.acquisition_root is not None}}
 
     def _candidate_raw_sources(self) -> Iterable[Path]:
-        if not self.raw_root.exists():
-            return []
-        out: list[Path] = []
+        folders: set[Path] = set()
+        candidates = list(walk_sources(self.raw_root, self.raw_root, self.results_root,
+                                       folders, known=self._known_folder_boundaries()))
+        self.organizational_folders = folders
+        return candidates
 
+    def _folder_dataset(self, manifest: Path) -> SessionDataset:
+        root = manifest.parent
+        kind = "tiling" if manifest.name == "tiles.json" else "tiling-timelapse"
+        # The directory exists before its manifest. Keep identity stable even
+        # if a provisional boundary is subsequently confirmed by metadata.
+        key = f"folder|{self._relative_source_path(root)}"
+        dataset = SessionDataset(
+            id=_stable_id("folder", _norm_path(root)),
+            label=root.name, kind=kind, primary_path=str(manifest), primary_dataset=None,
+            source_key=key, source_refs=[self._source_ref(manifest, None)],
+            acquisition_state="pending", acquisition_detail="Awaiting manifest",
+        )
+        if not manifest.is_file():
+            return dataset
+        if manifest.is_symlink() or not manifest.resolve().is_relative_to(self.raw_root):
+            dataset.acquisition_detail = "Manifest must be inside the Session directory"
+            return dataset
         try:
-            entries = sorted(self.raw_root.iterdir(), key=lambda p: p.name.lower())
-        except OSError:
-            return []
-        for entry in entries:
-            out.extend(self._candidate_raw_sources_for_entry(entry))
-        return out
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("Manifest must be an object")
+            if kind == "tiling-timelapse":
+                if payload.get("kind") != "tiling":
+                    raise ValueError("Not a tiled timelapse manifest")
+                planned = payload.get("timepoints")
+                if type(planned) is int and planned > 0:
+                    dataset.planned_timepoints = planned
+                dataset.acquisition_state = "unsupported"
+                dataset.acquisition_detail = "Tiled timelapse reconstruction is not yet supported"
+                return dataset
+            from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset
+            index, summary = inspect_dataset(manifest)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
+            dataset.acquisition_detail = f"Awaiting valid manifest: {exc}"
+            return dataset
+        dataset.tile_count = len(index.tiles)
+        if not index.tiles:
+            dataset.acquisition_detail = "Manifest contains no tiles"
+            return dataset
+        complete = (summary.total_tiles > 0
+                    and summary.alignment_files_present == summary.total_tiles
+                    and not summary.missing_paths
+                    and all(summary.payloads_complete.get(name, 0) == summary.total_tiles
+                            for name in summary.payloads_declared))
+        if payload.get("completed") is False or not complete:
+            dataset.acquisition_state = "incomplete"
+            dataset.acquisition_detail = "Incomplete tiling; manual reconstruction subject to preflight"
+        elif payload.get("completed") is True:
+            dataset.acquisition_state = "ready"
+            dataset.acquisition_detail = "Completed tiling"
+        else:
+            dataset.acquisition_state = "unverified"
+            dataset.acquisition_detail = "Completion not declared; manual reconstruction only"
+        return dataset
 
     @staticmethod
     def _scan_label_from_layout(resolved) -> str:
@@ -430,6 +525,12 @@ class ProcessingSession:
         candidates = list(self._candidate_raw_sources() if candidates is None else candidates)
 
         for path in candidates:
+            if path.name in {"tiles.json", "timelapse.json"}:
+                dataset = self._folder_dataset(path)
+                if dataset.id not in seen_logical:
+                    seen_logical.add(dataset.id)
+                    datasets.append(dataset)
+                continue
             try:
                 names = list(DataObj.getDatasetNames(str(path)))
             except Exception:
@@ -561,7 +662,7 @@ class ProcessingSession:
 
         Returns ``True`` when the catalog was updated.
         """
-        entry = Path(path).expanduser()
+        entry = Path(path).expanduser().absolute()
         try:
             entry.resolve().relative_to(self.raw_root)
         except (ValueError, OSError):
@@ -574,6 +675,7 @@ class ProcessingSession:
             self.reconcile_all()
             return True
 
+        entry = self._source_boundary_for_path(entry)
         candidates = self._candidate_raw_sources_for_entry(entry)
         discovered = self._discover_raw_datasets(candidates)
         # A file finalized later as T1 may initially look like an ordinary
@@ -601,6 +703,8 @@ class ProcessingSession:
             if previous is not None:
                 dataset.favorite = previous.favorite
                 dataset.auto_process_ignored = previous.auto_process_ignored
+                if not reconcile_saved_results:
+                    dataset.saved_reconstructions = list(previous.saved_reconstructions)
 
         retained = [
             dataset
@@ -1028,6 +1132,9 @@ class ProcessingSession:
         skipped: list[SessionDataset] = []
         raw_paths: set[str] = set()
         for dataset in candidates:
+            if dataset.kind in FOLDER_KINDS:
+                skipped.append(dataset)
+                continue
             if dataset.raw_deleted:
                 deletable.append(dataset)
                 continue

@@ -14,6 +14,8 @@ from imswitch.improcess.controller.session_save_worker import SessionSaveWorker
 from imswitch.improcess.live.discovery import DirectoryWatcher
 from imswitch.improcess.live.discovery_retry import UnresolvedDiscoveryRetry
 from imswitch.improcess.model.DataObj import DataObj
+from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest, interim_auto_source
+from imswitch.improcess.model.tiling_source import open_tiling_source
 from imswitch.improcess.model.lapse_source import (
     TIME_LAPSE_SOURCE_KIND,
     discover_time_lapse,
@@ -821,6 +823,8 @@ class ProcessingSessionController(ImProcessWidgetController):
                 metadata = self._zarr_watch_metadata_paths(
                     source, getattr(ref, "dataset", None)
                 )
+                if getattr(dataset, "kind", "") in FOLDER_KINDS:
+                    metadata = (*metadata, source)
                 if Path(source).suffix.lower() in {".tif", ".tiff"}:
                     # Parent directory stat alone does not change when an
                     # existing nested TIFF gains final OME metadata.
@@ -1176,6 +1180,9 @@ class ProcessingSessionController(ImProcessWidgetController):
                         and not _same_path(path, dataset.primary_path)):
                     self._watchAutoArrivals.pop(str(path), None)
                     continue
+                if not interim_auto_source(session, dataset):
+                    self._watchAutoArrivals.pop(str(path), None)
+                    continue
                 state = ProcessingSessionController._tiff_auto_arrival_state(dataset)
                 if state == "pending":
                     # Keep the original Auto recipe until a watcher notification
@@ -1211,19 +1218,23 @@ class ProcessingSessionController(ImProcessWidgetController):
         if session is None:
             return set()
         paths = set()
-        try:
-            roots = tuple(session.raw_root.iterdir())
-        except OSError:
-            return paths
-        for root in roots:
-            if self._is_hdf5_stage(str(root)) and root.is_file():
-                paths.add(str(root))
-            elif root.is_dir() and root != session.results_root:
-                try:
-                    paths.update(str(p) for p in root.iterdir()
-                                 if self._is_hdf5_stage(str(p)) and p.is_file())
-                except OSError:
-                    continue
+        # Catalog discovery has already classified organizational directories;
+        # do not enter a logical acquisition or a Zarr store to list stages.
+        folders = getattr(session, "organizational_folders", None)
+        if folders is None:
+            folders = {session.raw_root}
+            try:
+                folders.update(p for p in session.raw_root.iterdir()
+                               if p.is_dir() and not p.name.lower().endswith('.zarr')
+                               and p != session.results_root and not acquisition_manifest(p))
+            except OSError:
+                pass
+        for folder in folders:
+            try:
+                paths.update(str(p) for p in folder.iterdir()
+                             if self._is_hdf5_stage(str(p)) and p.is_file())
+            except OSError:
+                continue
         return paths
 
     def _is_known_lapse_member(self, path: str) -> bool:
@@ -1355,6 +1366,12 @@ class ProcessingSessionController(ImProcessWidgetController):
                 refresh_stages()
         finder = getattr(self, "_dataset_ids_for_watch_path", None)
         known_ids = finder(path) if callable(finder) else ()
+        if known_ids and any(
+            getattr(dataset, "kind", "") in FOLDER_KINDS
+            for dataset in self._session.datasets if str(dataset.id) in known_ids
+        ):
+            self._watchPendingPaths.add(path)
+            self._watchReconcileTimer.start()
         if known_ids and any(
             Path(source).suffix.lower() in {".tif", ".tiff"}
             for dataset in self._session.datasets
@@ -1814,7 +1831,16 @@ class ProcessingSessionController(ImProcessWidgetController):
                 values.append(os.path.getmtime(dataset.primary_path))
             except OSError:
                 pass
+        if not values and getattr(dataset, "kind", "") in FOLDER_KINDS:
+            return ProcessingSessionController._path_timestamp(Path(dataset.primary_path).parent)
         return max(values) if values else None
+
+    @staticmethod
+    def _path_timestamp(path) -> float | None:
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return None
 
     @staticmethod
     def _dataset_search_text(dataset) -> str:
@@ -1923,6 +1949,13 @@ class ProcessingSessionController(ImProcessWidgetController):
             tooltip.append(f"Planned timepoints: {planned}")
             if acquisition is not None:
                 tooltip.append(f"Verified complete timepoints: {completed}")
+        if getattr(dataset, "kind", "") in FOLDER_KINDS:
+            count = getattr(dataset, "tile_count", None)
+            bits.append(f"{count} tiles" if count is not None else
+                        ("Tiled timelapse" if dataset.kind == "tiling-timelapse" else "Tiling"))
+            if dataset.kind == "tiling-timelapse" and dataset.planned_timepoints:
+                bits.append(f"T={dataset.planned_timepoints}")
+            tooltip.append(str(getattr(dataset, "acquisition_detail", "") or ""))
         decoded = cls._format_bytes(getattr(dataset, "decoded_bytes", None))
         if decoded:
             bits.append(decoded)
@@ -2022,6 +2055,11 @@ class ProcessingSessionController(ImProcessWidgetController):
         elif total_count:
             status = f"✓ Result ({total_count})"
             state = "reconstructed"
+        elif getattr(dataset, "kind", "") in FOLDER_KINDS and getattr(dataset, "acquisition_state", "") != "ready":
+            status = {"pending": "Awaiting manifest", "incomplete": "Incomplete",
+                      "unverified": "Completion unverified", "unsupported": "Not supported yet"}.get(
+                          dataset.acquisition_state, "— No result")
+            state = "acquiring" if dataset.acquisition_state == "pending" else "raw"
         elif acquisition is not None and acquisition.status in {"acquiring", "incomplete"}:
             # Terminal early STOP is conveyed by the T count and tooltip;
             # until a result exists, the actionable status is No result.
@@ -2064,6 +2102,9 @@ class ProcessingSessionController(ImProcessWidgetController):
                 getattr(dataset, "auto_process_ignored", False)
             ),
             "kind": str(getattr(dataset, "kind", "") or ""),
+            "manual_available": bool(getattr(dataset, "manual_available", not getattr(dataset, "raw_deleted", False))),
+            "image_actions_available": (not getattr(dataset, "raw_deleted", False)
+                                        and getattr(dataset, "kind", "") not in FOLDER_KINDS),
             "planned_timepoints": int(getattr(dataset, "planned_timepoints", 0) or 0),
             "time_lapse_identity": logical_time_lapse_identity(dataset),
             "saved_count": len(dataset.saved_reconstructions),
@@ -2174,6 +2215,10 @@ class ProcessingSessionController(ImProcessWidgetController):
             public = ProcessingSessionController._staged_public_path(stage)
             if Path(public).exists():
                 continue
+            if any(getattr(ds, "acquisition_root", None) is not None
+                   and Path(public).is_relative_to(ds.acquisition_root)
+                   for ds in session.datasets):
+                continue
             # Published T0 already represents a multi-file logical lapse.
             # Do not show an extra independent row for each staged T1/T2.
             if ProcessingSessionController._is_known_lapse_member(self, public):
@@ -2182,7 +2227,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 "id": None, "label": Path(public).name,
                 "status": "Acquiring", "state": "acquiring",
                 "search": Path(public).name, "kind": "provisional",
-                "provisional": True, "timestamp": None, "favorite": False,
+                "provisional": True, "timestamp": ProcessingSessionController._path_timestamp(stage), "favorite": False,
                 "tooltip": "Staged HDF5 acquisition; file not opened until published",
             })
         self._widget.setDatasets(entries)
@@ -2397,7 +2442,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         if self._session is None or self._main is None:
             return
         dataset = self._current_selected_dataset()
-        if dataset is None or getattr(dataset, "raw_deleted", False):
+        if (dataset is None or getattr(dataset, "raw_deleted", False)
+                or getattr(dataset, "kind", "") in FOLDER_KINDS):
             return
 
         manager = getattr(self._main, "reconstructorManager", None)
@@ -2429,7 +2475,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         if self._session is None or self._fileIO is None:
             return
         dataset = self._session.dataset_by_id(self._selectedDatasetId)
-        if dataset is None or getattr(dataset, "raw_deleted", False):
+        if dataset is None or not getattr(dataset, "manual_available", not getattr(dataset, "raw_deleted", False)):
             return
         # Selection stays metadata-only; double click / Load raw is the explicit
         # transition into the familiar FileIO materialisation path.
@@ -2438,7 +2484,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._renderDataset(dataset.id)
         QtWidgets.QApplication.processEvents()
         try:
-            if getattr(dataset, "kind", "") == "time-lapse":
+            if getattr(dataset, "kind", "") == "tiling":
+                outcome = self._fileIO.setLoadedAsCurrent(open_tiling_source(dataset.primary_path))
+            elif getattr(dataset, "kind", "") == "time-lapse":
                 # Session timelapses are logical datasets just like Quick Load
                 # timelapses. Double-clicking opens the lazy lapse navigator
                 # directly instead of falling back to the legacy dataset picker
@@ -2453,6 +2501,9 @@ class ProcessingSessionController(ImProcessWidgetController):
                 self._widget.setStatus(f"Could not load {dataset.label}")
             else:
                 self._widget.setStatus(f"Loaded {dataset.label}")
+        except Exception as exc:
+            self._logger.warning(f"Could not load {dataset.label}: {exc}", exc_info=True)
+            self._widget.setStatus(f"Could not load {dataset.label}: {exc}")
         finally:
             self._loadingDatasetId = None
             self._renderDataset(dataset.id)
@@ -2496,6 +2547,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         added = 0
         skipped = 0
         for dataset in datasets:
+            if dataset.kind in FOLDER_KINDS:
+                skipped += 1
+                continue
             if dataset.kind == "time-lapse":
                 sources = [
                     (ref.path, ref.dataset)
@@ -2524,7 +2578,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._fileIO._widget.raiseMultiDataDock()
         message = f"Added {added} dataset{'s' if added != 1 else ''} to Multi-data"
         if skipped:
-            message += f" · skipped {skipped} ambiguous source{'s' if skipped != 1 else ''}"
+            message += f" · skipped {skipped} unsupported or ambiguous source{'s' if skipped != 1 else ''}"
         self._widget.setStatus(message)
 
     def _current_selected_dataset(self):
@@ -2701,7 +2755,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             if skipped:
                 message += (
                     f" · kept {len(skipped)} dataset{'s' if len(skipped) != 1 else ''} "
-                    "whose raw files are shared with kept data"
+                    "with protected or shared raw files"
                 )
         else:
             message = "Moved non-favorite reconstructions to Session trash"
@@ -2730,7 +2784,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         if self._session is None:
             return [], []
         selected = [self._session.dataset_by_id(item) for item in dataset_ids]
-        selected = [item for item in selected if item is not None and not item.raw_deleted]
+        selected = [item for item in selected if item is not None and not item.raw_deleted
+                    and getattr(item, "kind", "") not in FOLDER_KINDS]
         paths = {
             os.path.normcase(os.path.abspath(ref.path))
             for dataset in selected
@@ -2741,6 +2796,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             dataset
             for dataset in self._session.datasets
             if not dataset.raw_deleted
+            and getattr(dataset, "kind", "") not in FOLDER_KINDS
             and any(
                 os.path.normcase(os.path.abspath(ref.path)) in paths
                 for ref in dataset.source_refs
@@ -2752,9 +2808,12 @@ class ProcessingSessionController(ImProcessWidgetController):
     def deleteSelectedRaw(self) -> None:
         if self._session is None:
             return
-        affected, raw_paths = self._affected_datasets_for_raw_delete(
-            self._selected_dataset_ids()
-        )
+        ids = self._selected_dataset_ids()
+        if any(getattr(self._session.dataset_by_id(item), "kind", "") in FOLDER_KINDS
+               for item in ids):
+            self._widget.setStatus("Raw deletion is not supported for acquisition folders")
+            return
+        affected, raw_paths = self._affected_datasets_for_raw_delete(ids)
         if not affected or not raw_paths:
             return
         reconstruction_entries = {

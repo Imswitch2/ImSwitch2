@@ -2463,6 +2463,7 @@ class BtnFrame(QtWidgets.QFrame):
         self._currentDataProcessingEnabled = True
         self._context = 'loaded'
         self._selectionCounts = {'loaded': 0, 'session': 0}
+        self._sessionSelectionAvailability = (True, True)
         self._timeLapseSelections = {'loaded': None, 'session': None}
         self._currentTimeLapseContext = None
         self._timepointScopeMode = 'all'
@@ -2791,6 +2792,10 @@ class BtnFrame(QtWidgets.QFrame):
             self._selectionCounts[context] = max(0, int(count or 0))
         self._syncProcessingEnabled()
 
+    def setSessionSelectionAvailability(self, reconstruct: bool, multidata: bool) -> None:
+        self._sessionSelectionAvailability = (bool(reconstruct), bool(multidata))
+        self._syncProcessingEnabled()
+
     def setMultiDataCount(self, count: int) -> None:
         self._multiDataCount = max(0, int(count or 0))
         self._syncProcessingEnabled()
@@ -2890,13 +2895,15 @@ class BtnFrame(QtWidgets.QFrame):
             and self._timeLapseSelections.get(self._context) is not None
             and not self._currentScopeAvailable()
         )
+        can_process, can_add = (self._sessionSelectionAvailability
+                                if self._context == 'session' else (True, True))
         self.processSelectedBtn.setEnabled(
             bool(
-                self._batchProcessingAvailable and count > 0
+                self._batchProcessingAvailable and count > 0 and can_process
                 and not self._reconstructionRunning and scope_valid
             )
         )
-        self.addToMultiDataBtn.setEnabled(bool(count > 0))
+        self.addToMultiDataBtn.setEnabled(bool(count > 0 and can_add))
         self.autoProcessCheck.setEnabled(bool(self._autoProcessingAvailable and self._sessionActive))
         self.processWhileAcquiringCheck.setEnabled(bool(
             self._autoProcessingAvailable and self._sessionActive
