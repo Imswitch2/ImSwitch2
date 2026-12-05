@@ -148,7 +148,23 @@ class ScreenSizedPoints:
         self._layers = alive
 
 
+def _addNapariCustomColormaps():
+    """Register the maps defined in ``imcommon.model.colormaps`` with napari."""
+    from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_table
+    for name in CUSTOM_COLORMAP_POINTS:
+        if name in napari.utils.colormaps.AVAILABLE_COLORMAPS:
+            continue
+        try:
+            napari.utils.colormaps.AVAILABLE_COLORMAPS[name] = napari.utils.Colormap(
+                name=name, colors=[list(rgb) for rgb in colormap_table(name)]
+            )
+        except (AttributeError, TypeError, KeyError):
+            pass  # same reasons as for grayclip below
+
+
 def addNapariGrayclipColormap():
+    """Register ``grayclip`` and ImSwitch's other colormaps with napari."""
+    _addNapariCustomColormaps()
     if 'grayclip' in napari.utils.colormaps.AVAILABLE_COLORMAPS:
         return
     try:

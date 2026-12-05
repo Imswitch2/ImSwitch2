@@ -92,7 +92,8 @@ Each detector takes:
 * ``colormap``: the colormap the detector's live image starts with in the viewer
   (default ``null``, which is ``grayclip``: gray, saturated pixels red). One of
   ``grayclip``, ``gray``, ``red``, ``green``, ``blue``, ``cyan``, ``magenta``,
-  ``yellow``, ``hot``, ``viridis``, ``magma``, or another napari colormap name.
+  ``yellow``, ``hot``, ``hotcyan``, ``hotmagenta``, ``viridis``, ``magma``,
+  ``bipolarblack``, ``bipolarwhite``, or another napari colormap name.
   An unknown name is logged and ``grayclip`` used. It applies to every detector
   type, is set in the config editor's detector form, and is only the initial
   colormap: a colormap changed in the viewer is kept. The detector's *name* no
