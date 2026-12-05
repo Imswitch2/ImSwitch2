@@ -1717,9 +1717,10 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def setSessionAutoProcessingAvailable(self, available: bool) -> None:
         tooltip = (
-            'Automatically run the selected method on new acquisitions observed '
-            'while Watching and Auto are enabled. Existing recordings are never backfilled.'
-            if available else 'Enable Watching to use Auto-reconstruction.'
+            'Enable Auto for the displayed Session folder only. Navigation does not '
+            'move Auto; use Auto here in the navigation row. Existing recordings '
+            'are never backfilled. Nested-folder Auto is not yet available.'
+            if available else 'Enable Monitor to use Auto-reconstruction.'
         )
         self.processingSessionFrame.setAutoProcessingAvailable(available, tooltip)
         footer = getattr(self, '_btnFrame', None)

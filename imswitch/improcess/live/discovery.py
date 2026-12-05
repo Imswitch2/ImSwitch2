@@ -257,6 +257,9 @@ class DirectoryWatcher(QtCore.QObject):
             # Preserve the previous discovery state on a transient read error,
             # matching the old ``scan_once`` behavior.
             return [], [], []
+        return self._diff_snapshot(current)
+
+    def _diff_snapshot(self, current: dict) -> tuple[list[str], list[str], list[str]]:
         current_paths = set(current)
         previous_paths = set(self._seen_entries)
 
@@ -274,14 +277,26 @@ class DirectoryWatcher(QtCore.QObject):
 
     @QtCore.Slot()
     def _tick(self) -> None:
-        """Timer slot: run :meth:`scan_once`, emit ``sigEntryFound`` per hit."""
-        new_entries, changed_entries, removed_entries = self.scan_updates()
+        """Timer slot: publish the same snapshot used for an explicit drain."""
+        self.poll_now()
+
+    def poll_now(self) -> bool:
+        """Publish pending changes, returning False if a baseline is unreadable.
+
+        Session drains while Auto is still off (or using its previous target),
+        so already-present entries are observed without losing catalog updates.
+        """
+        current = self._snapshot()
+        if current is None:
+            return False
+        new_entries, changed_entries, removed_entries = self._diff_snapshot(current)
         for path in new_entries:
             self.sigEntryFound.emit(path)
         for path in changed_entries:
             self.sigEntryChanged.emit(path)
         for path in removed_entries:
             self.sigEntryRemoved.emit(path)
+        return True
 
 
 @dataclass(frozen=True)

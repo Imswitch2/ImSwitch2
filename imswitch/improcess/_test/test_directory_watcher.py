@@ -259,3 +259,19 @@ if __name__ == "__main__":
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_explicit_poll_drains_before_auto_is_armed(tmp_path):
+    watcher = DirectoryWatcher(str(tmp_path), include_tiff_files=True)
+    observed = []
+    auto = False
+    watcher.sigEntryFound.connect(lambda path: observed.append((path, auto)))
+    earlier = tmp_path / "before.h5"
+    earlier.touch()
+    assert watcher.poll_now()
+    auto = True
+    later = tmp_path / "after.h5"
+    later.touch()
+    watcher._tick()
+    assert observed == [(str(earlier), False), (str(later), True)]
+    assert not DirectoryWatcher(str(tmp_path / "missing")).poll_now()

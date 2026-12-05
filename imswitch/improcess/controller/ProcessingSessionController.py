@@ -16,6 +16,10 @@ from imswitch.improcess.live.discovery_retry import UnresolvedDiscoveryRetry
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest, interim_auto_source
 from imswitch.improcess.model.tiling_source import open_tiling_source
+from imswitch.improcess.model.session_navigation import (
+    dataset_directory, direct_children, matches_auto_directory,
+    nearest_directory, session_directories,
+)
 from imswitch.improcess.model.lapse_source import (
     TIME_LAPSE_SOURCE_KIND,
     discover_time_lapse,
@@ -147,6 +151,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         # A Session always opens in passive Review. This runtime-only mode is
         # deliberately absent from ProcessingSession's persisted manifest.
         self._sessionMode = "review"
+        self._browseDirectory: Path | None = None
+        self._autoDirectory: Path | None = None
         self._selectedDatasetId: str | None = None
         self._selectedReconKey: str | None = None
         self._currentDatasetId: str | None = None
@@ -200,6 +206,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         # changes until that entry resolves, without retroactive admission.
         self._watchAutoArrivals: dict[str, dict] = {}
         self._stagedHdf5Paths: set[str] = set()  # presentation only: never opened
+        # Publication renames a staged file. Observing its public name later
+        # must not turn a pre-Auto stage into a new Auto arrival.
+        self._observedStagedPublicPaths: set[str] = set()
         # One transient calibration update per job, after its first scientific
         # timepoint. Provisional live frames are not resolved calibrations.
         self._autoCalibrationSeenJobs: set[str] = set()
@@ -223,6 +232,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._widget.sigStartSessionRequested.connect(self.startSession)
         self._widget.sigSettingsRequested.connect(self.editSessionSettings)
         self._widget.sigRefresh.connect(self.refresh)
+        self._widget.sigBrowseDirectoryRequested.connect(self.browseDirectory)
+        self._widget.sigAutoHereRequested.connect(self.moveAutoToBrowseDirectory)
         self._widget.sigSessionModeChanged.connect(self.setSessionMode)
         self._widget.sigDatasetSelectionChanged.connect(self.datasetSelected)
         self._widget.sigSavedSelectionChanged.connect(self.reconstructionSelected)
@@ -298,14 +309,94 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._main, "processingQueueController", None
         )
 
+    @property
+    def browsedDirectory(self) -> Path | None:
+        return self._browseDirectory
+
+    @property
+    def autoDirectory(self) -> Path | None:
+        return self._autoDirectory
+
+    def browseDirectory(self, path: str | Path) -> bool:
+        """Change only the catalog projection, never Current Data or Auto."""
+        session = self._session
+        if session is None:
+            return False
+        root = Path(session.raw_root)
+        directory = Path(path)
+        if not directory.is_absolute():
+            directory = root / directory
+        try:
+            directory = directory.resolve()
+        except (OSError, RuntimeError):
+            return False
+        if directory not in session_directories(session):
+            return False
+        if directory != self._browseDirectory:
+            self._browseDirectory = directory
+            self._selectedDatasetId = self._selectedReconKey = None
+            self._render()
+        return True
+
+    def _sync_folder_controls(self) -> None:
+        setter = getattr(self._widget, "setAutoDirectory", None)
+        if not callable(setter):
+            return
+        session = self._session
+        browse = getattr(self, "_browseDirectory", None)
+        directory = getattr(self, "_autoDirectory", None)
+        # P2 deliberately keeps root-only Auto until P3 replaces the
+        # non-recursive watcher. Browsing elsewhere must not disarm root Auto.
+        can_move = bool(session is not None and browse == Path(session.raw_root))
+        setter(directory, can_move=can_move,
+               reason="" if can_move else "Auto is currently available only at the Session root.")
+
+    def _auto_target_allowed(self, directory: Path) -> bool:
+        return bool(self._session is not None and directory == Path(self._session.raw_root)
+                    and directory.is_dir())
+
+    def _auto_switch_has_pending_input(self, directory: Path) -> bool:
+        """Use admitted work only; historical unfinished data never blocks a move."""
+        if any(Path(path).parent == directory for path in self._watchAutoArrivals):
+            return True
+        queue = self._queue_controller()
+        return bool(queue is not None and queue.hasAutoWorkAwaitingInput(
+            {str(ds.id) for ds in self._session.datasets
+             if matches_auto_directory(self._session, ds, directory)}
+        ))
+
+    def moveAutoToBrowseDirectory(self) -> None:
+        queue = self._queue_controller()
+        previous = self._autoDirectory
+        target = self._browseDirectory
+        if queue is None or not queue.autoPolicy.enabled or previous is None or target is None:
+            return
+        if target == previous:
+            return
+        if not self._auto_target_allowed(target):
+            self._widget.setStatus("Auto is currently available only at the Session root.")
+            return
+        if self._directoryWatcher is None or not self._directoryWatcher.poll_now():
+            self._widget.setStatus("Could not establish Auto baseline; check Monitor and try again.")
+            return
+        if self._auto_switch_has_pending_input(previous):
+            self._widget.setStatus("Auto cannot move while an admitted acquisition still needs incoming data.")
+            return
+        # Currently unreachable for distinct targets (root-only P2). P3 will
+        # extend the target gate; the old scope was drained before switching.
+        self._autoDirectory = target
+        self._sync_folder_controls()
+
     def _disableSessionAuto(self) -> None:
         # Disarming Auto affects only *future* arrivals. Never remove queued
         # or running work, and never call the historical catalog backfill API.
+        self._autoDirectory = None
         queue = self._queue_controller()
         if queue is not None:
             queue.setAutoEnabled(False)
             queue.setProcessWhileAcquiring(False)
         self._sync_auto_availability()
+        self._sync_folder_controls()
 
     def _sync_streaming_capability(self) -> None:
         from imswitch.improcess.execution.policy import streaming_capability
@@ -450,9 +541,11 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._widget.setSessionMode("review")
         self._watchAutoArrivals.clear()
         getattr(self, "_stagedHdf5Paths", set()).clear()
+        self._observedStagedPublicPaths = set()
         self._watchLapseChildren.clear()
         self._reset_add_queue()
         self._session = None
+        self._browseDirectory = self._autoDirectory = None
         self._resultStore = None
         self._selectedDatasetId = None
         self._selectedReconKey = None
@@ -551,17 +644,23 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._sessionMode = "review"
         self._watchAutoArrivals.clear()
         getattr(self, "_stagedHdf5Paths", set()).clear()
+        self._observedStagedPublicPaths = set()
         self._autoCalibrationSeenJobs.clear()
         self._watchLapseChildren.clear()
         self._widget.setSessionMode("review")
         self._disableSessionAuto()
         self._session = session
+        self._browseDirectory = Path(session.raw_root)
+        self._autoDirectory = None
         self._resultStore = SessionResultStore(session, save_format=self._saveFormat)
         self._loadedResultSignature = self._loaded_result_signature()
         self._rebuild_loaded_result_index()
         self._selectedDatasetId = None
         self._selectedReconKey = None
         self._widget.setSessionActive(True, session.raw_root.name)
+        clear = getattr(self._widget, "clearDatasetSelection", None)
+        if callable(clear):
+            clear()
         self._widget.setStatus(
             f"Session active · {len(session.datasets)} raw dataset(s) · {session.results_root}"
         )
@@ -573,7 +672,10 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._start_acquisition_probe()
         self.sigCatalogChanged.emit()
         if self._followActiveReconstruction and self._reconstruction is not None:
-            self._currentResultChanged(self._reconstruction.getActiveResult())
+            active = self._reconstruction.getActiveResult()
+            owner = session.dataset_for_result(active) if active is not None else None
+            if owner is not None and dataset_directory(session, owner) == self._browseDirectory:
+                self._currentResultChanged(active)
         self._sync_auto_availability()
 
     # ------------------------------------------------------ Session directory watch
@@ -590,7 +692,12 @@ class ProcessingSessionController(ImProcessWidgetController):
         # previously unreadable. A fresh arrival during reconcile will still
         # be discovered by start()'s subsequent snapshot.
         initial_entries = watcher.scan_once()
+        self._observedStagedPublicPaths = {
+            ProcessingSessionController._staged_public_path(path)
+            for path in initial_entries if ProcessingSessionController._is_hdf5_stage(path)
+        }
         before_ids = {str(dataset.id) for dataset in session.datasets}
+        before_folders = set(getattr(session, "organizational_folders", ()))
         try:
             session.reconcile_all()
         except Exception as exc:
@@ -605,11 +712,12 @@ class ProcessingSessionController(ImProcessWidgetController):
             str(dataset.id) for dataset in session.datasets
             if str(dataset.id) not in before_ids
         )
-        if added_ids:
+        if added_ids or before_folders != set(getattr(session, "organizational_folders", ())):
             self._render()
             self.sigCatalogChanged.emit()
             # Existing entries are catalogued but are not Auto arrivals.
-            self.sigDatasetsAdded.emit(added_ids)
+            if added_ids:
+                self.sigDatasetsAdded.emit(added_ids)
         # Entries that are not recognizable yet need a slow retry even if
         # their root mtime remains unchanged while nested Zarr data appears.
         self._watchUnresolvedPaths = {
@@ -643,14 +751,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         if callable(refresh_stages):
             refresh_stages()
         self._sync_auto_availability()
-        # Monitor is a one-click start: arm Auto after the observer has
-        # successfully started and its pre-existing entries are baselined.
-        # The shared queue already defaults Live on when streaming is capable.
-        queue_getter = getattr(self, "_queue_controller", None)
-        queue = queue_getter() if callable(queue_getter) else None
-        reconstructor = getattr(getattr(self, "_main", None), "_activeReconstructor", None)
-        if queue is not None and supports_session_auto(reconstructor):
-            queue.setAutoEnabled(True)
+        # Monitor synchronizes the catalog only. Auto requires an explicit
+        # operator action in the footer, with its own arrival baseline.
         update_details = getattr(self, "_update_watcher_detail_paths", None)
         if callable(update_details):
             update_details()
@@ -1180,6 +1282,10 @@ class ProcessingSessionController(ImProcessWidgetController):
                         and not _same_path(path, dataset.primary_path)):
                     self._watchAutoArrivals.pop(str(path), None)
                     continue
+                scope = recipe.get("auto_directory")
+                if scope is not None and not matches_auto_directory(session, dataset, Path(scope)):
+                    self._watchAutoArrivals.pop(str(path), None)
+                    continue
                 if not interim_auto_source(session, dataset):
                     self._watchAutoArrivals.pop(str(path), None)
                     continue
@@ -1309,6 +1415,18 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._queue_acquisition_probes(ids, activity_observed=True)
         self._watchReconcileTimer.start()
 
+    def _capture_scoped_auto_recipe(self, queue, path: str) -> dict | None:
+        directory = self._autoDirectory
+        if directory is None or Path(path).parent != directory:
+            return None
+        # P2: no folder acquisitions or nested organizational arrivals enter
+        # Auto. Zarr is an atomic recording and remains eligible.
+        candidate = Path(path)
+        if candidate.is_dir() and not candidate.name.lower().endswith(".zarr"):
+            return None
+        recipe = queue.captureAutoRecipe()
+        return {**recipe, "auto_directory": str(directory)} if recipe is not None else None
+
     @QtCore.Slot(str)
     def _sessionPathFound(self, path: str) -> None:
         if self._sessionMode != "follow" or self._session is None or self._pathBelongsToResults(path):
@@ -1316,13 +1434,15 @@ class ProcessingSessionController(ImProcessWidgetController):
         path = str(path)
         if ProcessingSessionController._is_hdf5_stage(path):
             public = ProcessingSessionController._staged_public_path(path)
+            already_observed = public in self._observedStagedPublicPaths
+            self._observedStagedPublicPaths.add(public)
             queue = self._queue_controller()
             known_lapse = getattr(self, "_is_known_lapse_member", None)
             already_known = bool(known_lapse(public)) if callable(known_lapse) else False
-            if (not already_known and public not in self._watchAutoArrivals
+            if (not already_observed and not already_known and public not in self._watchAutoArrivals
                     and queue is not None
                     and getattr(queue.autoPolicy, "enabled", False)):
-                recipe = queue.captureAutoRecipe()
+                recipe = ProcessingSessionController._capture_scoped_auto_recipe(self, queue, public)
                 if recipe is not None:
                     self._watchAutoArrivals[public] = recipe
             refresh_stages = getattr(self, "_refresh_staged_hdf5", None)
@@ -1332,15 +1452,17 @@ class ProcessingSessionController(ImProcessWidgetController):
         if path.lower().endswith(TERMINAL_SUFFIX):
             self._stopped_marker_arrived(path)
             return
+        was_staged = path in self._observedStagedPublicPaths
+        self._observedStagedPublicPaths.discard(path)
         if self._sessionKnowsRootEntry(path):
             return
         queue = self._queue_controller()
         known_lapse = getattr(self, "_is_known_lapse_member", None)
         already_known = bool(known_lapse(path)) if callable(known_lapse) else False
-        if (not already_known and path not in self._watchAutoArrivals
+        if (not was_staged and not already_known and path not in self._watchAutoArrivals
                 and queue is not None
                 and getattr(queue.autoPolicy, "enabled", False)):
-            recipe = queue.captureAutoRecipe()
+            recipe = ProcessingSessionController._capture_scoped_auto_recipe(self, queue, path)
             if recipe is not None:
                 self._watchAutoArrivals[path] = recipe
         self._watchUnresolvedPaths.add(path)
@@ -1424,6 +1546,12 @@ class ProcessingSessionController(ImProcessWidgetController):
             refresh_stages = getattr(self, "_refresh_staged_hdf5", None)
             if callable(refresh_stages):
                 refresh_stages()
+            # Atomic publication leaves the public file present. An abandoned
+            # stage, by contrast, must not leave a permanent admission token.
+            public = ProcessingSessionController._staged_public_path(path)
+            if not Path(public).exists():
+                self._observedStagedPublicPaths.discard(public)
+                self._watchAutoArrivals.pop(public, None)
             return  # Preserve the original Auto recipe for its published name.
         if str(path).lower().endswith(TERMINAL_SUFFIX):
             return
@@ -1444,6 +1572,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         if session is None or self._sessionMode != "follow":
             return
         before_ids = {str(dataset.id) for dataset in session.datasets}
+        before_folders = set(getattr(session, "organizational_folders", ()))
         changed = False
         pending = sorted(self._watchPendingPaths)
         acquisition_ids = set(getattr(self, "_acquisitionProbePending", set()))
@@ -1482,7 +1611,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._watchPendingPaths.clear()
             self._watchNeedsFullReconcile = False
             self._syncWatchRetryTimer()
-        if changed:
+        if changed or before_folders != set(getattr(session, "organizational_folders", ())):
             added_ids = tuple(
                 str(dataset.id) for dataset in session.datasets
                 if str(dataset.id) not in before_ids
@@ -2016,13 +2145,19 @@ class ProcessingSessionController(ImProcessWidgetController):
         # does not immediately trigger the left -> right navigation path again.
         self._syncingFromActiveReconstruction = True
         try:
-            self._widget.selectDataset(dataset.id)
+            if not self.browseDirectory(dataset_directory(self._session, dataset)):
+                return
+            if not self._widget.selectDataset(dataset.id):
+                # Hidden owners are not actionable selections. Preserve filters
+                # and the right-panel result; only clear the local context.
+                self._widget.clearDatasetSelection()
+                self._selectedDatasetId = self._selectedReconKey = None
+                self._renderSelected()
+                self._widget.setStatus("Active reconstruction belongs to an acquisition hidden by the current filters.")
+                return
         finally:
             self._syncingFromActiveReconstruction = False
 
-        # A filter/search may hide the source row. Keep controller context aligned
-        # without changing the user's filter unexpectedly.  In either case restore
-        # the exact reconstruction selection after datasetSelected() has run.
         self._selectedDatasetId = dataset.id
         self._selectedReconKey = selected_key
         # If the active result changes between two reconstructions of the same
@@ -2184,6 +2319,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         dataset = session.dataset_by_id(str(dataset_id))
         if dataset is None:
             return
+        browse = getattr(self, "_browseDirectory", None)
+        if browse is not None and dataset_directory(session, dataset) != browse:
+            return  # global catalog remains authoritative; only repaint local rows
         if queue_state is None:
             queue_state = self._queue_states().get(str(dataset.id))
         entry = self._dataset_entry(dataset, queue_state=queue_state)
@@ -2202,18 +2340,32 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._widget.setDatasets([])
             self._renderSelected()
             return
+        root = Path(session.raw_root)
+        folders = session_directories(session)
+        previous = getattr(self, "_browseDirectory", None)
+        browse = nearest_directory(root, previous or root, folders)
+        self._browseDirectory = browse
+        if previous is not None and previous != browse:
+            self._selectedDatasetId = self._selectedReconKey = None
+        navigation = getattr(self._widget, "setFolderNavigation", None)
+        if callable(navigation):
+            navigation(root, browse, direct_children(browse, folders))
+        sync_controls = getattr(self, "_sync_folder_controls", None)
+        if callable(sync_controls):
+            sync_controls()
         queue_states = self._queue_states()
         entries = [
             self._dataset_entry(
                 dataset, queue_state=queue_states.get(str(dataset.id))
             )
             for dataset in session.datasets
+            if dataset_directory(session, dataset) == browse
         ]
         # Presentation-only HDF5 placeholders. They are not SessionDataset
         # objects and have no load/reconstruct action until publication.
         for stage in sorted(getattr(self, "_stagedHdf5Paths", ())):
             public = ProcessingSessionController._staged_public_path(stage)
-            if Path(public).exists():
+            if Path(public).parent != browse or Path(public).exists():
                 continue
             if any(getattr(ds, "acquisition_root", None) is not None
                    and Path(public).is_relative_to(ds.acquisition_root)
@@ -2231,8 +2383,14 @@ class ProcessingSessionController(ImProcessWidgetController):
                 "tooltip": "Staged HDF5 acquisition; file not opened until published",
             })
         self._widget.setDatasets(entries)
+        current = getattr(self._widget, "currentDatasetId", None)
+        if callable(current):
+            visible_id = current()
+            if visible_id != self._selectedDatasetId:
+                self._selectedDatasetId = visible_id
+                self._selectedReconKey = None
         if self._selectedDatasetId and session.dataset_by_id(self._selectedDatasetId) is None:
-            self._selectedDatasetId = None
+            self._selectedDatasetId = self._selectedReconKey = None
         self._renderSelected()
 
     def _renderSelected(self) -> None:
@@ -2509,9 +2667,9 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._renderDataset(dataset.id)
 
     def _selected_dataset_ids(self) -> list[str]:
-        ids = list(self._widget.selectedDatasetIds())
-        if not ids and self._selectedDatasetId:
-            ids = [self._selectedDatasetId]
+        # No controller fallback to an old selection hidden by navigation or
+        # filters. Only the visible list is authoritative for local actions.
+        ids = self._widget.selectedDatasetIds()
         return list(dict.fromkeys(str(item) for item in ids if item))
 
     @staticmethod
@@ -2584,7 +2742,7 @@ class ProcessingSessionController(ImProcessWidgetController):
     def _current_selected_dataset(self):
         if self._session is None:
             return None
-        dataset_id = self._widget.currentDatasetId() or self._selectedDatasetId
+        dataset_id = self._widget.currentDatasetId()
         return self._session.dataset_by_id(dataset_id)
 
     @staticmethod
@@ -3357,6 +3515,11 @@ class ProcessingSessionController(ImProcessWidgetController):
     @QtCore.Slot(object)
     def _processingQueueChanged(self, snapshot) -> None:
         self._widget.setProcessingQueue(snapshot)
+        if not bool((snapshot or {}).get("auto_enabled", False)):
+            self._autoDirectory = None
+        sync_controls = getattr(self, "_sync_folder_controls", None)
+        if callable(sync_controls):
+            sync_controls()
         if self._session is None:
             return
         changed_ids = tuple((snapshot or {}).get("changed_dataset_ids", ()) or ())
@@ -3467,11 +3630,32 @@ class ProcessingSessionController(ImProcessWidgetController):
         queue = self._queue_controller()
         enabled = bool(enabled and self._session is not None
                        and self._sessionMode == "follow")
-        if queue is not None:
-            queue.setAutoEnabled(enabled)
-            if not enabled:
-                queue.setProcessWhileAcquiring(False)
+        if queue is None:
+            return
+        if enabled and queue.autoPolicy.enabled:
+            return  # Navigation never silently changes an armed target.
+        if enabled:
+            target = self._browseDirectory
+            if target is None or not self._auto_target_allowed(target):
+                self._widget.setStatus("Auto is currently available only at the Session root.")
+                enabled = False
+            elif not supports_session_auto(getattr(self._main, "_activeReconstructor", None)):
+                self._widget.setStatus("Selected reconstruction does not support Auto.")
+                enabled = False
+            elif self._directoryWatcher is None or not self._directoryWatcher.poll_now():
+                # A file already on disk but not observed by the previous
+                # poll must not become an Auto arrival merely by arming now.
+                self._widget.setStatus("Could not establish Auto baseline; check Monitor and try again.")
+                enabled = False
+            else:
+                self._autoDirectory = target
+        if not enabled:
+            self._autoDirectory = None
+        queue.setAutoEnabled(enabled)
+        if not enabled:
+            queue.setProcessWhileAcquiring(False)
         self._sync_auto_availability()
+        self._sync_folder_controls()
 
     def setProcessWhileAcquiring(self, enabled: bool) -> None:
         from imswitch.improcess.execution.policy import streaming_capability

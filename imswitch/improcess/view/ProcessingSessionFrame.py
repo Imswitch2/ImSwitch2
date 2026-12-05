@@ -5,11 +5,14 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.improcess.model.session_navigation import relative_display
+
 
 _FAVORITE_COL_W = 24
 _ACQUISITION_COL_W = 118
 _STATUS_COL_W = 80
 _RESULT_ICON_COL_W = 16
+_FOLDER_ROLE = QtCore.Qt.UserRole + 3
 
 
 class _ElidingLabel(QtWidgets.QLabel):
@@ -54,6 +57,15 @@ class _ElidingLabel(QtWidgets.QLabel):
             max(0, self.contentsRect().width()),
         )
         super().setText(shown)
+
+
+class _AutoFolderLabel(_ElidingLabel):
+    clicked = QtCore.Signal()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton and self.cursor().shape() == QtCore.Qt.PointingHandCursor:
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class _WatchingSwitch(QtWidgets.QAbstractButton):
@@ -718,6 +730,8 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     sigStartSessionRequested = QtCore.Signal()
     sigSettingsRequested = QtCore.Signal()
     sigRefresh = QtCore.Signal()
+    sigBrowseDirectoryRequested = QtCore.Signal(str)
+    sigAutoHereRequested = QtCore.Signal()
     sigDatasetSelectionChanged = QtCore.Signal(object)
     sigSavedSelectionChanged = QtCore.Signal(object)
     sigLoadRawRequested = QtCore.Signal()
@@ -759,6 +773,12 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.setMinimumWidth(0)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Expanding)
         self._datasetEntries: list[dict] = []
+        self._folderEntries: list[Path] = []
+        self._navigationRoot: Path | None = None
+        self._browseDirectory: Path | None = None
+        self._autoDirectory: Path | None = None
+        self._resetFolderSelection = False
+        self._lastSelectedDatasetId: str | None = None
         self._sessionActive = False
         self._sessionMode = "review"
         self._processingAvailable = True
@@ -859,6 +879,36 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         root.addLayout(header)
         root.addWidget(self.statusRow)
 
+        # One compact row; the global Auto/Live toggles stay in the footer.
+        self.navigationRow = QtWidgets.QWidget()
+        nav = QtWidgets.QHBoxLayout(self.navigationRow)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(4)
+        self.upFolderBtn = QtWidgets.QToolButton()
+        self.upFolderBtn.setText("↑")
+        self.upFolderBtn.setToolTip("Parent folder")
+        self.upFolderBtn.setAutoRaise(True)
+        self.upFolderBtn.clicked.connect(self._browseParent)
+        self.browsePathLabel = _ElidingLabel("/")
+        self.autoFolderLabel = _AutoFolderLabel("")
+        self.autoFolderLabel.clicked.connect(self._jumpToAutoFolder)
+        self.autoFolderLabel.setStyleSheet("color: #27865d;")
+        self.autoFolderJumpBtn = QtWidgets.QToolButton()
+        self.autoFolderJumpBtn.setText("↗")
+        self.autoFolderJumpBtn.setAutoRaise(True)
+        self.autoFolderJumpBtn.clicked.connect(self._jumpToAutoFolder)
+        self.autoHereBtn = QtWidgets.QToolButton()
+        self.autoHereBtn.setText("Auto here")
+        self.autoHereBtn.setToolTip("Move Auto to the displayed folder")
+        self.autoHereBtn.clicked.connect(self.sigAutoHereRequested)
+        nav.addWidget(self.upFolderBtn)
+        nav.addWidget(self.browsePathLabel, 2)
+        nav.addWidget(self.autoFolderLabel, 1)
+        nav.addWidget(self.autoFolderJumpBtn)
+        nav.addWidget(self.autoHereBtn)
+        root.addWidget(self.navigationRow)
+        self.navigationRow.hide()
+
         self.addingRow = QtWidgets.QWidget()
         adding_layout = QtWidgets.QHBoxLayout(self.addingRow)
         adding_layout.setContentsMargins(0, 0, 0, 0)
@@ -901,7 +951,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.datasetSearchEdit = QtWidgets.QLineEdit()
         self.datasetSearchEdit.setPlaceholderText("Filter datasets…")
         self.datasetSearchEdit.setClearButtonEnabled(True)
-        self.datasetSearchEdit.setToolTip("Filter datasets by name or source path")
+        self.datasetSearchEdit.setToolTip("Filter acquisitions in the displayed folder")
         self.datasetSearchEdit.setMinimumWidth(48)
         self.datasetSearchEdit.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
         self.datasetOrderBtn = QtWidgets.QToolButton()
@@ -1432,6 +1482,11 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.watchToggle.setEnabled(bool(active))
         for widget in (self.watchingControls, self.actionsBtn, self.settingsBtn):
             widget.setVisible(bool(active))
+        if not active:
+            self._navigationRoot = self._browseDirectory = self._autoDirectory = None
+            self._folderEntries = []
+            self._resetFolderSelection = True
+        self._syncAutoFolderControls()
         self.datasetList.setEnabled(bool(active))
         self.datasetSearchEdit.setEnabled(bool(active))
         self.datasetOrderBtn.setEnabled(bool(active))
@@ -1449,6 +1504,61 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         if not active:
             self.pauseResumeBtn.setEnabled(False)
             self.skipCurrentBtn.setEnabled(False)
+
+    def setFolderNavigation(self, root: Path, directory: Path, folders: list[Path]) -> None:
+        root, directory = Path(root), Path(directory)
+        if (root, directory) != (self._navigationRoot, self._browseDirectory):
+            self._resetFolderSelection = True
+        self._navigationRoot, self._browseDirectory = root, directory
+        self._folderEntries = [Path(folder) for folder in folders]
+        self.browsePathLabel.setText(relative_display(root, directory))
+        self.browsePathLabel.setToolTip(str(directory))
+        self.upFolderBtn.setEnabled(directory != root)
+        self._syncAutoFolderControls()
+
+    def setAutoDirectory(self, directory: Path | None, *, can_move: bool = True,
+                         reason: str = "") -> None:
+        self._autoDirectory = Path(directory) if directory is not None else None
+        self.autoHereBtn.setEnabled(bool(can_move))
+        self.autoHereBtn.setToolTip(reason or "Move Auto to the displayed folder")
+        self._syncAutoFolderControls()
+
+    def _syncAutoFolderControls(self) -> None:
+        navigating = (self._sessionActive and self._navigationRoot is not None
+                      and self._browseDirectory is not None)
+        below_root = navigating and self._browseDirectory != self._navigationRoot
+        active = navigating and self._autoDirectory is not None
+        elsewhere = active and self._autoDirectory != self._browseDirectory
+        # At the root, the Session header already identifies the folder.
+        # Keep the Auto target controls accessible if Auto is elsewhere.
+        self.navigationRow.setVisible(bool(below_root or elsewhere))
+        self.upFolderBtn.setVisible(bool(below_root))
+        self.browsePathLabel.setVisible(bool(below_root))
+        self.autoFolderLabel.setVisible(bool(active))
+        self.autoFolderJumpBtn.setVisible(bool(elsewhere))
+        self.autoHereBtn.setVisible(bool(elsewhere))
+        self.autoFolderLabel.setCursor(QtCore.Qt.PointingHandCursor if elsewhere else QtCore.Qt.ArrowCursor)
+        if active:
+            path = relative_display(self._navigationRoot, self._autoDirectory)
+            self.autoFolderLabel.setText(f"Auto: {path}" if elsewhere else "● Auto here")
+            self.autoFolderLabel.setToolTip(str(self._autoDirectory))
+            self.autoFolderJumpBtn.setToolTip(f"Go to Auto folder: {self._autoDirectory}")
+
+    def _browseParent(self) -> None:
+        if self._browseDirectory is not None and self._browseDirectory != self._navigationRoot:
+            self.sigBrowseDirectoryRequested.emit(str(self._browseDirectory.parent))
+
+    def _jumpToAutoFolder(self) -> None:
+        if self._autoDirectory is not None:
+            self.sigBrowseDirectoryRequested.emit(str(self._autoDirectory))
+
+    def clearDatasetSelection(self) -> None:
+        blocker = QtCore.QSignalBlocker(self.datasetList)
+        self.datasetList.clearSelection()
+        self.datasetList.setCurrentItem(None)
+        del blocker
+        self._notifyDatasetSelection()
+        self._update_selection_summary()
 
     def setAddingProgress(self, active: bool, current: int = 0, total: int = 0) -> None:
         active = bool(active)
@@ -1503,11 +1613,20 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.statusLabel.clear()
         self.statusRow.hide()
 
+    def _notifyDatasetSelection(self) -> None:
+        current = self.currentDatasetId()
+        if current != self._lastSelectedDatasetId:
+            self._lastSelectedDatasetId = current
+            self.sigDatasetSelectionChanged.emit(current)
+
     def _dataset_changed(self, current, _previous):
-        value = current.data(0, QtCore.Qt.UserRole) if current is not None else None
-        self.sigDatasetSelectionChanged.emit(value)
+        self._notifyDatasetSelection()
 
     def _dataset_clicked(self, item, column):
+        if item is not None and item.data(0, _FOLDER_ROLE):
+            # A folder is navigation, never an implicit processing selection.
+            self.clearDatasetSelection()
+            return
         if item is None or int(column) != 0:
             return
         dataset_id = item.data(0, QtCore.Qt.UserRole)
@@ -1518,15 +1637,20 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             )
 
     def _dataset_double_clicked(self, item, column):
+        if item is not None and item.data(0, _FOLDER_ROLE):
+            self.sigBrowseDirectoryRequested.emit(str(item.data(0, _FOLDER_ROLE)))
+            return
         if (
             item is None
             or int(column) == 0
+            or not item.data(0, QtCore.Qt.UserRole)
             or bool(item.data(0, QtCore.Qt.UserRole + 2))
             or not (item.data(0, QtCore.Qt.UserRole + 1) or {}).get("manual_available", True)
         ):
             return
-        if self.datasetList.currentItem() is not item:
+        if self.datasetList.currentItem() is not item or not item.isSelected():
             self.datasetList.setCurrentItem(item)
+            item.setSelected(True)
         self.sigLoadRawRequested.emit()
 
     def _dataset_context_menu(self, point) -> None:
@@ -1635,6 +1759,8 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.sigSavedSelectionChanged.emit(value)
 
     def _selection_changed(self) -> None:
+        # Ctrl-deselect/reselect can change selection without changing currentItem.
+        self._notifyDatasetSelection()
         self._update_selection_summary()
 
     def _update_selection_summary(self) -> None:
@@ -1788,15 +1914,18 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
     def currentDatasetId(self) -> str | None:
         item = self.datasetList.currentItem()
-        value = item.data(0, QtCore.Qt.UserRole) if item is not None else None
+        value = item.data(0, QtCore.Qt.UserRole) if item is not None and item.isSelected() else None
         return str(value) if value else None
 
     def selectDataset(self, dataset_id: str) -> bool:
         """Select and reveal one visible Session dataset, like a user click."""
         dataset_id = str(dataset_id or "")
+        if not dataset_id:
+            return False
         for index in range(self.datasetList.topLevelItemCount()):
             item = self.datasetList.topLevelItem(index)
-            if str(item.data(0, QtCore.Qt.UserRole) or "") != dataset_id:
+            if (str(item.data(0, QtCore.Qt.UserRole) or "") != dataset_id
+                    or not (item.flags() & QtCore.Qt.ItemIsSelectable)):
                 continue
             # A click can select a result, which follows back to this same row.
             # Do not re-center a row the user is already looking at.
@@ -1980,6 +2109,10 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             for entry in self._datasetEntries
             if str(entry.get("dimension") or "")
         }
+        # Do not silently relax the user's dimension filter when navigating
+        # into a folder which currently has no acquisitions of that type.
+        if current != "all" and current not in dimension_labels:
+            dimension_labels[current] = self.dimensionFilterCombo.currentText() or current
         dimensions = sorted(dimension_labels, key=self._dimension_sort_key)
         self.dimensionFilterCombo.blockSignals(True)
         try:
@@ -1996,9 +2129,11 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         # A catalog refresh is not navigation. Preserve the viewport when its
         # rows are recreated; user-requested sorting/filter changes may reset it.
         scroll_bar = self.datasetList.verticalScrollBar()
-        previous_scroll = scroll_bar.value() if preserve_scroll else None
-        selected_ids = set(self.selectedDatasetIds())
-        current_id = self.currentDatasetId()
+        reset = self._resetFolderSelection
+        self._resetFolderSelection = False
+        previous_scroll = scroll_bar.value() if preserve_scroll and not reset else None
+        selected_ids = set() if reset else set(self.selectedDatasetIds())
+        current_id = None if reset else self.currentDatasetId()
         query = self.datasetSearchEdit.text().strip().casefold()
         dimension = str(self.dimensionFilterCombo.currentData() or "all")
         show_mode = str(self.datasetShowCombo.currentData() or "all")
@@ -2026,6 +2161,14 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.datasetList.blockSignals(True)
         self.datasetList.clear()
         restore_current = None
+        folder_icon = self.style().standardIcon(QtWidgets.QStyle.SP_DirIcon)
+        for folder in self._folderEntries:
+            item = QtWidgets.QTreeWidgetItem(["", folder.name, "", "", ""])
+            item.setIcon(0, folder_icon)
+            item.setData(0, _FOLDER_ROLE, str(folder))
+            item.setFlags(item.flags() & ~QtCore.Qt.ItemIsSelectable)
+            item.setToolTip(1, str(folder))
+            self.datasetList.addTopLevelItem(item)
         for entry in entries:
             dataset_id = entry.get("id")
             label = str(entry.get("label", ""))
@@ -2062,31 +2205,30 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             self.datasetList.addTopLevelItem(item)
             if dataset_id in selected_ids:
                 item.setSelected(True)
-            if dataset_id == current_id:
+            if dataset_id and dataset_id == current_id and item.isSelected():
                 restore_current = item
         # Restoring the current row after a catalog rebuild is presentation
         # state, not a new user navigation intent. Keep signals blocked for that
         # operation so it cannot select a reconstruction on the right.
         if restore_current is not None:
-            self.datasetList.setCurrentItem(restore_current)
-            self.datasetList.blockSignals(False)
+            # Do not collapse a restored multi-selection.
+            self.datasetList.setCurrentItem(restore_current, 0, QtCore.QItemSelectionModel.NoUpdate)
         else:
-            self.datasetList.blockSignals(False)
-            if self.datasetList.topLevelItemCount() and self.datasetList.currentItem() is None:
-                # Initial selection is intentional and should update controller
-                # context exactly like a user click.
-                first = next((self.datasetList.topLevelItem(i)
-                              for i in range(self.datasetList.topLevelItemCount())
-                              if self.datasetList.topLevelItem(i).data(0, QtCore.Qt.UserRole)), None)
-                if first is not None:
-                    self.datasetList.setCurrentItem(first)
-            elif not self.datasetList.topLevelItemCount():
-                self.sigDatasetSelectionChanged.emit(None)
+            # A folder change or filter may hide the old current item. Never
+            # activate the first visible recording just because the list changed.
+            self.datasetList.setCurrentItem(None, 0, QtCore.QItemSelectionModel.NoUpdate)
+        self.datasetList.blockSignals(False)
+        if restore_current is None:
+            self._notifyDatasetSelection()
+        else:
+            self._lastSelectedDatasetId = current_id
         self.datasetList.fitAuxiliaryColumns()
         if previous_scroll is not None:
             # Ensure the new scrollbar range is calculated before restoring it.
             self.datasetList.doItemsLayout()
             scroll_bar.setValue(min(previous_scroll, scroll_bar.maximum()))
+        if reset:
+            scroll_bar.setValue(0)
         self._update_selection_summary()
 
     def _updateDatasetItem(self, item, entry: dict) -> None:

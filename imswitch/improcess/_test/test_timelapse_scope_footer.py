@@ -114,7 +114,7 @@ def test_monitor_auto_live_can_be_disabled_before_first_arrival(qapp):
     })
     assert not footer.processWhileAcquiringCheck.isEnabled()
 
-    # Monitor has just been enabled. The queue arms Auto and defaults Live on,
+    # Auto has been explicitly enabled. The queue defaults Live on,
     # but no acquisition has arrived or reconstruction has run yet.
     footer.setProcessingQueue({
         "auto_enabled": True, "process_while_acquiring": True,

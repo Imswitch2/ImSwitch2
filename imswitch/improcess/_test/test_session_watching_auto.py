@@ -38,9 +38,10 @@ def test_only_new_paths_while_auto_on_are_admitted(tmp_path):
             "execution_requirement": "finite",
         },
     )
-    session = SimpleNamespace(datasets=[])
+    session = SimpleNamespace(datasets=[], raw_root=tmp_path)
     fake = SimpleNamespace(
         _sessionMode="follow", _session=session,
+        _autoDirectory=tmp_path, _observedStagedPublicPaths=set(),
         _watchAutoArrivals={}, _watchUnresolvedPaths=set(), _watchPendingPaths=set(),
         _watchRetrySchedule=SimpleNamespace(track=lambda _path: None),
         _syncWatchRetryTimer=lambda: None,
@@ -219,7 +220,7 @@ def _fake_watch_controller(tmp_path, *, auto_enabled=True):
         autoPolicy=SimpleNamespace(enabled=auto_enabled),
         captureAutoRecipe=lambda: {"reconstructor_id": "monalisa", "params": {"x": 1}},
     )
-    session = SimpleNamespace(datasets=[])
+    session = SimpleNamespace(datasets=[], raw_root=tmp_path)
     def reconcile_path(path, *, reconcile_saved_results=False):
         # A nested metadata file appears later; the top-level .zarr directory
         # need not change its stat signature when that happens.
@@ -235,6 +236,7 @@ def _fake_watch_controller(tmp_path, *, auto_enabled=True):
 
     fake = SimpleNamespace(
         _sessionMode="follow", _session=session,
+        _autoDirectory=tmp_path, _observedStagedPublicPaths=set(),
         _directoryWatcher=object(), _watchAutoArrivals={},
         _watchUnresolvedPaths=set(), _watchPendingPaths=set(),
         _watchLapseChildren={}, _watchNeedsFullReconcile=False,

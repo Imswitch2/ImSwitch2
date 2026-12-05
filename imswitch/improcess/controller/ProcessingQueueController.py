@@ -162,6 +162,32 @@ class ProcessingQueueController(ImProcessWidgetController):
     def queueDatasetStates(self) -> dict[str, str]:
         return self.queue.dataset_states()
 
+    def hasAutoWorkAwaitingInput(self, dataset_ids: set[str]) -> bool:
+        """Conservative switch guard using existing queue/readiness state.
+
+        No IO or new admission policy here. A sealed finite job may continue
+        in the background; a waiting job without verified readiness may still
+        depend on the writer. Progressive batches and readers are conservative
+        until the acquisition is known terminal (P3 integrates the full guard).
+        """
+        def admitted(job):
+            return (job is not None and job.source == "session"
+                    and job.origin == ProcessingOrigin.AUTO
+                    and str(job.dataset_id) in dataset_ids)
+
+        current = self.queue.current
+        if admitted(current) and (self._incrementalRunner is not None
+                                  or str(current.id) in self._autoTimepointStates):
+            return True
+        for job in self.queue.waiting:
+            if not admitted(job):
+                continue
+            ready = self._readinessCached.get(str(job.id))
+            if (str(job.id) in self._autoTimepointStates or ready is None
+                    or ready.state != ReadinessState.READY):
+                return True
+        return False
+
     def setAutoEnabled(self, enabled: bool) -> None:
         """Arm future arrivals; default to Live when first enabled and capable.
 

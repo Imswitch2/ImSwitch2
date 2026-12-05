@@ -121,7 +121,7 @@ def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
     assert fake._watchUnresolvedPaths == {"/tmp/unreadable.h5"}
     assert fake.sigDatasetsAdded.calls == [(('new-from-review',),)]
     assert "auto-off" in events
-    assert ("auto", True) in events  # Monitoring now arms future Auto arrivals.
+    assert ("auto", True) not in events  # Monitor is discovery only.
     assert not fake._watchAutoArrivals  # Nothing from the baseline is backfilled.
 
     # A repeated Follow selection neither restarts nor repeats reconciliation.
@@ -151,7 +151,7 @@ def test_review_ignores_stale_queued_watcher_events():
     assert fake._watchPendingPaths == set()
 
 
-def test_auto_toggle_is_available_only_while_watching():
+def test_auto_toggle_is_available_only_while_watching(tmp_path):
     calls = []
     queue = SimpleNamespace(
         autoPolicy=SimpleNamespace(enabled=False),
@@ -159,15 +159,23 @@ def test_auto_toggle_is_available_only_while_watching():
         setProcessWhileAcquiring=lambda enabled: calls.append(("while", enabled)),
     )
     fake = SimpleNamespace(
-        _session=object(), _sessionMode="review", _queue_controller=lambda: queue,
-        _sync_auto_availability=lambda: None,
+        _session=SimpleNamespace(raw_root=tmp_path), _sessionMode="review",
+        _browseDirectory=tmp_path, _autoDirectory=None,
+        _main=SimpleNamespace(_activeReconstructor=SimpleNamespace(result_role="derived")),
+        _directoryWatcher=SimpleNamespace(poll_now=lambda: True),
+        _queue_controller=lambda: queue, _sync_auto_availability=lambda: None,
+        _sync_folder_controls=lambda: None,
+        _widget=SimpleNamespace(setStatus=lambda _msg: None),
     )
+    fake._auto_target_allowed = lambda path: ProcessingSessionController._auto_target_allowed(fake, path)
     ProcessingSessionController.setAutoProcessingEnabled(fake, True)
     assert calls == [("auto", False), ("while", False)]
+    assert fake._autoDirectory is None
     calls.clear()
     fake._sessionMode = "follow"
     ProcessingSessionController.setAutoProcessingEnabled(fake, True)
     assert calls == [("auto", True)]
+    assert fake._autoDirectory == tmp_path
 
 
 def test_session_watching_toggle_and_refresh_visibility(qtbot):
@@ -218,6 +226,8 @@ def test_opening_session_resets_follow_without_persisting(monkeypatch, tmp_path)
     ProcessingSessionController._activate_session(fake, session)
     assert fake._sessionMode == "review"
     assert fake._session is session
+    assert fake._browseDirectory == tmp_path
+    assert fake._autoDirectory is None
     assert ("mode", "review") in observed
     assert ("auto-off",) in observed
     assert ("active", True) in observed

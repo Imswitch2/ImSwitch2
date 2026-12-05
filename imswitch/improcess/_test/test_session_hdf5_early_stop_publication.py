@@ -104,19 +104,21 @@ def test_session_watcher_notifies_stages_without_treating_claims_as_stores(tmp_p
     assert removed == [str(stage)]
 
 
-def test_partial_preserves_first_arrival_auto_recipe(tmp_path):
+@pytest.mark.parametrize("auto_at_stage", [True, False])
+def test_partial_preserves_first_arrival_auto_recipe(tmp_path, auto_at_stage):
     stage = tmp_path / "rec_CAM.hdf5.partial"
     stage.touch()
     public = tmp_path / "rec_CAM.hdf5"
     events = []
     queue = SimpleNamespace(
-        autoPolicy=SimpleNamespace(enabled=True),
+        autoPolicy=SimpleNamespace(enabled=auto_at_stage),
         captureAutoRecipe=lambda: {"params": {"snapshot": "first"}},
     )
     session = SimpleNamespace(datasets=[], raw_root=tmp_path,
                               results_root=tmp_path / "results")
     fake = SimpleNamespace(
         _sessionMode="follow", _session=session,
+        _autoDirectory=tmp_path, _observedStagedPublicPaths=set(),
         _watchAutoArrivals={}, _watchPendingPaths=set(),
         _watchUnresolvedPaths=set(),
         _watchRetrySchedule=SimpleNamespace(track=lambda _p: None),
@@ -133,15 +135,25 @@ def test_partial_preserves_first_arrival_auto_recipe(tmp_path):
     )
     fake._refresh_staged_hdf5 = lambda: ProcessingSessionController._refresh_staged_hdf5(fake)
     ProcessingSessionController._sessionPathFound(fake, str(stage))
-    assert fake._watchAutoArrivals[str(public)]["params"]["snapshot"] == "first"
+    if auto_at_stage:
+        assert fake._watchAutoArrivals[str(public)]["params"]["snapshot"] == "first"
+    else:
+        assert not fake._watchAutoArrivals
+    queue.autoPolicy.enabled = True
     queue.captureAutoRecipe = lambda: {"params": {"snapshot": "late"}}
     stage.rename(public)
     ProcessingSessionController._sessionPathRemoved(fake, str(stage))
     ProcessingSessionController._sessionPathFound(fake, str(public))
-    assert fake._watchAutoArrivals[str(public)]["params"]["snapshot"] == "first"
+    if auto_at_stage:
+        assert fake._watchAutoArrivals[str(public)]["params"]["snapshot"] == "first"
+    else:
+        assert not fake._watchAutoArrivals  # publication is not a new arrival
     session.datasets = [SimpleNamespace(id="dataset", primary_path=str(public), source_refs=[])]
     ProcessingSessionController._admit_resolved_arrivals(fake, [str(public)])
-    assert events[-1][1]["params"]["snapshot"] == "first"
+    if auto_at_stage:
+        assert events[-1][1]["params"]["snapshot"] == "first"
+    else:
+        assert all(event == "render" for event in events)
 
 
 def test_manual_all_timepoints_uses_verified_stopped_prefix_and_retains_total():
