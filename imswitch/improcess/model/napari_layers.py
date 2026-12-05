@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_table
 from imswitch.improcess.model.result import result_kind
 
 #: Kinds that have a napari layer representation at all.
@@ -34,8 +35,17 @@ _UNITS = {"um": "micrometer", "µm": "micrometer", "nm": "nanometer", "mm": "mil
 _PORTABLE_COLORMAPS = {"grayclip": "gray"}
 
 
-def portable_colormap(name) -> str:
+def portable_colormap(name):
+    """What a layer's ``colormap`` argument is for ``name``, outside ImProcess.
+
+    A name napari knows stays a name; ImSwitch's own tables (``hotcyan``,
+    ``bipolarblack``, ...) go as ``{"name", "colors"}`` so any viewer can
+    build them.
+    """
     name = str(name or "gray")
+    table = colormap_table(name) if name in CUSTOM_COLORMAP_POINTS else None
+    if table is not None:
+        return {"name": name, "colors": [list(rgb) for rgb in table]}
     return _PORTABLE_COLORMAPS.get(name, name)
 
 LayerData = tuple[Any, dict, str]
