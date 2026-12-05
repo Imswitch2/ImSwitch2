@@ -216,6 +216,20 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         saveCoeffsAllAction.triggered.connect(self.sigSaveCoeffsAll)
         file.addAction(saveCoeffsAllAction)
         self._shortcutActions['file.save-coeffs-all'] = saveCoeffsAllAction
+        file.addSeparator()
+        exportFigureAction = QtWidgets.QAction(
+            improcessIcon('export-figure', self), 'Export figure…', self
+        )
+        exportFigureAction.setToolTip(
+            'Export the displayed image with its overlays and annotations '
+            '(SVG, PDF, PNG or TIFF)'
+        )
+        exportFigureAction.setStatusTip(exportFigureAction.toolTip())
+        exportFigureAction.triggered.connect(
+            lambda _checked=False: self.openFigureExportDialog()
+        )
+        file.addAction(exportFigureAction)
+        self._addFileToolAction('export-figure', exportFigureAction)
 
 
         # Toolbars split along the result-unification invariant: Image holds
@@ -747,6 +761,16 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             )
             menu.addAction(action)
             self._loadReconstructorActions[str(plugin_id)] = action
+
+    def openFigureExportDialog(self):
+        """Open the Export figure dialog for what the viewer shows."""
+        from .FigureExportDialog import showFigureExportDialog
+
+        return showFigureExportDialog(
+            self.reconstructionWidget.napariViewer,
+            resultProvider=self.reconstructionWidget.getCurrentItemData,
+            parent=self,
+        )
 
     def _addFileToolAction(
         self,
