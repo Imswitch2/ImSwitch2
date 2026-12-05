@@ -1275,16 +1275,20 @@ class _CardFrame(QtWidgets.QFrame):
         header.addStretch(1)
         layout.addLayout(header)
         # Other can hold dozens of keys: folded to a count until asked for
-        # (or until the filter finds something in it).
+        # (or until the filter finds something in it). The toggle sits on its
+        # own line under the title: beside it, the title and the toggle text
+        # together set the card's minimum width, and with a wider font that
+        # no longer fits a narrow dock.
         self.toggle = None
         rows = sum(len(table.rows) for table in card.tables)
         if card.icon == "other" and rows > 3:
             self.toggle = QtWidgets.QToolButton()
             self.toggle.setCheckable(True)
             self.toggle.setAutoRaise(True)
+            self.toggle.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
             self._rows = rows
             self.toggle.toggled.connect(self._onToggle)
-            header.addWidget(self.toggle)
+            layout.addWidget(self.toggle, 0, QtCore.Qt.AlignLeft)
 
         self.tables: list[_SummaryTable] = []
         if card.error:
@@ -1324,7 +1328,8 @@ class _CardFrame(QtWidgets.QFrame):
         return self.toggle is None or self.toggle.isChecked()
 
     def _onToggle(self, checked: bool) -> None:
-        self.toggle.setText("Hide" if checked else f"Show {self._rows} keys")
+        self.toggle.setText("Hide keys" if checked else f"Show {self._rows} keys")
+        self.toggle.setArrowType(QtCore.Qt.DownArrow if checked else QtCore.Qt.RightArrow)
         for table in self.tables:
             table.setVisible(checked)
 

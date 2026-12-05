@@ -135,6 +135,8 @@ class GraphWidget(QtWidgets.QWidget):
 
         self.emptyLabel = QtWidgets.QLabel("No graph data for the selected result")
         self.emptyLabel.setAlignment(QtCore.Qt.AlignCenter)
+        # Wraps, so the hidden empty page does not set the panel's width.
+        self.emptyLabel.setWordWrap(True)
 
         self.stack = QtWidgets.QStackedLayout()
         self.stack.addWidget(self.emptyLabel)
