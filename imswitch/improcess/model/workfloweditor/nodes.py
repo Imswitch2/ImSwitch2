@@ -18,10 +18,16 @@ from dataclasses import dataclass, field
 
 from imswitch.improcess.model.result import ANY_KIND, RECORDING_KIND, RESULT_KINDS, UNKNOWN_KIND
 from imswitch.improcess.workflows.steps import (
+    CARRY_PORT,
+    CARRY_REF,
     DEFAULT_PORT,
+    ITEM_REF,
     SOURCE_PORT,
     Consolidate,
+    Fold,
+    Map,
     Process,
+    RECONSTRUCTION_INPUT_KINDS,
     Reconstruct,
     Ref,
     Save,
@@ -82,6 +88,12 @@ class NodeInfo:
     inputs: tuple[InputSlot, ...]
     outputs: tuple[OutputSlot, ...]
     issues: tuple[str, ...] = field(default=())
+    #: Kept in the file, left out of the run (schema 2).
+    bypassed: bool = False
+    #: For a bypassed step: what it passes through (``split.C0``), "" for a Save.
+    passes: str = ""
+    #: ``(key, control)`` for the parameters a control owns.
+    exposed: tuple[tuple[str, str], ...] = field(default=())
 
     @property
     def kind(self) -> str:
@@ -100,6 +112,9 @@ def step_kind(step) -> str:
 
 
 def kinds_of(document) -> dict[str, str]:
+    """The kind each step makes; a bypassed step makes what it passes through."""
+    from imswitch.improcess.workflows.prepare import bypass_upstream
+
     registry = document.catalog.registry if document.catalog is not None else None
     if registry is None:
         found = {}
@@ -108,8 +123,11 @@ def kinds_of(document) -> dict[str, str]:
                 found[step.id] = RECORDING_KIND
             elif not isinstance(step, Save):
                 found[step.id] = UNKNOWN_KIND
-        return found
-    return declared_kinds(document.workflow, registry)
+    else:
+        found = dict(declared_kinds(document.workflow, registry))
+    for step_id, through in bypass_upstream(document.workflow).items():
+        found[step_id] = found.get(through.step, UNKNOWN_KIND)
+    return found
 
 
 def _fmt(value) -> str:
@@ -123,8 +141,9 @@ def _fmt(value) -> str:
     return text if len(text) <= 40 else text[:39] + "…"
 
 
-def save_file_name(step: Save) -> str:
-    """The file a Save writes, as words: ``‹recording›_diamond.h5``."""
+def save_file_name(step: Save, input_step: str | None = None) -> str:
+    """The file a Save writes, as words: ``‹recording›_diamond.h5``.
+    ``input_step`` is the step that made the data (through bypassed steps)."""
     from imswitch.improcess.model.save_protocol import UnsupportedSaveFormat, normalize_format
 
     template = str(step.path_template or "")
@@ -136,7 +155,7 @@ def save_file_name(step: Save) -> str:
     extension = {"hdf5": ".h5", "tiff": ".tif", "zarr": ".zarr", "csv": ".csv"}.get(str(fmt), f".{fmt}")
     text = (template.replace("{source_stem}", "‹recording›").replace("{ext}", extension)
             .replace("{fmt}", str(fmt)).replace("{step}", step.id)
-            .replace("{input_step}", step.input.step).replace("{name}", "‹result›"))
+            .replace("{input_step}", input_step or step.input.step).replace("{name}", "‹result›"))
     return text
 
 
@@ -151,10 +170,25 @@ def _summary(document, step, entry) -> tuple[tuple[str, ...], tuple[str, ...]]:
             lines.append(f"dataset {spec.dataset}")
         return tuple(lines), ()
     if isinstance(step, Save):
-        return (f"→ {save_file_name(step)}",), ()
+        from imswitch.improcess.workflows.prepare import bypass_upstream, resolve_ref
+
+        made_by = resolve_ref(step.input, bypass_upstream(document.workflow)).step
+        return (f"→ {save_file_name(step, made_by)}",), ()
     if isinstance(step, Consolidate):
         count = len(step.inputs)
         return (f"merges {count} reconstruction{'s' if count != 1 else ''}",), ()
+    if isinstance(step, Map):
+        # The body is shown as the chain it runs per index; editing it is
+        # done in the file for now (the node keeps it intact either way).
+        chain = " → ".join(item.id for item in step.body)
+        lines = (f"each {step.over}: {chain}", f"output {step.output}")
+        if isinstance(step, Fold):
+            # What is handed from one index to the next, and what it starts as.
+            init = step.carry.get("init")
+            first = "the first slice" if init == ITEM_REF else (init or "nothing (set carry.init)")
+            nxt = step.carry.get("next")
+            lines += (f"carries {'$carry unchanged' if nxt == CARRY_REF else nxt} → $carry, first {first}",)
+        return lines, ()
     params = dict(getattr(step, "params", {}) or {})
     if isinstance(step, Process) and step.processor == "python":
         code = [line.rstrip() for line in str(params.get("code", "")).splitlines()]
@@ -163,7 +197,9 @@ def _summary(document, step, entry) -> tuple[tuple[str, ...], tuple[str, ...]]:
     labels = {}
     if entry is not None:
         labels = {f.key: (f.label or f.key) for f in entry.fields}
-    lines = tuple(f"{labels.get(key, key)}  {_fmt(value)}" for key, value in params.items())
+    exposed = document.exposed(step.id) if hasattr(document, "exposed") else {}
+    lines = tuple(f"{labels.get(key, key)}  {_fmt(value)}" + (f"  ⇄ {exposed[key]}" if key in exposed else "")
+                  for key, value in params.items())
     if isinstance(step, Process) and step.restriction:
         lines += (f"within {len(step.restriction.get('rois') or [])} ROI(s)",)
     return (lines[:4] if lines else ("defaults",)), ()
@@ -174,6 +210,8 @@ def title_of(document, step) -> str:
         return "Recording"
     if isinstance(step, Save):
         return f"Save · {str(step.fmt).upper()}"
+    if isinstance(step, Map):
+        return f"{'Fold' if isinstance(step, Fold) else 'Map'} over {step.over or '?'}"
     entry = document.entry_for(step)
     if entry is not None:
         return entry.name
@@ -217,12 +255,16 @@ def next_member(document, step, spec, used: list[str]) -> str:
     return candidate
 
 
-def _outputs(document, step, kind: str) -> tuple[OutputSlot, ...]:
+def _outputs(document, step, kind: str, carry_kind: str | None = None) -> tuple[OutputSlot, ...]:
     if isinstance(step, Save):
         return ()
     if isinstance(step, Source):
         return (OutputSlot(SOURCE_PORT, step.id, "", kind),)
-    if isinstance(step, (Reconstruct, Consolidate)):
+    if isinstance(step, Fold):
+        # ``out`` as a map's, and the last carried value beside it.
+        return (OutputSlot(DEFAULT_PORT, step.id, "", kind),
+                OutputSlot(CARRY_PORT, f"{step.id}.{CARRY_PORT}", CARRY_PORT, carry_kind or UNKNOWN_KIND))
+    if isinstance(step, (Reconstruct, Consolidate, Map)):
         return (OutputSlot(DEFAULT_PORT, step.id, "", kind),)
     entry = document.entry_for(step)
     spec = entry.output_spec(step.params) if entry is not None else None
@@ -287,10 +329,14 @@ def _inputs(document, step, kinds) -> tuple[InputSlot, ...]:
     def code(index):
         return code_name(index) if python else ""
 
+    init = step.init_ref if isinstance(step, Fold) else None
     slots = []
     for index, ref in enumerate(refs):
         label = ref.port if ref.port and ref.port not in (DEFAULT_PORT, SOURCE_PORT) else ""
-        slots.append(InputSlot(index, ref, label, kinds.get(ref.step, UNKNOWN_KIND), code=code(index)))
+        if init is not None and index > 0 and str(ref) == str(init):
+            label = "carry.init"            # what $carry starts as
+        kind = kinds.get(f"{ref.step}.{ref.port}") if ref.port else None
+        slots.append(InputSlot(index, ref, label, kind or kinds.get(ref.step, UNKNOWN_KIND), code=code(index)))
     entry = document.entry_for(step)
     needed = 1
     if isinstance(step, Process) and entry is not None:
@@ -304,7 +350,10 @@ def _inputs(document, step, kinds) -> tuple[InputSlot, ...]:
 
 def node_infos(document, issues=None) -> dict[str, NodeInfo]:
     """One :class:`NodeInfo` per step, in file order."""
+    from imswitch.improcess.workflows.prepare import bypass_upstream
+
     kinds = kinds_of(document)
+    upstream = bypass_upstream(document.workflow)
     by_step: dict[str, list[str]] = {}
     for issue in issues if issues is not None else document.issues():
         by_step.setdefault(issue.step, []).append(issue.message)
@@ -312,6 +361,11 @@ def node_infos(document, issues=None) -> dict[str, NodeInfo]:
     for step in document.steps:
         entry = document.entry_for(step)
         summary, code = _summary(document, step, entry)
+        bypassed = bool(getattr(step, "bypass", False))
+        passes = ""
+        if bypassed and step.id in upstream:
+            passes = str(upstream[step.id])          # a bypassed Save passes nothing on: it writes nothing
+        exposed = tuple(document.exposed(step.id).items()) if hasattr(document, "exposed") else ()
         infos[step.id] = NodeInfo(
             id=step.id,
             step_kind=step_kind(step),
@@ -322,8 +376,11 @@ def node_infos(document, issues=None) -> dict[str, NodeInfo]:
             summary=summary,
             code=code,
             inputs=_inputs(document, step, kinds),
-            outputs=_outputs(document, step, kinds.get(step.id, UNKNOWN_KIND)),
+            outputs=_outputs(document, step, kinds.get(step.id, UNKNOWN_KIND), kinds.get(f"{step.id}.{CARRY_PORT}")),
             issues=tuple(by_step.get(step.id, ())),
+            bypassed=bypassed,
+            passes=passes,
+            exposed=exposed,
         )
     return infos
 
@@ -332,6 +389,8 @@ _STEP_WORDS = {
     "source": "A recording: a file, or the one bound when the workflow runs",
     "save": "Writes one result to a file",
     "consolidate": "Merges several reconstructions of one kind into one",
+    "map": "Runs its steps once per index of an axis and stacks the outputs",
+    "fold": "Like a map, handing a value from one index to the next ($carry); indices run in order",
 }
 
 
@@ -361,7 +420,15 @@ def can_feed(document, producer_id: str, target_id: str, kinds=None) -> bool:
     kinds = kinds if kinds is not None else kinds_of(document)
     kind = kinds.get(producer_id, UNKNOWN_KIND)
     if isinstance(target, Reconstruct):
-        return isinstance(producer, Source)
+        # Any image feeds a reconstruction (a chain of reconstructors, a
+        # reshape before a deskew); the run checks the data itself. A
+        # reconstructor that reads its recording file takes only a source.
+        if isinstance(producer, Source):
+            return True
+        entry = document.entry_for(target)
+        if entry is not None and getattr(entry.plugin, "reads_recording_file", False):
+            return False
+        return kind in RECONSTRUCTION_INPUT_KINDS
     if isinstance(target, Consolidate):
         return isinstance(producer, Reconstruct) and producer.reconstructor == target.reconstructor
     if isinstance(target, Save):
@@ -390,7 +457,7 @@ def candidates(catalog, kind: str | None = None, *, producer=None) -> list[Candi
     ``kind=None`` offers everything (Tab, double-click on the canvas). A cable
     from a recording offers reconstructions; from a reconstruction also its
     consolidation; from any result the processing steps that take it with
-    one input, and Save.
+    one input, and Save; from an image result, last, the reconstructions.
     """
     found: list[Candidate] = []
     if catalog is None:
@@ -416,6 +483,13 @@ def candidates(catalog, kind: str | None = None, *, producer=None) -> list[Candi
                 continue
             found.append(Candidate("process", entry.id, entry.name, entry.category, entry.description))
         found.append(Candidate("save", "", "Save", "Steps", _STEP_WORDS["save"]))
+    if kind is not None and kind != RECORDING_KIND and kind in RECONSTRUCTION_INPUT_KINDS:
+        # An image result feeds a reconstruction too (a chain of
+        # reconstructors); offered last, after what a result usually goes to.
+        for entry in catalog.runnable("reconstructor"):
+            if getattr(entry.plugin, "reads_recording_file", False):
+                continue        # takes only a recording (Reconstructor.reads_recording_file)
+            found.append(Candidate("reconstruct", entry.id, entry.name, "Reconstruct", entry.description))
     return found
 
 

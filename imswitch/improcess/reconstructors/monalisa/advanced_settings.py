@@ -19,10 +19,12 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
     """
 
     def __init__(self, values: dict, parent=None, *, localization=None,
-                 localization_settings=None, dll_equivalent=False):
+                 localization_settings=None, dll_equivalent=False,
+                 pixel_hint="", pixel_reset_nm=None):
         super().__init__(parent)
         self.setWindowTitle("Advanced settings")
         self._localization = localization
+        self.pixel_reset_requested = False
 
         self.device = QtWidgets.QComboBox()
         self.device.addItems(["GPU", "CPU"])
@@ -47,6 +49,16 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
         executionForm = QtWidgets.QFormLayout(execution)
         executionForm.addRow("CPU/GPU", self.device)
         executionForm.addRow("Camera pixel", self.pixelNm)
+        self.pixelHintLabel = QtWidgets.QLabel(pixel_hint)
+        self.pixelHintLabel.setWordWrap(True)
+        self.pixelHintLabel.setStyleSheet("color: palette(mid); font-size: 9pt;")
+        self.pixelResetButton = QtWidgets.QPushButton("Use the file's value")
+        self.pixelResetButton.setToolTip("Hand the pixel size back to the file (the default when it gives none)")
+        self._pixel_reset_value = float(pixel_reset_nm) if pixel_reset_nm is not None else float(
+            values.get("pixel_size_nm", 0.0) or 0.0)
+        self.pixelResetButton.clicked.connect(self._reset_pixel)
+        executionForm.addRow(self.pixelHintLabel)
+        executionForm.addRow(self.pixelResetButton)
 
         self.placement = QtWidgets.QComboBox()
         self.placement.addItems([PLACEMENT_AUTO, PLACEMENT_DIRECT, PLACEMENT_INTERPOLATE])
@@ -158,6 +170,10 @@ class AdvancedReconstructionDialog(QtWidgets.QDialog):
         layout.addWidget(scroll)
         layout.addWidget(buttons)
         self.resize(520, 610)
+
+    def _reset_pixel(self) -> None:
+        self.pixel_reset_requested = True
+        self.pixelNm.setValue(self._pixel_reset_value)
 
     def localization_settings(self) -> LocalizationSettings:
         return self.localizationEditor.settings()

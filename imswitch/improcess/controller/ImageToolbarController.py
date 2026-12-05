@@ -7,6 +7,7 @@ from qtpy import QtWidgets
 
 from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.array_result import ArrayProcessingResult
+from imswitch.improcess.model.result_source import is_image_result
 from imswitch.improcess.model.contrast import auto_levels, finite_range, histogram
 from imswitch.improcess.model.result import result_kind
 from imswitch.improcess.controller.processor_runner import ProcessorRunner
@@ -19,6 +20,7 @@ from imswitch.improcess.processors.make_composite import MakeCompositeProcessor
 from imswitch.improcess.processors.make_rgb import MakeRGBProcessor
 from imswitch.improcess.processors.projection.processor import ProjectionProcessor
 from imswitch.improcess.processors.stack_split import StackSplitProcessor
+from imswitch.improcess.model.display_preferences import IMAGE_DISPLAY_WINDOWS
 from imswitch.improcess.processors.stack_subset import StackSubsetProcessor
 from imswitch.improcess.processors._axis_split import resolve_axis, shape_for_result
 from imswitch.improcess.view.ContrastBrightnessDialog import ContrastBrightnessDialog
@@ -49,6 +51,7 @@ def _projection_applies(result) -> bool:
 #: drift apart.
 _SINGLE_RESULT_ACTIONS = {
     "duplicate": lambda result: True,
+    "use-as-data": lambda result: is_image_result(result),
     "max-projection": _projection_applies,
     "crop-substack": lambda result: StackSubsetProcessor().accepts(result),
     "split-stack": lambda result: StackSplitProcessor().accepts(result),
@@ -84,6 +87,9 @@ class ImageToolbarController:
         mainView.sigImageLutChanged.connect(self.setLut)
         mainView.sigImageResetViewRequested.connect(self.resetView)
         mainView.sigImageDuplicateRequested.connect(self.duplicateResult)
+        useAsData = getattr(mainView, "sigImageUseAsDataRequested", None)
+        if useAsData is not None:
+            useAsData.connect(self.useAsReconstructionInput)
         mainView.sigImageCropSubstackRequested.connect(self.cropSubstack)
         mainView.sigImageMaxProjectionRequested.connect(self.maxProjection)
         mainView.sigImageSplitStackRequested.connect(self.splitStack)
@@ -220,7 +226,13 @@ class ImageToolbarController:
 
     def resetView(self) -> None:
         try:
-            self._view.reconstructionWidget.resetView()
+            # Through the controller, which knows whether the picture is the
+            # embedded canvas or the active image window.
+            reset = getattr(self._reconstructionController, "resetView", None)
+            if callable(reset):
+                reset()
+            else:
+                self._view.reconstructionWidget.resetView()
         except Exception:
             self._logger.exception("Could not reset reconstruction view")
 
@@ -243,12 +255,24 @@ class ImageToolbarController:
         if duplicates:
             self._publishResults(duplicates)
 
+    def useAsReconstructionInput(self) -> None:
+        """Hand the selected image results to the data list (see
+        ``CommunicationChannel.sigUseResultsAsData``)."""
+        results = [result for result in self._selectedProcessingResults() if is_image_result(result)]
+        if not results:
+            self._showMessage("Select an image result to use it as a reconstruction input.")
+            return
+        self._commChannel.sigUseResultsAsData.emit(results)
+
     def cropSubstack(self) -> None:
         result = self._reconstructionController.getActiveResult()
         if not self._resultHasImage(result):
             return
         try:
-            napari_viewer = getattr(
+            # The live crop outline is drawn on the napari viewer; with
+            # separate windows that canvas is hidden, so there is none.
+            windows = getattr(self._view, "imageDisplayMode", lambda: None)() == IMAGE_DISPLAY_WINDOWS
+            napari_viewer = None if windows else getattr(
                 getattr(self._view, "reconstructionWidget", None), "napariViewer", None
             )
             params = StackSubsetDialog.get_params(

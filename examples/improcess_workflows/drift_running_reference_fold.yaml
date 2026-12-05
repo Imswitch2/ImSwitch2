@@ -1,0 +1,32 @@
+# Register a drifting time-lapse frame by frame with a fold.
+#
+# Each frame is registered to the frame before it *as already registered*:
+# the fold hands the registered frame on to the next index as $carry (a
+# running reference). The first frame is registered to itself (init: $item).
+# Compare drift_against_first_frame_map.yaml, which registers every frame to
+# frame 0 with a map and loses track once the sample has changed too much.
+#
+#   python examples/improcess_workflows/drift_fold_vs_map.py
+#   python -m imswitch.improcess.workflows run drift_running_reference_fold.yaml --input stack.h5 --out results/
+name: drift-running-reference
+schema: 1
+steps:
+  - {step: source, id: raw}
+  - {step: reconstruct, id: view, reconstructor: view-only, inputs: [raw]}
+  - step: fold
+    id: registered
+    input: view
+    over: T
+    carry: {init: $item, next: frame}
+    body:
+      # The reference ($carry) and this frame ($item) as a two-frame stack ...
+      - {step: process, id: pair, processor: stack-combine, params: {mode: stack, axis_label: T},
+         inputs: [$carry, $item]}
+      # ... this frame moved onto the reference ...
+      - {step: process, id: align, processor: drift-correct,
+         params: {mode: reference, reference_frame: 0, upsample_factor: 20}, inputs: [pair]}
+      # ... and taken out again: the registered frame, and the next reference.
+      - {step: process, id: frame, processor: projection, params: {axis: T, mode: max, start: 1, stop: 2},
+         inputs: [align]}
+    output: frame
+  - {step: save, id: registered_fold, input: registered, fmt: tiff}
