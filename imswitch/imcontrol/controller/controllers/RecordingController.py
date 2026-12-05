@@ -22,6 +22,10 @@ from imswitch.imcontrol.model.managers.RecordingManager import (
 )
 from ..basecontrollers import ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode
 from ..WorkflowServices import ScanSeriesSettings
+from imswitch.imcontrol.model.stop_coordinator import (
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
+    request_common_stop, start_refusal, stop_coordinator_of,
+)
 from imswitch.imcommon.model import initLogger
 from ._acquisition_layout_source import with_lapse_partition
 
@@ -266,6 +270,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
         self._widget.sigSnapRequested.connect(self.snap)
         self._widget.sigRecToggled.connect(self.toggleREC)
+        # The REC button's click while recording is the common Stop
+        # (docs/gui.rst, "Stop"); programmatic REC-off stays immediate.
+        recStopClicked = getattr(self._widget, 'sigRecStopClicked', None)
+        if (recStopClicked is not None
+                and stop_coordinator_of(self._commChannel) is not None):
+            recStopClicked.connect(self._onRecStopClicked)
+            setInterceptor = getattr(self._widget, 'setRecStopIntercepted', None)
+            if callable(setInterceptor):
+                setInterceptor(True)
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onCommonStopStateChanged)
         self._widget.sigScanSourceChanged.connect(self._refreshScanFilenameSuffixPreview)
         scanSeriesEdited = getattr(
             self._widget, 'sigScanSeriesSettingsEdited', None
@@ -540,6 +556,17 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 self._finalizingRecCycle = False
             return
         if checked and not self.recording:
+            refusal = start_refusal(self.__dict__.get('_commChannel'), 'The recording')
+            if refusal:
+                # Nothing starts while the common Stop is stopping something.
+                self.__logger.warning(refusal)
+                self._lastRecordingFailure = refusal
+                self._finalizingRecCycle = True
+                try:
+                    self._widget.setRecButtonChecked(False)
+                finally:
+                    self._finalizingRecCycle = False
+                return
             self.stopRequested = False
             # Open a fresh two-terminal window before the writer can arm. A
             # completed previous ScanOnce must not let an early writer terminal
@@ -557,6 +584,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._awaitingScanSourceArm = False
             self._scanStartOwnedByScanSource = False
             self._recordingOperationActive = True
+            RecordingController._registerStopParticipant(self)
             self._recordingManagerGeneration = None
             self._recordingFailureHandled = False
             self._recordingFailureAwaitingScanEnd = False
@@ -2955,6 +2983,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._recordingFailureAwaitingScanEnd = False
         self._recordingFailedCurrent = False
         RecordingController._endScanSeriesRequest(self)
+        RecordingController._endStopParticipant(self)
         self._activeScanSeriesSettings = None
         self._cameraLapseIntervalS = None
         self._cameraLapseNextDeadline = None
@@ -3969,6 +3998,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         names = tuple(str(name) for name in (detectorNames or ()))
         if not names:
             return refuse('Choose at least one detector to save.')
+        refusal = start_refusal(self.__dict__.get('_commChannel'), 'The recording')
+        if refusal:
+            return refuse(refusal)
         owner = self._recordingAcquisitionOwner()
         if owner is not None and owner is not source:
             return refuse(
@@ -4049,6 +4081,14 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return False
         if int(getattr(request, 'frames', 1)) <= 1:
             return False
+        return RecordingController._finishScanLapseAfterCurrentPoint(self)
+
+    def _finishScanLapseAfterCurrentPoint(self) -> bool:
+        """A scan timelapse's graceful stop (the Recording panel's or a scan
+        panel's series): the timepoint in progress -- its scan and its writer
+        -- finishes normally, no further one starts, and the recording ends
+        with the timepoints it completed. False when it cannot be done (the
+        common Stop then stops now)."""
         if self.__dict__.get('stopRequested', False):
             return True
 
@@ -4069,18 +4109,25 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._recordingCycleTerminalHandled = False
 
         if self.__dict__.get('_scanRequestAccepted', False):
+            request = self.__dict__.get('_seriesRequest')
+            source = (request.source if request is not None
+                      else self.__dict__.get('_recordingScanSource'))
             scanWorkflow = getattr(self._commChannel, 'scanWorkflow', None)
+            runToken = self.__dict__.get('_acceptedScanRunToken')
             finish = getattr(
                 scanWorkflow, 'finish_scan_run_after_current_from', None
             )
-            if not callable(finish):
+            if (source is not None
+                    and not callable(getattr(source, 'finishScanRunAfterCurrent', None))
+                    and callable(getattr(source, '_requestTriggerScopeStop', None))):
+                # TriggerScope: its own stop already lets the firmware finish
+                # the scan in flight and starts no further one.
+                finish = getattr(scanWorkflow, 'abort_scan_from', None)
+            if not callable(finish) or source is None:
                 self.stopRequested = False
                 return False
             try:
-                finish(
-                    source,
-                    runToken=self.__dict__.get('_acceptedScanRunToken'),
-                )
+                finish(source, runToken=runToken)
             except Exception:
                 self.stopRequested = False
                 self.__logger.error(
@@ -4090,12 +4137,122 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 return False
             return True
 
-        # A panel-requested timelapse normally has an accepted scan before its
-        # Stop control becomes available. Fail closed if that invariant is
-        # broken rather than switching REC off and truncating an unrelated
-        # writer.
+        # A timelapse normally has an accepted scan by the time it can be
+        # stopped. Fail closed if that invariant is broken rather than
+        # switching REC off and truncating an unrelated writer.
         self.stopRequested = False
         return False
+
+    def _finishCameraLapseAfterCurrentPoint(self) -> bool:
+        """A camera timelapse's graceful stop: the timepoint being captured
+        (one frame per camera, already requested) is written, no further one
+        starts; waiting between timepoints, the lapse ends now -- the same
+        end REC-off gives it then."""
+        self.stopRequested = True
+        timer = self.__dict__.get('timer')
+        self.timer = None
+        if timer is not None:
+            try:
+                timer.stop()
+            except Exception:
+                self.__logger.error('Failed to stop camera-lapse timer', exc_info=True)
+        if bool(getattr(self._master.recordingManager, 'record', False)):
+            # recordingCycleEnded follows the point's writer and, with
+            # stopRequested, schedules nothing more.
+            return True
+        self.endedRecording = True
+        self._recordingCycleTerminalHandled = False
+        self.recordingCycleEnded()
+        return True
+
+    # ------------------------------------------------------------------
+    # The common Stop (docs/gui.rst, "Stop")
+    # ------------------------------------------------------------------
+
+    def _stopUnitForMode(self):
+        return {
+            RecMode.ScanLapse: 'timepoint',
+            RecMode.CameraLapse: 'timepoint',
+            RecMode.ScanOnce: 'scan',
+        }.get(self.recMode)
+
+    def _registerStopParticipant(self):
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        RecordingController._endStopParticipant(self)
+        mode = self.recMode
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            'Recording',
+            unit=RecordingController._stopUnitForMode(self),
+            requestGraceful=lambda: self._requestRecordingGracefulStop(mode),
+            requestNow=self._requestRecordingStopNow,
+            parent=STOP_PARENT_AUTO,
+            drives=mode in (RecMode.ScanOnce, RecMode.ScanLapse),
+            alive=lambda: bool(
+                self.__dict__.get('_recordingOperationActive', False)
+                or self.__dict__.get('recording', False)),
+        )
+
+    def _endStopParticipant(self):
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            show = getattr(self._widget, 'setStopState', None)
+            if callable(show):
+                show('idle')
+
+    def _requestRecordingGracefulStop(self, mode) -> bool:
+        """Graceful per mode: a scan timelapse or camera timelapse ends after
+        its current timepoint; a Scan-once recording ends with its scan, which
+        the scan's own graceful stop lets finish. (Modes without a unit --
+        frames, time, until stop -- are stopped now by the coordinator.)"""
+        if mode == RecMode.ScanLapse:
+            return RecordingController._finishScanLapseAfterCurrentPoint(self)
+        if mode == RecMode.CameraLapse:
+            return RecordingController._finishCameraLapseAfterCurrentPoint(self)
+        if mode == RecMode.ScanOnce:
+            if self.__dict__.get('_awaitingScanSourceArm', False):
+                # Armed for a scan nobody started: nothing to finish.
+                return self._requestRecordingStopNow()
+            return True
+        return self._requestRecordingStopNow()
+
+    def _requestRecordingStopNow(self) -> bool:
+        """The recording's immediate stop: REC off, as it always was."""
+        if not self._widget.isRecButtonChecked():
+            return True     # already off: the recording is finalizing
+        self._widget.setRecButtonChecked(False)
+        return True
+
+    def _onRecStopClicked(self):
+        """The REC button clicked while recording: the common Stop. Nothing
+        registered with it (it cannot be): REC off, as always."""
+        try:
+            request_common_stop(
+                self._commChannel,
+                fallback=lambda: self._widget.setRecButtonChecked(False))
+        except Exception:
+            self.__logger.error('Stop failed', exc_info=True)
+
+    def _onCommonStopStateChanged(self):
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        show = getattr(self._widget, 'setStopState', None)
+        if not callable(show):
+            return
+        if (participant is not None and coordinator is not None
+                and participant.stopping and self._widget.isRecButtonChecked()):
+            state = coordinator.state()
+            if state.stage == STOP_GRACEFUL:
+                self.__dict__['_commonStopShown'] = True
+                show('graceful', state.buttonText())
+                return
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            show('idle')
 
     @APIExport(runOnUIThread=True)
     def setRecModeScanOnce(self) -> None:
