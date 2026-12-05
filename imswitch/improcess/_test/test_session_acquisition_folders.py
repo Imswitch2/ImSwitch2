@@ -226,3 +226,28 @@ def test_staged_timestamp_and_pending_folder_fallback(tmp_path):
     assert ProcessingSessionController._path_timestamp(stage) == 200
     stage.unlink()
     assert ProcessingSessionController._path_timestamp(stage) is None
+
+
+def test_monitor_catchup_updates_tiling_readiness_without_reopening_other_sources(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    _image(raw / 'ordinary.h5')
+    manifest = _run(raw / 'renamed acquisition')
+    session = ProcessingSession(raw, tmp_path / 'results')
+    session.refresh()
+    before = next(ds for ds in session.datasets if ds.kind == 'tiling')
+    session.set_favorite([before.id], True)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('unrelated image metadata was reopened')
+    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    assert not session.reconcile_since_refresh()
+    payload = manifest.parent / 'tile_001.ome.tiff'
+    payload.unlink()
+    assert session.reconcile_since_refresh()
+    ds = session.dataset_by_id(before.id)
+    assert ds.favorite and ds.acquisition_state == 'incomplete'
+    assert not session.reconcile_since_refresh()
+    payload.touch()
+    assert session.reconcile_since_refresh()
+    assert session.dataset_by_id(before.id).acquisition_state == 'ready'
+    assert not session.reconcile_since_refresh()

@@ -717,7 +717,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 self._watchAutoArrivals.pop(path, None)
         before_ids = {str(dataset.id) for dataset in session.datasets}
         try:
-            session.reconcile_all()
+            changed = session.reconcile_since_refresh()
         except Exception as exc:
             self._logger.exception("Could not reconcile Session while enabling Follow")
             watcher.deleteLater()
@@ -730,22 +730,24 @@ class ProcessingSessionController(ImProcessWidgetController):
             str(dataset.id) for dataset in session.datasets
             if str(dataset.id) not in before_ids
         )
-        # A known tiling may have completed while Monitor was off; its
-        # identity stays unchanged, but its displayed readiness must refresh.
-        self._render()
-        self.sigCatalogChanged.emit()
+        # Compare the complete catalog, not just IDs: metadata and saved
+        # result changes also need a refresh, while an identical catalog does not.
+        if changed:
+            self._render()
+            self.sigCatalogChanged.emit()
         # Existing entries are catalogued but are not Auto arrivals.
         if added_ids:
             self.sigDatasetsAdded.emit(added_ids)
         # Entries that are not recognizable yet need a slow retry even if
         # their root mtime remains unchanged while nested Zarr data appears.
+        known, pending = ProcessingSessionController._watch_reconcile_index(session)
         self._watchUnresolvedPaths = {
             str(path)
             for path in initial_entries
             if not self._pathBelongsToResults(path)
             and not ProcessingSessionController._is_hdf5_stage(path)
             and not str(path).lower().endswith(TERMINAL_SUFFIX)
-            and ProcessingSessionController._watch_path_needs_reconcile(self, path)
+            and (Path(path) not in known or Path(path) in pending)
         }
         for path in self._watchUnresolvedPaths:
             self._watchRetrySchedule.track(path)
@@ -872,9 +874,11 @@ class ProcessingSessionController(ImProcessWidgetController):
         session = self._session
         if session is None:
             return
-        for dataset_id in dataset_ids or ():
-            dataset = session.dataset_by_id(str(dataset_id))
-            if dataset is None or not self._dataset_uses_metadata_probe(dataset):
+        wanted = {str(dataset_id) for dataset_id in dataset_ids or ()}
+        if not wanted:
+            return
+        for dataset in session.datasets:
+            if str(dataset.id) not in wanted or not self._dataset_uses_metadata_probe(dataset):
                 continue
             progress = self._acquisitionProgress.get(str(dataset.id))
             # Verified complete acquisitions are stable historical entries.
@@ -1168,6 +1172,35 @@ class ProcessingSessionController(ImProcessWidgetController):
             return True
         except (ValueError, OSError):
             return False
+
+    @staticmethod
+    def _watch_reconcile_index(session: ProcessingSession) -> tuple[set[Path], set[Path]]:
+        """One temporary path index for the entire Monitor baseline.
+
+        Watcher paths are absolute and canonical. Include ancestors because
+        acquisition folders are watched at the directory, not manifest, level.
+        Keep failed manifest reads separate from ordinarily known sources.
+        """
+        root = Path(session.raw_root)
+        known: set[Path] = set()
+        pending: set[Path] = set()
+        sources: set[str] = set()
+        for dataset in session.datasets:
+            sources.update(ProcessingSessionController._source_paths(dataset))
+            if (getattr(dataset, "kind", "") in FOLDER_KINDS
+                    and getattr(dataset, "acquisition_state", "") == "pending"):
+                manifest = Path(dataset.primary_path)
+                if manifest.is_file():
+                    pending.add(manifest.parent.resolve())
+        for source in sources:
+            try:
+                path = Path(source).resolve()
+            except (OSError, RuntimeError):
+                continue
+            if path.is_relative_to(root):
+                known.add(path)
+                known.update(parent for parent in path.parents if parent.is_relative_to(root))
+        return known, pending
 
     def _sessionKnowsRootEntry(self, path: str) -> bool:
         """Whether ``path`` already owns any catalogued raw source.

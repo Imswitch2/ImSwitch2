@@ -939,3 +939,159 @@ def test_explicit_queue_claim_resolves_partitioned_lapse_when_detector_provenanc
     result._session_dataset_id = dataset.id
     result._session_origin = str(session.manifest_path.resolve())
     assert session.dataset_for_result(result).id == dataset.id
+
+
+def test_monitor_catchup_unchanged_opens_no_metadata_and_does_not_save(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    first = _h5_image(raw / 'first.h5')
+    _saved_reconstruction(first, tmp_path / 'results')
+    session = ProcessingSession(raw, tmp_path / 'results')
+    session.refresh()
+    before = session.datasets
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('unchanged Session was rediscovered or written')
+
+    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    from imswitch.improcess.model import processing_session as module
+    monkeypatch.setattr(module, 'read_provenance', forbidden)
+    monkeypatch.setattr(session, 'save_manifest', forbidden)
+    assert session.reconcile_since_refresh() is False
+    assert session.datasets is before
+    (raw / 'empty folder').mkdir()
+    assert session.reconcile_since_refresh() is True
+    assert raw / 'empty folder' in session.organizational_folders
+    assert session.datasets is before
+    assert session.reconcile_since_refresh() is False
+
+
+def test_monitor_catchup_only_reads_changed_sources(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    unchanged = _h5_image(raw / 'unchanged.h5')
+    changed = _h5_image(raw / 'changed.h5')
+    removed = _h5_image(raw / 'removed.h5')
+    results = tmp_path / 'results'
+    existing_result = _saved_reconstruction(unchanged, results, 'old')
+    session = ProcessingSession(raw, results)
+    session.refresh()
+    original_id = next(ds.id for ds in session.datasets if Path(ds.primary_path) == changed)
+    session.set_favorite([original_id], True)
+    session.set_auto_process_ignored([original_id], True)
+    removed.unlink()
+    with h5py.File(changed, 'a') as handle:
+        handle.create_dataset('OtherCamera', data=np.ones((4, 5), np.uint16))
+    new = _h5_image(raw / 'nested' / 'new.h5')
+    new_result = _saved_reconstruction(new, results, 'new')
+    reads = []
+    provenance_reads = []
+    original_names = DataObj.getDatasetNames
+    from imswitch.improcess.model import processing_session as module
+    original_provenance = module.read_provenance
+
+    def names(path):
+        reads.append(Path(path))
+        return original_names(path)
+
+    def provenance(path):
+        provenance_reads.append(Path(path))
+        return original_provenance(path)
+
+    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(module, 'read_provenance', provenance)
+    assert session.reconcile_since_refresh()
+    assert set(reads) == {changed, new}
+    assert provenance_reads == [new_result]
+    assert {Path(ds.primary_path) for ds in session.datasets} == {unchanged, changed, new}
+    curated = session.dataset_by_id(original_id)
+    assert curated.favorite and curated.auto_process_ignored
+    assert {Path(item.path) for ds in session.datasets for item in ds.saved_reconstructions} == {existing_result, new_result}
+    reads.clear()
+    provenance_reads.clear()
+    assert not session.reconcile_since_refresh()
+    assert not reads and not provenance_reads
+    existing_result.unlink()
+    assert session.reconcile_since_refresh()
+    assert not reads and not provenance_reads
+    assert {Path(item.path) for ds in session.datasets for item in ds.saved_reconstructions} == {new_result}
+
+
+def test_monitor_catchup_reconciles_only_affected_lapse_family(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    unrelated = _h5_image(raw / 'other.h5')
+    points = _multi_file_lapse(raw)
+    session = ProcessingSession(raw, tmp_path / 'results')
+    session.refresh()
+    lapse = next(ds for ds in session.datasets if ds.kind == 'time-lapse')
+    session.set_favorite([lapse.id], True)
+    points[0].unlink()
+    reads = []
+    original_names = DataObj.getDatasetNames
+
+    def names(path):
+        reads.append(Path(path))
+        return original_names(path)
+
+    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    assert session.reconcile_since_refresh()
+    assert set(reads) == set(points[1:])
+    refreshed = session.dataset_by_id(lapse.id)
+    assert refreshed.favorite
+    assert {Path(ref.path) for ref in refreshed.source_refs} == set(points[1:])
+    assert Path(refreshed.primary_path) == points[1]
+    assert not session.reconcile_since_refresh()
+    assert unrelated not in reads
+
+
+def test_monitor_catchup_retries_unreadable_source_without_stat_change(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    path = _h5_image(raw / 'scan.h5')
+    session = ProcessingSession(raw, tmp_path / 'results')
+    with monkeypatch.context() as m:
+        def inaccessible(*args, **kwargs):
+            raise OSError('temporary access conflict')
+        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        session.refresh()
+        assert not session.datasets
+    assert session.reconcile_since_refresh()
+    assert Path(session.datasets[0].primary_path) == path
+    assert not session.reconcile_since_refresh()
+
+
+def test_monitor_catchup_reuses_hot_path_metadata_but_associates_existing_result(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    raw.mkdir()
+    results = tmp_path / 'results'
+    scan = _h5_image(raw / 'scan.h5')
+    result = _saved_reconstruction(scan, results)
+    scan.unlink()
+    session = ProcessingSession(raw, results)
+    session.refresh()  # Result exists, but its source is absent.
+    _h5_image(scan)
+    assert session.reconcile_path(scan, reconcile_saved_results=False)
+    assert not session.datasets[0].saved_reconstructions
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('known source/result metadata reopened')
+    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    from imswitch.improcess.model import processing_session as module
+    monkeypatch.setattr(module, 'read_provenance', forbidden)
+    assert session.reconcile_since_refresh()
+    assert Path(session.datasets[0].saved_reconstructions[0].path) == result
+    assert not session.reconcile_since_refresh()
+
+
+def test_monitor_zarr_snapshot_detects_nested_metadata_not_pixel_chunks(tmp_path):
+    from imswitch.improcess.model.session_discovery_snapshot import source_stamp, zarr_details
+
+    store = tmp_path / 'recording.zarr'
+    group = store / 'scan0' / 'Camera' / 'data'
+    chunks = group / 'c'
+    chunks.mkdir(parents=True)
+    metadata = group / 'zarr.json'
+    metadata.write_text('{}')
+    paths = zarr_details(store, 'scan0/Camera')
+    first = source_stamp(store, paths)
+    (chunks / '0').write_bytes(b'pixels')
+    assert source_stamp(store, paths) == first
+    metadata.write_text('{"shape": [1, 2, 3]}')
+    assert source_stamp(store, paths) != first

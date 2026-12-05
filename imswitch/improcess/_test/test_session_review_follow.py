@@ -63,7 +63,8 @@ class _FakeWatcher:
         self.deleted = True
 
 
-def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
+@pytest.mark.parametrize("catalog_changed", [False, True])
+def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch, catalog_changed):
     import imswitch.improcess.controller.ProcessingSessionController as module
 
     _FakeWatcher.instances = []
@@ -71,13 +72,15 @@ def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
     events = []
     session = SimpleNamespace(raw_root="/tmp", results_root="/tmp/results",
                               _known_folder_boundaries=lambda: {},
-                              datasets=[SimpleNamespace(id="old")])
+                              datasets=[SimpleNamespace(id="old", primary_path="/tmp/old.zarr", source_refs=[])])
 
     def reconcile():
         events.append("reconcile")
-        session.datasets.append(SimpleNamespace(id="new-from-review"))
+        if catalog_changed:
+            session.datasets.append(SimpleNamespace(id="new-from-review", source_refs=[]))
+        return catalog_changed
 
-    session.reconcile_all = reconcile
+    session.reconcile_since_refresh = reconcile
     fake = SimpleNamespace(
         _session=session,
         _sessionMode="review",
@@ -127,7 +130,9 @@ def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch):
     assert fake._directoryWatcher.include_tiff_files  # Session Follow sees finite TIFFs.
     assert events.count("reconcile") == 1
     assert fake._watchUnresolvedPaths == {"/tmp/unreadable.h5"}
-    assert fake.sigDatasetsAdded.calls == [(('new-from-review',),)]
+    assert fake.sigDatasetsAdded.calls == ([(("new-from-review",),)] if catalog_changed else [])
+    assert events.count("render") == int(catalog_changed)
+    assert len(fake.sigCatalogChanged.calls) == int(catalog_changed)
     assert "auto-off" in events
     assert ("auto", True) not in events  # Monitor is discovery only.
     assert not fake._watchAutoArrivals  # Nothing from the baseline is backfilled.
@@ -253,3 +258,25 @@ def test_legacy_live_saving_remains_session_owned_in_review(tmp_path):
     assert not LiveModeController._root_has_processing_session(fake, str(tmp_path / "other"))
     fake._session_controller.session = None
     assert not LiveModeController._root_has_processing_session(fake, str(root))
+
+
+def test_monitor_baseline_index_includes_manifest_directory_and_pending_retry(tmp_path):
+    root = tmp_path / 'raw'
+    scan = root / 'folder' / 'scan.h5'
+    manifest = root / 'tiling' / 'tiles.json'
+    scan.parent.mkdir(parents=True)
+    manifest.parent.mkdir(parents=True)
+    scan.touch()
+    manifest.touch()
+    session = SimpleNamespace(raw_root=root, datasets=[
+        SimpleNamespace(primary_path=str(scan), source_refs=[]),
+        SimpleNamespace(kind='tiling', primary_path=str(manifest),
+                        source_refs=[], acquisition_state='pending'),
+    ])
+    known, pending = ProcessingSessionController._watch_reconcile_index(session)
+    assert {root, scan, scan.parent, manifest, manifest.parent} <= known
+    assert pending == {manifest.parent}
+    assert root / 'unknown.h5' not in known
+    manifest.unlink()
+    known, pending = ProcessingSessionController._watch_reconcile_index(session)
+    assert manifest.parent in known and not pending

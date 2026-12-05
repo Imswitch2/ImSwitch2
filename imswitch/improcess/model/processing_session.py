@@ -14,7 +14,7 @@ single-file and multi-file time-lapse metadata through ``discover_time_lapse``.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 import os
@@ -27,6 +27,9 @@ from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, walk_sources, acquisition_manifest
 from imswitch.improcess.model.lapse_source import NotATimeLapse, discover_time_lapse
 from imswitch.improcess.model.provenance_io import ProvenanceReadError, read_provenance
+from imswitch.improcess.model.session_discovery_snapshot import (
+    acquisition_family, source_stamp, zarr_details,
+)
 
 
 SESSION_FILENAME = "session.improcess.json"
@@ -288,6 +291,11 @@ class ProcessingSession:
         self.datasets: list[SessionDataset] = []
         self.organizational_folders: set[Path] = set()
         self._remembered_folder_manifests: dict[Path, Path] = {}
+        # Runtime-only baseline, never persisted in the Session manifest.
+        self._raw_snapshot: dict[Path, tuple] | None = None
+        self._result_documents: dict[Path, tuple[tuple, object]] = {}
+        self._tiling_payload_paths: dict[Path, set[Path]] = {}
+        self._result_associations_dirty = False
 
     @property
     def manifest_path(self) -> Path:
@@ -332,7 +340,13 @@ class ProcessingSession:
                 continue
             name = "tiles.json" if entry["kind"] == "tiling" else "timelapse.json"
             self._remembered_folder_manifests[root] = root / name
-        self.datasets = self._discover_raw_datasets()
+        candidates = list(self._candidate_raw_sources())
+        self._raw_snapshot = None
+        snapshot = self._try_capture_raw_snapshot(candidates)
+        self.datasets = self._discover_raw_datasets(candidates)
+        candidate_set = set(candidates)
+        self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
+                                      if path in candidate_set}
         for dataset in self.datasets:
             dataset.favorite = (
                 dataset.id in remembered_favorites
@@ -351,6 +365,141 @@ class ProcessingSession:
         )
         self._discover_saved_reconstructions()
         self.save_manifest()
+        self._raw_snapshot = self._try_complete_raw_snapshot(snapshot)
+
+    def _zarr_details_by_source(self, candidates) -> dict[Path, set[Path]]:
+        details: dict[Path, set[Path]] = {}
+        wanted = {path for path in candidates if path.suffix.lower() == ".zarr"}
+        if not wanted:
+            return details
+        for dataset in self.datasets:
+            for ref in dataset.source_refs:
+                path = Path(ref.path)
+                if path in wanted:
+                    details.setdefault(path, set()).update(zarr_details(path, ref.dataset))
+        return details
+
+    def _capture_raw_snapshot(self, candidates) -> dict[Path, tuple]:
+        details = self._zarr_details_by_source(candidates)
+        return {path: source_stamp(path, details.get(path, ()),
+                                  presence=self._tiling_payload_paths.get(path, ()))
+                for path in candidates}
+
+    def _try_capture_raw_snapshot(self, candidates) -> dict[Path, tuple] | None:
+        try:
+            return self._capture_raw_snapshot(candidates)
+        except OSError:
+            # Keep full/manual discovery's existing tolerance for an unreadable
+            # individual recording. Do not retain an incomplete baseline.
+            return None
+
+    def _complete_raw_snapshot(self, snapshot: dict[Path, tuple]) -> dict[Path, tuple]:
+        # Learn detail paths for newly discovered Zarr datasets. Never replace
+        # an already observed stamp with a later one: a write concurrent with
+        # discovery must still be visible on the next catch-up.
+        details = self._zarr_details_by_source(snapshot)
+        return {path: source_stamp(path, details.get(path, ()),
+                                   presence=self._tiling_payload_paths.get(path, ()), previous=stamp)
+                if path.suffix.lower() == ".zarr" or path.name in {"tiles.json", "timelapse.json"} else stamp
+                for path, stamp in snapshot.items()}
+
+    def _try_complete_raw_snapshot(self, snapshot) -> dict[Path, tuple] | None:
+        if snapshot is None:
+            return None
+        try:
+            return self._complete_raw_snapshot(snapshot)
+        except OSError:
+            return None
+
+    def reconcile_since_refresh(self) -> bool:
+        """Catch up after Review, reusing unchanged acquisition metadata.
+
+        Only changed physical acquisition families are rediscovered. A lapse
+        can depend on sibling names, so its entire family is the smallest safe
+        unit, including a removed member or a previously provisional TIFF.
+        Unresolved acquisitions are always eligible for another discovery.
+        Returns whether the catalog or its organizational folders changed.
+        """
+        if self._raw_snapshot is None:
+            self.reconcile_all()
+            return True
+
+        previous_folders = self.organizational_folders
+        folders: set[Path] = set()
+        candidates = list(walk_sources(self.raw_root, self.raw_root, self.results_root,
+                                       folders, known=self._known_folder_boundaries(),
+                                       strict=True))
+        current = self._capture_raw_snapshot(candidates)
+        previous = self._raw_snapshot
+        changed_paths = {path for path in current.keys() | previous.keys()
+                         if current.get(path) != previous.get(path)}
+        dirty = {acquisition_family(path) for path in changed_paths}
+        known_paths = {Path(ref.path) for ds in self.datasets if not ds.raw_deleted
+                       for ref in ds.source_refs}
+        dirty.update(acquisition_family(path) for path in current if path not in known_paths)
+        # A manifest may be published before its payloads; a failed metadata
+        # read or an incomplete payload can recover without a manifest write.
+        dirty.update(acquisition_family(Path(ds.primary_path)) for ds in self.datasets
+                     if not ds.raw_deleted and ds.kind in FOLDER_KINDS
+                     and ds.acquisition_state not in {"ready", "unsupported"})
+
+        result_stamps = self._result_snapshot(strict=True)
+        results_changed = (self._result_associations_dirty
+                           or result_stamps.keys() != self._result_documents.keys()
+                           or any(self._result_documents[path][0] != stamp
+                                  for path, stamp in result_stamps.items()))
+        # Failed result reads are not cached, and are retried on the next catch-up.
+        if not dirty and not results_changed:
+            self.organizational_folders = folders
+            return folders != previous_folders
+
+        before = self.datasets
+        previous_documents = self._result_documents
+        associations_dirty = self._result_associations_dirty
+        retained = [ds for ds in before
+                    if acquisition_family(Path(ds.primary_path)) not in dirty or ds.raw_deleted]
+        if dirty:
+            discovered = self._discover_raw_datasets(
+                path for path in candidates if acquisition_family(path) in dirty
+            )
+            previous_by_key = {ds.source_key: ds for ds in before}
+            previous_by_id = {ds.id: ds for ds in before}
+            for dataset in discovered:
+                old = previous_by_key.get(dataset.source_key) if dataset.source_key else None
+                if old is None:
+                    old = previous_by_id.get(dataset.id)
+                if old is not None:
+                    dataset.favorite = old.favorite
+                    dataset.auto_process_ignored = old.auto_process_ignored
+            discovered_ids = {ds.id for ds in discovered}
+            retained = [ds for ds in retained if ds.id not in discovered_ids]
+            retained.extend(discovered)
+        # Re-associate even unchanged results when raw membership changed.
+        # Work on copies so the before/after comparison includes result changes.
+        self.datasets = [replace(ds, saved_reconstructions=[]) for ds in retained]
+        self.datasets.sort(key=lambda ds: (ds.label.lower(), ds.id))
+        try:
+            self._discover_saved_reconstructions(result_stamps, reuse=True)
+            # Full discovery and incremental discovery may enumerate in a
+            # different order; ordering alone is not a catalog change.
+            changed = ({ds.id: ds for ds in before} != {ds.id: ds for ds in self.datasets})
+            if changed:
+                self.save_manifest()
+            else:
+                self.datasets = before
+        except Exception:
+            self.datasets = before
+            self._result_documents = previous_documents
+            self._result_associations_dirty = associations_dirty
+            raise
+        self.organizational_folders = folders
+        self._raw_snapshot = self._try_complete_raw_snapshot(current)
+        # Drop deleted manifests' payload lists; never retain an unbounded
+        # runtime cache of acquisitions removed from the Session.
+        self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
+                                      if path in current}
+        # File timestamps are displayed in Session rows even if headers match.
+        return changed or bool(changed_paths) or folders != previous_folders
 
     def _relative_source_path(self, path: str | Path) -> str:
         """Session-relative path when possible, otherwise a normalized absolute one."""
@@ -415,6 +564,7 @@ class ProcessingSession:
         return candidates
 
     def _folder_dataset(self, manifest: Path) -> SessionDataset:
+        self._tiling_payload_paths.pop(manifest, None)
         root = manifest.parent
         kind = "tiling" if manifest.name == "tiles.json" else "tiling-timelapse"
         # The directory exists before its manifest. Keep identity stable even
@@ -454,6 +604,10 @@ class ProcessingSession:
         except (ValueError, OSError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
             dataset.acquisition_detail = f"Awaiting valid manifest: {exc}"
             return dataset
+        self._tiling_payload_paths[manifest] = {
+            path for tile in index.tiles
+            for path in (tile.alignment.path, *(ref.path for ref in tile.payloads.values()))
+        }
         dataset.tile_count = len(index.tiles)
         dataset.acquisition_state = state
         dataset.acquisition_detail = detail
@@ -667,6 +821,8 @@ class ProcessingSession:
 
         entry = self._source_boundary_for_path(entry)
         candidates = self._candidate_raw_sources_for_entry(entry)
+        snapshot = (self._try_capture_raw_snapshot(candidates)
+                    if self._raw_snapshot is not None else None)
         discovered = self._discover_raw_datasets(candidates)
         # A file finalized later as T1 may initially look like an ordinary
         # single-series TIFF. Keep its already-known T0 logical lapse intact
@@ -712,16 +868,31 @@ class ProcessingSession:
             # pre-existing result to attach. Avoid rereading every historical
             # result merely because one new acquisition appeared. Explicit
             # refresh/open still performs the complete correctness reconciliation.
+            self._result_associations_dirty = True
             self.save_manifest()
+        if self._raw_snapshot is not None:
+            completed = self._try_complete_raw_snapshot(snapshot)
+            if completed is None:
+                self._raw_snapshot = None
+            else:
+                for source, stamp in completed.items():
+                    if acquisition_family(source) == (source,):
+                        self._raw_snapshot[source] = stamp
+                    else:
+                        # One physical member was inspected, not its complete
+                        # sibling family. Let catch-up settle the whole family.
+                        self._raw_snapshot.pop(source, None)
         return True
 
-    def _result_candidates(self) -> Iterable[Path]:
-        if not self.results_root.exists():
-            return []
+    def _result_candidates(self, *, strict=False) -> Iterable[Path]:
         out: list[Path] = []
         try:
             entries = sorted(self.results_root.iterdir(), key=lambda p: p.name.lower())
+        except FileNotFoundError:
+            return []
         except OSError:
+            if strict:
+                raise
             return []
         for entry in entries:
             if entry.name == SESSION_FILENAME:
@@ -744,16 +915,37 @@ class ProcessingSession:
                 descriptions.append(source)
         return descriptions
 
-    def _discover_saved_reconstructions(self) -> None:
-        for path in self._result_candidates():
+    def _result_snapshot(self, *, strict=False) -> dict[Path, tuple]:
+        stamps = {}
+        for path in self._result_candidates(strict=strict):
             try:
-                document = read_provenance(path)
-            except (ProvenanceReadError, OSError, ValueError):
-                continue
+                stamps[path] = source_stamp(path)
+            except OSError:
+                if strict:
+                    raise
+        return stamps
+
+    def _discover_saved_reconstructions(self, stamps=None, *, reuse=False) -> None:
+        stamps = self._result_snapshot() if stamps is None else stamps
+        documents = {}
+        by_source: dict[str, list[SessionDataset]] = {}
+        for dataset in self.datasets:
+            for path in {ref.normalized_path for ref in dataset.source_refs}:
+                by_source.setdefault(path, []).append(dataset)
+        for path, stamp in stamps.items():
+            cached = self._result_documents.get(path) if reuse else None
+            if cached is not None and cached[0] == stamp:
+                document = cached[1]
+            else:
+                try:
+                    document = read_provenance(path)
+                except (ProvenanceReadError, OSError, ValueError):
+                    continue
+            documents[path] = (stamp, document)
             if _result_role_from_graph(getattr(document, "graph", None)) == "inspection":
                 continue
             sources = self._source_descriptions(document)
-            dataset = self._dataset_for_sources(sources)
+            dataset = self._dataset_for_sources(sources, by_source=by_source)
             if dataset is None:
                 continue
             session_name, display_name, tooltip = self._result_presentation(path, document)
@@ -769,6 +961,8 @@ class ProcessingSession:
                 recipe_ids=recipe_ids_from_graph(graph),
                 timepoint_scope=scope_payload_from_graph(graph),
             ))
+        self._result_documents = documents
+        self._result_associations_dirty = False
 
     def reconcile_results(self, *, save_manifest: bool = True) -> None:
         """Rebuild only saved-result associations, leaving raw discovery alone."""
@@ -851,7 +1045,7 @@ class ProcessingSession:
             self.save_manifest()
         return saved
 
-    def _dataset_for_sources(self, sources: Iterable[dict]) -> SessionDataset | None:
+    def _dataset_for_sources(self, sources: Iterable[dict], *, by_source=None) -> SessionDataset | None:
         """Resolve provenance sources to one logical Session dataset.
 
         A consolidated reconstruction is Session-manageable only when *every*
@@ -870,11 +1064,11 @@ class ProcessingSession:
             saw_source = True
             path = source.get("path")
             dataset_name = source.get("dataset")
-            matches = [
-                dataset
-                for dataset in self.datasets
-                if dataset.matches_source(path, dataset_name)
-            ]
+            candidates = self.datasets if by_source is None else ()
+            if by_source is not None and path:
+                candidates = by_source.get(_norm_path(path), ())
+            matches = [dataset for dataset in candidates
+                       if dataset.matches_source(path, dataset_name)]
             # Missing sources and ambiguous sources both fail closed.
             if len(matches) != 1:
                 return None
