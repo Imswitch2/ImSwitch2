@@ -43,6 +43,13 @@ from .icons import improcessIcon
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
 
 
+def _annotationWidget(viewer):
+    """The Annotations panel, imported when first opened."""
+    from .AnnotationWidget import AnnotationWidget
+
+    return AnnotationWidget(viewer)
+
+
 class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveReconstruction = QtCore.Signal()
     sigSaveReconstructionAll = QtCore.Signal()
@@ -1520,6 +1527,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'multicolor': lambda: MulticolorWidget(viewer),
             'roi-manager': lambda: ROIManagerWidget(viewer),
             'roi-stats': lambda: ROIStatsWidget(viewer),
+            'annotations': lambda: _annotationWidget(viewer),
         }
         try:
             return factories[spec.widget_kind]
