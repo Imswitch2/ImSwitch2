@@ -156,7 +156,6 @@ Unreleased
   tooltip, and *Use the file's values*). The SMLM panel now shows the pixel
   size a run will use (**Pixel size used**), from the same function the run
   calls.
-
 - **ImProcess workflows: a parameter written in the file always wins.**  A
   MoNaLISA (or lattice) step that wrote ``pixel_size_nm: 77.0`` -- the
   default -- was silently given the input's voxel size (200 nm after a
@@ -184,7 +183,6 @@ Unreleased
   The text output now ends an auto-indexed step with ``[looped over T=2]``
   and a map or fold with ``[map over T=12]`` / ``[fold over T=12, carry
   init=… next=…]``; ``--json`` already had it.
-
 - **ImProcess: a result carries the complete metadata of the recording it
   was made from.**  A saved result had the pixel size, axes and the
   provenance of every step, but none of the recording's own attributes
@@ -204,7 +202,7 @@ Unreleased
   older ImSwitch reads the new files, but refuses one whose provenance
   exceeds its 8 MiB limit (a recording with attributes of millions of
   values).  See :ref:`improcess-saved-result-contents`.
-
+- **ImProcess Segmentation: Preview shows its layer again.** Pressing **Preview** added the preview layer and removed it at once (napari makes a new layer the active one, and the panel took that for a change of view), so nothing appeared while the summary reported a threshold and a region count; in labels mode the summary showed ``Cannot select item that is not in list`` instead. The preview now stays until the slice or the active layer really changes, or **Hide preview** is pressed.
 - **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 - **A Hamamatsu camera opened by its list index because its configured serial number was not found now says so loudly, and the file records which camera it was.** The fallback to ``cameraListIndex`` is kept (at start-up, on reconnect and in the shared reconnect of several cameras), but it can open a different physical camera than the setup describes, with its frames recorded under this detector's name. Each such detector now logs one ``WARNING`` naming the serial (and model) asked for, the camera opened instead (list index, model, serial as the driver reports them) and what to do; or, when the driver reports no camera IDs, that the serial could not be checked. Hardware status and the start-up notice list it as *connected, with a warning* (the detector stays usable; it is not a mock). The recording metadata gains ``Detector:<name>:Camera serial`` (and ``Camera list index``) for the camera actually opened, plus ``Configured serial`` and ``Serial mismatch`` when the setup names a serial number. See :doc:`devices/detectors` and :doc:`Hdf5datafile`.
 
