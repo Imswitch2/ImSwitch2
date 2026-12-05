@@ -123,6 +123,18 @@ lines are indented with tabs and others with spaces (``TabError``), so:
 * When a script fails with ``IndentationError`` or ``TabError``, the Output
   adds a line that names the line and says whether a tab is involved.
 
+**Colours.** Python keywords, strings, numbers and comments have their own
+colours, in a light or a dark set to match the window. The names ImSwitch
+gives a script are shown in a colour of their own (cyan on the dark theme,
+blue on a light one): ``api``, its modules such as ``imcontrol``, every
+function the running setup's API offers, the helpers (``getLogger``,
+``importScript``, ``getScriptDirPath``, ``waitUntil``, ``show``, ...) and
+``mainWindow`` with its functions. The list is read from the live objects
+when the Scripting tab opens, so it is exactly what this setup offers: a
+misspelled name (``api.imcontrol.setLaserValu``) or a function of a widget
+the setup does not load stays in the plain colour -- a cheap typo check
+before running.
+
 Threading model and waiting for events
 ======================================
 

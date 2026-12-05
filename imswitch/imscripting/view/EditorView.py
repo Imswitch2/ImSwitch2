@@ -26,6 +26,7 @@ class EditorView(QtWidgets.QTabWidget):
         super().__init__(*args, **kwargs)
         self.setTabsClosable(True)
         self._running = False
+        self._highlightedNames = ()
 
         self.tabCloseRequested.connect(
             lambda index: self.sigInstanceCloseClicked.emit(self.widget(index).getID())
@@ -53,9 +54,17 @@ class EditorView(QtWidgets.QTabWidget):
             lambda: self.sigStopClicked.emit(editorInstance.getID())
         )
         editorInstance.setRunning(self._running)
+        editorInstance.scintilla.setHighlightedNames(self._highlightedNames)
         self.addTab(editorInstance, name)
         self.setCurrentWidget(editorInstance)
         return editorInstance
+
+    def setHighlightedNames(self, names):
+        """ Colours ``names`` (the scripting API's) in every editor, open
+        and to come. """
+        self._highlightedNames = tuple(names)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setHighlightedNames(self._highlightedNames)
 
     def setEditorName(self, instanceID, name):
         """ Sets the title of an editor tab. """

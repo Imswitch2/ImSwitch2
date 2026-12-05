@@ -4,6 +4,7 @@ from imswitch.imcommon.model import dirtools
 from imswitch.imscripting.model import ScriptExecutor, ScriptStore, ScriptEntry, cellAt
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
 from imswitch.imscripting.model.ScriptStore import editorText
+from imswitch.imscripting.model.scriptnames import highlightNames
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.model.sourcetext import normalizeNewlines
 from imswitch.imscripting.view import guitools
@@ -44,6 +45,10 @@ class EditorController(ImScrWidgetController):
         self._widget.sigStopClicked.connect(self.stopExecution)
         self._widget.sigTextChanged.connect(self.textChanged)
         self._widget.sigInstanceCloseClicked.connect(self.instanceCloseClicked)
+
+        # The names a script can use, coloured in the editor: read from the
+        # scope itself, so they match what this setup's API offers.
+        self._widget.setHighlightedNames(highlightNames(self._scriptScope))
 
         # Basic setup
         self.newFile()

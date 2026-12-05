@@ -1,7 +1,7 @@
 """A Python code editor shared by ImScripting and ImProcess.
 
 ``PythonCodeEditor`` is QScintilla with the Python lexer (line numbers,
-indentation guides, auto-indent) when QScintilla is
+indentation guides, auto-indent, syntax colours) when QScintilla is
 installed, and a plain monospaced text box otherwise. Both expose ``text()``,
 ``setText()``, ``selectedText()`` and ``textChanged``, and the line-based
 helpers ``cursorLine()``, ``selectionFirstLine()`` and ``setCursorLine()``
@@ -12,8 +12,11 @@ Both indent the PEP 8 way, four spaces and never a tab (see
 Backspace in the indentation take a level away, Enter keeps the indentation
 and adds a level after a line ending in ``:``, and pasted text has its tabs,
 non-breaking spaces and Windows line ends cleaned and keeps its relative
-indentation.
+indentation. ``setHighlightedNames()`` colours extra names (ImScripting gives
+it the names of the scripting API; QScintilla only).
 """
+
+from typing import Iterable
 
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -36,9 +39,54 @@ QSCI_AVAILABLE = Qsci is not None
 #: Point size of the editor font.
 FONT_POINT_SIZE = 11
 
+#: A window colour darker than this lightness (0-255) means a dark theme.
+_DARK_LIGHTNESS_LIMIT = 128
+
+#: Colours by role, for a dark and a light background.
+DARK_COLOURS = {
+    'paper': '#19232D', 'default': '#DFE1E2', 'comment': '#8A9BA8',
+    'keyword': '#C792EA', 'string': '#C3E88D', 'number': '#F78C6C',
+    'definition': '#82AAFF', 'decorator': '#FFCB6B', 'operator': '#89DDFF',
+    'imswitch': '#4DD0E1', 'unclosed': '#FF5370',
+    'margin': '#202B36', 'marginText': '#7F8C98', 'caret': '#FFFFFF',
+    'selection': '#2F4A63', 'guide': '#3A4A5A', 'currentLine': '#1F2B37',
+}
+LIGHT_COLOURS = {
+    'paper': '#FFFFFF', 'default': '#1F2328', 'comment': '#6E7781',
+    'keyword': '#8250DF', 'string': '#116329', 'number': '#953800',
+    'definition': '#0550AE', 'decorator': '#7D4E00', 'operator': '#24292F',
+    'imswitch': '#0969DA', 'unclosed': '#CF222E',
+    'margin': '#F3F4F6', 'marginText': '#8C959F', 'caret': '#000000',
+    'selection': '#CDE4FA', 'guide': '#D0D7DE', 'currentLine': '#F6F8FA',
+}
+
+def isDarkTheme() -> bool:
+    """Whether code is shown on a dark background: ImSwitch's own style
+    sheet (qdarkstyle) is dark, else the application palette decides."""
+    app = QtWidgets.QApplication.instance()
+    if app is None:
+        return False
+    sheet = app.styleSheet() or ''
+    if sheet:
+        try:
+            from qdarkstyle import DarkPalette
+            if DarkPalette.COLOR_BACKGROUND_1.lower() in sheet.lower():
+                return True
+        except ImportError:
+            pass
+    window = app.palette().color(QtGui.QPalette.Window)
+    return window.lightness() < _DARK_LIGHTNESS_LIMIT
+
 
 def _fixed_font(point_size: int = FONT_POINT_SIZE) -> QtGui.QFont:
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
+    if not QtGui.QFontInfo(font).fixedPitch():
+        # Some platforms answer with a proportional font.
+        font.setFamily('monospace')
+        font.setStyleHint(QtGui.QFont.TypeWriter)
+        font.setFixedPitch(True)
+        # QScintilla takes the family by name: give it the one Qt found.
+        font.setFamily(QtGui.QFontInfo(font).family())
     font.setPointSize(point_size)
     return font
 
@@ -72,6 +120,48 @@ def _unindentWidth(column: int) -> int:
 
 if QSCI_AVAILABLE:
 
+    #: The Python lexer's keyword set for "highlighted identifiers".
+    _HIGHLIGHT_SET = 2
+
+    class _PythonLexer(Qsci.QsciLexerPython):
+        """The Python lexer with an extra word list (the second keyword
+        set, shown in the ``HighlightedIdentifier`` style)."""
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.extraWords = ''
+
+        def keywords(self, keywordSet):
+            if keywordSet == _HIGHLIGHT_SET and self.extraWords:
+                return self.extraWords
+            return super().keywords(keywordSet)
+
+    def _styles(colours):
+        """{lexer style: (colour, bold, italic)}."""
+        L = Qsci.QsciLexerPython
+        return {
+            L.Default: (colours['default'], False, False),
+            L.Identifier: (colours['default'], False, False),
+            L.Comment: (colours['comment'], False, True),
+            L.CommentBlock: (colours['comment'], False, True),
+            L.Number: (colours['number'], False, False),
+            L.DoubleQuotedString: (colours['string'], False, False),
+            L.SingleQuotedString: (colours['string'], False, False),
+            L.TripleSingleQuotedString: (colours['string'], False, False),
+            L.TripleDoubleQuotedString: (colours['string'], False, False),
+            L.DoubleQuotedFString: (colours['string'], False, False),
+            L.SingleQuotedFString: (colours['string'], False, False),
+            L.TripleSingleQuotedFString: (colours['string'], False, False),
+            L.TripleDoubleQuotedFString: (colours['string'], False, False),
+            L.UnclosedString: (colours['unclosed'], False, False),
+            L.Keyword: (colours['keyword'], True, False),
+            L.ClassName: (colours['definition'], True, False),
+            L.FunctionMethodName: (colours['definition'], False, False),
+            L.Decorator: (colours['decorator'], False, False),
+            L.Operator: (colours['operator'], False, False),
+            L.HighlightedIdentifier: (colours['imswitch'], True, False),
+        }
+
     class PythonCodeEditor(Qsci.QsciScintilla):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
@@ -95,12 +185,58 @@ if QSCI_AVAILABLE:
             self.setScrollWidth(1)
             self.setScrollWidthTracking(True)
 
-            font = _fixed_font()
+            self._lexer = _PythonLexer(self)
+            self.setLexer(self._lexer)
+            self.applyTheme(isDarkTheme())
 
-            lexer = Qsci.QsciLexerPython()
-            lexer.setFont(font)
+        # Theme and highlighting
+
+        def applyTheme(self, dark: bool) -> None:
+            """Colours for a dark or a light background."""
+            colours = DARK_COLOURS if dark else LIGHT_COLOURS
+            font = _fixed_font()
+            lexer = self._lexer
             lexer.setDefaultFont(font)
-            self.setLexer(lexer)
+            lexer.setDefaultPaper(QtGui.QColor(colours['paper']))
+            lexer.setDefaultColor(QtGui.QColor(colours['default']))
+            lexer.setFont(font, -1)
+            lexer.setPaper(QtGui.QColor(colours['paper']), -1)
+            lexer.setColor(QtGui.QColor(colours['default']), -1)
+            for style, (colour, bold, italic) in _styles(colours).items():
+                styleFont = QtGui.QFont(font)
+                styleFont.setBold(bold)
+                styleFont.setItalic(italic)
+                lexer.setFont(styleFont, style)
+                lexer.setColor(QtGui.QColor(colour), style)
+            self.setPaper(QtGui.QColor(colours['paper']))
+            self.setColor(QtGui.QColor(colours['default']))
+            self.setMarginsBackgroundColor(QtGui.QColor(colours['margin']))
+            self.setMarginsForegroundColor(QtGui.QColor(colours['marginText']))
+            self.setMarginsFont(font)
+            self.setCaretForegroundColor(QtGui.QColor(colours['caret']))
+            self.setCaretLineVisible(True)
+            self.setCaretLineBackgroundColor(QtGui.QColor(colours['currentLine']))
+            self.setSelectionBackgroundColor(QtGui.QColor(colours['selection']))
+            self.setIndentationGuidesForegroundColor(QtGui.QColor(colours['guide']))
+            self.setIndentationGuidesBackgroundColor(QtGui.QColor(colours['paper']))
+
+        def setHighlightedNames(self, names: Iterable[str]) -> None:
+            """Shows ``names`` in their own colour, wherever they appear as
+            a word (a misspelled one stays plain)."""
+            words = ' '.join(sorted({n for n in names if n and n.isidentifier()}))
+            self._lexer.extraWords = words
+            self.SendScintilla(Qsci.QsciScintilla.SCI_SETKEYWORDS,
+                               _HIGHLIGHT_SET - 1, words.encode('utf-8'))
+            self.SendScintilla(Qsci.QsciScintilla.SCI_COLOURISE, 0, -1)
+
+        def highlightedNames(self) -> str:
+            return self._lexer.extraWords
+
+        def styleAt(self, line: int, index: int) -> int:
+            """The lexer style of the character at (line, index)."""
+            self.SendScintilla(Qsci.QsciScintilla.SCI_COLOURISE, 0, -1)
+            position = self.positionFromLineIndex(line, index)
+            return self.SendScintilla(Qsci.QsciScintilla.SCI_GETSTYLEAT, position)
 
         # Keys, paste and drop
 
@@ -220,7 +356,7 @@ else:
 
     class PythonCodeEditor(QtWidgets.QPlainTextEdit):
         """The fallback: a monospaced plain text box that indents with four
-        spaces."""
+        spaces. It has no syntax colours."""
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
@@ -257,6 +393,9 @@ else:
                     break
                 block = block.next()
             return '\n'.join(lines)
+
+        def setHighlightedNames(self, names: Iterable[str]) -> None:
+            """No syntax colours without QScintilla."""
 
         def _lineBeforeCursor(self) -> str:
             cursor = self.textCursor()
@@ -328,4 +467,4 @@ else:
                 self.ensureCursorVisible()
 
 
-__all__ = ["PythonCodeEditor", "QSCI_AVAILABLE"]
+__all__ = ["PythonCodeEditor", "QSCI_AVAILABLE", "isDarkTheme"]
