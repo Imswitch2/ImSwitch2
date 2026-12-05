@@ -154,6 +154,8 @@ class ProcessingQueueController(ImProcessWidgetController):
 
     def queueSnapshot(self):
         snapshot = self.queue.view_snapshot(waiting_limit=100)
+        pending = getattr(getattr(self, "_sessionController", None), "pendingAutoArrivals", None)
+        snapshot["pending_arrivals"] = pending() if callable(pending) else ()
         snapshot["auto_enabled"] = bool(self.autoPolicy.enabled)
         snapshot["process_while_acquiring"] = bool(self._processWhileAcquiring)
         snapshot["current_progress"] = dict(self._currentProgress or {})
@@ -611,10 +613,17 @@ class ProcessingQueueController(ImProcessWidgetController):
             return
         self._finish_current(skipped=True)
 
+    def notifyPendingAutoChanged(self) -> None:
+        """Refresh the shared queue view when source admission tokens change."""
+        self._emit_changed()
+
     def removeWaiting(self, job_ids) -> int:
-        """Remove selected waiting jobs; the running job is never affected."""
-        removed = self.queue.remove_waiting(job_ids or ())
-        if not removed:
+        """Remove waiting jobs or revoke unresolved admissions, never running work."""
+        ids = tuple(job_ids or ())
+        abandon = getattr(getattr(self, "_sessionController", None), "abandonPendingAutoArrivals", None)
+        abandoned = abandon(ids) if callable(abandon) else 0
+        removed = self.queue.remove_waiting(ids)
+        if not removed and not abandoned:
             return 0
         for job in removed:
             self._cancel_waiting_auto_timepoints(job.id)
@@ -622,7 +631,7 @@ class ProcessingQueueController(ImProcessWidgetController):
         self._emit_changed()
         if not self.queue.paused:
             QtCore.QTimer.singleShot(0, self._process_next)
-        return len(removed)
+        return len(removed) + abandoned
 
     def moveWaiting(self, job_ids, direction: int) -> bool:
         """Move selected waiting jobs one position earlier/later."""

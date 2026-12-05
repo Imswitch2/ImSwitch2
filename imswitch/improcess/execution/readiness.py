@@ -43,7 +43,8 @@ def probe_tiling(source) -> Readiness:
     """A tiling is one finite source, gated by its final manifest.
 
     INVALID is terminal here only for a valid manifest that cannot prove a
-    complete run. Missing/malformed/replaced manifests are retryable. Never
+    complete run. Missing/malformed/replaced manifests and delayed payloads
+    are retryable. Never
     probe tile pixels or use the ordinary frame-reader readiness path.
     """
     from imswitch.imcommon.algorithms.tile_mosaic import inspect_dataset, manifest_fingerprint
@@ -62,6 +63,8 @@ def probe_tiling(source) -> Readiness:
             raise ValueError("Manifest changed during inspection")
     except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
         return Readiness(ReadinessState.UNKNOWN, f"Awaiting valid tiling manifest: {exc}")
+    if state == "pending":
+        return Readiness(ReadinessState.ACQUIRING, reason)
     if state != "ready":
         return Readiness(ReadinessState.INVALID, reason)
     return Readiness(ReadinessState.READY, manifest_fingerprint=fingerprint)

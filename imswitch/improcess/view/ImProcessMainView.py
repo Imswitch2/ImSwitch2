@@ -3028,9 +3028,13 @@ class BtnFrame(QtWidgets.QFrame):
                     status=str(terminal.get('status') or 'Reconstruction failed.'),
                     status_tooltip=str(terminal.get('detail') or ''),
                 )
-            elif waiting_count:
+            elif waiting_count or snapshot.get('pending_arrivals'):
+                pending_count = len(snapshot.get('pending_arrivals') or ())
+                prefix = f'{waiting_count} waiting' if waiting_count else ''
+                if pending_count:
+                    prefix = ' · '.join(filter(None, (prefix, f'{pending_count} awaiting source')))
                 self._showProgressLine(
-                    prefix=f'{waiting_count} waiting',
+                    prefix=prefix,
                     status='Paused' if paused else '',
                 )
             elif paused:

@@ -220,9 +220,15 @@ class SessionDataset:
 
     @property
     def manual_available(self) -> bool:
-        return (not self.raw_deleted and self.kind != "tiling-timelapse"
-                and (self.kind != "tiling" or (self.tile_count != 0 and self.acquisition_state in
-                     {"ready", "incomplete", "unverified"})))
+        if self.raw_deleted or self.kind == "tiling-timelapse":
+            return False
+        if self.kind != "tiling":
+            return True
+        # A parsed manifest with delayed files still supports explicit manual
+        # reconstruction subject to the existing mosaic preflight.
+        return (self.tile_count != 0 and self.acquisition_state in
+                {"ready", "incomplete", "unverified"}) or (
+                    self.acquisition_state == "pending" and bool(self.tile_count))
 
     @property
     def status(self) -> str:
@@ -296,6 +302,7 @@ class ProcessingSession:
         self._result_documents: dict[Path, tuple[tuple, object]] = {}
         self._tiling_payload_paths: dict[Path, set[Path]] = {}
         self._result_associations_dirty = False
+        self._transient_raw_families: set[tuple] = set()
 
     @property
     def manifest_path(self) -> Path:
@@ -365,6 +372,7 @@ class ProcessingSession:
         )
         self._discover_saved_reconstructions()
         self.save_manifest()
+        self._transient_raw_families.clear()
         self._raw_snapshot = self._try_complete_raw_snapshot(snapshot)
 
     def _zarr_details_by_source(self, candidates) -> dict[Path, set[Path]]:
@@ -434,6 +442,9 @@ class ProcessingSession:
         changed_paths = {path for path in current.keys() | previous.keys()
                          if current.get(path) != previous.get(path)}
         dirty = {acquisition_family(path) for path in changed_paths}
+        current_families = {acquisition_family(path) for path in current}
+        self._transient_raw_families &= current_families
+        dirty.update(self._transient_raw_families)
         known_paths = {Path(ref.path) for ds in self.datasets if not ds.raw_deleted
                        for ref in ds.source_refs}
         dirty.update(acquisition_family(path) for path in current if path not in known_paths)
@@ -459,9 +470,13 @@ class ProcessingSession:
         retained = [ds for ds in before
                     if acquisition_family(Path(ds.primary_path)) not in dirty or ds.raw_deleted]
         if dirty:
-            discovered = self._discover_raw_datasets(
-                path for path in candidates if acquisition_family(path) in dirty
+            dirty_candidates = [path for path in candidates if acquisition_family(path) in dirty]
+            discovered, failed_families = self._discover_raw_datasets(
+                dirty_candidates, include_failures=True
             )
+            failed_families &= current_families
+            self._transient_raw_families.difference_update(dirty)
+            self._transient_raw_families.update(failed_families)
             previous_by_key = {ds.source_key: ds for ds in before}
             previous_by_id = {ds.id: ds for ds in before}
             for dataset in discovered:
@@ -471,6 +486,12 @@ class ProcessingSession:
                 if old is not None:
                     dataset.favorite = old.favorite
                     dataset.auto_process_ignored = old.auto_process_ignored
+            if failed_families:
+                discovered = [ds for ds in discovered
+                              if acquisition_family(Path(ds.primary_path)) not in failed_families]
+                retained = [ds for ds in before if ds.raw_deleted
+                            or acquisition_family(Path(ds.primary_path)) not in dirty
+                            or acquisition_family(Path(ds.primary_path)) in failed_families]
             discovered_ids = {ds.id for ds in discovered}
             retained = [ds for ds in retained if ds.id not in discovered_ids]
             retained.extend(discovered)
@@ -662,13 +683,15 @@ class ProcessingSession:
                 pass
 
     def _discover_raw_datasets(
-        self, candidates: Iterable[Path] | None = None
-    ) -> list[SessionDataset]:
+        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False
+    ) -> list[SessionDataset] | tuple[list[SessionDataset], set[tuple]]:
         datasets: list[SessionDataset] = []
         seen_logical: set[str] = set()
+        failed_families: set[tuple] = set()
         candidates = list(self._candidate_raw_sources() if candidates is None else candidates)
 
         for path in candidates:
+            family = acquisition_family(path)
             if path.name in {"tiles.json", "timelapse.json"}:
                 dataset = self._folder_dataset(path)
                 if dataset.id not in seen_logical:
@@ -677,6 +700,9 @@ class ProcessingSession:
                 continue
             try:
                 names = list(DataObj.getDatasetNames(str(path)))
+            except (OSError, RuntimeError):
+                failed_families.add(family)
+                continue
             except Exception:
                 continue
             for dataset_name in names:
@@ -684,7 +710,10 @@ class ProcessingSession:
                 # and sibling names, not image pixels.
                 try:
                     lapse = discover_time_lapse(path, dataset_name)
-                except (NotATimeLapse, ValueError, RuntimeError, OSError):
+                except (NotATimeLapse, ValueError):
+                    lapse = None
+                except (RuntimeError, OSError):
+                    failed_families.add(family)
                     lapse = None
                 except Exception:
                     lapse = None
@@ -774,11 +803,14 @@ class ProcessingSession:
         # If a completed sibling already identifies the logical lapse, do
         # not display the provisional member as a second Session dataset.
         lapses = [item for item in datasets if item.kind == "time-lapse"]
-        return [
+        result = [
             item for item in datasets
             if item.kind != "scan"
             or not any(_tiff_member_of_lapse(item.primary_path, lapse) for lapse in lapses)
         ]
+        if include_failures:
+            return result, failed_families
+        return result
 
     @staticmethod
     def _path_contains(parent: Path, child: str | Path) -> bool:

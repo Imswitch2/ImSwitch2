@@ -354,6 +354,31 @@ class ProcessingSessionController(ImProcessWidgetController):
                     and (directory == Path(self._session.raw_root)
                          or directory in getattr(self._session, "organizational_folders", ())))
 
+    def pendingAutoArrivals(self) -> tuple[dict, ...]:
+        """UI projection only: unresolved arrivals have no runnable source yet."""
+        root = Path(self._session.raw_root) if self._session is not None else None
+        rows = []
+        for path in self._watchAutoArrivals:
+            source = Path(path)
+            label = str(source.relative_to(root)) if root and source.is_relative_to(root) else source.name
+            rows.append({"id": f"arrival:{path}", "label": label, "path": path})
+        return tuple(rows)
+
+    def abandonPendingAutoArrivals(self, ids) -> int:
+        """Revoke admission, not discovery; later publication remains manual-only."""
+        wanted = set(ids or ())
+        paths = [path for path in self._watchAutoArrivals if f"arrival:{path}" in wanted]
+        for path in paths:
+            self._watchAutoArrivals.pop(path, None)
+        return len(paths)
+
+    def _notify_pending_auto_changed(self) -> None:
+        getter = getattr(self, "_queue_controller", None)
+        queue = getter() if callable(getter) else None
+        notify = getattr(queue, "notifyPendingAutoChanged", None)
+        if callable(notify):
+            notify()
+
     def _auto_switch_has_pending_input(self, directory: Path) -> bool:
         """Use admitted work only; historical unfinished data never blocks a move."""
         if any(Path(path).parent == directory for path in self._watchAutoArrivals):
@@ -545,7 +570,10 @@ class ProcessingSessionController(ImProcessWidgetController):
         getattr(self, "_acquisitionProbeInFlight", set()).clear()
         self._sessionMode = "review"
         self._widget.setSessionMode("review")
+        had_arrivals = bool(self._watchAutoArrivals)
         self._watchAutoArrivals.clear()
+        if had_arrivals:
+            ProcessingSessionController._notify_pending_auto_changed(self)
         getattr(self, "_stagedHdf5Paths", set()).clear()
         self._observedStagedPublicPaths = set()
         self._reset_add_queue()
@@ -712,9 +740,13 @@ class ProcessingSessionController(ImProcessWidgetController):
         # Abandoned unresolved arrivals may have disappeared while Monitor
         # was off. Only prune after a successful complete baseline.
         present = set(initial_entries) | self._observedStagedPublicPaths
+        pruned = False
         for path in tuple(self._watchAutoArrivals):
             if path not in present:
                 self._watchAutoArrivals.pop(path, None)
+                pruned = True
+        if pruned:
+            ProcessingSessionController._notify_pending_auto_changed(self)
         before_ids = {str(dataset.id) for dataset in session.datasets}
         try:
             changed = session.reconcile_since_refresh()
@@ -1315,6 +1347,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         session = self._session
         if session is None:
             return
+        before_count = len(self._watchAutoArrivals)
         for path in paths:
             recipe = self._watchAutoArrivals.get(str(path))
             if recipe is None:
@@ -1375,6 +1408,8 @@ class ProcessingSessionController(ImProcessWidgetController):
                 if state == "discard":
                     continue
                 self.sigAutoAcquisitionsAdmitted.emit(distinct, recipe)
+        if len(self._watchAutoArrivals) != before_count:
+            ProcessingSessionController._notify_pending_auto_changed(self)
 
     @staticmethod
     def _is_hdf5_stage(path: str) -> bool:
@@ -1534,6 +1569,7 @@ class ProcessingSessionController(ImProcessWidgetController):
                 recipe = ProcessingSessionController._capture_scoped_auto_recipe(self, queue, public)
                 if recipe is not None:
                     self._watchAutoArrivals[public] = recipe
+                    ProcessingSessionController._notify_pending_auto_changed(self)
             refresh_stages = getattr(self, "_refresh_staged_hdf5", None)
             if callable(refresh_stages):
                 refresh_stages()
@@ -1564,6 +1600,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             recipe = ProcessingSessionController._capture_scoped_auto_recipe(self, queue, path)
             if recipe is not None:
                 self._watchAutoArrivals[path] = recipe
+                ProcessingSessionController._notify_pending_auto_changed(self)
         self._watchUnresolvedPaths.add(path)
         self._watchRetrySchedule.track(path)
         self._watchPendingPaths.add(path)
@@ -1629,7 +1666,8 @@ class ProcessingSessionController(ImProcessWidgetController):
             public = ProcessingSessionController._staged_public_path(path)
             if not Path(public).exists():
                 self._observedStagedPublicPaths.discard(public)
-                self._watchAutoArrivals.pop(public, None)
+                if self._watchAutoArrivals.pop(public, None) is not None:
+                    ProcessingSessionController._notify_pending_auto_changed(self)
             return  # Preserve the original Auto recipe for its published name.
         if str(path).lower().endswith(TERMINAL_SUFFIX):
             return
@@ -1637,7 +1675,8 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._watchAcquisitionRetryPaths.discard(str(path))
         self._watchRetrySchedule.discard(str(path))
         self._syncWatchRetryTimer()
-        self._watchAutoArrivals.pop(str(path), None)
+        if self._watchAutoArrivals.pop(str(path), None) is not None:
+            ProcessingSessionController._notify_pending_auto_changed(self)
         # A removed physical member may belong to a logical lapse spanning
         # siblings.  Let the complete reconciler settle that safely.
         self._watchNeedsFullReconcile = True
@@ -1665,7 +1704,8 @@ class ProcessingSessionController(ImProcessWidgetController):
                     if not Path(path).exists():
                         self._watchUnresolvedPaths.discard(path)
                         self._watchRetrySchedule.discard(path)
-                        self._watchAutoArrivals.pop(path, None)
+                        if self._watchAutoArrivals.pop(path, None) is not None:
+                            ProcessingSessionController._notify_pending_auto_changed(self)
                     elif not ProcessingSessionController._watch_path_needs_reconcile(self, path):
                         self._watchUnresolvedPaths.discard(path)
                         self._watchRetrySchedule.discard(path)
@@ -2275,6 +2315,8 @@ class ProcessingSessionController(ImProcessWidgetController):
             status = {"pending": "Awaiting manifest", "incomplete": "Incomplete",
                       "unverified": "Completion unverified", "unsupported": "Not supported yet"}.get(
                           dataset.acquisition_state, "— No result")
+            if dataset.acquisition_state == "pending" and getattr(dataset, "tile_count", None):
+                status = "Awaiting payloads"
             state = "acquiring" if dataset.acquisition_state == "pending" else "raw"
         elif acquisition is not None and acquisition.status in {"acquiring", "incomplete"}:
             # Terminal early STOP is conveyed by the T count and tooltip;

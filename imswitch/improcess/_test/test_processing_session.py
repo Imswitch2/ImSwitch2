@@ -11,6 +11,7 @@ import pytest
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.array_result import ArrayProcessingResult
 from imswitch.improcess.model.processing_session import ProcessingSession, SessionDataset
+from imswitch.improcess.model.session_discovery_snapshot import acquisition_family
 from imswitch.improcess.model.provenance import PROVENANCE_KEY, record_reconstruction
 from imswitch.improcess.model.saved_result import load_saved_result, read_saved_result_metadata
 
@@ -1055,6 +1056,41 @@ def test_monitor_catchup_retries_unreadable_source_without_stat_change(tmp_path,
     assert session.reconcile_since_refresh()
     assert Path(session.datasets[0].primary_path) == path
     assert not session.reconcile_since_refresh()
+
+
+def test_monitor_catchup_preserves_existing_dataset_on_transient_metadata_failure(tmp_path, monkeypatch):
+    raw = tmp_path / 'raw'
+    path = _h5_image(raw / 'scan.h5')
+    session = ProcessingSession(raw, tmp_path / 'results')
+    session.refresh()
+    dataset = session.datasets[0]
+    session.set_favorite([dataset.id], True)
+    with h5py.File(path, 'a') as handle:
+        handle['data'].attrs['probe'] = 'changed'
+
+    def inaccessible(*args, **kwargs):
+        raise OSError('temporary access conflict')
+
+    with monkeypatch.context() as m:
+        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        assert session.reconcile_since_refresh()
+        preserved = session.dataset_by_id(dataset.id)
+        assert preserved is not None and preserved.favorite
+        assert session._transient_raw_families == {acquisition_family(path)}
+
+    reads = []
+    original_names = DataObj.getDatasetNames
+
+    def names(source):
+        reads.append(Path(source))
+        return original_names(source)
+
+    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    assert not session.reconcile_since_refresh()
+    assert reads == [path]
+    refreshed = session.dataset_by_id(dataset.id)
+    assert refreshed is not None and refreshed.favorite
+    assert not session._transient_raw_families
 
 
 def test_monitor_catchup_reuses_hot_path_metadata_but_associates_existing_result(tmp_path, monkeypatch):

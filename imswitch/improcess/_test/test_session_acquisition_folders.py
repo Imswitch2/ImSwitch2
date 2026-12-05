@@ -96,7 +96,8 @@ def test_pending_invalid_ready_preserves_identity_and_curation(tmp_path):
 
 
 @pytest.mark.parametrize('completed,missing,expected', [(False, False, 'incomplete'),
-    (None, False, 'unverified'), (True, True, 'incomplete')])
+    (None, False, 'unverified'), (None, True, 'incomplete'),
+    (False, True, 'incomplete'), (True, True, 'pending')])
 def test_manifest_readiness_is_not_just_readability(tmp_path, completed, missing, expected):
     raw = tmp_path / 'raw'
     manifest = _run(raw / 'renamed', completed=completed)
@@ -107,7 +108,8 @@ def test_manifest_readiness_is_not_just_readability(tmp_path, completed, missing
     ds = session.datasets[0]
     assert ds.acquisition_state == expected and ds.manual_available
     from imswitch.improcess.execution.readiness import probe_tiling, ReadinessState
-    assert probe_tiling(ds).state == ReadinessState.INVALID
+    assert probe_tiling(ds).state == (ReadinessState.ACQUIRING if expected == "pending"
+                                     else ReadinessState.INVALID)
 
 
 def test_renamed_run_missing_manifest_after_reopen_remains_atomic(tmp_path):
@@ -245,7 +247,7 @@ def test_monitor_catchup_updates_tiling_readiness_without_reopening_other_source
     payload.unlink()
     assert session.reconcile_since_refresh()
     ds = session.dataset_by_id(before.id)
-    assert ds.favorite and ds.acquisition_state == 'incomplete'
+    assert ds.favorite and ds.acquisition_state == 'pending'
     assert not session.reconcile_since_refresh()
     payload.touch()
     assert session.reconcile_since_refresh()

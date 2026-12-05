@@ -309,9 +309,13 @@ def test_scheduler_skips_pending_and_executes_ready_mosaic(tmp_path, monkeypatch
     pending.mkdir()
     poll()
     interrupted = _run(raw / 'A' / 'tiling_000002', completed=False)
-    ready = _run(raw / 'A' / 'tiling_000003', pixels=True)
+    delayed = _run(raw / 'A' / 'tiling_000003', pixels=True)
+    delayed_payload = delayed.parent / 'tile_001.ome.tiff'
+    delayed_bytes = delayed_payload.read_bytes()
+    delayed_payload.unlink()
+    ready = _run(raw / 'A' / 'tiling_000004', pixels=True)
     poll()
-    assert len(queue.queue.waiting) == 3
+    assert len(queue.queue.waiting) == 4
     queue._closing = False
     queue._offlineThread = None
     queue._clear_readiness = lambda _: None
@@ -323,7 +327,7 @@ def test_scheduler_skips_pending_and_executes_ready_mosaic(tmp_path, monkeypatch
     def offline(job, source, reconstructor, **kwargs):
         data = open_tiling_source(source.primary_path)
         assert kwargs['ready_manifest_fingerprint'] == data.sourceFingerprint
-        assert Path(source.primary_path) == ready
+        assert Path(source.primary_path) == (ready if not outputs else delayed)
         result = run_reconstruction(reconstructor, data, {
             'refine': False, 'blend': True, 'max_shift_px': None, 'project': False}).result
         outputs.append(result.data)
@@ -337,8 +341,13 @@ def test_scheduler_skips_pending_and_executes_ready_mosaic(tmp_path, monkeypatch
     assert len(outputs) == 1
     np.testing.assert_allclose(outputs[0][:, :8], 10)
     np.testing.assert_allclose(outputs[0][:, 8:], 11)
-    assert len(queue.queue.waiting) == 1
+    assert len(queue.queue.waiting) == 2
     assert Path(session.dataset_by_id(queue.queue.waiting[0].dataset_id).primary_path).parent == pending
+    delayed_payload.write_bytes(delayed_bytes)
+    queue._readinessDue.clear()
+    QC._process_next(queue)
+    assert len(outputs) == 2 and len(queue.queue.waiting) == 1
+    np.testing.assert_array_equal(outputs[0], outputs[1])
 
 
 def test_ready_manifest_replaced_before_worker_is_rejected(tmp_path, monkeypatch):
@@ -359,3 +368,93 @@ def test_ready_manifest_replaced_before_worker_is_rejected(tmp_path, monkeypatch
     QC._start_offline(queue, queue.queue.waiting[0], source, plugin,
                       ready_manifest_fingerprint=status.manifest_fingerprint)
     assert len(errors) == 1 and 'changed after Auto readiness' in errors[0]
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("abandon,disable_auto", [(False, True), (True, True), (True, False)])
+def test_unresolved_auto_arrivals_can_be_removed_before_publication(
+        tmp_path, monkeypatch, staged, abandon, disable_auto):
+    plugin = SimpleNamespace(id='monalisa', accepted_source_kinds=('image',), result_role='derived')
+    raw, session, ctl, queue, notices, poll = _monitor_harness(tmp_path, plugin, monkeypatch)
+    _bind(ctl, SC, 'pendingAutoArrivals', 'abandonPendingAutoArrivals')
+    queue._sessionController.pendingAutoArrivals = ctl.pendingAutoArrivals
+    queue._sessionController.abandonPendingAutoArrivals = ctl.abandonPendingAutoArrivals
+    queue._currentProgress = queue._lastTerminalStatus = {}
+    snapshots = []
+    queue.notifyPendingAutoChanged = lambda: snapshots.append(QC.queueSnapshot(queue))
+    queue._emit_changed = queue.notifyPendingAutoChanged
+    ctl.setAutoProcessingEnabled(True)
+    public = raw / 'A' / 'scan.h5'
+    physical = Path(str(public) + '.partial') if staged else public
+    physical.touch()
+    poll()
+    (row,) = QC.queueSnapshot(queue)['pending_arrivals']
+    assert row['path'] == str(public) and not queue.queue.waiting
+    assert snapshots[-1]['pending_arrivals'] == (row,)
+    assert ctl._auto_switch_has_pending_input(raw / 'A')
+    if abandon:
+        assert QC.removeWaiting(queue, [row['id']]) == 1
+        assert QC.removeWaiting(queue, [row['id']]) == 0
+        assert not QC.queueSnapshot(queue)['pending_arrivals']
+        assert not ctl._auto_switch_has_pending_input(raw / 'A')
+    if disable_auto:
+        ctl.setAutoProcessingEnabled(False)
+    if staged:
+        physical.unlink()
+    _image(public)
+    poll()
+    assert len(session.datasets) == 1
+    assert not QC.queueSnapshot(queue)['pending_arrivals']
+    assert len(queue.queue.waiting) == (0 if abandon else 1)
+
+
+def test_completed_tiling_waits_for_payload_without_manifest_change(tmp_path, monkeypatch):
+    plugin = SimpleNamespace(id='tiling-mosaic', accepted_source_kinds=('image','tiling-manifest'),
+                             result_role='derived')
+    raw, session, ctl, queue, notices, poll = _monitor_harness(tmp_path, plugin, monkeypatch)
+    ctl.setAutoProcessingEnabled(True)
+    manifest = _run(raw / 'A' / 'tiling_123456')
+    payload = manifest.parent / 'tile_001.ome.tiff'
+    payload.unlink()
+    poll()
+    (ds,) = session.datasets
+    (job,) = queue.queue.waiting
+    assert ds.acquisition_state == 'pending'
+    assert str(manifest.parent) in ctl._watchUnresolvedPaths
+    assert queue._probe_auto_readiness(job, ds).state == ReadinessState.ACQUIRING
+    ctl._browseDirectory = raw / 'B'
+    ctl.moveAutoToBrowseDirectory()
+    assert ctl._autoDirectory == raw / 'A'
+    payload.touch()
+    poll()  # no manifest change, so watcher does not need to see the file
+    assert session.datasets[0].acquisition_state == 'pending'
+    assert queue._probe_auto_readiness(job, ds).state == ReadinessState.ACQUIRING
+    queue._readinessDue.clear()
+    assert queue._probe_auto_readiness(job, ds).state == ReadinessState.READY
+    # Force the existing throttled discovery retry without sleeping.
+    ctl._watchRetrySchedule.due = lambda: (str(manifest.parent),)
+    ctl._retryUnresolvedPaths()
+    ctl._flushWatcherReconcile()
+    assert session.datasets[0].acquisition_state == 'ready'
+    assert str(manifest.parent) not in ctl._watchUnresolvedPaths
+    assert len(queue.queue.waiting) == 1
+    ctl.moveAutoToBrowseDirectory()
+    assert ctl._autoDirectory == raw / 'B'
+
+
+def test_pending_arrival_queue_row_is_removable_not_reorderable(qtbot):
+    from imswitch.improcess.view.ProcessingQueueFrame import ProcessingQueueFrame
+    frame = ProcessingQueueFrame()
+    qtbot.addWidget(frame)
+    row = {'id': 'arrival:/session/scan.h5', 'label': 'scan.h5', 'path': '/session/scan.h5'}
+    frame.setProcessingQueue({'pending_arrivals': (row,)})
+    item = frame.queueList.topLevelItem(0)
+    assert item.text(1) == 'AWAITING SOURCE'
+    item.setSelected(True)
+    assert frame.removeWaitingBtn.isEnabled()
+    assert not frame.moveUpBtn.isEnabled() and not frame.moveDownBtn.isEnabled()
+    frame.setProcessingQueue({'pending_arrivals': (row,)})
+    assert frame.queueList.topLevelItem(0).isSelected()
+    with qtbot.waitSignal(frame.sigRemoveWaitingRequested) as signal:
+        frame.requestRemoveSelected()
+    assert signal.args == [(row['id'],)]

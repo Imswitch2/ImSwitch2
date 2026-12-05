@@ -53,7 +53,7 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
         self.pauseResumeBtn = QtWidgets.QPushButton("Pause")
         self.skipCurrentBtn = QtWidgets.QPushButton("Skip current")
         self.removeWaitingBtn = QtWidgets.QPushButton("Remove")
-        self.removeWaitingBtn.setToolTip("Remove selected waiting job(s) from the queue")
+        self.removeWaitingBtn.setToolTip("Remove selected waiting jobs or abandon unresolved Auto arrivals")
         self.moveUpBtn = QtWidgets.QToolButton()
         self.moveUpBtn.setText("↑")
         self.moveUpBtn.setToolTip("Move selected waiting job(s) earlier")
@@ -106,10 +106,11 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
                 pass
         return label
 
-    def _selected_waiting_ids(self) -> tuple[str, ...]:
+    def _selected_waiting_ids(self, *, include_arrivals=False) -> tuple[str, ...]:
         out = []
         for item in self.queueList.selectedItems():
-            if item.data(0, QtCore.Qt.UserRole + 1) != "waiting":
+            state = item.data(0, QtCore.Qt.UserRole + 1)
+            if state != "waiting" and not (include_arrivals and state == "pending-arrival"):
                 continue
             job_id = item.data(0, QtCore.Qt.UserRole)
             if job_id:
@@ -117,7 +118,7 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
         return tuple(out)
 
     def _remove_selected_waiting(self) -> None:
-        ids = self._selected_waiting_ids()
+        ids = self._selected_waiting_ids(include_arrivals=True)
         if ids:
             self.sigRemoveWaitingRequested.emit(ids)
 
@@ -126,9 +127,11 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
         waiting = list((self._lastSnapshot or {}).get("waiting", ()) or ())
         waiting_ids = [str(getattr(job, "id", "")) for job in waiting]
         indices = [index for index, job_id in enumerate(waiting_ids) if job_id in selected]
-        has_selection = bool(indices)
-        can_up = bool(indices) and min(indices) > 0
-        can_down = bool(indices) and max(indices) < len(waiting_ids) - 1
+        removable = set(self._selected_waiting_ids(include_arrivals=True))
+        has_selection = bool(removable)
+        only_jobs = removable == selected
+        can_up = only_jobs and bool(indices) and min(indices) > 0
+        can_down = only_jobs and bool(indices) and max(indices) < len(waiting_ids) - 1
         self.removeWaitingBtn.setEnabled(has_selection)
         self.moveUpBtn.setEnabled(can_up)
         self.moveDownBtn.setEnabled(can_down)
@@ -151,7 +154,7 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
             self.sigMoveWaitingRequested.emit(ids, int(direction))
 
     def setProcessingQueue(self, snapshot: dict | None) -> None:
-        selected_ids = set(self._selected_waiting_ids())
+        selected_ids = set(self._selected_waiting_ids(include_arrivals=True))
         snapshot = dict(snapshot or {})
         self._lastSnapshot = snapshot
         self._paused = bool(snapshot.get("paused", False))
@@ -183,6 +186,16 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
             self.queueList.addTopLevelItem(item)
             if state == "waiting" and job_id in selected_ids:
                 item.setSelected(True)
+        pending_arrivals = tuple(snapshot.get("pending_arrivals", ()) or ())
+        for arrival in pending_arrivals:
+            item = QtWidgets.QTreeWidgetItem([arrival["label"], "AWAITING SOURCE", "Auto"])
+            item.setData(0, QtCore.Qt.UserRole, arrival["id"])
+            item.setData(0, QtCore.Qt.UserRole + 1, "pending-arrival")
+            item.setToolTip(0, arrival["path"])
+            item.setToolTip(1, "Awaiting readable source metadata. Remove to abandon Auto admission.")
+            self.queueList.addTopLevelItem(item)
+            if arrival["id"] in selected_ids:
+                item.setSelected(True)
         hidden = max(0, waiting_count - len(waiting))
         if hidden:
             item = QtWidgets.QTreeWidgetItem([f"… {hidden} more", "", ""])
@@ -200,10 +213,12 @@ class ProcessingQueueFrame(QtWidgets.QFrame):
                 summary += " · paused"
         else:
             summary = "Queue paused" if self._paused else "Queue idle"
+        if pending_arrivals:
+            summary += f" · {len(pending_arrivals)} awaiting source"
         self.summaryLabel.setText(summary)
 
         self.pauseResumeBtn.setText("Resume" if self._paused else "Pause")
         self.pauseResumeBtn.setEnabled(bool(current or waiting_count or self._paused))
         self.skipCurrentBtn.setEnabled(bool(current))
         self._update_waiting_actions()
-        self.sigQueueCountChanged.emit(waiting_count + (1 if current is not None else 0))
+        self.sigQueueCountChanged.emit(waiting_count + len(pending_arrivals) + (1 if current is not None else 0))
