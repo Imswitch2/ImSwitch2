@@ -20,6 +20,28 @@
         "dataclass:DeviceInfo.analogChannel: Optional[Union[str, int]]"
       ]
     },
+    "colormap": {
+      "default": null,
+      "description": "Colormap its live image starts with in the viewer: ``\"grayclip\"`` (gray with saturated pixels red; the default when ``null``), or a napari colormap name such as ``\"red\"``, ``\"magenta\"``, ``\"hot\"`` or ``\"viridis\"``. An unknown name is logged and ``\"grayclip\"`` used. Only the initial colormap: changing it in the viewer is kept.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-imswitch-kind": "string",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DetectorInfo.colormap: Optional[str]"
+      ]
+    },
+    "connectOnStartup": {
+      "default": false,
+      "description": "For a transient device: still try to connect at startup; a failure leaves it absent with the error shown, never in mock.",
+      "type": "boolean",
+      "x-imswitch-kind": "boolean",
+      "x-imswitch-source": [
+        "dataclass:DeviceInfo.connectOnStartup: bool"
+      ]
+    },
     "digitalLine": {
       "default": null,
       "description": "Line for digital communication. ``null`` if the device is analog or doesn't use NI-DAQ. If an integer is specified, it will be translated to \"Dev1/port0/line{digitalLine}\".",
@@ -70,6 +92,41 @@
       "x-imswitch-kind": "object",
       "x-imswitch-source": [
         "dataclass:DeviceInfo.managerProperties: Dict[str, Any]"
+      ]
+    },
+    "preparation": {
+      "default": null,
+      "description": "Time from the request of the device's state (the line's edge, or the command) until it is ready (a shutter fully open, a laser emitting at its set level): ``\"notRequired\"``, ``{\"durationS\": seconds}`` or ``\"unknown\"``. Absent is not zero: see the scan-program plan, §2.4.",
+      "type": [
+        "string",
+        "object",
+        "null"
+      ],
+      "x-imswitch-kind": [
+        "string",
+        "object"
+      ],
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:DeviceInfo.preparation: Optional[Union[str, Dict[str, float]]]"
+      ]
+    },
+    "transient": {
+      "default": false,
+      "description": "Declared but not required at startup: left absent (not an error, no mock) until connected from the Hardware status window or a script. For devices that are plugged in only when needed.",
+      "type": "boolean",
+      "x-imswitch-kind": "boolean",
+      "x-imswitch-source": [
+        "dataclass:DeviceInfo.transient: bool"
+      ]
+    },
+    "ttlActiveLevel": {
+      "default": "high",
+      "description": "The electrical level of the ``digitalLine`` that means *on*: ``\"high\"`` (default) or ``\"low\"`` for an inverted input. Every path that drives the line -- a scan, manual control, stopping, failure cleanup -- maps the device's logical on/off through it.",
+      "type": "string",
+      "x-imswitch-kind": "string",
+      "x-imswitch-source": [
+        "dataclass:DeviceInfo.ttlActiveLevel: str"
       ]
     }
   },

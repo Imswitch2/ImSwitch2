@@ -7,6 +7,10 @@ import numpy as np
 from qtpy import QtCore
 
 from imswitch.imcommon.model import APIExport
+from imswitch.imcontrol.model.stop_coordinator import (
+    GRACEFUL as STOP_GRACEFUL, request_common_stop, start_refusal,
+    stop_coordinator_of,
+)
 from imswitch.imcommon.algorithms.tile_mosaic import TileLink, solve_links
 from imswitch.imcommon.algorithms.detector_transform import (
     parse_detector_transform,
@@ -509,7 +513,10 @@ class TilingController(ImConWidgetController):
         )
 
         self._widget.sigStartTiling.connect(self.startTiling)
-        self._widget.sigStopTiling.connect(self.stopTiling)
+        self._widget.sigStopTiling.connect(self._onStopClicked)
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onCommonStopStateChanged)
         self._widget.sigClickOnOverview.connect(self._navigateToPixel)
         self._widget.sigTuneSegmentation.connect(self._onTuneSegmentation)
         self._widget.sigRunCellTargeting.connect(self.detectCellTargets)
@@ -528,6 +535,9 @@ class TilingController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def startTiling(self) -> None:
+        """ Starts a tiling run with the Tiling widget's settings. Does
+        nothing on a setup without a ``tiling`` section, or while a run or
+        cell targeting is busy. """
         tilingInfo = self._setupInfo.tiling
         if tilingInfo is None:
             return
@@ -546,6 +556,13 @@ class TilingController(ImConWidgetController):
                 self._logger.warning(
                     'Tiling cannot start while cell targeting owns the stage'
                 )
+            return
+        refusal = start_refusal(self._commChannel, 'Tiling')
+        if refusal:
+            # Nothing starts while the common Stop is stopping something.
+            with self._getActivityLock():
+                self._scanning = False
+            self._logger.warning(refusal)
             return
         try:
             n_tiles_x = self._widget.getNTilesX()
@@ -596,8 +613,10 @@ class TilingController(ImConWidgetController):
                 ),
                 daemon=True,
             )
+            self._registerStopParticipant()
             self._scanThread.start()
         except Exception as e:
+            self._endStopParticipant()
             with self._getActivityLock():
                 self._scanning = False
                 self._scanThread = None
@@ -611,8 +630,69 @@ class TilingController(ImConWidgetController):
 
     @APIExport()
     def stopTiling(self) -> None:
+        """ Asks the running tiling run, or cell targeting, to stop: the
+        tile being acquired is finished, no further one starts. (The common
+        Stop of every panel is ``stopAcquisition``.) """
         self._stopRequested = True
         self._cellCancelEvent().set()
+
+    # ------------------------------------------------------------------
+    # The common Stop (docs/gui.rst, "Stop")
+    # ------------------------------------------------------------------
+
+    def _onStopClicked(self) -> None:
+        """The panel's Stop: the common Stop. Cell targeting, which does
+        not take part in it, is cancelled as before."""
+        try:
+            request_common_stop(self._commChannel, fallback=self.stopTiling)
+        except Exception:
+            self._logger.error('Stop failed', exc_info=True)
+        if self.__dict__.get('_cellTargetingRunning', False):
+            self._cellCancelEvent().set()
+
+    def _registerStopParticipant(self) -> None:
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        self._endStopParticipant()
+        # Graceful: the tile being acquired -- its scan, its frame, its
+        # save -- completes, then the run ends with the tiles it has (stage
+        # back to the origin, mosaic and manifest written, completed=False).
+        # Now: the same, and the tile scan in flight is stopped now by its
+        # own participant (nested under this one), so the tile is dropped.
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            'Tiling', unit='tile',
+            requestGraceful=self._requestTilingStop,
+            requestNow=self._requestTilingStop,
+            drives=True,
+            alive=lambda: bool(self.__dict__.get('_scanning', False)),
+        )
+
+    def _requestTilingStop(self) -> bool:
+        self._stopRequested = True
+        return True
+
+    def _endStopParticipant(self) -> None:
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+
+    def _onCommonStopStateChanged(self) -> None:
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if getattr(self, '_closed', False):
+            return
+        if participant is not None and coordinator is not None and participant.stopping:
+            state = coordinator.state()
+            self.__dict__['_commonStopShown'] = True
+            if state.stage == STOP_GRACEFUL:
+                self._widget.setStopState('graceful', state.buttonText())
+            else:
+                self._widget.setStopState('stopping')
+            return
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            self._widget.setStopState('idle')
 
     def closeEvent(self) -> bool:
         """Request cancellation and wait briefly for owned workers.
@@ -671,6 +751,7 @@ class TilingController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def setTileLabel(self, label: str) -> None:
+        """ Sets the label the Tiling widget puts into the tiles' names. """
         self._widget.setLabel(label)
 
     @APIExport()
@@ -680,7 +761,25 @@ class TilingController(ImConWidgetController):
         return report.summary() if report is not None else ''
 
     @APIExport()
+    def isTilingRunning(self) -> bool:
+        """ Whether a tiling run is in progress. True from the moment
+        ``startTiling`` accepted the run until its tiles, mosaic and manifest
+        are written and the stage is back at the start, so a script can wait
+        for it: ``waitUntil(lambda: not api.imcontrol.isTilingRunning())``. """
+        with self._getActivityLock():
+            return bool(self.__dict__.get('_scanning', False))
+
+    @APIExport()
+    def getLastTilingFolder(self) -> str:
+        """ The folder the last saved tiling run was written to (it holds
+        ``tiles.json``), or an empty string when no run saved its tiles in this
+        session. A run with *Save tiles* off leaves it unchanged. """
+        return str(self.__dict__.get('_lastSaveFolder') or '')
+
+    @APIExport()
     def getStitchedImage(self) -> Optional[np.ndarray]:
+        """ Returns the stitched overview of the tiling run as an array, or
+        None before the first run. """
         if self._stitcher is None:
             return None
         return self._stitcher.get_overview()
@@ -840,6 +939,13 @@ class TilingController(ImConWidgetController):
                     (origin_xy[0] + gx * step_um, origin_xy[1] + gy * step_um),
                 )
                 frame, wasFresh = tileSource.acquire()
+                if frame is None and self._stopRequested:
+                    # Stopped now: the tile in flight was dropped on purpose.
+                    self._logger.info(
+                        f'Tiling: stopped during tile {i + 1}/{n_tiles}; it is '
+                        'not kept'
+                    )
+                    break
                 if frame is None:
                     self._logger.error(
                         'Tiling: no frame available for tile '
@@ -960,6 +1066,10 @@ class TilingController(ImConWidgetController):
                 # usable dataset rather than orphaned files.
                 self._saveMosaic(camera, saveFolder, self._canvasOriginStage())
                 dataset.extra['completed'] = bool(scan_completed)
+                # Which stage the stage_um coordinates belong to, so a script
+                # or processor can drive it back to a tile without guessing.
+                dataset.extra['xy_positioner'] = tilingInfo.xyPositioner
+                dataset.extra['xy_axes'] = [x_axis, y_axis]
                 written = dataset.write(saveFolder)
                 self._logger.info(
                     f'Tiling: saved {len(dataset.tiles)} tiles, the mosaic and '
@@ -1049,6 +1159,8 @@ class TilingController(ImConWidgetController):
                 self._scanAcqHandle = None
                 self._scanning = False
                 self._scanThread = None
+            # Ended, however: the common Stop is done with this run.
+            self._endStopParticipant()
             # Cross-thread emit — Qt's AutoConnection becomes QueuedConnection
             # because the sender (this background thread) lives in a different
             # thread than the receiver (widget on the GUI thread).  Previously
@@ -1950,9 +2062,15 @@ class TilingController(ImConWidgetController):
         startup, which is the failure this codebase already hit once with
         ``cameraPixelSizeUm``.
         """
+        try:
+            started = set(self._master.detectorsManager.getAllDeviceNames())
+        except Exception:
+            started = None      # cannot tell: offer every configured detector
         names = [
             name for name, info in self._setupInfo.detectors.items()
             if getattr(info, 'forAcquisition', False)
+            # A detector that failed to start cannot be tiled with.
+            and (started is None or name in started)
         ]
         self._widget.setDetectors(names)
         if preferredName and preferredName in names:

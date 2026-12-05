@@ -19,10 +19,11 @@ from imswitch.imcommon.model.acquisition_layout import (
     PAYLOAD_DETECTOR_FRAME_STREAM,
     iter_recorded_coordinates,
 )
+from imswitch.improcess.model.core_dims import WHOLE_INPUT
 from imswitch.improcess.model.localization_result import LocalizationResult
 from imswitch.improcess.model.localization_schema import localizations_from_columns
 from imswitch.improcess.model.param_spec import ParamField
-from imswitch.improcess.reconstructors.base import StreamingReconstructor
+from imswitch.improcess.reconstructors.base import DetectionPreview, StreamingReconstructor
 
 from .detection import detect_spots
 from .fitting import fit_spots
@@ -102,6 +103,40 @@ def source_pixel_size_nm(data_obj: Any) -> float | None:
     if abs(y_nm - x_nm) > 1e-6 * max(y_nm, x_nm):
         raise AnisotropicPixelSize(y_nm, x_nm)
     return x_nm
+
+
+def resolve_pixel_size_nm(data_obj: Any, params: dict) -> tuple[float, dict]:
+    """``(nm, how it was decided)``: the one place that decides which pixel size
+    an SMLM run localizes with. The parameter panel calls this too, so what it
+    shows is what runs.
+
+    A pixel size written in ``params`` (typed under "Enter below", or in a
+    workflow step) is used as written; where the recording declares a
+    different one, that is recorded as ``pixel_size_nm_file``. Left out, the
+    recording's own calibration is used, and a recording that declares none
+    gets 1 nm (coordinates in camera pixels), marked ``pixel_size_assumed``.
+    An anisotropic calibration is refused unless a pixel size is written.
+    """
+    manual = params.get("pixel_size_nm")
+    manual = float(manual) if manual else None
+    try:
+        recorded = source_pixel_size_nm(data_obj)
+    except AnisotropicPixelSize:
+        # A pixel size the user typed is a deliberate answer to exactly
+        # this question, so it settles it. Without one there is nothing to
+        # localize with, and guessing an axis would be the silent wrong
+        # answer this refusal exists to prevent.
+        if manual is None:
+            raise
+        return manual, {"pixel_size_source": "manual-anisotropic-source"}
+    if manual is not None:
+        calibration = {"pixel_size_source": "manual"}
+        if recorded is not None and abs(manual - recorded) > 1e-9:
+            calibration["pixel_size_nm_file"] = recorded
+        return manual, calibration
+    if recorded is not None:
+        return recorded, {"pixel_size_source": "source"}
+    return 1.0, {"pixel_size_source": "assumed", "pixel_size_assumed": True}
 
 
 def non_frame_loops(layout: Any) -> tuple:
@@ -223,6 +258,11 @@ class SmlmLocalizer(StreamingReconstructor):
 
     name = "SMLM localizer"
     id = "smlm-localizer"
+
+    #: Localizes a whole movie into one table; a table per index could not be
+    #: stacked, so it takes the whole input in one call.
+    core_dims_in = WHOLE_INPUT
+    output_kind = "localization"
     file_extensions = ["hdf5", "tiff", "tif", "zarr"]
     # Image stacks are what this localizes. Localization tables are not input
     # to it at all -- they open straight to a result, bypassing the
@@ -286,6 +326,26 @@ class SmlmLocalizer(StreamingReconstructor):
 
     def __init__(self):
         self._logger = initLogger('SmlmLocalizer')
+
+    def detection_preview(self, data_obj, displayed_image, params: dict):
+        """Candidate spots of the displayed frame (detection only, no fitting)."""
+        from .preview import compute_detection_preview
+
+        threshold = float(params.get("threshold", 500.0))
+        x, y = compute_detection_preview(
+            displayed_image,
+            threshold=threshold,
+            roi=int(params.get("roi", 7)),
+            sigma=float(params.get("sigma", 1.0)),
+        )
+        if len(x):
+            status = f"Preview: {len(x)} candidate spot(s) on the displayed frame."
+        else:
+            status = (
+                "Preview: 0 candidates \u2014 lower the net-gradient threshold "
+                f"(now {threshold:g})."
+            )
+        return DetectionPreview(x, y, status)
 
     def make_param_widget(self, parent: QtWidgets.QWidget) -> QtWidgets.QWidget:
         return SmlmParamsWidget(parent)
@@ -394,25 +454,8 @@ class SmlmLocalizer(StreamingReconstructor):
 
     @staticmethod
     def _pixel_size_nm(data_obj: "DataObj", params: dict) -> tuple[float, dict]:
-        """Prefer the source's own calibration; record which one was used."""
-        manual = params.get("pixel_size_nm")
-        manual = float(manual) if manual else None
-        try:
-            recorded = source_pixel_size_nm(data_obj)
-        except AnisotropicPixelSize:
-            # A pixel size the user typed is a deliberate answer to exactly
-            # this question, so it settles it. Without one there is nothing to
-            # localize with, and guessing an axis would be the silent wrong
-            # answer this refusal exists to prevent.
-            if manual is None:
-                raise
-            return manual, {"pixel_size_source": "manual-anisotropic-source"}
-        if recorded is not None:
-            calibration = {"pixel_size_source": "source"}
-            if manual is not None and abs(manual - recorded) > 1e-9:
-                calibration["pixel_size_nm_manual"] = manual
-            return recorded, calibration
-        return (manual or 1.0), {"pixel_size_source": "manual"}
+        """The pixel size a run uses; see :func:`resolve_pixel_size_nm`."""
+        return resolve_pixel_size_nm(data_obj, params)
 
     @staticmethod
     def _load_frames(data_obj: "DataObj") -> tuple[np.ndarray, tuple[int, int] | None]:
@@ -433,4 +476,5 @@ __all__ = [
     "iter_frames",
     "localize_stack",
     "preview_pixel_size_nm",
+    "resolve_pixel_size_nm",
 ]

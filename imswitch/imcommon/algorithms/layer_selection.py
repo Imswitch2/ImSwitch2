@@ -20,6 +20,7 @@ import numpy as np
 VIEWER_TOOLS_LAYER_NAME = "Viewer Tools"
 ROI_OVERLAY_LAYER_NAME = "ROI Manager"
 VIEWER_TOOL_POINTS_LAYER_NAME = "Viewer Tool Points"
+PSF_PREVIEW_LAYER_NAME = "PSF bead preview"
 
 #: Layers that annotate the image rather than being one. Excluded by name as
 #: well as by type, and the *Points* layer shows why the name check is not
@@ -31,6 +32,7 @@ ANNOTATION_LAYER_NAMES = (
     VIEWER_TOOLS_LAYER_NAME,
     ROI_OVERLAY_LAYER_NAME,
     VIEWER_TOOL_POINTS_LAYER_NAME,
+    PSF_PREVIEW_LAYER_NAME,
 )
 
 
@@ -43,8 +45,13 @@ def is_image_layer(layer, *, min_ndim: int = 2, exclude_names=()) -> bool:
     if layer is None or not hasattr(layer, "data"):
         return False
     name = str(getattr(layer, "name", ""))
+    # A window-mode layer (a stand-in for a napari layer) may hold lazy data,
+    # which the ndarray test would refuse; it says so itself.
+    array_like = isinstance(layer.data, np.ndarray) or (
+        getattr(layer, "is_window_layer", False) is True and hasattr(layer.data, "ndim")
+    )
     return (
-        isinstance(layer.data, np.ndarray)
+        array_like
         and layer.data.ndim >= min_ndim
         and getattr(layer, "visible", True)
         and not name.startswith("_")

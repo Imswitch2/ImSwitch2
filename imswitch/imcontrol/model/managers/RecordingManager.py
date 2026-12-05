@@ -47,7 +47,7 @@ import imswitch
 from imswitch.imcontrol.model.managers.DetectorsManager import DetectorsManager
 from imswitch.imcontrol.model.managers._acquisition_leases import LeasePurpose
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
-    ChunkKind, RawFrameUnavailableError, _queueBudgetBytes,
+    ChunkKind, RawFrameUnavailableError, _queueBudgetBytes, frame_auxiliary_of,
 )
 from imswitch.imcontrol.model.managers import recording_metadata as _ome
 from imswitch.imcommon.model.zarr_compat import (
@@ -282,6 +282,56 @@ class AsTemporaryFile(object):
         os.rename(self.tmp_path, self.path)
 
 
+def auxiliary_tiff_path(path, name):
+    """``x.ome.tif`` -> ``x_coverage.tif``: an auxiliary array's sidecar."""
+    stem = str(path)
+    for suffix in ('.ome.tiff', '.ome.tif', '.tiff', '.tif'):
+        if stem.lower().endswith(suffix):
+            stem = stem[:-len(suffix)]
+            break
+    return f'{stem}_{name}.tif'
+
+
+def _json_safe(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+def recording_auxiliary(detectorManager, detectorName):
+    """What a detector records beside its image (plan §6): ``{'attrs': {...},
+    'arrays': {name: (array, attrs)}}`` -- a trajectory's unit, reduction and
+    coverage -- or ``None``. Asked once, when its first frame is written: a
+    scan-driven detector's frame comes after its scan, complete.
+
+    ``'streams': {name: (row shape, dtype, attrs)}`` declares arrays with one
+    row per recorded frame, filled from what travels with each frame (a
+    trajectory's measurements, M6): created with the image, appended as its
+    frames are written (``writeFrameAuxiliary``)."""
+    try:
+        get = getattr(detectorManager[detectorName], 'recordingAuxiliary', None)
+        return get() if callable(get) else None
+    except Exception:
+        logger.error(f'Could not read what {detectorName} records beside its image',
+                     exc_info=True)
+        return None
+
+
+def auxiliary_stream_rows(carried, name, shape):
+    """Stream ``name``'s rows for frames that carried ``carried`` (one
+    ``{name: array}`` or ``None`` per frame): NaN for a frame without it, so
+    rows and frames stay in step."""
+    rows = np.full((len(carried), *shape), np.nan)
+    for index, item in enumerate(carried):
+        if item and name in item:
+            rows[index] = np.asarray(item[name], dtype=float).reshape(shape)
+    return rows
+
+
 class Storer(abc.ABC):
     """Base class for storing detector data to disk.
     
@@ -300,6 +350,38 @@ class Storer(abc.ABC):
         # None for legacy/fallback paths; storers that understand it (TiffStorer)
         # use it to write standard OME metadata.
         self.omeMeta: Dict[str, Any] = {}
+
+    def _stampSimulation(self, detectorName: str, attrs: Dict[str, Any] | None) -> Dict[str, Any]:
+        """``attrs`` with a note when the detector's frames are simulated.
+
+        A mock standing in for a camera that failed must never pass as real
+        data: the file says so, and why.
+        """
+        stamped = dict(attrs or {})
+        try:
+            manager = self.detectorManager[detectorName]
+            from imswitch.imcontrol.model.devices.status import (
+                DeviceConnectionState, DeviceRuntimeMode,
+            )
+            if getattr(manager, "runtimeMode", None) is not DeviceRuntimeMode.MOCK:
+                return stamped
+            fallback = getattr(manager, "connectionState", None) is DeviceConnectionState.ERROR
+            summary = getattr(manager, "connectionStatusSummary", None) or ""
+            details = getattr(manager, "connectionStatusDetails", None)
+            if details:
+                summary = f"{summary} ({details})"
+            stamped["recording:detector_simulated"] = "True"
+            stamped["recording:detector_simulation_reason"] = (
+                ("real device failed, mock fallback: " if fallback else "configured mock: ")
+                + summary).strip()
+        except Exception:
+            pass
+        return stamped
+
+    def _withSimulationAttrs(self, attrs: Dict[str, Dict[str, Any]] | None):
+        if not isinstance(attrs, dict):
+            return attrs
+        return {name: self._stampSimulation(name, values) for name, values in attrs.items()}
 
     @staticmethod
     def _layout_attrs(attrs: Dict[str, Any]) -> Dict[str, Any]:
@@ -321,6 +403,10 @@ class Storer(abc.ABC):
             # a reader its camera had produced frames the scan did not account
             # for -- the single fact this field exists to carry.
             "recording:discarded_frames",
+            "recording:pre_scan_frames_discarded",
+            # Frames from a mock must not pass as real in any format.
+            "recording:detector_simulated",
+            "recording:detector_simulation_reason",
         }
         return {
             key: value
@@ -375,7 +461,7 @@ class Storer(abc.ABC):
         attrs: Dict[str, Any] | None,
         image: Any,
     ) -> Dict[str, Any]:
-        completed = dict(attrs or {})
+        completed = self._stampSimulation(detectorName, attrs)
         array = np.asarray(image)
         actual_frames = 1 if array.ndim <= 2 else int(array.shape[0])
         completed.setdefault("recording:planned_frames", actual_frames)
@@ -386,16 +472,25 @@ class Storer(abc.ABC):
         self._set_ome_annotations(detectorName, completed)
         return completed
 
-    def noteDiscardedFrames(self, discarded: Dict[str, int]) -> None:
+    def noteDiscardedFrames(self, discarded: Dict[str, int],
+                            preScan: Optional[Dict[str, int]] = None) -> None:
         """Frames the producer received beyond the plan and did not write.
 
         Recorded per detector as ``recording:discarded_frames`` at finalize,
         so a file whose camera ran free or was pulsed more often than the
         scan declared does not look like a clean scan to a reader.
+
+        ``preScan``: for a recording that held for its scan's boundary, the
+        frames discarded before it, per detector (zeros included), recorded as
+        ``recording:pre_scan_frames_discarded``. None for any other recording,
+        which then carries no such attribute.
         """
         self._discardedFrames = {
             str(k): int(v) for k, v in (discarded or {}).items() if int(v) > 0
         }
+        self._preScanDiscarded = (
+            None if preScan is None else {str(k): int(v) for k, v in preScan.items()}
+        )
 
     def _finalize_recording_attrs(
         self,
@@ -410,6 +505,10 @@ class Storer(abc.ABC):
             attrs = dict(source.get(detectorName, {}) or {})
             actual_frames = int(max(0, currentFrames.get(detectorName, 0)))
             attrs["recording:discarded_frames"] = int(discarded.get(detectorName, 0))
+            preScan = getattr(self, "_preScanDiscarded", None)
+            if preScan is not None:
+                attrs["recording:pre_scan_frames_discarded"] = int(
+                    preScan.get(detectorName, 0))
             planned_frames = attrs.get("recording:planned_frames")
             try:
                 planned_frames = int(planned_frames) if planned_frames is not None else None
@@ -798,6 +897,27 @@ class ZarrStorer(Storer):
                     self._set_attrs(meta_group, cat_attrs, 'metadata')
 
         self._set_ngff_attrs(det_group, detectorName, dataset)
+
+        # What the detector records beside its image (a trajectory's coverage).
+        auxiliary = recording_auxiliary(self.detectorManager, detectorName)
+        if auxiliary:
+            for key, value in auxiliary['attrs'].items():
+                dataset.attrs[key] = self._zarr_attr_value(value)
+            for name, (array, arrayAttrs) in auxiliary['arrays'].items():
+                array = np.asarray(array)
+                extra = self._create_array(det_group, name, shape=array.shape,
+                                           chunks=array.shape, dtype=array.dtype)
+                extra[...] = array
+                for key, value in arrayAttrs.items():
+                    extra.attrs[key] = self._zarr_attr_value(value)
+            for name, (shape, dtype, streamAttrs) in (auxiliary.get('streams') or {}).items():
+                shape = tuple(int(n) for n in shape)
+                stream = self._create_array(det_group, name, shape=(0, *shape),
+                                            chunks=(1, *shape), dtype=np.dtype(dtype))
+                for key, value in streamAttrs.items():
+                    stream.attrs[key] = self._zarr_attr_value(value)
+                self.__dict__.setdefault('_auxStreams', {}).setdefault(
+                    detectorName, {})[name] = (stream, shape)
         imagePath = f'{groupPath}/{detectorName}' if groupPath else detectorName
         self._register_root_series(root, imagePath)
         return dataset
@@ -857,7 +977,7 @@ class ZarrStorer(Storer):
         self._stores = {}
         self._roots = {}
         self._datasets = {}
-        self._attrs = attrs
+        self._attrs = self._withSimulationAttrs(attrs)
         self._fileDests = fileDests
         self._currentFrames = {}
         self._groupPaths = {}
@@ -938,6 +1058,16 @@ class ZarrStorer(Storer):
 
         self._currentFrames[detectorName] += len(frames)
     
+    def writeFrameAuxiliary(self, detectorName, carried):
+        """Append what travelled with the frames just written to the
+        detector's declared streams, one row per frame."""
+        for name, (stream, shape) in self.__dict__.get('_auxStreams', {}).get(
+                detectorName, {}).items():
+            rows = auxiliary_stream_rows(carried, name, shape)
+            start = stream.shape[0]
+            stream.resize((start + len(rows), *shape))
+            stream[start:start + len(rows), ...] = rows
+
     def finalizeStream(self, currentFrames: Dict[str, int], filePaths: Dict[str, str],
                        recordingManager, saveMode: 'SaveMode') -> None:
         """Close Zarr stores and emit memory-recording signals when applicable."""
@@ -1316,7 +1446,7 @@ class HDF5Storer(Storer):
         self._datasets = {}
         self._fileDests = fileDests
         self._shapes = shapes
-        self._attrs = attrs
+        self._attrs = self._withSimulationAttrs(attrs)
         self._singleMultiDetectorFile = singleMultiDetectorFile
         self._singleLapseFile = singleLapseFile
         self._groupPaths = {}  # Track group paths for lapse files
@@ -1421,6 +1551,28 @@ class HDF5Storer(Storer):
             self._completeDatasets[detectorName] = det_group.create_dataset(
                 'stream_complete', shape=(1,), dtype=np.uint8
             )
+            # What the detector records beside its image (a trajectory's
+            # coverage): created here, before SWMR forbids new objects.
+            auxiliary = recording_auxiliary(self.detectorManager, detectorName)
+            if auxiliary:
+                for key, value in auxiliary['attrs'].items():
+                    dataset.attrs[key] = value
+                for name, (array, arrayAttrs) in auxiliary['arrays'].items():
+                    extra = det_group.create_dataset(name, data=np.asarray(array))
+                    for key, value in arrayAttrs.items():
+                        extra.attrs[key] = value
+                # Streams grow with the frames; created now, as SWMR allows
+                # resizing a dataset but not creating one.
+                for name, (shape, dtype, streamAttrs) in (
+                        auxiliary.get('streams') or {}).items():
+                    shape = tuple(int(n) for n in shape)
+                    stream = det_group.create_dataset(
+                        name, shape=(0, *shape), maxshape=(None, *shape),
+                        chunks=(1, *shape), dtype=np.dtype(dtype))
+                    for key, value in streamAttrs.items():
+                        stream.attrs[key] = value
+                    self.__dict__.setdefault('_auxStreams', {}).setdefault(
+                        detectorName, {})[name] = (stream, shape)
 
             # Enable SWMR mode after creating datasets and metadata
             # (SWMR forbids creating objects after swmr_mode=True)
@@ -1460,6 +1612,18 @@ class HDF5Storer(Storer):
             if self._saveMode in (SaveMode.Disk, SaveMode.DiskAndRAM):
                 self._files[detectorName].flush()
     
+    def writeFrameAuxiliary(self, detectorName, carried):
+        """Append what travelled with the frames just written to the
+        detector's declared streams, one row per frame."""
+        streams = self.__dict__.get('_auxStreams', {}).get(detectorName, {})
+        for name, (stream, shape) in streams.items():
+            rows = auxiliary_stream_rows(carried, name, shape)
+            start = stream.shape[0]
+            stream.resize(start + len(rows), axis=0)
+            stream[start:start + len(rows), ...] = rows
+        if streams and self._saveMode in (SaveMode.Disk, SaveMode.DiskAndRAM):
+            self._files[detectorName].flush()
+
     def finalizeStream(self, currentFrames, filePaths, recordingManager, saveMode):
         """Close HDF5 files and emit signals."""
         finalized_attrs = self._finalize_recording_attrs(currentFrames)
@@ -1782,7 +1946,7 @@ class TiffStorer(Storer):
         # Kept for finalize: the OME-XML embedded there carries these shared
         # attributes as a MapAnnotation (TIFF's counterpart of the HDF5/Zarr
         # attribute serialization), completed with the recording's outcome.
-        self._attrs = attrs
+        self._attrs = self._withSimulationAttrs(attrs)
         for detectorName in detectorNames:
             path = fileDests[detectorName]
             self._paths[detectorName] = path
@@ -1810,6 +1974,15 @@ class TiffStorer(Storer):
         if frames.dtype != declared:
             frames = frames.astype(declared)
 
+        if detectorName not in self._spatial:
+            # What the detector records beside its image (a trajectory's
+            # coverage): its attributes go into the OME MapAnnotation, its
+            # arrays into a sidecar TIFF each, written at finalize.
+            auxiliary = recording_auxiliary(self.detectorManager, detectorName)
+            if auxiliary:
+                attrs = self._attrs.setdefault(detectorName, {})
+                attrs.update(auxiliary['attrs'])
+                self.__dict__.setdefault('_auxiliary', {})[detectorName] = auxiliary
         self._spatial[detectorName] = tuple(
             int(s) for s in frames.shape[1:]
         )
@@ -1817,6 +1990,16 @@ class TiffStorer(Storer):
         # One contiguous (N,Y,X) series: write each 2D plane appended in place.
         for frame in frames:
             tw.write(frame, contiguous=True)
+
+    def writeFrameAuxiliary(self, detectorName, carried):
+        """Keep what travelled with the frames just written, for the
+        detector's declared streams; each is a sidecar TIFF at finalize."""
+        streams = ((self.__dict__.get('_auxiliary', {}).get(detectorName) or {})
+                   .get('streams') or {})
+        kept = self.__dict__.setdefault('_auxStreamRows', {}).setdefault(detectorName, {})
+        for name, (shape, _dtype, _attrs) in streams.items():
+            kept.setdefault(name, []).append(
+                auxiliary_stream_rows(carried, name, tuple(int(n) for n in shape)))
 
     def finalizeStream(self, currentFrames, filePaths, recordingManager, saveMode):
         """Close writers, then embed OME-XML now that the frame count is known."""
@@ -1852,6 +2035,17 @@ class TiffStorer(Storer):
                     stored_meta,
                     (getattr(self, '_attrs', None) or {}).get(detectorName))
                 tiff.tiffcomment(path, _ome.build_ome_xml(stored_meta, shape))
+                auxiliary = self.__dict__.get('_auxiliary', {}).get(detectorName) or {}
+                for name, (array, arrayAttrs) in auxiliary.get('arrays', {}).items():
+                    tiff.imwrite(auxiliary_tiff_path(path, name), np.asarray(array),
+                                 description=json.dumps(_json_safe(arrayAttrs)))
+                rows = self.__dict__.get('_auxStreamRows', {}).get(detectorName, {})
+                for name, (_shape, _dtype, streamAttrs) in (
+                        auxiliary.get('streams') or {}).items():
+                    if rows.get(name):
+                        tiff.imwrite(auxiliary_tiff_path(path, name),
+                                     np.concatenate(rows[name], axis=0),
+                                     description=json.dumps(_json_safe(streamAttrs)))
             except Exception as e:
                 errors.append((
                     f'failed to embed OME-XML for "{detectorName}" at {path}',
@@ -2048,6 +2242,7 @@ class RecordingManager(SignalInterface):
         self.__scanExpectedCompletionTime = None
         self.__scanCompletionGeneration = None
         self.__scanCompletionTime = None
+        self.__scanIdleS = 0.0
         self.__recordingWorker = None
         self.__thread = None
         self.__prepareRecordingThread()
@@ -2403,7 +2598,8 @@ class RecordingManager(SignalInterface):
                        recFrames=None, recTime=None, numCamTTL=None, stallTimeout=None,
                        recLapseTotal=1, recLapseIndex=0, scanDims=None,
                        scanStepSizes=None, recLapseIntervalS=None,
-                       recLapseScheduledTime=None, acquisitionLayouts=None):
+                       recLapseScheduledTime=None, acquisitionLayouts=None,
+                       holdUntilScanBoundary=False):
         """ Starts a recording with the specified detectors, recording mode,
         file name prefix and attributes to save to the recording per detector.
         In SpecFrames mode, recFrames (the number of frames) must be specified,
@@ -2421,6 +2617,14 @@ class RecordingManager(SignalInterface):
             acquisitionLayouts: Optional synthetic or producer-authored
                 ``{detector: AcquisitionLayout}`` mapping. Layouts are
                 canonicalized and cross-checked before a writer is opened.
+            holdUntilScanBoundary: A scan-bound recording only. The producer
+                discards every frame it reads until :meth:`markScanBoundary`
+                is called, which the scan's owner does after the detectors are
+                armed and BEFORE the scan's first trigger. Frames that reach
+                the recording between its own arming and the scan (a late
+                frame of the previous scan, a stray trigger) are then not
+                frame 0 of the file. The number discarded is written as
+                ``recording:pre_scan_frames_discarded``.
         """
 
         self.__logger.info('Starting recording')
@@ -2448,7 +2652,7 @@ class RecordingManager(SignalInterface):
                 attrs, saveFormat, singleMultiDetectorFile, singleLapseFile, recFrames,
                 recTime, numCamTTL, stallTimeout, recLapseTotal, recLapseIndex,
                 scanDims, scanStepSizes, recLapseIntervalS, recLapseScheduledTime,
-                acquisitionLayouts)
+                acquisitionLayouts, holdUntilScanBoundary)
         except BaseException:
             if getattr(self.__recordingWorker, 'acquisitionTicket', None) is not acquisitionTicket:
                 gate.release(acquisitionTicket)      # the worker never took it over
@@ -2460,7 +2664,7 @@ class RecordingManager(SignalInterface):
                                  recTime, numCamTTL, stallTimeout, recLapseTotal,
                                  recLapseIndex, scanDims, scanStepSizes,
                                  recLapseIntervalS, recLapseScheduledTime,
-                                 acquisitionLayouts):
+                                 acquisitionLayouts, holdUntilScanBoundary=False):
         detectorNames = self.__normalizeDetectorNames(detectorNames)
         acquisitionLayouts = self.__normalizeAcquisitionLayouts(
             acquisitionLayouts,
@@ -2489,6 +2693,7 @@ class RecordingManager(SignalInterface):
         self.__recordingWorker.recLapseIntervalS = recLapseIntervalS
         self.__recordingWorker.recLapseScheduledTime = recLapseScheduledTime
         self.__recordingWorker.acquisitionLayouts = acquisitionLayouts
+        self.__recordingWorker.holdUntilScanBoundary = bool(holdUntilScanBoundary)
         self.__recordingWorker.stallTimeout = stallTimeout if stallTimeout is not None else DEFAULT_STALL_TIMEOUT
 
         self.__activeDetectorNames = detectorNames
@@ -2505,6 +2710,7 @@ class RecordingManager(SignalInterface):
             self.__scanExpectedCompletionTime = None
             self.__scanCompletionGeneration = None
             self.__scanCompletionTime = None
+            self.__scanIdleS = 0.0
         self.__recordingWorker.recordingGeneration = recordingGeneration
         # Held until the worker has physically ended (its run() finally):
         # no device reconnect can overlap the recording.
@@ -2523,6 +2729,24 @@ class RecordingManager(SignalInterface):
                                         FailureKind.HARDWARE)
             raise
         return recordingGeneration
+
+    def markScanBoundary(self):
+        """The scan this recording is bound to is about to trigger its detectors.
+
+        Called by the scan's owner at the scan's own frame boundary (see
+        ``beadRecBoundary`` on the scan controllers), once, after the
+        detectors are armed and before the first trigger. Everything the
+        recording read or the detectors hold at this instant is discarded and
+        counted; from here on every frame is the scan's. Returns the number
+        discarded per detector, or None when the active recording is not
+        holding for a boundary (or has already had it: it is one-shot, so a
+        later call, e.g. for the next iteration of a repeat, cannot drop
+        frames of the scan).
+        """
+        worker = self.__dict__.get('_RecordingManager__recordingWorker')
+        if worker is None or not self.__record:
+            return None
+        return worker.releaseScanBoundary()
 
     def endRecording(self, emitSignal=True, wait=True):
         """ Ends the current recording. Unless emitSignal is false, the
@@ -2774,7 +2998,23 @@ class RecordingManager(SignalInterface):
                 return False
             self.__scanExpectedCompletionGeneration = generation
             self.__scanExpectedCompletionTime = time.time() + duration
+            # The scan's own idle stretches (a time-lapse wait, a long move):
+            # a camera it triggers has no frame in them.
+            try:
+                idle = float(scanInfoDict.get('scan_longest_idle_s') or 0.0)
+            except (TypeError, ValueError):
+                idle = 0.0
+            self.__scanIdleS = idle if np.isfinite(idle) and idle > 0 else 0.0
             return True
+
+    def scanIdleAllowance(self, generation):
+        """The longest stretch, in s, the scan of ``generation`` holds
+        without a step (0 when it declared none): a scan-triggered camera
+        may go that much longer without a frame."""
+        with self.__recordingSignalLock:
+            if self.__scanExpectedCompletionGeneration == generation:
+                return self.__scanIdleS
+            return 0.0
 
     def scanCompletionTime(self, generation):
         """Return observed or expected scan completion time for ``generation``."""
@@ -3389,7 +3629,7 @@ class WriterThread(threading.Thread):
                     self._flush_stale_batches()
                     continue
                 self._progress += 1
-                if isinstance(item, tuple) and len(item) == 3:
+                if isinstance(item, tuple) and len(item) in (3, 4):
                     # Release the producer's reservation as soon as the chunk
                     # leaves the queue: from here the frames are this thread's
                     # to batch and write.
@@ -3397,7 +3637,7 @@ class WriterThread(threading.Thread):
                         self._queuedBytes = max(
                             0, self._queuedBytes - int(item[2])
                         )
-                    item = (item[0], item[1])
+                    item = (item[0], item[1]) + tuple(item[3:])
 
                 if item is None:
                     # Sentinel. On abort, discard partial output; otherwise flush
@@ -3432,7 +3672,10 @@ class WriterThread(threading.Thread):
                         else:
                             noteDiscarded = getattr(self._storer, 'noteDiscardedFrames', None)
                             if callable(noteDiscarded):
-                                noteDiscarded(dict(self._discardedFrames))
+                                noteDiscarded(
+                                    dict(self._discardedFrames),
+                                    preScan=getattr(self, '_preScanDiscarded', None),
+                                )
                             self._phase = 'finalizing'
                             self._storer.finalizeStream(
                                 self._currentFrames,
@@ -3459,13 +3702,16 @@ class WriterThread(threading.Thread):
                 if self._abort_event.is_set():
                     continue
 
-                # Real frame item: (detectorName, frames)
-                detectorName, frames = item
+                # Real frame item: (detectorName, frames[, auxiliary])
+                detectorName, frames = item[0], item[1]
+                carried = item[2] if len(item) > 2 else None
                 
                 # Append to batch
                 if not self._batches[detectorName]:
                     self._batch_started[detectorName] = time.monotonic()
                 self._batches[detectorName].append(frames)
+                self.__dict__.setdefault('_batchAuxiliary', {}).setdefault(
+                    detectorName, []).extend(carried or [None] * len(frames))
                 self._batch_frame_counts[detectorName] += len(frames)
                 
                 # Flush batch if threshold reached
@@ -3497,6 +3743,13 @@ class WriterThread(threading.Thread):
         
         # Write batch (compression + I/O happens here, off acquisition thread)
         self._storer.writeFrames(detectorName, batch)
+        # Then what travels with those frames, in the same order.
+        carried = self.__dict__.setdefault('_batchAuxiliary', {}).pop(detectorName, [])
+        writeAuxiliary = getattr(self._storer, 'writeFrameAuxiliary', None)
+        if callable(writeAuxiliary):
+            # Every batch, carried or not: a declared stream keeps a row per
+            # frame (NaN for one that carried nothing), in step with them.
+            writeAuxiliary(detectorName, carried or [None] * len(batch))
         
         # Update counters
         self._currentFrames[detectorName] += len(batch)
@@ -3539,8 +3792,10 @@ class WriterThread(threading.Thread):
             )
         self._raise_if_failed()
     
-    def enqueue_frames(self, detectorName, frames):
-        """Enqueue frames for the writer thread.
+    def enqueue_frames(self, detectorName, frames, auxiliary=None):
+        """Enqueue frames for the writer thread. ``auxiliary``: what travels
+        with each frame (one ``{name: array}`` or ``None`` per frame), written
+        in step with it.
 
         Blocks while the queue is full (intended backpressure), but NEVER
         forever: if the writer thread has died, raises so the failure surfaces
@@ -3575,7 +3830,10 @@ class WriterThread(threading.Thread):
                 if admitted:
                     self._queuedBytes += payloadBytes
             if admitted:
-                self._queue.put((detectorName, frames, payloadBytes))
+                if auxiliary is None:
+                    self._queue.put((detectorName, frames, payloadBytes))
+                else:
+                    self._queue.put((detectorName, frames, payloadBytes, list(auxiliary)))
                 # Cover the race where the writer failed while this put was
                 # completing. finish() performs the same check for a failure
                 # that occurs after the producer's final enqueue.
@@ -3629,9 +3887,15 @@ class WriterThread(threading.Thread):
                 time.sleep(0.01)
                 continue
     
-    def noteDiscardedFrames(self, discarded: Dict[str, int]) -> None:
-        """Record how many frames the producer dropped beyond the plan."""
+    def noteDiscardedFrames(self, discarded: Dict[str, int],
+                            preScan: Optional[Dict[str, int]] = None) -> None:
+        """Record how many frames the producer dropped beyond the plan, and
+        (``preScan``, None when the recording did not hold for a scan boundary)
+        before the scan's first trigger."""
         self._discardedFrames = {k: int(v) for k, v in (discarded or {}).items() if int(v) > 0}
+        self._preScanDiscarded = (
+            None if preScan is None else {k: int(v) for k, v in preScan.items()}
+        )
 
     def finish(self):
         """Signal end of recording and wait for writer thread to complete.
@@ -3749,6 +4013,14 @@ class RecordingWorker(Worker):
         self.__recordingManager = recordingManager
         self.__logger = initLogger(self)
         self._writerThread = None
+        # A scan-bound recording discards what it reads until the scan's frame
+        # boundary (RecordingManager.markScanBoundary). The lock makes "read
+        # the detector and decide" one step, so a frame read before the
+        # boundary instant is always discarded and one read after is never.
+        self.holdUntilScanBoundary = False
+        self._boundaryLock = threading.Lock()
+        self._boundaryReleased = True
+        self._preScanDiscarded: Dict[str, int] = {}
 
     def requestWriterAbort(self):
         writerThread = self._writerThread
@@ -4087,6 +4359,17 @@ class RecordingWorker(Worker):
             return floor
         return max(floor, STALL_FRAME_INTERVALS * float(interval))
 
+    def _scanIdleAllowance(self) -> float:
+        """The scan's own longest stretch without a step, which a camera it
+        triggers spends without a frame (0 when unknown)."""
+        allowance = getattr(self.__recordingManager, 'scanIdleAllowance', None)
+        if not callable(allowance):
+            return 0.0
+        try:
+            return float(allowance(getattr(self, 'recordingGeneration', None)))
+        except Exception:
+            return 0.0
+
     def _stallReferenceTimeFor(self, detectorName, lastFrameTime):
         """Return when no-frame timing may begin, or ``None`` while scanning."""
         if (
@@ -4130,6 +4413,16 @@ class RecordingWorker(Worker):
         discardedFrames: Dict[str, int] = {}
         discardWarned: set = set()
         self.discardedFrames = discardedFrames
+        holdForBoundary = bool(
+            getattr(self, 'holdUntilScanBoundary', False)
+            and self.recMode in (RecMode.ScanOnce, RecMode.ScanLapse)
+        )
+        with self._boundaryLock:
+            self._boundaryReleased = not holdForBoundary
+            self._preScanDiscarded = (
+                {detectorName: 0 for detectorName in self.detectorNames}
+                if holdForBoundary else {}
+            )
         lastFrameTime = {detectorName: time.time() for detectorName in self.detectorNames}
         stallAllowance = {
             detectorName: self._stallAllowanceFor(detectorName)
@@ -4312,8 +4605,17 @@ class RecordingWorker(Worker):
                         continue
                     
                     # Get new frames
-                    newFrames = self._getNewFrames(detectorName)
-                    n = len(newFrames)
+                    with self._boundaryLock:
+                        newFrames = self._getNewFrames(detectorName)
+                        frameAuxiliary = list(self.__dict__.get('_newFrameAuxiliary') or ())
+                        n = len(newFrames)
+                        if n > 0 and not self._boundaryReleased:
+                            # Read before the scan's frame boundary: not the
+                            # scan's. Counted, not written.
+                            self._preScanDiscarded[detectorName] = (
+                                self._preScanDiscarded.get(detectorName, 0) + n
+                            )
+                            n = 0
                     if n > 0:
                         # Clip frames if needed for SpecFrames mode
                         if self.recMode in [
@@ -4345,10 +4647,15 @@ class RecordingWorker(Worker):
                                         f'trigger mode.'
                                     )
                                 newFrames = newFrames[:remaining]
+                                frameAuxiliary = frameAuxiliary[:remaining]
                                 n = remaining
                         
                         # Enqueue frames for writer thread (blocks if queue full, providing backpressure)
-                        writerThread.enqueue_frames(detectorName, newFrames)
+                        if any(item is not None for item in frameAuxiliary):
+                            writerThread.enqueue_frames(detectorName, newFrames,
+                                                        auxiliary=frameAuxiliary)
+                        else:
+                            writerThread.enqueue_frames(detectorName, newFrames)
                         currentFrame[detectorName] += n
                         lastFrameTime[detectorName] = time.time()  # Update watchdog timestamp
                 
@@ -4391,6 +4698,9 @@ class RecordingWorker(Worker):
 
                         elapsed = now - referenceTime
                         allowed = stallAllowance[detectorName]
+                        if (self.recMode in (RecMode.ScanOnce, RecMode.ScanLapse)
+                                and not self._isScanDrivenDetector(detectorName)):
+                            allowed += self._scanIdleAllowance()
                         if elapsed > allowed:
                             if self._isScanDrivenDetector(detectorName):
                                 message = (
@@ -4487,7 +4797,11 @@ class RecordingWorker(Worker):
                 if aborting:
                     writerThread.abort()
                 else:
-                    writerThread.noteDiscardedFrames(discardedFrames)
+                    writerThread.noteDiscardedFrames(
+                        discardedFrames,
+                        preScan=(dict(self._preScanDiscarded)
+                                 if holdForBoundary else None),
+                    )
                     writerThread.finish()
             except Exception as error:
                 cleanupErrors.append(error)
@@ -4553,6 +4867,33 @@ class RecordingWorker(Worker):
         except Exception as exc:
             self.__logger.debug(f'No memory estimate for this recording: {exc!r}')
 
+    def releaseScanBoundary(self):
+        """The scan's frame boundary (see RecordingManager.markScanBoundary).
+
+        One-shot, and atomic with the producer's reads: whatever the producer
+        has read so far, and whatever the detectors hold now, is before the
+        scan's first trigger and is discarded. Returns ``{detector: frames
+        discarded so far}``, or None when not holding.
+        """
+        with self._boundaryLock:
+            if self._boundaryReleased:
+                return None
+            for detectorName in list(getattr(self, 'detectorNames', None) or []):
+                dropped = len(self._getNewFrames(detectorName))
+                self._preScanDiscarded[detectorName] = (
+                    self._preScanDiscarded.get(detectorName, 0) + dropped
+                )
+            self._boundaryReleased = True
+            counts = dict(self._preScanDiscarded)
+        if any(counts.values()):
+            self.__logger.warning(
+                'Discarded frames that reached the recording before its scan '
+                f'started (per detector): {counts}. They are not part of the '
+                'scan; the file records the number as '
+                'recording:pre_scan_frames_discarded.'
+            )
+        return counts
+
     def _getNewFrames(self, detectorName):
         # readChunk (not getChunk): the destructive getChunk would steal
         # frames from concurrent consumers such as BeadRec — see
@@ -4560,6 +4901,9 @@ class RecordingWorker(Worker):
         newFrames = self.__recordingManager.detectorsManager[detectorName].readChunk(
             _RECORDING_CHUNK_CONSUMER
         )
+        # What travels with each frame (a trajectory's measurements), read
+        # before stacking, which keeps only the pixels.
+        self._newFrameAuxiliary = [frame_auxiliary_of(frame) for frame in newFrames]
         # Preserve native dtype: no silent promotion to float64.
         # readChunk returns List[ndarray] already in detector's native dtype.
         if len(newFrames) == 0:

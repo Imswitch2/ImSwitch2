@@ -86,8 +86,7 @@ class TriggerScopeRasterController(
         )
 
         self.scanDir = os.path.join(dirtools.UserFileDirs.Root, 'imcontrol_scans')
-        if not os.path.exists(self.scanDir):
-            os.makedirs(self.scanDir)
+        os.makedirs(self.scanDir, exist_ok=True)
 
         self.getParameters()
         self.updateSteps()
@@ -104,8 +103,10 @@ class TriggerScopeRasterController(
         self._widget.sigSaveScanClicked.connect(self.saveScan)
         self._widget.sigLoadScanClicked.connect(self.loadScan)
         self._widget.sigRunScanClicked.connect(self.runScan)
-        self._widget.sigAbortScanClicked.connect(self.abortScan)
-        self._widget.sigForceStopScanClicked.connect(self.forceStopScan)
+        # Both stages of this panel's Stop -- "Stop after scan", then "Force
+        # stop / disarm" -- are the common Stop's (docs/gui.rst, "Stop").
+        self._widget.sigAbortScanClicked.connect(self._onTriggerScopePanelStopClicked)
+        self._widget.sigForceStopScanClicked.connect(self._onTriggerScopePanelStopClicked)
         self._widget.sigSeqTimeParChanged.connect(self.plotSignalGraph)
         self._widget.sigSeqTimeParChanged.connect(self.updateScanTTLAttrs)
         self._widget.sigStageParChanged.connect(self.updateSteps)

@@ -24,6 +24,8 @@ Design reference: docs/design/plans/detector-acquisition-selection.md.
 
 import threading
 
+from imswitch.imcommon.model.gui_diagnostics import timedStep
+
 from ._acquisition_leases import LeasePurpose
 from .NidaqManager import ScanBusyError
 
@@ -69,7 +71,8 @@ class ScanIterationToken:
 
     __slots__ = ('participants', 'owner', 'generation', 'leaseHandle',
                  'resolved', 'finishing', 'pending', 'acknowledgements',
-                 'onComplete', 'timedOut', 'scanInfoDict', 'acquisitionTicket', '_lock')
+                 'onComplete', 'timedOut', 'scanInfoDict', 'acquisitionTicket',
+                 'resourceTicket', 'background', '_lock')
 
     def __init__(self, participants, *, owner=None, generation=0):
         self.participants = tuple(participants)
@@ -83,8 +86,14 @@ class ScanIterationToken:
         self.onComplete = None
         self.timedOut = False
         self.scanInfoDict = None
-        #: Acquisition-gate admission of an iteration armed without a run.
+        #: Acquisition-gate admission and waveform-output hold of an
+        #: iteration armed without a run.
         self.acquisitionTicket = None
+        self.resourceTicket = None
+        #: The finish sequence runs on a worker thread (``resolve(...,
+        #: background=True)``): every step that waits on a device is then
+        #: off the thread that asked.
+        self.background = False
         self._lock = threading.Lock()
 
     def __repr__(self):
@@ -110,6 +119,7 @@ class ScanRunToken:
         'owner', 'generation', 'releaseRequested',
         'releaseBarrierCleared', 'holdReleaseUntilFinalized', 'released',
         'releaseCallbacks', 'releaseCallbackInFlight', 'acquisitionTicket',
+        'resourceTicket',
     )
 
     def __init__(self, owner, *, generation=0):
@@ -121,8 +131,9 @@ class ScanRunToken:
         self.released = False
         self.releaseCallbacks = []
         self.releaseCallbackInFlight = False
-        #: The run's acquisition-gate admission (held until released).
+        #: The run's acquisition-gate admission and waveform-output hold.
         self.acquisitionTicket = None
+        self.resourceTicket = None
 
     def __repr__(self):
         return (f'ScanRunToken(generation={self.generation},'
@@ -151,6 +162,53 @@ def _releaseAcquisitionTicket(token):
     token.acquisitionTicket = None
     from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
     get_acquisition_gate().release(ticket)
+
+
+def _admitWaveformOutput(label):
+    """Hold ``waveform-output`` in the resource registry for a scan.
+
+    A measurement run reserves it for its whole lifetime, so a scan cannot
+    start between two calibration points; and a running scan holds it, so a
+    measurement run cannot reserve it (plan §7.5). Not re-entrant: the hold
+    is released from whichever thread ends the scan.
+    """
+    from imswitch.imcontrol.model.resources import (
+        WAVEFORM_OUTPUT,
+        ReservationExpiredError,
+        ResourceReservedError,
+        get_resource_registry,
+    )
+    try:
+        return get_resource_registry().admit(
+            WAVEFORM_OUTPUT, None, label=label, reentrant=False)
+    except (ResourceReservedError, ReservationExpiredError) as exc:
+        raise ScanBusyError(f'Waveform outputs are not available: {exc}') from None
+
+
+def _releaseResourceTicket(token):
+    ticket = getattr(token, 'resourceTicket', None)
+    if ticket is None:
+        return
+    token.resourceTicket = None
+    from imswitch.imcontrol.model.resources import get_resource_registry
+    get_resource_registry().release_ticket(ticket)
+
+
+def _admitScan(label):
+    """Both admissions a scan holds: the acquisition gate (no device reconnect
+    meanwhile) and waveform-output (no measurement run meanwhile)."""
+    gateTicket = _admitScanAcquisition(label)
+    try:
+        return gateTicket, _admitWaveformOutput(label)
+    except BaseException:
+        from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+        get_acquisition_gate().release(gateTicket)
+        raise
+
+
+def _releaseScanTickets(token):
+    _releaseAcquisitionTicket(token)
+    _releaseResourceTicket(token)
 
 
 class ScanExecutionCoordinator:
@@ -245,10 +303,11 @@ class ScanExecutionCoordinator:
                     'Another scan run is already reserved '
                     f'(generation {active.generation})'
                 )
-            ticket = _admitScanAcquisition('scan run')
+            gateTicket, resourceTicket = _admitScan('scan run')
             self._runGeneration += 1
             token = ScanRunToken(owner, generation=self._runGeneration)
-            token.acquisitionTicket = ticket
+            token.acquisitionTicket = gateTicket
+            token.resourceTicket = resourceTicket
             self._activeRunToken = token
             return token
 
@@ -324,7 +383,7 @@ class ScanExecutionCoordinator:
                     self._activeRunToken = None
                 accepted = True
         if token.released:
-            _releaseAcquisitionTicket(token)
+            _releaseScanTickets(token)
         self._runReleaseCallbacks(token, callbacks)
         return accepted
 
@@ -348,7 +407,7 @@ class ScanExecutionCoordinator:
                 return False
             token.released = True
             self._activeRunToken = None
-        _releaseAcquisitionTicket(token)
+        _releaseScanTickets(token)
         return True
 
     # ------------------------------------------------------------------ #
@@ -462,20 +521,21 @@ class ScanExecutionCoordinator:
                     'A scan iteration is still in flight or finishing '
                     f'(generation {active.generation})'
                 )
-            bareTicket = None
+            bareTickets = (None, None)
             if activeRun is None and owner is not None:
                 # Preserve safety for direct coordinator users that did not
                 # explicitly reserve first. Full controllers retain this token
                 # themselves and release it at run-level completion.
                 implicitRunToken = self.reserveRun(owner)
             elif activeRun is None:
-                # An iteration without a run is an acquisition too.
-                bareTicket = _admitScanAcquisition('scan iteration')
+                # An iteration without a run is an acquisition and drives
+                # waveform outputs too.
+                bareTickets = _admitScan('scan iteration')
             self._generation += 1
             token = ScanIterationToken(
                 participants, owner=owner, generation=self._generation
             )
-            token.acquisitionTicket = bareTicket
+            token.acquisitionTicket, token.resourceTicket = bareTickets
             token.scanInfoDict = scanInfoDict
             # Reserve global ownership before touching hardware. Another entry
             # point must not slip in while acquire() or runScan() is running.
@@ -516,7 +576,7 @@ class ScanExecutionCoordinator:
         return token
 
     def resolve(self, token, mode=FINISH_GRACEFUL, onComplete=None,
-                timeoutS=DEFAULT_FINISH_TIMEOUT_S):
+                timeoutS=DEFAULT_FINISH_TIMEOUT_S, background=False):
         """Begin finishing an iteration exactly once.
 
         Asks every participant to finish and then WAITS for their
@@ -534,6 +594,15 @@ class ScanExecutionCoordinator:
         acknowledged last. Repeat re-arm hangs off this, so the next frame
         cannot start while the previous frame's data is still being read out.
 
+        ``background=True`` is for a caller on the GUI thread whose finish
+        waits on devices (a stopped scan: detectors tear their scan threads and
+        input tasks down, then the lease release stops each detector, every
+        step to seconds on a slow driver): the participants are then asked, in
+        the same order, from one worker thread, and so are the lease release
+        and the completion that follow -- ``onComplete`` is called there, and
+        a caller that needs another thread marshals it itself, as for a
+        detector that acknowledges from its own thread.
+
         Returns True if this call started the finish, False if it was already
         started or done.
         """
@@ -543,6 +612,7 @@ class ScanExecutionCoordinator:
             if token.finishing or token.resolved:
                 return False
             token.finishing = True
+            token.background = bool(background)
             token.onComplete = onComplete
             token.pending = set(token.participants)
             token.acknowledgements = {}
@@ -564,6 +634,21 @@ class ScanExecutionCoordinator:
                 # the barrier normally.
                 self._log('Failed to schedule the scan-finish timeout')
 
+        if token.background:
+            try:
+                worker = threading.Thread(
+                    target=self._askParticipantsToFinish,
+                    args=(token, mode), name='ScanFinish', daemon=True)
+                worker.start()
+                return True
+            except Exception:
+                # No thread to ask from: ask from here, as always.
+                self._log('Could not start the scan-finish worker')
+                token.background = False
+        self._askParticipantsToFinish(token, mode)
+        return True
+
+    def _askParticipantsToFinish(self, token, mode):
         for name in tuple(token.participants):
             acknowledge = lambda n=name: self._acknowledge(token, n)
             with token._lock:
@@ -571,18 +656,19 @@ class ScanExecutionCoordinator:
                     break
                 token.acknowledgements[name] = acknowledge
             try:
-                self._detectorsManager.execOn(
-                    name,
-                    lambda detector, ack=acknowledge: detector.finishScan(
-                        mode, ack
-                    ),
-                )
+                with timedStep('scan finish', f'finishScan({mode}) of {name}',
+                               self._logger):
+                    self._detectorsManager.execOn(
+                        name,
+                        lambda detector, ack=acknowledge: detector.finishScan(
+                            mode, ack
+                        ),
+                    )
             except Exception:
                 # A manager that could not even be asked must not hold the
                 # barrier open.
                 self._log(f'finishScan({mode}) failed for detector "{name}"')
                 self._acknowledge(token, name)
-        return True
 
     def _acknowledge(self, token, detectorName):
         """Called by a participant when its end-of-scan work is done. Safe
@@ -630,6 +716,16 @@ class ScanExecutionCoordinator:
             f'{stuck}; releasing the scan lease anyway. Their final frame for '
             f'this iteration may be missing.'
         )
+        if token.background:
+            # The timer fires on the thread that armed it, the GUI thread: the
+            # release stops each detector, which it must not wait for.
+            try:
+                threading.Thread(
+                    target=self._completeToken, args=(token,),
+                    name='ScanFinishTimeout', daemon=True).start()
+                return
+            except Exception:
+                self._log('Could not start the scan-finish timeout worker')
         self._completeToken(token)
 
     def _completeToken(self, token):
@@ -644,7 +740,9 @@ class ScanExecutionCoordinator:
 
         if handle is not None:
             try:
-                self._detectorsManager.release(handle)
+                with timedStep('scan finish', 'release the scan lease '
+                               '(stop the detectors)', self._logger):
+                    self._detectorsManager.release(handle)
             except Exception:
                 self._log('Failed to release the scan detector lease')
 
@@ -676,8 +774,8 @@ class ScanExecutionCoordinator:
                     runReleaseToken = activeRun
 
         if releasedRun is not None:
-            _releaseAcquisitionTicket(releasedRun)
-        _releaseAcquisitionTicket(token)
+            _releaseScanTickets(releasedRun)
+        _releaseScanTickets(token)
         self._runReleaseCallbacks(runReleaseToken, runReleaseCallbacks)
         if onComplete is not None:
             try:

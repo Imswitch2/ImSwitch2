@@ -1,4 +1,5 @@
 import dataclasses
+import functools
 import os
 from pathlib import Path
 from typing import Any, Dict
@@ -17,6 +18,7 @@ from imswitch.imcommon.model import (
 from imswitch.imcommon.framework import Thread
 from .server.ImSwitchServer import ImSwitchServer
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
+from imswitch.imcontrol.model.resources import get_resource_registry
 from imswitch.imcontrol.view import guitools
 from . import controllers
 from .CommunicationChannel import CommunicationChannel
@@ -26,9 +28,12 @@ from .SetupModeController import SetupModeController
 from .SmartMicroscopyModeService import SmartMicroscopyModeService
 from .ShortcutManager import ShortcutManager
 from .basecontrollers import ImConWidgetControllerFactory
+from .runtime_panels import PanelService, reportStartupProblems
 
 
 _SERVER_THREAD_STOP_TIMEOUT_MS = 5000
+#: How long shutdown waits for hardware commands still in flight.
+_BUSY_BACKEND_WAIT_S = 5.0
 
 # Seconds a startup/shutdown message box waits for a person before it answers
 # itself; any key or mouse activity inside the box restarts the countdown.
@@ -69,10 +74,13 @@ class ImConMainController(MainController):
         self.__mainView.sigOpenShortcutEditor.connect(self.openShortcutEditor)
         self.__mainView.sigOpenSessionNotes.connect(self.openSessionNotes)
         self.__mainView.sigOpenConfigEditor.connect(self.openConfigEditor)
+        self.__mainView.sigOpenScanCapabilities.connect(self.openScanCapabilities)
         self.__mainView.sigOpenMemoryLimits.connect(self.openMemoryLimits)
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
         self.__mainView.recordingFolderDialog.sigSaveRequested.connect(self.saveRecordingFolder)
+        self.__mainView.sigOpenSetupFolder.connect(self.openSetupFolder)
+        self.__mainView.setupFolderDialog.sigSaveRequested.connect(self.saveSetupFolder)
         self.__mainView.sessionNotesDialog.sigNotesChanged.connect(self.setSessionNote)
 
         # The Config Studio, while it is open. One window at a time: a second
@@ -105,27 +113,31 @@ class ImConMainController(MainController):
             controllers.HardwareStatusController, self.__mainView.hardwareStatusWidget
         )
 
+        # Devices that did not start: a non-blocking notice in the window,
+        # kept in step with every reconnect.
+        self.hardwareStatusController.addRefreshListener(self._updateHardwareNotice)
+        self._updateHardwareNotice(self.__masterController.deviceSupervisor.getHardwareStatuses())
+
         self.controllers = {}
 
-        # Extra kwargs forwarded to specific controllers that need view-layer objects
-        _imageWidget = self.__mainView.widgets.get('Image')
-        _extraKwargs = {
-            # Viewer Tools' line/rectangle/intensity buttons select the Line
-            # Profile panel's modes, so it is handed the panel too.
-            'ViewerTools': {
-                'imageWidget': _imageWidget,
-                'lineProfileWidget': self.__mainView.widgets.get('LineProfile'),
-            },
-        }
-
-        for widgetKey, widget in self.__mainView.widgets.items():
-            self.controllers[widgetKey] = self.__factory.createController(
-                (getattr(controllers, f'{widgetKey}Controller')
-                if widgetKey != 'Scan' else
-                getattr(controllers, f'{widgetKey}Controller{self.__setupInfo.scan.scanWidgetType}')),
-                widget,
-                **_extraKwargs.get(widgetKey, {})
-            )
+        # One controller per panel the view built -- through the same code
+        # that adds a panel while running (runtime_panels.PanelService). A
+        # non-core panel that fails is left out and reported below.
+        self.__panels = PanelService(
+            view=self.__mainView, factory=self.__factory, setupInfo=self.__setupInfo,
+            master=self.__masterController, controllers=self.controllers,
+            activeSetupPath=self.__activeSetupPath,
+        )
+        self.__panels.buildStartupControllers()
+        #: Panels that could not be built (widgetKey -> error: their widget or
+        #: their controller). One mechanism: PanelService left them out; they
+        #: are named in the startup message (reportStartupProblems, below) and
+        #: in the hardware notice, which the device startup report feeds and
+        #: every Hardware status refresh (reconnects) updates.
+        self.failedPanels = dict(self.__panels.startupProblems())
+        if self.failedPanels:
+            self._updateHardwareNotice(
+                self.__masterController.deviceSupervisor.getHardwareStatuses())
 
         self.setupModeController = SetupModeController(self.controllers, self.__setupInfo)
         for controller in self.controllers.values():
@@ -151,11 +163,31 @@ class ImConMainController(MainController):
             widget=None,  # API-only, no widget
         )
         
+        # ReservationController exports reserve(): exclusive, owner-bound
+        # control of audited devices for scripts and measurement runs.
+        self.reservationController = self.__factory.createController(
+            controllers.ReservationController,
+            widget=None,  # API-only, no widget
+        )
+
+        # InstrumentsController exports the setup's instruments to scripts:
+        # list / connect / read, and the laser power LUT procedure.
+        # With the Instruments panel it is that panel's controller already.
+        self.instrumentsController = self.controllers.get('Instruments')
+        if self.instrumentsController is None:
+            self.instrumentsController = self.__factory.createController(
+                controllers.InstrumentsController,
+                widget=None,  # API-only, no widget
+            )
+
         # Generate API
         self.__api = None
         apiObjs = (
             list(self.controllers.values())
-            + [self.setupModeController, self.__commChannel, self.workflowFacadeController]
+            + [self.setupModeController, self.__commChannel,
+               self.workflowFacadeController, self.reservationController]
+            + ([self.instrumentsController]
+               if self.instrumentsController not in self.controllers.values() else [])
         )
         self.__api = generateAPI(
             apiObjs,
@@ -281,6 +313,15 @@ class ImConMainController(MainController):
                 self.__mainView
             )
 
+        # Panels added later (View > Add panel…) get what startup gave these.
+        self.__panels.attach(
+            setupModeController=self.setupModeController,
+            smartModeService=self.smartModeService,
+            shortcutManager=self.__shortcutManager,
+        )
+        if hasattr(self.__mainView, 'sigOpenAddPanel'):
+            self.__mainView.sigOpenAddPanel.connect(self.openAddPanel)
+
         # The panels only got their rows once their controllers ran, so the
         # dock proportions the view guessed while they were still empty are
         # re-derived here.  Before the saved layout is restored: a saved
@@ -312,6 +353,12 @@ class ImConMainController(MainController):
         # Everything is built and any saved layout has been applied: settle the
         # dock proportions once the window is actually on screen.
         self.__mainView.scheduleInitialDockLayout()
+
+        reportStartupProblems(
+            self.__mainView, self.__panels.startupProblems(),
+            lambda view, title, text: guitools.showWarning(
+                view, title, text, unattendedAfterS=_UNATTENDED_DIALOG_TIMEOUT_S),
+        )
 
         if setupInfo.pyroServerInfo.active:
             self._serverWorker = ImSwitchServer(self.__api, setupInfo)
@@ -364,6 +411,33 @@ class ImConMainController(MainController):
     @property
     def shortcutManager(self):
         return self.__shortcutManager
+
+    def _updateHardwareNotice(self, statuses):
+        from imswitch.imcontrol.model.devices import (
+            formatStartupReport, startupIssues, startupNoticeText,
+        )
+        issues = startupIssues(statuses)
+        text, detail = startupNoticeText(issues), formatStartupReport(issues)
+        panels = sorted(self.__dict__.get('failedPanels', {}))
+        if panels:
+            text = (text.rstrip('.') + '. ' if text else 'Hardware: ') + (
+                f"{len(panels)} panel{'s' if len(panels) != 1 else ''} could not start "
+                f"({', '.join(panels)}); see the log.")
+            detail = '\n'.join(filter(None, [detail] + [
+                f'{key} panel: {self.failedPanels[key]}' for key in panels]))
+        self.__mainView.setHardwareNotice(text, detail)
+
+    @property
+    def panelService(self):
+        return self.__panels
+
+    def openAddPanel(self):
+        """ View > Add panel…: the panels that can be added to this session. """
+        self.__panels.openAddPanelDialog()
+
+    def addPanel(self, key):
+        """ Add panel ``key`` to this session (see runtime_panels). """
+        return self.__panels.addPanel(key)
 
     def loadParamsFromHDF5(self):
         """ Set detector, positioner, laser etc. params from values saved in a
@@ -433,7 +507,9 @@ class ImConMainController(MainController):
 
         options, _ = configfiletools.loadOptions()
 
-        self.pickSetupController.setSetups(configfiletools.getSetupList())
+        folder = configfiletools.getSetupFilesDir(options)
+        self.pickSetupController.setFolder(folder)
+        self.pickSetupController.setSetups(configfiletools.getSetupList(folder))
         self.pickSetupController.setSelectedSetup(options.setupFileName)
         if not self.__mainView.showPickSetupDialogBlocking():
             return
@@ -446,9 +522,8 @@ class ImConMainController(MainController):
         if not proceed:
             return
 
-        options = dataclasses.replace(options, setupFileName=setupFileName)
-        configfiletools.saveOptions(options)
-        self._restartAfterShutdown()
+        configfiletools.saveSetupChoice(setupFileName)
+        self._restartAfterShutdown(setupChosen=True)
 
     def saveWidgetState(self):
         """Save widget states to a JSON file selected by the user."""
@@ -654,6 +729,103 @@ class ImConMainController(MainController):
         dialog.setStatus('')
         dialog.accept()
 
+    def openScanCapabilities(self):
+        """ Show what this setup's scan engines can do. Built afresh each
+        time: a board that had not answered may have since. """
+        from imswitch.imcontrol.model.managers.scan_engines.capability_report import (
+            setup_capabilities,
+        )
+        engines = getattr(self.__masterController, 'scanEngines', None)
+        if engines is None:
+            text = 'This setup has no scan engines.'
+        else:
+            # A board that had not answered is asked again: it may have since
+            # (it is not running -- it has never answered).
+            for engine in engines.engines.values():
+                if getattr(engine, 'unanswered', None) and callable(
+                        getattr(engine, 'connect', None)):
+                    try:
+                        engine.connect()
+                    except Exception as e:
+                        self.__logger.warning(f'{engine.name} was asked again and did not '
+                                              f'answer: {e}')
+            try:
+                text = setup_capabilities(engines, self.__setupInfo).text()
+            except Exception as e:
+                self.__logger.error(f'Failed to report what this setup can scan: {e}',
+                                    exc_info=True)
+                text = f'The report could not be made:\n{e}'
+        self.__mainView.scanCapabilitiesDialog.setReport(text)
+        self.__mainView.showScanCapabilitiesDialog()
+    def openSetupFolder(self):
+        """Show the setup-folder editor, seeded with the folder and setup in use."""
+        options, _ = configfiletools.loadOptions()
+        dialog = self.__mainView.setupFolderDialog
+        dialog.setValues(configfiletools.getSetupFilesDir(options), options.setupFileName)
+        self.__mainView.showSetupFolderDialog()
+
+    def saveSetupFolder(self, values):
+        """Take setups from another folder: save it and the setup chosen from
+        it, then restart, as Pick hardware setup does.
+
+        A restart, not a switch in place: the running session keeps writing
+        laser presets and ROIs into the setup file it loaded, and only a new
+        start makes the new folder's setup the one it runs and writes. A
+        folder that cannot be one, or that holds no setup to start with,
+        keeps the dialog open with the reason.
+        """
+        from imswitch.imcontrol.model import setupfolder
+
+        dialog = self.__mainView.setupFolderDialog
+        try:
+            folder = dirtools.checkedFolderPath(values.get('setupFolder'))
+        except ValueError as e:
+            dialog.setStatus(str(e))
+            return
+        setupFileName = str(values.get('setupFileName') or '')
+        if not setupFileName or not os.path.isfile(setupfolder.setupFilePath(folder, setupFileName)):
+            dialog.setStatus(
+                'This folder holds no setup file for ImSwitch to start with. Put one'
+                ' there first, e.g. with Save As… in the Config Studio (Hardware >'
+                ' Edit hardware configuration…).'
+            )
+            return
+
+        options, _ = configfiletools.loadOptions()
+        setting = setupfolder.setupFolderSetting(folder)
+        if (setting == getattr(options, 'setupFolder', '')
+                and setupFileName == options.setupFileName):
+            dialog.setStatus('')
+            dialog.accept()
+            return
+
+        if not guitools.askYesNoQuestion(
+            self.__mainView, 'Restart ImSwitch?',
+            f'ImSwitch will restart using "{setupFileName}" from {folder}. Continue?'
+        ):
+            return
+        try:
+            configfiletools.saveOptions(dataclasses.replace(options, setupFolder=setting))
+            # Choosing the setup here is choosing it as the one to start with
+            # (a --setup this run was started with must not hold it back).
+            configfiletools.saveSetupChoice(setupFileName)
+        except Exception as e:
+            self.__logger.error(f'Could not save the setup folder: {e}', exc_info=True)
+            dialog.setStatus(f'Could not save the setup folder: {e}')
+            return
+        self.__logger.info(f'Setup folder set to {folder}, setup {setupFileName}')
+        dialog.setStatus('')
+        dialog.accept()
+        self._restartAfterShutdown(setupChosen=True)
+
+    def _runtimeCameraIdentity(self, name):
+        """Config Studio consumes only cached identity, never camera commands."""
+        try:
+            manager = self.__masterController.detectorsManager[name]
+        except KeyError:
+            return None
+        return getattr(manager, 'currentCameraIdentity', None)
+
     def openConfigEditor(self):
         """ Open the Config Studio on this microscope's setup files.
 
@@ -673,6 +845,8 @@ class ImConMainController(MainController):
             editor = ConfigEditor(
                 start_folder=configfiletools.getSetupFilesDir(),
                 parent=self.__mainView,
+                runtime_setup_path=self.__activeSetupPath,
+                runtime_identity_provider=self._runtimeCameraIdentity,
             )
         except Exception as e:
             self.__logger.error(f'Failed to open the config editor: {e}', exc_info=True)
@@ -699,8 +873,9 @@ class ImConMainController(MainController):
             return
         self.__configEditor = None
 
+        setupChosen = editor.active_config_changed
         needsRestart = (
-            editor.active_config_changed
+            setupChosen
             or (self.__activeSetupPath is not None
                 and self.__activeSetupPath in editor.saved_files())
         )
@@ -712,9 +887,11 @@ class ImConMainController(MainController):
         # Off the editor's own closeEvent before touching the main window: the
         # answer may be to close the application, and doing that from inside a
         # widget that is still closing is asking for trouble.
-        QtCore.QTimer.singleShot(0, self._promptRestartAfterConfigEdit)
+        QtCore.QTimer.singleShot(
+            0, functools.partial(self._promptRestartAfterConfigEdit, setupChosen=setupChosen)
+        )
 
-    def _promptRestartAfterConfigEdit(self):
+    def _promptRestartAfterConfigEdit(self, setupChosen=False):
         proceed = guitools.askYesNoQuestion(
             self.__mainView,
             'Restart ImSwitch?',
@@ -724,9 +901,9 @@ class ImConMainController(MainController):
         )
         if not proceed:
             return
-        self._restartAfterShutdown()
+        self._restartAfterShutdown(setupChosen=setupChosen)
 
-    def _restartAfterShutdown(self):
+    def _restartAfterShutdown(self, setupChosen=False):
         """ Close the application, then come back up.
 
         Deliberately not ``ostools.restartSoftware()``: that replaces the
@@ -734,8 +911,12 @@ class ImConMainController(MainController):
         finalized and the new process inherits whatever they were doing. Asking
         for the restart and closing the window runs the ordinary shutdown
         first, and ``launchApp`` re-execs once it is done.
+
+        ``setupChosen``: the user picked the setup to start with, so a
+        ``--setup`` this run was started with must not override it.
         """
-        ostools.restartAfterShutdown(self.__mainView.window().close)
+        arguments = configfiletools.restartArgumentsForSetupChoice() if setupChosen else None
+        ostools.restartAfterShutdown(self.__mainView.window().close, arguments=arguments)
 
     def setSessionNote(self, note: str) -> None:
         """Publish the operator's free-text note for this session.
@@ -864,11 +1045,32 @@ class ImConMainController(MainController):
         if lifecycleService is not None:
             lifecycleService.beginShutdown()
 
+        # Reservations end here, after the scripting drain: the controllers'
+        # shutdown safety actions (lasers off) must be admitted.
+        registry = get_resource_registry()
+        ended = registry.end_all_reservations()
+        if ended:
+            self.__logger.warning(
+                'Ended reservations at shutdown: '
+                + ', '.join(f'{r.owner} ({", ".join(sorted(r.resources))})' for r in ended)
+            )
+
         controllersClosed = True
         if self.__factory is not None:
             controllersClosed = self.__factory.closeAllCreatedControllers(
                 waitTimeoutS=30.0
             )
+
+        # A command still inside a backend (e.g. a move whose deadline passed
+        # on a device that cannot stop) makes finalization unsafe: wait, bounded.
+        # (Scan holds of the waveform outputs are not commands: the controller
+        # drain above already covers scans.)
+        commandKeys = {t.key for t in registry.in_flight() if t.reentrant}
+        if commandKeys and not registry.wait_idle(commandKeys, _BUSY_BACKEND_WAIT_S):
+            busy = sorted({t.key for t in registry.in_flight()
+                           if t.reentrant and t.key in commandKeys})
+            shutdownState.recordBusyBackends(
+                busy, 'hardware commands still running: ' + ', '.join(busy))
         if self.__masterController is not None and not serverStopped:
             self.__logger.error(
                 'Skipping hardware-manager finalization because the server '

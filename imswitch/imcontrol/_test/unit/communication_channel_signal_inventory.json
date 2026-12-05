@@ -31,6 +31,12 @@
     ]
   },
   {
+    "name": "sigDetectorParametersChanged",
+    "args": [
+      "str"
+    ]
+  },
+  {
     "name": "sigNewFrame",
     "args": []
   },
@@ -59,6 +65,13 @@
     ]
   },
   {
+    "name": "sigScanGeometryShown",
+    "args": [
+      "str",
+      "object"
+    ]
+  },
+  {
     "name": "sigSetVisibleLayers",
     "args": [
       "object"
@@ -66,6 +79,21 @@
   },
   {
     "name": "sigSetConfig",
+    "args": [
+      "str"
+    ]
+  },
+  {
+    "name": "sigUpsertStaticLayer",
+    "args": [
+      "str",
+      "np.ndarray",
+      "object",
+      "object"
+    ]
+  },
+  {
+    "name": "sigRemoveStaticLayer",
     "args": [
       "str"
     ]
@@ -111,6 +139,10 @@
   },
   {
     "name": "sigStopRecording",
+    "args": []
+  },
+  {
+    "name": "sigStopStateChanged",
     "args": []
   },
   {

@@ -40,12 +40,18 @@ def test_no_hardware_profile_parses():
     assert setup_info._catchAll["availableWidgets"]
 
 
-def test_no_hardware_profile_has_no_physical_io_channels():
+def test_no_hardware_profile_drives_no_physical_io():
+    """The default setup scans (galvos, a point detector and a laser on the
+    NI-DAQ) so that Run works on a first start. Every channel it names must
+    therefore be on a NI-DAQ that is declared simulated: nothing is output
+    even on a computer that has a real ``Dev1``."""
     setup_info = _load_no_hardware_setup()
 
-    for device_info in setup_info.getAllDevices().values():
-        assert device_info.getAnalogChannel() is None
-        assert device_info.getDigitalLine() is None
+    assert setup_info.nidaq.simulation is True
+    named = {name for name, device_info in setup_info.getAllDevices().items()
+             if device_info.getAnalogChannel() is not None
+             or device_info.getDigitalLine() is not None}
+    assert named == {'Galvo X', 'Galvo Y', 'Mock 488 laser'}
 
     assert setup_info.rs232devices == {}
     assert setup_info.scan.lineClockLine is None
@@ -74,7 +80,8 @@ def test_no_hardware_profile_builds_core_managers():
         assert positioners_manager["Mock X"].position["X"] == 0
         assert positioners_manager["Mock Y"].position["Y"] == 0
         assert positioners_manager["Mock Kinesis XY"].position == {"X": 0.0, "Y": 0.0}
-        assert not lasers_manager.hasDevices()
+        assert lasers_manager.getAllDeviceNames() == ['Mock 488 laser']
+        assert positioners_manager['Galvo X'].position['X'] == 0
         assert rotators_manager.hasDevices()
         assert rotators_manager["Mock K10CR1"].position == 0
         assert rotators_manager["Mock HWP"].position == 0
@@ -84,3 +91,21 @@ def test_no_hardware_profile_builds_core_managers():
         positioners_manager.finalize()
         lasers_manager.finalize()
         rotators_manager.finalize()
+
+
+def test_no_hardware_profile_has_transient_mock_instruments():
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+    from imswitch.imcontrol.model.managers.InstrumentsManager import InstrumentsManager
+
+    setup_info = _load_no_hardware_setup()
+    rotators = RotatorsManager(setup_info.rotators)          # the mock PAX's waveplates
+    instruments = InstrumentsManager(setup_info.instruments, rotatorsManager=rotators)
+    try:
+        assert set(instruments.getAllDeviceNames()) == {"Mock power meter", "Mock PAX"}
+        for _name, instrument in instruments:
+            assert instrument.runtimeMode is DeviceRuntimeMode.ABSENT   # not touched at startup
+            assert instrument.getDeviceLifecycle().connect().success
+            assert instrument.connected
+    finally:
+        instruments.finalize()
+        rotators.finalize()

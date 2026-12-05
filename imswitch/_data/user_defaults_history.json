@@ -7,6 +7,7 @@
   ],
   "imcontrol_setups/example_coolLED.json": [
    "0c89c6437c20943e93cd643f257a7caa3fd962bb44a5a72ca528fc5b0b975e1a",
+   "2c09bd28d3eabf74f43ec4aeef8fb1102219263dfcd9ecfb8786c65b25a66256",
    "70d0ad1db5a278ce18c07ead262c74f5fb4a4ad6335c49cd4c007b5f2ef1f7e3",
    "b445dd7e3db4abb3b6d4a678cd830a18cd7aaf8d698bebe38b77202c0d5c0b6e",
    "d833b2017fb20a5b433adbf6a02e37f34f43f0aecb88c0aa929d7949946f8066"
@@ -28,19 +29,27 @@
   ],
   "imcontrol_setups/example_monalisa.json": [
    "1ce905516d0ac688f89e4f81a5b2c60bccf8fb79db44cd46a0a6556c7294f05a",
+   "422527f3b8494a2bb46f68c61ad0b195daacdab4f4661d99551bb7c5669d6516",
    "8dc21536088c9c1aebfae3ec5fd98ee27968102a7f3c9fb15ea0868345bb9259",
    "bad464d960a72602739ca52f3e481a39e223e5f6c230632afa76d561fe39db12",
    "cc9f88589aabece6071ce5eab77d0184456bb4ebdb338ca59952d76008ada039",
    "dcb9efbcf0ee178b8e918a0db6b4f6e154027a7f46624e8ef43f0231ec7a37f6"
   ],
   "imcontrol_setups/example_no_hardware.json": [
+   "0715679ddfa2956bf8a9de777cdf8675edad289451d45c73cace1174f471cd58",
    "132438db97fec149db6ec29398933194ed905a2c9ee75e66b7d059c59b05d4b6",
    "19e7fc18373f2407cc4e7950d8027865fd57efa0f85936e3f4597c5c8ae0c427",
+   "29fa0f7742819efadfd4bde2cc447e31745642a42a42c513301ca90fe6f32fe1",
    "33053e4e940756b1d399b9bfe5715f3b409a7c2e7c983603eeb398dbdd313c83",
    "3561fb5d79daac9e05e16e7ae7b563033a9f786ea2d4b06c18ca3cc3acc4deb6",
    "44cd7632d0da4ec08b5806777075030e550744cc1ba8584c98b7d5f657ae8fab",
+   "4f4b19778799df07ede84c414a038e464b57c1f263994ed7c5685d5a58bbfb41",
    "51d4bb12982152d280bde13a9920d27d9fcfbcca1882cfde0d93fdba9bf32042",
-   "a92d4b0426a6990ecc961c72a682b1acfc48d9a52ae89853542dd013dcca28f2"
+   "8a307771a09cb57d64bd54c44e7fa72f9b24a48ce227fab6067a2db269bdc517",
+   "96f6ba944ae56e25891aca5cc662de27463ec7f8d9ccd0593ff248675809559a",
+   "a92d4b0426a6990ecc961c72a682b1acfc48d9a52ae89853542dd013dcca28f2",
+   "ad87fbeae5a63cbba91b31904040dd4946101e81a706687cc247e7b14b6c8fc1",
+   "d822b270ed49a9ff4d36d86bc485a0fd89dc5e3b760bdb6cdee5cb790651ba59"
   ],
   "imcontrol_setups/example_pulseStreamer.json": [
    "05db0a4d2f187298329b7a1b235d6da0553a3dfc9629ac17a879475c316fc3e4",
@@ -48,6 +57,7 @@
    "f6e8babc511f8dc5e569e0c7a730ebc65ec774813682e9106b84cf4d81e785bb"
   ],
   "imcontrol_setups/example_snouty_smart_modes.json": [
+   "3707adf3ee280bad4258b48e7e409e61f7a27d6a27df4e87454552d4cd60e641",
    "c903149922b096197a1b1e88afdb150b2ea2750e1e39ba68dfd9774a990eca37",
    "fc8e8e40711b8c7900e0765f35f60b7fcf52e3772eb9a418900d05bedb26feee"
   ],
@@ -79,6 +89,13 @@
    "57fc8c1d85f1c7a9cecf1752025daf23644041a2470c16abf5fbb49c53d6a10c",
    "6d986cc5ad0da3a80be3ce1156f7b592679e26094dba0e93a169e2c428926b52"
   ],
+  "imcontrol_setups/galvo_apd_simple_mock_scan_setup.json": [
+   "0dac8316cc82676f091b3f11296d700c3bd97c8dc377aa22dcac81730b3e0ce3",
+   "1e8e441a159b4ac53a6411642a09af7d27dd348f98e1be0949cf2edd367c886d",
+   "9de0e83fb4c20683de4a9ccc054d64657d63a7c7c79425956eccee04a8a3e900",
+   "b0c94e51153a30cf98c6fe36334e4d80fd49e5b727c345129e2f5567da0e15be",
+   "dad0e4ee1c27ae151b84897237607f6356926ee1b949a8027132eb3414ee2af2"
+  ],
   "imcontrol_setups/general_image_processing.json": [
    "8507f740cd72642444272fe3bfcd626e398ffdc1929e684f497f70ca053b4f99",
    "b2831d5c222bcec6c18d521bfbbaaf013464ab9ce59ca57cc06435d71e8d8a43",
@@ -86,19 +103,68 @@
   ],
   "imcontrol_setups/hamamatsu_mock_scan_setup.json": [
    "0bfdb63500380741a3f8569935f742a4bc378e76fd5c1cab267041743224c4ce",
+   "7a3e6d25876dc58c84709807627f6f98e73318d5a016723844a23d66a641dfee",
    "a195d52e370c5b6f9aa7f963ac8b2507f42b0c7cdc88cf5b031f81653e056d2c",
    "e7116ce5a3cce7e65f6d5ef53dfb6052fe310205db0f97f811330d84d2787ba1"
   ],
   "imcontrol_setups/mixed_hamamatsu_apd_mock_scan_setup.json": [
    "5e70b40e26bdf6eb1ef46f4c073500bc9d9d2cc157b885df8ff5148e1952c122",
    "6d89817110c58bcb4a80039cd2711f102ea600716500d21ee26baa58bd1f3a70",
+   "e188a32a0445d6e483b8ef51aef46a0920902e33c71f3d24d44951821499736e",
    "e3385e22358b59d10510e3f05b1010255af97c1e556a0dd287af84b571eac6ad"
+  ],
+  "imcontrol_setups/mock/lightsheet/example_snouty_smart_modes.json": [
+   "3707adf3ee280bad4258b48e7e409e61f7a27d6a27df4e87454552d4cd60e641",
+   "c903149922b096197a1b1e88afdb150b2ea2750e1e39ba68dfd9774a990eca37"
+  ],
+  "imcontrol_setups/mock/monalisa/hamamatsu_mock_scan_setup.json": [
+   "7a3e6d25876dc58c84709807627f6f98e73318d5a016723844a23d66a641dfee",
+   "a195d52e370c5b6f9aa7f963ac8b2507f42b0c7cdc88cf5b031f81653e056d2c"
+  ],
+  "imcontrol_setups/mock/monalisa/mock_scan_monalisa_live.json": [
+   "1b6365a2a9296eed5d1fe20e9dd29a67b5a5dea1e447e4f2c9610ef3d6832516",
+   "fd54508e5df694480ddbd3ff6c1da66fe1f3aa638730d99f849862b873e2c177"
+  ],
+  "imcontrol_setups/mock/monalisa/mock_scan_setup.json": [
+   "533400cd22f41f275f9e7e3fb2c25aefdb4bbedd52156760aeca8e200e7e6b20",
+   "89d279b13fe6cde4beaf0f547194e111bfc9b97aadaa57553197f9256e9a7241"
+  ],
+  "imcontrol_setups/mock/monalisa/simple_monalisa_mock_scan_setup.json": [
+   "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179"
+  ],
+  "imcontrol_setups/mock/point_scanning/expert_mock_scan_setup.json": [
+   "30117eef466eaf573f4d2f7dc4b9606c7a0e7f26ffa72436a0fefdd17824120b"
+  ],
+  "imcontrol_setups/mock/point_scanning/galvo_apd_mock_scan_setup.json": [
+   "6d986cc5ad0da3a80be3ce1156f7b592679e26094dba0e93a169e2c428926b52"
+  ],
+  "imcontrol_setups/mock/point_scanning/galvo_apd_simple_mock_scan_setup.json": [
+   "0dac8316cc82676f091b3f11296d700c3bd97c8dc377aa22dcac81730b3e0ce3"
+  ],
+  "imcontrol_setups/mock/point_scanning/mixed_hamamatsu_apd_mock_scan_setup.json": [
+   "6d89817110c58bcb4a80039cd2711f102ea600716500d21ee26baa58bd1f3a70",
+   "e188a32a0445d6e483b8ef51aef46a0920902e33c71f3d24d44951821499736e"
+  ],
+  "imcontrol_setups/mock/point_scanning/simple_mock_setup.json": [
+   "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece"
+  ],
+  "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
+   "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"
+  ],
+  "imcontrol_setups/mock/time_tagger/galvo_flim_mock_scan_setup.json": [
+   "908c1cbaf501946741cd51ad23fa7f60ae34ea68422ea796c3229621bd6b25e7"
+  ],
+  "imcontrol_setups/mock/widefield/example_mock.json": [
+   "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
+   "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a"
   ],
   "imcontrol_setups/mock_scan_monalisa_live.json": [
    "1b6365a2a9296eed5d1fe20e9dd29a67b5a5dea1e447e4f2c9610ef3d6832516",
-   "bd62a73d62cb636e38fd894959dd2cc391037b64cfef881c998b2b58eef45da8"
+   "bd62a73d62cb636e38fd894959dd2cc391037b64cfef881c998b2b58eef45da8",
+   "fd54508e5df694480ddbd3ff6c1da66fe1f3aa638730d99f849862b873e2c177"
   ],
   "imcontrol_setups/mock_scan_setup.json": [
+   "533400cd22f41f275f9e7e3fb2c25aefdb4bbedd52156760aeca8e200e7e6b20",
    "89d279b13fe6cde4beaf0f547194e111bfc9b97aadaa57553197f9256e9a7241",
    "bdacbca888e84613129cfc5938e14f532f9dfe44f7df0a930501798ee249ff01"
   ],
@@ -107,6 +173,45 @@
    "b94e7a38fc41ed1320c38331c2f55a0c7be75f702c3fa418dbf8b20316eb5ce1",
    "d4ea1f7890f4ce4a910c2b989dcb551f3f110fda0f04274a9f5888638372f209",
    "ee7668f38f2f097ee9f5f14d65e193d210e63e6754e6b59df7a0d0cc6fe4b151"
+  ],
+  "imcontrol_setups/processing/fiji_processor.json": [
+   "479cfe624ccea39700e06e766a6ebda8b3e2826e568f5e3211fcc84a597656c5"
+  ],
+  "imcontrol_setups/processing/general_image_processing.json": [
+   "c9011b21e7e8ea8e5ec46221d6eb7f0ed058d71aaa31e57e2006253d62f6779a"
+  ],
+  "imcontrol_setups/processing/monalisa_processor.json": [
+   "ee7668f38f2f097ee9f5f14d65e193d210e63e6754e6b59df7a0d0cc6fe4b151"
+  ],
+  "imcontrol_setups/processing/snouty_processor.json": [
+   "ec57fc264a956eadc472a4ced9856e93a58e6620e6ad7c812c5b39bae7b55598"
+  ],
+  "imcontrol_setups/processing/widefieldstarss_processor.json": [
+   "afe6b83b9e40c1c59b48c13aeae139a3d11cc809f1dcae57ad7ce2e4a60a865f"
+  ],
+  "imcontrol_setups/real/monalisa/example_monalisa.json": [
+   "422527f3b8494a2bb46f68c61ad0b195daacdab4f4661d99551bb7c5669d6516",
+   "bad464d960a72602739ca52f3e481a39e223e5f6c230632afa76d561fe39db12",
+   "bf1bf0761aa8411b4027b5e5375371416c5a3b2394440c089fa01d27d0323cce"
+  ],
+  "imcontrol_setups/real/sted/example_sted.json": [
+   "1dae5ce50373fcf42c5c9c2d34ef88110d47ce51a55429cfb769ba4c023f7ca6"
+  ],
+  "imcontrol_setups/real/widefield/example_coolLED.json": [
+   "2c09bd28d3eabf74f43ec4aeef8fb1102219263dfcd9ecfb8786c65b25a66256",
+   "70d0ad1db5a278ce18c07ead262c74f5fb4a4ad6335c49cd4c007b5f2ef1f7e3"
+  ],
+  "imcontrol_setups/real/widefieldstarss/example_kiralux_teensy.json": [
+   "dcbc440cebe532c901dbeb7128b4e89685e564b9519fa3dd5d6b570dd39da35e"
+  ],
+  "imcontrol_setups/simple_mock_setup.json": [
+   "5635e6f4f60c9a91ffbb07ed635d6477778c9c2371a8bf3bb5bf907d62b4bf5b",
+   "648d0141c316e3421faed896ef3861717571573368a395d83514402270febece"
+  ],
+  "imcontrol_setups/simple_monalisa_mock_scan_setup.json": [
+   "06a691e4d39012041122492edc9be77b1bbb1a9fb080a82ae5ba06af2464b803",
+   "542fedd53fb370e9ce08df16faa8564eaa37a0f2d3a826a9a1a010848d81da2f",
+   "dca3a4500cf569310c5461d9817afae0e20f3221f0e24a20e6a6f0641d1a8179"
   ],
   "imcontrol_setups/snouty_processor.json": [
    "68e0d990ec02e0952810ef6b2beb42fb2c4aef4f1d48af8999ff50eb0680b393",
@@ -130,7 +235,8 @@
   ],
   "improcess_snippets/best_focus.py": [
    "01d05f43238046a2ff117bcb592250cfac504d057ae363f0a39864a419fbd7a1",
-   "6c1173fce010fda66f9d3a7eba98b8528bdfcf64d84388ba059acb406bd3aef2"
+   "6c1173fce010fda66f9d3a7eba98b8528bdfcf64d84388ba059acb406bd3aef2",
+   "9922b4c95b853811fae2bfe50ca0b8e0773758871f197cd1be302b3dd09a9b1b"
   ],
   "improcess_snippets/crosstalk.py": [
    "6c232af6530d134f6e764b16178fa1f5327580542fafa5eeef3e587291095ef1"
@@ -145,7 +251,8 @@
    "549331ccedd63232e1cdaa48671d1cf2983d59ab3a293047a2636c882723e980"
   ],
   "improcess_snippets/signal_trace.py": [
-   "627ede593eda3552c9ef79348899085e9b97e8f938608f799c0816663c436cd5"
+   "627ede593eda3552c9ef79348899085e9b97e8f938608f799c0816663c436cd5",
+   "ae5d8e99110e8bdf9ae1cbadf212adc1fdc176df0ac45edc47589b7619bf81c3"
   ],
   "improcess_snippets/snake_mosaic.py": [
    "f4a929584160759da9a9b0ff6f521acbcf0727b98b8801fc6b4518cdc7c17df2"
@@ -184,11 +291,20 @@
    "ba8e94139039ffbe2ba1a6922448c23ad0db8d3e13e6d7df80442313b6e11bc8"
   ],
   "scripts/tutorial/README.md": [
+   "13ecb6c44361cdb793c66b6d4d0e7c4e66bd04e3ca2c6b44319c87874d24e0ba",
    "40711c2c3bc22851052349080561e25285f864207bdb6b0212946a0256e3759c",
+   "4d45426b70eea86665defaf6d0a1e20b83a94cb06058be5e03bf870f2602d64f",
+   "5a4c3c5705c1cbebd78bc6ab738e7cef8b5c220d4e385b6dcb8df610b53afae3",
+   "86ff4122752fb3acd10a11c9c9e08b82f902257b31fae00cf335a086c49e1650",
+   "913c776a98180c33ce284e19416e58e4c197e5c83c3343dae4a350415307e1fa",
+   "947bc252856b74f5adaa56fe06a4b2a8ffe4de3f56431402056cc848609098a1",
    "9e1f5152c82cc64572abfd2497c8d0b8baa8598bf1928822c26f81c813e8caf8",
+   "b573cb226ec706eaea00bc21a6f693cfabc731ff4edc841adbdba98e158dd408",
    "b823b64dd11d4cc8fd1ebc4c382b577d4b564ce8c0bb4ce44840b9f1849d2044",
    "dea4553a5d72f090260f650fbdc66e17eea97fe90a22120ce6fac87d19b11d7b",
-   "e9d6666d52b729e649bd9eb6a28b55478b8599197f6bab6d92361b1259bd705f"
+   "e9d6666d52b729e649bd9eb6a28b55478b8599197f6bab6d92361b1259bd705f",
+   "ec7297a5a90fede6a4d5256c361991b23363a4e8d756c857654c983de0a17d61",
+   "f9ddad7435e1fda1ffeeabaaf4f0d462adbf645893cfa45381ab8cd6c9829e74"
   ],
   "scripts/tutorial/basic/01_hello_imswitch.py": [
    "2a661eceb758b42d934de34210a40e06562de80d47d6ea8b0c4178d7ee60eb80",
@@ -228,18 +344,34 @@
   ],
   "scripts/tutorial/basic/07_two_cameras.py": [
    "1104c7f2a1a587bb6f6e2be6b12ddff399402c4337efde1ea1421552115c6cf3",
-   "1f3b51e3be7869fad615964373fc16ad89a1ec6768c5eeae916761a7965411ee"
+   "1f3b51e3be7869fad615964373fc16ad89a1ec6768c5eeae916761a7965411ee",
+   "345bdf317f5887116c8a3ff17a9d5f634a2774428b994f8bf98cce6cf564deb5"
   ],
   "scripts/tutorial/basic/08_move_the_stage.py": [
+   "8ae8ac0c81cd94135a2d797d9f084e2d2e17946efc3b327a7b3ec796965d4455",
    "fe59a5ce4ae7358983f5aed8890eb364d409d24dde0c5ec3430237e502b2d3e0"
   ],
   "scripts/tutorial/basic/08_share_code_between_scripts.py": [
    "0b10fce6e6422fa14af8258ac33ef48d7b2fc9712ee7bcc4019444eb4ac056fd"
   ],
+  "scripts/tutorial/basic/09_rotators.py": [
+   "31681bf7bf7f931716a5cb4fc8dd360c4fffe98aab0328c30c07f3fa15a6fc4e"
+  ],
+  "scripts/tutorial/basic/10_frames_into_memory.py": [
+   "5df51cb646bce311fd071cc6de38fe6f2ebb7cc5e009f631118a6976b75d34ce",
+   "862da9c263068721ca7a3e2382e436fbdb6bd3236666996c485cd983e420af7f",
+   "d6aff586e0059f9139419b44871498a093421b7a5b87f97de384a973d198530a"
+  ],
+  "scripts/tutorial/basic/11_work_interactively.py": [
+   "5b34b74e432fb798db5488b6085f72e841150b7dec3da2daed14fec4058190ae"
+  ],
   "scripts/tutorial/basic/tutorial_helpers.py": [
    "397753663c4a54be2423a2b62d6cd9f9aadf4d3cf5b235d5cee4026666226c23",
    "5ef8c532b42af1f5da1bccd921065d52331cbde351e96ffaa83a74b34646d419",
    "c4f62b0807fb3e484b2c0cd3f16734ce1596f45c26bb4f2fb68b57e62109951c"
+  ],
+  "scripts/tutorial/measurement/01_polarisation_map.py": [
+   "04c199ceb487a2a74eadca60fcfd211a2234c8116bddf721d6b20b1f1d8dbb1c"
   ],
   "scripts/tutorial/scanning/01_run_a_scan.py": [
    "12876fd4873c95c883d89604a70f7ebb92b82e555fa098795c414a1ce12c70cd",
@@ -266,10 +398,26 @@
    "18bd6431c8a19818b6564323f03e9c3eb08f3b94482e4dcaba8fb66d6f95a74c"
   ],
   "scripts/tutorial/scanning/05_laser_power_series.py": [
+   "069fa4db1a5646028c0d616f25d320f78dbae6115f8a7b38a35c7218f151384c",
+   "8eb58b20075826ce65199b9a439186af8e1a8572e76d03ecca7f2620e7421513",
    "b413f4a9938b186e0a5bda86f7332d8daa357d53cf942026e19bf3cf47387775",
    "f941dd8bede21141e7090b0a706648ee1f3ed4120d4925740a8f13a58a0bc9b0"
   ],
+  "scripts/tutorial/scanning/06_scan_into_memory.py": [
+   "c4dfde9f37587e4e8167c1cffb94efab6e3547f12a919b919d4bc31681b4a2ff",
+   "e84945869366ac51b25dca6f3ba46b2a2614d6b5cf8a86c930c2f7c3c5ddb2be"
+  ],
+  "scripts/tutorial/scanning/07_scan_parameters_in_code.py": [
+   "242edd27ede0f9b722fde886ba69afdefc75ae7148f32373265a33bae12a9712",
+   "9b1f37ff35b6eac0de04e890e7e231667a62db75c8fc13329806c44f4a037536"
+  ],
+  "scripts/tutorial/scanning/08_structured_results.py": [
+   "1fbff5de523628b62e09e7e879d46aaa88e69b1dafd6b41df2f59c1ab9da6b5c",
+   "c02918ee26641e51446cff0533188b2415fee10822bb43ff63f4cb87d63c1ac3"
+  ],
   "scripts/tutorial/scanning/scan_helpers.py": [
+   "7782ea2ae7fe7a872ad330a2f1a8f1699b0b4a5dc2753a7f7e900a2dee5bc888",
+   "c4e5c336ea2204877cf6ade7772a8003fc19744875e0204559db3613f4f2104a",
    "f48634c922897f13fc97a3b827651566ce7f6d75757b758201d43b0cec3b5739"
   ],
   "scripts/tutorial/scanning/scan_params/camera_scan_1um.json": [
@@ -277,6 +425,57 @@
   ],
   "scripts/tutorial/scanning/scan_params/point_scan_5um.json": [
    "9d8e34becafab231cefbc212b5a483b65587e82f5730904a2cb04a63ece9bbf0"
+  ],
+  "scripts/tutorial/timetagger/01_meet_the_card.py": [
+   "1bbbfa38b5b9ebe392999fe21e0f2046d4810996fea34c47b73b8708c8f24f7a"
+  ],
+  "scripts/tutorial/timetagger/02_trigger_levels_and_dead_time.py": [
+   "7262e359291f65f7815951eb3df68b5027788410f6861ab3dcff6a438365e365"
+  ],
+  "scripts/tutorial/timetagger/03_dark_counts_and_afterpulsing.py": [
+   "9c377979e19d0bb8b4456adfbf1425724123585062749dae2bf714fba5145e48"
+  ],
+  "scripts/tutorial/timetagger/04_laser_sync.py": [
+   "e562036252a0a38103a41ee8bf737d720cb7c6d927030fae4cdb4972c593a81f"
+  ],
+  "scripts/tutorial/timetagger/05_bandwidth_and_the_filter.py": [
+   "77f0ed2b749b11aa6cb5f076e37efd41e654b08d4e1500bcc690bc869f833901"
+  ],
+  "scripts/tutorial/timetagger/06_irf_and_t0.py": [
+   "042ea12548cb66b08dc0b16f82e312d2dbe0d6b6429106626008f598b5ca03ab"
+  ],
+  "scripts/tutorial/timetagger/07_line_clock_during_a_scan.py": [
+   "fb8456f131582365efef273dec0386c95d2b19c86e7ab5ab403d2f0b6ebb3615"
+  ],
+  "scripts/tutorial/timetagger/08_frame_clock_and_pixel_markers.py": [
+   "7e265ed188cd02bb751767b7d901ae40ec4093dcddcf05920ff73b03efdbeb76"
+  ],
+  "scripts/tutorial/timetagger/09_line_delay_alignment.py": [
+   "5d2287204328e456c6c63e5e2eb12b6cab62039e14be95f40187c06c43c0c3ef"
+  ],
+  "scripts/tutorial/timetagger/10_flim_preflight.py": [
+   "104db9f7c84efc459859189bec4d67871074e7abebab7bd050d4447fb10dc66b"
+  ],
+  "scripts/tutorial/timetagger/11_binned_photon_arrivals.py": [
+   "7623c925a5c5f66613efbb3a7aca09fa1ea5d0f0cc4e8961f8d9e9011d571471"
+  ],
+  "scripts/tutorial/timetagger/12_gated_sted.py": [
+   "6279b37c2bdae9a1ff30d188607791455e2214f77c1b96877997b8eec7d85e80"
+  ],
+  "scripts/tutorial/timetagger/13_tau_sted.py": [
+   "38e2afbf333aed19eb4f8ddf47efe3df2a8dd111447f7f898c2a0d7279846d02"
+  ],
+  "scripts/tutorial/timetagger/gate_presets/detection_window.json": [
+   "f39a4a29aeb2791c58fda9bd6e46137b229c152f3e39e8d1e49ee1831f512f37"
+  ],
+  "scripts/tutorial/timetagger/gate_presets/sted_early_late.json": [
+   "f1aff2efe0d2747404322be8220790a2998b43b3da8d3dd554af37b0424512b5"
+  ],
+  "scripts/tutorial/timetagger/scan_params/flim_scan_64px.json": [
+   "09d871649644226e62aaad3ff74ab0f57efb2e56ce1083590a7b6bed73a77d00"
+  ],
+  "scripts/tutorial/timetagger/timetagger_helpers.py": [
+   "cbb0a1a7f5b23377152153a4e9aaf3b9498fdcc5e07e5226d2bf63611a8cc7d3"
   ],
   "scripts/wfs/01_WidefieldSTARSS_example.py": [
    "5b6b848b9591c868460e80364d42a11a326ef79268717b0c7a1b49a3d92f2cda",
@@ -347,7 +546,12 @@
    "5fdc6ea81a37db5788cd02a560b88bada900a78708aabfefaaedddcbe60365ad"
   ],
   "scripts/workflows/README.md": [
-   "3a2ebd0cfed92c36668ee7d4a4761ee64c715fe7498762f03f3475f3cdd0e270"
+   "3a2ebd0cfed92c36668ee7d4a4761ee64c715fe7498762f03f3475f3cdd0e270",
+   "438c9badfb3a82100e4b074a84a3b389beadb9f03138da7cbc1477426187dec7",
+   "cfa00a3bf5a4f7f1156c0d2e2019af5ab15a7dae204fa0065e814215cfe8cb60"
+  ],
+  "scripts/workflows/event_trigger/01_spot_tiles_confocal.py": [
+   "e521d4e87a919b39782e77bcca6a917c44cf2e6efd917fcb6ead4d1d0bc80914"
   ],
   "scripts/workflows/timeresolved/01_binned_photon_arrivals.py": [
    "dd1d25460ea63e07ade1ec9cc41c1ee0f75fcb59691cd351b919808f32a98e70"

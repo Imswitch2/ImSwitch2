@@ -8,7 +8,9 @@ You will learn
 Setup
   Mock setup:   example_no_hardware.json   <- a different setup from 01-06
   It simulates: two cameras -- "Mock Camera" (800 x 800 pixels) and
-                "Mock ThorCam TSI" (2448 x 2048 pixels) -- and three stages.
+                "Mock ThorCam TSI" (2448 x 2048 pixels) -- three stages, and
+                a point scanner (galvos, "Mock point detector", a laser) for the Scan
+                panel, which this tutorial leaves alone.
   Your own microscope: needs two cameras and the Recording widget.
 
 Next: 08_move_the_stage.py
@@ -19,8 +21,6 @@ import os
 
 import h5py
 
-cameras = api.imcontrol.getDetectorNames()
-print('Cameras:', cameras)
 signals = api.imcontrol.signals()
 folder = api.imcontrol.getRecFolder()
 previousFormat = api.imcontrol.getRecFileFormat()
@@ -34,6 +34,12 @@ CAMERA_SETTINGS = {
     'Mock Camera': {'exposure': 20},                                  # ms
     'Mock ThorCam TSI': {'Exposure': 20000, 'Operation Mode': 'Software'},  # µs
 }
+# getDetectorNames() lists every detector. This setup also has a point
+# detector ("Mock point detector"); it delivers an image only while a scan runs, so a
+# snap or a recording that included it would wait for one. Use the cameras.
+cameras = [name for name in api.imcontrol.getDetectorNames() if name in CAMERA_SETTINGS]
+print('Cameras:', cameras)
+
 previousSettings = {camera: helpers.applyCameraSettings(camera, settings)
                     for camera, settings in CAMERA_SETTINGS.items()}
 

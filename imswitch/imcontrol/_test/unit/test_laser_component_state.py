@@ -592,6 +592,7 @@ def test_set_laser_value_writes_manager_and_updates_widget_silently(
     controller._master = Mock(lasersManager=mock_laser_manager)
     controller._widget = mock_widget
     controller.setSharedAttr = Mock()
+    controller._refuseFailedLaser = Mock(return_value=False)
     controller._setLaserValue = lambda laserName, value: LaserController._setLaserValue(
         controller, laserName, value
     )

@@ -57,12 +57,22 @@ class MemoryOptions:
     #: for a typical workstation, not tied to the acquisition queues: it bounds
     #: a transient computation, not a backlog.
     processingWorkingSetMB: Any = 1024
+    #: Results the ImProcess workflow editor keeps between interactive runs,
+    #: so a re-run starts from them. MiB, a positive whole number. Least
+    #: recently used results go first; evicting one only costs a re-run.
+    workflowCacheMB: Any = 4096
 
 
 @dataclass_json(undefined=Undefined.INCLUDE)
 @dataclass(frozen=True)
 class Options:
-    setupFileName: str  # JSON file that contains setup info
+    #: The setup file in use, named relative to the setup folder with '/'
+    #: separators (``mock/point_scanning/simple_mock_setup.json``), or by
+    #: its absolute path when it lives elsewhere. See ``setupfolder``.
+    setupFileName: str
+    #: Where this computer keeps its setup files (Preferences > Setup
+    #: folder…); empty for the default ``<ImSwitchConfig>/imcontrol_setups``.
+    setupFolder: str = ''
     recording: RecordingOptions = field(default_factory=RecordingOptions)
     watcher: WatcherOptions = field(default_factory=WatcherOptions)
     memory: MemoryOptions = field(default_factory=MemoryOptions)

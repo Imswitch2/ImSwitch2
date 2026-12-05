@@ -11,7 +11,7 @@
     },
     {
       "constrained": 3,
-      "keys": 9,
+      "keys": 10,
       "name": "APDManager",
       "refs": 0,
       "required": 2,
@@ -20,7 +20,7 @@
     },
     {
       "constrained": 1,
-      "keys": 3,
+      "keys": 4,
       "name": "AVManager",
       "refs": 0,
       "required": 2,
@@ -38,7 +38,7 @@
     },
     {
       "constrained": 0,
-      "keys": 2,
+      "keys": 3,
       "name": "Cobolt0601LaserManager",
       "refs": 0,
       "required": 1,
@@ -56,7 +56,7 @@
     },
     {
       "constrained": 0,
-      "keys": 2,
+      "keys": 3,
       "name": "CoboltLaserManager",
       "refs": 0,
       "required": 1,
@@ -65,7 +65,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "CoolLEDLaserManager",
       "refs": 1,
       "required": 1,
@@ -74,7 +74,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "ESP32LEDLaserManager",
       "refs": 1,
       "required": 0,
@@ -128,7 +128,7 @@
     },
     {
       "constrained": 1,
-      "keys": 4,
+      "keys": 5,
       "name": "ElliptecRotatorManager",
       "refs": 0,
       "required": 2,
@@ -164,10 +164,10 @@
     },
     {
       "constrained": 1,
-      "keys": 3,
+      "keys": 6,
       "name": "HamamatsuManager",
       "refs": 0,
-      "required": 2,
+      "required": 1,
       "uncertain": 0,
       "unresolved": 0
     },
@@ -182,7 +182,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "HamamatsuSLMusbManager",
       "refs": 0,
       "required": 0,
@@ -218,7 +218,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "KinesisRotatorManager",
       "refs": 0,
       "required": 1,
@@ -227,7 +227,7 @@
     },
     {
       "constrained": 0,
-      "keys": 6,
+      "keys": 7,
       "name": "KinesisStageManager",
       "refs": 0,
       "required": 1,
@@ -245,7 +245,7 @@
     },
     {
       "constrained": 0,
-      "keys": 2,
+      "keys": 3,
       "name": "LantzLaserManager",
       "refs": 0,
       "required": 1,
@@ -281,7 +281,7 @@
     },
     {
       "constrained": 0,
-      "keys": 1,
+      "keys": 2,
       "name": "MHXYStageManager",
       "refs": 1,
       "required": 0,
@@ -298,9 +298,27 @@
       "unresolved": 0
     },
     {
+      "constrained": 3,
+      "keys": 6,
+      "name": "MockPAXManager",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
       "constrained": 0,
       "keys": 0,
       "name": "MockPositionerManager",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 2,
+      "keys": 3,
+      "name": "MockPowerMeterManager",
       "refs": 0,
       "required": 0,
       "uncertain": 0,
@@ -325,6 +343,15 @@
       "unresolved": 0
     },
     {
+      "constrained": 0,
+      "keys": 0,
+      "name": "NidaqScanEngine",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
       "constrained": 1,
       "keys": 3,
       "name": "OxxiusCombinerLaserManager",
@@ -344,7 +371,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "PIStageManager",
       "refs": 0,
       "required": 0,
@@ -362,7 +389,7 @@
     },
     {
       "constrained": 1,
-      "keys": 3,
+      "keys": 4,
       "name": "PhotometricsManager",
       "refs": 0,
       "required": 1,
@@ -371,7 +398,7 @@
     },
     {
       "constrained": 1,
-      "keys": 4,
+      "keys": 5,
       "name": "PiCamManager",
       "refs": 0,
       "required": 3,
@@ -380,7 +407,7 @@
     },
     {
       "constrained": 0,
-      "keys": 1,
+      "keys": 2,
       "name": "PiezoconceptZManager",
       "refs": 1,
       "required": 0,
@@ -389,7 +416,7 @@
     },
     {
       "constrained": 0,
-      "keys": 1,
+      "keys": 2,
       "name": "PulseGeneratorLaserManager",
       "refs": 0,
       "required": 0,
@@ -398,7 +425,16 @@
     },
     {
       "constrained": 0,
-      "keys": 1,
+      "keys": 2,
+      "name": "PulseGeneratorScanEngine",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 0,
+      "keys": 2,
       "name": "PulseStreamerLaserManager",
       "refs": 0,
       "required": 0,
@@ -407,7 +443,7 @@
     },
     {
       "constrained": 0,
-      "keys": 0,
+      "keys": 1,
       "name": "PulseStreamerManager",
       "refs": 0,
       "required": 0,
@@ -425,7 +461,7 @@
     },
     {
       "constrained": 0,
-      "keys": 3,
+      "keys": 4,
       "name": "PyMicroscopeLaserManager",
       "refs": 0,
       "required": 0,
@@ -452,7 +488,7 @@
     },
     {
       "constrained": 0,
-      "keys": 1,
+      "keys": 2,
       "name": "SQUIDStageManager",
       "refs": 1,
       "required": 0,
@@ -469,6 +505,15 @@
       "unresolved": 0
     },
     {
+      "constrained": 1,
+      "keys": 7,
+      "name": "SimulatedStepEngine",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
       "constrained": 0,
       "keys": 2,
       "name": "SmarACTPositionerManager",
@@ -479,7 +524,7 @@
     },
     {
       "constrained": 0,
-      "keys": 4,
+      "keys": 5,
       "name": "StandaRotatorManager",
       "refs": 0,
       "required": 4,
@@ -487,13 +532,40 @@
       "unresolved": 0
     },
     {
-      "constrained": 10,
-      "keys": 15,
+      "constrained": 0,
+      "keys": 1,
+      "name": "StepBoardLaserManager",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 1,
+      "keys": 3,
+      "name": "StepBoardPositionerManager",
+      "refs": 0,
+      "required": 1,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 0,
+      "keys": 4,
+      "name": "StepProtocolScanEngine",
+      "refs": 0,
+      "required": 0,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 9,
+      "keys": 21,
       "name": "SwabianTimeTaggerManager",
       "refs": 0,
-      "required": 3,
+      "required": 0,
       "uncertain": 0,
-      "unresolved": 3
+      "unresolved": 0
     },
     {
       "constrained": 1,
@@ -506,7 +578,7 @@
     },
     {
       "constrained": 0,
-      "keys": 0,
+      "keys": 7,
       "name": "TeensyPulseManager",
       "refs": 0,
       "required": 0,
@@ -515,7 +587,7 @@
     },
     {
       "constrained": 3,
-      "keys": 6,
+      "keys": 7,
       "name": "ThorCamTSIManager",
       "refs": 0,
       "required": 0,
@@ -541,6 +613,24 @@
       "unresolved": 0
     },
     {
+      "constrained": 3,
+      "keys": 7,
+      "name": "ThorlabsPAX1000Manager",
+      "refs": 0,
+      "required": 1,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
+      "constrained": 1,
+      "keys": 4,
+      "name": "ThorlabsPM100Manager",
+      "refs": 0,
+      "required": 1,
+      "uncertain": 0,
+      "unresolved": 0
+    },
+    {
       "constrained": 0,
       "keys": 3,
       "name": "TriggerScopeLaserManager",
@@ -561,23 +651,23 @@
   ],
   "totals": {
     "alias_spellings": 9,
-    "constrained": 47,
-    "docs_agree": 135,
-    "docs_documented": 135,
-    "keys": 215,
-    "managers": 62,
-    "none_default_only": 33,
+    "constrained": 57,
+    "docs_agree": 210,
+    "docs_documented": 210,
+    "keys": 291,
+    "managers": 72,
+    "none_default_only": 58,
     "none_only": 16,
-    "optional": 151,
-    "reads_any": 56,
+    "optional": 228,
+    "reads_any": 67,
     "refs": 14,
-    "required": 64,
-    "typed_by_code": 98,
-    "typed_with_docs": 159,
-    "typed_with_examples": 131,
+    "required": 63,
+    "typed_by_code": 142,
+    "typed_with_docs": 235,
+    "typed_with_examples": 182,
     "uncertain": 0,
-    "unresolved_reads": 3,
-    "with_keys": 56,
+    "unresolved_reads": 0,
+    "with_keys": 67,
     "writes": 0
   }
 }

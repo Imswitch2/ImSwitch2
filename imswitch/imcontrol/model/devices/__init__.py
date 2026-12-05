@@ -2,7 +2,8 @@ from .status import (
     DeviceConnectionState,
     DeviceFailureKind,
     DeviceId,
-    DeviceManagerStatusMixin,
+    DeviceManagerStatusMixin, DeviceNotConnectedError, FailedDeviceManager,
+    device_usable, not_connected_reason, BackendHolder, backend_attribute,
     DeviceRuntimeMode,
     DeviceStatus,
     DeviceStatusProvider,
@@ -15,7 +16,7 @@ from .graph import (
     sharedRs232ComponentSpec,
 )
 from .lifecycle import (
-    DeviceHandle, DeviceLifecycle, DeviceLifecycleAction,
+    BackendLifecycle, DeviceHandle, DeviceLifecycle, DeviceLifecycleAction,
     DeviceLifecycleBlockedError, DeviceLifecycleBusyError,
     DeviceLifecycleCapabilities, DeviceLifecycleError,
     DeviceLifecycleNotSupportedError, DeviceLifecycleProvider,
@@ -25,12 +26,21 @@ from .supervisor import (
     DeviceSupervisor, resolveDeviceDescriptor, resolveDeviceStatus,
 )
 from .lifecycle_service import DeviceLifecycleService
+from .startup_report import (
+    StartupIssue, formatStartupReport, startupIssues, startupNoticeText,
+)
 
 __all__ = [
     "DeviceConnectionState",
     "DeviceFailureKind",
     "DeviceId",
     "DeviceManagerStatusMixin",
+    "DeviceNotConnectedError",
+    "FailedDeviceManager",
+    "device_usable",
+    "BackendHolder",
+    "backend_attribute",
+    "not_connected_reason",
     "DeviceRuntimeMode",
     "DeviceStatus",
     "DeviceStatusProvider",
@@ -55,6 +65,7 @@ __all__ = [
     "DeviceHandle",
     "DeviceLifecycle",
     "DeviceLifecycleAction",
+    "BackendLifecycle",
     "DeviceLifecycleBlockedError",
     "DeviceLifecycleBusyError",
     "DeviceLifecycleCapabilities",
@@ -63,4 +74,8 @@ __all__ = [
     "DeviceLifecycleProvider",
     "DeviceLifecycleResult",
     "DeviceLifecycleService",
+    "StartupIssue",
+    "formatStartupReport",
+    "startupIssues",
+    "startupNoticeText",
 ]

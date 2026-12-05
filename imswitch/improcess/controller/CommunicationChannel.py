@@ -87,9 +87,11 @@ class CommunicationChannel(SignalInterface):
     Used for notices the operator should see where they are looking -- e.g.
     how much a load is about to materialise -- rather than in the log.
     ``ImProcessMainController`` forwards it to
-    ``ImProcessMainView.showStatusMessage``.
+    ``ImProcessMainView.showStatusMessage``. The result-window manager's
+    notices (a result with no image to show) arrive through it too, wired up
+    by ``ImProcessMainController``.
 
-    Emitters: DataFrameController, FileIOController
+    Emitters: DataFrameController, FileIOController, ImProcessMainController
     Listeners: ImProcessMainController
     """
 
@@ -97,6 +99,17 @@ class CommunicationChannel(SignalInterface):
     """The pattern overlay was shown or hidden. Payload: ``(visible,)``.
 
     Emitters: MoNaLISAController
+    Listeners: DataFrameController
+    """
+
+    sigDetectionPreviewStyleChanged = Signal(str)
+    """How the detection-preview points are drawn: ``"circle"`` or ``"point"``.
+
+    ``ReconstructorManagerController`` emits the marker the active plugin's
+    preview asks for, just before the points, so ``DataFrameController`` can
+    draw candidates as rings and found foci as dots.
+
+    Emitters: ReconstructorManagerController
     Listeners: DataFrameController
     """
 
@@ -166,7 +179,7 @@ class CommunicationChannel(SignalInterface):
     which ``ImProcessMainController._wire_producing_panel`` bridges onto this
     one. That is why ``ImProcessMainController`` appears on both lists below.
 
-    Emitters: ImProcessMainController, ImageToolbarController,
+    Emitters: FijiController, ImProcessMainController, ImageToolbarController,
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
         NapariEndpointController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
@@ -184,7 +197,7 @@ class CommunicationChannel(SignalInterface):
     step does not leave one entry per step behind. A listener that does not
     find ``old`` treats ``new`` as produced.
 
-    Emitters: ResultProcessorController
+    Emitters: ReconstructorManagerController, ResultProcessorController
     Listeners: ImProcessMainController, ReconstructionViewController
     """
 
@@ -259,6 +272,32 @@ class CommunicationChannel(SignalInterface):
     Emitters: ReconstructionViewController
     Listeners: ImProcessMainController, PythonConsoleController,
         ResultProcessorController
+    """
+
+    sigUseResultsAsData = Signal(object)
+    """Offer results as reconstruction inputs. Payload: a list of results.
+
+    A reconstructor reads the current *data*, and the data list used to hold
+    only recordings, so a result (a view-only stack, a Python step's reshape,
+    a deskew) could never be reconstructed again. Each image result is
+    bridged into a data-list row (``model.result_source``) that keeps its
+    axes, attributes and provenance; the first becomes the current data.
+
+    Emitters: ImageToolbarController
+    Listeners: MultiDataFrameController
+    """
+
+    sigWorkflowPreview = Signal(object, str)
+    """Show a result from the workflow editor until the next preview. Payload:
+    ``(result, displayName)``.
+
+    A *temporary* display: the result is not added to the reconstruction
+    list, is never saved, and the next preview -- or selecting a list entry
+    -- replaces it. ``ReconstructionViewController`` draws an image; the
+    ``GraphController`` plots a curve (where its *Push to table* works on it).
+
+    Emitters: WorkflowController
+    Listeners: ReconstructionViewController, GraphController
     """
 
     sigSmlmRenderSettingsChanged = Signal(object, object, object)

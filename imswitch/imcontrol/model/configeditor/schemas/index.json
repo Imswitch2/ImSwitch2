@@ -1,23 +1,23 @@
 {
   "coverage": {
     "alias_spellings": 9,
-    "constrained": 47,
-    "docs_agree": 137,
-    "docs_documented": 137,
-    "keys": 217,
-    "managers": 62,
-    "none_default_only": 34,
+    "constrained": 57,
+    "docs_agree": 213,
+    "docs_documented": 213,
+    "keys": 294,
+    "managers": 72,
+    "none_default_only": 59,
     "none_only": 16,
-    "optional": 153,
-    "reads_any": 57,
+    "optional": 231,
+    "reads_any": 68,
     "refs": 15,
-    "required": 64,
-    "typed_by_code": 98,
-    "typed_with_docs": 161,
-    "typed_with_examples": 131,
+    "required": 63,
+    "typed_by_code": 143,
+    "typed_with_docs": 238,
+    "typed_with_examples": 183,
     "uncertain": 0,
-    "unresolved_reads": 3,
-    "with_keys": 57,
+    "unresolved_reads": 0,
+    "with_keys": 68,
     "writes": 0
   },
   "dialect": "https://json-schema.org/draft/2020-12/schema",
@@ -25,7 +25,7 @@
   "kinds": {
     "detector": {
       "class": "DetectorInfo",
-      "fields": 6,
+      "fields": 11,
       "required": 1
     },
     "flip_mirror": {
@@ -33,19 +33,29 @@
       "fields": 6,
       "required": 1
     },
+    "instrument": {
+      "class": "InstrumentInfo",
+      "fields": 8,
+      "required": 1
+    },
     "laser": {
       "class": "LaserInfo",
-      "fields": 12,
+      "fields": 16,
       "required": 4
     },
     "positioner": {
       "class": "PositionerInfo",
-      "fields": 14,
+      "fields": 18,
       "required": 2
+    },
+    "pulse_generator": {
+      "class": "PulseGeneratorInfo",
+      "fields": 2,
+      "required": 1
     },
     "rotator": {
       "class": "DeviceInfo",
-      "fields": 4,
+      "fields": 8,
       "required": 1
     },
     "rs232": {
@@ -53,9 +63,14 @@
       "fields": 2,
       "required": 2
     },
+    "scan_engine": {
+      "class": "ScanEngineInfo",
+      "fields": 3,
+      "required": 1
+    },
     "slm": {
       "class": "SLMsInfo",
-      "fields": 14,
+      "fields": 18,
       "required": 8
     },
     "stand": {
@@ -82,7 +97,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 9,
+      "properties": 10,
       "required": 2
     },
     "AVManager": {
@@ -92,7 +107,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 2
     },
     "BSC203StageManager": {
@@ -113,7 +128,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 3,
       "required": 1
     },
     "Cobolt0601NewLaserManager": {
@@ -135,7 +150,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 3,
       "required": 1
     },
     "CoolLEDLaserManager": {
@@ -145,7 +160,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 1
     },
     "ESP32LEDLaserManager": {
@@ -155,7 +170,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 0
     },
     "ESP32LEDMatrixManager": {
@@ -213,7 +228,7 @@
         "RotatorManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 5,
       "required": 2
     },
     "GRBLLaserManager": {
@@ -252,8 +267,8 @@
         "DetectorManager"
       ],
       "overridden": true,
-      "properties": 3,
-      "required": 2
+      "properties": 6,
+      "required": 1
     },
     "HamamatsuSLMdviManager": {
       "category": "slms",
@@ -270,7 +285,7 @@
         "HamamatsuSLMusbManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 0
     },
     "JenaPiezoZManager": {
@@ -309,7 +324,7 @@
         "RotatorManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 1
     },
     "KinesisStageManager": {
@@ -319,7 +334,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 6,
+      "properties": 7,
       "required": 1
     },
     "LEDMatrixManager": {
@@ -338,7 +353,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 3,
       "required": 1
     },
     "LeicaDMIStandManager": {
@@ -376,7 +391,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
       "required": 0
     },
     "MPBLaserManager": {
@@ -389,6 +404,16 @@
       "properties": 7,
       "required": 1
     },
+    "MockPAXManager": {
+      "category": "instruments",
+      "classes": [
+        "MockPAXManager",
+        "InstrumentManager"
+      ],
+      "overridden": false,
+      "properties": 6,
+      "required": 0
+    },
     "MockPositionerManager": {
       "category": "positioners",
       "classes": [
@@ -397,6 +422,16 @@
       ],
       "overridden": false,
       "properties": 0,
+      "required": 0
+    },
+    "MockPowerMeterManager": {
+      "category": "instruments",
+      "classes": [
+        "MockPowerMeterManager",
+        "InstrumentManager"
+      ],
+      "overridden": false,
+      "properties": 3,
       "required": 0
     },
     "NidaqLaserManager": {
@@ -418,6 +453,15 @@
       "overridden": false,
       "properties": 4,
       "required": 3
+    },
+    "NidaqScanEngine": {
+      "category": "scanEngines",
+      "classes": [
+        "NidaqScanEngine"
+      ],
+      "overridden": false,
+      "properties": 0,
+      "required": 0
     },
     "OxxiusCombinerLaserManager": {
       "category": "lasers",
@@ -446,7 +490,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 0
     },
     "PMTManager": {
@@ -466,7 +510,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 1
     },
     "PiCamManager": {
@@ -476,7 +520,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 5,
       "required": 3
     },
     "PiezoconceptZManager": {
@@ -486,7 +530,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
       "required": 0
     },
     "PiezoconceptZManager2": {
@@ -496,7 +540,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 3,
       "required": 0
     },
     "PulseGeneratorLaserManager": {
@@ -506,7 +550,16 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
+      "required": 0
+    },
+    "PulseGeneratorScanEngine": {
+      "category": "scanEngines",
+      "classes": [
+        "PulseGeneratorScanEngine"
+      ],
+      "overridden": false,
+      "properties": 2,
       "required": 0
     },
     "PulseStreamerLaserManager": {
@@ -516,17 +569,17 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
       "required": 0
     },
     "PulseStreamerManager": {
-      "category": "pulsegen",
+      "category": "pulseGenerators",
       "classes": [
         "PulseStreamerManager",
         "PulseGeneratorManager"
       ],
       "overridden": false,
-      "properties": 0,
+      "properties": 1,
       "required": 0
     },
     "PyMicroscopeLaserManager": {
@@ -536,7 +589,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 3,
+      "properties": 4,
       "required": 0
     },
     "RS232Manager": {
@@ -564,7 +617,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
       "required": 0
     },
     "SerialDacZManager": {
@@ -575,6 +628,16 @@
       ],
       "overridden": false,
       "properties": 13,
+      "required": 0
+    },
+    "SimulatedStepEngine": {
+      "category": "scanEngines",
+      "classes": [
+        "SimulatedStepEngine",
+        "StepEngineBase"
+      ],
+      "overridden": false,
+      "properties": 7,
       "required": 0
     },
     "SmarACTPositionerManager": {
@@ -594,8 +657,38 @@
         "RotatorManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 5,
       "required": 4
+    },
+    "StepBoardLaserManager": {
+      "category": "lasers",
+      "classes": [
+        "StepBoardLaserManager",
+        "LaserManager"
+      ],
+      "overridden": false,
+      "properties": 1,
+      "required": 0
+    },
+    "StepBoardPositionerManager": {
+      "category": "positioners",
+      "classes": [
+        "StepBoardPositionerManager",
+        "PositionerManager"
+      ],
+      "overridden": false,
+      "properties": 3,
+      "required": 1
+    },
+    "StepProtocolScanEngine": {
+      "category": "scanEngines",
+      "classes": [
+        "StepProtocolScanEngine",
+        "StepEngineBase"
+      ],
+      "overridden": false,
+      "properties": 4,
+      "required": 0
     },
     "SwabianTimeTaggerManager": {
       "category": "detectors",
@@ -604,8 +697,8 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 15,
-      "required": 3
+      "properties": 21,
+      "required": 0
     },
     "TISManager": {
       "category": "detectors",
@@ -618,13 +711,13 @@
       "required": 2
     },
     "TeensyPulseManager": {
-      "category": "pulsegen",
+      "category": "pulseGenerators",
       "classes": [
         "TeensyPulseManager",
         "PulseGeneratorManager"
       ],
       "overridden": false,
-      "properties": 0,
+      "properties": 7,
       "required": 0
     },
     "ThorCamTSIManager": {
@@ -634,7 +727,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 6,
+      "properties": 7,
       "required": 0
     },
     "ThorlabsMFFManager": {
@@ -654,6 +747,26 @@
       "overridden": false,
       "properties": 2,
       "required": 0
+    },
+    "ThorlabsPAX1000Manager": {
+      "category": "instruments",
+      "classes": [
+        "ThorlabsPAX1000Manager",
+        "InstrumentManager"
+      ],
+      "overridden": false,
+      "properties": 7,
+      "required": 1
+    },
+    "ThorlabsPM100Manager": {
+      "category": "instruments",
+      "classes": [
+        "ThorlabsPM100Manager",
+        "InstrumentManager"
+      ],
+      "overridden": false,
+      "properties": 4,
+      "required": 1
     },
     "TriggerScopeLaserManager": {
       "category": "lasers",

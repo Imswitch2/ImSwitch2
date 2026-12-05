@@ -80,8 +80,11 @@ Standa-branded motorized rotation mounts (e.g. 8SMC5 controller).
    * - ``microstepsPerStep``
      - int
      - Microstep subdivision.  Total counts per turn = ``stepsPerTurn × microstepsPerStep``.
+   * - ``useMockOnFailure``
+     - bool
+     - Optional, default ``false``: install a simulation when the library or controller cannot be opened, instead of leaving the mount not connected (the default: the error shows in Hardware status, Reconnect brings it back). libximc's own virtual controller (opened when no controller is found) counts as not connected.
 
-All four fields are **required**; no defaults.
+The first four fields are **required**; no defaults.
 
 **Low-level dependencies**
 
@@ -142,6 +145,10 @@ Thorlabs K10CR1 motorized rotation mounts driven via the Kinesis stack.
      - bool
      - ``false``
      - If true, home the motor at startup before reading the initial position.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - When the hardware cannot be opened, install a simulation instead of leaving the device not connected (the default: the error shows in Hardware status, commands are refused, Reconnect brings it back).
 
 **Low-level dependencies**
 
@@ -219,7 +226,11 @@ safely.  When the last instance is finalized the bus is closed.
    * - ``homeOnInit``
      - bool
      - ``false``
-     - If true, home this rotator at startup (uses the bus lock; safe to set on multiple devices).
+     - If true, home this rotator at startup when it answers (uses the bus lock; safe to set on multiple devices). A reconnect never homes.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - A mount that does not answer is reported **not connected**: moves are refused with its name and a reconnect from Hardware status re-reads the positions without moving anything. ``true`` runs a reported mock that moves virtually.
 
 **Low-level dependencies**
 
@@ -230,9 +241,10 @@ None.  The shared bus is internal to the manager — no
 
 ``pylablib.devices.Thorlabs.ElliptecMotor`` (lazy via the
 ``imswitch.imcontrol.model.interfaces.elliptecbus`` wrapper).  If the
-real bus fails to open, the manager swaps in
-``MockElliptecBus`` + ``MockElliptecMotor`` — a stateful per-address
-simulator suitable for headless / CI use.
+real bus fails to open, the mounts are reported not connected and refuse
+moves; with ``useMockOnFailure`` the shared bus keeps virtual per-address
+positions instead — a stateful simulator suitable for headless / CI use,
+reported as a mock.
 
 **Gotchas**
 

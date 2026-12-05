@@ -13,7 +13,8 @@ from imswitch.imcontrol.model.devices.lifecycle import (
     DeviceLifecycleResult,
 )
 from imswitch.imcontrol.model.devices.status import (
-    DeviceConnectionState, DeviceFailureKind, DeviceId, DeviceRuntimeMode,
+    DeviceConnectionState, DeviceFailureKind, DeviceId, DeviceNotConnectedError,
+    DeviceRuntimeMode,
 )
 
 
@@ -135,47 +136,33 @@ class _CoolLEDLifecycle:
                 affected_device_ids=self._channelIds(),
             )
 
-    def reconnect(self):
+    # Transport hooks (DeviceLifecycleService §4.3): the service reopens the
+    # RS232 port once for every device on it and calls these.
+    def transportSafeState(self, *, verified: bool):
+        """All channels OFF. Before a reconnect: best effort, errors ignored.
+        After: errors returned (never report OFF for a channel nobody
+        switched off)."""
+        errors = []
+        for manager in self._channelManagers():
+            if not verified and manager._isMock:
+                continue
+            try:
+                manager.setEnabled(False)
+            except Exception as exc:
+                errors.append(f"{manager.name}: {exc}")
+        return errors if verified else []
+
+    def onTransportReconnected(self, real: bool):
+        """Re-probe the controller and force every channel OFF; the errors
+        found, if any."""
         with self._lock:
             channels = self._channelManagers()
-            channel_ids = self._channelIds()
-
-            # Best effort before touching the transport. A broken connection
-            # may make this fail, but reconnect must still proceed. The same
-            # channels are forced OFF again after a verified reconnect.
-            for manager in channels:
-                if manager._isMock:
-                    continue
-                try:
-                    manager.setEnabled(False)
-                except Exception:
-                    pass
-
-            real_transport = self._rs232manager.reconnectTransport()
-            probe_result = _probe_coolled_controller(
-                self._rs232manager, force=True
-            )
+            probe_result = _probe_coolled_controller(self._rs232manager, force=True)
             self._applyProbeToChannels(probe_result)
             state, _, summary, details, _ = probe_result
-
-            if not real_transport or state is not DeviceConnectionState.CONNECTED:
-                return DeviceLifecycleResult(
-                    hardware_id=self.hardware_id,
-                    action=DeviceLifecycleAction.RECONNECT,
-                    success=False,
-                    summary=summary,
-                    details=details,
-                    affected_device_ids=channel_ids,
-                    deactivated_device_ids=channel_ids,
-                )
-
-            safe_off_errors = []
-            for manager in channels:
-                try:
-                    manager.setEnabled(False)
-                except Exception as exc:
-                    safe_off_errors.append(f"{manager.name}: {exc}")
-
+            if not real or state is not DeviceConnectionState.CONNECTED:
+                return [summary + (f" ({details})" if details else "")]
+            safe_off_errors = self.transportSafeState(verified=True)
             if safe_off_errors:
                 error_details = "; ".join(safe_off_errors)
                 for manager in channels:
@@ -183,18 +170,29 @@ class _CoolLEDLifecycle:
                         error_details,
                         summary="CoolLED reconnected but safe OFF initialization failed",
                     )
+                return [f"safe OFF failed: {error_details}"]
+            for manager in channels:
+                manager._setConnected("CoolLED reconnected; all channels forced OFF")
+            return []
+
+    def reconnect(self):
+        """Direct use (tests, scripts); the service path is the same steps
+        with every other device on the port re-initialised too."""
+        with self._lock:
+            channel_ids = self._channelIds()
+            self.transportSafeState(verified=False)
+            real_transport = self._rs232manager.reconnectTransport()
+            errors = self.onTransportReconnected(real_transport)
+            if errors:
                 return DeviceLifecycleResult(
                     hardware_id=self.hardware_id,
                     action=DeviceLifecycleAction.RECONNECT,
                     success=False,
-                    summary="CoolLED reconnected but safe OFF initialization failed",
-                    details=error_details,
+                    summary=errors[0],
+                    details="; ".join(errors[1:]) or None,
                     affected_device_ids=channel_ids,
                     deactivated_device_ids=channel_ids,
                 )
-
-            for manager in channels:
-                manager._setConnected("CoolLED reconnected; all channels forced OFF")
             return DeviceLifecycleResult(
                 hardware_id=self.hardware_id,
                 action=DeviceLifecycleAction.RECONNECT,
@@ -212,18 +210,31 @@ class CoolLEDLaserManager(LaserManager):
 
     - ``rs232device`` -- configured RS232 communication resource
     - ``channel_index`` -- laser channel (A to H)
+    - ``useMockOnFailure`` -- default ``false``: a controller whose serial port
+      did not open is reported as not connected, its commands are refused, and
+      Hardware status reconnects it (all channels come back OFF). ``true``
+      runs the channels as a reported mock instead.
     """
 
     def __init__(self, laserInfo, name, **lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
         self._rs232manager = None
         self._rs232Name = laserInfo.managerProperties['rs232device']
+        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
+        if isinstance(useMock, str):
+            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
+        self._useMockOnFailure = bool(useMock)
 
         try:
             self._rs232manager = lowLevelManagers['rs232sManager'][self._rs232Name]
             self.__channel_index = laserInfo.managerProperties['channel_index']
             self.__digital_mod = False
         except Exception as exc:
+            if not self._useMockOnFailure:
+                raise RuntimeError(
+                    f'CoolLED {name!r}: RS232 device {self._rs232Name!r} is not '
+                    f'available ({exc}). Define it in rs232devices, or set '
+                    f'useMockOnFailure to true for a mock.') from exc
             self.__logger.warning(
                 f'Failed to initialize CoolLED hardware, running in mock mode: {exc}'
             )
@@ -263,13 +274,27 @@ class CoolLEDLaserManager(LaserManager):
 
     @property
     def _isMock(self):
-        """Dynamic transport mode; reconnect may replace mock with real hardware."""
+        """An explicit mock (``useMockOnFailure``) standing in for the
+        controller; dynamic, so a reconnect can replace it with the real one."""
+        if not self._useMockOnFailure:
+            return False
         if self._rs232manager is None:
             return True
         return self._rs232manager.runtimeMode is DeviceRuntimeMode.MOCK
 
+    def _requireTransport(self, what):
+        """Refuse a command when the serial port did not open: the
+        placeholder port that stands in for it would swallow it silently."""
+        if (self._rs232manager is not None
+                and self._rs232manager.runtimeMode is DeviceRuntimeMode.MOCK):
+            raise DeviceNotConnectedError(
+                f'{self.name}: {what} refused, CoolLED controller not connected '
+                f'({self._rs232manager.connectionStatusSummary or "serial port not open"})')
+
     def _applyControllerProbe(self, result) -> None:
         state, mode, summary, details, failure_kind = result
+        if mode is DeviceRuntimeMode.MOCK and not self._useMockOnFailure:
+            mode = DeviceRuntimeMode.REAL   # a placeholder port is not a configured mock
         self._deviceRuntimeMode = mode
         self._setConnectionState(
             state,
@@ -305,6 +330,7 @@ class CoolLEDLaserManager(LaserManager):
         if self._isMock:
             self.__logger.debug(f'Mock mode: setEnabled({enabled}) ignored')
             return
+        self._requireTransport('switching emission')
 
         value = "N" if enabled else "F"
         cmd = "C" + self.__channel_index + value
@@ -315,6 +341,7 @@ class CoolLEDLaserManager(LaserManager):
         if self._isMock:
             self.__logger.debug(f'Mock mode: setValue({power}) ignored')
             return
+        self._requireTransport('setting power')
 
         cmd = "C" + self.__channel_index + "IX" + "{0:03.0f}".format(power)
         self.__logger.debug(cmd)

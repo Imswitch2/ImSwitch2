@@ -405,6 +405,11 @@ bases), registered under widget key ``'Scan'`` as
    * - ``ScanControllerAdvanced``
      - ``Advanced``
      - legacy accessors via ``'Scan'`` key
+   * - ``ScanControllerSimplePointScan`` (a cloak over Advanced:
+       ``ScanCloakController`` + ``ScanControllerAdvanced``)
+     - ``SimplePointScan``
+     - as Advanced; from the simple page, Live drives Advanced's Repeat box
+       and an external start (recording, script) always runs one iteration
    * - ``ScanControllerMoNaLISA``
      - ``MoNaLISA``
      - legacy accessors + axial workflow
@@ -447,6 +452,36 @@ received re-entrantly while ``sigScanDone`` is being published is retained
 and terminalizes the run before a non-final ScanLapse part can re-arm.
 Auto-stop recording is likewise a run-terminal action, never a per-part
 sequence action.
+
+The common Stop
+---------------
+
+Every panel's Stop and ``api.imcontrol.stopAcquisition()`` go through one
+``StopCoordinator`` (``imswitch/imcontrol/model/stop_coordinator.py``, held by
+the ``CommunicationChannel``; user-facing behaviour in :ref:`common-stop`).
+Each activity registers a participant while it runs and ends it when it ends
+(with an ``alive()`` backstop): a scan run from ``_beginScanRun`` (or
+``_startTriggerScopeScan``) to its run-level end, a recording operation, a
+tiling run. A participant started through ``sigRunScan`` while a recording or
+tiling run is active is nested under it, and outer participants are asked
+first. The stages map onto the existing mechanisms only:
+
+* scan run, graceful: ``finishScanRunAfterCurrent`` (the iteration in flight
+  completes with ``FINISH_GRACEFUL``, the run ends after it) and a flag that
+  ends a pending repeat; now: the panel's Stop as it was (``abortScan``,
+  ``FINISH_ABORT``, the off-thread NI-DAQ stop);
+* scan timelapse, graceful: the series stop (``stopRequested``, the cadence
+  timer cancelled, ``finish_scan_run_after_current_from``); now: REC off;
+* TriggerScope, graceful: ``abortScan`` (stop after the firmware iteration);
+  now: the raster's ``forceStopScan``, elsewhere the same as graceful;
+* tiling: ``stopTiling`` (after the current tile); now also stops the nested
+  tile scan.
+
+``sigAbortScan`` and ``sigStopRecording`` remain the immediate stops of a scan
+and a recording for the code that emits them (a recording ending its own scan,
+Lifetime, workflow services, TriggerScope auto-stop): they are not routed
+through the coordinator, which would widen them to every running activity.
+New starts check ``StopCoordinator.refusal()`` before reserving anything.
 
 Binding a recording to the right scanner
 ----------------------------------------
