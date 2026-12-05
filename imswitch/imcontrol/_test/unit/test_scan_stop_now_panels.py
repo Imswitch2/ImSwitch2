@@ -1,4 +1,6 @@
-"""Stop means now, on every panel (plan scan-stop-now, Lenny 2026-10-18).
+"""Stop now, on every panel (plan scan-stop-now, Lenny 2026-10-18): the
+common Stop's second click (docs/gui.rst, "Stop"; its first click lets the
+frame finish -- test_common_stop.py).
 
 On the simulated NI-DAQ with the mock APD: a scan that would run for
 seconds is stopped from its panel mid-iteration. It ends within a fraction
@@ -12,6 +14,7 @@ import numpy as np
 import pytest
 from qtpy import QtTest
 
+from ._scan_stop_rig import stop_now
 from .test_scan_controller_advanced_orders import AdvancedRig
 from .test_scan_controller_expert import ExpertRig, _ms_resolft
 
@@ -44,7 +47,7 @@ def test_the_advanced_panel_stops_a_running_scan_now(advanced):
     assert _until(lambda: _simulator(rig).progress > 0.0, 5.0)
     assert rig.widget.stopButton.isEnabled() and not rig.widget.scanButton.isEnabled()
     started = time.monotonic()
-    rig.widget.stopButton.click()                       # the panel's own Stop
+    stop_now(rig.widget.stopButton)                     # the panel's own Stop, twice
     assert _until(lambda: bool(rig.ended), 5.0)
     assert time.monotonic() - started < 1.0             # not the rest of the iteration
     nidaq = rig.master.nidaqManager
@@ -68,7 +71,7 @@ def test_the_expert_panel_stops_on_the_nidaq_and_tracks_where_the_stop_left_z(qt
         rig.ended.clear()
         rig.scan.runScanAdvanced()
         assert _until(lambda: _simulator(rig).progress > 0.0, 5.0)
-        rig.widget.stopButton.click()
+        stop_now(rig.widget.stopButton)
         assert _until(lambda: bool(rig.ended), 5.0)
         nidaq = rig.master.nidaqManager
         stop = nidaq.lastStop()
@@ -92,6 +95,8 @@ def test_the_simple_point_scan_stop_ends_the_frame_now(qtbot):
         rig.view.setLive(True)
         rig.view.startButton.click()
         assert _until(lambda: rig.view.isRunning() and _simulator(rig).progress > 0.0, 5.0)
+        rig.view.stopButton.click()
+        assert 'after this frame' in rig.view.messageLabel.text()
         rig.view.stopButton.click()
         assert 'Stopped' in rig.view.messageLabel.text()
         assert rig.waitForEnd(timeoutS=2.0)
@@ -119,7 +124,7 @@ def test_a_stop_between_two_repeat_frames_ends_the_run_stopped_not_failed(
             arm()                                       # the next frame is pending
             if not stoppedInGap:
                 stoppedInGap.append(rig.scan._repeatPending)
-                rig.widget.stopButton.click()
+                stop_now(rig.widget.stopButton)
 
         def countFailed(*args, **kwargs):
             failed.append(1)
