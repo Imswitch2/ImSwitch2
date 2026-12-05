@@ -198,15 +198,32 @@ def pulseGeneratorName(setupInfo: Any) -> str:
     return 'teensyPulse'
 
 
+def _standsInForFailedDevice(manager: Any) -> bool:
+    """A mock put in place because the real device failed at startup (a
+    camera on its mock fallback): usable, but not the device a recording's
+    values were meant for (the same rule RecordingManager uses to mark its
+    frames as simulated)."""
+    from imswitch.imcontrol.model.devices.status import (
+        DeviceConnectionState, DeviceRuntimeMode,
+    )
+    return (getattr(manager, 'runtimeMode', None) is DeviceRuntimeMode.MOCK
+            and getattr(manager, 'connectionState', None) is DeviceConnectionState.ERROR)
+
+
 def unavailableDevices(master: Any) -> set:
-    """(kind, name) of devices present in a manager but not usable."""
+    """(kind, name) of devices present in a manager but not usable, or a mock
+    standing in for one that failed at startup. A device that failed and was
+    left out never reaches its manager, so it is absent instead."""
     out = set()
     for kind, attr in ((replay.LASER, 'lasersManager'),
                        (replay.POSITIONER, 'positionersManager'),
                        (replay.DETECTOR, 'detectorsManager'),
                        (replay.ROTATOR, 'rotatorsManager')):
         for name, manager in _items(_get(master, attr)):
-            if not device_usable(manager):
+            try:
+                if not device_usable(manager) or _standsInForFailedDevice(manager):
+                    out.add((kind, name))
+            except Exception:  # noqa: BLE001 - a status that cannot be read is not usable
                 out.add((kind, name))
     return out
 

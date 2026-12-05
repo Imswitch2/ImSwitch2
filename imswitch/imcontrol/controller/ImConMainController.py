@@ -74,6 +74,7 @@ class ImConMainController(MainController):
         self.__mainView.sigOpenShortcutEditor.connect(self.openShortcutEditor)
         self.__mainView.sigOpenSessionNotes.connect(self.openSessionNotes)
         self.__mainView.sigOpenConfigEditor.connect(self.openConfigEditor)
+        self.__mainView.sigOpenScanCapabilities.connect(self.openScanCapabilities)
         self.__mainView.sigOpenMemoryLimits.connect(self.openMemoryLimits)
         self.__mainView.memoryLimitsDialog.sigSaveRequested.connect(self.saveMemoryLimits)
         self.__mainView.sigOpenRecordingFolder.connect(self.openRecordingFolder)
@@ -112,6 +113,11 @@ class ImConMainController(MainController):
             controllers.HardwareStatusController, self.__mainView.hardwareStatusWidget
         )
 
+        # Devices that did not start: a non-blocking notice in the window,
+        # kept in step with every reconnect.
+        self.hardwareStatusController.addRefreshListener(self._updateHardwareNotice)
+        self._updateHardwareNotice(self.__masterController.deviceSupervisor.getHardwareStatuses())
+
         self.controllers = {}
 
         # One controller per panel the view built -- through the same code
@@ -123,6 +129,15 @@ class ImConMainController(MainController):
             activeSetupPath=self.__activeSetupPath,
         )
         self.__panels.buildStartupControllers()
+        #: Panels that could not be built (widgetKey -> error: their widget or
+        #: their controller). One mechanism: PanelService left them out; they
+        #: are named in the startup message (reportStartupProblems, below) and
+        #: in the hardware notice, which the device startup report feeds and
+        #: every Hardware status refresh (reconnects) updates.
+        self.failedPanels = dict(self.__panels.startupProblems())
+        if self.failedPanels:
+            self._updateHardwareNotice(
+                self.__masterController.deviceSupervisor.getHardwareStatuses())
 
         self.setupModeController = SetupModeController(self.controllers, self.__setupInfo)
         if 'SetupModes' in self.controllers:
@@ -413,6 +428,21 @@ class ImConMainController(MainController):
     @property
     def shortcutManager(self):
         return self.__shortcutManager
+
+    def _updateHardwareNotice(self, statuses):
+        from imswitch.imcontrol.model.devices import (
+            formatStartupReport, startupIssues, startupNoticeText,
+        )
+        issues = startupIssues(statuses)
+        text, detail = startupNoticeText(issues), formatStartupReport(issues)
+        panels = sorted(self.__dict__.get('failedPanels', {}))
+        if panels:
+            text = (text.rstrip('.') + '. ' if text else 'Hardware: ') + (
+                f"{len(panels)} panel{'s' if len(panels) != 1 else ''} could not start "
+                f"({', '.join(panels)}); see the log.")
+            detail = '\n'.join(filter(None, [detail] + [
+                f'{key} panel: {self.failedPanels[key]}' for key in panels]))
+        self.__mainView.setHardwareNotice(text, detail)
 
     @property
     def panelService(self):
@@ -720,6 +750,34 @@ class ImConMainController(MainController):
         dialog.setStatus('')
         dialog.accept()
 
+    def openScanCapabilities(self):
+        """ Show what this setup's scan engines can do. Built afresh each
+        time: a board that had not answered may have since. """
+        from imswitch.imcontrol.model.managers.scan_engines.capability_report import (
+            setup_capabilities,
+        )
+        engines = getattr(self.__masterController, 'scanEngines', None)
+        if engines is None:
+            text = 'This setup has no scan engines.'
+        else:
+            # A board that had not answered is asked again: it may have since
+            # (it is not running -- it has never answered).
+            for engine in engines.engines.values():
+                if getattr(engine, 'unanswered', None) and callable(
+                        getattr(engine, 'connect', None)):
+                    try:
+                        engine.connect()
+                    except Exception as e:
+                        self.__logger.warning(f'{engine.name} was asked again and did not '
+                                              f'answer: {e}')
+            try:
+                text = setup_capabilities(engines, self.__setupInfo).text()
+            except Exception as e:
+                self.__logger.error(f'Failed to report what this setup can scan: {e}',
+                                    exc_info=True)
+                text = f'The report could not be made:\n{e}'
+        self.__mainView.scanCapabilitiesDialog.setReport(text)
+        self.__mainView.showScanCapabilitiesDialog()
     def openSetupFolder(self):
         """Show the setup-folder editor, seeded with the folder and setup in use."""
         options, _ = configfiletools.loadOptions()
@@ -781,6 +839,14 @@ class ImConMainController(MainController):
         dialog.accept()
         self._restartAfterShutdown(setupChosen=True)
 
+    def _runtimeCameraIdentity(self, name):
+        """Config Studio consumes only cached identity, never camera commands."""
+        try:
+            manager = self.__masterController.detectorsManager[name]
+        except KeyError:
+            return None
+        return getattr(manager, 'currentCameraIdentity', None)
+
     def openConfigEditor(self):
         """ Open the Config Studio on this microscope's setup files.
 
@@ -800,6 +866,8 @@ class ImConMainController(MainController):
             editor = ConfigEditor(
                 start_folder=configfiletools.getSetupFilesDir(),
                 parent=self.__mainView,
+                runtime_setup_path=self.__activeSetupPath,
+                runtime_identity_provider=self._runtimeCameraIdentity,
             )
         except Exception as e:
             self.__logger.error(f'Failed to open the config editor: {e}', exc_info=True)

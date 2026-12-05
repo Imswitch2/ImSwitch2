@@ -23,7 +23,6 @@ _WIDGET_MODULES = {
     "EtSnoutyWidget": "EtSnoutyWidget",
     # "EtWidget": "EtWidget",  # Prototype on old Monalisa machine.
     "FFTWidget": "FFTWidget",
-    "FLIMHistWidget": "FLIMHistWidget",
     "FlipMirrorWidget": "FlipMirrorWidget",
     "FocusLockWidget": "FocusLockWidget",
     "ImageWidget": "ImageWidget",
@@ -31,6 +30,7 @@ _WIDGET_MODULES = {
     "CalibrationsWidget": "CalibrationsWidget",
     "InstrumentsWidget": "InstrumentsWidget",
     "LaserWidget": "LaserWidget",
+    "LifetimeWidget": "LifetimeWidget",
     "LightSheetMulticolorWidget": "LightSheetMulticolorWidget",
     "LeicaStandWidget": "LeicaStandWidget",
     "LineProfileWidget": "LineProfileWidget",
@@ -41,6 +41,7 @@ _WIDGET_MODULES = {
     "RotatorWidget": "RotatorWidget",
     "ScanWidgetAdvanced": "ScanWidgetAdvanced",
     "ScanWidgetBase": "ScanWidgetBase",
+    "ScanWidgetExpert": "ScanWidgetExpert",
     "ScanWidgetMoNaLISA": "ScanWidgetMoNaLISA",
     "ScanWidgetPointScan": "ScanWidgetPointScan",
     "ScanWidgetSimplePointScan": "ScanWidgetSimplePointScan",

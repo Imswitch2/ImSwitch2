@@ -175,6 +175,15 @@ api.imcontrol
 
       Needs *FlipMirror* in ``availableWidgets``.
 
+   .. method:: getDetectorLatestFrame(detectorName: str) -> numpy.ndarray
+
+      Returns a copy of the latest image the specified detector
+      produced -- after a point scan, the scan image (what the live view
+      shows for it). A script compares two detectors' images with it
+      (tutorial timetagger/09).
+
+      Needs *Settings* in ``availableWidgets``.
+
    .. method:: getDetectorNames() -> List[str]
 
       Returns the device names of all detectors. These device names can
@@ -444,7 +453,7 @@ api.imcontrol
       ``TTL_end`` in s) and ``positionersScan``. Edit it and give it back
       with setScanParameters.
 
-      Needs the *Scan* widget (Advanced, Base, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: getScanRequestStatus(requestId: str) -> dict
 
@@ -503,6 +512,16 @@ api.imcontrol
       None before the first run.
 
       Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: getStopState() -> dict
+
+      What the common Stop is doing: ``{'stage': 'idle' | 'graceful'
+      | 'now', 'message': ..., 'unit': ..., 'failed': ...,
+      'failureMessage': ..., 'activities': [...]}``. While idle,
+      ``activities`` names what is running; otherwise what is being
+      stopped.
+
+      Always available.
 
    .. method:: getStoredCalibrations() -> 'List[Dict[str, Any]]'
 
@@ -580,7 +599,7 @@ api.imcontrol
 
       Loads scanning parameters from the specified file.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: loadSetupMode(name, componentNames=None)
 
@@ -842,7 +861,7 @@ api.imcontrol
 
       Saves the set scanning parameters to the specified file.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: saveSetupMode(name, componentNames=None, description=None, shortcut=None)
 
@@ -1083,7 +1102,7 @@ api.imcontrol
       ValueError, naming what could not be applied, when the dict does
       not fit the setup (a device the setup lacks, say).
 
-      Needs the *Scan* widget (Advanced, Base, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: setSessionNote(note: str) -> None
 
@@ -1177,6 +1196,26 @@ api.imcontrol
 
       Needs *Positioner* or *WellPlate* in ``availableWidgets``.
 
+   .. method:: stopAcquisition(now: bool = False) -> str
+
+      The Stop of every panel: stops whatever is running -- a scan, a
+      recording, a timelapse, tiling, and what they drive.
+
+      The first call stops gracefully: each running activity finishes the
+      unit it is in (a scan its frame, a scan timelapse its timepoint,
+      tiling its tile) so that what it recorded is valid, then starts
+      nothing further; files are closed with what was acquired. A
+      further call while that stop is pending, or ``now=True``, stops
+      immediately, exactly as the panels' Stop always did. Nothing can be
+      started while a stop is pending.
+
+      Returns the stage the stop is in: ``'graceful'``, ``'now'``, or
+      ``'idle'`` when nothing was running (nothing to wait for). Wait for
+      ``signals().scanEnded`` / ``recordingEnded`` as usual, or poll
+      ``getStopState()`` until its ``stage`` is ``'idle'``.
+
+      Always available.
+
    .. method:: stopRecording() -> bool
 
       Stops recording. Idempotent: returns True if a recording was
@@ -1188,7 +1227,9 @@ api.imcontrol
 
    .. method:: stopTiling() -> None
 
-      Asks the running tiling run, or cell targeting, to stop.
+      Asks the running tiling run, or cell targeting, to stop: the
+      tile being acquired is finished, no further one starts. (The common
+      Stop of every panel is ``stopAcquisition``.)
 
       Needs *Tiling* in ``availableWidgets``.
 

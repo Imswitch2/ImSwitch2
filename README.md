@@ -110,6 +110,7 @@ pip install -e .
 
 # 2. Launch
 python -m imswitch
+python -m imswitch.demo           # or: try a simulated microscope, no hardware needed
 ```
 
 Imswitch2 creates `~/ImSwitchConfig/` on first launch and opens a setup-picker dialog:

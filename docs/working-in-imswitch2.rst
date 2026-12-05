@@ -116,8 +116,10 @@ ImControl adds its own menus, each holding one kind of thing:
   States…* / *Load Widget States…* (see below).
 * **Hardware** — which microscope this is: *Pick hardware setup…*
   (:doc:`imcontrol-setups`), *Edit hardware configuration…* (the config
-  editor, :doc:`imcontrol-setups`), *Hardware status…* and *Calibrations…*
-  (laser power calibrations, :ref:`calibrations-window`).
+  editor, :doc:`imcontrol-setups`), *What this setup can scan…*, every
+  scan engine of the setup and what it can do (:doc:`devices/scan_engines`),
+  *Hardware status…* and *Calibrations…* (laser power calibrations,
+  :ref:`calibrations-window`).
 * **View** — *Add panel…*, which adds a panel to the running session
   (:ref:`adding-panels`), *Log*, and *Reset panel layout*, which puts every
   panel back where the hardware setup places it, at the sizes its contents

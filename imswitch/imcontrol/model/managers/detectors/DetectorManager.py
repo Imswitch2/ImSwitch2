@@ -146,11 +146,19 @@ class ChunkPayload:
     the scan that produced them carries one (``scan_frame.FrameGeometry``).
     The display latch re-attaches it, so a frame shown from the latch keeps
     it. ``None`` for every scan without one, and for cameras.
+
+    ``raw_auxiliary`` is what travels with each ``raw`` frame to a recording,
+    one ``{name: array}`` per frame -- a trajectory's measurements, recorded
+    as one row per frame of a stream the detector declares in its
+    ``recordingAuxiliary()`` (plan §6, M6). A raw consumer receives each
+    frame carrying its own (:func:`frame_auxiliary_of`), so they cannot be
+    paired with another scan's frame. ``None`` when there is none.
     """
 
     display: Any
     raw: Any = None
     display_geometry: Any = None
+    raw_auxiliary: Any = None
 
     def of(self, kind: 'ChunkKind'):
         if kind is ChunkKind.RAW:
@@ -160,6 +168,35 @@ class ChunkPayload:
 
 #: Stand-in for "this drain produced nothing of that kind".
 _EMPTY_CHUNK = np.empty((0, 0, 0))
+
+
+class _FrameWithAuxiliary(np.ndarray):
+    """A raw frame and what travels with it to a recording. Only the exact
+    delivered object carries it; anything derived from it does not."""
+
+    frame_auxiliary = None
+
+    def __array_finalize__(self, obj):
+        self.frame_auxiliary = None
+
+
+def frame_auxiliary_of(frame) -> Any:
+    """What a raw frame carries to a recording (``{name: array}``), or
+    ``None``."""
+    if isinstance(frame, _FrameWithAuxiliary):
+        return frame.frame_auxiliary
+    return None
+
+
+def _frames_with_auxiliary(frames, auxiliary):
+    if not auxiliary:
+        return frames
+    out = []
+    for frame, carried in zip(frames, auxiliary):
+        item = np.asarray(frame).view(_FrameWithAuxiliary)
+        item.frame_auxiliary = carried
+        out.append(item)
+    return out
 
 
 def scanPixelSizesToZYX(pixel_sizes: List[float]) -> List[float]:
@@ -345,6 +382,9 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.__forAcquisition = detectorInfo.forAcquisition
         self.__forFocusLock = detectorInfo.forFocusLock
+        # getattr: a detector description from a plugin or an older caller may
+        # not carry the field.
+        self.__colormap = getattr(detectorInfo, 'colormap', None)
         if not detectorInfo.forAcquisition and not detectorInfo.forFocusLock:
             raise ValueError('At least one of forAcquisition and forFocusLock must be set in'
                              ' DetectorInfo.')
@@ -421,7 +461,14 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
     @property
     def model(self) -> str:
-        """ Detector model name. """
+        """ Detector model name. A mock that stands in for a camera that
+        failed says so in the name, wherever the model is shown or recorded. """
+        from imswitch.imcontrol.model.devices.status import (
+            DeviceConnectionState, DeviceRuntimeMode,
+        )
+        if (getattr(self, 'runtimeMode', None) is DeviceRuntimeMode.MOCK
+                and getattr(self, 'connectionState', None) is DeviceConnectionState.ERROR):
+            return f'MOCK (real camera not connected) - {self.__model}'
         return self.__model
 
     def _setModel(self, model: str) -> None:
@@ -503,6 +550,11 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
     def forFocusLock(self) -> bool:
         """ Whether the detector is used for focus lock. """
         return self.__forFocusLock
+
+    @property
+    def colormap(self) -> Optional[str]:
+        """ Colormap the live image starts with; ``None`` means ``grayclip``. """
+        return self.__colormap
 
     @property
     def isScanDriven(self) -> bool:
@@ -832,6 +884,8 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
         for key, consumerQueue in self._chunkConsumers.items():
             kind = kinds.get(key, ChunkKind.DISPLAY)
             newFrames = payload.of(kind)
+            if kind is ChunkKind.RAW and newFrames is not None:
+                newFrames = _frames_with_auxiliary(newFrames, payload.raw_auxiliary)
             # A raw drain is routinely empty while a display one is not: the
             # volume is not whole until the scan ends. That is the contract,
             # not a fault.
@@ -961,13 +1015,30 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
             self._oversizedWarned().discard(consumerKey)
             self._chunkConsumerBytes().pop(consumerKey, None)
 
-            self._distributeChunkLocked(self.drainChunk())
+            payload = self.drainChunk()
+            self._distributeChunkLocked(payload)
+            # Diagnostic: how many frames were already in the detector at this
+            # boundary, i.e. are excluded from the new consumer. A scan whose
+            # first trigger fired before its consumer's boundary shows >0.
+            try:
+                excluded = payload.of(ChunkKind.DISPLAY)
+                if excluded is None:
+                    excluded = payload.of(ChunkKind.RAW)
+                excludedCount = 0 if excluded is None else len(excluded)
+            except Exception:
+                excludedCount = None
+            self.__dict__.setdefault('_chunkBoundaryExcluded', {})[consumerKey] = excludedCount
 
             self._chunkConsumers[consumerKey] = []
             self._chunkConsumerBytes()[consumerKey] = 0
             kinds = self._chunkKinds()
             if kinds is not None:
                 kinds[consumerKey] = kind
+
+    def chunkBoundaryExcluded(self, consumerKey: str):
+        """ Frames the last ``startChunkConsumer(consumerKey)`` drained and did
+        NOT hand to that consumer (None when unknown / never started). """
+        return self.__dict__.get('_chunkBoundaryExcluded', {}).get(consumerKey)
 
     @abstractmethod
     def startAcquisition(self) -> None:

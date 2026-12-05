@@ -314,6 +314,12 @@ from ``LantzLaserManager``.  Uses digital modulation mode for scans.
        multiple lasers behind one manager; ``setValue`` divides power
        by the port count.  **Required** (inherited from
        ``LantzLaserManager``).
+   * - ``useMockOnFailure``
+     - bool
+     - Defaults to ``false``. When a port cannot be opened the laser is
+       left **not connected**: the error shows in Hardware status, commands
+       are refused with the laser's name, and a reconnect there brings it
+       back dark. ``true`` runs a mock laser instead, reported as a mock.
 
 **LaserInfo fields used**
 
@@ -382,10 +388,12 @@ package.  Has an explicit mock fallback.
        manager indexes ``[0]`` after normalisation).  **Required**.
    * - ``useMockOnFailure``
      - bool
-     - Defaults to ``true``. When the configured port cannot be opened, start
-       with ``MockCobolt06`` instead of aborting ImSwitch2 startup. Set it to
-       ``false`` for a hardware-required setup where a missing laser must be
-       reported as an error.
+     - Defaults to ``false``. When the configured port cannot be opened the
+       laser is left **not connected**: the error shows in Hardware status,
+       commands are refused with the laser's name, and a reconnect there
+       brings it back dark (the cached setpoint is applied only when the
+       user switches it on). ``true`` starts ``MockCobolt06`` instead,
+       reported as a mock.
    * - ``simulation``
      - bool
      - Defaults to ``false``. When ``true`` the real serial transport is never
@@ -489,6 +497,11 @@ Inherited verbatim from ``Cobolt0601LaserManager``:
    * - ``digitalPorts``
      - list[str]
      - COM ports to connect to.  Several ports gang several lasers behind one manager, as for ``Cobolt0601LaserManager``.  **Required**.
+   * - ``useMockOnFailure``
+     - bool
+     - Defaults to ``false``: a port that cannot be opened leaves the laser
+       **not connected** (reported, commands refused, reconnectable from
+       Hardware status). ``true`` runs a reported mock instead.
 
 **LaserInfo fields used**
 
@@ -548,8 +561,16 @@ channel (A–H) over RS232.
    * - ``channel_index``
      - str
      - ``"A"``
-     - LED channel letter A–H.  The default ``"A"`` is only used when
-       hardware init fails and the manager falls into mock mode.
+     - LED channel letter A–H.  The default ``"A"`` is only used by the
+       ``useMockOnFailure`` mock.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - Defaults to ``false``: when the serial port did not open the
+       controller is reported **not connected**, commands are refused with
+       the channel's name, and a reconnect from Hardware status brings every
+       channel back OFF. ``true`` runs the channels as a reported mock
+       that silently drops commands.
 
 **LaserInfo fields used**
 
@@ -568,8 +589,9 @@ channel (A–H) over RS232.
 **Vendor library**
 
 None — plain ASCII over RS232.  If the RS232 lookup or
-``managerProperties['channel_index']`` access raises, the manager
-enters its own mock mode and silently drops commands.
+``managerProperties['channel_index']`` access raises, the manager raises
+an error naming the device (reported as failed), unless
+``useMockOnFailure`` is true, which enters a mock mode that drops commands.
 
 **Source**
 
@@ -617,8 +639,15 @@ interface.
    * - ``channel_index``
      - int
      - ``0``
-     - ESP32 laser channel index.  The default ``0`` only applies when
-       hardware init fails and the manager runs as a mock.
+     - ESP32 laser channel index.  The default ``0`` only applies to the
+       ``useMockOnFailure`` mock.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - A missing ``rs232device`` is an error naming it (the laser is reported
+       as failed); a board that is not connected leaves the laser not
+       connected (commands refused, reconnectable from Hardware status, back
+       OFF). ``true`` runs a reported mock that drops commands.
 
 **LaserInfo fields used**
 
@@ -635,8 +664,8 @@ interface.
 **Vendor library**
 
 None directly — communication is via the ESP32 RS232 sub-manager.  If
-the RS232 lookup fails, the manager enters mock mode and drops
-``setEnabled`` / ``setValue`` calls.
+the RS232 lookup fails, the manager raises an error naming the device,
+unless ``useMockOnFailure`` is true (a reported mock that drops calls).
 
 **Source**
 
@@ -712,6 +741,11 @@ Use a concrete subclass such as ``Cobolt0601LaserManager``.
      - One or more COM ports.  Accepted forms are normalised by
        ``normalise_ports``: a JSON array, a Python-repr list, a
        comma-separated string, or a bare string.  **Required**.
+   * - ``useMockOnFailure``
+     - bool
+     - Defaults to ``false``: a port that cannot be opened leaves the laser
+       **not connected** (reported, commands refused, reconnectable from
+       Hardware status). ``true`` runs a reported mock instead.
 
 Note: the ``driver`` argument is supplied by subclasses in code, not by
 JSON.
@@ -905,9 +939,10 @@ None directly.  All NI-DAQmx traffic goes through the
 PulseGeneratorLaserManager
 ==========================
 
-Backend-agnostic laser driven by a ``PulseGeneratorManager``
-(Teensy today; PulseStreamer/NI in the future).  v4-era replacement
-for ``PulseStreamerLaserManager``.
+Backend-agnostic laser driven by a ``PulseGeneratorManager``: the
+``teensyPulse`` section's Teensy, or any ``pulseGenerators`` entry
+(:doc:`pulse_generators`).  v4-era replacement for
+``PulseStreamerLaserManager``.
 
 **Setup JSON**
 
@@ -927,23 +962,30 @@ for ``PulseStreamerLaserManager``.
 
 **managerProperties**
 
-None.  The class docstring lists ``digitalChannel`` /
-``analogChannel`` as "managerProperties", but the implementation reads
-them from the top-level ``LaserInfo`` fields ``digitalLine`` and
-``analogChannel`` via ``getattr(laserInfo, ...)``.
+.. list-table::
+   :widths: 25 15 60
+   :header-rows: 1
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``pulseGenerator``
+     - str or null
+     - The ``pulseGenerators`` entry it is wired to; omitted, the ``teensyPulse`` section's.
 
 **LaserInfo fields used**
 
-* ``digitalLine`` — pulse-generator channel index for on/off gating.
+* ``digitalLine`` — pulse-generator channel index for on/off gating; on and
+  off follow ``ttlActiveLevel``, by hand as in a scan.
 * ``analogChannel`` — pulse-generator channel index for analog power
   (ignored if the backend reports ``supports_analog == False``).
 
 **Low-level dependencies**
 
-* ``pulseGeneratorManager`` — required; accessed via
-  ``lowLevelManagers.get('pulseGeneratorManager')``.  If ``None`` (e.g.
-  ``setupInfo.teensyPulse`` was left unset), the manager enters mock
-  mode (``_isMock=True``).
+* The generator it names (``pulseGenerator``), or the ``teensyPulse``
+  section's.  When it names none and the setup has no ``teensyPulse``,
+  the manager enters mock mode (``_isMock=True``); a generator it names
+  and the setup does not have stops the setup from loading.
 
 **Vendor library**
 
@@ -967,9 +1009,10 @@ PulseStreamerLaserManager
 
 Swabian Pulse Streamer 8/2.  **Legacy.**  This manager expects a
 ``pulseStreamerManager`` low-level manager, which ``MasterController`` no
-longer constructs, so it always starts in mock mode (with a warning) and
-drops every call.  Setup validation also flags a ``pulseStreamer`` section
-as legacy.  Use ``PulseGeneratorLaserManager`` with a pulse-generator
+longer constructs, so the laser is reported as **not available** (an error
+naming it and pointing at ``PulseGeneratorLaserManager``), unless
+``useMockOnFailure`` is true (a reported mock that drops calls).  Setup
+validation also flags a ``pulseStreamer`` section as legacy.  Use ``PulseGeneratorLaserManager`` with a pulse-generator
 backend instead.
 
 **Setup JSON**
@@ -990,9 +1033,21 @@ backend instead.
 
 **managerProperties**
 
-None.  The class docstring lists ``digitalChannel`` /
-``analogChannel`` but the implementation reads them from
-``laserInfo.digitalLine`` / ``laserInfo.analogChannel`` directly.
+.. list-table::
+   :widths: 25 12 63
+   :header-rows: 1
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``useMockOnFailure``
+     - bool
+     - Default ``false``. ``true`` runs a reported mock that drops calls
+       when no ``pulseStreamerManager`` is available.
+
+The class docstring lists ``digitalChannel`` / ``analogChannel`` but the
+implementation reads them from ``laserInfo.digitalLine`` /
+``laserInfo.analogChannel`` directly.
 
 **LaserInfo fields used**
 
@@ -1006,8 +1061,7 @@ None.  The class docstring lists ``digitalChannel`` /
 
 * ``pulseStreamerManager`` — accessed as
   ``lowLevelManagers["pulseStreamerManager"]``.  It is never provided, so
-  the lookup fails and the manager enters mock mode and silently drops
-  calls.
+  the lookup fails and the laser is reported as not available.
 
 **Vendor library**
 
@@ -1095,13 +1149,19 @@ Generic adapter for lasers supported by the
      - ``"Unknown"``
      - Dotted ``module.Class`` to import from ``microscope.lights``
        (e.g. ``"toptica.TopticaiBeam"``).  If malformed or missing the
-       manager enters mock mode.
+       laser is left not connected (see ``useMockOnFailure``).
    * - ``digitalPorts``
      - str
      - ``"Unknown"``
      - Connection string forwarded to the driver constructor (e.g. a
        COM port).  Note: documented as a list in the docstring but
        passed through as-is to the driver.
+   * - ``useMockOnFailure``
+     - bool
+     - ``false``
+     - A laser that cannot be opened is left **not connected** (reported,
+       commands refused by name, reconnectable from Hardware status; it comes
+       back OFF with no power restored). ``true`` runs a reported mock.
 
 **LaserInfo fields used**
 
@@ -1117,8 +1177,9 @@ None.
 **Vendor library**
 
 ``microscope.lights.<module>`` — lazy-imported via ``importlib``.  On
-any import or construction failure the manager enters mock mode
-(``_isMock=True``) and silently drops calls.
+any import or construction failure the laser is left not connected
+(reported; reconnect from Hardware status), or runs a reported mock with
+``useMockOnFailure``.
 
 **Gotchas**
 
@@ -1128,3 +1189,61 @@ any import or construction failure the manager enters mock mode
 **Source**
 
 `PyMicroscopeLaserManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/lasers/PyMicroscopeLaserManager.py>`_
+
+
+StepBoardLaserManager
+=====================
+
+A laser on a step board: a board that speaks the step-engine protocol
+(:doc:`step-engine-protocol`). Its line is the board's ``<engine>/ttl<j>``
+and, for a laser with a power control, its analog channel the board's
+``<engine>/dac<i>``. In a scan the board's engine switches it (and plays a
+power level inside a step on its DAC); by hand this manager does, through
+the protocol's ``SET``, between runs.
+
+**Setup JSON**
+
+.. code-block:: json
+
+    "lasers": {
+        "405": {
+            "managerName": "StepBoardLaserManager",
+            "managerProperties": {},
+            "digitalLine": "triggerscope/ttl0",
+            "analogChannel": null,
+            "wavelength": 405,
+            "valueRangeMin": 0,
+            "valueRangeMax": 1
+        }
+    }
+
+**managerProperties**
+
+.. list-table::
+   :widths: 22 12 60
+   :header-rows: 1
+
+   * - Field
+     - Type
+     - Meaning
+   * - ``calibCsvPath``
+     - str
+     - The power calibration (optional): volts and the power they give, one
+       pair per row. With it a power is a percentage of the calibrated
+       range; without it the value is the voltage. A scan converts a power
+       level the same way.
+
+**LaserInfo fields used**
+
+* ``digitalLine``, ``analogChannel`` (none: an on/off laser),
+  ``ttlActiveLevel`` (on and off follow it), ``valueRangeMin`` /
+  ``valueRangeMax``.
+
+**Low-level dependencies**
+
+* ``scanEngineNamed`` -- the setup's scan engines, looked up when the laser
+  is switched.
+
+**Source**
+
+`StepBoardLaserManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/lasers/StepBoardLaserManager.py>`_
