@@ -293,8 +293,9 @@ def test_localizer_accepts_a_recorded_plain_frame_stream():
     assert "loop_selection" not in result.metadata
 
 
-def test_source_calibration_outranks_the_widget_pixel_size():
-    """The file knows its camera pitch; the manual entry is recorded, not used."""
+def test_a_written_pixel_size_outranks_the_source_calibration():
+    """A pixel size written in the params is used as written; what the file
+    says is recorded next to it. Left out, the file's calibration is used."""
     frame = _synthetic_frame(emitters=[(16.0, 20.0)])
     data_obj = _FakeDataObj(np.stack([frame] * 2))
     data_obj.axis_labels = ["T", "Y", "X"]
@@ -304,10 +305,20 @@ def test_source_calibration_outranks_the_widget_pixel_size():
     result = SmlmLocalizer().process(
         data_obj, {"threshold": 20.0, "roi": 9, "pixel_size_nm": 100.0}
     )
+    assert result.pixel_size_nm == pytest.approx(100.0)
+    assert result.metadata["pixel_size_source"] == "manual"
+    assert result.metadata["pixel_size_nm_file"] == pytest.approx(65.0)
 
+    result = SmlmLocalizer().process(data_obj, {"threshold": 20.0, "roi": 9})
     assert result.pixel_size_nm == pytest.approx(65.0)
     assert result.metadata["pixel_size_source"] == "source"
-    assert result.metadata["pixel_size_nm_manual"] == pytest.approx(100.0)
+
+
+def test_a_source_without_calibration_and_no_written_size_is_marked_assumed():
+    frame = _synthetic_frame(emitters=[(16.0, 20.0)])
+    result = SmlmLocalizer().process(_FakeDataObj(np.stack([frame] * 2)), {"threshold": 20.0, "roi": 9})
+    assert result.pixel_size_nm == 1.0
+    assert result.metadata["pixel_size_source"] == "assumed" and result.metadata["pixel_size_assumed"] is True
 
 
 def test_manual_pixel_size_is_used_and_recorded_when_the_source_has_none():

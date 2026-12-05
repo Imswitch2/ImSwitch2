@@ -49,13 +49,18 @@ class SmlmParamsWidget(QtWidgets.QWidget):
                  "limits": (0.0, 1e6),
                  "tip": "Used when 'Pixel size' is set to 'Enter below'; "
                         "localizations are stored in nm"},
+                {"name": "Pixel size used", "type": "str", "value": "", "readonly": True,
+                 "tip": "The pixel size a run on the selected recording will "
+                        "localize with, and where it comes from"},
             ]},
             {"name": "Rendering", "type": "group", "children": [
                 {"name": "Preview pixel size", "type": "float", "value": 10.0,
                  "limits": (1.0, 1e6), "suffix": "nm",
                  "tip": "Bin size of the histogram the localizations are first "
                         "shown as. Finer bins show more and cost memory: the "
-                        "preview holds one float per bin over the whole field."},
+                        "preview holds one float per bin over the whole field. "
+                        "It is your setting, not the recording's; a field too "
+                        "large for it is binned coarser and the result says so."},
             ]},
         ]
 
@@ -77,6 +82,10 @@ class SmlmParamsWidget(QtWidgets.QWidget):
         self._detectionDebounce.timeout.connect(self.sigDetectionParamsChanged)
 
         self.p.sigTreeStateChanged.connect(self._onTreeChanged)
+        self._data_obj = None
+        self.p.param("Calibration").param("Pixel size").sigValueChanged.connect(self._refresh_pixel_size)
+        self.p.param("Calibration").param("Pixel size (nm)").sigValueChanged.connect(self._refresh_pixel_size)
+        self._refresh_pixel_size()
 
         # Feedback line for the live preview: without it, "0 candidates at
         # this threshold" is indistinguishable from "preview not working".
@@ -121,6 +130,43 @@ class SmlmParamsWidget(QtWidgets.QWidget):
                 rendering.param("Preview pixel size").value()
             ),
         }
+
+    def load_from_attrs(self, attrs: dict, data_obj=None) -> None:
+        """The selected input changed: show the pixel size a run on it would use."""
+        self._data_obj = data_obj
+        self._refresh_pixel_size()
+
+    def pixel_size_text(self) -> str:
+        """What the panel says about the pixel size a run will use."""
+        return str(self.p.param("Calibration").param("Pixel size used").value())
+
+    def _refresh_pixel_size(self, *_) -> None:
+        """Ask the function a run asks (:func:`resolve_pixel_size_nm`), so the
+        text never differs from what runs."""
+        from .localizer import AnisotropicPixelSize, resolve_pixel_size_nm
+
+        if self._data_obj is None:
+            text = "select a recording to see it"
+        else:
+            try:
+                value, how = resolve_pixel_size_nm(self._data_obj, self.get_values())
+            except AnisotropicPixelSize as error:
+                text = (f"refused: calibrated {error.y_nm:g} nm along Y and {error.x_nm:g} nm "
+                        "along X; choose 'Enter below'")
+            else:
+                source = how["pixel_size_source"]
+                if source == "source":
+                    text = f"{value:g} nm (the recording's calibration)"
+                elif source == "assumed":
+                    text = (f"{value:g} nm (assumed; the recording gives none, so coordinates "
+                            "stay in camera pixels; choose 'Enter below')")
+                elif "pixel_size_nm_file" in how:
+                    text = f"{value:g} nm (set by you; the recording says {how['pixel_size_nm_file']:g} nm)"
+                else:
+                    text = f"{value:g} nm (set by you)"
+        field = self.p.param("Calibration").param("Pixel size used")
+        field.setValue(text)
+        field.setOpts(tip=text)
 
     def get_detection_values(self) -> dict:
         """Return only detection parameters (threshold, sigma, ROI)."""
