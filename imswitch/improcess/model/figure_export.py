@@ -47,6 +47,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Sequence
@@ -931,9 +932,112 @@ def _qimage_from_rgba(rgba: np.ndarray):
     return image.copy()  # own the bytes
 
 
+_SVG_NS = "http://www.w3.org/2000/svg"
+_XLINK_NS = "http://www.w3.org/1999/xlink"
+_ROTATE_PATTERN = re.compile(
+    r"rotate\(\s*([-+0-9.eE]+)(?:[\s,]+([-+0-9.eE]+)[\s,]+([-+0-9.eE]+))?\s*\)"
+)
+
+
+@dataclass(frozen=True)
+class _TextRun:
+    """One ``<text>`` element, lifted out of the SVG so Qt can draw it as text."""
+    x: float
+    y: float
+    string: str
+    size_pt: float
+    color: str
+    family: str
+    anchor: str
+    bold: bool
+    opacity: float
+    rotation: tuple[float, float, float] | None  # (degrees, cx, cy)
+
+
+def _split_text(svg: str) -> tuple[str, list[_TextRun]]:
+    """``svg`` without its ``<text>`` elements, and those elements as runs.
+
+    Qt's SVG renderer turns text into outlines, which would make the text
+    in a PDF unselectable. The runs are drawn with ``QPainter.drawText``
+    instead, which keeps them as real text in the PDF.
+    """
+    import xml.etree.ElementTree as ET
+
+    ET.register_namespace("", _SVG_NS)
+    ET.register_namespace("xlink", _XLINK_NS)
+    root = ET.fromstring(svg)
+    runs: list[_TextRun] = []
+    text_tag = f"{{{_SVG_NS}}}text"
+
+    def walk(node, opacity, rotation):
+        opacity *= float(node.get("opacity", 1.0))
+        match = _ROTATE_PATTERN.search(node.get("transform", ""))
+        if match:
+            rotation = (float(match.group(1)), float(match.group(2) or 0.0),
+                        float(match.group(3) or 0.0))
+        for child in list(node):
+            if child.tag == text_tag:
+                runs.append(_TextRun(
+                    x=float(child.get("x", 0.0)), y=float(child.get("y", 0.0)),
+                    string=child.text or "", size_pt=float(child.get("font-size", 0.0)),
+                    color=child.get("fill", "black"), family=child.get("font-family", ""),
+                    anchor=child.get("text-anchor", "start"),
+                    bold=child.get("font-weight", "") == "bold",
+                    opacity=opacity * float(child.get("fill-opacity", 1.0)),
+                    rotation=rotation,
+                ))
+                node.remove(child)
+            else:
+                walk(child, opacity, rotation)
+
+    walk(root, 1.0, None)
+    return ET.tostring(root, encoding="unicode"), runs
+
+
+def _draw_text_runs(painter, runs: Sequence[_TextRun]) -> None:
+    """Draw text runs in point coordinates with real fonts."""
+    from qtpy import QtCore, QtGui
+
+    # The painter maps 1 unit to 1 pt; a QFont point size is converted with
+    # the device DPI on top of that, so divide it back out.
+    device_points_per_unit = painter.device().logicalDpiY() / POINTS_PER_INCH
+    for run in runs:
+        if not run.string or run.size_pt <= 0:
+            continue
+        families = [f.strip().strip("'\"") for f in run.family.split(",") if f.strip()]
+        font = QtGui.QFont(families[0] if families else "")
+        if len(families) > 1 and hasattr(font, "setFamilies"):
+            font.setFamilies(families)
+        font.setPointSizeF(run.size_pt / device_points_per_unit)
+        font.setBold(run.bold)
+        width = QtGui.QFontMetricsF(font, painter.device()).horizontalAdvance(run.string)
+        offset = {"middle": width / 2, "end": width}.get(run.anchor, 0.0)
+        painter.save()
+        if run.rotation is not None:
+            angle, cx, cy = run.rotation
+            painter.translate(cx, cy)
+            painter.rotate(angle)
+            painter.translate(-cx, -cy)
+        color = QtGui.QColor(run.color)
+        color.setAlphaF(color.alphaF() * run.opacity)
+        painter.setPen(color)
+        painter.setFont(font)
+        painter.drawText(QtCore.QPointF(run.x - offset, run.y), run.string)
+        painter.restore()
+
+
+def _render_svg_part(painter, svg: str, bounds) -> None:
+    """Shapes through Qt's SVG renderer, text through ``drawText``."""
+    from qtpy import QtSvg
+
+    shapes, runs = _split_text(svg)
+    QtSvg.QSvgRenderer(shapes.encode("utf-8")).render(painter, bounds)
+    _draw_text_runs(painter, runs)
+
+
 def _paint(spec: FigureSpec, painter, layout: Layout, rgba: np.ndarray) -> None:
     """Paint the figure in point coordinates onto an active painter."""
-    from qtpy import QtCore, QtGui, QtSvg
+    from qtpy import QtCore, QtGui
 
     background = BACKGROUNDS.get(spec.background, spec.background)
     if background:
@@ -948,10 +1052,10 @@ def _paint(spec: FigureSpec, painter, layout: Layout, rgba: np.ndarray) -> None:
     bounds = QtCore.QRectF(0, 0, layout.width_pt, layout.height_pt)
     painter.save()
     painter.setClipRect(image_rect)
-    QtSvg.QSvgRenderer(render_svg(spec, (PART_INSIDE,)).encode("utf-8")).render(painter, bounds)
+    _render_svg_part(painter, render_svg(spec, (PART_INSIDE,)), bounds)
     painter.restore()
     if spec.colorbar is not None:
-        QtSvg.QSvgRenderer(render_svg(spec, (PART_OUTSIDE,)).encode("utf-8")).render(painter, bounds)
+        _render_svg_part(painter, render_svg(spec, (PART_OUTSIDE,)), bounds)
 
 
 def rasterize(spec: FigureSpec, dpi: float | None = None) -> np.ndarray:

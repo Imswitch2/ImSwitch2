@@ -309,3 +309,18 @@ def test_pdf_is_written_and_not_empty(qapp, tmp_path):
     content = path.read_bytes()
     assert content.startswith(b"%PDF")
     assert len(content) > 1000
+    # Text is drawn as text with an embedded font, not as outlines.
+    assert b"/FontFile2" in content or b"/FontFile" in content
+
+
+def test_text_is_lifted_out_of_the_svg_for_qt():
+    from imswitch.improcess.model.figure_export import _split_text
+
+    spec = _spec(annotations=[Annotation(TEXT, [(2.0, 2.0)], text="label")],
+                 colorbar=ColorBarSpec(label="intensity"))
+    shapes, runs = _split_text(render_svg(spec))
+    assert "<text" not in shapes and "label" not in shapes
+    by_text = {run.string: run for run in runs}
+    assert by_text["label"].anchor == "middle"
+    assert by_text["label"].size_pt == pytest.approx(10.0)
+    assert by_text["intensity"].rotation[0] == pytest.approx(-90.0)
