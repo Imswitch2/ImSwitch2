@@ -57,6 +57,7 @@ _PANEL_SYMBOLS.update({
     'ROI dF/F': 'improcess/roi-stats', 'Region properties': 'improcess/measure-roi',
     'Pick point': 'crosshair', 'Points in cell mask': 'mask', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
     'etSTED analysis pipeline': 'donut',
+    'Annotations': 'annotations',
 })
 
 

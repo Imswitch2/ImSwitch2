@@ -88,6 +88,15 @@ _NON_PROCESSOR_TOOL_SPECS = {
         category="ROI",
         description="Intensity statistics of the image inside each region of interest.",
     ),
+    "annotations": RuntimeAnalysisToolSpec(
+        id="annotations",
+        title="Annotations",
+        attribute="annotationWidget",
+        widget_kind="annotations",
+        processor_id=None,
+        category="Visualization",
+        description="Add text, arrows, shapes and scale bars to the image, and export it as a figure.",
+    ),
     "metadata": RuntimeAnalysisToolSpec(
         id="metadata",
         title="Metadata",

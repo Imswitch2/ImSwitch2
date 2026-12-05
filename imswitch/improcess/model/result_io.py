@@ -37,6 +37,7 @@ from imswitch.imcommon.model.ome_metadata import (
     OmeImageMeta,
     build_ome_xml,
 )
+from imswitch.improcess.model.annotations import ANNOTATIONS_KEY, annotations_payload
 from imswitch.improcess.model.footprint import HISTORY_KEY, history_of
 from imswitch.improcess.model.lazy_array import plane_chunks
 from imswitch.improcess.model.provenance import PROVENANCE_KEY
@@ -206,6 +207,14 @@ def result_annotations(result, extra: dict | None = None) -> dict[str, Any]:
         )
     if extra:
         annotations.update({str(k): v for k, v in extra.items()})
+    # Figure annotations (text, arrows, scale bars) travel with the result.
+    # They are decoration, not data: written here beside the pixels, never
+    # into the provenance graph.
+    figure_annotations = annotations_payload(result)
+    if figure_annotations is not None:
+        annotations[ANNOTATIONS_KEY] = figure_annotations
+    else:
+        annotations.pop(ANNOTATIONS_KEY, None)
     for attribute in ("result_uid", "dataset_uid", "coordinate_space_uid", "kind"):
         value = getattr(result, attribute, None)
         if value:
