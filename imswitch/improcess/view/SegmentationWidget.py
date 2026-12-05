@@ -10,6 +10,15 @@ committed segmentation.
 The layout is built for a narrow dock: short form labels with the detail in
 tooltips, units as spin-box suffixes, no fixed large widths, and the
 histogram shown only while there is a preview to explain.
+
+The preview is computed off the GUI thread. **Preview** snapshots the plane on
+screen and the settings, and asks for :class:`SegmentationPreview` through the
+preview path the processor panels share (``sigPreviewRequested`` ->
+``ResultProcessorController.previewProcessor`` -> ``previewFinished``); only
+the newest request is answered, and one the view has moved on from is dropped.
+The overlay and the histogram are drawn here, on the GUI thread, when it comes
+back. Without a controller (a panel built on its own) the same computation
+runs inline.
 """
 
 from __future__ import annotations
@@ -23,9 +32,25 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
 from imswitch.improcess.view.runstate import RunState
-from imswitch.improcess.analysis.segmentation import SegmentationAnalysis, segment_image
+from imswitch.improcess.analysis.segmentation import SegmentationAnalysis
+from imswitch.improcess.analysis.segmentation_preview import (  # noqa: F401 - re-exported
+    HISTOGRAM_MAX_BINS,
+    HISTOGRAM_MIN_BINS,
+    HISTOGRAM_PIXELS_PER_BIN,
+    SegmentationPreview,
+    preview_data_for_analysis,
+)
 from imswitch.improcess.layer_selection import active_image_layer
 from imswitch.improcess.processors import SegmentationProcessor
+from imswitch.improcess.processors.execution import execute_preview
+from imswitch.improcess.view.preview_controls import (  # noqa: F401 - LIVE_PREVIEW_DELAY_MS re-exported
+    COMPUTING_PREVIEW_TEXT,
+    LIVE_PREVIEW_DELAY_MS,
+    PREVIEW_CLEARED_TEXT,
+    VIEW_CHANGED_TEXT,
+    PreviewControls,
+    compact_button as _compact,
+)
 
 #: ``(method id, label, tooltip)``. The id is what the processor reads.
 METHODS = (
@@ -63,15 +88,8 @@ LABELS_PREVIEW_OPACITY = 0.5
 MASK_PREVIEW_OPACITY = 0.45
 MASK_PREVIEW_COLORMAP = "green"
 
-#: Live preview waits this long after the last change before recomputing,
-#: so typing a value or dragging a slider does not queue a run per step.
-LIVE_PREVIEW_DELAY_MS = 300
-
 #: The histogram: a fixed, short strip shown only while a preview exists.
 HISTOGRAM_HEIGHT_PX = 96
-HISTOGRAM_MAX_BINS = 256
-HISTOGRAM_MIN_BINS = 16
-HISTOGRAM_PIXELS_PER_BIN = 32
 HISTOGRAM_GRID_ALPHA = 0.2
 HISTOGRAM_BRUSH = (120, 120, 120, 150)
 HISTOGRAM_PEN = "#888"
@@ -82,7 +100,6 @@ THRESHOLD_LABEL_POSITION = 0.9
 #: Narrow enough for a 320 px dock. A spin box otherwise asks for the width
 #: of its largest possible value (13 digits for the threshold).
 FIELD_MIN_WIDTH_PX = 60
-BUTTON_PADDING_PX = 6
 PANEL_MARGIN_PX = 4
 PANEL_SPACING_PX = 4
 
@@ -94,18 +111,6 @@ def _narrow(field: QtWidgets.QWidget) -> QtWidgets.QWidget:
     field.setMinimumWidth(FIELD_MIN_WIDTH_PX)
     field.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
     return field
-
-
-def _compact(button: QtWidgets.QAbstractButton) -> QtWidgets.QAbstractButton:
-    """A button that may get narrower than the style's minimum push-button
-    width (80 px) in a narrow dock, down to what its text and icon need. It
-    keeps its natural width when there is room."""
-    needed = button.fontMetrics().horizontalAdvance(button.text()) + 2 * BUTTON_PADDING_PX
-    if not button.icon().isNull():
-        needed += button.iconSize().width() + BUTTON_PADDING_PX
-    button.setMinimumWidth(needed)
-    button.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Fixed)
-    return button
 
 
 def _spin(minimum, maximum, value, *, suffix="", tooltip="", step=None) -> QtWidgets.QSpinBox:
@@ -131,6 +136,19 @@ def _double_spin(minimum, maximum, value, decimals, *, suffix="", tooltip="") ->
     return _narrow(spin)
 
 
+class _PreviewRequest:
+    """One preview asked for: the snapshot it computes on and where to draw it."""
+
+    __slots__ = ("layer", "image", "params", "job", "offset")
+
+    def __init__(self, *, layer, image, params, job, offset):
+        self.layer = layer
+        self.image = image
+        self.params = params
+        self.job = job
+        self.offset = offset
+
+
 def _separator() -> QtWidgets.QFrame:
     line = QtWidgets.QFrame()
     line.setFrameShape(QtWidgets.QFrame.HLine)
@@ -144,6 +162,17 @@ class SegmentationWidget(QtWidgets.QWidget):
     sigRunRequested = QtCore.Signal(object, dict)
     sigCancelRequested = QtCore.Signal()
     """**Cancel** was pressed while a run was going."""
+    sigPreviewRequested = QtCore.Signal(object, object, dict)
+    """``(job, [plane], params)``: compute this preview off the GUI thread, then
+    call ``previewFinished(outcome)``. Only the newest request is answered."""
+    sigPreviewCancelRequested = QtCore.Signal()
+    """The outstanding preview is no longer wanted (the view changed, Clear)."""
+
+    #: Whether a controller computes the previews in the background
+    #: (``setPreviewInBackground``); otherwise they run inline.
+    _previewInBackground = False
+    #: The preview asked for and not answered yet, or None.
+    _pending_preview = None
 
     # Class attribute so layer-resolution helpers work even on partially
     # constructed instances (unit tests build the widget via __new__).
@@ -305,17 +334,17 @@ class SegmentationWidget(QtWidgets.QWidget):
         # A button, not only a checkbox. Segmentation over a large frame is
         # not cheap, so by default a click is the whole trigger; *Live* opts
         # into recomputing after each change, once the typing has stopped.
-        self.previewButton = QtWidgets.QPushButton("Preview")
-        self.previewButton.setToolTip(
-            "Segment the active layer with these settings and show the result. "
-            "Nothing recomputes until this is pressed again, unless Live is on."
+        # The same row, words and timing as the processor panels' preview.
+        self._previewControls = PreviewControls(
+            self,
+            preview_tooltip=(
+                "Segment the plane on screen with these settings and show the result. "
+                "Nothing recomputes until this is pressed again, unless Live is on."
+            ),
         )
-        self.previewClearButton = QtWidgets.QPushButton("Clear")
-        self.previewClearButton.setToolTip("Remove the preview overlay and histogram.")
-        self.liveCheck = QtWidgets.QCheckBox("Live")
-        self.liveCheck.setToolTip(
-            "Preview again after each change of a setting, the slice or the layer."
-        )
+        self.previewButton = self._previewControls.previewButton
+        self.previewClearButton = self._previewControls.clearButton
+        self.liveCheck = self._previewControls.liveCheck
         self.runButton = QtWidgets.QPushButton("Segment")
         self.runButton.setToolTip(
             "Segment the selected result and add the labels to the result list."
@@ -329,7 +358,7 @@ class SegmentationWidget(QtWidgets.QWidget):
         buttons.addWidget(self.runButton)
         self._runState = RunState(self.runButton, buttons, self.sigCancelRequested.emit)
         self.cancelButton = self._runState.cancelButton
-        for button in (self.previewButton, self.previewClearButton, self.runButton, self.cancelButton):
+        for button in (self.runButton, self.cancelButton):
             _compact(button)
 
         # What the threshold actually did to the data. A number in a label
@@ -401,10 +430,9 @@ class SegmentationWidget(QtWidgets.QWidget):
         layout.addLayout(output)
         layout.addStretch()
 
-        self._liveTimer = QtCore.QTimer(self)
-        self._liveTimer.setSingleShot(True)
-        self._liveTimer.setInterval(LIVE_PREVIEW_DELAY_MS)
-        self._liveTimer.timeout.connect(self._update_preview)
+        self._liveTimer = self._previewControls.liveTimer
+        self._previewControls.sigPreview.connect(self._update_preview)
+        self._previewControls.sigClear.connect(self._clear_preview)
 
         self.runButton.clicked.connect(self.run)
         self.addRoisButton.clicked.connect(self.add_rois_to_manager)
@@ -412,10 +440,7 @@ class SegmentationWidget(QtWidgets.QWidget):
         self.exportJsonAction.triggered.connect(self.export_json)
         self.methodCombo.currentIndexChanged.connect(self._update_manual_enabled)
         self.roiCombo.currentIndexChanged.connect(self._update_region_rows)
-        self.previewButton.clicked.connect(self._update_preview)
-        self.previewClearButton.clicked.connect(self._clear_preview)
         self.opacitySpin.valueChanged.connect(self._apply_preview_opacity)
-        self.liveCheck.toggled.connect(self._live_toggled)
         for spin in (
             self.thresholdSpin, self.localBlockSpin, self.localOffsetSpin,
             self.watershedDistanceSpin, self.minAreaSpin, self.smoothSpin,
@@ -484,12 +509,6 @@ class SegmentationWidget(QtWidgets.QWidget):
         if timer is not None and self._live_enabled():
             timer.start()
 
-    def _live_toggled(self, on: bool) -> None:
-        if on:
-            self._update_preview()
-        else:
-            self._liveTimer.stop()
-
     def _update_cleanup_title(self) -> None:
         """Say on the collapsed header how many clean-up steps are on."""
         section = self.__dict__.get("cleanupSection")
@@ -548,6 +567,9 @@ class SegmentationWidget(QtWidgets.QWidget):
         if self._currentResult is None:
             self.summaryLabel.setText("No result selected. Load or create a result first.")
             return
+        # The preview on screen stays (it is what was tuned); one still being
+        # computed is not wanted any more.
+        self._drop_pending_preview()
         try:
             self.sigRunRequested.emit(self._currentResult, self.parameterValues())
         except Exception as exc:
@@ -831,18 +853,19 @@ class SegmentationWidget(QtWidgets.QWidget):
         those differ, and a histogram of everything would not explain the
         threshold that was chosen.
         """
-        import numpy as np
+        from imswitch.improcess.analysis.segmentation_preview import histogram_of
 
+        self._draw_histogram(histogram_of(image), threshold)
+
+    def _draw_histogram(self, histogram, threshold) -> None:
+        """Draw ``(counts, edges)`` (None: hide the plot) with the threshold marked."""
         self.histogramPlot.clear()
         self._thresholdLine = None
-        values = np.asarray(image, dtype=float).ravel()
-        values = values[np.isfinite(values)]
-        if values.size == 0:
+        if histogram is None:
             self._set_histogram_visible(False)
             return
+        counts, edges = histogram
         self._set_histogram_visible(True)
-        bins = min(HISTOGRAM_MAX_BINS, max(HISTOGRAM_MIN_BINS, values.size // HISTOGRAM_PIXELS_PER_BIN))
-        counts, edges = np.histogram(values, bins=bins)
         # stepMode draws the bars against bin *edges*, so the plot shows where
         # each count actually sits rather than at a bin's midpoint.
         self.histogramPlot.plot(
@@ -859,6 +882,7 @@ class SegmentationWidget(QtWidgets.QWidget):
             self.histogramPlot.addItem(self._thresholdLine)
 
     def _hide_preview(self) -> None:
+        self._drop_pending_preview()
         self._changing_own_layers = True
         try:
             self._remove_preview_layer()
@@ -874,7 +898,7 @@ class SegmentationWidget(QtWidgets.QWidget):
         if live is not None:
             live.setChecked(False)
         self._hide_preview()
-        self.summaryLabel.setText("Preview cleared.")
+        self.summaryLabel.setText(PREVIEW_CLEARED_TEXT)
 
     def _invalidate_preview(self) -> None:
         """Drop a preview that no longer describes what is on screen.
@@ -883,47 +907,116 @@ class SegmentationWidget(QtWidgets.QWidget):
         not merely stale -- it is a labelling of one image drawn on top of
         another. Without *Live*, removing it and saying so leaves the
         recomputation to the user; with *Live*, a new preview follows shortly.
+        One still being computed for the old view is dropped the same way.
         """
-        if not self._has_preview_layer():
+        pending = self._pending_preview is not None
+        if not self._has_preview_layer() and not pending:
             return
         self._hide_preview()
-        self.summaryLabel.setText(
-            "Preview cleared: the view changed. Press Preview to run it here."
-        )
+        self.summaryLabel.setText(VIEW_CHANGED_TEXT)
 
-    def _update_preview(self) -> None:
+    # -- computing the preview (off the GUI thread) ------------------------
+
+    def setPreviewInBackground(self, on: bool) -> None:
+        """A controller computes this panel's previews off the GUI thread."""
+        self._previewInBackground = bool(on)
+
+    def isPreviewPending(self) -> bool:
+        """Whether a preview was asked for and has not come back yet."""
+        return self._pending_preview is not None
+
+    def _drop_pending_preview(self) -> None:
+        """Forget the preview being computed; its result will be ignored."""
+        if self._pending_preview is None:
+            return
+        self._pending_preview = None
+        if self._previewInBackground:
+            self.sigPreviewCancelRequested.emit()
+
+    def _preview_request(self):
+        """Snapshot what a preview needs, on the GUI thread, or None (said why).
+
+        The plane is copied: the worker must not read an array the viewer may
+        replace or rewrite while it computes.
+        """
         layer = self._active_image_layer()
         image = self._image_2d_from_layer(layer)
         if image is None:
             self.summaryLabel.setText("Preview: no image layer selected.")
-            return
+            return None
         try:
             method = self._method()
-            image, considered = self._restrict_preview_image(image)
-            analysis = segment_image(
-                image,
-                threshold_method=method,
-                threshold_value=self.thresholdSpin.value() if method == "manual" else None,
-                min_area=self.minAreaSpin.value(),
-                smooth_sigma=self.smoothSpin.value(),
-                background_radius=self.backgroundSpin.value(),
-                morphology_radius=self.morphologySpin.value(),
-                fill_holes=self.fillHolesCheck.isChecked(),
-                clear_border=self.clearBorderCheck.isChecked(),
-                local_block_size=self.localBlockSpin.value(),
-                local_offset=self.localOffsetSpin.value(),
-                watershed_min_distance=self.watershedDistanceSpin.value(),
-            )
+            image, considered = self._restrict_preview_image(np.array(image, copy=True))
+            params = {
+                "threshold_method": method,
+                "threshold_value": self.thresholdSpin.value() if method == "manual" else None,
+                "min_area": self.minAreaSpin.value(),
+                "smooth_sigma": self.smoothSpin.value(),
+                "background_radius": self.backgroundSpin.value(),
+                "morphology_radius": self.morphologySpin.value(),
+                "fill_holes": self.fillHolesCheck.isChecked(),
+                "clear_border": self.clearBorderCheck.isChecked(),
+                "local_block_size": self.localBlockSpin.value(),
+                "local_offset": self.localOffsetSpin.value(),
+                "watershed_min_distance": self.watershedDistanceSpin.value(),
+            }
+        except Exception as exc:
+            self.summaryLabel.setText(str(exc))
+            return None
+        return _PreviewRequest(
+            layer=layer,
+            image=image,
+            params=params,
+            job=SegmentationPreview(self._preview_mode(), considered),
+            offset=tuple(getattr(self, "_preview_offset", (0, 0))),
+        )
+
+    def _update_preview(self) -> None:
+        """**Preview**: ask for a preview of the plane on screen.
+
+        With a controller the computation runs off the GUI thread and the panel
+        stays responsive (the status line says a preview is being computed);
+        a newer request supersedes this one. Without one it runs inline.
+        """
+        request = self._preview_request()
+        if request is None:
+            return
+        self._pending_preview = request
+        if self._previewInBackground:
+            self.summaryLabel.setText(COMPUTING_PREVIEW_TEXT)
+            self.sigPreviewRequested.emit(request.job, [request.image], request.params)
+            return
+        self.previewFinished(execute_preview(request.job, [request.image], request.params, None))
+
+    def previewFinished(self, outcome) -> None:
+        """The answer to the newest ``sigPreviewRequested``; draw it, on the GUI thread.
+
+        Ignored when the panel no longer wants it (the view changed, Clear, a
+        run). Errors go to the status line.
+        """
+        request, self._pending_preview = self._pending_preview, None
+        if request is None:
+            return
+        if outcome.cancelled:
+            self.summaryLabel.setText("Preview cancelled.")
+            return
+        if outcome.failures:
+            self.summaryLabel.setText(str(outcome.failures[0][1]))
+            return
+        if not outcome.results:
+            self.summaryLabel.setText("The preview produced nothing.")
+            return
+        output = outcome.results[0]
+        analysis = output.analysis
+        try:
+            self._preview_offset = request.offset
             self._last_preview_threshold = float(analysis.threshold)
-            self._update_histogram(
-                image if considered is None else np.where(considered, image, np.nan),
-                analysis.threshold,
-            )
-            preview_mode = self._preview_mode()
-            preview_data = self._preview_data_for_analysis(analysis, preview_mode)
+            self._draw_histogram(output.histogram, analysis.threshold)
+            preview_mode = output.preview_mode
+            preview_data = output.preview_data
             self._changing_own_layers = True
             try:
-                self._show_preview_layer(layer, analysis, preview_mode, preview_data)
+                self._show_preview_layer(request.layer, analysis, preview_mode, preview_data)
             finally:
                 self._changing_own_layers = False
             count = len(analysis.regions)
@@ -940,6 +1033,12 @@ class SegmentationWidget(QtWidgets.QWidget):
                 )
         except Exception as exc:
             self.summaryLabel.setText(str(exc))
+
+    def closeEvent(self, event) -> None:
+        # A closed panel must not leave a preview computing for nobody.
+        self._drop_pending_preview()
+        self._liveTimer.stop()
+        super().closeEvent(event)
 
     def _show_preview_layer(self, layer, analysis, preview_mode, preview_data) -> None:
         """Add the preview layer, or update the one already in the viewer."""
@@ -1055,10 +1154,7 @@ class SegmentationWidget(QtWidgets.QWidget):
 
     @staticmethod
     def _preview_data_for_analysis(analysis: SegmentationAnalysis, preview_mode: str) -> np.ndarray:
-        if preview_mode == "mask":
-            mask = analysis.binary_mask if analysis.binary_mask is not None else analysis.mask
-            return np.asarray(mask, dtype=np.uint8)
-        return np.asarray(analysis.labels)
+        return preview_data_for_analysis(analysis, preview_mode)
 
     def _get_preview_layer(self, name: str | None = None):
         names = (name,) if name is not None else self._preview_layer_names()

@@ -102,6 +102,9 @@ def test_only_allowlisted_view_modules_create_napari_layers():
       - PSFResolutionWidget: ephemeral bead-preview points only, removed by
         Clear or when the selected result changes; Fit publishes the
         psf-resolution results.
+      - processor_preview: the processor panels' ephemeral single-plane
+        preview layer only, removed by Clear, a plane or result change and a
+        real run; the run publishes the processor's results.
     """
     view_dir = Path(__file__).resolve().parent.parent / "view"
     markers = ("add_image(", "add_labels(", "add_points(", "add_shapes(")
@@ -111,6 +114,7 @@ def test_only_allowlisted_view_modules_create_napari_layers():
         "MulticolorWidget.py": {"add_points(", "add_shapes("},
         "StackSubsetDialog.py": {"add_shapes("},
         "PSFResolutionWidget.py": {"add_points("},
+        "processor_preview.py": {"add_image(", "add_labels("},
     }
 
     offenders = []
