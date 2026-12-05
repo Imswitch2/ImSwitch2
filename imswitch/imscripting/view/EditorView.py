@@ -26,6 +26,8 @@ class EditorView(QtWidgets.QTabWidget):
         super().__init__(*args, **kwargs)
         self.setTabsClosable(True)
         self._running = False
+        self._highlightedNames = ()
+        self._completions = {}
 
         self.tabCloseRequested.connect(
             lambda index: self.sigInstanceCloseClicked.emit(self.widget(index).getID())
@@ -53,9 +55,25 @@ class EditorView(QtWidgets.QTabWidget):
             lambda: self.sigStopClicked.emit(editorInstance.getID())
         )
         editorInstance.setRunning(self._running)
+        editorInstance.scintilla.setHighlightedNames(self._highlightedNames)
+        editorInstance.scintilla.setCompletions(self._completions)
         self.addTab(editorInstance, name)
         self.setCurrentWidget(editorInstance)
         return editorInstance
+
+    def setHighlightedNames(self, names):
+        """ Colours ``names`` (the scripting API's) in every editor, open
+        and to come. """
+        self._highlightedNames = tuple(names)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setHighlightedNames(self._highlightedNames)
+
+    def setCompletions(self, completions):
+        """ ``{prefix: names}`` offered after ``prefix.`` in every editor,
+        open and to come (see PythonCodeEditor.setCompletions). """
+        self._completions = dict(completions)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setCompletions(self._completions)
 
     def setEditorName(self, instanceID, name):
         """ Sets the title of an editor tab. """
@@ -210,7 +228,9 @@ class EditorInstanceView(QtWidgets.QWidget):
         return super().eventFilter(source, event)
 
     def _emitRunSelection(self):
-        text = self.getSelectedText()
+        # Whole lines: a selection started after a line's indentation would
+        # run its first line less indented than the rest.
+        text = self.scintilla.selectedLines()
         if text.strip():
             self.sigRunSelectedClicked.emit(text, self.scintilla.selectionFirstLine())
         else:
@@ -243,6 +263,12 @@ class EditorInstanceView(QtWidgets.QWidget):
     def setText(self, text):
         """ Sets the text in the editor instance. """
         self.scintilla.setText(text)
+
+    def insertCode(self, text):
+        """ Inserts code at the cursor as a paste does: re-indented to the
+        cursor's line. """
+        self.scintilla.insertCode(text)
+        self.scintilla.setFocus()
 
     def setStopping(self, stopping):
         """ Disables the stop button and labels it while a script is being

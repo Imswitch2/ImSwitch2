@@ -1,11 +1,18 @@
 from pyqtgraph.dockarea import Dock, DockArea
 from qtpy import QtCore, QtWidgets
 
+from pyqtgraph import dockarea
+from .ApiBrowserView import ApiBrowserView
 from .ConsoleView import ConsoleView
 from .EditorView import EditorView
 from .FilesView import FilesView
 from .OutputView import OutputView
 from .VariablesView import VariablesView
+
+
+#: Relative (width, height) of the API browser dock under the Files dock,
+#: whose own is pyqtgraph's default (10, 10): most of the column.
+API_BROWSER_DOCK_SIZE = (10, 25)
 
 
 class ImScrMainView(QtWidgets.QMainWindow):
@@ -80,7 +87,43 @@ class ImScrMainView(QtWidgets.QMainWindow):
         self.outputDock.addWidget(self.output)
         self.dockArea.addDock(self.outputDock, 'bottom', self.editorDock)
 
+        self.apiBrowser = ApiBrowserView()
+        self.apiBrowserDock = None
+        self._addApiBrowserDock()
+
+        view = menuBar.addMenu('&View')
+        self.apiBrowserAction = QtWidgets.QAction('API browser', self)
+        self.apiBrowserAction.setCheckable(True)
+        self.apiBrowserAction.setChecked(True)
+        self.apiBrowserAction.setToolTip('The functions a script can call, with a call to paste')
+        self.apiBrowserAction.toggled.connect(self.setApiBrowserVisible)
+        view.addAction(self.apiBrowserAction)
+
         self.editorDock.setStretch(20, 30)
+
+    def _addApiBrowserDock(self):
+        # A closed pyqtgraph dock cannot be put back (its title is gone), so
+        # each opening gets a new one around the same browser.
+        self.apiBrowserDock = dockarea.Dock('API browser', size=API_BROWSER_DOCK_SIZE,
+                                            closable=True)
+        self.apiBrowserDock.addWidget(self.apiBrowser)
+        self.apiBrowserDock.sigClosed.connect(self._onApiBrowserClosed)
+        self.dockArea.addDock(self.apiBrowserDock, 'bottom', self.filesDock)
+
+    def _onApiBrowserClosed(self, _dock):
+        self.apiBrowserAction.setChecked(False)
+
+    def setApiBrowserVisible(self, visible):
+        """ Shows the API browser under the Files panel, or closes it. """
+        if visible == self.isApiBrowserVisible():
+            return
+        if visible:
+            self._addApiBrowserDock()
+        else:
+            self.apiBrowserDock.close()
+
+    def isApiBrowserVisible(self):
+        return self.apiBrowserDock.container() is not None
 
     def closeEvent(self, event):
         self.sigClosing.emit()

@@ -10,6 +10,7 @@ from imswitch.imcommon.model import (
     CancelToken, OperationCancelled, ThreadRoutingStream, clearCurrentCancelToken,
     initLogger, interruptThread, routeThisThreadsOutputTo, setCurrentCancelToken,
 )
+from imswitch.imcommon.model.sourcetext import describeIndentationError
 from .actions import getActionsScope
 from .ScriptRunResult import ScriptRunResult, ScriptRunStatus
 from .ScriptSession import ScriptSession, compileForEditor, editorFileName
@@ -384,6 +385,11 @@ class ExecutionThread(Worker):
                     result.mark_succeeded()
                 except OperationCancelled:
                     result.mark_cancelled()
+                except IndentationError as error:  # TabError too
+                    error_msg = (traceback.format_exc()
+                                 + describeIndentationError(error) + '\n')
+                    self.__logger.error(error_msg)
+                    result.mark_failed(error_msg)
                 except Exception:
                     error_msg = traceback.format_exc()
                     self.__logger.error(error_msg)
