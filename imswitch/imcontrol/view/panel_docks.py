@@ -1,8 +1,11 @@
 """Docking ImControl panels after startup, and the dialogs that go with it.
 
-``ImConMainView`` builds its docks once, from the setup file. This module
-adds one more dock while the application runs -- where the setup's layout
-would have put it -- and takes it away again when building its controller
+``ImConMainView`` builds its docks once, from the setup file, and this
+module decides where each goes: the setup's ``widgetLayout`` where it places
+a panel, else the panel's default stack and zone in ``model/panels.py``
+(``placeDock``). The same rules place a dock a saved layout does not
+mention (``restoreLayout``). This module also adds one more dock while the
+application runs -- where those rules put it -- and takes it away again when building its controller
 fails, so that a panel is either fully there or not at all. It also holds
 the placeholder a panel shows instead of an empty dock when the section it
 needs is missing, the *Add panel* dialog and the *save this panel?* choice.
@@ -11,10 +14,12 @@ The view keeps its own small hooks (``addPanel``, ``removePanel``,
 ``replacePlaceholder``); the work is done here.
 """
 
+import dataclasses
 from typing import Optional
 
 from pyqtgraph.dockarea import Dock
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools import docks as docktools
 from imswitch.imcommon.view.guitools.docks import panelIcon, titledDock
 from qtpy import QtCore, QtWidgets
 
@@ -72,43 +77,110 @@ def needsPlaceholder(key: str, setupInfo) -> bool:
 
 
 # --------------------------------------------------------------------------
-# Placing a dock after startup
+# Where a dock goes: at startup, after a layout restore, and when added
 # --------------------------------------------------------------------------
 
-def dockInfoFor(view, key):
-    """(side, dock info) the setup's layout gives ``key``."""
-    for side in ('right', 'left'):
-        info = view._panelDockInfos.get(side, {}).get(key)
-        if info is not None:
-            return side, info
-    return None, None
+#: Rows of the setup's ``widgetLayout`` come before the default stacks of
+#: the same column: a default stack's position is counted from here.
+_DEFAULT_ROWS_START = 1000
 
 
-def _placement(view, key):
-    """Where to put the dock for ``key``: (position, anchor dock or None),
-    following the dock tables -- tabbed with a docked panel of the same row,
-    else below the last docked panel above it, else above the first below."""
-    side, info = dockInfoFor(view, key)
-    if info is None:
-        side, rows = 'right', {}
-    else:
-        rows = view._panelDockInfos[side]
-    docked = [(k, i) for k, i in rows.items()
-              if k != key and k in view.docks and view.docks[k].area is not None]
-    if info is not None:
-        same = [k for k, i in docked if i.yPosition == info.yPosition]
-        if same:
-            return 'above', view.docks[same[-1]]
-        above = [k for k, i in docked if i.yPosition < info.yPosition]
-        if above:
-            return 'bottom', view.docks[above[-1]]
-        below = [k for k, i in docked if i.yPosition > info.yPosition]
-        if below:
-            return 'top', view.docks[below[0]]
-    image = view.docks.get('Image')
-    if image is not None:
-        return side, image
-    return side, None
+def explicitPlacements(layoutRows) -> dict:
+    """{key: Placement} for the panels a setup's ``widgetLayout`` places.
+
+    ``layoutRows`` is ``{DockZone.LEFT: [[key, ...], ...], DockZone.RIGHT:
+    ...}``: each inner list one tab group, the groups top to bottom. A panel
+    keeps its default stack as ``related``, so a panel the layout does not
+    mention still tabs with the panels it belongs with."""
+    placements = {}
+    for zone, rows in layoutRows.items():
+        zone = panels.DockZone(zone)
+        for row, group in enumerate(rows):
+            for rank, key in enumerate(group):
+                placements[key] = panels.Placement(
+                    zone=zone, stack=f'{zone.value}:{row}', position=row, tabRank=rank,
+                    order=0, related=panels.defaultPlacement(key).related)
+    return placements
+
+
+def placementFor(view, key) -> panels.Placement:
+    """Where panel ``key`` goes in ``view``: the setup's ``widgetLayout``
+    when it places it, else the registry's default (``panels.STACKS``)."""
+    explicit = getattr(view, '_explicitPlacements', None) or {}
+    if key in explicit:
+        return explicit[key]
+    default = panels.defaultPlacement(key)
+    if explicit:
+        return dataclasses.replace(default, position=_DEFAULT_ROWS_START + default.position)
+    return default
+
+
+def panelTitle(view, key) -> str:
+    """The dock title of panel ``key``."""
+    titles = getattr(view, '_panelTitles', None) or {}
+    if key in titles:
+        return titles[key]
+    spec = panels.panelSpec(key)
+    return spec.displayName if spec is not None else key
+
+
+def placeDock(view, key, dock, pending=(), keepCurrentTab=False):
+    """Dock ``dock`` (panel ``key``) where its placement puts it (the rule
+    of ``dock_placement.chooseAnchor``); returns (position, anchor or None)."""
+    return docktools.placeDock(view.dockArea, view.docks, key, dock,
+                               lambda k: placementFor(view, k), 'Image', pending,
+                               keepCurrentTab=keepCurrentTab)
+
+
+def placeDocks(view, keys):
+    """Dock the panels of ``keys`` as a fresh layout does, each stack's
+    first tab in front."""
+    docktools.placeDocks(view.dockArea, view.docks, keys,
+                         lambda k: placementFor(view, k), 'Image')
+    docktools.raiseFirstTabs(view.dockArea, view.docks, lambda k: placementFor(view, k))
+
+
+def restoreLayout(view, state):
+    """Restore a saved dock layout; docks it does not mention (a panel the
+    setup gained since it was saved) are placed by the default rules instead
+    of in a full-width row under everything, where pyqtgraph puts them, and
+    the columns they joined are re-divided by content once on screen."""
+    missing = docktools.restoreLayout(view.dockArea, view.docks, state,
+                                      lambda k: placementFor(view, k), 'Image')
+    if missing:
+        # Once the restored containers have their real size: dividing them
+        # now would use the size they were built at.
+        later = getattr(view, 'runWhenShown', None)
+        if callable(later):
+            later(lambda: redivideColumnsOf(view, missing))
+        else:
+            redivideColumnsOf(view, missing)
+    return missing
+
+
+def redivideColumnsOf(view, keys, tabsToo=True):
+    """Re-divide, by content, the columns that gained the docks of ``keys``
+    -- and only those: a stack that gained a tab may have been the smallest
+    of its column in the saved layout, and the rest of the window keeps the
+    sizes the user gave it. ``tabsToo=False`` leaves a column alone when
+    the dock only became one more tab of a stack."""
+    sizing = getattr(view, 'applyContentAwareDockSizing', None)
+    if callable(sizing):
+        sizing()
+    columns = []
+    for key in keys:
+        dock = view.docks.get(key)
+        container = dock.container() if dock is not None and dock.area is view.dockArea else None
+        if container is not None and container.type() == 'tab':
+            if not tabsToo:
+                continue
+            container = container.container()
+        if container is not None and container is not view.dockArea.topContainer \
+                and container not in columns:
+            columns.append(container)
+    for column in columns:
+        if hasattr(column, 'updateStretch'):
+            column.updateStretch()
 
 
 def _insertIntoState(state, anchorName: Optional[str], newName: str, position: str):
@@ -121,27 +193,38 @@ def _insertIntoState(state, anchorName: Optional[str], newName: str, position: s
                    'left': 'horizontal', 'right': 'horizontal'}[position]
     after = position in ('below', 'bottom', 'right')
 
+    def isAnchor(node):
+        # A dock beside (not into) a tab stack is placed against the whole
+        # stack, as addDock does.
+        if node[0] == 'dock':
+            return node[1] == anchorName
+        return (node[0] == 'tab' and orientation != 'tab'
+                and any(child[0] == 'dock' and child[1] == anchorName for child in node[1]))
+
+    def wrap(node):
+        children = [node, new] if after else [new, node]
+        if orientation == 'tab':
+            return ('tab', children, {'index': children.index(new)})
+        return (orientation, children, {'sizes': [100, 100]})
+
     def visit(node):
         kind, payload = node[0], node[1]
+        if isAnchor(node):
+            return wrap(node), True
         if kind == 'dock':
-            if payload != anchorName:
-                return node, False
-            if orientation == 'tab':
-                return ('tab', [node, new], {'index': 1}), True
-            children = [node, new] if after else [new, node]
-            return (orientation, children, {'sizes': [100, 100]}), True
+            return node, False
         children = list(payload)
         for index, child in enumerate(children):
-            if child[0] == 'dock' and child[1] == anchorName and kind == orientation:
-                children.insert(index + 1 if after else index, new)
+            if isAnchor(child) and kind == orientation:
+                at = index + 1 if after else index
+                children.insert(at, new)
                 options = dict(node[2])
                 if 'sizes' in options:
                     sizes = list(options['sizes'])
-                    sizes.insert(index + 1 if after else index,
-                                 max(1, sum(sizes) // max(1, len(sizes))))
+                    sizes.insert(at, max(1, sum(sizes) // max(1, len(sizes))))
                     options['sizes'] = sizes
                 if kind == 'tab':
-                    options['index'] = index + 1 if after else index
+                    options['index'] = at
                 return (kind, children, options), True
             replaced, found = visit(child)
             if found:
@@ -174,16 +257,14 @@ def _insertIntoState(state, anchorName: Optional[str], newName: str, position: s
 
 
 def addPanelDock(view, key: str, widget) -> Dock:
-    """Dock ``widget`` as panel ``key`` where the setup's layout puts it, and
-    record it in the default layout View > Reset panel layout returns to."""
-    spec = panels.panelSpec(key)
-    _, info = dockInfoFor(view, key)
-    name = info.name if info is not None else (spec.displayName if spec else key)
+    """Dock ``widget`` as panel ``key`` where its placement puts it (see
+    ``placeDock``), and record it in the default layout View > Reset panel
+    layout returns to."""
+    name = panelTitle(view, key)
     dock = titledDock(name, size=(1, 1))
     dock.addWidget(widget)
-    position, anchor = _placement(view, key)
-    view.dockArea.addDock(dock, position, anchor)
-    if position == 'above' and hasattr(dock, 'raiseDock'):
+    position, anchor = placeDock(view, key, dock)
+    if position in ('above', 'below') and hasattr(dock, 'raiseDock'):
         dock.raiseDock()
     defaultState = getattr(view, '_defaultDockState', None)
     if defaultState is not None:

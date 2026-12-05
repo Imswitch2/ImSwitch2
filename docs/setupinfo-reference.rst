@@ -733,11 +733,14 @@ widgetLayout
 
 Optional :class:`WidgetLayoutInfo` object.
 
-Overrides the default dock layout.  Each inner list is a *tab group*
-(widgets share one dock row and appear as tabs).  Successive inner lists
-are stacked vertically.  A panel still has to be named in
-``availableWidgets`` to load; enabled panels this layout does not place keep
-their default position.
+Overrides the default dock layout (see "Where panels go" in
+:doc:`imcontrol-setups`).  Each inner list is a *tab group* (widgets share
+one dock row and appear as tabs).  Successive inner lists are stacked
+vertically.  A panel still has to be named in ``availableWidgets`` to load.
+An enabled panel this layout does not place becomes a tab next to a panel
+of its own group if the layout placed one (Timelapse next to
+``Recording``, wherever that is), and otherwise takes its default place:
+a tab in the left or right column, or the strip under the image.
 
 **Example**:
 

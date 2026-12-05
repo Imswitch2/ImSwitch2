@@ -122,6 +122,49 @@ holds the per-computer settings that are not part of any setup:
    :ref:`adding-panels`.
 
 
+.. _default-panel-placement:
+
+Where panels go
+===============
+
+Unless the setup's ``widgetLayout`` places them (see
+:doc:`setupinfo-reference`), ImControl arranges its panels around the image,
+which keeps the centre and the most room:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Where
+     - Panels, as tabs of one dock per row, the most used tab in front
+   * - Left column
+     - The hardware: *Detector Settings*; *Image Controls*; the lasers (Laser,
+       SLMs, Flip Mirrors, Instruments); the stages (Positioner, BSC203,
+       Rotator, Motorized Correction Collar, Leica stand, Well plate); focus
+       (Focus Lock, Autofocus).
+   * - Right column
+     - The workflow panels as tabs: Recording, Scan, Timelapse, Smart
+       Pipeline, Tiling, Script Runner, Watcher, Rotation Scan and the
+       TriggerScope panels; under them the Lifetime plots; then Viewer Tools
+       and Line Profile; then the analysis and smart-microscopy tools
+       (etSTED, alignment, uLenses, FFT, Live Recon, Bead Rec, Setup Modes,
+       …).
+   * - Under the image
+     - Console, and the Log when shown, in a strip only as wide as the
+       image.
+
+A panel ImControl does not know -- a plugin's -- becomes a tab of the tools
+stack in the right column.  A panel a ``widgetLayout`` leaves out joins the
+tabs of its relatives wherever the layout put them (Timelapse next to
+Recording), or else goes where the table above puts it; it never lands in a
+full-width row under everything.
+
+The arrangement you make by dragging docks is saved when ImSwitch closes and
+comes back as it was; a panel that layout does not mention (one added to
+the setup since) is placed by the same rule without moving anything else.
+**View → Reset panel layout** goes back to the default arrangement.
+
+
 .. _adding-panels:
 
 Adding a panel while ImSwitch2 runs
@@ -163,6 +206,11 @@ Only at startup
    hardware merely by being built or closed.  Add these to
    ``availableWidgets`` (Hardware → Edit hardware configuration…) and
    restart.
+
+An added panel docks where it would at startup (see
+:ref:`default-panel-placement`): Timelapse as a tab next to Recording, a
+tool as a tab of the tools stack, the Console under the image.  The other
+docks keep their place and size.
 
 An added panel belongs to this session.  ImSwitch then asks:
 
