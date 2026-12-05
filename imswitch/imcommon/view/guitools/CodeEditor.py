@@ -13,10 +13,12 @@ Backspace in the indentation take a level away, Enter keeps the indentation
 and adds a level after a line ending in ``:``, and pasted text has its tabs,
 non-breaking spaces and Windows line ends cleaned and keeps its relative
 indentation. ``setHighlightedNames()`` colours extra names (ImScripting gives
-it the names of the scripting API; QScintilla only).
+it the names of the scripting API), and ``setCompletions()`` offers a list
+after ``prefix.`` (QScintilla only).
 """
 
-from typing import Iterable
+import re
+from typing import Iterable, Mapping, Sequence
 
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -60,6 +62,15 @@ LIGHT_COLOURS = {
     'selection': '#CDE4FA', 'guide': '#D0D7DE', 'currentLine': '#F6F8FA',
 }
 
+#: Lines of code the completion list shows at most.
+COMPLETION_ROWS = 12
+
+#: ``prefix.`` right before the cursor: the name chain completion is for.
+_COMPLETION_CONTEXT = re.compile(r'(?<![\w.])([A-Za-z_][\w.]*)\.(\w*)$')
+#: A bare name being typed at the cursor (global names).
+_BARE_NAME = re.compile(r'(?<![\w.])([A-Za-z_]\w*)$')
+
+
 def isDarkTheme() -> bool:
     """Whether code is shown on a dark background: ImSwitch's own style
     sheet (qdarkstyle) is dark, else the application palette decides."""
@@ -78,7 +89,7 @@ def isDarkTheme() -> bool:
     return window.lightness() < _DARK_LIGHTNESS_LIMIT
 
 
-def _fixed_font(point_size: int = FONT_POINT_SIZE) -> QtGui.QFont:
+def fixedFont(point_size: int = FONT_POINT_SIZE) -> QtGui.QFont:
     font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
     if not QtGui.QFontInfo(font).fixedPitch():
         # Some platforms answer with a proportional font.
@@ -163,8 +174,12 @@ if QSCI_AVAILABLE:
         }
 
     class PythonCodeEditor(Qsci.QsciScintilla):
+        #: The id of the completion list (Scintilla's "user list").
+        COMPLETION_LIST_ID = 1
+
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
+            self._completions = {}
 
             self.setMargins(1)
             self.setMarginWidth(0, '00000000')
@@ -189,12 +204,14 @@ if QSCI_AVAILABLE:
             self.setLexer(self._lexer)
             self.applyTheme(isDarkTheme())
 
+            self.userListActivated.connect(self._onCompletionChosen)
+
         # Theme and highlighting
 
         def applyTheme(self, dark: bool) -> None:
             """Colours for a dark or a light background."""
             colours = DARK_COLOURS if dark else LIGHT_COLOURS
-            font = _fixed_font()
+            font = fixedFont()
             lexer = self._lexer
             lexer.setDefaultFont(font)
             lexer.setDefaultPaper(QtGui.QColor(colours['paper']))
@@ -238,11 +255,51 @@ if QSCI_AVAILABLE:
             position = self.positionFromLineIndex(line, index)
             return self.SendScintilla(Qsci.QsciScintilla.SCI_GETSTYLEAT, position)
 
-        # Keys, paste and drop
+        # Completion
+
+        def setCompletions(self, completions: Mapping[str, Sequence[str]]) -> None:
+            """``{prefix: names}``: typing ``prefix.`` (``api.``,
+            ``api.imcontrol.``) offers ``names``; Ctrl+Space offers the
+            names matching what is typed, the key ``''`` holding the
+            global ones."""
+            self._completions = {k: sorted(set(v), key=str.lower)
+                                 for k, v in completions.items()}
 
         def _lineBeforeCursor(self) -> str:
             line, index = self.getCursorPosition()
             return self.text(line)[:index]
+
+        def showCompletions(self, explicit: bool = False) -> bool:
+            """Shows the completion list for the text before the cursor.
+            Returns whether one is shown."""
+            before = self._lineBeforeCursor()
+            match = _COMPLETION_CONTEXT.search(before)
+            if match:
+                prefix, partial = match.group(1), match.group(2)
+            elif explicit:
+                bare = _BARE_NAME.search(before)
+                prefix, partial = '', bare.group(1) if bare else ''
+            else:
+                return False
+            if not explicit and partial:
+                return False
+            names = [n for n in self._completions.get(prefix, ())
+                     if n.lower().startswith(partial.lower())]
+            if not names:
+                return False
+            self.SendScintilla(Qsci.QsciScintilla.SCI_AUTOCSETMAXHEIGHT, COMPLETION_ROWS)
+            self.showUserList(self.COMPLETION_LIST_ID, names)
+            return True
+
+        def _onCompletionChosen(self, listId, text):
+            if listId != self.COMPLETION_LIST_ID:
+                return
+            line, index = self.getCursorPosition()
+            partial = re.search(r'\w*$', self.text(line)[:index]).group(0)
+            self.setSelection(line, index - len(partial), line, index)
+            self.replaceSelectedText(text)
+
+        # Keys, paste and drop
 
         def keyPressEvent(self, event):
             if self.isListActive():
@@ -257,7 +314,13 @@ if QSCI_AVAILABLE:
             if event.matches(QtGui.QKeySequence.Paste):
                 self.paste()
                 return
+            if (event.key() == QtCore.Qt.Key_Space
+                    and event.modifiers() & QtCore.Qt.ControlModifier):
+                self.showCompletions(explicit=True)
+                return
             super().keyPressEvent(event)
+            if event.text() == '.':
+                self.showCompletions()
 
         def _newLine(self):
             """Enter: a new line at the indentation of this one, a level
@@ -356,11 +419,11 @@ else:
 
     class PythonCodeEditor(QtWidgets.QPlainTextEdit):
         """The fallback: a monospaced plain text box that indents with four
-        spaces. It has no syntax colours."""
+        spaces. It has no syntax colours and no completion."""
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
-            self.setFont(_fixed_font())
+            self.setFont(fixedFont())
             self.setTabStopDistance(INDENT_WIDTH * self.fontMetrics().horizontalAdvance(" "))
             self.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
 
@@ -396,6 +459,9 @@ else:
 
         def setHighlightedNames(self, names: Iterable[str]) -> None:
             """No syntax colours without QScintilla."""
+
+        def setCompletions(self, completions: Mapping[str, Sequence[str]]) -> None:
+            """No completion without QScintilla."""
 
         def _lineBeforeCursor(self) -> str:
             cursor = self.textCursor()
@@ -467,4 +533,4 @@ else:
                 self.ensureCursorVisible()
 
 
-__all__ = ["PythonCodeEditor", "QSCI_AVAILABLE", "isDarkTheme"]
+__all__ = ["PythonCodeEditor", "QSCI_AVAILABLE", "fixedFont", "isDarkTheme"]

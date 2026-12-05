@@ -135,6 +135,45 @@ misspelled name (``api.imcontrol.setLaserValu``) or a function of a widget
 the setup does not load stays in the plain colour -- a cheap typo check
 before running.
 
+**Completion.** Typing ``api.`` lists the modules, ``api.imcontrol.`` the
+functions this setup offers and ``mainWindow.`` its functions; keep typing
+to narrow the list, Enter or Tab takes the name, Escape closes it.
+**Ctrl+Space** lists the names that start with what is typed (``getL`` ->
+``getLogger``).
+
+.. _scripting-api-browser:
+
+API browser
+-----------
+
+The **API browser** panel (under *Files*; close it with its title bar's
+button, bring it back with **View > API browser**) lists what a script can
+call, read from the running ImSwitch when the Scripting tab opens:
+
+* the **API** tab: ``api.imcontrol`` and any other module, grouped by the
+  widget that provides the functions (*Laser*, *Positioner*, *Recording*,
+  *Scan (Advanced)*, ...) -- only what this setup loads;
+* the **Script helpers** tab: the functions every script has without
+  importing them (``getLogger``, ``importScript``, ``waitUntil``,
+  ``show``, ...), ``mainWindow``'s functions and the objects ``api``,
+  ``controllers`` and ``moduleCommChannel``.
+
+The search box keeps the entries whose name or description contains every
+word typed (``laser power``). Selecting a function shows its signature, its
+description, the tutorials and workflows that use it (**Used in**: click
+one to open it) and a call to paste, with every parameter named::
+
+    api.imcontrol.movePositioner(positionerName='Galvo X', axis='X', dist=0.0)
+
+Parameters this setup can fill in -- detector, laser, positioner and
+rotator names, a positioner's axes -- get a drop-down with the values the
+API's own getters return (``getLaserNames()``, ...); others show their
+default or a placeholder for their type (``0.0``, ``'...'``, ``...`` where
+nothing better is known). A getter's value is assigned to a name
+(``laserNames = api.imcontrol.getLaserNames()``). **Insert at cursor** (or a
+double-click) puts the call into the open script at the cursor's
+indentation; **Copy** puts it on the clipboard.
+
 Threading model and waiting for events
 ======================================
 

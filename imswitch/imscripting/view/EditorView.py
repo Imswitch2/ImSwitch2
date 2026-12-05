@@ -27,6 +27,7 @@ class EditorView(QtWidgets.QTabWidget):
         self.setTabsClosable(True)
         self._running = False
         self._highlightedNames = ()
+        self._completions = {}
 
         self.tabCloseRequested.connect(
             lambda index: self.sigInstanceCloseClicked.emit(self.widget(index).getID())
@@ -55,6 +56,7 @@ class EditorView(QtWidgets.QTabWidget):
         )
         editorInstance.setRunning(self._running)
         editorInstance.scintilla.setHighlightedNames(self._highlightedNames)
+        editorInstance.scintilla.setCompletions(self._completions)
         self.addTab(editorInstance, name)
         self.setCurrentWidget(editorInstance)
         return editorInstance
@@ -65,6 +67,13 @@ class EditorView(QtWidgets.QTabWidget):
         self._highlightedNames = tuple(names)
         for i in range(self.count()):
             self.widget(i).scintilla.setHighlightedNames(self._highlightedNames)
+
+    def setCompletions(self, completions):
+        """ ``{prefix: names}`` offered after ``prefix.`` in every editor,
+        open and to come (see PythonCodeEditor.setCompletions). """
+        self._completions = dict(completions)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setCompletions(self._completions)
 
     def setEditorName(self, instanceID, name):
         """ Sets the title of an editor tab. """
