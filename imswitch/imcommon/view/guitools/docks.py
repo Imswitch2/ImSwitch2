@@ -16,7 +16,7 @@ _PANEL_SYMBOLS = {
     'Directory watcher': 'open-folder', 'Multidata management': 'stack',
     'Current data': 'image', 'Reconstruction': 'improcess/reconstruct', 'Script Editor': 'code',
     'Files': 'open-folder', 'Console (inspection)': 'code', 'Variables': 'number',
-    'Output': 'list', 'Phase mask parameters': 'mask', 'Aberration correction parameters': 'optics',
+    'Output': 'list', 'API browser': 'list', 'Phase mask parameters': 'mask', 'Aberration correction parameters': 'optics',
     'Console': 'code', 'Axial Alignment Tool': 'align', 'Rotational Alignment Tool': 'rotate',
     'Alignment Tool': 'crosshair', 'uLenses Tool': 'microlenses', 'FFT Tool': 'panels/fft',
     'Lifetime (FLIM / STED)': 'panels/lifetime', 'Bead Rec': 'beads', 'BFTimelapse': 'timer',
