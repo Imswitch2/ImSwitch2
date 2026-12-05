@@ -31,6 +31,8 @@ import time
 from qtpy import QtCore
 
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable, resolve_scan_info
+from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
+from imswitch.imcontrol.model.stop_coordinator import stop_coordinator_of
 from imswitch.imcontrol.view.widgets.ScanCloakPanel import ADVANCED, SIMPLE
 
 
@@ -315,24 +317,24 @@ class ScanCloakController:
             self._widget.setRepeatEnabled(bool(live))
 
     def _onStopClicked(self):
-        """Stop: no further frame. A running frame completes (NI-DAQ cannot
-        be interrupted mid-iteration; decided 2026-09-25).
+        """Stop is the common Stop of ImControl (docs/gui.rst, "Stop"): the
+        first click lets the frame finish and starts no further one, a
+        second click stops now and drops the unfinished frame (plan
+        scan-stop-now). Unticking Live still lets the frame finish.
 
-        Between two Live frames, unticking Repeat is the whole stop: the
-        pending re-arm sees it and ends the run as done. Aborting there
-        failed the run instead (an error logged, waiting requests told it
-        failed) for what is an ordinary stop.
+        Between two Live frames the pending re-arm ends the run as done,
+        stopped; aborting there failed it (#83). Every panel's Stop shares
+        that rule (_onPanelStopClicked).
         """
         self._widget.setRepeatEnabled(False)
         if self._isBusy():
-            remaining = self._remainingFrameS()
-            self._view.showMessage(
-                'Stopping after this frame'
-                + (f' (about {remaining:.0f} s)' if remaining and remaining >= 1 else '')
-                + '.'
-            )
-            if not getattr(self, '_repeatPending', False):
-                self.abortScan()
+            self._onPanelStopClicked()
+            coordinator = stop_coordinator_of(self._commChannel)
+            state = coordinator.state() if coordinator is not None else None
+            if state is not None and state.stage == STOP_GRACEFUL:
+                self._view.showMessage(f'{state.message}\u2026 Click Stop again to stop now.')
+            else:
+                self._view.showMessage('Stopped.')
 
     def scanDone(self):
         if self._onSimplePage():
@@ -354,25 +356,13 @@ class ScanCloakController:
     # ------------------------------------------------------------------
 
     def _resetFrameClock(self):
-        self.__dict__['_frameClock'] = {
-            'lastFrameEnd': None, 'periods': [], 'frameStart': time.monotonic(),
-        }
-
-    def _remainingFrameS(self):
-        clock = self.__dict__.get('_frameClock') or {}
-        estimate = self.cloakFrameEstimateS()
-        started = clock.get('frameStart')
-        if not estimate or started is None:
-            return None
-        return max(0.0, estimate - (time.monotonic() - started))
+        self.__dict__['_frameClock'] = {'lastFrameEnd': None, 'periods': []}
 
     def _recordFramePeriod(self):
-        clock = self.__dict__.setdefault(
-            '_frameClock', {'lastFrameEnd': None, 'periods': [], 'frameStart': None})
+        clock = self.__dict__.setdefault('_frameClock', {'lastFrameEnd': None, 'periods': []})
         now = time.monotonic()
         last = clock['lastFrameEnd']
         clock['lastFrameEnd'] = now
-        clock['frameStart'] = now
         if last is None:
             return
         clock['periods'] = (clock['periods'] + [now - last])[-3:]
@@ -481,10 +471,6 @@ class ScanCloakController:
     def cloakWantsLive(self) -> bool:
         """Whether Start runs until Stop."""
         return self._view.liveEnabled()
-
-    def cloakFrameEstimateS(self):
-        """The estimated time of one scan, if known."""
-        return None
 
     def framePeriodsMeasured(self, periods):
         """The last few measured periods between scans of a live run."""

@@ -8,7 +8,9 @@
     {"key": "forFocusLock",   "label": "For Focus Lock",  "default": false,  "req": false, "grp": "Basic", "tip": "", "opts": []}
   ],
   "props": [
-    {"key": "cameraListIndex", "label": "Camera List Index", "default": 0, "req": true, "grp": "Basic", "tip": "0-based index", "opts": []},
+    {"key": "cameraListIndex", "label": "Camera List Index", "default": "", "req": false, "grp": "Basic", "tip": "Set at least one of index, model or serial. Optional 0-based fallback index; leave empty for identity-only selection. Use mock to force simulation.", "opts": []},
+    {"key": "cameraModel", "label": "Camera Model", "default": "", "req": false, "grp": "Basic", "tip": "Optional exact DCAM model. If both identity fields are set, both must match one camera.", "opts": []},
+    {"key": "cameraSerialNumber", "label": "Camera Serial Number", "default": "", "req": false, "grp": "Basic", "tip": "Optional DCAM camera ID or serial (with or without S/N:). Keep leading zeros. If matching fails, use the list index only if supplied.", "opts": []},
     {"key": "displayRotation", "label": "Display Rotation", "type": "select", "default": 0, "req": false, "grp": "Display", "tip": "Display-only live image rotation.", "opts": [0, 90, 180, 270]},
     {"key": "displayFlipX", "label": "Mirror X", "type": "bool", "default": false, "req": false, "grp": "Display", "tip": "Display-only horizontal mirror.", "opts": []},
     {"key": "displayFlipY", "label": "Mirror Y", "type": "bool", "default": false, "req": false, "grp": "Display", "tip": "Display-only vertical mirror.", "opts": []}

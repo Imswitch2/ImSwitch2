@@ -445,7 +445,9 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
 
 ``startTiling()`` / ``stopTiling()``
     Start with the values currently shown in the widget, or request cancellation
-    of the active tiling run.
+    of the active tiling run (the tile being acquired is
+    finished). The panel's **Stop** is the common Stop of every panel,
+    ``stopAcquisition()`` from a script (see :ref:`common-stop`).
 
 ``setTileLabel(label)``
     Change the widget's status label.

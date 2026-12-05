@@ -233,6 +233,21 @@ can decide whether to wait for the end of the recording
 ``tutorial/scanning/05_laser_power_series.py`` is this pattern in full,
 runnable on a mock setup.
 
+**The panels' Stop from a script.** ``api.imcontrol.stopAcquisition()`` is the
+Stop every panel has (:ref:`common-stop`): it stops whatever runs -- a scan, a
+recording, a timelapse, tiling. The first call lets each activity finish its
+unit (a frame, a timepoint, a tile) and start nothing further; a second call,
+or ``stopAcquisition(now=True)``, stops at once. It returns ``'graceful'``,
+``'now'``, or ``'idle'`` when nothing was running; ``getStopState()['stage']``
+is back to ``'idle'`` once everything it stopped has ended, and nothing can be
+started before that::
+
+    api.imcontrol.stopAcquisition()            # after the current timepoint
+    waitUntil(lambda: api.imcontrol.getStopState()['stage'] == 'idle', timeout=600)
+
+``stopRecording()`` and the scan's abort stay what they were: immediate stops
+of the recording or the scan alone.
+
 Reading and setting the microscope
 ==================================
 Every device the setup file declares can be read as well as set, so a
@@ -373,6 +388,15 @@ what it will do, and only then press **Run all**.
     Scan settings are loaded from files in ``scanning/scan_params``; make
     your own in the Scan widget and save them with
     ``api.imcontrol.saveScanParamsToFile()``.
+
+``tutorial/timetagger``
+    The Swabian Time Tagger, on a simulated card
+    (``galvo_flim_mock_scan_setup.json``): its roles and the test signal,
+    trigger levels and dead time, dark counts, the laser sync's rate and
+    jitter, bandwidth and the conditional filter, the IRF and ``t0``, and
+    the pre-flight checklist. Each measurement prints a suggestion and
+    writes it only when the script's ``APPLY`` is True. See
+    :doc:`timetagger/index`.
 
 ``workflows``
     Complete acquisitions for real rigs -- see the cookbooks below. These
