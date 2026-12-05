@@ -18,6 +18,10 @@ from imswitch.imcontrol.model.managers._scan_execution import (
     ScanExecutionCoordinator,
     getSharedScanExecutionCoordinator,
 )
+from imswitch.imcontrol.model.stop_coordinator import (
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
+    request_common_stop, start_refusal, stop_coordinator_of,
+)
 
 
 class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
@@ -76,6 +80,9 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
         self._master.scanManager.sigScanDone.connect(
             self._onTriggerScopeScanDone
         )
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onTriggerScopeCommonStopStateChanged)
 
     def _startTriggerScopeScan(
         self,
@@ -138,6 +145,15 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             self._triggerScopeStartingPublished = False
 
         isNewRun = activeRun is None
+        if isNewRun:
+            # Nothing starts while the common Stop is stopping something.
+            refusal = start_refusal(self.__dict__.get('_commChannel'), 'The scan')
+            if refusal:
+                self._logger.warning(refusal)
+                self.isRunning = False
+                self._setTriggerScopeScanButtonChecked(False)
+                ScanLifecycleMixin._recordScanStartRejection(self, refusal)
+                return False
         try:
             runToken = self._scanCoordinator.reserveRun(self)
         except ScanBusyError as error:
@@ -160,6 +176,8 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             self.__dict__.setdefault('_triggerScopeBoundCompletions', []).append(completion)
         if isNewRun:
             self._scanStopRequested = False
+            self._registerTriggerScopeStopParticipant(
+                external=bool(sigScanStartingEmitted))
 
         # A recording armed for "whichever scan you start next" binds to this
         # controller here, while nothing has been announced and no hardware has
@@ -352,6 +370,7 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
             with self._triggerScopeTerminalLock:
                 if self._triggerScopeRunToken is runToken:
                     self._triggerScopeRunToken = None
+            self._endTriggerScopeStopParticipant()
             self._scanCoordinator.releaseRun(runToken)
             self._resolveTriggerScopeCompletions(
                 runToken, False,
@@ -585,6 +604,7 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 )
             finally:
                 self._scanCoordinator.finalizeRunRelease(runToken)
+                self._endTriggerScopeStopParticipant()
 
         accepted = self._scanCoordinator.releaseRun(
             runToken,
@@ -669,6 +689,88 @@ class TriggerScopeScanLifecycleMixin(ScanLifecycleMixin):
                 )
                 if not accepted and completion in bound:
                     bound.remove(completion)
+
+    # ------------------------------------------------------------------
+    # The common Stop (docs/gui.rst, "Stop")
+    # ------------------------------------------------------------------
+
+    def _registerTriggerScopeStopParticipant(self, *, external):
+        """Take part in the common Stop for the run just reserved.
+
+        Graceful is this family's stop as it always was: the firmware runs
+        the scan in flight autonomously (it has no abort command), so it
+        finishes and no repeat or further part follows. Now is the panel's
+        force stop where it has one (Raster: ImSwitch ends the run and
+        disarms its lasers although the firmware may still be scanning);
+        elsewhere graceful == now."""
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        self._endTriggerScopeStopParticipant()
+
+        def alive():
+            if self.__dict__.get('_triggerScopeRunToken') is not None or self.isRunning:
+                return True
+            try:
+                return self._scanCoordinator.runForOwner(self) is not None
+            except Exception:
+                return True
+
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            'TriggerScope scan', unit='scan',
+            requestGraceful=self._requestTriggerScopeGracefulStop,
+            requestNow=self._requestTriggerScopeStopNow,
+            parent=STOP_PARENT_AUTO if external else None,
+            alive=alive,
+        )
+
+    def _endTriggerScopeStopParticipant(self):
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+
+    def _requestTriggerScopeGracefulStop(self):
+        self.abortScan()
+        return True
+
+    def _requestTriggerScopeStopNow(self):
+        forceStop = getattr(self, 'forceStopScan', None)
+        if (callable(forceStop) and self.isRunning
+                and self.__dict__.get('_scanStopRequested', False)):
+            forceStop()
+        else:
+            self.abortScan()
+        return True
+
+    def _onTriggerScopePanelStopClicked(self):
+        """A TriggerScope panel's Stop: the common Stop. Without anything
+        registered with it, this panel's own stop as before."""
+        def ownStop():
+            if (self.__dict__.get('_scanStopRequested', False)
+                    and callable(getattr(self, 'forceStopScan', None))):
+                self.forceStopScan()
+            else:
+                self.abortScan()
+        try:
+            request_common_stop(self._commChannel, fallback=ownStop)
+        except Exception:
+            self._logger.error('Stop failed', exc_info=True)
+
+    def _onTriggerScopeCommonStopStateChanged(self):
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        show = getattr(self._widget, 'setStopState', None)
+        if not callable(show):
+            return
+        if participant is not None and coordinator is not None and participant.stopping:
+            state = coordinator.state()
+            if state.stage == STOP_GRACEFUL:
+                self.__dict__['_commonStopShown'] = True
+                show('graceful', state.buttonText())
+                return
+        if self.__dict__.get('_commonStopShown'):
+            self.__dict__['_commonStopShown'] = False
+            show('idle')
 
     def _deliverOnControllerThread(self, callback):
         try:

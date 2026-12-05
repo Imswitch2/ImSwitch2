@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import json
 import re
 
 from qtpy import QtCore, QtWidgets
+from imswitch.improcess.reconstructors.follow_input import FollowsInput
 
 from .collapsible_section import CompactSection
 from .advanced_settings import AdvancedReconstructionDialog
 from .calibration import PatternLocalization, ScanOrientation
-from .localization_settings import LocalizationSettings
+from .localization_settings import DETECTION_LABELS, DETECTIONS, LocalizationSettings
 from .localization_settings_editor import LocalizationSettingsEditor
 from .params import (
     LOCALIZATION_AUTO,
@@ -34,6 +36,7 @@ from .params import (
 )
 from .scan_frame import ORIENTATIONS
 from .scanning_settings import ScanningAdvancedDialog
+from .scan_overrides import scan_step_overrides
 from .session_registry import MonalisaSessionRegistry, detector_identity
 from .spot_settings import sigma_px_to_fwhm
 from .footprint_suggestion import suggest_local_footprint_size
@@ -182,9 +185,15 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self._scan_result_summary: dict[str, object] = {}
         self._scanned_lateral_axes = {"x", "y"}
         self._scan_overrides = {
+            "scan_steps_x": int(values["scan_steps_x"]),
+            "scan_steps_y": int(values["scan_steps_y"]),
             "scan_steps_fast": int(values["scan_steps_fast"]),
             "scan_steps_slow": int(values["scan_steps_slow"]),
             "scan_step_nm": float(values["scan_step_nm"]),
+            "scan_steps_z": int(values["scan_steps_z"]),
+            "scan_step_x_nm": float(values["scan_step_x_nm"]),
+            "scan_step_y_nm": float(values["scan_step_y_nm"]),
+            "scan_step_z_nm": float(values["scan_step_z_nm"]),
         }
         self._advanced_values = {
             "device": str(values["device"]),
@@ -205,12 +214,18 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "background": str(values["background"]),
         }
 
+        # The pixel size follows each selected input until the user types one
+        # (then it is theirs, and the panel says what the file would have given).
+        self._pixel = FollowsInput(float(values["pixel_size_nm"]), label="Pixel size", unit="nm")
+        self._setting_pixel = False
+
         self._build_ui(values)
         self._connect_signals()
         if self._registry is not None:
             self._registry.add_listener(self._registry_changed)
             self.destroyed.connect(lambda *_: self._registry.remove_listener(self._registry_changed))
         self._refresh_registry_controls(clear_selection=True)
+        self._update_pixel_hint()
         self._update_ui()
         QtCore.QTimer.singleShot(0, self._offer_recovery_if_needed)
 
@@ -307,6 +322,10 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self.advancedButton.setToolTip("Advanced settings")
         modeRow.addWidget(self.advancedButton)
         root.addLayout(modeRow)
+        self.pixelHint = QtWidgets.QLabel("")
+        self.pixelHint.setWordWrap(True)
+        self.pixelHint.setStyleSheet("color: palette(mid); font-size: 9pt; padding: 0px 4px;")
+        root.addWidget(self.pixelHint)
 
         # Localization -------------------------------------------------------
         self.localizationBox, loc, self.localizationHeader, self.localizationDetailsWidget = (
@@ -330,6 +349,24 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         loc.addWidget(self.lockedLocalizationCombo, 0, 3)
         loc.addWidget(self.renameLocalizationButton, 0, 4)
         loc.addWidget(self.deleteLocalizationButton, 0, 5)
+
+        # Auto only: which detector reads the pattern. Shares the cells of
+        # the Locked profile controls, which Auto never shows.
+        self.detectionLabel = QtWidgets.QLabel("Detection")
+        self.detectionCombo = self._combo(
+            [(DETECTION_LABELS[key], key) for key in DETECTIONS],
+            self._localization_settings.detection,
+        )
+        self.detectionCombo.setToolTip(
+            "General reads any lattice (rotated, sheared, staggered, hexagonal) "
+            "from the 2D spectrum, about a second on a full frame. Fast assumes "
+            "a rectangular grid along the camera axes and reads it from two 1D "
+            "projections in tens of milliseconds, for live and quick processing; "
+            "it checks that assumption and falls back to General when the "
+            "pattern is tilted or staggered."
+        )
+        loc.addWidget(self.detectionLabel, 0, 2)
+        loc.addWidget(self.detectionCombo, 0, 3, 1, 3)
 
         self.manualLocalizationWidget = QtWidgets.QWidget()
         manual = QtWidgets.QGridLayout(self.manualLocalizationWidget)
@@ -698,6 +735,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
     def _connect_signals(self) -> None:
         self.modeCombo.currentIndexChanged.connect(self._mode_changed)
         self.localizationModeCombo.currentIndexChanged.connect(self._localization_mode_changed)
+        self.detectionCombo.currentIndexChanged.connect(self._detection_changed)
         self.lockedLocalizationCombo.currentIndexChanged.connect(self._locked_localization_changed)
         self.orientationModeCombo.currentIndexChanged.connect(self._orientation_mode_changed)
         self.spotModeCombo.currentIndexChanged.connect(self._controlled_changed)
@@ -799,9 +837,50 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self._advanced_values["device"] = str(self._combo_data(self.legacyDeviceCombo))
 
     def _legacy_pixel_size_changed(self, value):
-        if self._applying_preset:
+        if self._applying_preset or self._setting_pixel:
             return
         self._advanced_values["pixel_size_nm"] = float(value)
+        self._pixel.mark_edited()
+        self._update_pixel_hint()
+
+    # ------------------------------------------------------------ pixel size
+    def pixel_size_is_edited(self) -> bool:
+        """True when the user typed the pixel size: it then stays when another
+        input is selected and is the value the run uses."""
+        return self._pixel.edited
+
+    def pixel_hint_text(self) -> str:
+        """Where the shown pixel size comes from, in one line."""
+        return self._pixel.hint(float(self._advanced_values["pixel_size_nm"]), reset_hint="Reset in Settings…")
+
+    def _update_pixel_hint(self) -> None:
+        text = self.pixel_hint_text()
+        self.pixelHint.setText(text)
+        self.legacyPixelSizeSpin.setToolTip(
+            "Camera pixel size used to convert the PSF FWHM to DLL pixel units.\n" + text
+        )
+
+    def _set_pixel_size(self, value_nm: float) -> None:
+        self._setting_pixel = True
+        try:
+            self._advanced_values["pixel_size_nm"] = float(value_nm)
+            self.legacyPixelSizeSpin.setValue(float(value_nm))
+        finally:
+            self._setting_pixel = False
+
+    def reset_pixel_size_to_file(self) -> None:
+        """Hand the pixel size back to the file (or the default when it gives none)."""
+        self._set_pixel_size(self._pixel.reset())
+        self._update_pixel_hint()
+
+    def _follow_input_pixel_size(self, attrs: dict, data_obj=None) -> None:
+        from imswitch.improcess.reconstructors.input_metadata import pixel_size_for_input
+
+        # The function a headless run uses too: the panel shows what a run would use.
+        shown = self._pixel.follow(*pixel_size_for_input(data_obj, attrs))
+        if shown is not None:
+            self._set_pixel_size(shown)
+        self._update_pixel_hint()
 
     def _update_ui(self) -> None:
         mode = self._mode_value()
@@ -846,6 +925,8 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         ):
             widget.setVisible(locked)
         auto = localization_mode == LOCALIZATION_AUTO
+        self.detectionLabel.setVisible(auto)
+        self.detectionCombo.setVisible(auto)
         self.localizeButton.setEnabled(auto and not self._localization_busy)
         self.lockLocalizationButton.setEnabled(
             self._lockable_localization() is not None
@@ -919,7 +1000,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self.fwhmUnitCombo.setEnabled(True)
 
         reassignment = str(self._combo_data(self.reassignmentCombo))
-        can_be_asymmetric = len(self._scanned_lateral_axes) > 1
+        can_be_asymmetric = len(self._effective_lateral_axes()) > 1
         asymmetric = (
             bool(self.asymmetricCheck.isChecked())
             and reassignment != "off"
@@ -999,10 +1080,13 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             summary = f"{orientation} · {source}" if orientation else f"{source} · Pending"
         axes = "".join(
             axis.upper() for axis in "xyz"
-            if int((self._recorded_scan_axes.get(axis) or {}).get("count") or 0) > 1
+            if int(self._scan_overrides.get(f"scan_steps_{axis}", 0)
+                   or (self._recorded_scan_axes.get(axis) or {}).get("count") or 0) > 1
         )
         if axes:
             summary += f" · {axes}"
+        if any(float(value or 0) > 0 for value in self._scan_overrides.values()):
+            summary += " · Manual scan override"
         self.scanningHeader.setSummary(summary)
         detail = " ".join(part for part in (
             self._recorded_scan_summary,
@@ -1024,7 +1108,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
 
         reassignment = str(self._combo_data(self.reassignmentCombo))
         if reassignment == "fixed":
-            if self.asymmetricCheck.isChecked() and len(self._scanned_lateral_axes) > 1:
+            if self.asymmetricCheck.isChecked() and len(self._effective_lateral_axes()) > 1:
                 reassignment = (
                     f"Manual · X {self.shiftXSpin.value():g}"
                     f" / Y {self.shiftYSpin.value():g}"
@@ -1054,14 +1138,34 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         self._scrollContent.setMinimumHeight(self._contentLayout.minimumSize().height())
 
     # -------------------------------------------------------------- dialogs
+    def _effective_lateral_axes(self) -> set[str]:
+        axes = set(self._scanned_lateral_axes)
+        for axis in "xy":
+            count = int(self._scan_overrides.get(f"scan_steps_{axis}", 0) or 0)
+            if count > 1:
+                axes.add(axis)
+            elif count == 1:
+                axes.discard(axis)
+        return axes
+
     def _open_scanning_advanced(self):
+        from ..monalisa_lattice.scan import recorded_fast_axis
+
         dialog = ScanningAdvancedDialog(
             self._scan_overrides,
             recorded_summary=self._recorded_scan_summary,
+            recorded_axes=self._recorded_scan_axes,
+            fast_axis=recorded_fast_axis(getattr(self._current_data_obj, "acquisition_layout", None)),
             parent=self,
         )
         if dialog.exec_() == QtWidgets.QDialog.Accepted:
-            self._scan_overrides = dialog.values()
+            values = dialog.values()
+            if values != self._scan_overrides:
+                self._scan_overrides = values
+                # Previous coverage/output pitch belongs to the old geometry.
+                self._scan_result_summary = {}
+                self._update_scan_summary()
+            self._update_ui()
 
     def _open_advanced_reconstruction(self):
         before = dict(self._advanced_values)
@@ -1077,15 +1181,23 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             self._advanced_values, self, localization=localization,
             localization_settings=self._localization_settings,
             dll_equivalent=self._mode_value() == PRESET_DLL,
+            pixel_hint=self.pixel_hint_text(),
+            pixel_reset_nm=self._pixel.target,
         )
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
             return
         self._advanced_values.update(dialog.values())
+        shown = self._advanced_values["pixel_size_nm"]
+        if dialog.pixel_reset_requested and shown == self._pixel.target:
+            self._pixel.edited = False
+        elif shown != before["pixel_size_nm"]:
+            self._pixel.mark_edited()
+        self._set_pixel_size(shown)
+        self._update_pixel_hint()
         self._localization_settings = dialog.localization_settings()
+        self._sync_detection_combo()
         if self._localization_settings != previous_localization_settings:
-            self.clear_auto_localization("Localization settings changed — localizing…")
-            if str(self._combo_data(self.localizationModeCombo)) == LOCALIZATION_AUTO:
-                self.sigLocalizeRequested.emit()
+            self._localization_settings_changed()
         self._update_ui()
         self._timingLabel.setVisible(bool(self._advanced_values["show_reconstruction_timings"])
                                      and bool(self._timingLabel.text()))
@@ -1094,6 +1206,27 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             self._controlled_changed()
 
     # --------------------------------------------------------- localization
+    def _localization_settings_changed(self) -> None:
+        """Re-resolve Auto localization after its settings changed."""
+        self.clear_auto_localization("Localization settings changed — localizing…")
+        if str(self._combo_data(self.localizationModeCombo)) == LOCALIZATION_AUTO:
+            self.sigLocalizeRequested.emit()
+
+    def _sync_detection_combo(self) -> None:
+        old = self.detectionCombo.blockSignals(True)
+        try:
+            self._set_combo_data(self.detectionCombo, self._localization_settings.detection)
+        finally:
+            self.detectionCombo.blockSignals(old)
+
+    def _detection_changed(self, *_):
+        detection = str(self._combo_data(self.detectionCombo))
+        if detection == self._localization_settings.detection:
+            return
+        self._localization_settings = replace(self._localization_settings, detection=detection)
+        self._localization_settings_changed()
+        self._update_ui()
+
     def _localization_mode_changed(self, *_):
         previous = self._localization_mode
         current = str(self._combo_data(self.localizationModeCombo))
@@ -1352,7 +1485,16 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         return None if value is None else float(value)
 
     def _update_scan_summary(self) -> None:
-        axes = self._recorded_scan_axes
+        axes = {axis: dict(info) for axis, info in self._recorded_scan_axes.items()}
+        for axis, pitch in zip("xyz", scan_step_overrides(self._scan_overrides)):
+            count = int(self._scan_overrides.get(f"scan_steps_{axis}", 0) or 0)
+            if count or pitch:
+                info = axes.setdefault(axis, {})
+                if count:
+                    info["count"] = count
+                if pitch:
+                    info["step_nm"] = pitch
+                info["manual"] = True
         if not axes:
             self.scanSummaryLabel.setText("Scan metadata: —")
             self.scanSummaryLabel.setToolTip(self._recorded_scan_summary)
@@ -1385,26 +1527,27 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             if not info or int(info.get("count") or 0) <= 1:
                 continue
             count = int(info["count"])
-            recorded = info.get("step_nm")
-            recorded = None if recorded is None else float(recorded)
+            requested = info.get("step_nm")
+            requested = None if requested is None else float(requested)
             effective = self._effective_scan_step_nm(axis, orientation)
-            if recorded is not None and effective is not None and recorded > 0:
-                delta = 100.0 * (effective - recorded) / recorded
+            if requested is not None and effective is not None and requested > 0:
+                delta = 100.0 * (effective - requested) / requested
                 if abs(delta) >= 0.05:
                     step = (
-                        f"{self._format_nm(recorded)} → {self._format_nm(effective)} nm"
+                        f"{self._format_nm(requested)} → {self._format_nm(effective)} nm"
                     )
                     deltas.append((axis.upper(), delta))
                 else:
-                    step = f"{self._format_nm(recorded)} nm"
-            elif recorded is not None:
-                step = f"{self._format_nm(recorded)} nm"
+                    step = f"{self._format_nm(requested)} nm"
+            elif requested is not None:
+                step = f"{self._format_nm(requested)} nm"
             elif effective is not None:
                 step = f"{self._format_nm(effective)} nm"
             else:
                 step = "step —"
             lines.append(
                 f"<b>{axis.upper()} scan</b>&nbsp;&nbsp;{count} pos.&nbsp;&nbsp;{step}"
+                + (" (manual)" if info.get("manual") else "")
             )
 
         self.scanSummaryLabel.setText("<br>".join(lines) if lines else "Scan metadata: —")
@@ -1666,7 +1809,8 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "localization_mode", "auto_localization", "locked_localization",
             "manual_offset_x_px", "manual_offset_y_px", "manual_period_x_px",
             "manual_period_y_px", "stagger_axis", "stagger", "localization_settings",
-            "scan_steps_fast", "scan_steps_slow", "scan_step_nm",
+            "scan_steps_x", "scan_steps_y", "scan_steps_fast", "scan_steps_slow", "scan_steps_z",
+            "scan_step_nm", "scan_step_x_nm", "scan_step_y_nm", "scan_step_z_nm",
         )
         return json.dumps({key: params.get(key) for key in keys}, sort_keys=True, default=str)
 
@@ -1730,8 +1874,9 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "locked_localization", "manual_offset_x_px", "manual_offset_y_px",
             "manual_period_x_px", "manual_period_y_px", "stagger_axis", "stagger",
             "localization_settings", "orientation_mode", "orientation",
-            "locked_orientation", "_resolved_auto_orientation", "scan_steps_fast",
-            "scan_steps_slow", "scan_step_nm",
+            "locked_orientation", "_resolved_auto_orientation", "scan_steps_x", "scan_steps_y", "scan_steps_fast",
+            "scan_steps_slow", "scan_steps_z", "scan_step_nm",
+            "scan_step_x_nm", "scan_step_y_nm", "scan_step_z_nm",
         )
         return json.dumps({key: params.get(key) for key in keys}, sort_keys=True, default=str)
 
@@ -2230,7 +2375,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             "reassignment": str(self._combo_data(self.reassignmentCombo)),
             "shift_factor": float(self.shiftFactorSpin.value()),
             "reassignment_asymmetric": bool(
-                self.asymmetricCheck.isChecked() and len(self._scanned_lateral_axes) > 1
+                self.asymmetricCheck.isChecked() and len(self._effective_lateral_axes()) > 1
             ),
             "shift_factor_x": float(self.shiftXSpin.value()),
             "shift_factor_y": float(self.shiftYSpin.value()),
@@ -2318,13 +2463,14 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             for axis in "xyz":
                 loop = loops.get(f"scan_{axis}")
                 if loop is None:
+                    axes[axis] = {"count": 1, "step_nm": None}
                     continue
                 step_nm = MonalisaParamsWidget._step_to_nm(loop.step, loop.unit)
                 axes[axis] = {"count": int(loop.count), "step_nm": step_nm}
                 step = "" if step_nm is None else f", step {step_nm:g} nm"
                 parts.append(f"{axis.upper()} {int(loop.count)}{step}")
             if parts:
-                return "Recorded: " + ", ".join(parts), lateral or {"x", "y"}, axes
+                return "Recording metadata: " + ", ".join(parts), lateral or {"x", "y"}, axes
 
         lateral = set()
         axes = {}
@@ -2340,10 +2486,18 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
         if not isinstance(step_sizes, (list, tuple)):
             step_sizes = ()
         step_unit = attrs.get("ScanStage:axis_step_size_unit", "um")
-        for index, (axis, count) in enumerate((("x", nx), ("y", ny))):
-            if count <= 1:
+        try:
+            nz = int(float(attrs.get("ScanTTL:Nz", 0)))
+        except (TypeError, ValueError):
+            nz = 0
+        for index, (axis, count) in enumerate((("x", nx), ("y", ny), ("z", nz))):
+            if count <= 0:
                 continue
-            lateral.add(axis)
+            if count == 1:
+                axes[axis] = {"count": 1, "step_nm": None}
+                continue
+            if axis in "xy":
+                lateral.add(axis)
             step = step_sizes[index] if index < len(step_sizes) else None
             axes[axis] = {
                 "count": count,
@@ -2351,15 +2505,15 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             }
         if axes:
             parts = []
-            for axis in "xy":
+            for axis in "xyz":
                 info = axes.get(axis)
                 if not info:
                     continue
                 step = info.get("step_nm")
                 suffix = "" if step is None else f", step {float(step):g} nm"
                 parts.append(f"{axis.upper()} {int(info['count'])}{suffix}")
-            return "Recorded: " + ", ".join(parts), lateral or {"x", "y"}, axes
-        return "Recorded metadata: used by default", {"x", "y"}, {}
+            return "Recording metadata: " + ", ".join(parts), lateral or {"x", "y"}, axes
+        return "Recording metadata: unavailable", {"x", "y"}, {}
 
     def load_from_attrs(self, attrs: dict, data_obj=None) -> None:
         attrs = dict(attrs or {})
@@ -2409,24 +2563,7 @@ class MonalisaParamsWidget(QtWidgets.QWidget):
             if source and current and source != current:
                 self.clear_auto_localization("Auto localization pending…")
 
-        pixel_nm = None
-        for key in ("monalisa:camera_pixel_nm", "camera_pixel_nm"):
-            try:
-                value = float(attrs.get(key, 0))
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                pixel_nm = value
-                break
-        if pixel_nm is None:
-            try:
-                physical_um = float(attrs.get("ome:PhysicalSizeX", 0))
-            except (TypeError, ValueError):
-                physical_um = 0.0
-            if physical_um > 0:
-                pixel_nm = 1000.0 * physical_um
-        if pixel_nm is not None:
-            self._advanced_values["pixel_size_nm"] = float(pixel_nm)
+        self._follow_input_pixel_size(attrs, data_obj)
 
         embedded = attrs.get("monalisa_calibration")
         if isinstance(embedded, str):

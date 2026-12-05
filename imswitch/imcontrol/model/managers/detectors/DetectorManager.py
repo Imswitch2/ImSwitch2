@@ -471,6 +471,13 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
             return f'MOCK (real camera not connected) - {self.__model}'
         return self.__model
 
+    @property
+    def recordingAttributes(self) -> Dict[str, Any]:
+        """ Extra per-detector facts for the recording metadata, published as
+        ``Detector:<name>:<key>``. A manager lists here what its hardware
+        actually is, when the setup alone does not say. """
+        return {}
+
     def _setModel(self, model: str) -> None:
         """Update cached model identity after an in-place backend replacement."""
         self.__model = model

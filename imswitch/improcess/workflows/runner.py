@@ -312,15 +312,46 @@ def run(
             target = workflow.step(sid)
         except KeyError:
             raise WorkflowError(f"binding names a step that does not exist: {sid!r}") from None
-        if isinstance(target, (Source, Save)):
+        if isinstance(target, Save):
             raise WorkflowError(
                 f"{sid!r} cannot be bound to a result: only a reconstruct, consolidate or "
-                "process step can start from an existing result"
+                "process step (or an input source) can start from an existing result"
+            )
+        if isinstance(target, Source) and any(
+            isinstance(step, (Reconstruct, Consolidate)) and any(ref.step == sid for ref in step.inputs)
+            for step in workflow.steps
+        ):
+            raise WorkflowError(
+                f"{sid!r} cannot be bound to a result: only a reconstruct, consolidate or process "
+                "step can start from an existing result (a source that feeds a reconstruction "
+                "needs a recording; bind the reconstruction itself to the result)"
             )
     skipped = steps_replaced_by_bindings(workflow, set(bound_results))
+    # Refuse an input nobody bound BEFORE any work: a workflow exported around
+    # an interactive step (Fiji) has path-less sources, and finding the first
+    # one only after a long reconstruction would waste the run.
+    for step in workflow.steps:
+        if isinstance(step, Source) and step.id not in skipped:
+            wanted = bindings.get(step.id, step.source)
+            if isinstance(wanted, str):
+                from imswitch.improcess.workflows.sources import parse_binding
+
+                wanted = parse_binding(wanted)
+            if not wanted.bound:
+                what = (
+                    f"input {step.id!r} is not bound; bind a file or run it on a selected result"
+                    if (step.source.metadata or {}).get("input") else
+                    f"source {step.id!r} is not bound to a path"
+                )
+                report.failed_step = step.id
+                report.error = f"{step.id}: {what}"
+                error = RunError(report.error)
+                error.report = report          # type: ignore[attr-defined]
+                raise error
 
     from imswitch.improcess.processors.run import run_processor
     from imswitch.improcess.reconstructors.run import run_consolidation, run_reconstruction
+    from imswitch.improcess.reconstructors.base import ExplicitParams
     from imswitch.improcess.model.provenance import graph_of, output_of
     from imswitch.improcess.model.result_source import as_reconstruction_input
 
@@ -350,6 +381,9 @@ def run(
                 if step.id in bound_results:
                     ports = bound_results[step.id]
                     for port, result in ports.items():
+                        if isinstance(step, Source) and port == DEFAULT_PORT:
+                            # A bound input source stands under the source port.
+                            port = SOURCE_PORT
                         report.results[f"{step.id}.{port}"] = result
                         report.bound.append(f"{step.id}.{port}")
                     first = next(iter(ports.values()))
@@ -413,7 +447,9 @@ def run(
                 # A source's DataObj as it is; any other image result is
                 # bridged, keeping its axes, attributes and provenance.
                 data_obj = as_reconstruction_input(report.result(step.inputs[0]))
-                params = {**type(plugin).default_params(), **step.params}
+                # The keys the step wrote win over anything a reconstructor
+                # would take from its input (params_from_attrs).
+                params = ExplicitParams({**type(plugin).default_params(), **step.params}, step.params)
                 params = plugin.prepare_params(data_obj, params)
                 # Checks the input against the plugin's declared contract
                 # before any pixel is processed, and auto-indexes over the
