@@ -47,9 +47,10 @@ hardware-free point-scanning microscope (one mock camera, one simulated APD,
 the SimplePointScan panel).  To switch later, use **Hardware → Pick hardware
 setup…** in the menu bar.
 
-.. image:: ./images/setup-picker.png
+.. image:: ./images/auto/setup-picker.png
    :alt: The dialog that asks which hardware setup file to load
    :align: center
+   :width: 364px
 
 The choice is stored as ``setupFileName`` in
 ``ImSwitchConfig/config/imcontrol_options.json``, relative to the setup
