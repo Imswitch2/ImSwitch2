@@ -172,7 +172,6 @@ class StandaMotor():
         Returns True when it has stopped, False when it is still moving at the
         deadline or its status cannot be read (logged; never blocks for
         longer). """
-        import time
         timeout_s = self.STOP_TIMEOUT_S if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + max(0.0, timeout_s)
         pause = max(0.001, float(interval) / 1000.0)

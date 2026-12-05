@@ -1,6 +1,7 @@
 import math
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 from qtpy import QtWidgets
 from imswitch.imcontrol.model import configfiletools
@@ -37,7 +38,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
 
         self.__logger = initLogger(self, tryInheritParent=True)
 
-        self._calibrationSetupFile = configfiletools.loadOptions()[0].setupFileName
+        options = configfiletools.loadOptions()[0]
+        self._calibrationSetupFile = Path(configfiletools.getSetupFilePath(options.setupFileName, options)).resolve()
 
         # Set up rotator in widget
         for name, manager in self._master.rotatorsManager:
@@ -159,7 +161,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
 
     def _saveNamedPositions(self, name, manager, positions):
         options = configfiletools.loadOptions()[0]
-        if options.setupFileName != self._calibrationSetupFile:
+        target = Path(configfiletools.getSetupFilePath(options.setupFileName, options)).resolve()
+        if target != self._calibrationSetupFile:
             raise RuntimeError('Active hardware setup changed; restart before editing calibration')
         candidate = manager.namedPositionInfo(positions)
         staged = replace(self._setupInfo, rotators={**self._setupInfo.rotators, name: candidate})

@@ -171,7 +171,7 @@ def test_failed_setup_save_leaves_runtime_and_disk_unchanged(tmp_path, monkeypat
     controller = RotatorController.__new__(RotatorController)
     controller._setupInfo = setup
     controller._widget = Mock()
-    controller._calibrationSetupFile = 'test.json'
+    controller._calibrationSetupFile = (tmp_path / 'test.json').resolve()
     options = SimpleNamespace(setupFileName='test.json')
     monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (options, False))
     monkeypatch.setattr(configfiletools, 'getSetupFilesDir', lambda options=None: str(tmp_path))
@@ -187,6 +187,21 @@ def test_failed_setup_save_leaves_runtime_and_disk_unchanged(tmp_path, monkeypat
     assert list(tmp_path.iterdir()) == [target]
     controller._widget.setNamedPositions.assert_not_called()
     assert mount.moves == []
+
+
+def test_named_position_save_refuses_same_filename_in_new_setup_folder(tmp_path, monkeypatch):
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
+
+    controller = RotatorController.__new__(RotatorController)
+    controller._calibrationSetupFile = (tmp_path / 'original' / 'test.json').resolve()
+    options = SimpleNamespace(setupFileName='test.json', setupFolder=str(tmp_path / 'other'))
+    monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (options, False))
+    save = Mock()
+    monkeypatch.setattr(configfiletools, 'saveSetupInfo', save)
+    with pytest.raises(RuntimeError, match='Active hardware setup changed'):
+        controller._saveNamedPositions('HWP', Mock(), {})
+    save.assert_not_called()
 
 
 def test_selected_and_reached_are_independent(qtbot):
