@@ -472,6 +472,13 @@ class ROIManagerWidget(QtWidgets.QWidget):
         #: Column labels the user hid from the header's menu. By label, so a
         #: hidden column stays hidden when Set Measurements rebuilds the header.
         self._hiddenColumns: set[str] = set()
+        #: Widths the user dragged, by column label, in pixels. Kept apart from
+        #: the table so a column that is not shown right now (the measurement
+        #: selection changed) keeps its width for when it comes back.
+        self._columnWidths: dict[str, int] = {}
+        #: True while the panel itself resizes or hides columns, so those moves
+        #: are not mistaken for the user's.
+        self._applyingColumns = False
         self.table = QtWidgets.QTableWidget(0, 0)
         self._configureTable()
         self._applyColumns("px")
@@ -1659,6 +1666,8 @@ class ROIManagerWidget(QtWidgets.QWidget):
                 "show_all": self.showAllCheck.isChecked(),
                 "labels": self.labelsCheck.isChecked(),
                 "associate_slices": self.associateSlicesCheck.isChecked(),
+                "hidden_columns": sorted(self._hiddenColumns),
+                "column_widths": dict(self._columnWidths),
             },
         )
 
@@ -1679,7 +1688,17 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.associateSlicesCheck.setChecked(
             bool(options.get("associate_slices", False))
         )
+        self._hiddenColumns = {
+            str(label) for label in options.get("hidden_columns") or ()
+        }
+        self._columnWidths = {
+            str(label): int(width)
+            for label, width in (options.get("column_widths") or {}).items()
+            if isinstance(width, (int, float)) and width > 0
+        }
         self._loadActiveSet()
+        # The header may already be built, in which case it is not rebuilt.
+        self._sizeColumns()
         if dropped:
             self.summaryLabel.setText(
                 f"{dropped} restored ROI(s) had no stored frame and were "
@@ -1743,10 +1762,18 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.table.setWordWrap(False)
         header.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         header.customContextMenuRequested.connect(self._headerMenu)
+        header.sectionResized.connect(self._columnResized)
 
     def _sizeColumns(self) -> None:
         """Starting widths and the remembered hidden columns, after the
         header has been rebuilt."""
+        self._applyingColumns = True
+        try:
+            self._sizeColumnsUnguarded()
+        finally:
+            self._applyingColumns = False
+
+    def _sizeColumnsUnguarded(self) -> None:
         header = self.table.horizontalHeader()
         charWidth = self._charWidth()
         # What each header label needs, room for the sort arrow included
@@ -1760,7 +1787,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         }
         for col in range(self.table.columnCount()):
             label = self.table.horizontalHeaderItem(col).text()
-            if label == "Visible":
+            if label in self._columnWidths:
+                header.resizeSection(col, self._columnWidths[label])
+            elif label == "Visible":
                 # Just the label and the checkbox under it.
                 header.resizeSection(col, fitted[col])
             else:
@@ -1795,20 +1824,40 @@ class ROIManagerWidget(QtWidgets.QWidget):
         menu.addAction("Show all columns", self.show_all_columns)
         menu.exec_(self.table.horizontalHeader().mapToGlobal(position))
 
+    def _columnResized(self, col: int, _old: int, new: int) -> None:
+        """Remember a width the user dragged."""
+        if self._applyingColumns or new <= 0 or self.table.isColumnHidden(col):
+            return
+        item = self.table.horizontalHeaderItem(col)
+        if item is None:
+            return
+        self._columnWidths[item.text()] = int(new)
+        self._markDirty()
+
     def set_column_shown(self, label: str, shown: bool) -> None:
-        """Show or hide the column ``label`` (a view setting only)."""
+        """Show or hide the column ``label`` (kept with the panel's state)."""
         if shown:
             self._hiddenColumns.discard(label)
         else:
             self._hiddenColumns.add(label)
         col = self.column_index(label)
         if col >= 0:
-            self.table.setColumnHidden(col, not shown)
+            self._applyingColumns = True
+            try:
+                self.table.setColumnHidden(col, not shown)
+            finally:
+                self._applyingColumns = False
+        self._markDirty()
 
     def show_all_columns(self) -> None:
         self._hiddenColumns.clear()
-        for col in range(self.table.columnCount()):
-            self.table.setColumnHidden(col, False)
+        self._applyingColumns = True
+        try:
+            for col in range(self.table.columnCount()):
+                self.table.setColumnHidden(col, False)
+        finally:
+            self._applyingColumns = False
+        self._markDirty()
 
     def save_set(self) -> None:
         path, _ = QtWidgets.QFileDialog.getSaveFileName(
