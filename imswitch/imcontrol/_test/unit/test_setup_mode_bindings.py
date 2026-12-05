@@ -109,3 +109,15 @@ def test_shared_capture_metadata_and_ownership_filtering():
     assert [i['id'] for i in allowed['items']] == ['roi']
     assert scopeCaptureOptions({'kind': 'power_bindings'}, {'kind': 'items', 'items': ['laser/488/live_power']}) is None
     assert scopeCaptureOptions({'kind': 'power_bindings'}, {'kind': 'all'}) == {'kind': 'power_bindings'}
+
+
+def test_snapshot_group_capture_options_respect_scope():
+    from imswitch.imcontrol.controller.setup_mode_bindings import scopeCaptureOptions
+    options = {'kind': 'snapshot_groups', 'allowAll': True, 'items': [
+        {'id': 'scan/geometry', 'label': 'Geometry'}, {'id': 'scan/pulses', 'label': 'Pulses'}]}
+    assert scopeCaptureOptions(options, {'kind': 'all'}) == options
+    scoped = scopeCaptureOptions(options, {'kind': 'items', 'items': ['scan/pulses']})
+    assert scoped['allowAll'] is False
+    assert [row['id'] for row in scoped['items']] == ['scan/pulses']
+    assert scopeCaptureOptions(options, {'kind': 'items', 'items': ['obsolete']}) is None
+    assert options['allowAll'] is True

@@ -109,6 +109,8 @@ class ScanControllerAdvanced(SuperScanController):
       advanced_mode: bool
     """
 
+    setupModeGroupedScan = True
+
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

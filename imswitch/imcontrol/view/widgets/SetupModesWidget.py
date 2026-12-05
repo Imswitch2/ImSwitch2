@@ -2207,6 +2207,28 @@ class SetupModesWidget(Widget):
                 componentLayout.addWidget(optionsWidget)
                 captureControls[component] = {'metadata': options, 'items': rows,
                                               'widget': optionsWidget}
+            elif options.get('kind') == 'snapshot_groups':
+                optionsWidget = QtWidgets.QWidget()
+                optionsLayout = QtWidgets.QVBoxLayout(optionsWidget)
+                optionsLayout.setContentsMargins(22, 0, 0, 4)
+                allCheck = QtWidgets.QCheckBox('All settings')
+                allCheck.setChecked(True)
+                optionsLayout.addWidget(allCheck)
+                groupChecks = {}
+                for item in options.get('items') or []:
+                    itemCheck = QtWidgets.QCheckBox(item.get('label') or item['id'])
+                    itemCheck.setChecked(True)
+                    groupChecks[item['id']] = itemCheck
+                    optionsLayout.addWidget(itemCheck)
+                def toggleGroups(checked, *, checks=groupChecks):
+                    for itemCheck in checks.values():
+                        itemCheck.setEnabled(not checked)
+                allCheck.toggled.connect(toggleGroups)
+                toggleGroups(allCheck.isChecked())
+                check.toggled.connect(optionsWidget.setEnabled)
+                componentLayout.addWidget(optionsWidget)
+                captureControls[component] = {'metadata': options, 'widget': optionsWidget,
+                                              'allCheck': allCheck, 'groupChecks': groupChecks}
             elif options.get('kind') == 'power_bindings':
                 optionsWidget = QtWidgets.QWidget()
                 optionsLayout = QtWidgets.QVBoxLayout(optionsWidget)
@@ -2309,7 +2331,17 @@ class SetupModesWidget(Widget):
                             choice.get('scope') or ({'kind': 'all'} if allowed else None))
                         optionWidget.setVisible(bool(scoped) and allowed)
                         optionWidget.setEnabled(allowed and check.isChecked())
-                        if 'items' in controls:
+                        if controls['metadata'].get('kind') == 'snapshot_groups':
+                            allCheck = controls['allCheck']
+                            allowAll = bool((scoped or {}).get('allowAll'))
+                            allCheck.setVisible(allowAll)
+                            allCheck.setChecked(allowAll)
+                            visibleIds = {item['id'] for item in (scoped or {}).get('items', [])}
+                            for itemId, itemCheck in controls['groupChecks'].items():
+                                itemCheck.setVisible(itemId in visibleIds)
+                                itemCheck.setChecked(itemId in visibleIds)
+                                itemCheck.setEnabled(not allowAll)
+                        elif 'items' in controls:
                             visibleIds = {item['id'] for item in (scoped or {}).get('items', [])}
                             for itemId, control in controls['items'].items():
                                 control['row'].setVisible(itemId in visibleIds)
@@ -2345,6 +2377,17 @@ class SetupModesWidget(Widget):
                 if controls['widget'].isHidden():
                     continue
                 metadata = controls['metadata']
+                if metadata.get('kind') == 'snapshot_groups':
+                    allSelected = not controls['allCheck'].isHidden() and controls['allCheck'].isChecked()
+                    itemIds = [itemId for itemId, itemCheck in controls['groupChecks'].items()
+                               if not itemCheck.isHidden() and itemCheck.isChecked()]
+                    if validate and not allSelected and not itemIds:
+                        QtWidgets.QMessageBox.warning(dialog, 'Save setup mode',
+                                                      f'Select at least one setting for {component}.')
+                        return None
+                    collected[component] = {'kind': 'snapshot_groups', 'all': allSelected,
+                                            'items': itemIds}
+                    continue
                 if metadata.get('kind') == 'bindings':
                     values = self._collectBindingCaptureRows(dialog, controls['items'], validate=validate)
                     if values is None:
@@ -2464,6 +2507,7 @@ class SetupModesWidget(Widget):
         componentChecks = {}
         partChecks = {}
         captureControls = {}
+        plainPartChecks = {}
 
         def addDiffLines(parentLayout, lines, changed):
             if not lines:
@@ -2622,6 +2666,22 @@ class SetupModesWidget(Widget):
                 # Still show the actual difference in that case.
                 if not sectionControls and diff.get('changed'):
                     addDiffLines(bodyLayout, diff.get('lines') or [], True)
+            elif diff.get('itemScoped'):
+                checks = {}
+                for section in diff.get('sections') or []:
+                    if not section.get('changed'):
+                        continue
+                    sectionCheck = QtWidgets.QCheckBox(section.get('label') or section['id'])
+                    sectionCheck.setChecked(True)
+                    checks[section['id']] = sectionCheck
+                    bodyLayout.addWidget(sectionCheck)
+                    holder = QtWidgets.QWidget()
+                    holderLayout = QtWidgets.QVBoxLayout(holder)
+                    holderLayout.setContentsMargins(18, 0, 0, 0)
+                    addDiffLines(holderLayout, section.get('lines') or [], True)
+                    sectionCheck.toggled.connect(holder.setEnabled)
+                    bodyLayout.addWidget(holder)
+                plainPartChecks[componentName] = checks
             else:
                 addDiffLines(
                     bodyLayout, diff.get('lines') or [], bool(diff.get('changed'))
@@ -2660,6 +2720,16 @@ class SetupModesWidget(Widget):
 
             selectedParts = {}
             captureOptions = {}
+            for componentName, checks in plainPartChecks.items():
+                if componentName not in selectedComponents:
+                    continue
+                selected = [item for item, check in checks.items() if check.isChecked()]
+                if validate and not selected:
+                    QtWidgets.QMessageBox.warning(dialog, 'Update setup mode',
+                        f'Select at least one setting for {componentName}, or uncheck this component.')
+                    return None
+                selectedParts[componentName] = selected
+
             for componentName, controls in captureControls.items():
                 if componentName not in selectedComponents:
                     continue

@@ -12,7 +12,6 @@ from ..basecontrollers import (
     StatefulComponentMixin,
     ComponentStateApplyMode,
     SetupModeApplyPriority,
-    SetupModeStateItemSpec,
 )
 from ._triggerscope_scan_geometry import TriggerScopeScanGeometryMixin
 from ._triggerscope_scan_lifecycle import TriggerScopeScanLifecycleMixin
@@ -577,145 +576,10 @@ class TriggerScopeScanController(
             },
         }
 
-    def getSetupModeStateItems(self):
-        items = [SetupModeStateItemSpec(
-            id='scan/active_mode', label='Active scan mode', section='Mode',
-            description='Visible TriggerScope scan mode.',
-            editor={
-                'kind': 'enum',
-                'choices': [
-                    {'label': str(modeName), 'value': modeName}
-                    for modeName in self._adapters.keys()
-                ],
-            },
-        )]
-        for modeName, adapter in self._adapters.items():
-            section = f'Scan mode: {modeName}'
-            for key in sorted(adapter.scanParameterDict):
-                items.append(SetupModeStateItemSpec(
-                    id=f'adapter/{modeName}/scan/{key}',
-                    label=str(key), section=section,
-                    description=f'Scan parameter "{key}" for mode "{modeName}".',
-                ))
-            for key in sorted(adapter.deviceParameterDict):
-                items.append(SetupModeStateItemSpec(
-                    id=f'adapter/{modeName}/device/{key}',
-                    label=str(key), section=f'{section} devices',
-                    description=f'Device binding "{key}" for mode "{modeName}".',
-                ))
-        return items
-
-    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
-        source = state or {}
-        values = {}
-        if 'activeMode' in source:
-            values['scan/active_mode'] = source.get('activeMode')
-        for modeName, adapterState in (source.get('adapters') or {}).items():
-            for key, value in (adapterState.get('scanParameterDict') or {}).items():
-                values[f'adapter/{modeName}/scan/{key}'] = value
-            for key, value in (adapterState.get('deviceParameterDict') or {}).items():
-                values[f'adapter/{modeName}/device/{key}'] = value
-        return values
-
-    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
-        import copy
-        patched = copy.deepcopy(state or {})
-        for item_id, value in values.items():
-            if item_id != 'scan/active_mode':
-                raise ValueError(
-                    f'Direct editing is not supported for TriggerScope item "{item_id}"'
-                )
-            if value not in self._adapters:
-                raise ValueError(f'Unknown TriggerScope scan mode "{value}"')
-            patched['activeMode'] = value
-        return patched
-
-    @staticmethod
-    def _parseTriggerScopeSetupItem(item_id):
-        if item_id == 'scan/active_mode':
-            return ('active', None, None, None)
-        parts = item_id.split('/', 3)
-        if len(parts) != 4 or parts[0] != 'adapter' or parts[2] not in ('scan', 'device'):
-            return None
-        return ('adapter', parts[1], parts[2], parts[3])
-
-    def selectSetupModeStateItems(
-        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
-    ) -> dict:
-        source = state or {}
-        projected = {
-            'controller': source.get('controller'),
-            'scanWidgetType': source.get('scanWidgetType'),
-            'adapters': {},
-        }
-        for item_id in selectedItems:
-            if item_id == 'scan/active_mode':
-                if 'activeMode' in source:
-                    projected['activeMode'] = source.get('activeMode')
-                continue
-            parts = item_id.split('/', 3)
-            if len(parts) != 4 or parts[0] != 'adapter':
-                continue
-            modeName, kind, key = parts[1], parts[2], parts[3]
-            sourceAdapter = (source.get('adapters') or {}).get(modeName) or {}
-            dictKey = 'scanParameterDict' if kind == 'scan' else 'deviceParameterDict' if kind == 'device' else None
-            if dictKey is None:
-                continue
-            values = sourceAdapter.get(dictKey) or {}
-            if key not in values:
-                continue
-            target = projected['adapters'].setdefault(
-                modeName, {'scanParameterDict': {}, 'deviceParameterDict': {}}
-            )
-            target[dictKey][key] = values[key]
-        return projected
-
-    def _mergeTriggerScopeSetupItems(self, baseState, sourceState, selectedItems):
-        import copy
-        merged = copy.deepcopy(baseState or {})
-        merged.setdefault('adapters', {})
-        source = sourceState or {}
-        for item_id in selectedItems or []:
-            if item_id == 'scan/active_mode':
-                if 'activeMode' in source:
-                    merged['activeMode'] = source.get('activeMode')
-                continue
-            parts = item_id.split('/', 3)
-            if len(parts) != 4 or parts[0] != 'adapter':
-                continue
-            modeName, kind, key = parts[1], parts[2], parts[3]
-            dictKey = 'scanParameterDict' if kind == 'scan' else 'deviceParameterDict' if kind == 'device' else None
-            if dictKey is None:
-                continue
-            sourceAdapter = (source.get('adapters') or {}).get(modeName) or {}
-            values = sourceAdapter.get(dictKey) or {}
-            if key not in values:
-                continue
-            target = merged['adapters'].setdefault(
-                modeName, {'scanParameterDict': {}, 'deviceParameterDict': {}}
-            )
-            target.setdefault('scanParameterDict', {})
-            target.setdefault('deviceParameterDict', {})
-            target[dictKey][key] = copy.deepcopy(values[key])
-        return merged
-
-    def applySetupModeState(
-        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
-    ) -> list[str]:
-        if selectedItems is None:
-            return self.applyComponentState(state, applyMode=applyMode)
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
-        current = self.getComponentState()
-        merged = self._mergeTriggerScopeSetupItems(current, state, list(selectedItems))
-        return self.applyComponentState(merged, applyMode=applyMode)
-
-    def mergeSetupModeState(
-        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
-    ) -> dict:
-        return self._mergeTriggerScopeSetupItems(
-            oldState or {}, candidateState or {}, list(selectedParts or [])
-        )
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+        if selectedItems is not None:
+            return ['TriggerScope Scan supports All settings only; scan state was not applied.']
+        return self.applyComponentState(state, applyMode=applyMode)
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Restore TriggerScope Scan (mode-switcher) parameters from a snapshot.

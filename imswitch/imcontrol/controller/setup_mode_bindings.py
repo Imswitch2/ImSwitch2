@@ -263,6 +263,14 @@ def scopeCaptureOptions(options, scope, *, presentItems=None):
     """
     if not options or not scope:
         return None
+    if options.get('kind') == 'snapshot_groups':
+        result = deepcopy(options)
+        allowed = None if scope.get('kind') == 'all' else set(scope.get('items') or [])
+        result['allowAll'] = bool(result.get('allowAll') and allowed is None)
+        result['items'] = [row for row in result.get('items', [])
+                           if (allowed is None or row['id'] in allowed)
+                           and (presentItems is None or row['id'] in presentItems)]
+        return result if result['items'] else None
     if options.get('kind') == 'power_bindings':
         if not options.get('itemScoped'):
             return deepcopy(options) if scope.get('kind') == 'all' else None

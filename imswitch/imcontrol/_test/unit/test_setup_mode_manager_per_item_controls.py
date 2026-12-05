@@ -352,3 +352,59 @@ def test_new_laser_mode_can_capture_live_follow_without_scan_or_enables(qtbot, m
     captured = result['captureOptions']['Laser']['sections']
     assert [row['id'] for row in captured if row['included']] == ['laser/live']
     assert captured[0]['bindingKind'] == 'preset' and captured[0]['presetName'] == 'Imaging'
+
+
+@pytest.mark.parametrize('limited', [False, True])
+def test_new_scan_groups_respect_permissions_and_allow_pulse_only(qtbot, monkeypatch, limited):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    options = {'kind': 'snapshot_groups', 'allowAll': True, 'items': [
+        {'id': 'scan/geometry', 'label': 'Scan geometry'},
+        {'id': 'scan/pulses', 'label': 'Pulse sequence and timing'},
+        {'id': 'scan/mode', 'label': 'Scan mode'},
+    ]}
+    scope = {'kind': 'items', 'items': ['scan/pulses']} if limited else {'kind': 'all'}
+
+    def accept(dialog):
+        checks = {check.text(): check for check in dialog.findChildren(QtWidgets.QCheckBox)}
+        if limited:
+            assert checks['All settings'].isHidden()
+            assert checks['Scan geometry'].isHidden()
+            assert checks['Scan mode'].isHidden()
+        else:
+            assert checks['All settings'].isChecked()
+            checks['All settings'].setChecked(False)
+            checks['Scan geometry'].setChecked(False)
+            checks['Scan mode'].setChecked(False)
+        assert checks['Pulse sequence and timing'].isChecked()
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save).click()
+        return dialog.result()
+
+    monkeypatch.setattr(widget, '_execDialog', accept)
+    result = widget.showSaveModeDialog('Test', '', '', ['Scan'], ['Scan'],
+        componentCaptureOptions={'Scan': options},
+        groupChoices={'general': {'Scan': {'allowed': True, 'scope': scope}}})
+    assert result['captureOptions']['Scan'] == {'kind': 'snapshot_groups', 'all': False,
+                                                'items': ['scan/pulses']}
+
+
+def test_scan_update_has_independent_changed_sections(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    diff = {'changed': True, 'itemScoped': True, 'sections': [
+        {'id': 'scan/geometry', 'label': 'Scan geometry', 'changed': True, 'lines': ['old → new']},
+        {'id': 'scan/pulses', 'label': 'Pulse sequence and timing', 'changed': True, 'lines': ['old → new']},
+        {'id': 'scan/mode', 'label': 'Scan mode', 'changed': False, 'lines': []},
+    ]}
+
+    def accept(dialog):
+        checks = {check.text(): check for check in dialog.findChildren(QtWidgets.QCheckBox)}
+        assert 'Scan mode' not in checks
+        checks['Scan geometry'].setChecked(False)
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save).click()
+        return dialog.result()
+
+    monkeypatch.setattr(widget, '_execDialog', accept)
+    result = widget.showUpdateModeDialog('Test', [{'name': 'Scan', 'label': 'Scan',
+        'available': True, 'selected': True, 'diff': diff}], [])
+    assert result['selectedParts'] == {'Scan': ['scan/pulses']}

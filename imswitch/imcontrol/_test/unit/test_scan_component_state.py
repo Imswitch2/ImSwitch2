@@ -484,12 +484,14 @@ if __name__ == '__main__':
 
 def _make_granular_scan_controller():
     controller = ConcreteScanController()
+    controller.setupModeGroupedScan = True
     controller._setupInfo = Mock()
     controller._setupInfo.scan = Mock(scanWidgetType='ScanWidgetAdvanced')
     controller._widget = Mock()
     controller._widget.repeatEnabled = Mock(return_value=True)
     controller._widget.isScanMode = Mock(return_value=True)
     controller._widget.isContLaserMode = Mock(return_value=False)
+    controller._widget.progressEnabled = Mock(return_value=False)
     controller._logger = Mock()
     controller._commChannel = Mock()
     controller.positioners = {'X': Mock(), 'Y': Mock(), 'Z': Mock()}
@@ -508,6 +510,7 @@ def _make_granular_scan_controller():
         'target_device': ['Laser1'],
         'TTL_start': [0.01],
         'TTL_end': [0.09],
+        'sequence_time': 0.1,
     }
     controller._positionersScan = ['X', 'Y']
     controller.getParameters = Mock()
@@ -519,46 +522,62 @@ def _make_granular_scan_controller():
     return controller
 
 
-def test_granular_scan_axis_step_apply_preserves_scan_dimensions_and_other_axis():
-    scan_controller = _make_granular_scan_controller()
-    saved = scan_controller.getComponentState()
+def test_grouped_scan_geometry_apply_preserves_timing_and_mode():
+    controller = _make_granular_scan_controller()
+    saved = controller.getComponentState()
     saved['analogParameterDict']['axis_step_size'] = [0.5, 2.0]
-
-    # Current runtime differs from the saved preset in an unowned Y step.
-    scan_controller._analogParameterDict['axis_step_size'] = [1.0, 7.5]
-    scan_controller._positionersScan = ['X', 'Y']
-    scan_controller.setParameters.reset_mock()
-
-    warnings = scan_controller.applySetupModeState(
-        saved,
-        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
-        selectedItems=['axis/X/axis_step_size'],
-    )
-
+    saved['analogParameterDict']['sequence_time'] = 0.2
+    saved['digitalParameterDict']['sequence_time'] = 0.2
+    saved['mode']['repeatEnabled'] = False
+    projected = controller.selectSetupModeStateItems(saved, selectedItems=['scan/geometry'])
+    warnings = controller.applySetupModeState(projected,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY, selectedItems=['scan/geometry'])
     assert warnings == []
-    assert scan_controller._analogParameterDict['axis_step_size'] == [0.5, 7.5]
-    assert scan_controller._positionersScan == ['X', 'Y']
-    scan_controller.setParameters.assert_called_once()
+    assert controller._analogParameterDict['axis_step_size'] == [0.5, 2.0]
+    assert controller._analogParameterDict['sequence_time'] == 0.1
+    assert controller._digitalParameterDict['sequence_time'] == 0.1
+    controller._widget.setRepeatEnabled.assert_called_once_with(True)
+    controller.setParameters.assert_called_once()
 
 
-def test_granular_scan_merge_preserves_unowned_saved_axis_value():
-    scan_controller = _make_granular_scan_controller()
-    old = scan_controller.getComponentState()
-    candidate = scan_controller.selectSetupModeStateItems(
-        {
-            **old,
-            'analogParameterDict': {
-                **old['analogParameterDict'],
-                'axis_step_size': [0.25, 99.0],
-            },
-        },
-        selectedItems=['axis/X/axis_step_size'],
-    )
+def test_grouped_scan_update_merges_only_selected_group():
+    controller = _make_granular_scan_controller()
+    ids = ['scan/geometry', 'scan/pulses', 'scan/mode']
+    old = controller.selectSetupModeStateItems(controller.getComponentState(), selectedItems=ids)
+    controller._analogParameterDict['axis_step_size'] = [0.25, 99.0]
+    controller._analogParameterDict['sequence_time'] = 0.2
+    controller._digitalParameterDict['sequence_time'] = 0.2
+    candidate = controller.selectSetupModeStateItems(controller.getComponentState(), selectedItems=ids)
+    diff = controller.describeSetupModeUpdate(old, candidate)
+    assert {s['id'] for s in diff['sections'] if s['changed']} == {'scan/geometry', 'scan/pulses'}
+    merged = controller.mergeSetupModeState(old, candidate, selectedParts=['scan/pulses'])
+    assert merged['analogParameterDict']['axis_step_size'] == [1.0, 1.0]
+    assert merged['analogParameterDict']['sequence_time'] == 0.2
+    assert merged['digitalParameterDict']['sequence_time'] == 0.2
 
-    merged = scan_controller.mergeSetupModeState(
-        old,
-        candidate,
-        selectedParts=['axis/X/axis_step_size'],
-    )
 
-    assert merged['analogParameterDict']['axis_step_size'] == [0.25, 1.0]
+def test_scan_capture_choice_and_group_permissions():
+    controller = _make_granular_scan_controller()
+    state = controller.getComponentState()
+    assert [s.id for s in controller.getSetupModeStateItems()] == ['scan/geometry', 'scan/pulses', 'scan/mode']
+    result, warnings = controller.prepareScopedSetupModeState(state,
+        captureOptions={'kind': 'snapshot_groups', 'all': False, 'items': ['scan/pulses']})
+    assert not warnings
+    assert controller.getSetupModeExplicitItemScope(result) == ['scan/pulses']
+    assert 'positionersScan' not in result
+    with pytest.raises(ValueError, match='permissions'):
+        controller.prepareScopedSetupModeState(state,
+            captureOptions={'kind': 'snapshot_groups', 'all': False, 'items': ['scan/pulses']},
+            selectedItems=['scan/geometry'])
+    whole, _ = controller.prepareScopedSetupModeState(state, captureOptions={'kind': 'snapshot_groups', 'all': True})
+    assert whole == state
+    assert controller.getSetupModeExplicitItemScope(whole) is None
+
+
+def test_retired_granular_scan_control_is_not_applied():
+    controller = _make_granular_scan_controller()
+    warnings = controller.applySetupModeState(controller.getComponentState(),
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['axis/X/axis_step_size'])
+    assert warnings and 'recreate' in warnings[0]
+    controller.setParameters.assert_not_called()

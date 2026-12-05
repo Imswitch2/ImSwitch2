@@ -11,6 +11,8 @@ from ._beadrec_scan_source import BeadRecScanSourceMixin
 
 
 class ScanControllerBase(BeadRecScanSourceMixin, SuperScanController):
+
+    setupModeGroupedScan = True
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 

@@ -35,6 +35,7 @@ from imswitch.imcontrol.model.stop_coordinator import (
 )
 from .setup_mode_diff import describe_state_changes
 from .setup_mode_bindings import bindingCaptureOptions
+from . import scan_setup_groups as scanGroups
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcommon.model.gui_diagnostics import timedStep
 
@@ -2790,264 +2791,119 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             f'panel cannot run. Scan state was not applied.'
         )
 
+    # Only scan panels with an audited native dictionary layout opt in.
+    setupModeGroupedScan = False
+
     def getSetupModeStateItems(self):
-        """Expose stable scan geometry/mode items without leaking raw JSON paths."""
-        items = [
-            SetupModeStateItemSpec(
-                id='scan/dimensions',
-                label='Scan dimensions',
-                section='Geometry',
-                description='Selected scan axes (for example XY, YZ or XYZ).',
-            ),
-            SetupModeStateItemSpec(
-                id='mode/repeat', label='Repeat', section='Mode',
-                description='Repeat-scan enable state.',
-                editor={'kind': 'bool'},
-            ),
-        ]
-        if hasattr(self._widget, 'isScanMode'):
-            items.append(SetupModeStateItemSpec(
-                id='mode/scan', label='Scan mode', section='Mode',
-                description='Use scan mode rather than continuous-laser mode.',
-                editor={'kind': 'bool'},
-            ))
-        if hasattr(self._widget, 'isContLaserMode'):
-            items.append(SetupModeStateItemSpec(
-                id='mode/continuous_laser', label='Continuous laser mode', section='Mode',
-                description='Continuous-laser mode state.',
-                editor={'kind': 'bool'},
-            ))
-        if hasattr(self._widget, 'progressEnabled'):
-            items.append(SetupModeStateItemSpec(
-                id='mode/progress', label='Progress', section='Mode',
-                description='Progress-mode enable state.',
-                editor={'kind': 'bool'},
-            ))
+        if not self.setupModeGroupedScan:
+            return []
+        return [SetupModeStateItemSpec(id=item, label=label) for item, label in scanGroups.GROUPS.items()]
 
-        for device in sorted(getattr(self, 'positioners', {}).keys()):
-            section = f'Axis {device}'
-            for key, label in (
-                ('axis_length', 'Extent'),
-                ('axis_step_size', 'Step size'),
-                ('axis_centerpos', 'Center'),
-                ('axis_startpos', 'Start position'),
-            ):
-                items.append(SetupModeStateItemSpec(
-                    id=f'axis/{device}/{key}',
-                    label=label,
-                    section=section,
-                    description=f'{label} for scan axis "{device}".',
-                    editor={'kind': 'float'},
-                ))
+    def getSetupModeCaptureOptions(self, previousState=None):
+        if not self.setupModeGroupedScan:
+            return None
+        return {'kind': 'snapshot_groups', 'allowAll': True,
+                'items': [{'id': item, 'label': label} for item, label in scanGroups.GROUPS.items()]}
 
-        for device in sorted(getattr(self, 'TTLDevices', {}).keys()):
-            section = f'TTL {device}'
-            items.extend([
-                SetupModeStateItemSpec(
-                    id=f'ttl/{device}/TTL_start', label='Start', section=section,
-                    description=f'TTL start timing for "{device}".',
-                ),
-                SetupModeStateItemSpec(
-                    id=f'ttl/{device}/TTL_end', label='End', section=section,
-                    description=f'TTL end timing for "{device}".',
-                ),
-            ])
-        return items
+    def getSetupModeUpdateCaptureOptions(self, previousState=None):
+        return None  # The existing ownership, not new capture choices, governs Update.
 
-    @staticmethod
-    def _scanSetupIndexedValue(mapping, device, key):
-        devices = list((mapping or {}).get('target_device') or [])
-        values = list((mapping or {}).get(key) or [])
-        if device not in devices:
-            return None, False
-        index = devices.index(device)
-        if index >= len(values):
-            return None, False
-        return copy.deepcopy(values[index]), True
+    def getSetupModeExplicitItemScope(self, state):
+        if scanGroups.MARKER in (state or {}):
+            return list(state[scanGroups.MARKER])
+        return None
 
-    @staticmethod
-    def _setScanSetupIndexedValue(mapping, device, key, value):
-        devices = list((mapping or {}).get('target_device') or [])
-        if device not in devices:
-            return False
-        index = devices.index(device)
-        values = list((mapping or {}).get(key) or [])
-        if index >= len(values):
-            return False
-        values[index] = copy.deepcopy(value)
-        mapping[key] = values
-        return True
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        if captureOptions and captureOptions.get('kind') == 'snapshot_groups':
+            if not self.setupModeGroupedScan:
+                raise ValueError('This scan panel supports All settings only.')
+            if not captureOptions.get('all', False):
+                requested = list(captureOptions.get('items') or [])
+                if not requested:
+                    raise ValueError('Select at least one Scan setting.')
+                if selectedItems is not None and not set(requested) <= set(selectedItems):
+                    raise ValueError('Requested Scan settings exceed group permissions.')
+                selectedItems = requested
+        if selectedItems is None:
+            return fullState, []
+        return self.selectSetupModeStateItems(fullState, selectedItems=selectedItems), []
 
-    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
-        source = state or {}
-        analog = source.get('analogParameterDict') or {}
-        digital = source.get('digitalParameterDict') or {}
-        values = {}
-        if 'positionersScan' in source:
-            values['scan/dimensions'] = copy.deepcopy(source.get('positionersScan') or [])
-        mode = source.get('mode') or {}
-        for item_id, key in (
-            ('mode/repeat', 'repeatEnabled'),
-            ('mode/scan', 'scanMode'),
-            ('mode/continuous_laser', 'contLaserMode'),
-            ('mode/progress', 'progressEnabled'),
-        ):
-            if key in mode:
-                values[item_id] = bool(mode[key])
-        for device in list(analog.get('target_device') or []):
-            for key in ('axis_length', 'axis_step_size', 'axis_centerpos', 'axis_startpos'):
-                value, found = self._scanSetupIndexedValue(analog, device, key)
-                if found:
-                    values[f'axis/{device}/{key}'] = value
-        for device in list(digital.get('target_device') or []):
-            for key in ('TTL_start', 'TTL_end'):
-                value, found = self._scanSetupIndexedValue(digital, device, key)
-                if found:
-                    values[f'ttl/{device}/{key}'] = value
-        return values
+    def getSetupModeStateItemValues(self, state):
+        return scanGroups.group_values(state) if self.setupModeGroupedScan else {}
 
-    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
-        patched = copy.deepcopy(state or {})
-        patched.setdefault('analogParameterDict', {})
-        patched.setdefault('digitalParameterDict', {})
-        patched.setdefault('mode', {})
-        mode_keys = {
-            'mode/repeat': 'repeatEnabled',
-            'mode/scan': 'scanMode',
-            'mode/continuous_laser': 'contLaserMode',
-            'mode/progress': 'progressEnabled',
-        }
-        for item_id, value in values.items():
-            if item_id in mode_keys:
-                patched['mode'][mode_keys[item_id]] = bool(value)
-                continue
-            parts = item_id.split('/')
-            if len(parts) == 3 and parts[0] == 'axis':
-                device, key = parts[1], parts[2]
-                if key not in ('axis_length', 'axis_step_size', 'axis_centerpos', 'axis_startpos'):
-                    raise ValueError(f'Unsupported scan item "{item_id}"')
-                if not self._setScanSetupIndexedValue(
-                    patched['analogParameterDict'], device, key, float(value)
-                ):
-                    raise ValueError(f'Scan axis "{device}" is not present in the saved state')
-                continue
-            raise ValueError(f'Direct editing is not supported for scan item "{item_id}"')
-        return patched
-
-    def selectSetupModeStateItems(
-        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
-    ) -> dict:
-        source = state or {}
-        analog = source.get('analogParameterDict') or {}
-        digital = source.get('digitalParameterDict') or {}
-        projected = {
-            'controller': source.get('controller'),
-            'scanWidgetType': source.get('scanWidgetType'),
-            'analogParameterDict': {},
-            'digitalParameterDict': {},
-            'mode': {},
-        }
-
-        for item_id in selectedItems:
-            if item_id == 'scan/dimensions':
-                projected['positionersScan'] = copy.deepcopy(source.get('positionersScan') or [])
-                if 'scan_dim_target_device' in analog:
-                    projected['analogParameterDict']['scan_dim_target_device'] = copy.deepcopy(
-                        analog.get('scan_dim_target_device')
-                    )
-                continue
-            if item_id.startswith('mode/'):
-                key = {
-                    'mode/repeat': 'repeatEnabled',
-                    'mode/scan': 'scanMode',
-                    'mode/continuous_laser': 'contLaserMode',
-                    'mode/progress': 'progressEnabled',
-                }.get(item_id)
-                if key and key in (source.get('mode') or {}):
-                    projected['mode'][key] = copy.deepcopy(source['mode'][key])
-                continue
-            parts = item_id.split('/')
-            if len(parts) == 3 and parts[0] == 'axis':
-                device, key = parts[1], parts[2]
-                value, found = self._scanSetupIndexedValue(analog, device, key)
-                if found:
-                    target = projected['analogParameterDict']
-                    target.setdefault('target_device', copy.deepcopy(analog.get('target_device') or []))
-                    target[key] = copy.deepcopy(analog.get(key) or [])
-                continue
-            if len(parts) == 3 and parts[0] == 'ttl':
-                device, key = parts[1], parts[2]
-                value, found = self._scanSetupIndexedValue(digital, device, key)
-                if found:
-                    target = projected['digitalParameterDict']
-                    target.setdefault('target_device', copy.deepcopy(digital.get('target_device') or []))
-                    target[key] = copy.deepcopy(digital.get(key) or [])
+    def selectSetupModeStateItems(self, state, *, selectedItems, previousState=None):
+        if not self.setupModeGroupedScan:
+            raise ValueError('This scan panel supports All settings only.')
+        projected = scanGroups.project(state, selectedItems)
+        if set(selectedItems) != set(projected[scanGroups.MARKER]):
+            raise ValueError('Cannot capture the requested Scan controls.')
         return projected
 
-    def _mergeSelectedScanSetupItems(self, baseState, sourceState, selectedItems, warnings=None):
-        base = copy.deepcopy(baseState or {})
-        source = sourceState or {}
-        warnings = warnings if warnings is not None else []
-        base.setdefault('analogParameterDict', {})
-        base.setdefault('digitalParameterDict', {})
-        base.setdefault('mode', {})
-        sourceAnalog = source.get('analogParameterDict') or {}
-        sourceDigital = source.get('digitalParameterDict') or {}
+    def prepareSetupModeItemDraft(self, state, *, selectedItems):
+        # Manager add/remove never promotes a sparse snapshot to All settings.
+        return scanGroups.project(state, selectedItems)
 
-        for item_id in selectedItems or []:
-            if item_id == 'scan/dimensions':
-                if 'positionersScan' in source:
-                    base['positionersScan'] = copy.deepcopy(source.get('positionersScan') or [])
-                if 'scan_dim_target_device' in sourceAnalog:
-                    base['analogParameterDict']['scan_dim_target_device'] = copy.deepcopy(
-                        sourceAnalog.get('scan_dim_target_device') or []
-                    )
-                continue
-            if item_id.startswith('mode/'):
-                key = {
-                    'mode/repeat': 'repeatEnabled',
-                    'mode/scan': 'scanMode',
-                    'mode/continuous_laser': 'contLaserMode',
-                    'mode/progress': 'progressEnabled',
-                }.get(item_id)
-                if key and key in (source.get('mode') or {}):
-                    base['mode'][key] = copy.deepcopy(source['mode'][key])
-                continue
-            parts = item_id.split('/')
-            if len(parts) == 3 and parts[0] in ('axis', 'ttl'):
-                device, key = parts[1], parts[2]
-                sourceMap = sourceAnalog if parts[0] == 'axis' else sourceDigital
-                baseMap = base['analogParameterDict'] if parts[0] == 'axis' else base['digitalParameterDict']
-                value, found = self._scanSetupIndexedValue(sourceMap, device, key)
-                if not found:
-                    continue
-                if not self._setScanSetupIndexedValue(baseMap, device, key, value):
-                    warnings.append(
-                        f'Scan setup item "{item_id}" does not match the current device layout; skipped.'
-                    )
-        return base
-
-    def applySetupModeState(
-        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
-    ) -> list[str]:
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
         if selectedItems is None:
+            if scanGroups.MARKER in (state or {}):
+                return ['A grouped Scan snapshot requires explicit item ownership; not applied.']
             return self.applyComponentState(state, applyMode=applyMode)
+        if not self.setupModeGroupedScan:
+            return ['This scan panel supports All settings only; scan state was not applied.']
         if self.isRunning:
             return ['Scan is currently running; scan parameters were not changed.']
-        warnings = []
-        current = self.getComponentState()
-        merged = self._mergeSelectedScanSetupItems(
-            current, state, list(selectedItems), warnings=warnings
-        )
-        warnings.extend(self.applyComponentState(merged, applyMode=applyMode))
-        return warnings
+        try:
+            merged = scanGroups.merge(self.getComponentState(), state, selectedItems, for_apply=True)
+        except (ValueError, TypeError, KeyError, IndexError, ArithmeticError) as error:
+            return [f'Scan state was not applied: {error}']
+        return self.applyComponentState(merged, applyMode=applyMode)
 
-    def mergeSetupModeState(
-        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
-    ) -> dict:
-        return self._mergeSelectedScanSetupItems(
-            oldState or {}, candidateState or {}, list(selectedParts or [])
-        )
+    def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
+        if selectedParts is None:
+            return copy.deepcopy(candidateState)
+        return scanGroups.merge(oldState, candidateState, selectedParts)
+
+    def describeSetupModeUpdate(self, oldState, candidateState):
+        # All settings intentionally remains a full snapshot, including any
+        # controller-specific extras that do not belong to these three groups.
+        if not self.setupModeGroupedScan or scanGroups.MARKER not in (oldState or {}):
+            return super().describeSetupModeUpdate(oldState, candidateState)
+        old = scanGroups.group_values(oldState)
+        new = scanGroups.group_values(candidateState)
+        sections = []
+        for item, label in scanGroups.GROUPS.items():
+            if item not in old and item not in new:
+                continue
+            before, after = old.get(item), new.get(item)
+            changed = before != after
+            oldLines = self.describeComponentState(before or {}) if before else []
+            newLines = self.describeComponentState(after or {}) if after else []
+            lines = ([f'- {line.strip()}' for line in oldLines if line not in newLines] +
+                     [f'+ {line.strip()}' for line in newLines if line not in oldLines]) if changed else []
+            if changed and not lines:
+                lines = describe_state_changes(before, after)
+            sections.append({'id': item, 'label': label, 'changed': changed, 'lines': lines})
+        return {'changed': any(s['changed'] for s in sections), 'lines': [],
+                'sections': sections, 'itemScoped': True, 'notice': None}
+
+    def getSetupModeItemValueText(self, item, value):
+        if item == scanGroups.GEOMETRY:
+            return self.getSetupModeCompactSummary(value).removeprefix('Scan · ')
+        if item == scanGroups.PULSES:
+            analog = value.get('analogParameterDict') or {}
+            digital = value.get('digitalParameterDict') or {}
+            dwell = analog.get('sequence_time', digital.get('sequence_time'))
+            devices = digital.get('target_device') or []
+            parts = [self._fmtMilliseconds(dwell)] if dwell is not None else []
+            if devices:
+                parts.append(', '.join(map(str, devices)))
+            if digital.get('n_linesteps') is not None:
+                parts.append(f"{digital['n_linesteps']} line step(s)")
+            return ' · '.join(parts) or 'Captured pulse program'
+        if item == scanGroups.MODE:
+            return ' · '.join(line.strip() for line in self._summarizeSavedScanMode(value.get('mode') or {}))
+        return None
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Apply scan parameter dictionaries from component state.
@@ -3203,6 +3059,13 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         """
         if not isinstance(state, dict) or not state:
             return ["  no scan state"]
+
+        if scanGroups.MARKER in state:
+            lines = []
+            for item, value in scanGroups.group_values(state).items():
+                lines.append(f'  {scanGroups.GROUPS[item]}:')
+                lines.extend('  ' + line for line in self.describeComponentState(value))
+            return lines or ['  no scan state']
 
         analog = state.get("analogParameterDict") or {}
         digital = state.get("digitalParameterDict") or {}

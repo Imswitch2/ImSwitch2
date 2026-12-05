@@ -72,6 +72,8 @@ def _placement(shown):
 
 class ScanControllerSimplePointScan(ScanCloakController, ScanControllerAdvanced):
 
+    # Its separately saved acquisition/overview plans can overwrite merged dicts.
+    setupModeGroupedScan = False
     cloakClass = PointScanCloak
 
     def __init__(self, *args, **kwargs):

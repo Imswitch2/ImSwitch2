@@ -706,6 +706,10 @@ class SetupModeController:
                         effective = resolveBinding(binding, bindingItems[itemId].spec)
                         if effective.available:
                             editor['fixedDefault'] = deepcopy(effective.value)
+                valueText = None
+                formatter = getattr(type(controller), 'getSetupModeItemValueText', None)
+                if present and callable(formatter):
+                    valueText = controller.getSetupModeItemValueText(itemId, value)
                 rows.append({
                     'fullBinding': itemId in fullEditors,
                     'componentName': componentName,
@@ -720,7 +724,7 @@ class SetupModeController:
                     'description': spec.get('description'),
                     'value': value,
                     'valuePresent': present,
-                    'valueText': (self._formatSetupModeItemValue(value, editor=editor, compact=True)
+                    'valueText': ((valueText or self._formatSetupModeItemValue(value, editor=editor, compact=True))
                                   if present else 'Capture current on Save'),
                     'editable': bool(editor and controller is not None),
                     'editor': editor,
