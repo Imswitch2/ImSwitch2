@@ -149,3 +149,20 @@ def test_state_dock_names_include_floating_docks():
     state = {'main': ('horizontal', [('dock', 'A', {}), ('tab', [('dock', 'B', {})], {})], {}),
              'float': [({'main': ('dock', 'C', {})}, (0, 0, 10, 10))]}
     assert docktools.stateDockNames(state) == {'A', 'B', 'C'}
+
+
+def test_a_default_layout_is_divided_by_stretch_once_shown(qtbot):
+    area = DockArea()
+    qtbot.addWidget(area)
+    docks = {'Image': Dock('Image', size=(1200, 700)), 'Settings': Dock('Settings', size=(400, 700))}
+    area.addDock(docks['Image'])
+    docktools.placeDocks(area, docks, ['Settings'], PLACEMENTS.__getitem__, 'Image')
+    area.resize(1600, 900)
+    area.show()
+    qtbot.waitExposed(area)
+
+    docktools.divideByStretch(area)
+
+    sizes = area.topContainer.sizes()
+    assert sizes[0] < sizes[1]
+    assert abs(sizes[0] / sum(sizes) - 400 / 1600) < 0.05

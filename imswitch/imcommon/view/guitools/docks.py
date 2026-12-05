@@ -167,6 +167,8 @@ def placeDock(area, docks, key, dock, placementFor, centreKey=None, pending=(),
     position, anchorKey = chooseAnchor(target, placed,
                                        centreKey if centreKey in others else None)
     anchor = others.get(anchorKey) if anchorKey is not None else None
+    if anchorKey is not None and anchorKey == centreKey and position in ('left', 'right'):
+        anchor = _viewerColumn(area, anchor)
     # A panel that joined the tabs of a relative placed elsewhere (by a
     # setup's own layout) is where that relative is, for the panels after it.
     joined.pop(key, None)
@@ -189,6 +191,18 @@ def placeDock(area, docks, key, dock, placementFor, centreKey=None, pending=(),
     return position, anchor
 
 
+def _viewerColumn(area, viewer):
+    """What a new side column goes beside: the viewer with the strips under
+    it, so the column is as tall as the window rather than as tall as the
+    viewer alone. ``None`` (the whole area) when that is everything."""
+    node = viewer
+    # (A column holding the viewer alone is as tall as it already.)
+    while node.container() is not None and node.container().type() == 'vertical' \
+            and node.container().count() > 1:
+        node = node.container()
+    return None if node is area.topContainer else node
+
+
 def placeDocks(area, docks, keys, placementFor, centreKey=None, keepCurrentTab=False):
     """Place the docks of ``keys`` one by one, in default-layout order."""
     order = sorted(keys, key=lambda k: placementFor(k).sortKey())
@@ -198,6 +212,24 @@ def placeDocks(area, docks, keys, placementFor, centreKey=None, keepCurrentTab=F
         placeDock(area, docks, key, docks[key], placementFor, centreKey, pending,
                   keepCurrentTab=keepCurrentTab)
     return order
+
+
+def divideByStretch(area):
+    """Size every split of ``area`` in proportion to its docks' stretch,
+    outermost first. pyqtgraph does it as each dock is inserted, against the
+    size the area had then -- before the window is shown, a default one --
+    so a default layout is divided again once the window has its size."""
+    def divide(container):
+        if container is None or not hasattr(container, 'count'):
+            return
+        if container.type() in ('horizontal', 'vertical'):
+            container.updateStretch()
+        for i in range(container.count()):
+            child = container.widget(i)
+            if hasattr(child, 'type') and callable(child.type):
+                divide(child)
+
+    divide(area.topContainer)
 
 
 def raiseFirstTabs(area, docks, placementFor):

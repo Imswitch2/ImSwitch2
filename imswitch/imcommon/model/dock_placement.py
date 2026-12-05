@@ -133,7 +133,8 @@ def chooseAnchor(target: Placement, placed: Mapping[str, Placement],
         tabs = sorted((k for k, p in placed.items() if sameGroup(p)),
                       key=lambda k: placed[k].tabKey())
         if tabs:
-            before = [k for k in tabs if placed[k].tabKey() < target.tabKey()]
+            # Equal ranks keep the order they were opened in.
+            before = [k for k in tabs if placed[k].tabKey() <= target.tabKey()]
             if before:
                 return 'below', before[-1]
             return 'above', tabs[0]
