@@ -30,6 +30,7 @@ from imswitch.improcess.processors.multicolor_apply import MulticolorApplyResult
 from imswitch.improcess.processors.multicolor_registration import (
     MulticolorRegistrationResult,
 )
+from imswitch.improcess.view.compact_buttons import iconButton
 
 
 #: Outer margin and spacing of the panel, in pixels.
@@ -136,8 +137,16 @@ class MulticolorWidget(QtWidgets.QWidget):
 
         self.alignmentPathEdit = QtWidgets.QLineEdit()
         self.alignmentPathEdit.setPlaceholderText("alignment .h5")
-        self.browseLoadButton = QtWidgets.QPushButton("Browse")
-        self.browseSaveButton = QtWidgets.QPushButton("Save As")
+        # Icon-only, so the path box keeps the room: two text buttons beside it
+        # made the Alignment row about as wide as a narrow dock.
+        self.browseLoadButton = iconButton(
+            "mdi6.folder-open-outline", "Browse", "Choose an alignment file to load",
+            owner=self,
+        )
+        self.browseSaveButton = iconButton(
+            "mdi6.content-save-outline", "Save As", "Choose where to save the alignment",
+            owner=self,
+        )
 
         self.beadSigmaSpin = QtWidgets.QDoubleSpinBox()
         self.beadSigmaSpin.setRange(0.01, 100.0)
@@ -178,7 +187,9 @@ class MulticolorWidget(QtWidgets.QWidget):
         )
         self.loadButton = QtWidgets.QPushButton("Load")
         self.applyButton = QtWidgets.QPushButton("Apply")
-        self.saveCurrentButton = QtWidgets.QPushButton("Save Current")
+        # "Save", paired with "Load": the tooltip says it is the current
+        # alignment. The longer label made its grid column the widest one.
+        self.saveCurrentButton = QtWidgets.QPushButton("Save")
 
         self.summaryLabel = QtWidgets.QLabel("Run registration or load an alignment.")
         self.summaryLabel.setWordWrap(True)
@@ -204,11 +215,13 @@ class MulticolorWidget(QtWidgets.QWidget):
         split_row.addWidget(self.axisCombo)
         split_row.addStretch()
 
-        for combo in (self.axisCombo, self.modeCombo):
-            combo.setSizeAdjustPolicy(
-                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
-            )
-            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
+        # The axis combo only ever says X, Y or Z: sized to that, not to the
+        # mode names, so the Slices row stays well inside a narrow dock.
+        self.axisCombo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+        self.modeCombo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.modeCombo.setMinimumContentsLength(_COMBO_MIN_CHARS)
         self.alignmentPathEdit.setMinimumWidth(
             self.alignmentPathEdit.fontMetrics().averageCharWidth() * _PATH_MIN_CHARS
         )
