@@ -326,3 +326,23 @@ def test_application_starts_when_devices_fail(case):
         assert len(result["rotator_issues"]) == 2, result["rotator_issues"]
         assert all("not connected" in line for line in
                    result["laser_issues"] + result["rotator_issues"])   # absent, never a mock
+
+
+def test_report_lists_a_warning_apart_from_mock_and_not_connected():
+    statuses = [
+        _status("Cam", DeviceConnectionState.CONNECTED, DeviceRuntimeMode.REAL),
+        _status("Orca", DeviceConnectionState.CONNECTED, DeviceRuntimeMode.REAL,
+                summary="initialized"),
+        _status("Mocked", DeviceConnectionState.ERROR, DeviceRuntimeMode.MOCK),
+        _status("Gone", DeviceConnectionState.ERROR, DeviceRuntimeMode.REAL, "laser"),
+    ]
+    statuses[1].warning = "serial '009' was not found; opened index 1"
+    issues = startupIssues(statuses)
+    assert {(i.name, i.state) for i in issues} == {
+        ("Orca", "warning"), ("Mocked", "mock"), ("Gone", "not connected")}
+    assert "Orca (detector): warning - serial '009' was not found" in formatStartupReport(issues)
+    notice = startupNoticeText(issues)
+    assert "1 device not connected" in notice and "MOCK" in notice
+    assert "1 running with a WARNING (Orca)" in notice
+    only = startupNoticeText(startupIssues(statuses[1:2]))
+    assert only.startswith("Hardware: 1 running with a WARNING")

@@ -80,110 +80,107 @@ def recorded_snouty_geometry(data_obj: Any) -> tuple[int, int, int | None] | Non
     return selected.count("cycle"), selected.count("plane"), selected.count("time")
 
 
-def snouty_param_overrides_from_attrs(attrs: dict[str, Any]) -> dict[str, Any]:
-    """Return only SNOUTY parameters explicitly represented in ``attrs``.
+def _camera_pixel_um(attrs: dict[str, Any], detector: str | None) -> tuple[str, float] | None:
+    """``(key, µm)`` of the camera pixel of the detector the data was recorded
+    with. ``Detector:<name>:[Param:]Camera pixel size`` (scalar) is preferred
+    to ``Detector:<name>:Pixel size`` (``[z, y, x]``: the last element, x).
+    With several detectors the named one is used, never the first found."""
+    from imswitch.improcess.reconstructors.input_metadata import choose_detector
 
-    The sparse result is used by the parameter widget when the selected
-    dataset changes.  Keeping it sparse prevents absent metadata from
-    resetting user-entered values to application defaults.
+    for last in ("camera pixel size", "pixel size"):
+        found: dict[str, tuple[str, float]] = {}
+        for key, value in attrs.items():
+            parts = str(key).split(":")
+            if len(parts) >= 3 and parts[0].lower() == "detector" and parts[-1].lower() == last:
+                try:
+                    micrometres = float(np.asarray(value, dtype=float).flat[-1])
+                except (TypeError, ValueError, IndexError) as exc:
+                    _logger.debug("  c_px: could not convert %r=%r: %s", key, value, exc)
+                    continue
+                if np.isfinite(micrometres) and micrometres > 0:
+                    found.setdefault(parts[1], (str(key), micrometres))
+        chosen = choose_detector(found, detector, "camera pixel size")
+        if chosen is not None:
+            return chosen
+    return None
+
+
+def snouty_file_values(attrs: dict[str, Any], data_obj: Any = None) -> dict[str, tuple[Any, str]]:
+    """``{parameter: (value, where it came from)}`` for the SNOUTY parameters
+    the input's metadata provides: ``c_px`` (nm), ``dy`` (nm), ``cycles``,
+    ``planes_in_cycle``. Sparse: a parameter the input does not give is absent.
+
+    The one lookup of the parameter panel, ``prepare_params`` of a headless
+    run and :func:`snouty_param_overrides_from_attrs`, so what the panel shows
+    is what a run uses. ``data_obj`` names the detector (its dataset) and
+    supplies the resolved acquisition layout, which decides cycles and planes
+    over the raw ``MS-RESOLFT_Scan`` attributes.
 
     ``ScanStage:positive_direction`` is deliberately not interpreted here:
     stage direction and the deskew processor's plane-order flip are separate
     concepts.
     """
-    params: dict[str, Any] = {}
-    _found: dict[str, Any] = {}   # collects what was actually read, for debug log
+    from imswitch.improcess.reconstructors.input_metadata import detector_name_for
 
-    _logger.debug(
-        "snouty_param_overrides_from_attrs: inspecting %d attribute keys",
-        len(attrs),
-    )
+    attrs = dict(attrs or {})
+    found: dict[str, tuple[Any, str]] = {}
+    _logger.debug("snouty_file_values: inspecting %d attribute keys", len(attrs))
 
-    # ------------------------------------------------------------------
-    # Camera pixel size  (c_px)
-    #
-    # Search priority:
-    #   1. Detector:*:Camera pixel size           — scalar µm (any depth)
-    #      e.g. "Detector:Orca:Camera pixel size"
-    #      e.g. "Detector:Orca:Param:Camera pixel size"   ← actual key in files
-    #   2. Detector:*:Pixel size                  — array µm [z, y, x]
-    #      e.g. "Detector:Orca:Pixel size": array([1., 0.1, 0.1])
-    #      lateral pixel = last element (x-axis)
-    # ------------------------------------------------------------------
-    c_px_um = None
+    pixel = _camera_pixel_um(attrs, detector_name_for(data_obj, attrs))
+    if pixel is not None:
+        found["c_px"] = (pixel[1] * 1000.0, pixel[0])   # µm → nm
 
-    # Pass 1 — prefer keys whose last segment is "Camera pixel size"
-    for key, value in attrs.items():
-        parts = key.split(":")
-        if (
-            len(parts) >= 3
-            and parts[0].lower() == "detector"
-            and parts[-1].lower() == "camera pixel size"
-        ):
-            try:
-                arr = np.asarray(value, dtype=float)
-                c_px_um = float(arr.flat[-1])   # scalar or last element of array
-                _found["c_px_key"] = key
-                _found["c_px_raw_um"] = c_px_um
-                break
-            except (TypeError, ValueError) as exc:
-                _logger.debug("  c_px: could not convert %r=%r: %s", key, value, exc)
-
-    # Pass 2 — fallback to "Pixel size" array keys
-    if c_px_um is None:
-        for key, value in attrs.items():
-            parts = key.split(":")
-            if (
-                len(parts) >= 3
-                and parts[0].lower() == "detector"
-                and parts[-1].lower() == "pixel size"
-            ):
-                try:
-                    arr = np.asarray(value, dtype=float)
-                    # Array is (z, y, x) pixel sizes in µm; lateral = last element
-                    c_px_um = float(arr.flat[-1])
-                    _found["c_px_key"] = key
-                    _found["c_px_raw_um"] = c_px_um
-                    _found["c_px_note"] = "array fallback — took last element"
-                    break
-                except (TypeError, ValueError) as exc:
-                    _logger.debug("  c_px fallback: could not convert %r=%r: %s", key, value, exc)
-
-    if c_px_um is not None:
-        params["c_px"] = c_px_um * 1000.0   # µm → nm
-        _found["c_px_nm"] = params["c_px"]
-
-    # Scan step (dy): MS-RESOLFT_Scan:cycleStepSizeUm [µm → nm]
-    dy_val = attrs.get("MS-RESOLFT_Scan:cycleStepSizeUm")
-    if dy_val is not None:
+    for param, key, convert, scale in (
+        ("dy", "MS-RESOLFT_Scan:cycleStepSizeUm", float, 1000.0),    # µm → nm
+        ("cycles", "MS-RESOLFT_Scan:cycleSteps", int, 1),
+        ("planes_in_cycle", "MS-RESOLFT_Scan:roSteps", int, 1),
+    ):
+        raw = attrs.get(key)
+        if raw is None:
+            continue
         try:
-            params["dy"] = float(dy_val) * 1000.0
-            _found["dy_raw_um"] = float(dy_val)
-            _found["dy_nm"] = params["dy"]
+            found[param] = (convert(raw) * scale, key)
         except (TypeError, ValueError) as exc:
-            _logger.debug("  dy: could not convert %r: %s", dy_val, exc)
+            _logger.debug("  %s: could not convert %r: %s", param, raw, exc)
 
-    cycles_val = attrs.get("MS-RESOLFT_Scan:cycleSteps")
-    if cycles_val is not None:
-        try:
-            params["cycles"] = int(cycles_val)
-            _found["cycles"] = params["cycles"]
-        except (TypeError, ValueError) as exc:
-            _logger.debug("  cycles: could not convert %r: %s", cycles_val, exc)
+    if data_obj is not None:
+        recorded = recorded_snouty_geometry(data_obj)
+        if recorded is not None:
+            cycles, planes_in_cycle, _timepoints = recorded
+            found["cycles"] = (cycles, "acquisition layout")
+            found["planes_in_cycle"] = (planes_in_cycle, "acquisition layout")
 
-    planes_val = attrs.get("MS-RESOLFT_Scan:roSteps")
-    if planes_val is not None:
-        try:
-            params["planes_in_cycle"] = int(planes_val)
-            _found["planes_in_cycle"] = params["planes_in_cycle"]
-        except (TypeError, ValueError) as exc:
-            _logger.debug("  planes_in_cycle: could not convert %r: %s", planes_val, exc)
+    _logger.debug("snouty_file_values: resolved from file: %s", found)
+    return found
 
-    _logger.debug(
-        "snouty_param_overrides_from_attrs: resolved from file: %s",
-        {k: v for k, v in _found.items()},
-    )
-    return params
+
+FILE_PARAMS = ("c_px", "dy", "cycles", "planes_in_cycle")
+
+
+def snouty_param_overrides_from_attrs(attrs: dict[str, Any], data_obj: Any = None) -> dict[str, Any]:
+    """Only the SNOUTY parameters explicitly represented in ``attrs``
+    (:func:`snouty_file_values` without the sources). Keeping it sparse
+    prevents absent metadata from resetting values to application defaults."""
+    return {key: value for key, (value, _source) in snouty_file_values(attrs, data_obj).items()}
+
+
+def snouty_prepare_params(reconstructor: Any, data_obj: Any, params: dict | None) -> dict:
+    """``prepare_params`` of both SNOUTY plugins: the parameters the input
+    gives (:func:`snouty_file_values`, what the panel shows) fill the ones the
+    user did not write; a written one wins, as everywhere."""
+    from imswitch.improcess.reconstructors.base import params_from_attrs
+
+    cache: dict[str, Any] = {}
+
+    def lookup(key):
+        def get(data, attrs):
+            if "found" not in cache:
+                cache["found"] = snouty_file_values(attrs, data)
+            return cache["found"].get(key, (None,))[0]
+        return get
+
+    return params_from_attrs(reconstructor, data_obj, params, FILE_PARAMS,
+                             lookup={key: lookup(key) for key in FILE_PARAMS})
 
 
 def snouty_params_from_attrs(attrs: dict[str, Any]) -> dict[str, Any]:

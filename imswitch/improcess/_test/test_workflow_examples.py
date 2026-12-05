@@ -70,3 +70,39 @@ def test_the_batch_example_runs_over_a_folder(scratch):
 
 def test_the_replay_example_reproduces_the_diamond_pixel_for_pixel(scratch):
     assert _module("replay_from_file").main([]) == 0
+
+
+def test_the_snouty_side_by_side_example_agrees_auto_indexed_and_mapped(scratch, capsys):
+    assert _module("snouty_side_by_side_timelapse").main([]) == 0
+    printed = capsys.readouterr().out
+    assert "auto-indexed and mapped results agree" in printed
+    assert printed.count("iterated over {'T': 2}") == 2
+    written = sorted(p.name for p in (scratch[0] / "results").glob("*.ome.tif"))
+    assert written == ["lapse_deskewed.ome.tif", "lapse_monalisa.ome.tif", "lapse_monalisa_map.ome.tif"]
+
+
+def test_the_walkthrough_example_reads_the_recording_settings_back(scratch, capsys):
+    assert _module("walkthrough").main([]) == 0
+    printed = capsys.readouterr().out
+    assert "step 1: cell_out.ome.tif, made by view-only -> filter" in printed
+    assert "step 2: lapse_out.ome.tif, made by snouty -> monalisa" in printed
+    assert "filter radius 3.0" in printed
+    assert "laser 488: 12.5 | scan step sizes: [0.05, 0.05, 0.5]" in printed
+    assert (scratch[0] / "results" / "cell_out.ome.tif").exists()
+    assert (scratch[0] / "results" / "lapse_out.ome.tif").exists()
+
+
+def test_the_drift_example_shows_a_map_and_a_fold_apart(scratch, capsys):
+    import re
+
+    module = _module("drift_fold_vs_map")
+    assert module.main([]) == 0
+    printed = capsys.readouterr().out
+    assert "drift_against_first_frame_map: a map over T" in printed
+    assert "drift_running_reference_fold: a fold over T" in printed
+    assert "the fold recovered the drift" in printed
+    assert "the map lost track once the sample no longer looked like frame 0" in printed
+    errors = re.search(r"largest error: map ([\d.]+) px, fold ([\d.]+) px", printed)
+    assert float(errors.group(2)) <= module.TOLERANCE < float(errors.group(1))
+    assert sorted(p.name for p in (scratch[0] / "results").glob("*.ome.tif")) == [
+        "drifting_registered_fold.ome.tif", "drifting_registered_map.ome.tif"]
