@@ -120,6 +120,47 @@ def test_hdf5_round_trip(tmp_path):
     assert [item.to_dict() for item in restored.items] == [item.to_dict() for item in original.items]
 
 
+def _load(path):
+    from imswitch.improcess.model.DataObj import DataObj
+    from imswitch.improcess.reconstructors.view_only.reconstructor import ViewOnlyReconstructor
+
+    return ViewOnlyReconstructor().process(DataObj(path.name, "data", path=str(path)), {})
+
+
+@pytest.mark.parametrize("name", ["cells.ome.tif", "cells.tif"])
+def test_tiff_round_trip(tmp_path, name):
+    result = _result()
+    original = annotations_of(result)
+    original.items.extend(_one_of_each().items)
+    path = tmp_path / name
+    result.save(path, "tiff")
+
+    restored = annotations_of(_load(path))
+    assert [item.to_dict() for item in restored.items] == [item.to_dict() for item in original.items]
+
+
+def test_tiff_without_annotations_loads_without(tmp_path):
+    import tifffile
+
+    path = tmp_path / "foreign.tif"
+    tifffile.imwrite(str(path), np.zeros((3, 20, 30), np.uint16), description="a camera wrote this")
+    assert len(annotations_of(_load(path))) == 0
+
+
+def test_tiff_with_corrupt_annotations_loads_without_and_warns(tmp_path, caplog):
+    import logging
+
+    import tifffile
+
+    path = tmp_path / "corrupt.tif"
+    broken = '{"%s": {"schema": "imswitch.improcess.annotations", "items": [{"kind": "ban' % ANNOTATIONS_KEY
+    tifffile.imwrite(str(path), np.zeros((3, 20, 30), np.uint16), description=broken)
+    with caplog.at_level(logging.WARNING):
+        loaded = _load(path)
+    assert len(annotations_of(loaded)) == 0
+    assert len([r for r in caplog.records if "annotations" in r.getMessage()]) == 1
+
+
 def test_an_empty_set_writes_nothing():
     result = _result()
     annotations_of(result)

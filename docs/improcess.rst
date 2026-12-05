@@ -1697,8 +1697,10 @@ Where annotations are kept
 
 Annotations belong to a result. Saving the result writes them beside the
 pixels (an ``improcess_annotations`` attribute of HDF5 and Zarr files, and
-in the description of a TIFF), and opening an HDF5 or Zarr file again brings
-them back; the TIFF reader does not read them back yet. They are not recorded
+in the description of a TIFF), and opening the file again brings them back.
+A TIFF from another program has none, and a TIFF whose annotation block is
+damaged opens without them (the log says so once); the image always loads.
+They are not recorded
 in the result's provenance, since they do not change the data. A result made
 by a processor does not inherit them; when another loaded result on the same
 pixel grid has annotations and the selected one has none, the panel offers to
