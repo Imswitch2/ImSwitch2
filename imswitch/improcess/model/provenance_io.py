@@ -5,7 +5,8 @@ Every container ImProcess writes carries the document somewhere:
 * OME-TIFF / plain TIFF: JSON in the ``ImageDescription`` (OME puts it in the
   image's ``Description`` element);
 * HDF5: a root attribute;
-* OME-NGFF / Zarr: a group attribute;
+* OME-NGFF / Zarr: a group attribute (JSON text; an object in files written
+  before that, read the same way);
 * CSV and anything else without a metadata slot: a listed
   ``<name>.provenance.json`` companion.
 

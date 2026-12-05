@@ -10,6 +10,7 @@ from imswitch.improcess.model.param_spec import ParamField
 from imswitch.improcess.reconstructors.base import Reconstructor
 from imswitch.improcess.reconstructors.snouty._pipeline import load_restack_deskew_timelapse
 from imswitch.improcess.reconstructors.snouty.params_widget import SnoutyParamsWidget
+from imswitch.improcess.reconstructors.snouty.metadata import snouty_prepare_params
 from .result import SnoutyProjectionsResult
 
 if TYPE_CHECKING:
@@ -34,6 +35,16 @@ class SnoutyProjectionsReconstructor(Reconstructor):
     
     name = "SNOUTY projections"
     id = "snouty-projections"
+
+    #: As SNOUTY deskew: one skewed stack per call; a (T, Z, Y, X) input is
+    #: auto-indexed over T.
+    core_dims_in = ("Z|Frame|Plane", "Y", "X")
+    core_dims_out = ("View", "Y", "X")
+
+    def check_input(self, data_obj, params: dict | None) -> list[str]:
+        from imswitch.improcess.reconstructors.snouty.reconstructor import double_time_split
+
+        return super().check_input(data_obj, params) + double_time_split(self, data_obj, params)
     output_kind = "image"
     file_extensions = ["hdf5", "h5", "tiff"]
     description = "Fast projection-only preview for SNOUTY/OPM/MS-RESOLFT data"
@@ -89,6 +100,11 @@ class SnoutyProjectionsReconstructor(Reconstructor):
     def __init__(self):
         self._logger = initLogger('SnoutyProjectionsReconstructor')
     
+    def prepare_params(self, data_obj, params: dict | None) -> dict:
+        """The camera pixel, scan step, cycles and planes the input declares,
+        for the parameters the step did not write (what the panel shows)."""
+        return snouty_prepare_params(self, data_obj, params)
+
     def make_param_widget(self, parent: QtWidgets.QWidget) -> QtWidgets.QWidget:
         """Create and return the SNOUTY parameter widget (shared with full-volume plugin)."""
         return SnoutyParamsWidget(parent)

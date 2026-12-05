@@ -466,6 +466,14 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
     :class:`~imswitch.imcontrol.model.workflows.target.TargetList` with
     ``TargetList([Target.from_dict(t) for t in api.imcontrol.getTargets()])``.
 
+``isTilingRunning()`` / ``getLastTilingFolder()``
+    Whether a run is in progress (true from ``startTiling()`` until its files are
+    written and the stage is back), and the folder the last saved run wrote its
+    ``tiles.json`` to. Together they let a script take an overview and wait for it:
+    ``startTiling()`` then ``waitUntil(lambda: not api.imcontrol.isTilingRunning())``.
+    The manifest also names the stage (``xy_positioner``, ``xy_axes``), so its
+    ``stage_um`` positions can be driven back to.
+
 ``setTargets(targets)`` / ``addTarget(x_um, y_um, enabled=True, source='imported')``
     Replace the list (each entry needs ``stage_xy``; ids are assigned afresh)
     or append one target and get its id back.
@@ -478,6 +486,17 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
 
 ``saveTargets(path)`` / ``loadTargets(path)``
     The same JSON file the widget's ``Save…`` and ``Load…`` use.
+
+Spots per tile
+--------------
+
+The ImProcess processor ``tile-spots`` runs on a mosaic from the
+``tiling-mosaic`` reconstructor and counts diffraction-limited spots on the
+tiles behind it (the SMLM net-gradient detection ``spot-count`` uses), ranking
+the tiles by count with the stage position to revisit each. The workflow script
+``scripts/workflows/event_trigger/01_spot_tiles_confocal.py`` does the whole loop
+on the microscope: overview, spots per tile, a confocal scan (the Scan panel's
+scan) on every tile with spots, most spots first.
 
 
 Tiling troubleshooting

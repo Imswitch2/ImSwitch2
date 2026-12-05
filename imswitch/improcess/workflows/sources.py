@@ -169,7 +169,7 @@ def open_source(spec: SourceSpec, *, source_root=None):
 def fingerprint_of(data_obj) -> dict:
     from imswitch.improcess.model.provenance import describe_source
 
-    return dict(describe_source(data_obj).get("fingerprint") or {})
+    return dict(describe_source(data_obj, metadata=False).get("fingerprint") or {})
 
 
 def fingerprint_mismatches(expected: dict, actual: dict, *, strict_mtime: bool = True) -> list[str]:
