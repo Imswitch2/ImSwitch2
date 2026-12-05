@@ -38,6 +38,17 @@ IMPROCESS_ICON_NAMES = {
     "plugin-folder": "mdi6.folder-open-outline",
     "plugin-reload": "mdi6.reload",
     "plugin-add": "mdi6.file-plus-outline",
+    # ROI manager toolbar
+    "roi-draw": "mdi6.draw",
+    "roi-add": "mdi6.shape-square-plus",
+    "roi-update": "mdi6.vector-square-edit",
+    "roi-delete": "mdi6.delete-outline",
+    "undo": "mdi6.undo",
+    "redo": "mdi6.redo",
+    "roi-measure": "mdi6.table-arrow-right",
+    "cancel": "mdi6.stop-circle-outline",
+    "roi-show-all": "mdi6.eye-outline",
+    "roi-labels": "mdi6.tag-text-outline",
 }
 
 _FALLBACK_STANDARDS = {
@@ -71,6 +82,16 @@ _FALLBACK_STANDARDS = {
     "plugin-folder": QtWidgets.QStyle.SP_DirOpenIcon,
     "plugin-reload": QtWidgets.QStyle.SP_BrowserReload,
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
+    "roi-draw": QtWidgets.QStyle.SP_FileDialogContentsView,
+    "roi-add": QtWidgets.QStyle.SP_FileDialogNewFolder,
+    "roi-update": QtWidgets.QStyle.SP_BrowserReload,
+    "roi-delete": QtWidgets.QStyle.SP_TrashIcon,
+    "undo": QtWidgets.QStyle.SP_ArrowBack,
+    "redo": QtWidgets.QStyle.SP_ArrowForward,
+    "roi-measure": QtWidgets.QStyle.SP_FileDialogDetailedView,
+    "cancel": QtWidgets.QStyle.SP_BrowserStop,
+    "roi-show-all": QtWidgets.QStyle.SP_DesktopIcon,
+    "roi-labels": QtWidgets.QStyle.SP_FileDialogInfoView,
 }
 
 _QTAWESOME_MISSING_WARNED = False

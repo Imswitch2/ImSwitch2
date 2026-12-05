@@ -30,6 +30,9 @@ class MetadataController(ImProcessWidgetController):
         super().__init__(*args, **kwargs)
 
         self._sourcePath = None
+        # The data item of the current DataObj, so the Summary of a
+        # multi-detector file opens on the detector being shown.
+        self._dataset = None
         # The in-session result the panel follows, when the selection in the
         # reconstruction list is one; None while the panel shows a file.
         self._currentResult = None
@@ -71,6 +74,8 @@ class MetadataController(ImProcessWidgetController):
         path = getattr(dataObj, "dataPath", None)
         container = getattr(dataObj, "_file", None)
         self._sourcePath = str(path) if path else None
+        dataset = getattr(dataObj, "datasetName", None)
+        self._dataset = dataset if isinstance(dataset, str) else None
 
         # Prefer the handle the DataObj already holds: reopening an HDF5 file
         # that is open elsewhere in this process can fail on file locking, and
@@ -101,6 +106,7 @@ class MetadataController(ImProcessWidgetController):
         if not path:
             return
         self._sourcePath = str(path)
+        self._dataset = None
         self.reload()
 
     def reload(self) -> None:
@@ -136,8 +142,28 @@ class MetadataController(ImProcessWidgetController):
         self._widget.setReloadEnabled(True)
 
     def _show(self, tree, path) -> None:
-        self._widget.setMetadataTree(tree, sourceLabel=str(path) if path else tree.name)
+        self._widget.setMetadataTree(
+            tree,
+            sourceLabel=str(path) if path else tree.name,
+            provenanceDocument=self._companionProvenance(path),
+            dataset=self._dataset,
+        )
         self._widget.setReloadEnabled(bool(self._sourcePath))
+
+    def _companionProvenance(self, path):
+        """A saved result without a metadata slot (a CSV table) keeps its
+        provenance in a companion ``.provenance.json``: read that small file
+        for the Summary. Containers carry theirs inside, already in the tree."""
+        if not path or Path(str(path)).suffix.lower() not in (".csv", ".tsv"):
+            return None
+        try:
+            from imswitch.improcess.model.provenance_io import read_provenance
+
+            document = read_provenance(path)
+        except Exception as exc:
+            self._logger.debug(f"No provenance beside {path}: {exc}")
+            return None
+        return document if (document.graph is not None or document.history) else None
 
     def _requestPath(self):
         """File-or-folder chooser: Zarr stores are directories, the rest files."""

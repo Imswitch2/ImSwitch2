@@ -13,6 +13,14 @@ from imswitch.improcess.processors.image_calculator import CALCULATOR_OPERATIONS
 from imswitch.improcess.view.StackCombineDialog import expand_input_choices
 
 
+#: Narrowest the dialog may be made, in pixels.
+_MIN_WIDTH = 340
+
+#: Characters an image combo box keeps visible at minimum; the entries read
+#: "name — (shape) axes" and would otherwise set the dialog's width.
+_COMBO_MIN_CHARS = 16
+
+
 class ImageCalculatorDialog(QtWidgets.QDialog):
     """ImageJ-style calculator: ``A <operation> B`` over any two loaded results.
 
@@ -23,7 +31,7 @@ class ImageCalculatorDialog(QtWidgets.QDialog):
     def __init__(self, results, parent=None, active_result=None):
         super().__init__(parent)
         self.setWindowTitle("Image calculator")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(_MIN_WIDTH)
         self._inputs = [
             (label, result)
             for label, result, _checked in expand_input_choices(list(results))
@@ -53,12 +61,20 @@ class ImageCalculatorDialog(QtWidgets.QDialog):
         )
 
         self.nameEdit = QtWidgets.QLineEdit()
+        for combo in (self.firstCombo, self.secondCombo, self.operationCombo):
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
+            combo.setToolTip(combo.currentText())
+            combo.currentTextChanged.connect(combo.setToolTip)
 
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         form.addRow("Image A:", self.firstCombo)
         form.addRow("Operation:", self.operationCombo)
         form.addRow("Image B:", self.secondCombo)
-        form.addRow("", self.floatCheck)
+        form.addRow(self.floatCheck)
         form.addRow("Output name:", self.nameEdit)
 
         self.statusLabel = QtWidgets.QLabel()
@@ -75,6 +91,7 @@ class ImageCalculatorDialog(QtWidgets.QDialog):
         layout.addWidget(self.statusLabel)
         layout.addWidget(self.buttons)
 
+        self.operationCombo.currentIndexChanged.connect(self._updateNamePlaceholder)
         self.firstCombo.currentIndexChanged.connect(self._refresh)
         self.secondCombo.currentIndexChanged.connect(self._refresh)
         self._refresh()
@@ -115,7 +132,22 @@ class ImageCalculatorDialog(QtWidgets.QDialog):
         except Exception:
             return str(label)
 
+    def _updateNamePlaceholder(self, *_args) -> None:
+        """Say what a blank output name becomes (the processor's own default)."""
+        names = []
+        for combo in (self.firstCombo, self.secondCombo):
+            index = combo.currentIndex()
+            names.append(
+                getattr(self._inputs[index][1], "name", self._inputs[index][0])
+                if 0 <= index < len(self._inputs) else "?"
+            )
+        first, second = names
+        self.nameEdit.setPlaceholderText(
+            f"{first} {self.operationCombo.currentText()} {second}"
+        )
+
     def _refresh(self) -> None:
+        self._updateNamePlaceholder()
         first, second = self.selected_results()
         if first is None or second is None:
             ok, reason = False, "Load at least two image results first"
