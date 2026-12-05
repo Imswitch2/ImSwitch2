@@ -73,6 +73,7 @@ def make_incremental_disk_source(
     path: str | Path, *, detector_name: str | None = None,
     source_type=None, chunk_size: int | None = None,
     timepoint_start: int = 0, timepoint_stop: int | None = None,
+    logical_lapse_total: int | None = None, logical_origin: int = 0,
 ):
     """Select a physical reader, refusing ambiguous multi-detector input.
 
@@ -81,6 +82,8 @@ def make_incremental_disk_source(
     reconstructing a different sibling. No new detector-selection UX is added.
     This is intentionally NOT the Follow Auto readiness gate (Milestone 2).
     """
+    # For a shared file, start is the physical scan group. For per-file
+    # lapses the seed is T0, and inspection stays at that exact store.
     available = inspect_detector_names(path, timepoint_start=timepoint_start)
     if detector_name is not None:
         if available and detector_name not in available:
@@ -102,6 +105,7 @@ def make_incremental_disk_source(
     source = make_live_source(
         path, source_type=source_type, detector_name=selected,
         chunk_size=chunk_size, timepoint_start=timepoint_start,
-        timepoint_stop=timepoint_stop,
+        timepoint_stop=timepoint_stop, logical_lapse_total=logical_lapse_total,
+        logical_origin=logical_origin,
     )
     return source, selected

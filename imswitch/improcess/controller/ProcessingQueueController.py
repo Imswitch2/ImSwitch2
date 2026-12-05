@@ -20,11 +20,7 @@ from imswitch.improcess.controller.reconstruction_worker import (
     ReconstructionWorkerFailure,
     ReconstructionWorkerJob,
 )
-from imswitch.improcess.live.job import (
-    LiveJobState,
-    prepare_entry_job,
-    watcher_entry_for_source,
-)
+from imswitch.improcess.live.job import LiveJobState
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.dataset_sources import TILING_MANIFEST_SPEC
 from imswitch.improcess.model.lapse_source import (
@@ -47,7 +43,7 @@ from imswitch.improcess.model.processing_queue import (
 )
 from imswitch.improcess.reconstructors.registry import get_registry
 from imswitch.improcess.execution.contracts import Incompatible
-from imswitch.improcess.execution.queue_finite import make_finite_source
+from imswitch.improcess.execution.queue_finite import make_finite_source, prepare_logical_live_job
 from imswitch.improcess.execution.runner import QtIncrementalRunner
 from imswitch.improcess.execution.policy import (
     ExecutionPath, choose_execution, streaming_capability,
@@ -851,47 +847,41 @@ class ProcessingQueueController(ImProcessWidgetController):
                 )
 
             if choice.path == ExecutionPath.INCREMENTAL_FOLLOW:
-                path = self._streaming_job_path(source)
-                if not path:
+                resolution = prepare_logical_live_job(
+                    source, reconstructor, is_lapse=self._source_kind(source) == "time-lapse",
+                    scope=candidate.timepoint_scope, total=self._planned_timepoints(source),
+                    origin=self._timepoint_origin(source),
+                )
+                if resolution.state == LiveJobState.PENDING:
                     if candidate.origin == ProcessingOrigin.AUTO:
-                        status = "Waiting for completion — streaming source path unavailable"
+                        status = ("Waiting for committed frames — "
+                                  + str(resolution.reason or "stream not initialized"))
+                        if candidate.readiness_status != status:
+                            candidate.readiness_status = status
+                            self._emit_changed()
+                        continue
+                    # Explicit finite/manual jobs can still use the
+                    # conventional file reader where compatible.
+                    choice = choose_execution(candidate, "scan", reconstructor)
+                elif resolution.state == LiveJobState.READY:
+                    prepared_live_job = resolution.prepared
+                elif resolution.state == LiveJobState.UNSUPPORTED:
+                    if candidate.origin == ProcessingOrigin.AUTO:
+                        status = ("Waiting for completion — streaming source unsupported: "
+                                  + str(resolution.reason or "no compatible reader"))
                         if candidate.readiness_status != status:
                             candidate.readiness_status = status
                             self._emit_changed()
                         continue
                     choice = choose_execution(candidate, "scan", reconstructor)
-                else:
-                    resolution = prepare_entry_job(path, reconstructor)
-                    if resolution.state == LiveJobState.PENDING:
-                        if candidate.origin == ProcessingOrigin.AUTO:
-                            status = ("Waiting for committed frames — "
-                                      + str(resolution.reason or "stream not initialized"))
-                            if candidate.readiness_status != status:
-                                candidate.readiness_status = status
-                                self._emit_changed()
-                            continue
-                        # Explicit finite/manual jobs can still use the
-                        # conventional file reader where compatible.
-                        choice = choose_execution(candidate, "scan", reconstructor)
-                    elif resolution.state == LiveJobState.READY:
-                        prepared_live_job = resolution.prepared
-                    elif resolution.state == LiveJobState.UNSUPPORTED:
-                        if candidate.origin == ProcessingOrigin.AUTO:
-                            status = ("Waiting for completion — streaming source unsupported: "
-                                      + str(resolution.reason or "no compatible reader"))
-                            if candidate.readiness_status != status:
-                                candidate.readiness_status = status
-                                self._emit_changed()
-                            continue
-                        choice = choose_execution(candidate, "scan", reconstructor)
-                    elif resolution.state == LiveJobState.FAILED:
-                        # Preserve explicit HDF5 conflict diagnostics.
-                        selected = position
-                        selected_choice = choice
-                        selected_source = source
-                        selected_reconstructor = reconstructor
-                        selected_failure = resolution.reason
-                        break
+                elif resolution.state == LiveJobState.FAILED:
+                    # Preserve explicit HDF5 conflict diagnostics.
+                    selected = position
+                    selected_choice = choice
+                    selected_source = source
+                    selected_reconstructor = reconstructor
+                    selected_failure = resolution.reason
+                    break
             selected = position
             selected_choice = choice
             selected_source = source
@@ -989,34 +979,6 @@ class ProcessingQueueController(ImProcessWidgetController):
                     return 0
             return 0
         return max(0, int(getattr(source, "timepoint_origin", 0) or 0))
-
-    def _streaming_job_path(self, source) -> str | None:
-        if isinstance(source, DataObj):
-            if self._source_kind(source) == "time-lapse":
-                index = getattr(source, "sourceMetadata", None)
-                if index is not None:
-                    try:
-                        channel = index.channel(index.anchor_detector)
-                        target = next(
-                            (item for item in channel.candidates
-                             if int(item.ordinal) - int(index.anchor.ordinal) + int(index.anchor_index) == 0),
-                            None,
-                        )
-                        if target is not None:
-                            return str(target.path)
-                    except Exception:
-                        pass
-            return str(
-                getattr(source, "dataPath", "")
-                or getattr(source, "sourceOriginalPath", "")
-                or ""
-            ) or None
-        path = str(getattr(source, "primary_path", "") or "")
-        if not path:
-            return None
-        session = getattr(self._sessionController, "session", None)
-        raw_root = getattr(session, "raw_root", Path(path).parent)
-        return watcher_entry_for_source(raw_root, path)
 
     def _start_finite_incremental(self, job, source, reconstructor, *, prepared) -> bool:
         """Follow a growing acquisition and publish completed timepoints in place.

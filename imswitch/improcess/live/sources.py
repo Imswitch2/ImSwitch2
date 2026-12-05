@@ -861,6 +861,57 @@ def _lapse_index_template(path: str):
     return folder, name[:start], width, name[end:], int(match.group(1))
 
 
+def _session_lapse_template(path: str, total: int):
+    """Use exactly the same filename family as Session's lapse resolver."""
+    from imswitch.improcess.model.lapse_naming import _split_multi_file_name
+    parts = _split_multi_file_name(os.path.basename(path), 0, total)
+    if parts is None:
+        raise ValueError(f"Not a logical T0 lapse filename: {path}")
+    prefix, token, suffix = parts
+    return os.path.dirname(path), f"{prefix}_{token}", len(str(total)), suffix, 0
+
+
+def _logical_lapse_member_ready(attrs, index, total):
+    """Wait for membership metadata, but reject contradictory members."""
+    if total is None:
+        return True
+    if (_meta_lookup(attrs, "recording:lapse_index") is None
+            or _meta_lookup(attrs, "recording:num_timepoints") is None):
+        return False
+    try:
+        actual = (int(_meta_lookup(attrs, "recording:lapse_index")),
+                  int(_meta_lookup(attrs, "recording:num_timepoints")))
+    except (TypeError, ValueError):
+        raise ValueError("Invalid explicit logical lapse membership") from None
+    if actual != (index, total):
+        raise ValueError(f"Logical lapse member mismatch: expected T{index}/{total}, got {actual}")
+    return True
+
+
+def _check_logical_lapse_member(attrs, index, total):
+    """Reject an unverified member before consuming pixels (Session only)."""
+    if not _logical_lapse_member_ready(attrs, index, total):
+        raise ValueError("Missing explicit logical lapse membership")
+
+
+def _session_zarr_partition_streamable(attrs):
+    writing = _optional_bool(_meta_lookup(attrs, "writing"))
+    committed = _optional_int(_meta_lookup(attrs, "recording:frames_committed"))
+    return writing is False or (writing is True and committed is not None and committed >= 0)
+
+
+def _session_zarr_member_streamable(path, detector, index, total):
+    """Inspect the selected detector, not the first detector of the next store."""
+    try:
+        root = _open_live_zarr(path)
+        image = resolve_image(root, detector, validate_layout_metadata=False)
+        attrs = dict(image.array.attrs)
+    except Exception:
+        return False
+    return (_logical_lapse_member_ready(attrs, index, total)
+            and _session_zarr_partition_streamable(attrs))
+
+
 def _highest_lapse_index_span(template, first_index: int) -> int:
     """How many timepoint slots the files on disk span, gaps included.
 
@@ -917,11 +968,13 @@ class ZarrMultiFileLapseSource(LiveSource):
         num_timepoints=None,
         timepoint_start=0,
         timepoint_stop=None,
+        logical_lapse_total=None,
     ) -> None:
         self._first_path = str(first_path)
         self._detector_name = detector_name
         self._chunk_size = chunk_size
         self._num_timepoints = num_timepoints
+        self._logical_lapse_total = logical_lapse_total
         self._scope_start = max(0, int(timepoint_start or 0))
         self._scope_stop = (
             None if timepoint_stop is None else max(self._scope_start + 1, int(timepoint_stop))
@@ -937,7 +990,8 @@ class ZarrMultiFileLapseSource(LiveSource):
     def open(self, path_or_handle: Any) -> StackInfo:
         first = str(path_or_handle) if path_or_handle is not None else self._first_path
         self._first_path = first
-        self._template = _lapse_index_template(first)
+        self._template = (_session_lapse_template(first, self._logical_lapse_total)
+                          if self._logical_lapse_total is not None else _lapse_index_template(first))
         self._first_index = self._template[4] if self._template else 0
         self._position = self._scope_start
         self.skipped_frame_ranges.clear()
@@ -947,6 +1001,7 @@ class ZarrMultiFileLapseSource(LiveSource):
             selected_path = first
         self._inner = ZarrLiveSource(self._detector_name, self._chunk_size)
         info = self._inner.open(selected_path)
+        _check_logical_lapse_member(info.attrs, self._scope_start, self._logical_lapse_total)
         self._frames_per_stack = int(info.frames_per_stack or info.expected_frames or 1)
 
         num_tp = (
@@ -1011,7 +1066,8 @@ class ZarrMultiFileLapseSource(LiveSource):
                 self._inner.close()
                 self._position = nxt
                 self._inner = ZarrLiveSource(self._detector_name, self._chunk_size)
-                self._inner.open(self._build_path(nxt))
+                info = self._inner.open(self._build_path(nxt))
+                _check_logical_lapse_member(info.attrs, nxt, self._logical_lapse_total)
         return chunks
 
     def _next_available_position(self) -> int | None:
@@ -1032,7 +1088,11 @@ class ZarrMultiFileLapseSource(LiveSource):
             path = self._build_path(position)
             if path is None or not os.path.exists(path):
                 continue
-            if not _zarr_store_streamable(path):
+            if self._logical_lapse_total is not None:
+                if not _session_zarr_member_streamable(
+                        path, self._detector_name, position, self._logical_lapse_total):
+                    return None
+            elif not _zarr_store_streamable(path):
                 return None
             return position
         return None
@@ -1080,6 +1140,7 @@ class ZarrLapseSource(LiveSource):
     def __init__(
         self, detector_name: str | None = None, chunk_size: int | None = None,
         timepoint_start: int = 0, timepoint_stop: int | None = None,
+        logical_lapse_total=None, logical_origin=0,
     ):
         """
         Args:
@@ -1090,6 +1151,8 @@ class ZarrLapseSource(LiveSource):
         """
         self._detector_name = detector_name
         self._chunk_size_override = chunk_size
+        self._logical_lapse_total = logical_lapse_total
+        self._logical_origin = int(logical_origin or 0)
         self._scope_start = max(0, int(timepoint_start or 0))
         self._scope_stop = (
             None if timepoint_stop is None else max(self._scope_start + 1, int(timepoint_stop))
@@ -1143,6 +1206,8 @@ class ZarrLapseSource(LiveSource):
         self._current_array, attrs = self._open_detector_array(
             selected_group, self._resolved_detector_name
         )
+        _check_logical_lapse_member(attrs, self._scope_start - self._logical_origin,
+                                    self._logical_lapse_total)
         self._current_array_path = (selected_group_name, self._resolved_detector_name, 'data')
         
         if self._current_array.ndim != 3:
@@ -1278,7 +1343,7 @@ class ZarrLapseSource(LiveSource):
                 # Only commit the advance after the array is actually present.
                 # Retain physical scan numbering (including genuine gaps).
                 try:
-                    next_array, _ = self._open_detector_array(next_group, detector)
+                    next_array, next_attrs = self._open_detector_array(next_group, detector)
                 except (KeyError, ValueError):
                     # Disappeared between the readiness check and opening.
                     if (next_group_name not in self._root
@@ -1286,6 +1351,12 @@ class ZarrLapseSource(LiveSource):
                             or 'data' not in next_group[detector]):
                         break
                     raise
+                if not _logical_lapse_member_ready(next_attrs, nxt - self._logical_origin,
+                                                   self._logical_lapse_total):
+                    break
+                if (self._logical_lapse_total is not None
+                        and not _session_zarr_partition_streamable(next_attrs)):
+                    break
                 next_start = (nxt - self._scope_start) * self._frames_per_stack
                 if next_start > self._global_cursor:
                     self.skipped_frame_ranges.append((self._global_cursor, next_start))
@@ -1890,11 +1961,13 @@ class Hdf5MultiFileLapseSource(LiveSource):
         num_timepoints=None,
         timepoint_start=0,
         timepoint_stop=None,
+        logical_lapse_total=None,
     ):
         self._first_path = str(first_path)
         self._detector_name = detector_name
         self._chunk_size = chunk_size
         self._num_timepoints = num_timepoints
+        self._logical_lapse_total = logical_lapse_total
         self._scope_start = max(0, int(timepoint_start or 0))
         self._scope_stop = (
             None if timepoint_stop is None else max(self._scope_start + 1, int(timepoint_stop))
@@ -1910,7 +1983,8 @@ class Hdf5MultiFileLapseSource(LiveSource):
     def open(self, path_or_handle: Any) -> StackInfo:
         first = str(path_or_handle) if path_or_handle is not None else self._first_path
         self._first_path = first
-        self._template = _lapse_index_template(first)
+        self._template = (_session_lapse_template(first, self._logical_lapse_total)
+                          if self._logical_lapse_total is not None else _lapse_index_template(first))
         self._first_index = self._template[4] if self._template else 0
         self._position = self._scope_start
         self.skipped_frame_ranges.clear()
@@ -1920,6 +1994,7 @@ class Hdf5MultiFileLapseSource(LiveSource):
             selected_path = first
         self._inner = Hdf5LiveSource(self._detector_name, self._chunk_size)
         info = self._inner.open(selected_path)
+        _check_logical_lapse_member(info.attrs, self._scope_start, self._logical_lapse_total)
         self._frames_per_stack = int(info.frames_per_stack or info.expected_frames or 1)
 
         num_tp = (
@@ -1978,7 +2053,8 @@ class Hdf5MultiFileLapseSource(LiveSource):
                 self._inner.close()
                 self._position = nxt
                 self._inner = Hdf5LiveSource(self._detector_name, self._chunk_size)
-                self._inner.open(self._build_path(nxt))
+                info = self._inner.open(self._build_path(nxt))
+                _check_logical_lapse_member(info.attrs, nxt, self._logical_lapse_total)
         return chunks
 
     def _next_available_position(self) -> int | None:
@@ -2034,6 +2110,7 @@ class Hdf5LapseSource(LiveSource):
     def __init__(
         self, detector_name: str | None = None, chunk_size: int | None = None,
         timepoint_start: int = 0, timepoint_stop: int | None = None,
+        logical_lapse_total=None, logical_origin=0,
     ):
         """
         Args:
@@ -2044,6 +2121,8 @@ class Hdf5LapseSource(LiveSource):
         """
         self._detector_name = detector_name
         self._chunk_size_override = chunk_size
+        self._logical_lapse_total = logical_lapse_total
+        self._logical_origin = int(logical_origin or 0)
         self._scope_start = max(0, int(timepoint_start or 0))
         self._scope_stop = (
             None if timepoint_stop is None else max(self._scope_start + 1, int(timepoint_stop))
@@ -2100,6 +2179,8 @@ class Hdf5LapseSource(LiveSource):
         self._current_dataset, attrs = self._open_detector_dataset(
             selected_group, self._resolved_detector_name
         )
+        _check_logical_lapse_member(attrs, self._scope_start - self._logical_origin,
+                                    self._logical_lapse_total)
         self._current_dataset_path = f'/{selected_group_name}/{self._resolved_detector_name}/data'
         
         if self._current_dataset.ndim != 3:
@@ -2185,6 +2266,8 @@ class Hdf5LapseSource(LiveSource):
             # Read current group's attributes
             current_group = self._file[f"scan{self._current_group_index}"]
             _, attrs = self._open_detector_dataset(current_group, self._resolved_detector_name)
+            _check_logical_lapse_member(attrs, self._current_group_index - self._logical_origin,
+                                        self._logical_lapse_total)
             self._refresh_state_from_attrs(attrs)
             
             # Determine how many frames we can read from current group

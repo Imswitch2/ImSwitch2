@@ -80,6 +80,8 @@ def make_live_source(
     chunk_size: int | None = None,
     timepoint_start: int = 0,
     timepoint_stop: int | None = None,
+    logical_lapse_total: int | None = None,
+    logical_origin: int = 0,
 ) -> LiveSource:
     """Create the reader for the recording at ``path``.
 
@@ -128,11 +130,13 @@ def make_live_source(
         return reader(
             path, detector_name=detector_name, chunk_size=chunk_size,
             timepoint_start=timepoint_start, timepoint_stop=timepoint_stop,
+            logical_lapse_total=logical_lapse_total,
         )
     if source_type.layout == LAYOUT_SINGLE_LAPSE_FILE:
         return reader(
             detector_name=detector_name, chunk_size=chunk_size,
             timepoint_start=timepoint_start, timepoint_stop=timepoint_stop,
+            logical_lapse_total=logical_lapse_total, logical_origin=logical_origin,
         )
     return reader(detector_name=detector_name, chunk_size=chunk_size)
 

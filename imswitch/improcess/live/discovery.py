@@ -360,8 +360,8 @@ class JobQueue:
     def resolve_entry(cls, job_path: str) -> DiscoveredJob | None:
         """Resolve one watched root entry exactly as :meth:`next_ready` does.
 
-        Exposed so Session processing can reuse the DirectoryWatcher/JobQueue
-        start boundary instead of inventing a second seed-selection path.
+        This is the legacy standalone DirectoryWatcher start boundary.
+        Session already has resolved logical source references.
         """
         seed_path = cls._resolve_seed(job_path)
         if seed_path is None:

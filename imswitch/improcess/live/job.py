@@ -1,17 +1,8 @@
-"""Shared preparation of one logical live-reconstruction job.
+"""Shared live-job preparation and compatibility checks.
 
-The legacy DirectoryWatcher path established an important boundary: a watched
-*root entry* is the logical job, while a seed dataset/store is only the first
-physical object used to classify and open that job.  Session processing must
-preserve the same boundary instead of treating its catalog ``primary_path`` as
-an independent live-start protocol.
-
-This module contains the common bridge used by both controllers:
-
-    root entry -> JobQueue seed resolution -> source probe -> compatibility
-               -> LiveSource construction
-
-It deliberately does not own queueing or UI policy.
+Legacy standalone Live resolves a watched root entry; Session supplies an
+already identified physical source. Neither execution path owns discovery
+once a seed has been selected.
 """
 
 from __future__ import annotations
@@ -38,10 +29,12 @@ class LiveJobState(str, Enum):
 
 @dataclass(frozen=True)
 class PreparedLiveJob:
-    """A logical job resolved exactly as the DirectoryWatcher path resolves it."""
+    """A selected seed and its probed reader classification."""
 
     discovered: DiscoveredJob
     source_type: RawSourceType
+    detector_name: str | None = None
+    logical_lapse_total: int | None = None
 
     @property
     def job_path(self) -> str:
@@ -61,18 +54,23 @@ class PreparedLiveJob:
         the generic live controller unaware of UI/job selection semantics.
         """
         scope = coerce_timepoint_scope(timepoint_scope)
-        start, stop = scope.bounds(total_timepoints)
+        start, stop = scope.bounds(self.logical_lapse_total if total_timepoints is None else total_timepoints)
         if self.source_type.layout == LAYOUT_SINGLE_LAPSE_FILE:
             origin = max(0, int(timepoint_origin or 0))
             start += origin
             if stop is not None:
                 stop += origin
+        logical_kwargs = ({} if self.logical_lapse_total is None else {
+            "logical_lapse_total": self.logical_lapse_total,
+            "logical_origin": timepoint_origin,
+        })
         return make_live_source(
             self.seed_path,
             self.source_type,
-            detector_name=detector_name,
+            detector_name=self.detector_name if detector_name is None else detector_name,
             timepoint_start=start,
             timepoint_stop=stop,
+            **logical_kwargs,
         )
 
 
@@ -105,6 +103,12 @@ def prepare_discovered_job(discovered: DiscoveredJob, reconstructor) -> LiveJobR
             reason=f"{discovered.seed_path} is not readable yet",
         )
 
+    return prepare_probed_job(discovered, source_type, reconstructor)
+
+
+def prepare_probed_job(discovered, source_type, reconstructor, *,
+                       detector_name=None, logical_lapse_total=None):
+    """Apply the same plugin gate to a legacy or explicitly probed seed."""
     accepts = getattr(reconstructor, "accepts_raw_source", None)
     if callable(accepts) and not accepts(source_type):
         name = getattr(reconstructor, "name", getattr(reconstructor, "id", "reconstructor"))
@@ -119,7 +123,7 @@ def prepare_discovered_job(discovered: DiscoveredJob, reconstructor) -> LiveJobR
 
     return LiveJobResolution(
         LiveJobState.READY,
-        prepared=PreparedLiveJob(discovered, source_type),
+        prepared=PreparedLiveJob(discovered, source_type, detector_name, logical_lapse_total),
     )
 
 
@@ -173,13 +177,10 @@ def start_prepared_live_job(
     )
 
 def watcher_entry_for_source(root_path: str | Path, source_path: str | Path) -> str:
-    """Return the immediate watched entry that owns ``source_path``.
+    """Return an immediate watched entry for legacy root-entry callers.
 
-    Session catalog discovery may already have descended one level into a
-    recording container and stored that child as ``primary_path``.  The old
-    DirectoryWatcher instead hands ``JobQueue`` the immediate root entry.  Map
-    back to that entry so Session and watcher processing use identical seed
-    resolution.
+    This is not a logical Session source resolver: an ordinary organizational
+    directory may contain multiple independent acquisitions.
     """
     root = Path(root_path).expanduser().resolve()
     source = Path(source_path).expanduser().resolve()

@@ -88,7 +88,8 @@ def _auto_follow_queue_stub(queue, session, events):
         _probe_auto_readiness=lambda *_args: Readiness(
             ReadinessState.ACQUIRING, "Acquisition in progress", live_readable=True,
         ),
-        _streaming_job_path=lambda source: source.primary_path,
+        _planned_timepoints=lambda source: None,
+        _timepoint_origin=lambda source: 0,
         _clear_readiness=lambda _job_id: None,
         _emit_changed=lambda: events.append("changed"),
         _emit_progress_changed=lambda: events.append("progress"),
@@ -122,8 +123,8 @@ def test_auto_readiness_probe_does_not_toggle_queue_state(monkeypatch):
     monkeypatch.setattr(queue_module, "get_registry", lambda: registry)
     monkeypatch.setattr(
         queue_module,
-        "prepare_entry_job",
-        lambda _path, _reconstructor: LiveJobResolution(LiveJobState.PENDING),
+        "prepare_logical_live_job",
+        lambda _source, _reconstructor, **_kwargs: LiveJobResolution(LiveJobState.PENDING),
     )
 
     events = []
@@ -171,8 +172,8 @@ def test_persistent_live_access_error_fails_queue_instead_of_waiting(monkeypatch
     monkeypatch.setattr(queue_module, "get_registry", lambda: registry)
     monkeypatch.setattr(
         queue_module,
-        "prepare_entry_job",
-        lambda _path, _reconstructor: LiveJobResolution(
+        "prepare_logical_live_job",
+        lambda _source, _reconstructor, **_kwargs: LiveJobResolution(
             LiveJobState.FAILED, reason="persistent raw HDF5 access conflict",
         ),
     )
