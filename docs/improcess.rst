@@ -25,6 +25,7 @@ layer controls in the middle.
 
     improcess-workflows
     improcess-napari-plugins
+    improcess-fiji
 
 Launching ImProcess
 ===================
@@ -269,6 +270,17 @@ again — on the same data or on other files — export it with *File → Export
 workflow of current result…* and run it from the File menu or with
 ``python -m imswitch.improcess.workflows`` (see :doc:`improcess-workflows`).
 
+A reconstructor's parameter panel follows one rule for every value the
+selected input determines (MoNaLISA's pixel size; SNOUTY's camera pixel,
+scan step, cycles and planes per cycle; SMLM's pixel size): **the panel shows
+what the selected file says; what you edit stays and wins; the hint says
+which** (from the file and the key it came from, the plugin default because
+the file gives none, or set by you with what the file says).  An unedited value
+follows each newly selected file and goes back to the default when the next
+file gives none, never keeping the previous file's value.  A headless run of
+the same input without that parameter written takes the same value, because
+panel and run call one lookup.  A written parameter always wins in both.
+
 Reconstructors have the same runtime path.  The reconstructor picker at the
 top of the Parameters dock offers only the reconstructors that are registered,
 and the setup file's ``processing.reconstructors`` list decides which
@@ -460,6 +472,113 @@ attributes or metadata. They describe the recording; after a crop, a
 projection, a deskew or a merge they no longer describe the result, and a
 reader that found ``ScanStage:axis_length`` on a cropped image would take
 it at its word.
+
+.. _improcess-image-windows:
+
+Separate image windows (Fiji-style)
+===================================
+
+By default a result is shown in the napari viewer inside the main window.
+**Preferences → Image display → Separate windows (Fiji-style)** shows each
+result in a window of its own instead, like ImageJ, so several images can sit
+side by side.  The choice is kept per computer in ``improcess_options.json``
+(key ``imageDisplay``: ``"napari"``, the default, or ``"windows"``) and is
+read when ImProcess starts: after changing it, restart ImProcess.  There is no
+live switch.
+
+In window mode:
+
+* Selecting a result in the reconstruction list opens its window (created the
+  first time) and brings it forward; double-clicking a row reopens a window
+  you closed.  Closing a window only hides it, the result stays in the list.
+  Removing a result from the list closes its window.  The list pane stays in
+  the main window; only the napari canvas next to it is hidden (the viewer
+  itself still exists for napari plugins).
+* A window is minimal: the image, one slider per axis that is not on screen
+  (T, Z, Dataset, Base, ...), and a status line giving the calibrated cursor
+  position, the value under the cursor (per visible channel for a composite)
+  and the slider indices.  A scale bar appears when the pixel size is
+  calibrated.  A result with several view modes gets a mode selector.  The
+  **Home** button at the right of the status line (or the Home key with the
+  image selected) shows the whole image again after zooming and panning.
+* A window has **no contrast controls of its own**.  The image toolbar
+  (*Auto contrast*, *Brightness/Contrast…*, *Reset contrast*, the LUT
+  selector, *Channels…* and *Reset view*) acts on the **active window**, the
+  one you clicked last.  Clicking another window makes its result the current
+  one in the list.  Levels, LUT and channel visibility are stored on the result,
+  so it keeps its look in either display and when its window is reopened.
+* A composite (made by *Make composite*) is drawn as channels added together,
+  each with its own LUT; any other result with a channel axis gets a slider
+  for it.  Only the plane on screen is read, so large HDF5 and Zarr results
+  open without being loaded.
+* The **Window** menu (shown only in window mode) lists the open windows
+  (choosing one brings it forward) and offers **Tile** and **Cascade**, which
+  arrange them within the screen.
+* The windows are *tool windows* owned by the main ImSwitch window, which is
+  what keeps a click on the image toolbar from burying the image it acts on.
+  They therefore stay above **every** ImSwitch tab (ImControl as well as
+  ImProcess), cannot be minimized on their own, and do not appear in the Dock's
+  window list or the Windows taskbar.  They stay visible while you work in
+  another application such as Fiji.  This on-screen behaviour on macOS and
+  Windows has not been confirmed on a rig yet.
+
+Other layers
+------------
+
+A result's other display layers are drawn read-only over its image, on the same
+sliders: **labels** (a segmentation mask) as a semi-transparent layer with a
+distinct colour per label id, **points** as a scatter of the points that lie on
+the plane on screen, and **shapes** as outlines.  Layers that ask for the 3D
+canvas (the Poincaré sphere of a polarisation map) need the embedded viewer;
+the status line says so.
+
+Drawing ROIs in a window
+------------------------
+
+The **ROI manager**, **ROI stats** and **Profile** panels work on the active
+window: they measure its image, at the plane its sliders show, and follow you
+when you click another window.
+
+* **ROI manager.** Choose a shape and press **Draw**: *Rectangle*, *Ellipse*
+  and *Line* are drawn by dragging on the image, *Polygon* by clicking each
+  vertex and double-clicking to close it, *Points* by clicking.  The shape stays
+  editable (drag it, or its handles, to move or resize it) until you press
+  **Add Shape**.  The list, rename, delete, **Measure** (on the plane on
+  screen), the measurements, the sets and saving or loading ROIs (``.json``,
+  and ImageJ ``.roi`` with the optional ``imagej`` extra) behave as in the
+  embedded viewer.  The ROIs are outlined on the window they are measured on;
+  selecting a row turns its outline white, and clicking an outline (in a mode
+  that is not drawing) selects its row.
+* **ROI stats.** *Full image* or the *Rectangle ROI* you draw, on the plane on
+  screen.
+* **Profile.** *Line* (the intensity along a drawn line), *Rectangle* and
+  *Z profile*, on the plane on screen.
+* **Crop/Substack**, from the Image toolbar or from Tools.  The range table and
+  the *Crop from* ROI chooser work as with napari; only the yellow outline that
+  previews the crop on the image is not drawn.
+
+Inside these panels the controls that need the napari viewer stay visible but
+disabled, with the tooltip *Not yet supported with separate windows*: the ROI
+manager's **Freehand** shape, and Profile's layer chooser (a window has one
+image, so there is nothing to choose between).  While a drawing mode is on the
+left button draws; the middle button still pans, the right button and the wheel
+still zoom, and **Pan** in Profile (or *Full image* in ROI stats) hands the left
+button back to panning.
+
+Not yet supported
+-----------------
+
+These draw on or read the napari viewer's layers and are disabled in window
+mode, with the tooltip *Not yet supported with separate windows (Preferences →
+Image display)* on the panel, its dock title, its View-menu entry and its Tools
+action.  They work as before with the embedded viewer.
+
+* The panels **Segmentation** (preview), **PSF resolution**,
+  **Colocalization** and **Multicolor** (previews).
+* **Plugins → napari plugins** (sending a result to a napari plugin and
+  importing a napari layer).
+* RGB images and 3D layers cannot be measured or drawn with the ROI tools in a
+  window.  Localization (point cloud) results have no image window.
 
 Results list vs. napari layers
 ===============================
@@ -1379,6 +1498,45 @@ output stays pixel-aligned with the input, and sets the pixels outside to
 revision, it was restricted to.  PSF resolution and Colocalization take ROIs
 their own way (below).
 
+.. _improcess-processor-preview:
+
+Previewing a processor on one plane
+===================================
+
+The Filter, Threshold, Subtract background and Deconvolve (Richardson-Lucy)
+panels have a **Preview** / **Clear** / *Live* row under their settings, the
+same row as the Segmentation panel's.  **Preview** runs the processor on the
+plane the viewer shows now -- the current slider positions, so for a stack
+the slice on screen and for multi-channel data the channel on screen -- and
+draws the output over the image as a temporary layer named ``Preview:
+<processor>`` (``Preview: Filter``).  An image output is drawn opaque on top,
+so hiding the layer (its eye in the layer list) compares it with the
+original; a mask or labels output (Threshold) is drawn as a half-transparent
+overlay.  The status line says which plane was previewed.
+
+The preview is computed in the background: the window stays responsive, the
+status line says *Computing preview…*, and only the newest request is drawn.
+Nothing recomputes until **Preview** is pressed again, unless *Live* (off to
+start) is ticked: the preview then follows each change of a setting, the
+input or the plane, once you have stopped typing for a moment.  The preview
+layer is removed by **Clear** (which also turns *Live* off), when the
+selected result or the plane on screen changes, and when you run the
+processor for real.
+
+A preview is never a result: it is not added to the results list, cannot be
+saved, records no provenance and leaves the panel's settings as they were.
+It covers the whole plane (the *Region* chooser applies to runs only) and
+works on the Y-X view; for another view the status line says so.
+
+Which processors offer it: those whose output sits on the input's pixel grid
+and that work plane by plane, so the preview of a plane has the numbers a full
+run gives for that plane, and that are quick on one plane.  Denoise does not
+(it loads a neural network for every run, which is anything but quick), nor
+do the processors that change the grid (crop, resize, projection, channel
+operations) or combine several inputs.  A processor plugin opts in with one
+class attribute (see `What a plugin gets for free, and what it must
+declare`_).
+
 Segmentation panel
 ==================
 
@@ -1419,6 +1577,14 @@ follows each change of a setting, the slice or the layer, once you have
 stopped typing for a moment.  Without *Live*, changing the slice or the
 active layer removes the preview with a note instead of leaving it over the
 wrong image; **Clear** removes it (and turns *Live* off).
+
+The preview is computed in the background, on the plane shown when
+**Preview** was pressed (or *Live* asked again): the window stays responsive,
+the status line says *Computing preview…* until it is ready, and only the
+newest request is drawn. A preview for settings or a plane you have already
+moved on from is dropped rather than drawn; an error is shown in the status
+line.  The same row and the same background computation serve the processor
+panels' preview (:ref:`improcess-processor-preview`).
 
 Clicking **Segment** commits the final segmentation as a reconstruction-list
 result (not a floating napari layer), allowing you to save, reload, and
@@ -2467,14 +2633,19 @@ The SMLM parameter widget exposes:
   (Poisson Gaussian maximum-likelihood).
 * **Calibration → Pixel size**, which converts pixel coordinates to
   nanometres.  The default, *From the recording*, uses the recording's own
-  calibration; *Enter below* with **Pixel size (nm)** supplies a value.  An
-  offline run uses the recording's calibration whenever it has one, even over
-  an entered value (which is then only noted in the result's metadata); the
-  entered value applies when the recording has no calibration (with neither,
-  1 nm pixels are assumed), and is required when it is calibrated
-  differently along Y and X.
+  calibration; *Enter below* with **Pixel size (nm)** supplies a value, which
+  is used as entered (a pixel size written in a workflow step is too), the
+  recording's own being noted in the result's metadata
+  (``pixel_size_nm_file``).  Under the choice, **Pixel size used** shows the
+  value a run on the selected recording will localize with and where it comes
+  from (the recording's calibration, set by you, or assumed: a recording with
+  neither gets 1 nm pixels and ``pixel_size_assumed`` in the result's
+  metadata).  The panel and the run ask the same function
+  (``resolve_pixel_size_nm``).  A recording calibrated differently along Y
+  and X is refused unless a pixel size is entered.
 * **Rendering → Preview pixel size (nm)**, the bin size of the histogram the
-  localizations are first shown as (10 nm by default).  The result's own
+  localizations are first shown as (10 nm by default; your setting, not the
+  recording's).  The result's own
   payload is the table; this only sets how finely that first rendering bins
   it, and it holds one float per bin over the whole field.  The size you
   chose is kept through the filter, drift-correction and group processors, so
@@ -3329,6 +3500,16 @@ Beyond parameters, the checklist an author should walk through:
   ``preserves_grid = True`` says the output is
   pixel-aligned with its input, which is what lets ROIs and imported napari
   layers share its coordinate space.
+* **Preview is opt-in**: ``supports_preview = True`` (together with
+  ``preserves_grid = True``) gives the processor's panel the **Preview** /
+  **Clear** / *Live* row (:ref:`improcess-processor-preview`).  ``apply`` is
+  then also called with a 2-D result holding just the plane on screen (its
+  ``axis_labels`` are the plane's, usually ``["Y", "X"]``, with the scales
+  and unit of the input), on a worker thread, on a fresh instance of the
+  class, with a copy of the parameters; the first result it returns is
+  drawn over the image, and nothing is recorded.  Opt in only when one plane
+  gives the numbers a full run gives for that plane (the processor works
+  plane by plane, not over the stack) and is quick to compute.
 * **Custom result types**: never override ``save()`` — that is the protocol
   itself, and overriding it skips staging, the provenance companion and the
   receipt.  Set ``kind``, ``supported_formats``, and implement ``plan_save``
@@ -3498,6 +3679,28 @@ Optional, for what the declaration cannot say:
 ``required_attrs``
     Attribute keys the input must carry unless a parameter of that name
     gives the value.
+``params_from_attrs(self, data_obj, params, keys)`` (``reconstructors.base``)
+    For ``prepare_params``: fills each of ``keys`` from the input's
+    attributes when the user did not write it (MoNaLISA and the lattice
+    reconstructor take ``pixel_size_nm`` from a deskewed input this way). The
+    workflow runner hands ``prepare_params`` an ``ExplicitParams`` (a ``dict``
+    that also carries ``.explicit``, the keys the step wrote, including
+    controls and ``--set``): a written key always wins, even when it equals
+    the default. Without that information (a plain ``dict``, or a call that copied
+    the params first) the rule is the older one: a value equal to the
+    default counts as left out. The GUI never calls ``prepare_params``: its
+    parameter panel returns every value and the value on screen is used, so a
+    panel that has a parameter its input determines should show it itself in
+    ``load_from_attrs(attrs, data_obj)`` (shared lookup:
+    ``reconstructors.input_metadata.pixel_size_from_attrs``): follow each
+    selected input until the user types a value, keep the typed value, and say
+    which of the two is shown (``reconstructors.follow_input.FollowsInput`` holds
+    that state and the hint text). The MoNaLISA panels do this for the pixel
+    size, the SNOUTY panel for ``c_px``, ``dy``, ``cycles`` and
+    ``planes_in_cycle``, the SMLM panel shows its resolved pixel size, and
+    each plugin's ``prepare_params`` uses the same lookup
+    (``params_from_attrs(..., lookup=...)``), so a panel and a headless run agree. The ``prepare_params(data_obj, params)``
+    signature is unchanged.
 ``stack_results(results, match, *, loop_scales=None)``
     Builds the stacked result of a loop.  The default makes a generic image
     (or labels) result; override it to keep your own result class (SNOUTY
@@ -3765,6 +3968,7 @@ See also
 
 * :doc:`improcess-napari-plugins` — sending results to installed napari
   plugins (dock widgets and readers), and taking layers back
+* :doc:`improcess-fiji` — sending results to Fiji and importing its images
 * :doc:`improcess-workflows` — reconstructing and processing without the
   GUI: batch workflows, ports, saves, binding, replay
 * :doc:`imcontrol` — the ImControl module (hardware control)

@@ -7,6 +7,11 @@ Unreleased
 
 **New Features**
 
+- **One Stop for every panel, in two stages.** Every Stop in ImControl -- the scan panels' (Advanced, Base, MoNaLISA, Expert, the Simple cloaks, the TriggerScope raster), SimpleMoNaLISA's two STOPs, REC clicked while recording, the Tiling panel's -- is now one common Stop that stops whatever runs, whichever panel it is on. The first click is graceful: each activity finishes its unit so its data is valid -- a scan its frame, a scan timelapse its timepoint (scan and writer, file closed), tiling its tile, a camera timelapse the timepoint being captured -- and starts nothing further; the button says so (*Stopping after this timepoint… (click again to stop now)*) and stays clickable. The second click stops now, exactly as Stop did before (unfinished frame dropped, lasers off, scanners parked, files marked ``stopped_early``). Recordings without a unit (frames, time, until stop) and TriggerScope scans without a force stop stop the same on either click. A failed graceful stop escalates to the immediate one; a failed immediate stop keeps *Stop failed*, click to try again. Nothing can be started while a stop is pending; the refusal names what is being stopped. Scripts: ``api.imcontrol.stopAcquisition(now=False)`` and ``getStopState()``. Changed: one click on a scan panel's Stop used to drop the frame in progress; it now lets it finish (click twice for the old behaviour). See :ref:`common-stop`.
+- **ROI manager remembers its table layout.** The columns you hide and the widths you drag are kept with the ROI sets between sessions.
+- **ROI manager tooltips show the keyboard shortcuts.** Add Shape, Delete, Undo and Redo name their current key, including one you rebound.
+- **ImProcess Segmentation preview no longer stalls the window.** The preview is computed in the background on a snapshot of the plane on screen: the panel stays responsive, its status line says *Computing preview…* until the overlay appears, only the newest request is drawn (with *Live*, a result for settings or a plane you have already changed is dropped), and errors appear in the status line. See "Segmentation panel" in :doc:`improcess`.
+- **ImProcess processor panels: Preview on the plane on screen.** The Filter, Threshold, Subtract background and Deconvolve (Richardson-Lucy) panels get the Segmentation panel's **Preview** / **Clear** / *Live* row: Preview runs the processor in the background on the plane the viewer shows (the slice and, for multi-channel data, the channel on screen) and draws the output over the image as a temporary ``Preview: <processor>`` layer, an image you can hide to compare with the original or, for Threshold, a half-transparent overlay. It is never added to the results, never saved and records no provenance, and it goes away on Clear, when the result or the plane changes, and when the processor runs for real. *Live* (off to start) follows each change once typing pauses. A processor plugin opts in with ``supports_preview = True`` alongside ``preserves_grid = True``; the ``gaussian_blur.py`` example does. See "Previewing a processor on one plane" in :doc:`improcess`.
 - **ImProcess: Export figure.** *File → Export figure…* writes the displayed image, with its overlays (label masks, ROI outlines, points) and annotations, as SVG or PDF (image embedded pixel for pixel, text and shapes as vectors) or as PNG/TIFF at a chosen DPI; size as a printed width in mm or as output pixels per image pixel, whole image or current view, an automatic or fixed scale bar, channel names in their colours and a colour bar, with a live preview. Colours match the viewer (same LUT, limits, gamma and additive blending). See "Annotations and figure export" in :doc:`improcess`.
 - **ImProcess: Annotations panel.** *Tools → Visualization → Annotations* adds text, arrows, lines, rectangles, ellipses, freehand lines and placed scale bars to a result, in its physical units, on all planes or one plane, drawn and edited with napari's own Shapes tools, with a style bar, an item list (show/hide, plane, duplicate, reorder, delete), undo/redo and JSON save/load. Annotations are saved with the result in HDF5, Zarr and TIFF files and read back, never become ROIs, and are exported exactly by *Export figure*. See "Annotations and figure export" in :doc:`improcess`.
 - **ImProcess Segmentation panel: laid out for a narrow dock, with Live preview and opacity.** The panel fits a 320 px dock without sideways scrolling. Only the selected method's settings are shown (*Threshold* for Manual, *Block*/*Offset* for Local, *Seed gap* for Watershed), the clean-up steps sit in a collapsed *Clean-up* section whose header counts the ones that are on, labels are short with the detail in tooltips, and sizes carry a ``px`` suffix. **Preview**, **Clear**, a new *Live* box (re-preview after each change, once typing pauses) and **Segment** share one row; *Show* (Labels or Mask) sits beside a new *Opacity* control that restyles the overlay on screen. The histogram appears only with a preview, the status line gives the region count and threshold, and **Add N ROIs** / **Export** (one menu for CSV and JSON) say how many objects the last segmentation has and are greyed until there is one. See "Segmentation panel" in :doc:`improcess`.
@@ -29,6 +34,7 @@ Unreleased
   overview, finds the spots and runs the Scan panel's scan on every tile that
   has any. The Tiling controller gained ``isTilingRunning()`` and
   ``getLastTilingFolder()``, and its ``tiles.json`` names the XY stage.
+- **Hamamatsu cameras are chosen by model and serial number, and several of them reconnect together.** ``cameraModel`` and ``cameraSerialNumber`` select the physical camera whatever its place in the DCAM list (``cameraListIndex`` still works and is now optional). Hardware status shows how each camera was found, its list index, model and camera ID. With more than one real Hamamatsu camera, **Reconnect** asks first, then closes all of them, resets the shared DCAM session once and reopens each on its own camera even if the list order changed; settings are restored and acquisition stays stopped. Opened from a running ImSwitch, the Config Studio offers **Use detected identity** to fill in model and serial number from the connected camera. ``scripts/diagnostics/hamamatsu_cam_order.py`` lists the connected cameras. See :doc:`devices/detectors`.
 - **The ImProcess Graph panel exports its plot as a picture.** *Export image…* writes the plot as it is shown as a PNG (twice the size on screen) or as an SVG vector drawing.
 - **The Graph panel fits a 340 px dock, with a log axis and a white export.** Its toolbar is a row of icon buttons (names on hover) under the plot chooser instead of a 780 px row of text, and the Δx readout wraps below. New **log Y** puts the vertical axis on a logarithmic scale, and *Export on white* makes *Export image…* write a white background with dark axes and text, leaving the panel as it was.
 - **The Results table has icon buttons, Copy and a plot row that waits for data.** *Copy* (or Ctrl+C) puts the selected cells, or the whole table, on the clipboard as tab-separated text; *Save CSV…* and *Load CSV…* are icons beside the filter, the plot row (type, X, Y, plot) appears only once there is a table and wraps to two rows, and a click on a column header sorts numbers by value. The table fits a 340 px dock.
@@ -99,6 +105,40 @@ Unreleased
 
 **Behaviour Changes**
 
+- **SNOUTY takes camera pixel, scan step, cycles and planes from the input when a workflow does not
+  write them.**  A ``snouty`` or ``snouty-projections`` step that left out
+  ``c_px``, ``dy``, ``cycles`` or ``planes_in_cycle`` used the plugin
+  defaults (100 nm, 210 nm, 1, 1). It now takes what the recording declares,
+  exactly as the parameter panel shows it (``Detector:<name>:Camera pixel
+  size`` or ``Pixel size`` of the recording's own detector,
+  ``MS-RESOLFT_Scan:cycleStepSizeUm``, ``cycleSteps``, ``roSteps``, and the
+  resolved acquisition layout for cycles and planes), so a recording with a
+  camera pixel or scan step other than the defaults computes with its own.
+  Write the parameter in the step to pin it. With several detectors in the
+  file, the recording's own detector is used and none when it cannot be told
+  (the panel used to take the first one found).
+
+- **SMLM: a pixel size you write is used as written.**  A ``smlm-localizer``
+  step with ``pixel_size_nm`` set (or *Enter below* in a headless call) on a
+  recording that declares a different calibration used the recording's and
+  noted yours; it now uses yours and notes the recording's
+  (``pixel_size_nm_file``). A recording with no calibration and no pixel size
+  written still localizes in 1 nm pixels, now marked ``pixel_size_source:
+  assumed`` and ``pixel_size_assumed`` in the result's metadata.
+
+- **MoNaLISA takes the pixel size from the input when a workflow does not
+  write it.**  A workflow step that leaves out ``pixel_size_nm`` used the
+  77 nm default unless its input was a result carrying ``pixel_size_nm``. It
+  now uses the same lookup as the parameter panel: ``pixel_size_nm``, then
+  ``monalisa:camera_pixel_nm``, ``camera_pixel_nm``, ``ome:PhysicalSizeX``,
+  then the ``Detector:<name>:Pixel size`` of the recording's own detector, so
+  a recording whose camera pixel is not 77 nm computes with that pixel, where
+  it used 77. The value that ran is recorded as before. Write
+  ``pixel_size_nm`` in the step to pin it. ``element_size_um`` is not used (on
+  a scan-driven recording it is the scan step). The lattice reconstructor is
+  unchanged: it takes only a result's ``pixel_size_nm``, and 0 stays "from the
+  scan geometry".
+
 - **A reconstruction of a recording with extra named axes now runs once per index.** A reconstructor that declares what one call works on (SNOUTY: one ``(Z, Y, X)`` stack; MoNaLISA: one ``(frames, Y, X)`` scan) and is given a recording with further *declared* axes in front (T, C, a position) is called once per index and the outputs are stacked, instead of receiving the whole array in one call. This also holds for workflow files written before this release: the same schema-1 file can now give a stacked result where it gave one call before, with no change of schema version. ``params: {_iterate: false}`` on the step restores the single call. Recordings whose axes are only guessed from their rank are handed over whole, as before. See *Auto-indexing* in :doc:`improcess-workflows`.
 - **The Expert panel's Detectors tab decides what a detector records.** A binding was saved and read by nothing. A camera's binding -- the events it takes, its frames per step, its phases -- is now checked against its trigger line, step by step, before anything runs, and a disagreement refuses the program with the step and phase; the recording's layout and frame counts come from the binding. Point-detector bindings declare an image of whole steps; anything else is refused as not built. A detector without a binding is recorded as its line fires, as before. See :doc:`expert-scanning`.
 - **The Expert panel runs a program on the engine its devices are on** instead of always on ``scan.engine``: a pulse program for a laser on a Teensy runs on the Teensy beside an NI-DAQ, with no setup change. Devices on ``scan.engine`` and the engines wired to follow it run together; devices on engines that do not run together are refused, naming which device is on which engine; a program with no device on an engine runs on ``scan.engine``, which also stays the engine of the Advanced and SimplePointScan panels. **What this setup can scan…** says when a program runs on each engine. See :doc:`devices/scan_engines`.
@@ -125,6 +165,45 @@ Unreleased
 
 **Bug Fixes**
 
+- **ImProcess: the multidata button no longer sits alone in half a row.** With a reconstructor that only passes data on (View only), *Reconstruct current* is hidden and *Load multidata* was left in the right half of its row, opening a menu with a single entry. The button that is left now takes the whole row, is as tall as the buttons around it, and does its one action on a click.
+- **ImProcess panels no longer overwrite what you typed or keep another file's
+  value.**  The SNOUTY deskew panel overwrote a camera pixel, scan step, cycles
+  or planes value you had edited whenever another file was selected, and a
+  value the new file did not give kept the previous file's (a stale value
+  from another recording). An edited value now stays and is what runs; an
+  unedited one follows each selected file and returns to the default when the
+  file gives none. Each shows where it comes from (a marker in the label, the
+  tooltip, and *Use the file's values*). The SMLM panel now shows the pixel
+  size a run will use (**Pixel size used**), from the same function the run
+  calls.
+- **ImProcess workflows: a parameter written in the file always wins.**  A
+  MoNaLISA (or lattice) step that wrote ``pixel_size_nm: 77.0`` -- the
+  default -- was silently given the input's voxel size (200 nm after a
+  deskew), because a written value equal to the default could not be told from
+  one left out. The runner now tells the reconstructor which keys the step
+  wrote (including controls and ``--set``), and only a key left out is taken
+  from the input; replays write every recorded value and so reproduce the
+  run. In the GUI, the MoNaLISA
+  panel now shows the pixel size of the selected input (it stayed at the 77 nm
+  default for a result carrying ``pixel_size_nm`` and for a recording with a
+  ``Detector:<name>:Pixel size``), follows each selected input
+  until the user types one, keeps a typed value, says where the shown value comes
+  from, and shows the default as assumed when the input gives none; the lattice
+  panel follows a result's ``pixel_size_nm`` the same way. The walkthrough chain no
+  longer writes ``pixel_size_nm``.
+- **ImProcess workflows: command-line paths are relative to where you are.**
+  ``run WORKFLOW --input cell.h5`` looked for ``cell.h5`` next to the
+  workflow file. ``--input`` and ``--bind`` paths are now looked for in the
+  current directory, then in the ImProcess default data folder, then in the
+  ImControl Recordings folder (one ``note:`` line says where it was found; a
+  miss lists every place tried); paths in a ``--manifest`` CSV are looked for
+  in the CSV's folder first; only a ``path:`` written inside the workflow file
+  stays relative to it.
+- **ImProcess workflows: ``show-provenance`` names what a step looped over.**
+  The text output now ends an auto-indexed step with ``[looped over T=2]``
+  and a map or fold with ``[map over T=12]`` / ``[fold over T=12, carry
+  init=… next=…]``; ``--json`` already had it.
+- **ROI manager: the set chooser's count follows the ROIs.** The number in "ROIs (5)" was the ROIs stored in the set at the last save or switch, so it read 0 beside a full table; it now updates as ROIs are added, deleted, duplicated, undone or restored.
 - **ImProcess Segmentation: Preview shows its layer again.** Pressing **Preview** added the preview layer and removed it at once (napari makes a new layer the active one, and the panel took that for a change of view), so nothing appeared while the summary reported a threshold and a region count; in labels mode the summary showed ``Cannot select item that is not in list`` instead. The preview now stays until the slice or the active layer really changes, or **Hide preview** is pressed.
 - **ImProcess: a result carries the complete metadata of the recording it
   was made from.**  A saved result had the pixel size, axes and the
@@ -145,6 +224,9 @@ Unreleased
   older ImSwitch reads the new files, but refuses one whose provenance
   exceeds its 8 MiB limit (a recording with attributes of millions of
   values).  See :ref:`improcess-saved-result-contents`.
+
+- **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
+- **A Hamamatsu camera opened by its list index because its configured serial number was not found now says so loudly, and the file records which camera it was.** The fallback to ``cameraListIndex`` is kept (at start-up, on reconnect and in the shared reconnect of several cameras), but it can open a different physical camera than the setup describes, with its frames recorded under this detector's name. Each such detector now logs one ``WARNING`` naming the serial (and model) asked for, the camera opened instead (list index, model, serial as the driver reports them) and what to do; or, when the driver reports no camera IDs, that the serial could not be checked. Hardware status and the start-up notice list it as *connected, with a warning* (the detector stays usable; it is not a mock). The recording metadata gains ``Detector:<name>:Camera serial`` (and ``Camera list index``) for the camera actually opened, plus ``Configured serial`` and ``Serial mismatch`` when the setup names a serial number. See :doc:`devices/detectors` and :doc:`Hdf5datafile`.
 
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)

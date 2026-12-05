@@ -12,9 +12,9 @@ The panel reads top to bottom, in the order the work happens:
    collapsed.
 2. **Beads**: Preview detects, fits and selects the beads without publishing
    anything and marks every candidate in the viewer (green = used, other
-   colours = why not). It runs on the controller's thread like a fit
-   (sigPreviewRequested -> previewFinished), so the window stays alive and
-   Cancel works. The histogram's shaded range is the lateral FWHM
+   colours = why not). It runs on the controller's preview thread
+   (sigPreviewRequested -> previewFinished, the mechanism the Segmentation
+   and processor panels share), so the window stays alive and Cancel works. The histogram's shaded range is the lateral FWHM
    selection: dragging it (or editing the bounds) re-selects live, no
    refitting. Fit then publishes the measurement with that selection.
 3. **Result** (a measurement is selected, e.g. right after a fit): the
@@ -160,6 +160,9 @@ class PSFResolutionWidget(QtWidgets.QWidget):
     sigPreviewRequested = QtCore.Signal(object, object, dict)
     """``(processor, inputs, params)``: run this, then call ``previewFinished``
     with the outcome instead of publishing it."""
+    #: The bead preview is the slow first half of a fit: while it computes the
+    #: panel shows a run's state (Run off, Cancel on) and Cancel stops it.
+    previewUsesRunState = True
 
     def __init__(self, napariViewer, roiManagerWidget=None, *args, **kwargs):
         super().__init__(*args, **kwargs)

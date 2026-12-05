@@ -30,16 +30,20 @@ class ScanCloakView(QtWidgets.QWidget):
     sigStopClicked = QtCore.Signal()
     sigLiveToggled = QtCore.Signal(bool)
 
+    _STOP_TOOLTIP = ('Stop the scan after its current frame. Click again to stop now: '
+                     'the unfinished frame is dropped.')
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._running = False
+        self._stopState = ('idle', '')
         self.liveBox = QtWidgets.QCheckBox('Live')
         self.liveBox.setToolTip('Repeat the scan until Stop.')
         self.liveBox.toggled.connect(self.sigLiveToggled)
         self.startButton = QtWidgets.QPushButton('Start')
         self.startButton.clicked.connect(self.sigStartClicked)
         self.stopButton = QtWidgets.QPushButton('Stop')
-        self.stopButton.setToolTip('Stop the scan now: its unfinished frame is dropped.')
+        self.stopButton.setToolTip(self._STOP_TOOLTIP)
         self.stopButton.setEnabled(False)
         self.stopButton.clicked.connect(self.sigStopClicked)
         self.runRow = QtWidgets.QHBoxLayout()
@@ -103,6 +107,36 @@ class ScanCloakView(QtWidgets.QWidget):
 
     def _runningChanged(self, running: bool):
         """For a cloak's controls that must not change during a run."""
+
+    def setStopState(self, state, message=''):
+        """The common Stop on this page's Stop button, as the backend
+        panel shows it (``ScanWidgetBase.setStopState``)."""
+        self._stopState = (state, message)
+        self._applyStopState(self.stopButton)
+
+    def _applyStopState(self, button):
+        state, message = self._stopState
+        if button.property('idleText') is None:
+            # What the button says when no stop is pending, kept the first
+            # time it is changed (a cloak may have renamed it, e.g. STOP).
+            button.setProperty('idleText', button.text())
+            button.setProperty('idleTip', button.toolTip())
+        if state == 'graceful':
+            button.setText(message or 'Stopping after this frame\u2026 (click again to stop now)')
+            button.setToolTip('The scan stops when its current unit is complete. '
+                              'Click again to stop it now.')
+            button.setEnabled(True)
+        elif state == 'stopping':
+            button.setText('Stopping\u2026')
+            button.setEnabled(False)
+        elif state == 'failed':
+            button.setText('Stop failed')
+            button.setToolTip(f'Stop failed ({message}); see the log. Click to try again.'
+                              if message else 'Stop failed; see the log. Click to try again.')
+            button.setEnabled(True)
+        else:
+            button.setText(button.property('idleText'))
+            button.setToolTip(button.property('idleTip'))
 
     def showProgress(self, fraction, text: str):
         """The running scan's progress; ``fraction`` None means unknown."""
@@ -172,8 +206,20 @@ class ScanCloakPanel(Widget):
         def setScanButtonChecked(checked):
             backendSetScanButtonChecked(checked)
             self.view.setRunning(bool(checked))
+            # A run starting or ending ends whatever its Stop was saying.
+            if self.view._stopState[0] != 'idle':
+                self.view.setStopState('idle')
 
         self.backend.setScanButtonChecked = setScanButtonChecked
+
+        # ...and what its Stop is doing (the common Stop's stages).
+        backendSetStopState = getattr(self.backend, 'setStopState', None)
+        if callable(backendSetStopState):
+            def setStopState(state, message=''):
+                backendSetStopState(state, message)
+                self.view.setStopState(state, message)
+
+            self.backend.setStopState = setStopState
 
         # ...and its progress bar, when the backend has one. The simple page
         # always shows it; the backend's own box for it is an Advanced one.

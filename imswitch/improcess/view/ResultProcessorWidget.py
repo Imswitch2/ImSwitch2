@@ -1,9 +1,31 @@
-"""Generic panel for applying result-based ImProcess processors."""
+"""Generic panel for applying result-based ImProcess processors.
+
+A processor that opts in (``supports_preview = True`` with ``preserves_grid =
+True``) also gets the **Preview** / **Clear** / *Live* row the Segmentation
+panel has: Preview runs the processor on the plane the viewer shows, in the
+background (the shared ``sigPreviewRequested`` path), and draws the output as
+a temporary ``Preview: <processor>`` layer over the image.
+"""
 
 import weakref
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.improcess.analysis.preview_plane import (
+    can_preview,
+    displayed_plane,
+    find_display_layer,
+    preview_instance,
+    preview_plane_data,
+)
+from imswitch.improcess.processors.execution import execute_preview
+from imswitch.improcess.view.preview_controls import (
+    COMPUTING_PREVIEW_TEXT,
+    PREVIEW_CLEARED_TEXT,
+    VIEW_CHANGED_TEXT,
+    PreviewControls,
+)
+from imswitch.improcess.view.processor_preview import PREVIEW_LAYER_NAME_FORMAT, PreviewLayer
 from imswitch.improcess.view.ResultInputList import ResultInputListWidget
 from imswitch.improcess.view.runstate import RunState
 
@@ -34,10 +56,25 @@ class ResultProcessorWidget(QtWidgets.QWidget):
 
     sigCancelRequested = QtCore.Signal()
     """**Cancel** was pressed while a run was going."""
+    sigPreviewRequested = QtCore.Signal(object, object, dict)
+    """``(processor, [plane], params)``: compute this preview off the GUI
+    thread, then call ``previewFinished(outcome)``; only the newest is answered."""
+    sigPreviewCancelRequested = QtCore.Signal()
+    """The outstanding preview is no longer wanted."""
 
-    def __init__(self, processor, parent=None):
+    def __init__(self, processor, parent=None, napariViewer=None):
         super().__init__(parent)
         self.processor = processor
+        self._viewer = None
+        self._dimsConnected = False
+        #: The preview asked for and not answered yet, and the one on screen.
+        self._pendingPreview = None
+        self._shownPreview = None
+        #: A controller computes previews in the background; otherwise inline.
+        self._previewInBackground = False
+        #: True while the panel adds or removes its own preview layer, so that
+        #: is not taken for "the view changed".
+        self._changingOwnLayers = False
         self._currentResult = None
         self._allResults = []
         self._selectedResults = []
@@ -127,6 +164,27 @@ class ResultProcessorWidget(QtWidgets.QWidget):
             layout.addLayout(roiForm)
             self._refreshROIChoices()
 
+        # Preview (P-V): offered only to processors that opted in and keep the
+        # pixel grid, so the output of one plane can be drawn over that plane.
+        self.previewControls = None
+        self.previewButton = self.previewClearButton = self.liveCheck = None
+        if can_preview(processor)[0]:
+            self.previewControls = PreviewControls(
+                self,
+                preview_tooltip=(
+                    f"Run {processor.name} on the plane on screen with these settings and "
+                    "show the output over the image. Nothing is added to the results. "
+                    "Nothing recomputes until this is pressed again, unless Live is on."
+                ),
+            )
+            self.previewButton = self.previewControls.previewButton
+            self.previewClearButton = self.previewControls.clearButton
+            self.liveCheck = self.previewControls.liveCheck
+            self.previewControls.sigPreview.connect(self.preview)
+            self.previewControls.sigClear.connect(self.clearPreview)
+            layout.addLayout(self.previewControls.row())
+            self._connectParameterChanges()
+
         layout.addWidget(self.statusLabel)
         layout.addWidget(self.runButton)
         self._runState = RunState(self.runButton, layout, self.sigCancelRequested.emit)
@@ -144,6 +202,9 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         runStateChanged = getattr(self.paramWidget, "sigRunStateChanged", None)
         if callable(getattr(runStateChanged, "connect", None)):
             runStateChanged.connect(self.refreshRunState)
+
+        if napariViewer is not None:
+            self.setNapariViewer(napariViewer)
 
     def _runLabel(self) -> str:
         """What the Run button says: the widget's word for it, else the processor's."""
@@ -166,6 +227,8 @@ class ResultProcessorWidget(QtWidgets.QWidget):
     # -- inputs -----------------------------------------------------------
 
     def setCurrentResult(self, result) -> None:
+        # A preview describes the previous result's plane, not this one's.
+        self._invalidatePreview()
         self._currentResult = result
         self._retargetParamWidget(result)
         if self.isMultiInput():
@@ -286,8 +349,28 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         Late-bound and optional: both panels are runtime-loaded, in either
         order, and a processor must still run without one.
         """
+        previous = getattr(self, "_roiManagerWidget", None)
         self._roiManagerWidget = panel
         self._refreshROIChoices()
+        self._refreshParamROIs()
+        if panel is previous:
+            return      # wired again by a later panel opening; already listening
+        # A region drawn after this panel opened is a region the person expects
+        # to find here. The manager's state signal is debounced, which is soon
+        # enough for a list the person looks at next.
+        changed = getattr(panel, "sigStateChanged", None)
+        if changed is not None:
+            changed.connect(self._roiSetChanged)
+
+    def _roiSetChanged(self) -> None:
+        self._refreshROIChoices()
+        self._refreshParamROIs()
+
+    def _refreshParamROIs(self) -> None:
+        """Re-offer the manager's ROIs to a parameter widget that lists them."""
+        setter = getattr(self.paramWidget, "setROIs", None)
+        if callable(setter):
+            setter(self._visibleROIs())
 
     def _retargetParamWidget(self, result) -> None:
         """Tell a parameter widget which result it is now editing.
@@ -408,6 +491,219 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         else:
             self._refreshSingleInput(self.inputCombo.count() > 0)
 
+    # -- preview (P-V) ----------------------------------------------------
+
+    def supportsPreview(self) -> bool:
+        return self.previewControls is not None
+
+    def setNapariViewer(self, viewer) -> None:
+        """The viewer whose plane on screen a preview computes on and is drawn in."""
+        self._disconnectViewer()
+        self._viewer = viewer
+        if viewer is None or not self.supportsPreview():
+            return
+        try:
+            viewer.dims.events.current_step.connect(self._onDimsChanged)
+            self._dimsConnected = True
+        except Exception:
+            self._dimsConnected = False
+
+    def setPreviewInBackground(self, on: bool) -> None:
+        """A controller computes this panel's previews off the GUI thread."""
+        self._previewInBackground = bool(on)
+
+    def isPreviewPending(self) -> bool:
+        return self._pendingPreview is not None
+
+    def previewLayer(self):
+        """The preview layer on screen, or None."""
+        return self._previewLayer().layer() if self._viewer is not None else None
+
+    def preview(self) -> None:
+        """**Preview**: run the processor on the plane on screen, show the output.
+
+        The plane is the one the sliders show now (for multi-channel data, the
+        channel on screen), copied on the GUI thread; the run happens off it
+        when a controller is attached. Nothing reaches the results list, no
+        provenance is written and the panel's processor is not touched (a
+        fresh instance runs). The *Region* chooser does not apply: the
+        preview covers the whole plane.
+        """
+        if not self.supportsPreview():
+            return
+        if self._viewer is None:
+            self.setStatusText("Preview needs the image viewer.")
+            return
+        choice = self.selectedInputChoice()
+        source = getattr(choice, "result", None)
+        if source is None:
+            self.setStatusText("Choose a result input to preview.")
+            return
+        layer = find_display_layer(self._viewer, source, exclude_names=(self._previewLayerName(),))
+        if layer is None:
+            self.setStatusText("Show the input in the viewer to preview it.")
+            return
+        try:
+            snapshot = displayed_plane(source, layer, self._viewer.dims.current_step)
+        except ValueError as exc:
+            self.setStatusText(str(exc))
+            return
+        ok, reason = _check_inputs(self.processor, [snapshot.result])
+        if not ok:
+            self.setStatusText(reason or f"{self.processor.name} does not apply to one plane.")
+            return
+        params = self.parameterValues()
+        from imswitch.improcess.analysis.roi_restriction import ROI_PARAM
+
+        params.pop(ROI_PARAM, None)
+        job = preview_instance(self.processor)
+        self._pendingPreview = (snapshot, layer, job)
+        if self._previewInBackground:
+            self.setStatusText(COMPUTING_PREVIEW_TEXT)
+            self.sigPreviewRequested.emit(job, [snapshot.result], params)
+            return
+        self.previewFinished(execute_preview(job, [snapshot.result], params, None))
+
+    def previewFinished(self, outcome) -> None:
+        """The answer to the newest ``sigPreviewRequested``: draw it on the GUI thread."""
+        pending, self._pendingPreview = self._pendingPreview, None
+        if pending is None:
+            return  # dropped: the view, the result or the settings moved on
+        snapshot, layer, job = pending
+        if outcome.cancelled:
+            self.setStatusText("Preview cancelled.")
+            return
+        if outcome.failures:
+            self.setStatusText(f"Preview failed: {outcome.failures[0][1]}")
+            return
+        if not outcome.results:
+            self.setStatusText("The preview produced nothing.")
+            return
+        output = outcome.results[0]
+        try:
+            data = preview_plane_data(output, snapshot)
+        except ValueError as exc:
+            self.setStatusText(str(exc))
+            return
+        labels = _is_labels(output, job)
+        colormap = None
+        try:
+            colormap = layer.colormap.name
+        except Exception:
+            colormap = None
+        self._changingOwnLayers = True
+        try:
+            self._previewLayer().show(
+                data,
+                labels=labels,
+                scale=snapshot.scale,
+                translate=snapshot.translate,
+                colormap=colormap,
+                metadata={"preview_of": getattr(self.processor, "id", ""), **snapshot.metadata},
+            )
+        finally:
+            self._changingOwnLayers = False
+        self._shownPreview = snapshot
+        where = snapshot.describe()
+        of = f" of {where}" if where else ""
+        if labels:
+            self.setStatusText(f"Preview{of} shown as an overlay. Not saved.")
+        else:
+            self.setStatusText(f"Preview{of} shown over the image; hide its layer to compare. Not saved.")
+
+    def clearPreview(self) -> None:
+        """**Clear**: remove the preview and stop *Live* from bringing it back."""
+        if self.previewControls is not None and self.liveCheck.isChecked():
+            self.liveCheck.setChecked(False)
+        self._removePreview()
+        self.setStatusText(PREVIEW_CLEARED_TEXT)
+
+    def closeEvent(self, event) -> None:
+        # A closed panel must not leave a preview computing, or drawn, for nobody.
+        self._removePreview()
+        if self.previewControls is not None:
+            self.previewControls.liveTimer.stop()
+        super().closeEvent(event)
+
+    def _previewLayerName(self) -> str:
+        return PREVIEW_LAYER_NAME_FORMAT.format(name=getattr(self.processor, "name", "processor"))
+
+    def _previewLayer(self) -> PreviewLayer:
+        return PreviewLayer(self._viewer, self._previewLayerName())
+
+    def _removePreview(self) -> bool:
+        """Drop a pending preview and remove the one on screen; whether there was one."""
+        had = self._pendingPreview is not None or self._shownPreview is not None
+        if self._pendingPreview is not None:
+            self._pendingPreview = None
+            if self._previewInBackground:
+                self.sigPreviewCancelRequested.emit()
+        self._shownPreview = None
+        if self._viewer is not None and self.supportsPreview():
+            self._changingOwnLayers = True
+            try:
+                had = self._previewLayer().remove() or had
+            finally:
+                self._changingOwnLayers = False
+        return had
+
+    def _invalidatePreview(self) -> None:
+        """The plane or the result changed: a preview of the old one must go."""
+        if not self.supportsPreview():
+            return
+        if self._removePreview():
+            self.setStatusText(VIEW_CHANGED_TEXT)
+        self._scheduleLivePreview()
+
+    def _onDimsChanged(self, _event=None) -> None:
+        if self._changingOwnLayers:
+            return
+        shown = self._pendingPreview[0] if self._pendingPreview is not None else self._shownPreview
+        if shown is not None:
+            try:
+                step = tuple(int(value) for value in self._viewer.dims.current_step)
+            except Exception:
+                step = ()
+            if step == tuple(shown.step):
+                return  # napari re-announced the same plane
+            self._invalidatePreview()
+            return
+        self._scheduleLivePreview()
+
+    def _scheduleLivePreview(self, *_args) -> None:
+        if self.previewControls is not None:
+            self.previewControls.scheduleLive()
+
+    def _connectParameterChanges(self) -> None:
+        """*Live* follows every edit in the parameter widget and the input choice.
+
+        Generic, so a drop-in plugin's widget needs nothing extra: the change
+        signal of each spin box, combo box, check box and line edit inside it.
+        A widget that knows better declares ``sigParamsChanged``.
+        """
+        declared = getattr(self.paramWidget, "sigParamsChanged", None)
+        if callable(getattr(declared, "connect", None)):
+            declared.connect(self._scheduleLivePreview)
+        children = self.paramWidget.findChildren(QtWidgets.QWidget) if self.paramWidget is not None else []
+        for child in children:
+            for signal_name in _change_signals_for(child):
+                signal = getattr(child, signal_name, None)
+                if callable(getattr(signal, "connect", None)):
+                    signal.connect(self._scheduleLivePreview)
+        if self.inputCombo is not None:
+            self.inputCombo.currentIndexChanged.connect(self._inputChoiceChanged)
+
+    def _inputChoiceChanged(self, _index: int) -> None:
+        self._invalidatePreview()
+
+    def _disconnectViewer(self) -> None:
+        if self._viewer is not None and self._dimsConnected:
+            try:
+                self._viewer.dims.events.current_step.disconnect(self._onDimsChanged)
+            except Exception:
+                pass
+        self._dimsConnected = False
+
     # -- internals --------------------------------------------------------
 
     def _scopeChanged(self, _index: int) -> None:
@@ -456,7 +752,34 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         if not ok:
             self.setStatusText(reason)
             return
+        # Running for real replaces the preview with the result itself.
+        self._removePreview()
         self.sigRunRequested.emit(inputs, self.parameterValues())
+
+
+def _change_signals_for(widget) -> tuple:
+    """The change signal names of ``widget``'s editor kind, or ``()``."""
+    if isinstance(widget, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
+        names = ("valueChanged",)
+    elif isinstance(widget, QtWidgets.QComboBox):
+        names = ("currentIndexChanged",)
+    elif isinstance(widget, QtWidgets.QAbstractButton) and widget.isCheckable():
+        names = ("toggled",)
+    elif isinstance(widget, QtWidgets.QLineEdit):
+        names = ("textChanged",)
+    elif isinstance(widget, QtWidgets.QAbstractSlider):
+        names = ("valueChanged",)
+    else:
+        names = ()
+    return names
+
+
+def _is_labels(output, processor) -> bool:
+    """Whether a preview's output is a mask or labels (an overlay), not an image."""
+    kind = str(getattr(output, "kind", "") or "")
+    if kind:
+        return kind == "labels"
+    return str(getattr(processor, "output_kind", "") or "") == "labels"
 
 
 def _results_of(entries) -> list:

@@ -1079,8 +1079,9 @@ class ScanWidgetExpert(SuperScanWidget):
         # the scan panels' own Stop (SuperScanWidget), as this panel words it
         self.stopButton.setObjectName('expertStop')
         self.stopButton.setToolTip(
-            'Stop the run: on the NI-DAQ now (the scanners return to where it started), '
-            'on a step engine at its next step.')
+            'Stop the run after its current scan; click again to stop now: on the NI-DAQ '
+            'at once (the scanners return to where it started), on a step engine at its '
+            'next step.')
         self.loadScanBtn.setText('Open…')
         self.saveScanBtn.setText('Save…')
         self.scanProgressBar = QtWidgets.QProgressBar()

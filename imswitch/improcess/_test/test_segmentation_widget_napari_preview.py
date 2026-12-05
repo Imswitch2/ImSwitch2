@@ -5,6 +5,10 @@ they could not see this: napari makes a freshly added layer the active one,
 the panel listens for active-layer changes to drop a stale preview, and so
 pressing Preview removed the very layer it had just added. The summary still
 read as if a preview were on screen.
+
+Each test runs twice: with the panel computing its preview inline (no
+controller), and with a ``ResultProcessorController`` computing it on a worker
+thread, where the layer is added when the result comes back.
 """
 
 import os
@@ -39,66 +43,6 @@ def _names(viewer):
     return [layer.name for layer in viewer.layers]
 
 
-@pytest.fixture
-def panel(qtbot):
-    viewer = ViewerModel()
-    viewer.add_image(_two_spots(), name="spots")
-    widget = SegmentationWidget(viewer)
-    qtbot.addWidget(widget)
-    return viewer, widget
-
-
-def test_preview_layer_stays_in_the_viewer(panel):
-    viewer, widget = panel
-    widget.previewButton.click()
-    assert LABELS_PREVIEW in _names(viewer)
-    labels = viewer.layers[LABELS_PREVIEW].data
-    assert int(labels.max()) == 2
-    assert "Preview: 2 region(s)" in widget.summaryLabel.text()
-
-
-def test_preview_keeps_the_source_layer_active(panel):
-    viewer, widget = panel
-    widget.previewButton.click()
-    assert viewer.layers.selection.active.name == "spots"
-
-
-def test_mask_preview_layer_stays_in_the_viewer(panel):
-    viewer, widget = panel
-    widget.previewModeCombo.setCurrentIndex(1)
-    widget.previewButton.click()
-    assert MASK_PREVIEW in _names(viewer)
-    assert LABELS_PREVIEW not in _names(viewer)
-
-
-def test_a_second_preview_updates_the_same_layer(panel):
-    viewer, widget = panel
-    widget.previewButton.click()
-    widget.previewButton.click()
-    assert _names(viewer).count(LABELS_PREVIEW) == 1
-
-
-def test_selecting_another_layer_still_drops_the_preview(panel):
-    viewer, widget = panel
-    widget.previewButton.click()
-    other = viewer.add_image(_two_spots(), name="other")
-    viewer.layers.selection.active = other
-    assert LABELS_PREVIEW not in _names(viewer)
-    assert MASK_PREVIEW not in _names(viewer)
-
-
-def test_preview_of_one_plane_of_a_stack(qtbot):
-    viewer = ViewerModel()
-    viewer.add_image(_two_spots((3, 64, 64)), name="stack")
-    widget = SegmentationWidget(viewer)
-    qtbot.addWidget(widget)
-    widget.previewButton.click()
-    assert LABELS_PREVIEW in _names(viewer)
-    # Moving to another plane makes the preview describe the wrong image.
-    viewer.dims.set_current_step(0, 2)
-    assert LABELS_PREVIEW not in _names(viewer)
-
-
 class _Signal:
     def __init__(self):
         self._slots = []
@@ -126,8 +70,97 @@ class _Comm:
         return []
 
 
-def test_segment_publishes_through_the_controller(qtbot, panel):
+#: Generous: a preview of a 64 x 64 frame takes milliseconds.
+PREVIEW_TIMEOUT_MS = 10000
+
+
+def _make_panel(qtbot, viewer, mode):
+    widget = SegmentationWidget(viewer)
+    qtbot.addWidget(widget)
+    controller = None
+    if mode == "background":
+        controller = ResultProcessorController(
+            commChannel=_Comm(), widget=widget, factory=None, moduleCommChannel=None
+        )
+    return widget, controller
+
+
+def _preview(qtbot, widget):
+    """Press Preview and wait for its answer (immediate when inline)."""
+    widget.previewButton.click()
+    qtbot.waitUntil(lambda: not widget.isPreviewPending(), timeout=PREVIEW_TIMEOUT_MS)
+
+
+@pytest.fixture(params=["inline", "background"])
+def panel(qtbot, request):
+    viewer = ViewerModel()
+    viewer.add_image(_two_spots(), name="spots")
+    widget, controller = _make_panel(qtbot, viewer, request.param)
+    yield viewer, widget
+    if controller is not None:
+        assert controller.shutdown(3000)
+
+
+def test_preview_layer_stays_in_the_viewer(qtbot, panel):
     viewer, widget = panel
+    _preview(qtbot, widget)
+    assert LABELS_PREVIEW in _names(viewer)
+    labels = viewer.layers[LABELS_PREVIEW].data
+    assert int(labels.max()) == 2
+    assert "Preview: 2 region(s)" in widget.summaryLabel.text()
+
+
+def test_preview_keeps_the_source_layer_active(qtbot, panel):
+    viewer, widget = panel
+    _preview(qtbot, widget)
+    assert viewer.layers.selection.active.name == "spots"
+
+
+def test_mask_preview_layer_stays_in_the_viewer(qtbot, panel):
+    viewer, widget = panel
+    widget.previewModeCombo.setCurrentIndex(1)
+    _preview(qtbot, widget)
+    assert MASK_PREVIEW in _names(viewer)
+    assert LABELS_PREVIEW not in _names(viewer)
+
+
+def test_a_second_preview_updates_the_same_layer(qtbot, panel):
+    viewer, widget = panel
+    _preview(qtbot, widget)
+    _preview(qtbot, widget)
+    assert _names(viewer).count(LABELS_PREVIEW) == 1
+
+
+def test_selecting_another_layer_still_drops_the_preview(qtbot, panel):
+    viewer, widget = panel
+    _preview(qtbot, widget)
+    other = viewer.add_image(_two_spots(), name="other")
+    viewer.layers.selection.active = other
+    assert LABELS_PREVIEW not in _names(viewer)
+    assert MASK_PREVIEW not in _names(viewer)
+
+
+@pytest.mark.parametrize("mode", ["inline", "background"])
+def test_preview_of_one_plane_of_a_stack(qtbot, mode):
+    viewer = ViewerModel()
+    viewer.add_image(_two_spots((3, 64, 64)), name="stack")
+    widget, controller = _make_panel(qtbot, viewer, mode)
+    try:
+        _preview(qtbot, widget)
+        assert LABELS_PREVIEW in _names(viewer)
+        # Moving to another plane makes the preview describe the wrong image.
+        viewer.dims.set_current_step(0, 2)
+        assert LABELS_PREVIEW not in _names(viewer)
+    finally:
+        if controller is not None:
+            assert controller.shutdown(3000)
+
+
+def test_segment_publishes_through_the_controller(qtbot):
+    viewer = ViewerModel()
+    viewer.add_image(_two_spots(), name="spots")
+    widget = SegmentationWidget(viewer)
+    qtbot.addWidget(widget)
     comm = _Comm()
     controller = ResultProcessorController(
         commChannel=comm, widget=widget, factory=None, moduleCommChannel=None
@@ -135,7 +168,7 @@ def test_segment_publishes_through_the_controller(qtbot, panel):
     try:
         result = ArrayProcessingResult("spots", _two_spots(), ["Y", "X"])
         comm.sigCurrentResultChanged.emit(result)
-        widget.previewButton.click()
+        _preview(qtbot, widget)
         assert LABELS_PREVIEW in _names(viewer)
         assert widget.runButton.isEnabled()
         widget.runButton.click()

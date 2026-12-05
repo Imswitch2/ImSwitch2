@@ -10,6 +10,7 @@ from imswitch.improcess.model.param_spec import ParamField
 from imswitch.improcess.reconstructors.base import Reconstructor
 from ._pipeline import load_restack_deskew_timelapse
 from .params_widget import SnoutyParamsWidget
+from .metadata import snouty_prepare_params
 from .result import SnoutyResult
 
 if TYPE_CHECKING:
@@ -143,6 +144,11 @@ class SnoutyReconstructor(Reconstructor):
             stacked.attrs = common_attrs(results)
             return stacked
         return super().stack_results(results, match, loop_scales=loop_scales)
+
+    def prepare_params(self, data_obj, params: dict | None) -> dict:
+        """The camera pixel, scan step, cycles and planes the input declares,
+        for the parameters the step did not write (what the panel shows)."""
+        return snouty_prepare_params(self, data_obj, params)
 
     def make_param_widget(self, parent: QtWidgets.QWidget) -> QtWidgets.QWidget:
         """Create and return the SNOUTY parameter widget."""

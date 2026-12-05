@@ -222,6 +222,13 @@ def measured(probe=None):
         probe.stop()
 
 
+def stop_now(button):
+    """Stop now from a panel: the common Stop's first click asks for a stop
+    after the current frame, the second stops now (docs/gui.rst, "Stop")."""
+    button.click()
+    button.click()
+
+
 def wait_until(predicate, timeoutS):
     deadline = time.monotonic() + timeoutS
     while not predicate() and time.monotonic() < deadline:

@@ -18,7 +18,8 @@ steps:
     params:
       device: CPU
       preset: Fast
-      pixel_size_nm: 77.0
+      # No pixel_size_nm: left out, MoNaLISA takes it from its input, the deskewed
+      # volume (200 nm here). Written here, a value is used exactly as written.
       localization_mode: Manual
       manual_offset_x_px: 3.0
       manual_offset_y_px: 3.0

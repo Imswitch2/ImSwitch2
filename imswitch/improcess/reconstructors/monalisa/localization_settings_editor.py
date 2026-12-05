@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
-from .localization_settings import DEFAULT_LOCALIZATION_SETTINGS, LocalizationSettings, PeriodPrior
+from .localization_settings import (
+    DEFAULT_LOCALIZATION_SETTINGS,
+    DETECTION_LABELS,
+    DETECTIONS,
+    LocalizationSettings,
+    PeriodPrior,
+)
 
 
 class LocalizationSettingsEditor(QtWidgets.QGroupBox):
@@ -13,6 +19,17 @@ class LocalizationSettingsEditor(QtWidgets.QGroupBox):
     def __init__(self, settings: LocalizationSettings, parent=None):
         super().__init__("Automatic localization", parent)
         self._defaults = DEFAULT_LOCALIZATION_SETTINGS
+
+        self.detection = QtWidgets.QComboBox()
+        for key in DETECTIONS:
+            self.detection.addItem(DETECTION_LABELS[key], key)
+        self.detection.setToolTip(
+            "General reads any lattice (rotated, sheared, staggered, hexagonal) "
+            "from the 2D spectrum. Fast assumes a rectangular grid along the "
+            "camera axes, reads it from two 1D projections in a fraction of the "
+            "time, and falls back to General when the pattern is tilted or "
+            "staggered."
+        )
 
         self.usePrior = QtWidgets.QCheckBox("Use expected period")
         self.periodX = QtWidgets.QDoubleSpinBox()
@@ -41,6 +58,7 @@ class LocalizationSettingsEditor(QtWidgets.QGroupBox):
         self.significance.setDecimals(2)
 
         form = QtWidgets.QFormLayout()
+        form.addRow("Detection", self.detection)
         form.addRow(self.usePrior)
         form.addRow("Expected period X", self.periodX)
         form.addRow("Expected period Y", self.periodY)
@@ -70,6 +88,8 @@ class LocalizationSettingsEditor(QtWidgets.QGroupBox):
 
     def _load(self, settings: LocalizationSettings) -> None:
         prior = settings.period_prior
+        index = self.detection.findData(settings.detection)
+        self.detection.setCurrentIndex(max(0, index))
         self.usePrior.setChecked(bool(prior.enabled))
         self.periodX.setValue(float(prior.expected_x_px))
         self.periodY.setValue(float(prior.expected_y_px))
@@ -97,6 +117,7 @@ class LocalizationSettingsEditor(QtWidgets.QGroupBox):
                 expected_y_px=float(self.periodY.value()),
                 tolerance_fraction=float(self.tolerance.value()),
             ),
+            detection=str(self.detection.currentData()),
         )
 
 

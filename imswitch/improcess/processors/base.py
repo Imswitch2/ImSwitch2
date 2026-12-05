@@ -11,6 +11,15 @@ from qtpy import QtWidgets
 from imswitch.improcess.model.result import UNKNOWN_KIND, ProcessingResult, result_kind
 
 
+class ProcessorInputError(ValueError):
+    """The parameters do not fit the input they were given.
+
+    A mistake the person can fix in the panel (a crop range set for another
+    image), not a defect: the runner reports it in the panel's status line and
+    logs one warning line instead of a traceback.
+    """
+
+
 @dataclass(frozen=True)
 class OutputSpec:
     """Which output ports a processor run will produce.
@@ -242,6 +251,14 @@ class Processor(ABC):
     #: coordinate space — the safe answer, because wrongly claiming a shared
     #: grid makes ROIs measure the wrong pixels.
     preserves_grid: bool | None = None
+    #: Whether the processor panel offers **Preview**: run on the 2-D plane the
+    #: viewer shows and draw the output over it, before running on the whole
+    #: stack. Opt-in, and only meaningful with ``preserves_grid = True`` (the
+    #: preview is drawn on the input's grid) for a processor that works plane
+    #: by plane, so one plane's preview has the numbers a full run gives for
+    #: that plane, and that is quick on one plane. A preview never records
+    #: provenance and runs on a fresh instance, so ``apply`` may keep state.
+    supports_preview: bool = False
     #: Whether this processor can be run over an ROI rather than a whole frame
     #: (P-R). Opt-in, because the answer is not universal: a drift correction
     #: over a cropped region is a different measurement, not a cheaper one, and
