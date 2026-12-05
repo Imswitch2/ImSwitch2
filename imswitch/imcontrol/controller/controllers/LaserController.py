@@ -26,6 +26,7 @@ from ..setup_mode_bindings import (
     normalizeBinding, resolveBinding,
 )
 from ..setup_mode_diff import describe_state_changes
+from ..setup_mode_value_fields import formatCompoundValue
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -2090,6 +2091,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     # existing Scan-biased cross-mode mapping without alias ownership.
     groupedLaserSetupModeVersion = 3
     setupModeEditsRequireCapturedItems = True
+    setupModePresetItemsOnly = True
     _LIVE_ITEM = 'laser/live'
     _SCAN_ITEM = 'laser/scan'
     _ENABLE_ITEM = 'laser/enabled'
@@ -2114,6 +2116,20 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 names.append(name)
         return [{'label': name, 'value': name} for name in names]
 
+    def _setupModeCompoundEditor(self, *, enabled=False):
+        fields = []
+        for name, laser in self._master.lasersManager:
+            if enabled:
+                fields.append({'key': name, 'label': name, 'kind': 'bool'})
+            elif not laser.isBinary:
+                units = str(laser.valueUnits or '')
+                fields.append({'key': name, 'label': name, 'kind': 'float',
+                               'unit': f' {units}' if units else '', 'decimals': 9,
+                               'minimum': float(laser.valueRangeMin),
+                               'maximum': float(laser.valueRangeMax)})
+        return {'kind': 'fields', 'presentation': 'dialog', 'fields': fields,
+                'countLabel': 'lasers', **({'summary': 'on_off'} if enabled else {})}
+
     def getSetupModeStateItems(self):
         mode = self._setupModePowerMode()
         items = []
@@ -2123,15 +2139,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 items.append(SetupModeStateItemSpec(
                     id=item, label=self._setupModeItemLabel(item),
                     description='All applicable power setpoints; fixed snapshot or Follow preset.',
-                    editor={'kind': 'power_binding', 'binding': True,
-                            'choices': self._setupModePresetChoices(item)},
+                    editor={'kind': 'compound_binding', 'binding': True,
+                            'choices': self._setupModePresetChoices(item),
+                            'fixedEditor': {**self._setupModeCompoundEditor(),
+                                            'title': f'Edit fixed {self._setupModeItemLabel(item).lower()}'}},
                 ))
         if any(True for _ in self._master.lasersManager):
             items.append(SetupModeStateItemSpec(
                 id=self._ENABLE_ITEM, label='Live ON/OFF',
                 description='Snapshot of all Live emission enable states; no power changes.',
-                # The compound value editor is introduced in the UX patch.
-                editor=None,
+                editor=self._setupModeCompoundEditor(enabled=True),
             ))
         return items
 
@@ -2176,8 +2193,11 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         return self._groupedLaserState(state)['items']
 
     def getSetupModeExplicitItemScope(self, state):
-        # Legacy per-laser scopes are retained as-is, never widened.
-        if (state or {}).get('laserSetupModeStateVersion') != self.groupedLaserSetupModeVersion:
+        # Version-2 whole-component presets already apply through the grouped
+        # adapter. Expose that same ownership in the Manager without rewriting
+        # the file. Never promote obsolete per-laser or raw startup scopes.
+        if (state or {}).get('laserSetupModeStateVersion') not in (
+                self.laserSetupModeStateVersion, self.groupedLaserSetupModeVersion):
             return None
         return list(self.getSetupModeStateItemValues(state))
 
@@ -2324,8 +2344,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                            fallbackPowers=binding.get('fallbackPowers', {}),
                            presetNames=[c['value'] for c in self._setupModePresetChoices(item)])
             sections.append(row)
-        # Transitional UI adapter: retain the existing selective section dialog
-        # until the unified compound editor is introduced in Patch 2.
+        # Each grouped item has its own capture/update checkbox. Power items
+        # reuse the common binding selector; ON/OFF is a snapshot only.
         return {'kind': 'power_bindings', 'itemScoped': True,
                 'powerMode': self._setupModePowerMode().value, 'sections': sections}
 
@@ -2408,7 +2428,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             powers, warnings = self._resolveSetupModePowerBinding(binding)
         except Exception as exc:
             return [title, f'  Unavailable: {exc}']
-        return [title, *(f'  {name}: {self._fmt(power)}' for name, power in powers.items()),
+        editor = self._setupModeCompoundEditor()
+        return [title, *(f'  {formatCompoundValue({name: power}, editor)}'
+                         for name, power in powers.items()),
                 *(f'  Warning: {warning}' for warning in warnings)]
 
     def describeSetupModeUpdate(self, oldState, candidateState):
@@ -3435,9 +3457,11 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def describeComponentState(self, state: dict) -> list[str]:
         """Generate a human-readable Live/Scan summary of saved laser state."""
         state = state or {}
-        if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion:
-            return [line for item, value in state['items'].items()
-                    for line in self._describeGroupedLaserItem(item, value, state['capturedPowerMode'])]
+        if state.get('laserSetupModeStateVersion') in (self.laserSetupModeStateVersion,
+                                                      self.groupedLaserSetupModeVersion):
+            grouped = self._groupedLaserState(state)
+            return [line for item, value in grouped['items'].items()
+                    for line in self._describeGroupedLaserItem(item, value, grouped['capturedPowerMode'])]
         if state.get('granularLaserSetupModeVersion') == self.granularLaserSetupModeVersion:
             summaries = []
             for name in sorted(state.get('livePowers') or {}):
@@ -3447,8 +3471,6 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             for name in sorted(state.get('enabled') or {}):
                 summaries.append(f'  {name} enabled: {self._onOff(state["enabled"][name])}')
             return summaries or ['  no granular Laser settings']
-        if state.get('laserSetupModeStateVersion') == self.laserSetupModeStateVersion:
-            return self._describeSetupModeStateV2(state)
         summaries = []
 
         if state.get('currentPreset') is not None:

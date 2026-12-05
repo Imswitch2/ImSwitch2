@@ -157,7 +157,11 @@ class SetupModeStateItemSpec:
     ``editor`` is optional Manager metadata.  It deliberately describes only
     simple, safe value editors (``bool``, ``int``, ``float``, ``string`` or
     ``enum``), or controller-owned validated semantic editors (e.g. ``roi``).
-    Arbitrary compound state stays read-only rather than exposing raw JSON.
+    Compound mappings may opt into a one-level form with ``kind: fields``,
+    ``presentation: dialog`` and field descriptors (key, label, kind, optional
+    limits/units/choices). A ``compound_binding`` uses the same canonical
+    Fixed/Follow envelope and provides a ``fixedEditor`` fields descriptor.
+    Only captured fields are editable; arbitrary state remains read-only.
     """
 
     id: str

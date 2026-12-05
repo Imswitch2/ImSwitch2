@@ -761,3 +761,74 @@ def test_grouped_capture_all_can_add_previously_unowned_controls():
     new, warnings = controller.prepareScopedSetupModeState(_full_state(), previousState=old)
     assert not warnings
     assert set(new['items']) == {'laser/live', 'laser/scan', 'laser/enabled'}
+
+
+def test_grouped_laser_editors_use_device_fields_and_global_enable_snapshot():
+    controller = _controller()
+    controller._master.lasersManager._items['UV'] = _Laser(binary=True, units='')
+    controller._master.lasersManager._items['488'].valueUnits = '%'
+    specs = {item.id: item for item in controller.getSetupModeStateItems()}
+    assert set(specs) == {'laser/live', 'laser/scan', 'laser/enabled'}
+    for key in ('laser/live', 'laser/scan'):
+        editor = specs[key].editor
+        assert editor['kind'] == 'compound_binding'
+        assert editor['fixedEditor']['presentation'] == 'dialog'
+        fields = {field['key']: field for field in editor['fixedEditor']['fields']}
+        assert set(fields) == {'405', '488'}
+        assert fields['488']['unit'] == ' %'
+        assert fields['405']['maximum'] == 200
+    enabled = specs['laser/enabled'].editor
+    assert enabled['presentation'] == 'dialog'
+    assert {field['key'] for field in enabled['fields']} == {'405', '488', 'UV'}
+    assert all(field['kind'] == 'bool' for field in enabled['fields'])
+    assert not controller._testCalls
+
+
+def test_manager_grouped_enable_edit_does_not_change_other_items_or_hardware():
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state())
+    edited = controller.patchSetupModeStateItemValues(saved, {'laser/enabled': {
+        '405': True, '488': False}})
+    assert edited['items']['laser/enabled'] == {'405': True, '488': False}
+    assert saved['items']['laser/enabled'] == {'405': False, '488': False}
+    for key in ('laser/live', 'laser/scan'):
+        assert edited['items'][key] == saved['items'][key]
+    assert edited['binaryCapabilities'] == saved['binaryCapabilities']
+    with pytest.raises(ValueError, match='every captured laser'):
+        controller.patchSetupModeStateItemValues(saved, {'laser/enabled': {'405': True}})
+    assert not controller._testCalls
+
+
+def test_legacy_whole_laser_scope_exposes_only_captured_groups():
+    controller = _controller()
+    old = _separated_state(live=False, scan=True)
+    assert controller.getSetupModeExplicitItemScope(old) == ['laser/scan']
+    assert controller.getSetupModeExplicitItemScope({'granularLaserSetupModeVersion': 1}) is None
+    summary = controller.describeComponentState(old)
+    assert summary == ['Scan powers: Fixed', '  405: 10.0 mW', '  488: 20.0 mW']
+    assert not controller._testCalls
+
+
+def test_manager_catalog_uses_independent_grouped_items_even_with_all_permission():
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+
+    controller = _controller()
+    saved = controller.prepareSetupModeState(_full_state(), selectedItems=['laser/live'])
+    backend = SetupModeController.__new__(SetupModeController)
+    backend._logger = Mock()
+    backend._getModeAwareControllers = lambda: {'Laser': controller}
+    backend._loadModeByName = lambda name: {'name': name, 'groupId': 'general',
+        'includedComponents': ['Laser'], 'controlScopes': {'Laser': {'kind': 'all'}},
+        'state': {'Laser': saved}}
+    backend.getSetupModeGroup = lambda groupId: {'id': groupId, 'ownedState': {'Laser': {'kind': 'all'}}}
+    backend.getSetupModeGroupOwnership = lambda groupId: {'Laser': {'kind': 'all'}}
+    backend._includedComponentsForMode = lambda mode: mode['includedComponents']
+    choices = backend.getSetupModeGroupCaptureChoices('general')
+    assert choices['Laser']['presetItemsOnly']
+    assert choices['Laser']['scope'] == {'kind': 'all'}
+    rows = backend.getSetupModePresetControls('Test', includeInactive=True)
+    assert {row['itemId'] for row in rows} == {'laser/live', 'laser/scan', 'laser/enabled'}
+    assert [row['itemId'] for row in rows if row['selected']] == ['laser/live']
+    assert rows[0]['valueText'] == 'Fixed · 2 lasers'
+    assert all(row['editable'] and not row['fullBinding'] for row in rows)
+    assert not controller._testCalls

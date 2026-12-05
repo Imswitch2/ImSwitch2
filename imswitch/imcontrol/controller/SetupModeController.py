@@ -13,6 +13,7 @@ from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.model.workflows.smart_mode_workflow import SMART_MICROSCOPY_ROLES
 
+from .setup_mode_value_fields import formatCompoundValue
 from .setup_mode_bindings import (
     ComparisonStatus, EffectiveValue, aggregateComparisons,
     compareEffectiveValues, observeValue, resolveBinding,
@@ -479,6 +480,7 @@ class SetupModeController:
         explicit = 'ownedState' in group
         ownership = self.getSetupModeGroupOwnership(groupId)
         result = {}
+        controllers = self._getModeAwareControllers()
         for componentName in self.getSetupModeComponents():
             scope = ownership.get(componentName)
             reason = ''
@@ -509,6 +511,8 @@ class SetupModeController:
                 'items': self.getSetupModeStateItems(componentName),
                 'summary': summary,
                 'reason': reason,
+                'presetItemsOnly': getattr(type(controllers.get(componentName)),
+                                           'setupModePresetItemsOnly', False) is True,
             }
         return result
 
@@ -630,7 +634,8 @@ class SetupModeController:
             # Expose allowed but unselected items in the Manager catalog.
             # Only selected=True entries are shown as controlled in view mode.
             allowAll = groupScope.get('kind') == 'all'
-            if allowAll:
+            if allowAll and (not getattr(type(controller), 'setupModePresetItemsOnly', False)
+                             or (scope and scope.get('kind') == 'all')):
                 rows.append({
                     'componentName': componentName,
                     'componentLabel': label,
@@ -697,6 +702,10 @@ class SetupModeController:
                     binding = bindingItems[itemId].binding
                     if 'fallback' in binding:
                         editor['fixedDefault'] = deepcopy(binding['fallback'])
+                    if (editor.get('fixedEditor') or {}).get('presentation') == 'dialog':
+                        effective = resolveBinding(binding, bindingItems[itemId].spec)
+                        if effective.available:
+                            editor['fixedDefault'] = deepcopy(effective.value)
                 rows.append({
                     'fullBinding': itemId in fullEditors,
                     'componentName': componentName,
@@ -711,7 +720,7 @@ class SetupModeController:
                     'description': spec.get('description'),
                     'value': value,
                     'valuePresent': present,
-                    'valueText': (self._formatSetupModeItemValue(value, editor=editor)
+                    'valueText': (self._formatSetupModeItemValue(value, editor=editor, compact=True)
                                   if present else 'Capture current on Save'),
                     'editable': bool(editor and controller is not None),
                     'editor': editor,
@@ -1026,13 +1035,19 @@ class SetupModeController:
         return self._resolveSetupModeApplySequence(modeName)
 
     @staticmethod
-    def _formatSetupModeItemValue(value, editor=None):
+    def _formatSetupModeItemValue(value, editor=None, *, compact=False):
         kind = (editor or {}).get('kind')
-        if kind in ('scalar_binding', 'roi', 'power_binding') and isinstance(value, dict):
+        if kind == 'power_binding':  # older editor descriptors
+            kind = 'compound_binding'
+        if kind == 'fields' and isinstance(value, dict):
+            return formatCompoundValue(value, editor, compact=compact)
+        if kind == 'compound_binding' and isinstance(value, dict) and value.get('kind') not in ('fixed', 'follow'):
+            return formatCompoundValue(value, editor.get('fixedEditor') or {}, compact=compact)
+        if kind in ('scalar_binding', 'roi', 'compound_binding') and isinstance(value, dict):
             reference = value.get({'scalar_binding': 'positionId', 'roi': 'preset',
-                                   'power_binding': 'reference'}[kind])
+                                   'compound_binding': 'reference'}[kind])
             fixed = value.get({'scalar_binding': 'angleDeg', 'roi': 'coordinates',
-                               'power_binding': 'value'}[kind])
+                               'compound_binding': 'value'}[kind])
             choices = editor.get('choices') or []
             if reference is not None:
                 label = next((str(c.get('label', reference)) for c in choices
@@ -1041,7 +1056,7 @@ class SetupModeController:
             if isinstance(fixed, (tuple, list)):
                 fixedText = ', '.join(str(x) for x in fixed)
             elif isinstance(fixed, dict):
-                fixedText = ', '.join(f'{name}: {power}' for name, power in fixed.items())
+                fixedText = formatCompoundValue(fixed, editor.get('fixedEditor') or {}, compact=compact)
             else:
                 fixedText = f"{fixed}{editor.get('unit', '')}"
             return 'Fixed · ' + fixedText

@@ -210,3 +210,145 @@ def test_new_dialog_collects_only_group_owned_binding_rows(qtbot, monkeypatch):
         componentCaptureOptions={'Settings': options},
         groupChoices={'general': {'Settings': {'allowed': True, 'scope': {'kind': 'items', 'items': ['roi1']}}}})
     assert result['captureOptions'] == {'Settings': {'bindings': {'roi1': {'kind': 'follow', 'reference': 'a'}}}}
+
+
+def test_compound_enable_editor_accept_cancel_and_draft_notification(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    saved = {'405': False, '488': True}
+    spec = {'kind': 'fields', 'presentation': 'dialog', 'summary': 'on_off',
+            'fields': [{'key': name, 'label': name, 'kind': 'bool'} for name in saved]}
+    row = {'itemLabel': 'Live ON/OFF', 'value': saved, 'valuePresent': True, 'editor': spec}
+    editor, getter = widget._managerValueEditor(row)
+    qtbot.addWidget(editor)
+    assert not editor.findChildren(QtWidgets.QComboBox)
+    assert editor.findChild(QtWidgets.QLabel).text() == '1 ON · 1 OFF'
+    notifications = []
+    monkeypatch.setattr(widget, '_syncManagerDraftSaveEnabled', lambda: notifications.append(True))
+
+    def run_dialog(dialog, accepted):
+        combo = dialog.findChild(QtWidgets.QComboBox, '405')
+        combo.setCurrentIndex(combo.findData(True))
+        button = QtWidgets.QDialogButtonBox.Ok if accepted else QtWidgets.QDialogButtonBox.Cancel
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(button).click()
+        return dialog.result()
+
+    monkeypatch.setattr(widget, '_execDialog', lambda dialog: run_dialog(dialog, False))
+    editor.findChild(QtWidgets.QPushButton).click()
+    assert getter() == saved and not notifications
+    monkeypatch.setattr(widget, '_execDialog', lambda dialog: run_dialog(dialog, True))
+    editor.findChild(QtWidgets.QPushButton).click()
+    assert getter() == {'405': True, '488': True}
+    assert saved == {'405': False, '488': True}
+    assert notifications == [True]
+    assert editor.findChild(QtWidgets.QLabel).text() == '2 ON · 0 OFF'
+
+
+def test_compound_fixed_binding_editor_keeps_reference_and_edits_only_fixed(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    spec = {'kind': 'compound_binding', 'choices': [{'label': 'Imaging', 'value': 'imaging'}],
+            'fixedEditor': {'kind': 'fields', 'presentation': 'dialog', 'countLabel': 'lasers',
+                            'fields': [{'key': '488', 'kind': 'float', 'minimum': 0, 'maximum': 200, 'unit': ' mW'}]},
+            'fixedDefault': {'488': 44.123456789123}}
+    saved = {'kind': 'follow', 'reference': 'imaging', 'fallback': {'488': 20}}
+    editor, getter = widget._savedBindingEditor(spec, saved)
+    qtbot.addWidget(editor)
+    source = next(combo for combo in editor.findChildren(QtWidgets.QComboBox) if combo.findData('fixed') >= 0)
+    assert getter() == saved
+    source.setCurrentIndex(source.findData('fixed'))
+    assert getter() == {'kind': 'fixed', 'value': spec['fixedDefault']}
+    assert not editor.findChildren(QtWidgets.QDoubleSpinBox)
+
+    def edit(dialog):
+        field = dialog.findChild(QtWidgets.QDoubleSpinBox, '488')
+        assert field.maximum() == 200 and field.suffix() == ' mW'
+        field.setValue(60)
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Ok).click()
+        return dialog.result()
+
+    monkeypatch.setattr(widget, '_execDialog', edit)
+    editor.findChild(QtWidgets.QPushButton).click()
+    assert getter() == {'kind': 'fixed', 'value': {'488': 60.0}}
+    source.setCurrentIndex(source.findData('follow'))
+    assert getter() == saved
+
+
+def test_new_compound_controls_capture_on_save_or_follow_without_fabricated_values(qtbot):
+    from imswitch.imcontrol.view.widgets.SetupModesWidget import _CAPTURE_CURRENT_SETUP_VALUE
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    editor, getter = widget._savedBindingEditor(
+        {'kind': 'compound_binding', 'choices': [{'label': 'Scan', 'value': 'scan'}]},
+        None, allowCapture=True)
+    qtbot.addWidget(editor)
+    source = next(combo for combo in editor.findChildren(QtWidgets.QComboBox) if combo.findData('fixed') >= 0)
+    assert getter() == _CAPTURE_CURRENT_SETUP_VALUE
+    assert not source.model().item(source.findData('fixed')).isEnabled()
+    source.setCurrentIndex(source.findData('follow'))
+    assert getter() == {'kind': 'follow', 'reference': 'scan'}
+    editor, getter = widget._managerValueEditor({'valuePresent': False,
+        'itemLabel': 'Live ON/OFF', 'editor': {'kind': 'fields', 'presentation': 'dialog'}})
+    qtbot.addWidget(editor)
+    assert getter() == _CAPTURE_CURRENT_SETUP_VALUE
+    assert not editor.findChild(QtWidgets.QPushButton).isEnabled()
+
+
+@pytest.mark.parametrize('coupled', [False, True])
+def test_update_laser_grouped_sections_independent_and_unchanged_hidden(qtbot, monkeypatch, coupled):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    sections = [{'id': 'laser/scan', 'label': 'Powers' if coupled else 'Scan powers',
+                 'bindingKind': 'snapshot', 'presetNames': ['Imaging'], 'updateSelected': True},
+                {'id': 'laser/enabled', 'label': 'Live ON/OFF', 'snapshotOnly': True, 'updateSelected': True}]
+    if not coupled:
+        sections.insert(0, {'id': 'laser/live', 'label': 'Live powers', 'bindingKind': 'snapshot',
+                            'presetNames': ['Imaging'], 'updateSelected': True})
+    options = {'kind': 'power_bindings', 'itemScoped': True, 'powerMode': 'coupled' if coupled else 'separated',
+               'sections': sections}
+    diffs = [{'id': s['id'], 'changed': s['id'] != 'laser/live', 'lines': ['- old', '+ new']}
+             for s in sections]
+    def accept(dialog):
+        checks = {check.text(): check for check in dialog.findChildren(QtWidgets.QCheckBox)}
+        assert 'Live powers' not in checks
+        checks['Powers' if coupled else 'Scan powers'].setChecked(False)
+        assert checks['Live ON/OFF'].isChecked()
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save).click()
+        return dialog.result()
+    monkeypatch.setattr(widget, '_execDialog', accept)
+    result = widget.showUpdateModeDialog('Test', [{'name': 'Laser', 'label': 'Laser', 'available': True,
+        'selected': True, 'diff': {'changed': True, 'sections': diffs}, 'captureOptions': options}], [])
+    assert result['selectedParts'] == {'Laser': ['laser/enabled']}
+
+
+def test_new_laser_mode_can_capture_live_follow_without_scan_or_enables(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    sections = [{'id': 'laser/live', 'label': 'Live powers', 'checkable': True,
+                 'included': True, 'bindingKind': 'snapshot', 'presetNames': ['Imaging']},
+                {'id': 'laser/scan', 'label': 'Scan powers', 'checkable': True,
+                 'included': True, 'bindingKind': 'snapshot', 'presetNames': ['RESOLFT']},
+                {'id': 'laser/enabled', 'label': 'Live ON/OFF', 'checkable': True,
+                 'included': True, 'snapshotOnly': True}]
+    options = {'kind': 'power_bindings', 'itemScoped': True, 'powerMode': 'separated',
+               'sections': sections}
+    def accept(dialog):
+        checks = {check.text(): check for check in dialog.findChildren(QtWidgets.QCheckBox)}
+        checks['Scan powers'].setChecked(False)
+        checks['Live ON/OFF'].setChecked(False)
+        sources = [combo for combo in dialog.findChildren(QtWidgets.QComboBox)
+                   if combo.findData('snapshot') >= 0]
+        assert len(sources) == 2 and all(c.currentData() == 'snapshot' for c in sources)
+        sources[0].setCurrentIndex(sources[0].findData('preset'))
+        refs = next(combo for combo in dialog.findChildren(QtWidgets.QComboBox)
+                    if combo.findData('Imaging') >= 0)
+        refs.setCurrentIndex(refs.findData('Imaging'))
+        dialog.findChild(QtWidgets.QDialogButtonBox).button(QtWidgets.QDialogButtonBox.Save).click()
+        return dialog.result()
+    monkeypatch.setattr(widget, '_execDialog', accept)
+    result = widget.showSaveModeDialog('Test', '', '', ['Laser'], ['Laser'],
+        componentCaptureOptions={'Laser': options},
+        groupChoices={'general': {'Laser': {'allowed': True, 'scope': {'kind': 'all'}}}})
+    captured = result['captureOptions']['Laser']['sections']
+    assert [row['id'] for row in captured if row['included']] == ['laser/live']
+    assert captured[0]['bindingKind'] == 'preset' and captured[0]['presetName'] == 'Imaging'

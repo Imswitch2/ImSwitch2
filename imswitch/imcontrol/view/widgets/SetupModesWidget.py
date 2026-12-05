@@ -3,6 +3,8 @@ from qtpy import QtCore, QtGui, QtWidgets
 from imswitch.imcontrol.view.guitools import BetterPushButton
 from .basewidgets import Widget
 from .SetupModeBindingEditor import addBindingSourceControls
+from .SetupModeValueEditor import editCompoundValue
+from ...controller.setup_mode_value_fields import formatCompoundValue
 from ...controller.setup_mode_bindings import scopeCaptureOptions
 from ._toolbuttons import TRANSPARENT_TOOL_BUTTON_STYLE, makeReloadToolButton
 
@@ -1138,6 +1140,40 @@ class SetupModesWidget(Widget):
             self._managerRequirementCombos[groupId] = combo
         layout.addStretch(1)
 
+    def _compoundValueEditor(self, spec, value, *, title='Edit saved values'):
+        """One compact button; accepted edits stay in the Manager draft getter."""
+        current = dict(value) if isinstance(value, dict) else None
+        container = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+        summary = QtWidgets.QLabel()
+        edit = QtWidgets.QPushButton('Edit…')
+        layout.addWidget(summary, 1)
+        layout.addWidget(edit)
+
+        def refresh():
+            summary.setText(formatCompoundValue(current, spec, compact=True)
+                            if current is not None else 'Capture current on Save')
+            summary.setToolTip(formatCompoundValue(current, spec) if current is not None else
+                               'Save this setting first to capture its values.')
+            edit.setEnabled(current is not None and bool(current))
+
+        def openEditor():
+            nonlocal current
+            if current is None:
+                return
+            updated = editCompoundValue(self, spec, current, title=title, execute=self._execDialog)
+            if updated is not None:
+                current = updated
+                refresh()
+                self._syncManagerDraftSaveEnabled()
+
+        edit.clicked.connect(openEditor)
+        refresh()
+        return container, lambda: (dict(current) if current is not None else
+                                    _CAPTURE_CURRENT_SETUP_VALUE)
+
     def _savedBindingEditor(self, spec, value, *, allowCapture=False):
         """One source selector; component-specific fixed-value editors/adapters."""
         container = QtWidgets.QWidget()
@@ -1146,11 +1182,13 @@ class SetupModesWidget(Widget):
         layout.setSpacing(3)
         initial = value if isinstance(value, dict) else {}
         editorKind = spec.get('kind')
+        if editorKind == 'power_binding':  # older editor descriptors
+            editorKind = 'compound_binding'
         kind = initial.get('kind', 'fixed')
         referenceKey = {'roi': 'preset', 'scalar_binding': 'positionId',
-                        'power_binding': 'reference'}[editorKind]
+                        'compound_binding': 'reference'}[editorKind]
         valueKey = {'roi': 'coordinates', 'scalar_binding': 'angleDeg',
-                    'power_binding': 'value'}[editorKind]
+                    'compound_binding': 'value'}[editorKind]
         reference = initial.get(referenceKey)
         fixed = initial.get(valueKey)
         if fixed is None:
@@ -1175,27 +1213,20 @@ class SetupModesWidget(Widget):
                 fields.append(field)
             def readFixed():
                 return [field.value() for field in fields]
-        elif editorKind == 'power_binding':
-            powers = fixed if isinstance(fixed, dict) else {}
-            labels = []
-            for name, power in powers.items():
-                label = QtWidgets.QLabel(str(name))
-                layout.addWidget(label)
-                labels.append(label)
-                number = QtWidgets.QDoubleSpinBox()
-                number.setDecimals(9)
-                number.setRange(min(0, float(power)), max(1e9, float(power)))
-                number.setKeyboardTracking(False)
-                number.setValue(float(power))
-                layout.addWidget(number, 1)
-                fields.append(number)
-            def readFixed():
-                return {name: (power if field.value() == round(float(power), field.decimals())
-                               else field.value())
-                        for (name, power), field in zip(powers.items(), fields)}
-            # A missing legacy reference may have no known fixed target at all.
-            # Do not offer a conversion to an empty/fabricated power snapshot.
-            if not fields and kind == 'follow':
+        elif editorKind == 'compound_binding':
+            compoundSpec = spec.get('fixedEditor') or {'kind': 'fields', 'fields': [],
+                                                        'countLabel': 'lasers'}
+            # Older caller descriptors did not provide field metadata.
+            if 'fixedEditor' not in spec and isinstance(fixed, dict):
+                compoundSpec['fields'] = [{'key': name, 'label': name, 'kind': 'float'}
+                                          for name in fixed]
+            control, readFixed = self._compoundValueEditor(
+                compoundSpec, fixed, title=compoundSpec.get('title', 'Edit fixed values'))
+            layout.addWidget(control, 1)
+            fields.append(control)
+            # Newly added items can capture on Save or Follow, but cannot
+            # manufacture a fixed snapshot before a current value is captured.
+            if not isinstance(fixed, dict) or not fixed:
                 source.model().item(source.findData('fixed')).setEnabled(False)
         else:
             number = QtWidgets.QDoubleSpinBox()
@@ -1218,9 +1249,6 @@ class SetupModesWidget(Widget):
             visible = source.currentData() == 'fixed'
             for field in fields:
                 field.setVisible(visible)
-            if editorKind == 'power_binding':
-                for label in labels:
-                    label.setVisible(visible)
         source.currentIndexChanged.connect(sync)
         sync()
 
@@ -1233,6 +1261,8 @@ class SetupModesWidget(Widget):
                     return dict(initial)
                 return {'kind': 'follow', referenceKey: refs.currentData()}
             fixedValue = readFixed()
+            if fixedValue == _CAPTURE_CURRENT_SETUP_VALUE:
+                return dict(initial) if initial else _CAPTURE_CURRENT_SETUP_VALUE
             if kind == 'fixed' and initial and fixedValue == fixed:
                 return dict(initial)
             return {'kind': 'fixed', valueKey: fixedValue}
@@ -1251,8 +1281,10 @@ class SetupModesWidget(Widget):
                 (row.get('componentName'), row.get('itemId')), value,
             )
         isNew = not row.get('valuePresent', False)
-        if kind in ('scalar_binding', 'roi', 'power_binding'):
+        if kind in ('scalar_binding', 'roi', 'power_binding', 'compound_binding'):
             return self._savedBindingEditor(spec, value, allowCapture=isNew)
+        if kind == 'fields' and spec.get('presentation') == 'dialog':
+            return self._compoundValueEditor(spec, value, title=f"Edit {row.get('itemLabel', 'saved values')}")
         if kind in ('bool', 'enum'):
             control = QtWidgets.QComboBox()
             if isNew:
@@ -1334,7 +1366,8 @@ class SetupModesWidget(Widget):
             if current and current.get('kind') == 'all':
                 continue
             componentLabel = entry.get('label') or component
-            if groupScope.get('kind') == 'all' and current is None:
+            if (groupScope.get('kind') == 'all' and current is None
+                    and not entry.get('presetItemsOnly')):
                 action = menu.addAction(f'{componentLabel} — All settings')
                 actions[action] = (component, None)
             permitted = (None if groupScope.get('kind') == 'all'
@@ -1719,7 +1752,12 @@ class SetupModesWidget(Widget):
         kind = editor.get("kind")
         current = row.get("value")
         title = f"Edit saved value — {row.get('itemLabel') or row.get('itemId')}"
-        if kind in ('scalar_binding', 'roi', 'power_binding'):
+        if kind == 'fields' and editor.get('presentation') == 'dialog':
+            if not isinstance(current, dict):
+                return _CANCELLED_SETUP_VALUE
+            value = editCompoundValue(self, editor, current, title=title, execute=self._execDialog)
+            return value if value is not None else _CANCELLED_SETUP_VALUE
+        if kind in ('scalar_binding', 'roi', 'power_binding', 'compound_binding'):
             dialog = QtWidgets.QDialog(self)
             dialog.setWindowTitle(title)
             layout = QtWidgets.QVBoxLayout(dialog)
@@ -2203,7 +2241,8 @@ class SetupModesWidget(Widget):
                                        for name in section.get('presetNames') or []],
                         kind=section.get('bindingKind', 'snapshot'),
                         reference=section.get('presetName'), capture=True,
-                        fixedKind='snapshot', followKind='preset')
+                        fixedKind='snapshot', followKind='preset',
+                        fixedLabel='Fixed (current values)')
                     optionsLayout.addWidget(sourceRow)
 
                     def updatePresetVisibility(
@@ -2551,7 +2590,8 @@ class SetupModesWidget(Widget):
                                        for name in section.get('presetNames') or []],
                         kind=section.get('bindingKind', 'snapshot'),
                         reference=section.get('presetName'), capture=True,
-                        fixedKind='snapshot', followKind='preset')
+                        fixedKind='snapshot', followKind='preset',
+                        fixedLabel='Fixed (current values)')
                     sectionLayout.addWidget(sourceRow)
 
                     def updateSourceState(

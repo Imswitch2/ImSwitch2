@@ -4,11 +4,11 @@ from qtpy import QtWidgets
 
 def addBindingSourceControls(layout, choices, *, kind='fixed', reference=None,
                              allowCapture=False, capture=False,
-                             fixedKind='fixed', followKind='follow'):
+                             fixedKind='fixed', followKind='follow', fixedLabel=None):
     source = QtWidgets.QComboBox()
     if allowCapture:
         source.addItem('Capture current', 'capture')
-    source.addItem('Fixed (current value)' if capture else 'Fixed', fixedKind)
+    source.addItem(fixedLabel or ('Fixed (current value)' if capture else 'Fixed'), fixedKind)
     refs = QtWidgets.QComboBox()
     for choice in choices:
         refs.addItem(str(choice.get('label', choice.get('value'))), choice.get('value'))
