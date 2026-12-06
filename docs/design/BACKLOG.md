@@ -46,10 +46,6 @@ Last reviewed: 2026-12-06.
   reconnect while another program holds the camera. No PR yet.
 - **A shared lifecycle helper for the two TIS managers.** The IC4 plugin
   copies `_TISLifecycle`.
-- **Failing test on dev:**
-  `test_focus_lock_scan_interlock.py::test_calibration_starts_normally_when_no_scan_is_running`
-  since c60bcf9a (the calibration metadata reads the detectors manager, which
-  the test's stand-in lacks).
 - **Metadata panel:** it cannot get narrower than about 600 px (five buttons
   in a row); tiling and time-tagger recordings have no fixture or picture;
   the detector's colormap is not recorded, so it is not shown.
