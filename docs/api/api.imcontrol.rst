@@ -1056,7 +1056,8 @@ api.imcontrol
 
    .. method:: setDetectorBinning(detectorName: str, binning: int) -> None
 
-      Sets binning value for the specified detector.
+      Sets binning value for the specified detector. Raises
+      RuntimeError while a recording of that detector is running.
 
       Needs *Settings* in ``availableWidgets``.
 
@@ -1070,7 +1071,8 @@ api.imcontrol
    .. method:: setDetectorROI(detectorName: str, frameStart: Tuple[int, int], shape: Tuple[int, int]) -> None
 
       Sets the ROI for the specified detector. frameStart is a tuple
-      (x0, y0) and shape is a tuple (width, height).
+      (x0, y0) and shape is a tuple (width, height). Raises RuntimeError
+      while a recording of that detector is running.
 
       Needs *Settings* in ``availableWidgets``.
 
