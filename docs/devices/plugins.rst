@@ -95,6 +95,9 @@ appear in it.
 
 ``validate-setup`` never imports hardware: it resolves names through the
 registry and verifies legacy modules exist via ``importlib.util.find_spec``.
+It runs the same checks as the Config Studio, including a panel listed in
+``availableWidgets`` whose setup section is missing and unknown ImProcess
+reconstructor and processor ids.
 
 
 Writing a plugin

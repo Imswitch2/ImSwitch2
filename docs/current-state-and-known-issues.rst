@@ -157,8 +157,6 @@ commitment.
   ``ScanTTL:*`` attributes beside the acquisition layout; stopping that behind
   a setup flag is open and needs a maintainer decision.  The unimplemented
   acquisition-order specification likewise awaits adopt-or-reject.
-* **Config editor.** The ``validate-setup`` command does not pass the widget and
-  ImProcess-id context the editor uses, so it reports less than the editor.
 * **ImProcess.** Container-persisted result identity and a processing step
   list in result metadata (both need one central save path); lazy results
   (Dask-backed ``ProcessingResult``).
