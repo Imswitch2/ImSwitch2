@@ -483,30 +483,66 @@ class RunScanAdapter:
         """Prepare and run one scan; returns its request completion (the
         scan runs while the caller waits on it). When the scan is saved
         (:meth:`_records`) it is started by its recording instead, and the
-        completion is that recording's."""
+        completion is that recording's; ``None`` when a stop came before the
+        submission (nothing was submitted)."""
         t0 = time.perf_counter()
         self._wait_idle(str(request.params.get("source") or "Scan"))
         t1 = time.perf_counter()
         summary = self._marshal(lambda: self._prepare(request, centre, plan))
         t2 = time.perf_counter()
         source = str(request.params.get("source") or "Scan")
-        if self._records(request):
-            recording = self._start_recording(request, source, summary, info, state)
-            state["current"] = ("recording", recording)
-            t3 = time.perf_counter()
-            state["latency"] = {"wait_idle": round(t1 - t0, 4), "set_parameters": round(t2 - t1, 4),
-                                "start_request": round(t3 - t2, 4)}
-            return summary, recording
-        result = self._workflow.run_scan_prepared(True, False, notify_starting=True, preferred_source=source,
-                                                  exact_completion=True)
-        if not getattr(result, "accepted", False) or not result.acceptedCompletions:
-            raise RuntimeError(f"refused: {getattr(result, 'rejectionMessage', '') or 'not accepted'}")
-        owner, run_token, request_completion = result.acceptedCompletions[0]
-        state["current"] = (owner, run_token)
+        if not self._admit(state):
+            return summary, None    # stopped before the submission: nothing is submitted
+        current = None
+        try:
+            if self._records(request):
+                request_completion = self._start_recording(request, source, summary, info, state)
+                current = ("recording", request_completion)
+            else:
+                result = self._workflow.run_scan_prepared(True, False, notify_starting=True,
+                                                          preferred_source=source, exact_completion=True)
+                if not getattr(result, "accepted", False) or not result.acceptedCompletions:
+                    raise RuntimeError(f"refused: {getattr(result, 'rejectionMessage', '') or 'not accepted'}")
+                owner, run_token, request_completion = result.acceptedCompletions[0]
+                current = (owner, run_token)
+        finally:
+            self._admitted(state, current)
         t3 = time.perf_counter()
         state["latency"] = {"wait_idle": round(t1 - t0, 4), "set_parameters": round(t2 - t1, 4),
                             "start_request": round(t3 - t2, 4)}
         return summary, request_completion
+
+    # -- admission: a stop and a submission decided under one lock ----------------------
+
+    @staticmethod
+    def _admit(state: dict) -> bool:
+        """Whether the scan may be submitted now (no stop yet); from here until :meth:`_admitted` a stop
+        cannot claim the hardware is stopped, since the submission may already be on its way."""
+        with state["lock"]:
+            if state["abort"].is_set():
+                return False
+            state["admitting"] = True
+            return True
+
+    def _admitted(self, state: dict, current) -> None:
+        """The submission returned (``current`` is what it started, None when refused). A stop that came
+        while it was in flight aborts it now, and only then is the action ended."""
+        with state["lock"]:
+            state["admitting"] = False
+            state["current"] = current
+            late = state["abort"].is_set()
+        if not late:
+            return
+        stopped = self._abort_current(current) if current else True
+        if stopped:
+            state["completion"].end()
+        elif self._logger is not None:
+            self._logger.warning("run-scan: a scan admitted while stopping could not be aborted")
+
+    def _abort_current(self, current) -> bool:
+        if current[0] == "recording":
+            return bool(current[1].abort())
+        return self._abort(*current)
 
     # -- saving the triggered scan ----------------------------------------------------
 
@@ -580,7 +616,8 @@ class RunScanAdapter:
     def start(self, request: ActionRequest, token: str | None) -> SimpleCompletion:
         completion = SimpleCompletion(request.epoch)
         mode = str(request.params.get("mode") or "acquisition").lower()
-        state: dict = {"current": None, "abort": threading.Event()}
+        state: dict = {"current": None, "abort": threading.Event(), "lock": threading.Lock(), "admitting": False,
+                       "completion": completion}
         capture = self._capture
         t_request = time.perf_counter()
         try:
@@ -628,6 +665,9 @@ class RunScanAdapter:
                         return
                     summary, request_completion = self._one_scan(request, job["centre"], state, job["plan"],
                                                                  job["info"])
+                    if request_completion is None:
+                        completion.cancel()
+                        return
                     if job["plan"] is not None:
                         summary["trigger"] = job["info"]
                         summary["notes"] = job["plan"]["notes"]
@@ -681,11 +721,13 @@ class RunScanAdapter:
                             self._logger.warning("run-scan: the panel's scan parameters were not restored: %s", exc)
 
         def abort():
-            state["abort"].set()
-            current = state.get("current")
-            if current and current[0] == "recording":
-                return current[1].abort()
-            return self._abort(*current) if current else True
+            with state["lock"]:
+                state["abort"].set()
+                if state["admitting"]:
+                    # The submission is in flight: it is aborted, and the action ended, when it returns.
+                    return False
+                current = state.get("current")
+            return self._abort_current(current) if current else True
 
         completion.abort_hook = abort
         threading.Thread(target=run_all, name="run-scan", daemon=True).start()

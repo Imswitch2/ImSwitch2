@@ -321,3 +321,73 @@ def test_aborting_a_running_scan_asks_the_workflow_to_abort_it():
     scan.finish()                          # the current scan ends: no second scan is started
     time.sleep(0.2)
     assert workflow.calls == ["Scan"]
+
+
+class _Pause:
+    """A point the scan worker stops at until the test lets it go."""
+
+    def __init__(self):
+        self.reached, self.release = threading.Event(), threading.Event()
+
+    def __call__(self):
+        self.reached.set()
+        assert self.release.wait(5), "the test never let the worker go"
+
+
+def _join_scan_worker(timeout=3.0):
+    for thread in threading.enumerate():
+        if thread.name == "run-scan":
+            thread.join(timeout)
+            assert not thread.is_alive(), "the scan worker did not end"
+
+
+@pytest.mark.parametrize("where", ["first idle check", "idle check before the plan", "plan preparation"])
+def test_a_stop_before_the_scan_is_submitted_submits_nothing(where):
+    pause = _Pause()
+
+    class Panel(_ScanPanel):
+        polls = 0
+
+        def _isBusy(self):
+            Panel.polls += 1
+            if (where == "first idle check" and Panel.polls == 1) or (
+                    where == "idle check before the plan" and Panel.polls == 2):
+                pause()
+            return False
+
+        def applyOverviewPlan(self, **kw):
+            if where == "plan preparation":
+                pause()
+            super().applyOverviewPlan(**kw)
+
+    workflow = _Workflow()
+    adapter = RunScanAdapter(lambda: {"Scan": Panel()}, workflow)
+    completion = adapter.start(_request({"mode": "overview"}), None)
+    assert pause.reached.wait(2)
+    assert completion.abort() and completion.outcome == "cancelled" and completion.ended
+    pause.release.set()
+    _join_scan_worker()
+    assert workflow.calls == [] and workflow.aborted == []      # cancellation won: nothing was submitted
+
+
+def test_a_stop_during_scan_admission_aborts_the_admitted_scan_before_it_says_ended():
+    pause = _Pause()
+
+    class Admitting(_Workflow):
+        def run_scan_prepared(self, *args, **kw):
+            pause()                                    # the submission is on its way to the panel
+            return super().run_scan_prepared(*args, **kw)
+
+    workflow = Admitting()
+    adapter = RunScanAdapter(lambda: {"Scan": _ScanPanel()}, workflow)
+    completion = adapter.start(_request({"mode": "overview"}), None)
+    assert pause.reached.wait(2)
+    # Admission is in flight: the stop cannot say the hardware is stopped yet.
+    assert completion.abort() is False and completion.outcome == "cancelled" and not completion.ended
+    pause.release.set()
+    # Admission won: the scan it submitted is aborted by its token, and only then is the action ended.
+    assert completion.wait_ended(3)
+    assert workflow.calls == ["Scan"] and workflow.aborted == [("owner", "tok-1")]
+    workflow.completion.finish(False, "aborted")
+    _join_scan_worker()
+    assert workflow.calls == ["Scan"]
