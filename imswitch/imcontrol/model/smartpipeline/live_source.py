@@ -11,7 +11,9 @@ from the inbox on its own thread.
 
 What the signal does not carry, this source adds: a sequence number of its
 own (the poll has none), the engine clock's time, the detector's exposure
-(read tolerantly from its parameters), and the pixel grid as a
+(read tolerantly from its parameters), and the pixel grid -- read from the
+detector at each delivery, so a ROI or binning change while armed reaches
+the engine's grid check -- as a
 :class:`~imswitch.imcommon.model.smartpipeline.FrameIdentity` -- the
 manager's ``shape`` is ``(width, height)`` and ``frameStart`` ``(x, y)``,
 so both are turned round. A frame the poll re-reads unchanged (no new
@@ -229,7 +231,19 @@ class LiveFrameSource:
             detector = self._manager[self.detector]
         except Exception:
             pass
-        identity = self.identity if self.identity is not None else FrameIdentity.of_image(array)
+        # The grid as the detector has it now, not as it was at the lease: a
+        # ROI origin or binning changed since arming must reach the engine's
+        # grid check (an image of the same size would pass it otherwise).
+        # Read after the frame was taken, so a frame of the old grid may be
+        # stamped with the new one and refused -- never the other way round.
+        identity = None
+        if detector is not None:
+            try:
+                identity = frame_identity_of(detector)
+            except Exception:  # noqa: BLE001 - unreadable now: the grid read at the lease
+                identity = None
+        if identity is None:
+            identity = self.identity if self.identity is not None else FrameIdentity.of_image(array)
         frame = Frame(
             image=np.array(array, copy=True), detector=self.detector, sequence=self._sequence, t=self._clock(),
             exposure_s=exposure_seconds(detector) if detector is not None else None, identity=identity,

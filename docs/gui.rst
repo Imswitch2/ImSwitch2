@@ -2630,7 +2630,8 @@ or the skip's reason). **Stop** always ends the run. The run disarms by itself,
 with the reason in the state and the log (``disarmed``), when no camera frame
 arrives for 10 s, when a calibration it uses changes on disk, or when a laser
 its scans fire becomes absent or unusable; a change of the camera's frame grid
-stops it too.
+(frame size, binning or ROI origin, read from the camera with every frame)
+stops it too, at the first frame on the new grid and before any action for it.
 
 **Arm** reserves the devices (while the pipeline holds a stage, the
 Positioner panel and scripts are refused for it), applies the ``scouting``

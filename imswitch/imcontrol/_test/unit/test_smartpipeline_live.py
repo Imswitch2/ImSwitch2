@@ -445,3 +445,32 @@ def test_the_shipped_roi_dff_document_needs_no_setup_mode():
         "roi_dff_triggered_apd_scan.json"
     settings = SmartPipelineDocument.load(path).settings
     assert settings.arms_live and settings.roles == {"scouting": UNCHANGED, "idle": UNCHANGED}
+
+
+@pytest.mark.parametrize("change, reason", [({"frameStart": (100, 200)}, "offset (20, 10) -> (200, 100)"),
+                                            ({"binning": 4}, "binning (2, 2) -> (4, 4)")])
+def test_a_camera_grid_change_while_armed_stops_the_run_at_the_first_changed_frame(change, reason):
+    from imswitch.imcontrol.model.smartpipeline import Engine
+    from imswitch.imcontrol.model.smartpipeline.engine import TICK_FAILED
+    from imswitch.imcontrol.model.smartpipeline.mock import MockActions
+
+    detector = FakeDetector()
+    source = LiveFrameSource(FakeDetectorsManager([detector]), "Camera")
+    actions = MockActions()
+    engine = Engine(_document(axes=("Y", "X")), source=source, steps=FunctionStepRunner({"centroid": centroid}),
+                    actions=actions, transforms=_transforms(), mode="experiment", wait_actions=False)
+    for name, value in {"positioner": "XY"}.items():
+        engine.workflow.step("mv").params[name] = value
+    source.start()
+    engine.arm()
+    assert source.on_image("Camera", _image(20, 20))
+    assert engine.tick(source._inbox.take(timeout=0)).started == "mv"
+    # The ROI origin (or the binning) changes; the image size does not.
+    for name, value in change.items():
+        setattr(detector, name, value)
+    assert source.on_image("Camera", _image(30, 30))
+    frame = source._inbox.take(timeout=0)
+    result = engine.tick(frame)
+    assert result.outcome == TICK_FAILED and reason in engine.summary.error
+    assert [r.tick for r in actions.requests] == [1]               # no move for the changed grid
+    source.close()
