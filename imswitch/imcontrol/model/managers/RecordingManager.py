@@ -4555,6 +4555,9 @@ class RecordingWorker(Worker):
         startedConsumers = []
         recordingSucceeded = False
         shouldStopNext = False
+        # The loop polls every FRAME_POLL_INTERVAL; each emit is a queued
+        # event for the GUI thread, so only report a value that changed.
+        lastProgress = None
         try:
             # Establish an atomic per-consumer boundary after detector
             # ownership and writer readiness. Existing consumers retain
@@ -4665,17 +4668,22 @@ class RecordingWorker(Worker):
                     RecMode.CameraLapse,
                 ]:
                     # Report the lowest frame number (for multi-detector)
-                    self.__recordingManager.sigRecordingFrameNumUpdated.emit(
-                        min(list(currentFrame.values()))
-                    )
+                    progress = min(list(currentFrame.values()))
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingFrameNumUpdated.emit(
+                            progress
+                        )
                 elif self.recMode == RecMode.SpecTime:
-                    currentRecTime = time.time() - startTime
                     # sigRecordingTimeUpdated is declared Signal(int); PyQt5 does
                     # NOT coerce a numpy.float64 here, it reinterprets the bits
                     # into a garbage int. Emit a plain Python int.
-                    self.__recordingManager.sigRecordingTimeUpdated.emit(
-                        int(currentRecTime)
-                    )
+                    progress = int(time.time() - startTime)
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingTimeUpdated.emit(
+                            progress
+                        )
                 
                 # Check for stalled detectors (only for modes with frame targets)
                 if self.recMode in [
