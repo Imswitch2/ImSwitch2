@@ -9,13 +9,13 @@ class AboutDialog(QtWidgets.QDialog):
     def __init__(self, parent=None, *args, **kwargs):
         super().__init__(parent, QtCore.Qt.WindowSystemMenuHint | QtCore.Qt.WindowTitleHint,
                          *args, **kwargs)
-        self.setWindowTitle('About ImSwitch')
+        self.setWindowTitle('About ImSwitch²')
         self.setMinimumWidth(480)
 
         self.label = QtWidgets.QLabel(
-            f'<strong>ImSwitch {imswitch.__version__}</strong>'
+            f'<strong>ImSwitch² {imswitch.__version__}</strong>'
             f'<br /><br />Code available at: '
-            f'<a href="https://github.com/{imswitch.__github_repo__}" style="color: orange">'
+            f'<a href="https://github.com/{imswitch.__github_repo__}" style="color: #A6C7DF">'
             f'https://github.com/{imswitch.__github_repo__}'
             f'</a>'
             f'<br />Licensed under the GNU General Public License v3.0.'

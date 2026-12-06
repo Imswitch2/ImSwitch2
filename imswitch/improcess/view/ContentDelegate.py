@@ -5,8 +5,7 @@ Used by the results list of the viewer and the file list of the Data dock.
 The second line comes from :mod:`imswitch.improcess.model.content_summary`
 (an image, a Z-stack of 21 planes, a curve of 128 points, a table of 42
 rows, a PSF measurement, ...), so a list of names becomes a list that can be
-read without selecting each entry. The icon is a qtawesome icon (Material
-Design Icons), drawn in the text colour at reduced opacity so it reads as
+read without selecting each entry. The content symbol is drawn in the text colour at reduced opacity so it reads as
 metadata, not as a button.
 
 The delegate reads the entry's object from the item's data role 1, which is

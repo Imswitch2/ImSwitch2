@@ -20,7 +20,8 @@ class BetterPushButton(QtWidgets.QPushButton):
 
         fontMetrics = QtGui.QFontMetrics(self.font())
         textWidth = fontMetrics.width(text)
-        minWidth = max(self._minMinWidth, textWidth + 8)
+        iconWidth = self.iconSize().width() + 4 if not self.icon().isNull() else 0
+        minWidth = max(self._minMinWidth, textWidth + iconWidth + 8)
         self.setStyleSheet(f'min-width: {minWidth}px')
 
 

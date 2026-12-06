@@ -1,4 +1,5 @@
-from pyqtgraph.dockarea import Dock, DockArea
+from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.guitools.docks import titledDock
 from qtpy import QtCore, QtWidgets
 
 from .ConsoleView import ConsoleView
@@ -56,27 +57,27 @@ class ImScrMainView(QtWidgets.QMainWindow):
         self.setCentralWidget(self.dockArea)
 
         self.editor = EditorView()
-        self.editorDock = Dock('Script Editor')
+        self.editorDock = titledDock('Script Editor')
         self.editorDock.addWidget(self.editor)
         self.dockArea.addDock(self.editorDock)
 
         self.files = FilesView()
-        self.filesDock = Dock('Files')
+        self.filesDock = titledDock('Files')
         self.filesDock.addWidget(self.files)
         self.dockArea.addDock(self.filesDock, 'left', self.editorDock)
 
         self.console = ConsoleView()
-        self.consoleDock = Dock('Console (inspection)')
+        self.consoleDock = titledDock('Console (inspection)')
         self.consoleDock.addWidget(self.console)
         self.dockArea.addDock(self.consoleDock, 'right', self.editorDock)
 
         self.variables = VariablesView()
-        self.variablesDock = Dock('Variables')
+        self.variablesDock = titledDock('Variables')
         self.variablesDock.addWidget(self.variables)
         self.dockArea.addDock(self.variablesDock, 'bottom', self.consoleDock)
 
         self.output = OutputView()
-        self.outputDock = Dock('Output')
+        self.outputDock = titledDock('Output')
         self.outputDock.addWidget(self.output)
         self.dockArea.addDock(self.outputDock, 'bottom', self.editorDock)
 

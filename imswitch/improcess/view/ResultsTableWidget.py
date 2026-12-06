@@ -4,6 +4,7 @@ from qtpy import QtWidgets, QtCore
 
 # Row formatting is shared with imcontrol's Line Profile panel (one Profile
 # widget for both apps), so it is defined once in the common layer.
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.result_records import (  # noqa: F401
     format_table_value,
     merge_columns,
@@ -88,9 +89,9 @@ class ResultsTableWidget(QtWidgets.QWidget):
             layout.addLayout(self._make_plot_controls())
 
         if show_csv:
-            self.csvButton = QtWidgets.QPushButton("Save CSV...")
+            self.csvButton = QtWidgets.QPushButton("Save CSV...", icon=instrumentIcon('export'))
             self.csvButton.clicked.connect(self._on_save_csv)
-            self.loadCsvButton = QtWidgets.QPushButton("Load CSV...")
+            self.loadCsvButton = QtWidgets.QPushButton("Load CSV...", icon=instrumentIcon('import'))
             self.loadCsvButton.clicked.connect(self._on_load_csv)
             csvRow = QtWidgets.QHBoxLayout()
             csvRow.setContentsMargins(0, 0, 0, 0)
@@ -199,7 +200,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self.plotYCombo = QtWidgets.QComboBox()
         self.plotXLabel = QtWidgets.QLabel("X")
         self.plotYLabel = QtWidgets.QLabel("Y")
-        self.plotButton = QtWidgets.QPushButton("Plot")
+        self.plotButton = QtWidgets.QPushButton("Plot", icon=instrumentIcon('graph'))
         self.plotButton.setEnabled(False)
 
         self.plotTypeCombo.currentIndexChanged.connect(self._update_plot_controls)

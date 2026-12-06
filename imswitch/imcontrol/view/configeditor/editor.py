@@ -27,6 +27,7 @@ from pathlib import Path, PurePosixPath
 import glob
 from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QPalette, QColor
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialogButtonBox,
@@ -34,7 +35,7 @@ from PyQt5.QtWidgets import (
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSplitter, QStatusBar, QTabWidget, QToolBar, QHeaderView,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAction,
-    QDialog, QTextEdit, QLayout, QLayoutItem, QStyle,
+    QDialog, QTextEdit, QLayout, QLayoutItem,
 )
 
 # Try to import the manager catalog (Phase 1: registry-backed discovery)
@@ -1043,17 +1044,17 @@ def get_themed_colors(is_dark: bool):
     """Return dict of colors appropriate for current theme."""
     if is_dark:
         return {
-            'card_bg': '#2B2B2B',
-            'card_bg_selected': '#1E3A52',
-            'card_bg_hover': '#3C3F41',
-            'card_border': '#3C3F41',
-            'header_bg': '#252525',
-            'extras_bar_bg': '#1E1E1E',
-            'extras_bar_border': '#3C3F41',
-            'chip_bg': '#3C3F41',
-            'chip_border': '#555555',
-            'button_bg': '#3C3F41',
-            'button_bg_hover': '#4C5F6B',
+            'card_bg': '#0B1929',
+            'card_bg_selected': '#284960',
+            'card_bg_hover': '#2B4458',
+            'card_border': '#2B4458',
+            'header_bg': '#11263B',
+            'extras_bar_bg': '#0D2031',
+            'extras_bar_border': '#2B4458',
+            'chip_bg': '#2B4458',
+            'chip_border': '#49647A',
+            'button_bg': '#2B4458',
+            'button_bg_hover': '#375B79',
         }
     else:
         return {
@@ -1531,7 +1532,7 @@ class DeviceCanvas(QScrollArea):
         hlay.addStretch()
 
         if category_schema:
-            settings_btn = QPushButton("⚙ Settings")
+            settings_btn = QPushButton("⚙ Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
             settings_btn.setToolTip(
@@ -1542,7 +1543,7 @@ class DeviceCanvas(QScrollArea):
             )
             hlay.addWidget(settings_btn)
 
-        add_btn = QPushButton("＋ Add")
+        add_btn = QPushButton("＋ Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(22)
         add_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1765,13 +1766,13 @@ class ConfigPane(QWidget):
         self._state_lbl.setStyleSheet("font-size:8pt;")
         hl.addWidget(self._state_lbl)
 
-        self._paste_btn = QPushButton("Paste")
+        self._paste_btn = QPushButton("Paste", icon=instrumentIcon('paste'))
         self._paste_btn.setFixedHeight(22)
         self._paste_btn.setToolTip("Paste the copied device into this config")
         self._paste_btn.clicked.connect(self.sig_paste_requested.emit)
         hl.addWidget(self._paste_btn)
 
-        self._save_btn = QPushButton("Save")
+        self._save_btn = QPushButton("Save", icon=instrumentIcon('save'))
         self._save_btn.setFixedHeight(22)
         self._save_btn.clicked.connect(self.sig_save_requested.emit)
         hl.addWidget(self._save_btn)
@@ -2275,12 +2276,12 @@ class PropertyEditor(QWidget):
         self._name_lbl.setFont(bold)
         row1.addWidget(self._name_lbl)
         row1.addStretch()
-        self._rename_btn = QPushButton("Rename…")
+        self._rename_btn = QPushButton("Rename…", icon=instrumentIcon('edit'))
         self._rename_btn.setFixedHeight(22)
         self._rename_btn.setStyleSheet("font-size:8pt;")
         self._rename_btn.clicked.connect(self._do_rename)
         row1.addWidget(self._rename_btn)
-        self._close_device_btn = QPushButton("Config Settings")
+        self._close_device_btn = QPushButton("Config Settings", icon=instrumentIcon('settings'))
         self._close_device_btn.setFixedHeight(22)
         self._close_device_btn.setStyleSheet("font-size:8pt;")
         self._close_device_btn.setToolTip("Close device details and return to general config settings")
@@ -2325,13 +2326,13 @@ class PropertyEditor(QWidget):
         self._add_row_widget = QWidget(self)
         add_row = QHBoxLayout(self._add_row_widget)
         add_row.setContentsMargins(0, 0, 0, 0)
-        self._add_top_btn = QPushButton("⊕ Add field")
+        self._add_top_btn = QPushButton("⊕ Add field", icon=instrumentIcon('add'))
         self._add_top_btn.setFixedHeight(22)
         self._add_top_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
         self._add_top_btn.setToolTip("Add an arbitrary top-level field to this device")
         self._add_top_btn.clicked.connect(lambda: self._add_custom_field("top"))
         add_row.addWidget(self._add_top_btn)
-        self._add_prop_btn = QPushButton("⊕ Add property")
+        self._add_prop_btn = QPushButton("⊕ Add property", icon=instrumentIcon('add'))
         self._add_prop_btn.setFixedHeight(22)
         self._add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
         self._add_prop_btn.setToolTip("Add an arbitrary field inside managerProperties")
@@ -2340,7 +2341,7 @@ class PropertyEditor(QWidget):
         outer.addWidget(self._add_row_widget)
 
         # ── Apply button (for device view) ──
-        self._apply_btn = QPushButton("Apply Changes")
+        self._apply_btn = QPushButton("Apply Changes", icon=instrumentIcon('apply'))
         self._apply_btn.setStyleSheet("""
             QPushButton {
                 background:#3A7FC1; color:white; border-radius:4px;
@@ -2398,7 +2399,7 @@ class PropertyEditor(QWidget):
         w_lay.addWidget(self._widgets_inner)
 
         # Edit widgets button
-        edit_w_btn = QPushButton("Edit Widgets…")
+        edit_w_btn = QPushButton("Edit Widgets…", icon=instrumentIcon('edit'))
         edit_w_btn.setFixedHeight(26)
         edit_w_btn.setToolTip("Choose which widgets are available")
         edit_w_btn.setStyleSheet(
@@ -3007,7 +3008,7 @@ class PropertyEditor(QWidget):
         # sign rendered like a small down-arrow with some platform fonts, which
         # made this destructive action unnecessarily ambiguous.
         del_btn = QPushButton()
-        del_btn.setIcon(self.style().standardIcon(QStyle.SP_TitleBarCloseButton))
+        del_btn.setIcon(instrumentIcon('cancel'))
         del_btn.setIconSize(QSize(10, 10))
         del_btn.setFixedSize(18, 18)
         del_btn.setToolTip(f"Remove widget '{name}'")
@@ -3127,7 +3128,7 @@ class PropertyEditor(QWidget):
 
         unconfigured = [k for k in sorted(SECTION_SCHEMAS.keys()) if k not in configured]
         if unconfigured:
-            add_sys_btn = QPushButton("＋ Add System Section…")
+            add_sys_btn = QPushButton("＋ Add System Section…", icon=instrumentIcon('add'))
             add_sys_btn.setFixedHeight(26)
             add_sys_btn.setStyleSheet(
                 f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3157,7 +3158,7 @@ class PropertyEditor(QWidget):
             self._sections_lay.addWidget(btn)
 
         # Always show ＋ Add custom for free-form keys
-        add_extra_btn = QPushButton("＋ Add Custom Section…")
+        add_extra_btn = QPushButton("＋ Add Custom Section…", icon=instrumentIcon('add'))
         add_extra_btn.setFixedHeight(26)
         add_extra_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3200,7 +3201,7 @@ class PropertyEditor(QWidget):
 
         # All rows here are present (the System group only shows configured
         # sections now); ＋ Add is handled by the picker below.
-        edit_btn = QPushButton("Edit…")
+        edit_btn = QPushButton("Edit…", icon=instrumentIcon('edit'))
         edit_btn.setFixedHeight(22)
         edit_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid {colors['chip_border']}; "
@@ -3378,9 +3379,9 @@ class JsonEditorDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
+        ok_btn = QPushButton("Apply", icon=instrumentIcon('apply'))
         ok_btn.setDefault(True)
         ok_btn.setStyleSheet(
             "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"
@@ -3658,7 +3659,7 @@ class SectionPickerDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
         lay.addLayout(btns)
@@ -3739,7 +3740,7 @@ class WidgetPickerDialog(QDialog):
         self._custom_entry.setPlaceholderText("e.g. MyExperimental")
         self._custom_entry.returnPressed.connect(self._add_custom_from_entry)
         entry_row.addWidget(self._custom_entry, 1)
-        add_btn = QPushButton("Add")
+        add_btn = QPushButton("Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(24)
         add_btn.clicked.connect(self._add_custom_from_entry)
         entry_row.addWidget(add_btn)
@@ -4031,7 +4032,7 @@ class LeftPanel(QWidget):
         config_hdr.addWidget(hdr)
         config_hdr.addStretch()
 
-        open_btn = QPushButton("Folder…")
+        open_btn = QPushButton("Folder…", icon=instrumentIcon('open-folder'))
         open_btn.setFixedHeight(22)
         open_btn.setToolTip(
             "Browse another folder of setup JSON files. ImSwitch keeps taking its "
@@ -4040,7 +4041,7 @@ class LeftPanel(QWidget):
         open_btn.clicked.connect(self._open_folder)
         config_hdr.addWidget(open_btn)
 
-        reload_btn = QPushButton("Reload")
+        reload_btn = QPushButton("Reload", icon=instrumentIcon('refresh'))
         reload_btn.setFixedHeight(22)
         reload_btn.setToolTip("Reload JSON configs from the currently selected folder")
         reload_btn.clicked.connect(self.reload_folder)
@@ -4076,22 +4077,22 @@ class LeftPanel(QWidget):
         config_actions_lay.setContentsMargins(0, 0, 0, 0)
         config_actions_lay.setSpacing(3)
 
-        self._new_config_btn = QPushButton("New")
+        self._new_config_btn = QPushButton("New", icon=instrumentIcon('add'))
         self._new_config_btn.setToolTip("Create a new unsaved configuration (Ctrl+N)")
         self._new_config_btn.clicked.connect(self.sig_config_new.emit)
         config_actions_lay.addWidget(self._new_config_btn)
 
-        self._duplicate_config_btn = QPushButton("Duplicate")
+        self._duplicate_config_btn = QPushButton("Duplicate", icon=instrumentIcon('duplicate'))
         self._duplicate_config_btn.setToolTip("Duplicate the selected config (Ctrl+D)")
         self._duplicate_config_btn.clicked.connect(self._request_duplicate)
         config_actions_lay.addWidget(self._duplicate_config_btn)
 
-        self._rename_config_btn = QPushButton("Rename")
+        self._rename_config_btn = QPushButton("Rename", icon=instrumentIcon('edit'))
         self._rename_config_btn.setToolTip("Rename the selected config (F2)")
         self._rename_config_btn.clicked.connect(self._request_rename)
         config_actions_lay.addWidget(self._rename_config_btn)
 
-        self._delete_config_btn = QPushButton("Delete")
+        self._delete_config_btn = QPushButton("Delete", icon=instrumentIcon('trash'))
         self._delete_config_btn.setToolTip("Delete the selected config (Delete)")
         self._delete_config_btn.clicked.connect(self._request_delete)
         config_actions_lay.addWidget(self._delete_config_btn)
@@ -4108,7 +4109,7 @@ class LeftPanel(QWidget):
         self._install_file_list_shortcut("F2", self._request_rename)
         self._install_file_list_shortcut("Delete", self._request_delete)
 
-        show_tmpl_btn = QPushButton("Device Templates…")
+        show_tmpl_btn = QPushButton("Device Templates…", icon=instrumentIcon('settings'))
         show_tmpl_btn.setToolTip(
             "Show built-in and saved device templates. Templates add devices; "
             "they do not replace the current config."
@@ -4129,14 +4130,14 @@ class LeftPanel(QWidget):
         tmpl_lbl.setTextFormat(Qt.RichText)
         tmpl_hdr.addWidget(tmpl_lbl)
         tmpl_hdr.addStretch()
-        new_cat_btn = QPushButton("＋ Category")
+        new_cat_btn = QPushButton("＋ Category", icon=instrumentIcon('add'))
         new_cat_btn.setFixedHeight(20)
         new_cat_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         new_cat_btn.setToolTip("Create a new user template category")
         new_cat_btn.clicked.connect(self._new_user_category)
         tmpl_hdr.addWidget(new_cat_btn)
 
-        hide_tmpl_btn = QPushButton("Hide Templates")
+        hide_tmpl_btn = QPushButton("Hide Templates", icon=instrumentIcon('hide'))
         hide_tmpl_btn.setFixedHeight(20)
         hide_tmpl_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         hide_tmpl_btn.clicked.connect(self._hide_templates)
@@ -4327,7 +4328,7 @@ class LeftPanel(QWidget):
             parent = self._folder_item(folders, relative.parent)
             item = QTreeWidgetItem([relative.name])
             item.setFlags(Qt.ItemIsEnabled)
-            item.setIcon(0, self.style().standardIcon(QStyle.SP_DirIcon))
+            item.setIcon(0, instrumentIcon('open-folder'))
             item.setToolTip(0, key)
             if parent is None:
                 self._file_list.addTopLevelItem(item)
@@ -4755,6 +4756,8 @@ class MainWindow(QMainWindow):
         # A name reused after a structural edit is not proof of physical identity.
         self._runtime_invalid_names = set()
         self.setWindowTitle("ImSwitch Config Studio")
+        from imswitch.imcommon.view.guitools.stylesheet import configEditorIcon
+        self.setWindowIcon(configEditorIcon())
         self.resize(1280, 780)
         self._data: dict = {}
         self._path: str = ""
@@ -4892,7 +4895,7 @@ class MainWindow(QMainWindow):
         self._editing_lbl.setStyleSheet("font-size:10pt;")
         editing_row.addWidget(self._editing_lbl)
 
-        self._reset_editing_btn = QPushButton("Reset")
+        self._reset_editing_btn = QPushButton("Reset", icon=instrumentIcon('reset'))
         self._reset_editing_btn.setFixedHeight(22)
         self._reset_editing_btn.setStyleSheet(
             "QPushButton { color:#D98C2B; border:1px solid #D98C2B; "
@@ -4906,7 +4909,7 @@ class MainWindow(QMainWindow):
         self._reset_editing_btn.clicked.connect(self._reset_editing_config)
         editing_row.addWidget(self._reset_editing_btn)
 
-        self._set_active_btn = QPushButton("Set as Active")
+        self._set_active_btn = QPushButton("Set as Active", icon=instrumentIcon('settings'))
         self._set_active_btn.setFixedHeight(22)
         self._set_active_btn.setToolTip(
             "Make the config currently being edited the active ImSwitch setup"
@@ -4924,7 +4927,7 @@ class MainWindow(QMainWindow):
         self._active_lbl.setStyleSheet("font-size:8pt;")
         active_row.addWidget(self._active_lbl)
 
-        self._select_active_btn = QPushButton("Select")
+        self._select_active_btn = QPushButton("Select", icon=instrumentIcon('apply'))
         self._select_active_btn.setFixedHeight(22)
         self._select_active_btn.setToolTip(
             "Open the active ImSwitch config in the editor"
@@ -4968,12 +4971,12 @@ class MainWindow(QMainWindow):
         view_bar_lay.setContentsMargins(8, 4, 8, 4)
         view_bar_lay.setSpacing(4)
         view_bar_lay.addWidget(QLabel("<b>Compare view:</b>"))
-        self._cards_view_btn = QPushButton("Cards")
+        self._cards_view_btn = QPushButton("Cards", icon=instrumentIcon('tiles'))
         self._cards_view_btn.setCheckable(True)
         self._cards_view_btn.setFixedHeight(23)
         self._cards_view_btn.clicked.connect(lambda: self._set_compare_view("cards"))
         view_bar_lay.addWidget(self._cards_view_btn)
-        self._summary_view_btn = QPushButton("Summary")
+        self._summary_view_btn = QPushButton("Summary", icon=instrumentIcon('results-table'))
         self._summary_view_btn.setCheckable(True)
         self._summary_view_btn.setFixedHeight(23)
         self._summary_view_btn.clicked.connect(lambda: self._set_compare_view("summary"))
@@ -6534,85 +6537,85 @@ class MainWindow(QMainWindow):
 def _dark_palette(palette):
     """Return ``palette`` with the editor's dark colours set."""
     # Set dark palette colors
-    palette.setColor(QPalette.Window, QColor("#2B2B2B"))
-    palette.setColor(QPalette.Base, QColor("#1E1E1E"))
-    palette.setColor(QPalette.AlternateBase, QColor("#252525"))
-    palette.setColor(QPalette.Text, QColor("#E0E0E0"))
-    palette.setColor(QPalette.WindowText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.ButtonText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.Button, QColor("#3C3F41"))
-    palette.setColor(QPalette.Highlight, QColor("#2979C0"))
+    palette.setColor(QPalette.Window, QColor("#0B1929"))
+    palette.setColor(QPalette.Base, QColor("#0D2031"))
+    palette.setColor(QPalette.AlternateBase, QColor("#11263B"))
+    palette.setColor(QPalette.Text, QColor("#EEECE5"))
+    palette.setColor(QPalette.WindowText, QColor("#EEECE5"))
+    palette.setColor(QPalette.ButtonText, QColor("#EEECE5"))
+    palette.setColor(QPalette.Button, QColor("#2B4458"))
+    palette.setColor(QPalette.Highlight, QColor("#375B79"))
     palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
-    palette.setColor(QPalette.ToolTipBase, QColor("#2B2B2B"))
-    palette.setColor(QPalette.ToolTipText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.Link, QColor("#2979C0"))
-    palette.setColor(QPalette.BrightText, QColor("#FF5555"))
+    palette.setColor(QPalette.ToolTipBase, QColor("#0B1929"))
+    palette.setColor(QPalette.ToolTipText, QColor("#EEECE5"))
+    palette.setColor(QPalette.Link, QColor("#375B79"))
+    palette.setColor(QPalette.BrightText, QColor("#E596A9"))
     # Disabled text
-    palette.setColor(QPalette.Disabled, QPalette.Text, QColor("#707070"))
-    palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#707070"))
-    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#707070"))
+    palette.setColor(QPalette.Disabled, QPalette.Text, QColor("#8497A6"))
+    palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#8497A6"))
+    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#8497A6"))
     return palette
 
 
 # Comprehensive QSS stylesheet
 _DARK_STYLESHEET = """
         QFrame {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
+            background-color: #0B1929;
+            color: #EEECE5;
         }
         /* HLine / VLine separators — just a coloured line, no box */
         QFrame[frameShape="4"], QFrame[frameShape="5"] {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border: none;
-            max-width: 1px;
-            max-height: 1px;
         }
+        QFrame[frameShape="4"] { max-height: 1px; }
+        QFrame[frameShape="5"] { max-width: 1px; }
 
         QGroupBox {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 4px;
             margin-top: 8px;
             padding-top: 8px;
         }
         QGroupBox::title {
-            color: #E0E0E0;
+            color: #EEECE5;
             subcontrol-origin: margin;
             subcontrol-position: top left;
             padding: 2px 5px;
         }
 
         QLineEdit, QTextEdit {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px;
-            selection-background-color: #2979C0;
+            selection-background-color: #375B79;
             selection-color: #FFFFFF;
         }
         QLineEdit:focus, QTextEdit:focus {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QLineEdit:disabled, QTextEdit:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
 
         QComboBox {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px 5px;
         }
         QComboBox:hover {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QComboBox:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
         QComboBox::drop-down {
             border: none;
@@ -6622,104 +6625,104 @@ _DARK_STYLESHEET = """
             image: none;
             border-left: 4px solid transparent;
             border-right: 4px solid transparent;
-            border-top: 5px solid #E0E0E0;
+            border-top: 5px solid #EEECE5;
             margin-right: 5px;
         }
         QComboBox QAbstractItemView {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            selection-background-color: #2979C0;
+            background-color: #2B4458;
+            color: #EEECE5;
+            selection-background-color: #375B79;
             selection-color: #FFFFFF;
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
 
         QSpinBox, QDoubleSpinBox {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px;
         }
         QSpinBox:focus, QDoubleSpinBox:focus {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QSpinBox:disabled, QDoubleSpinBox:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
         QSpinBox::up-button, QDoubleSpinBox::up-button,
         QSpinBox::down-button, QDoubleSpinBox::down-button {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border: none;
         }
         QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
         QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
 
         QScrollArea {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             border: none;
         }
         QScrollBar:vertical {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             width: 12px;
             border: none;
         }
         QScrollBar::handle:vertical {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border-radius: 6px;
             min-height: 20px;
         }
         QScrollBar::handle:vertical:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
             height: 0px;
         }
         QScrollBar:horizontal {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             height: 12px;
             border: none;
         }
         QScrollBar::handle:horizontal {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border-radius: 6px;
             min-width: 20px;
         }
         QScrollBar::handle:horizontal:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
             width: 0px;
         }
 
         QTreeWidget {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
-            alternate-background-color: #252525;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
+            alternate-background-color: #11263B;
         }
         QTreeWidget::item:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QTreeWidget::item:hover {
-            background-color: #3C3F41;
+            background-color: #2B4458;
         }
         QTreeWidget::branch {
-            background-color: #1E1E1E;
+            background-color: #0D2031;
         }
 
         QTabWidget::pane {
-            background-color: #2B2B2B;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            border: 1px solid #2B4458;
             border-radius: 3px;
         }
         QTabBar::tab {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-bottom: none;
             border-top-left-radius: 3px;
             border-top-right-radius: 3px;
@@ -6727,7 +6730,7 @@ _DARK_STYLESHEET = """
             margin-right: 2px;
         }
         QTabBar::tab:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QTabBar::tab:hover:!selected {
@@ -6735,82 +6738,82 @@ _DARK_STYLESHEET = """
         }
 
         QPushButton {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 5px 15px;
         }
         QPushButton:hover {
-            background-color: #2979C0;
-            border: 1px solid #2979C0;
+            background-color: #375B79;
+            border: 1px solid #375B79;
         }
         QPushButton:pressed {
             background-color: #1E5A8E;
         }
         QPushButton:disabled {
-            color: #707070;
-            background-color: #252525;
-            border: 1px solid #252525;
+            color: #8497A6;
+            background-color: #11263B;
+            border: 1px solid #11263B;
         }
 
         QCheckBox {
-            color: #E0E0E0;
+            color: #EEECE5;
             spacing: 5px;
         }
         QCheckBox::indicator {
             width: 16px;
             height: 16px;
-            border: 1px solid #3C3F41;
+            border: 1px solid #2B4458;
             border-radius: 3px;
-            background-color: #1E1E1E;
+            background-color: #0D2031;
         }
         QCheckBox::indicator:checked {
-            background-color: #2979C0;
-            border: 1px solid #2979C0;
+            background-color: #375B79;
+            border: 1px solid #375B79;
         }
         QCheckBox::indicator:hover {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QCheckBox:disabled {
-            color: #707070;
+            color: #8497A6;
         }
 
         QLabel {
-            color: #E0E0E0;
+            color: #EEECE5;
             background-color: transparent;
         }
 
         QToolBar {
-            background-color: #2B2B2B;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            border: 1px solid #2B4458;
             spacing: 3px;
             padding: 3px;
         }
         QToolBar::separator {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             width: 1px;
             margin: 3px;
         }
 
         QStatusBar {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
-            border-top: 1px solid #3C3F41;
+            background-color: #0B1929;
+            color: #EEECE5;
+            border-top: 1px solid #2B4458;
         }
 
         QMenu {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #2979C0;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #375B79;
         }
         QMenu::item:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QMenu::separator {
             height: 1px;
-            background-color: #252525;
+            background-color: #11263B;
             margin: 3px 0;
         }
     """
@@ -6823,8 +6826,8 @@ _DARK_STYLESHEET = """
 # specificity, still win.
 _HOSTED_OVERRIDES = """
         QWidget {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
+            background-color: #0B1929;
+            color: #EEECE5;
         }
         QToolBar QToolButton {
             background-color: transparent;
@@ -6832,7 +6835,7 @@ _HOSTED_OVERRIDES = """
             padding: 3px 6px;
         }
         QToolBar QToolButton:hover {
-            background-color: #3C3F41;
+            background-color: #2B4458;
         }
 """
 
@@ -6848,6 +6851,10 @@ def dark_theme(app, palette):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.view.guitools.stylesheet import (
+        applyApplicationIdentity, configEditorIcon)
+    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 
     # Apply dark theme with comprehensive styling
