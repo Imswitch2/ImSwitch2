@@ -114,8 +114,21 @@ class OmeImageMeta:
         ][:missing]
         while len(additions) < missing:
             additions.insert(0, OmeAxis('t', 'time', _TIME_UNIT))
+        canonical = {'t': 0, 'c': 1, 'z': 2, 'y': 3, 'x': 4}
+        ranks = [canonical.get(axis.name, 99) for axis in axes]
         axes = additions + axes
         scale = [1.0] * len(additions) + scale
+        # An added axis takes its OME place among the present ones (a
+        # recorded ``T, Y, X`` stream with line-step planes is ``T, C, Y, X``),
+        # but only when the present axes are in OME order themselves: sorting
+        # would otherwise relabel data that was written in another order.
+        if ranks == sorted(ranks) and len(set(ranks)) == len(ranks):
+            ordered = sorted(
+                zip(axes, scale),
+                key=lambda item: canonical.get(item[0].name, 99),
+            )
+            axes = [item[0] for item in ordered]
+            scale = [item[1] for item in ordered]
         if len(axes) > ndim:
             axes = axes[len(axes) - ndim:]
             scale = scale[len(scale) - ndim:]
