@@ -115,9 +115,11 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
+    # 293 with laser power calibrations: calibrationId on NidaqLaserManager
+    # and AAAOTFLaserManager.
     # 293 with the virtual sample: the PMT's mockSample and the Hamamatsu's
     # mockRandomSeed.
-    assert report.keys == 293
+    assert report.keys == 295
     assert report.alias_spellings == 9
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -139,9 +141,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 212 with main: the instrument managers' optional keys, the seven
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
+    # 230 with laser power calibrations: the two calibrationId.
     # 230 with the virtual sample: the PMT's mockSample, the Hamamatsu's
     # mockRandomSeed.
-    assert report.optional == 230
+    assert report.optional == 232
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -158,9 +161,12 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 58 with main: PM100 and PAX1000 read wavelengthNm with .get() (None =
     # keep the instrument's own), MockPAX plate1Rotator / plate2Rotator, and
     # the Hamamatsu's mockSample block (None = no synthetic sample).
+    # 63 with laser power calibrations: NidaqLaserManager and
+    # AAAOTFLaserManager read calibCsvPath and calibrationId with .get() (None
+    # = not configured), and so does StepBoardLaserManager its calibCsvPath.
     # 60 with the virtual sample: the PMT's mockSample and the Hamamatsu's
-    # mockRandomSeed.
-    assert report.none_default_only == 60
+    # mockRandomSeed. Both together: 65.
+    assert report.none_default_only == 65
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -182,9 +188,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
+    # 212 with laser power calibrations: the two calibrationId rows.
     # 212 with the virtual sample: the PMT's mockSample row and the
     # Hamamatsu's mockRandomSeed.
-    assert (report.docs_agree, report.docs_documented) == (212, 212)
+    assert (report.docs_agree, report.docs_documented) == (214, 214)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -238,8 +245,12 @@ def test_aaaotf_guarded_reads_are_optional_and_nothing_is_constrained(extraction
     for key in ("calibCsvPath", "ttlToggling", "toggleTrueExternal"):
         assert props[key].required == ex.OPTIONAL, key
     # Base-class reads come first: LaserManager.hasProperty("calibCsvPath") is
-    # an inherited membership check; the manager's own read is the guarded one.
-    assert any(read.guard and read.guard.startswith("try/except") for read in props["calibCsvPath"].reads)
+    # an inherited membership check; the manager's own read is a .get() (it
+    # was a subscript inside try/except KeyError before the shared
+    # calibration loader).
+    assert any(read.guard == "in" for read in props["calibCsvPath"].reads)
+    assert any(read.guard == "get" for read in props["calibCsvPath"].reads)
+    assert props["calibrationId"].required == ex.OPTIONAL
     assert any(read.guard == "in" for read in props["ttlToggling"].reads)
     assert {k for k, p in props.items() if p.required == ex.REQUIRED} == {"channel", "rs232device"}
     assert props["rs232device"].ref_category == "rs232devices"
