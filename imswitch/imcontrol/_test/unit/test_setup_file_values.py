@@ -146,6 +146,35 @@ def test_non_finite_number_in_an_int_field_uses_the_default():
     assert len(fixes) == 1
 
 
+def test_fractional_number_in_an_int_field_is_reported_not_truncated():
+    # The decoder alone reads 2.5 as int(2.5) == 2 without a word.
+    decoded, fixes = _decodeTop({'timeTagger': {'photonsChannel': 2.5}})
+
+    assert decoded.timeTagger.photonsChannel == 1
+    assert fixes == ['timeTagger.photonsChannel = 2.5 is not a whole number; '
+                     'using the default 1.']
+
+
+def test_whole_float_in_an_int_field_still_reads():
+    decoded, fixes = _decodeTop({'timeTagger': {'photonsChannel': 3.0}})
+
+    assert decoded.timeTagger.photonsChannel == 3
+    assert fixes == []
+
+
+def test_fractional_scan_time_cap_is_kept():
+    # A 30-second cap must stay a cap: truncated to 0 it would mean no cap.
+    from imswitch.imcontrol.model.managers.scan_engines.NidaqScanEngine import (
+        duration_cap_refusal,
+    )
+    decoded, fixes = _decodeSetup({'scan': {'maxScanTimeMin': 0.5}}, ViewSetupInfo)
+
+    assert fixes == []
+    assert decoded.scan.maxScanTimeMin == 0.5
+    assert duration_cap_refusal(31, decoded) != ''
+    assert duration_cap_refusal(29, decoded) == ''
+
+
 def test_object_in_a_number_field_uses_the_default():
     decoded, fixes = _decodeTop({'timeTagger': {'photonsTriggerV': {'v': 1}}})
 

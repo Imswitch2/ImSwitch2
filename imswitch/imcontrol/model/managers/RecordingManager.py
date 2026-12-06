@@ -3,6 +3,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import time
 import threading
 import queue
@@ -89,6 +90,35 @@ WRITER_QUEUE_MAX_BYTES = 512 * 1024 * 1024
 def _writerQueueMaxBytes() -> int:
     """The writer budget in force: ``memory.writerQueueMB`` if set, else the literal."""
     return memory_limits.effectiveBytes('writerQueueBytes', WRITER_QUEUE_MAX_BYTES)
+
+
+#: A recording kept only in memory ("Save in memory") grows in a BytesIO
+#: until ImProcess drops it; unbounded, a Run until STOP fills the computer
+#: and ImSwitch dies with the data. Unless ``memory.memoryRecordingMB`` sets
+#: a fixed limit, a recording may fill this share of the memory available
+#: when it starts (what is already held is no longer "available" then); the
+#: rest is headroom for the buffer's own growth and everything else.
+MEMORY_RECORDING_AVAILABLE_SHARE = 0.5
+#: ... but never less than this, unless less than that is available at all.
+MEMORY_RECORDING_FLOOR_BYTES = 512 * 1024 * 1024
+#: The limit when the available memory cannot be read.
+MEMORY_RECORDING_FALLBACK_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def _availableMemoryBytes() -> Optional[int]:
+    """Physical memory available now, or None when it cannot be read."""
+    try:
+        import psutil
+        return int(psutil.virtual_memory().available)
+    except Exception:
+        return None
+
+
+def _describeMemory(nbytes) -> str:
+    nbytes = int(nbytes)
+    if nbytes >= 1024 ** 3:
+        return f'{nbytes / 1024 ** 3:.1f} GiB'
+    return memory_limits.describeBytes(nbytes)
 
 # Finishing a recording drains whatever the writer queue holds -- up to
 # WRITER_QUEUE_MAX_BYTES of full-size camera frames, minutes of writing on a
@@ -404,6 +434,7 @@ class Storer(abc.ABC):
             # for -- the single fact this field exists to carry.
             "recording:discarded_frames",
             "recording:pre_scan_frames_discarded",
+            "recording:stop_reason",
             # Frames from a mock must not pass as real in any format.
             "recording:detector_simulated",
             "recording:detector_simulation_reason",
@@ -492,12 +523,23 @@ class Storer(abc.ABC):
             None if preScan is None else {str(k): int(v) for k, v in preScan.items()}
         )
 
+    def noteStoppedEarly(self, reason: str) -> None:
+        """The recording was stopped before its end for ``reason``.
+
+        Recorded at finalize as ``recording:completion_outcome`` =
+        ``stopped_early`` and ``recording:stop_reason``, whatever the frame
+        counts say: a recording until Stop has no planned count to fall short
+        of.
+        """
+        self._stoppedEarlyReason = str(reason)
+
     def _finalize_recording_attrs(
         self,
         currentFrames: Dict[str, int],
     ) -> Dict[str, Dict[str, Any]]:
         """Add final counts/outcomes without changing writer-liveness markers."""
         finalized: Dict[str, Dict[str, Any]] = {}
+        stopReason = getattr(self, "_stoppedEarlyReason", None)
         source = getattr(self, "_attrs", {}) or {}
         discarded = getattr(self, "_discardedFrames", {}) or {}
         detector_names = set(source) | set(currentFrames)
@@ -519,9 +561,13 @@ class Storer(abc.ABC):
             attrs["recording:actual_partitions"] = 1
             attrs["recording:completion_outcome"] = (
                 "stopped_early"
-                if planned_frames is not None and actual_frames < planned_frames
+                if stopReason is not None or (
+                    planned_frames is not None and actual_frames < planned_frames
+                )
                 else "complete"
             )
+            if stopReason is not None:
+                attrs["recording:stop_reason"] = stopReason
             finalized[detectorName] = attrs
             self._set_ome_annotations(detectorName, attrs)
         self._attrs = finalized
@@ -614,6 +660,15 @@ class Storer(abc.ABC):
             saveMode: SaveMode enum value
         """
         raise NotImplementedError
+
+    def closePartialStream(self, currentFrames: Dict[str, int]) -> None:
+        """Close a failed stream's handles and leave its output on disk.
+
+        The fallback when a recording failed after frames were written and
+        finalizing what it holds failed too: what is on disk is still worth
+        more to the user than nothing, so it is closed, never removed.
+        Best-effort; failures are logged, not raised.
+        """
 
     @staticmethod
     def _group_metadata_by_category(attrs: Dict[str, str]) -> Dict[str, Dict[str, str]]:
@@ -1078,14 +1133,24 @@ class ZarrStorer(Storer):
             stream.resize((start + len(rows), *shape))
             stream[start:start + len(rows), ...] = rows
 
+    def closePartialStream(self, currentFrames):
+        for store in getattr(self, '_stores', {}).values():
+            try:
+                self._close_store(store)
+            except Exception as e:
+                logger.warning(f'Zarr: failed to close the store of a failed recording: {e}')
+
     def finalizeStream(self, currentFrames: Dict[str, int], filePaths: Dict[str, str],
                        recordingManager, saveMode: 'SaveMode') -> None:
         """Close Zarr stores and emit memory-recording signals when applicable."""
         finalized_attrs = self._finalize_recording_attrs(currentFrames)
         for detectorName, dataset in self._datasets.items():
             dataset.attrs['writing'] = False
-            if currentFrames[detectorName] < 1:
-                dataset.resize((0, *dataset.shape[1:]))
+            # Empty, or longer than what was committed: a write that failed
+            # had already grown the array.
+            committed = int(max(0, currentFrames[detectorName]))
+            if dataset.shape[0] > committed:
+                dataset.resize((committed, *dataset.shape[1:]))
             dataset.attrs['recording:frames_committed'] = int(
                 max(0, currentFrames.get(detectorName, 0))
             )
@@ -1676,9 +1741,11 @@ class HDF5Storer(Storer):
         # same h5py.File; closing inside this loop invalidates later datasets.
         for detectorName, dataset in self._datasets.items():
             file = self._files[detectorName]
-            # Remove empty datasets (if no frames captured)
-            if dataset is not None and currentFrames[detectorName] < 1:
-                dataset.resize(0, axis=0)
+            # Remove empty datasets (if no frames captured), and frames past
+            # the committed ones that a failed write had already grown.
+            committedFrames = int(max(0, currentFrames[detectorName]))
+            if dataset is not None and dataset.shape[0] > committedFrames:
+                dataset.resize(committedFrames, axis=0)
 
             # Final barrier + completion marker, written while the SWMR handle
             # is still open so a live SWMR reader (which never sees the
@@ -1845,14 +1912,50 @@ class HDF5Storer(Storer):
                     f'the file holds no image and is marked stopped_early.'
                 )
 
+    def closePartialStream(self, currentFrames):
+        """Close the files of a failed stream, keeping them readable: the
+        committed-frames barrier and the end-of-stream marker are written
+        first, so a reader sees the frames written and no recording still in
+        progress."""
+        for detectorName in getattr(self, '_datasets', {}):
+            try:
+                committed = self._committedDatasets.get(detectorName)
+                if committed is not None:
+                    committed[0] = int(max(0, currentFrames.get(detectorName, 0)))
+                complete = self._completeDatasets.get(detectorName)
+                if complete is not None:
+                    complete[0] = 1
+            except Exception as e:
+                logger.warning(
+                    f'HDF5: could not mark the end of the failed stream of '
+                    f'{detectorName!r}: {e}'
+                )
+        processed = set()
+        for file in getattr(self, '_files', {}).values():
+            if id(file) in processed:
+                continue
+            processed.add(id(file))
+            try:
+                file.close()
+            except Exception as e:
+                logger.warning(f'HDF5: failed to close the file of a failed recording: {e}')
+
     def abortStream(self, filePaths, fileDests, saveMode):
         """Close HDF5 files and remove this session's partial output.
 
         A single-lapse file is shared with the timepoints already recorded into
         it, which are complete and are not this session's to discard. Aborting
-        one timepoint of a lapse therefore leaves the file alone; only a file
-        this session created is removed.
+        one timepoint of a lapse therefore keeps the file and removes only the
+        ``scanN`` group this session added to it; a file this session created
+        is removed.
         """
+        # The lapse group this session opened, per file (openStream picked a
+        # scanN that did not exist yet, so all of it is this session's).
+        sessionGroups = {}
+        for detectorName, groupPath in getattr(self, '_groupPaths', {}).items():
+            path = filePaths.get(detectorName)
+            if groupPath and path:
+                sessionGroups.setdefault(path, set()).add(groupPath)
         processed = set()
         for file in getattr(self, '_files', {}).values():
             if id(file) in processed:
@@ -1870,12 +1973,35 @@ class HDF5Storer(Storer):
                         f'HDF5 abort: keeping {path}; it holds timepoints '
                         f'recorded before this one.'
                     )
+                    # Left in place, the partial group reads as one more
+                    # timepoint still being written (writing=True,
+                    # stream_complete=0).
+                    self._removeSessionGroups(path, sessionGroups.get(path, ()))
                     continue
                 try:
                     if os.path.exists(path):
                         os.remove(path)
                 except Exception as e:
                     logger.warning(f'HDF5 abort: failed to remove {path}: {e}')
+
+    @staticmethod
+    def _removeSessionGroups(path, groupPaths) -> None:
+        if not groupPaths:
+            return
+        try:
+            with h5py.File(path, 'r+', libver=HDF5_STREAM_LIBVER) as file:
+                for groupPath in sorted(groupPaths):
+                    if groupPath in file:
+                        del file[groupPath]
+                        logger.info(
+                            f'HDF5 abort: removed the aborted timepoint '
+                            f'{groupPath!r} from {path}.'
+                        )
+        except Exception as e:
+            logger.warning(
+                f'HDF5 abort: could not remove the aborted timepoint '
+                f'{sorted(groupPaths)} from {path}: {e}'
+            )
 
     def streamPayloadInfo(self, detectorName, currentFrames):
         dataset = getattr(self, '_datasets', {}).get(detectorName)
@@ -2018,13 +2144,22 @@ class TiffStorer(Storer):
                 attrs = self._attrs.setdefault(detectorName, {})
                 attrs.update(auxiliary['attrs'])
                 self.__dict__.setdefault('_auxiliary', {})[detectorName] = auxiliary
-        self._spatial[detectorName] = tuple(
-            int(s) for s in frames.shape[1:]
-        )
+        frameShape = tuple(int(s) for s in frames.shape[1:])
+        if self._spatial.setdefault(detectorName, frameShape) != frameShape:
+            # As HDF5/Zarr: one frame shape per file. Appended, the frames
+            # would start a second series the OME-XML cannot describe.
+            raise ValueError(
+                f'TIFF recording of {detectorName!r} holds frames of shape '
+                f'{self._spatial[detectorName]}, not {frameShape}'
+            )
         tw = self._writers[detectorName]
+        written = self.__dict__.setdefault('_framesWritten', {})
         # One contiguous (N,Y,X) series: write each 2D plane appended in place.
         for frame in frames:
             tw.write(frame, contiguous=True)
+            # Counted per frame: after a failed write, the frames of its batch
+            # already in the file are described too.
+            written[detectorName] = written.get(detectorName, 0) + 1
 
     def writeFrameAuxiliary(self, detectorName, carried):
         """Keep what travelled with the frames just written, for the
@@ -2038,6 +2173,11 @@ class TiffStorer(Storer):
 
     def finalizeStream(self, currentFrames, filePaths, recordingManager, saveMode):
         """Close writers, then embed OME-XML now that the frame count is known."""
+        # The frames in the file. The same as the writer's count, except after
+        # a failed write, which can leave part of its batch in the file.
+        currentFrames = {
+            **currentFrames, **(self.__dict__.get('_framesWritten') or {})
+        }
         self._finalize_recording_attrs(currentFrames)
         errors = []
         for detectorName, tw in getattr(self, '_writers', {}).items():
@@ -2115,6 +2255,13 @@ class TiffStorer(Storer):
             stored_shape=stored_shape,
             frame_axis_stored=n_frames > 1,
         )
+
+    def closePartialStream(self, currentFrames):
+        for tw in getattr(self, '_writers', {}).values():
+            try:
+                tw.close()
+            except Exception as e:
+                logger.warning(f'TIFF: failed to close the file of a failed recording: {e}')
 
     def abortStream(self, filePaths, fileDests, saveMode):
         """Close any open writers and delete the partial file(s)."""
@@ -2267,6 +2414,9 @@ class RecordingManager(SignalInterface):
         # against existing files, so they cannot be predicted), and marked
         # complete only at writer finalisation.
         self.__payloadLocators = {}
+        # (generation, reason) of the last session that ended itself before
+        # its end and kept its frames; read by the Recording panel.
+        self._stoppedEarly = (None, None)
         self.__endSignalEmitted = False
         self.__failureSignalEmitted = False
         self.__lastRecordingError = None
@@ -2730,6 +2880,8 @@ class RecordingManager(SignalInterface):
         self.__recordingWorker.acquisitionLayouts = acquisitionLayouts
         self.__recordingWorker.holdUntilScanBoundary = bool(holdUntilScanBoundary)
         self.__recordingWorker.stallTimeout = stallTimeout if stallTimeout is not None else DEFAULT_STALL_TIMEOUT
+        if saveMode == SaveMode.RAM:
+            self.__refuseMemoryRecordingThatCannotFit(self.__recordingWorker)
 
         self.__activeDetectorNames = detectorNames
         self.__abort = False
@@ -2825,7 +2977,7 @@ class RecordingManager(SignalInterface):
 
         Note: this stops the recording sink only. For scan-driven detectors the
         scan hardware source is not stopped here - see the source-abort design
-        in docs/recording_dataflow_plan.md. """
+        in docs/design/plans/recording-dataflow.md. """
 
         failure = None
         if self.__record:
@@ -2891,6 +3043,73 @@ class RecordingManager(SignalInterface):
             return
         with self.__recordingSignalLock:
             self.__payloadLocators[int(generation)] = dict(locators)
+
+    def heldMemoryRecordingBytes(self) -> int:
+        """What the recordings kept only in memory hold now. One that
+        ImProcess dropped is closed, and counts nothing."""
+        held = 0
+        for buffer in list(self._memRecordings.values()):
+            try:
+                if not buffer.closed:
+                    with buffer.getbuffer() as view:
+                        held += view.nbytes
+            except Exception:
+                continue
+        return held
+
+    def memoryRecordingRoom(self) -> Tuple[int, str]:
+        """(bytes, why): what a recording kept only in memory may hold.
+
+        ``memory.memoryRecordingMB`` when set, less what the recordings still
+        held in memory take; otherwise a share of the memory available now
+        (MEMORY_RECORDING_AVAILABLE_SHARE, at least the floor).
+        """
+        setting = memory_limits.settingRef('memoryRecordingBytes')
+        configured = memory_limits.configuredBytes('memoryRecordingBytes')
+        if configured is not None:
+            held = self.heldMemoryRecordingBytes()
+            why = f'{setting} is {_describeMemory(configured)}'
+            if held:
+                why += (f', of which earlier recordings kept in memory hold '
+                        f'{_describeMemory(held)}')
+            return max(0, configured - held), why
+        available = _availableMemoryBytes()
+        if available is None:
+            return MEMORY_RECORDING_FALLBACK_BYTES, (
+                f'the available memory could not be read; {setting} sets '
+                f'another limit')
+        room = max(int(available * MEMORY_RECORDING_AVAILABLE_SHARE),
+                   min(MEMORY_RECORDING_FLOOR_BYTES, int(available * 0.9)))
+        return room, (f'{_describeMemory(available)} of memory is available '
+                      f'now; {setting} sets a fixed limit')
+
+    def __refuseMemoryRecordingThatCannotFit(self, worker) -> None:
+        """Refuse, before anything opens, a recording kept only in memory
+        whose planned size does not fit (lapse: its remaining timepoints)."""
+        planned = worker.plannedMemoryBytes()
+        if planned is None:
+            return       # length unknown: the running limit stops it instead
+        room, why = self.memoryRecordingRoom()
+        if planned <= room:
+            return
+        message = (
+            f'This recording would hold about {_describeMemory(planned)} in '
+            f'memory, more than the {_describeMemory(room)} a recording kept '
+            f'in memory may use ({why}). Record it to disk instead ("Save on '
+            f'disk", or "Save on disk and keep in memory", which keeps the '
+            f'frames in the file), or record fewer frames.'
+        )
+        self.__logger.warning(message)
+        raise RuntimeError(message)
+
+    def stoppedEarlyReason(self, generation) -> Optional[str]:
+        """Why session ``generation`` ended itself before its end, keeping
+        what it recorded (``stopped_early``), or None."""
+        recorded, reason = self.__dict__.get('_stoppedEarly', (None, None))
+        return reason if recorded is not None and recorded == generation else None
+
+    def _noteSessionStoppedEarly(self, generation, reason) -> None:
+        self._stoppedEarly = (generation, str(reason))
 
     def payloadLocators(self, generation) -> Dict[str, 'PayloadLocator']:
         """Where a session's data ended up, per detector.
@@ -3434,6 +3653,13 @@ class WriterThread(threading.Thread):
         self._currentFrames = {detectorName: 0 for detectorName in detectorNames}
         # Frames the producer discarded beyond the plan, reported at finalize.
         self._discardedFrames: Dict[str, int] = {}
+        # Why the producer ended the recording before its end, if it did.
+        self._stoppedEarlyReason = None
+        # Set by stopAfterFailure(): the recording failed, and what it wrote
+        # is kept as stopped early (or removed when it wrote nothing).
+        self._failureStop = False
+        # The paths of a failed recording's output kept on disk, once kept.
+        self._keptPartialOutput = None
         
         # Handshake for openStream completion (success or exception)
         self._opened_event = threading.Event()
@@ -3468,6 +3694,67 @@ class WriterThread(threading.Thread):
             )
         finally:
             self._stream_cleanup_done.set()
+
+    def _keepOrAbortPartialStream(self, reason):
+        """After a failure, keep what the recording wrote, marked as stopped
+        early with ``reason``; remove the output only when nothing was written.
+
+        A truncated recording is worth more than none. Its failure is still
+        reported; the file says where it stops and why. A user abort that
+        raced in, or a RAM recording, is discarded as before.
+        """
+        if self._stream_cleanup_done.is_set():
+            return
+        if (self._abort_event.is_set()
+                or self._saveMode not in (SaveMode.Disk, SaveMode.DiskAndRAM)
+                or not any(self._currentFrames.values())):
+            self._abort_partial_stream()
+            return
+        paths = sorted({
+            path for path in self._filePaths.values() if isinstance(path, str)
+        })
+        try:
+            noteStopped = getattr(self._storer, 'noteStoppedEarly', None)
+            if callable(noteStopped):
+                noteStopped(reason)
+            self._phase = 'finalizing'
+            self._storer.finalizeStream(
+                self._currentFrames,
+                self._filePaths,
+                self._recordingManager,
+                self._saveMode,
+            )
+            logger.warning(
+                f'The recording failed after {dict(self._currentFrames)} '
+                f'frames were written. They are kept in {", ".join(paths)}, '
+                f'marked as stopped early: {reason}'
+            )
+        except Exception as finalizeError:
+            # Left as written rather than removed: whatever it holds is the
+            # user's to recover.
+            logger.error(
+                f'Could not finalize the partial recording in '
+                f'{", ".join(paths)} ({finalizeError}); the file(s) are left '
+                f'in place as written, without the stopped-early mark.',
+                exc_info=True,
+            )
+            closePartial = getattr(self._storer, 'closePartialStream', None)
+            if callable(closePartial):
+                try:
+                    closePartial(dict(self._currentFrames))
+                except Exception as closeError:
+                    logger.error(
+                        f'Could not close the partial recording: {closeError}',
+                        exc_info=True,
+                    )
+        finally:
+            self._keptPartialOutput = paths
+            self._stream_cleanup_done.set()
+
+    @property
+    def keptPartialOutput(self):
+        """The paths of a failed recording's output kept on disk, or None."""
+        return self._keptPartialOutput
 
     def _raise_if_failed(self):
         if self._open_exception is not None:
@@ -3684,6 +3971,12 @@ class WriterThread(threading.Thread):
                         self._stream_cleanup_done.set()
                     else:
                         self._flush_all_batches()
+                        if (self._failureStop
+                                and not any(self._currentFrames.values())):
+                            # The recording failed before a frame was
+                            # written: there is nothing to keep.
+                            self._abort_partial_stream()
+                            break
                         payloadInfo = {
                             detectorName: self._storer.streamPayloadInfo(
                                 detectorName, self._currentFrames
@@ -3693,11 +3986,10 @@ class WriterThread(threading.Thread):
                             for detectorName in self._detectorNames
                         }
                         finalLocators = self._final_payload_locators(payloadInfo)
-                        # finish() can time out while a slow backend is
-                        # flushing, after which the owner escalates to
-                        # abort(). Re-check at both blocking boundaries so a
+                        # A user abort can arrive while a slow backend is
+                        # flushing. Re-check at both blocking boundaries so a
                         # late abort cannot leave a finalized file behind
-                        # while the session reports failure/partial cleanup.
+                        # while the session reports it discarded.
                         if self._abort_event.is_set():
                             self._storer.abortStream(
                                 self._filePaths,
@@ -3711,6 +4003,9 @@ class WriterThread(threading.Thread):
                                     dict(self._discardedFrames),
                                     preScan=getattr(self, '_preScanDiscarded', None),
                                 )
+                            noteStopped = getattr(self._storer, 'noteStoppedEarly', None)
+                            if self._stoppedEarlyReason and callable(noteStopped):
+                                noteStopped(self._stoppedEarlyReason)
                             self._phase = 'finalizing'
                             self._storer.finalizeStream(
                                 self._currentFrames,
@@ -3725,6 +4020,11 @@ class WriterThread(threading.Thread):
                                     self._fileDests,
                                     self._saveMode,
                                 )
+                            elif self._failureStop:
+                                self._keptPartialOutput = sorted({
+                                    path for path in self._filePaths.values()
+                                    if isinstance(path, str)
+                                })
                             elif self._recordingManager is not None:
                                 self._recordingManager.registerPayloadLocators(
                                     self._recordingGeneration,
@@ -3763,10 +4063,18 @@ class WriterThread(threading.Thread):
             # thread never blocks forever on a full queue.
             logger.exception(f"WriterThread failed during write loop: {e}")
             self._write_exception = e
-            # A write/finalize failure is not a successful recording. Remove
-            # the partial stream in this writer thread so callers cannot
-            # mistake a truncated output for a completed acquisition.
-            self._abort_partial_stream()
+            # A write/finalize failure is not a successful recording, and is
+            # reported as a failure. What was written before it is kept,
+            # marked as stopped early with the reason, so it cannot pass for
+            # a completed acquisition; a stream with nothing written is
+            # removed.
+            step = (
+                'Finalizing' if self._phase == 'finalizing' else 'Writing'
+            )
+            self._keepOrAbortPartialStream(
+                f'{step} the recording failed ({type(e).__name__}: {e}); '
+                f'the recording stopped there.'
+            )
     
     def _flush_batch(self, detectorName):
         """Flush accumulated frames for a detector to disk."""
@@ -3932,6 +4240,24 @@ class WriterThread(threading.Thread):
             None if preScan is None else {k: int(v) for k, v in preScan.items()}
         )
 
+    def noteStoppedEarly(self, reason: str) -> None:
+        """The producer ended the recording early; the files say why."""
+        self._stoppedEarlyReason = str(reason)
+
+    def stopAfterFailure(self, reason: str) -> None:
+        """End a recording that failed outside the writer (a stalled detector).
+
+        The frames received are written and finalized, marked as stopped
+        early with ``reason``, and kept; a recording that wrote nothing is
+        removed. A RAM recording is discarded, as by abort().
+        """
+        if self._saveMode not in (SaveMode.Disk, SaveMode.DiskAndRAM):
+            self._request_stop(abort=True)
+            return
+        self._stoppedEarlyReason = str(reason)
+        self._failureStop = True
+        self._request_stop(abort=False)
+
     def finish(self):
         """Signal end of recording and wait for writer thread to complete.
         
@@ -4039,6 +4365,36 @@ class WriterThread(threading.Thread):
                     'waiting for it to finish rather than discarding the '
                     'recording.'
                 )
+
+
+def _describeFailure(error) -> str:
+    """``error`` in plain words, with its type unless it is a plain
+    RuntimeError, whose message already says what happened."""
+    if type(error) is RuntimeError:
+        return str(error) or 'RuntimeError'
+    return f'{type(error).__name__}: {error}'
+
+
+def _keptOutputNote(writerThread):
+    """What a failed recording kept on disk, for its failure message; None
+    when it kept nothing."""
+    kept = writerThread.keptPartialOutput
+    if kept:
+        return (
+            f'The frames written before the failure were kept in '
+            f'{", ".join(kept)}, marked as stopped early.'
+        )
+    if writerThread.is_alive() and not writerThread._abort_event.is_set():
+        paths = sorted({
+            path for path in writerThread._filePaths.values()
+            if isinstance(path, str)
+        })
+        if paths and writerThread._saveMode in (SaveMode.Disk, SaveMode.DiskAndRAM):
+            return (
+                f'The file(s) are left in place at {", ".join(paths)}; the '
+                f'writer may still be completing them.'
+            )
+    return None
 
 
 class RecordingWorker(Worker):
@@ -4377,6 +4733,34 @@ class RecordingWorker(Worker):
             return recFrames * int(declared)
         return recFrames * numCamTTL.get(detectorName, 1)
 
+    def plannedMemoryBytes(self) -> Optional[int]:
+        """The frame bytes this session -- and a lapse's remaining
+        timepoints -- will record, or None when the length is not known
+        (time or Run until STOP, an unreadable plan). A scan-driven
+        detector's volume is sized only when its scan is built, so it is left
+        to the running limit."""
+        planned = (RecMode.SpecFrames, RecMode.ScanOnce, RecMode.ScanLapse,
+                   RecMode.CameraLapse)
+        if self.recMode not in planned or self.recFrames is None:
+            return None
+        scanMode = self.recMode in (RecMode.ScanOnce, RecMode.ScanLapse)
+        total = 0
+        try:
+            for name in self.detectorNames:
+                if scanMode and self._isScanDrivenDetector(name):
+                    continue
+                detector = self.__recordingManager.detectorsManager[name]
+                frameBytes = (int(np.prod(detector.shape, dtype=np.int64))
+                              * int(np.dtype(detector.dtype).itemsize))
+                total += frameBytes * self._expectedFramesFor(
+                    name, self.recFrames, self.numCamTTL or {})
+        except Exception:
+            return None
+        if self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse):
+            total *= max(1, int(getattr(self, 'recLapseTotal', 1) or 1)
+                         - int(getattr(self, 'recLapseIndex', 0) or 0))
+        return total
+
     def _stallAllowanceFor(self, detectorName) -> float:
         """How long this detector may go without a frame before it is stalled.
 
@@ -4432,6 +4816,13 @@ class RecordingWorker(Worker):
         
         # Prepare file destinations
         fileDests, filePaths = self._getFileDests()
+        # A recording kept only in memory stops, keeping its frames, when it
+        # reaches what it may hold (counted in frame bytes, shared by all its
+        # detectors).
+        memoryRoom = memoryWhy = None
+        if self.saveMode == SaveMode.RAM:
+            memoryRoom, memoryWhy = self.__recordingManager.memoryRecordingRoom()
+        memoryUsed = 0
         
         # Get detector shapes
         shapes = {detectorName: self.__recordingManager.detectorsManager[detectorName].shape
@@ -4590,6 +4981,12 @@ class RecordingWorker(Worker):
         startedConsumers = []
         recordingSucceeded = False
         shouldStopNext = False
+        # The loop polls every FRAME_POLL_INTERVAL; each emit is a queued
+        # event for the GUI thread, so only report a value that changed.
+        lastProgress = None
+        # The frame shape each detector is being recorded with, from its
+        # first written frames. A file holds one shape per detector.
+        recordedShapes = {}
         try:
             # Establish an atomic per-consumer boundary after detector
             # ownership and writer readiness. Existing consumers retain
@@ -4643,14 +5040,45 @@ class RecordingWorker(Worker):
                     with self._boundaryLock:
                         newFrames = self._getNewFrames(detectorName)
                         frameAuxiliary = list(self.__dict__.get('_newFrameAuxiliary') or ())
+                        changedShape, heldBack = (
+                            self.__dict__.pop('_chunkShapeChange', None)
+                            or (None, 0)
+                        )
                         n = len(newFrames)
-                        if n > 0 and not self._boundaryReleased:
+                        if not self._boundaryReleased:
                             # Read before the scan's frame boundary: not the
                             # scan's. Counted, not written.
-                            self._preScanDiscarded[detectorName] = (
-                                self._preScanDiscarded.get(detectorName, 0) + n
-                            )
+                            if n + heldBack > 0:
+                                self._preScanDiscarded[detectorName] = (
+                                    self._preScanDiscarded.get(detectorName, 0)
+                                    + n + heldBack
+                                )
                             n = 0
+                            changedShape = None
+                    if n > 0:
+                        shape = tuple(newFrames.shape[1:])
+                        expected = recordedShapes.setdefault(detectorName, shape)
+                        if shape != expected:
+                            changedShape, n = shape, 0
+                    if changedShape is not None:
+                        # The ROI or binning changed under the recording. The
+                        # file cannot take frames of another shape, so the
+                        # recording ends here and what it holds is kept,
+                        # marked as stopped early, rather than failing and
+                        # being deleted. The frames before the change in this
+                        # read are still written below.
+                        reason = (
+                            f'The frame shape of detector {detectorName!r} '
+                            f'changed from {recordedShapes[detectorName]} to '
+                            f'{tuple(changedShape)} during the recording (ROI '
+                            f'or binning changed); the recording was stopped '
+                            f'there.'
+                        )
+                        self.__logger.error(reason)
+                        writerThread.noteStoppedEarly(reason)
+                        self.__recordingManager._noteSessionStoppedEarly(
+                            getattr(self, 'recordingGeneration', None), reason)
+                        shouldStopNext = True
                     if n > 0:
                         # Clip frames if needed for SpecFrames mode
                         if self.recMode in [
@@ -4684,7 +5112,34 @@ class RecordingWorker(Worker):
                                 newFrames = newFrames[:remaining]
                                 frameAuxiliary = frameAuxiliary[:remaining]
                                 n = remaining
-                        
+
+                        if (memoryRoom is not None
+                                and memoryUsed + newFrames.nbytes > memoryRoom):
+                            fit = max(0, memoryRoom - memoryUsed) // max(
+                                1, newFrames.nbytes // n)
+                            newFrames = newFrames[:fit]
+                            frameAuxiliary = frameAuxiliary[:fit]
+                            n = fit
+                            if memoryWhy is not None:
+                                reason = (
+                                    f'The memory limit of '
+                                    f'{_describeMemory(memoryRoom)} for a '
+                                    f'recording kept in memory was reached '
+                                    f'({memoryWhy}); the recording was '
+                                    f'stopped there and keeps the frames '
+                                    f'recorded before it. Record to disk for '
+                                    f'a longer recording.'
+                                )
+                                self.__logger.warning(reason)
+                                writerThread.noteStoppedEarly(reason)
+                                self.__recordingManager._noteSessionStoppedEarly(
+                                    getattr(self, 'recordingGeneration', None),
+                                    reason)
+                                memoryWhy = None      # said once
+                            shouldStopNext = True
+                        memoryUsed += newFrames.nbytes
+
+                    if n > 0:
                         # Enqueue frames for writer thread (blocks if queue full, providing backpressure)
                         if any(item is not None for item in frameAuxiliary):
                             writerThread.enqueue_frames(detectorName, newFrames,
@@ -4700,23 +5155,28 @@ class RecordingWorker(Worker):
                     RecMode.CameraLapse,
                 ]:
                     # Report the lowest frame number (for multi-detector)
-                    self.__recordingManager.sigRecordingFrameNumUpdated.emit(
-                        min(list(currentFrame.values()))
-                    )
+                    progress = min(list(currentFrame.values()))
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingFrameNumUpdated.emit(
+                            progress
+                        )
                 elif self.recMode == RecMode.SpecTime:
-                    currentRecTime = time.time() - startTime
                     # sigRecordingTimeUpdated is declared Signal(int); PyQt5 does
                     # NOT coerce a numpy.float64 here, it reinterprets the bits
                     # into a garbage int. Emit a plain Python int.
-                    self.__recordingManager.sigRecordingTimeUpdated.emit(
-                        int(currentRecTime)
-                    )
+                    progress = int(time.time() - startTime)
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingTimeUpdated.emit(
+                            progress
+                        )
                 
                 # Check for stalled detectors (only for modes with frame targets)
                 if self.recMode in [
                     RecMode.SpecFrames, RecMode.ScanOnce, RecMode.ScanLapse,
                     RecMode.CameraLapse,
-                ]:
+                ] and not shouldStopNext:
                     now = time.time()
                     for detectorName in self.detectorNames:
                         # Skip detectors that have already reached their target
@@ -4820,17 +5280,28 @@ class RecordingWorker(Worker):
                         exc_info=True,
                     )
             
-            # Tear down the writer thread. On abort, discard partial output;
-            # otherwise drain the queue and finalize. Both enqueue a sentinel and
-            # join, so finalize/abortStream completes before _record returns.
+            # Tear down the writer thread. On a user abort, discard partial
+            # output; after a failure, keep what was written, marked as
+            # stopped early; otherwise drain the queue and finalize. All
+            # enqueue a sentinel and join, so finalize/abortStream completes
+            # before _record returns.
+            userAbort = self.__recordingManager.aborting
+            # What ended the recording, when something failed.
+            failure = sys.exc_info()[1] or (
+                cleanupErrors[0] if cleanupErrors else None
+            )
             aborting = (
-                self.__recordingManager.aborting
+                userAbort
                 or not recordingSucceeded
                 or bool(cleanupErrors)
             )
             try:
-                if aborting:
+                if aborting and (userAbort or failure is None):
                     writerThread.abort()
+                elif aborting:
+                    writerThread.stopAfterFailure(
+                        f'The recording failed: {_describeFailure(failure)}'
+                    )
                 else:
                     writerThread.noteDiscardedFrames(
                         discardedFrames,
@@ -4845,15 +5316,15 @@ class RecordingWorker(Worker):
                     exc_info=True,
                 )
                 if not aborting:
-                    try:
-                        writerThread.abort()
-                    except Exception as abortError:
-                        cleanupErrors.append(abortError)
-                        self.__logger.error(
-                            f'Failed to abort writer after finalization '
-                            f'failure: {abortError}',
-                            exc_info=True,
-                        )
+                    # The writer stalled while draining, or failed while
+                    # finalizing (it then kept what it wrote itself). Not
+                    # aborted: that would delete the frames written. A
+                    # writer still busy finalizes them when it gets there,
+                    # marked as stopped early.
+                    writerThread.noteStoppedEarly(
+                        f'The recording writer did not finish: '
+                        f'{_describeFailure(error)}'
+                    )
                 aborting = True
             finally:
                 self._clearWriterReferenceIfStopped(writerThread)
@@ -4878,6 +5349,14 @@ class RecordingWorker(Worker):
                     self.recordingGeneration,
                     emitLegacy=emitLegacy,
                 )
+            kept = None if userAbort else _keptOutputNote(writerThread)
+            if kept is not None:
+                # Still a failure, and the user is told where the frames
+                # written before it are.
+                cause = failure or cleanupErrors[0]
+                keptError = RuntimeError(f'{_describeFailure(cause)} {kept}')
+                keptError.failureKind = getattr(cause, 'failureKind', None)
+                raise keptError from cause
             if cleanupErrors:
                 raise RuntimeError(
                     'Recording cleanup failed; partial output was aborted'
@@ -4915,6 +5394,8 @@ class RecordingWorker(Worker):
                 return None
             for detectorName in list(getattr(self, 'detectorNames', None) or []):
                 dropped = len(self._getNewFrames(detectorName))
+                dropped += (self.__dict__.pop('_chunkShapeChange', None)
+                            or (None, 0))[1]
                 self._preScanDiscarded[detectorName] = (
                     self._preScanDiscarded.get(detectorName, 0) + dropped
                 )
@@ -4939,6 +5420,18 @@ class RecordingWorker(Worker):
         # What travels with each frame (a trajectory's measurements), read
         # before stacking, which keeps only the pixels.
         self._newFrameAuxiliary = [frame_auxiliary_of(frame) for frame in newFrames]
+        # A shape change inside one read (ROI or binning changed between two
+        # frames): hand on the frames before it and say what came after, as
+        # the frames cannot be stacked into one array.
+        shapes = [np.shape(frame) for frame in newFrames]
+        cut = next(
+            (i for i, shape in enumerate(shapes) if shape != shapes[0]), None
+        )
+        if cut is not None:
+            # (the new shape, how many frames of the read were held back)
+            self._chunkShapeChange = (shapes[cut], len(newFrames) - cut)
+            newFrames = newFrames[:cut]
+            self._newFrameAuxiliary = self._newFrameAuxiliary[:cut]
         # Preserve native dtype: no silent promotion to float64.
         # readChunk returns List[ndarray] already in detector's native dtype.
         if len(newFrames) == 0:

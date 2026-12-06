@@ -135,6 +135,39 @@ def test_early_stop_requires_at_least_one_known_shortfall() -> None:
     assert "EARLY_STOP_COUNT_MISMATCH" in _codes(lifecycle)
 
 
+def test_an_early_stop_with_a_stated_reason_needs_no_shortfall() -> None:
+    # An UntilStop recording has no planned count, only the single partition
+    # every stream has; the writer says why it stopped instead.
+    lifecycle = normalize_recording_lifecycle(
+        {
+            "recording:completion_outcome": "stopped_early",
+            "recording:actual_frames": 40,
+            "recording:planned_partitions": 1,
+            "recording:actual_partitions": 1,
+            "recording:stop_reason": "Writing the recording failed: disk full",
+        },
+        RecordingLifecycleMarkers(writing=False, frames_committed=40),
+    )
+
+    assert lifecycle.completion_outcome == "stopped_early"
+    assert lifecycle.stop_reason == "Writing the recording failed: disk full"
+    assert not lifecycle.issues
+
+
+def test_an_early_stop_with_a_reason_still_may_not_exceed_its_plan() -> None:
+    lifecycle = normalize_recording_lifecycle(
+        {
+            "recording:completion_outcome": "stopped_early",
+            "recording:planned_frames": 10,
+            "recording:actual_frames": 12,
+            "recording:stop_reason": "Writing the recording failed",
+        },
+        RecordingLifecycleMarkers(writing=False, frames_committed=12),
+    )
+
+    assert "EARLY_STOP_COUNT_MISMATCH" in _codes(lifecycle)
+
+
 def test_outcome_is_invalid_until_writer_is_finalized() -> None:
     lifecycle = normalize_recording_lifecycle(
         {"recording:completion_outcome": "complete"},

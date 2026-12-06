@@ -168,3 +168,28 @@ def test_manager_properties_min_max_volt_stored():
     mgr, ts = _make_manager(min_volt=1.0, max_volt=4.5)
     assert mgr._minVolt == 1.0
     assert mgr._maxVolt == 4.5
+
+
+def test_voltage_outside_the_board_dac_range_is_reported_as_not_applied():
+    """The board refuses a voltage outside its DAC's [MinV, MaxV]; the laser
+    manager must say so instead of reporting success, so the Laser panel does
+    not show a value the DAC is not at."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from imswitch.imcontrol.model.managers.TriggerScopeManager import TriggerScopeManager
+
+    board = TriggerScopeManager.__new__(TriggerScopeManager)
+    board._deviceInfo = {'L561': {'DACChannel': '1', 'MinV': 0, 'MaxV': 5,
+                                  'TTLLine': '1', 'ttlLevel': bool}}
+    board._TriggerScopeManager__logger = MagicMock()
+    sent = []
+    board.send = sent.append
+    info = SimpleNamespace(managerProperties={'minVolt': 0, 'maxVolt': 5}, wavelength=561,
+                           valueRangeMin=0, valueRangeMax=10, valueRangeStep=0.1,
+                           getAnalogChannel=lambda: 'Triggerscope/DAC1')
+    laser = TriggerScopeLaserManager(info, 'L561', triggerScopeManager=board)
+
+    assert laser.setValue(2.0) is True
+    assert laser.setValue(7.0) is False
+    assert sent == ['DAC1,2.0']

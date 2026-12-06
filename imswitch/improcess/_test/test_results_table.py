@@ -165,7 +165,7 @@ def test_records_to_csv_formats_values():
     assert rows[0] == ["val"]
     assert rows[1] == [""]
     assert rows[2] == [""]
-    assert rows[3] == ["1.23457"]
+    assert rows[3] == ["1.23456789"]
     assert rows[4] == ["text"]
 
 
@@ -181,3 +181,12 @@ def test_records_to_csv_empty_columns():
     assert len(rows) == 2
     assert rows[0] == []
     assert rows[1] == []
+
+
+def test_csv_numbers_read_back_exactly_and_stay_readable():
+    columns = ["x_nm", "area_px", "t", "small"]
+    values = {"x_nm": 123456.789, "area_px": 1234567.0, "t": 1700000000.123, "small": 0.1}
+    text = records_to_csv(columns, [values])
+    cells = text.splitlines()[1].split(",")
+    assert [float(c) for c in cells] == list(values.values())
+    assert cells == ["123456.789", "1234567", "1700000000.123", "0.1"]
