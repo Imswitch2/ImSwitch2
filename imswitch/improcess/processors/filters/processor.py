@@ -36,6 +36,9 @@ class FilterProcessor(Processor):
     # Output is pixel-for-pixel aligned with the input, so an ROI drawn
     # on one measures the same features on the other.
     preserves_grid = True
+    # Each Y/X plane is filtered on its own (footprint 1 along Z/T/C), so a
+    # preview of the plane on screen has exactly the full run's numbers there.
+    supports_preview = True
     # Restricting to a region is meaningful here (P-R): the operation is
     # per-pixel or local, so running it over one cell answers the same
     # question as running it over the frame, only about that cell.

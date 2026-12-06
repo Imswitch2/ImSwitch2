@@ -257,3 +257,32 @@ def test_controller_reports_unreadable_files_instead_of_raising(qapp, tmp_path):
     assert any(
         "error" in item.text(2).lower() for item in _items(widget.tree)
     )
+
+
+#: A Metadata panel docked at its narrowest must not ask for more than this.
+METADATA_MAX_MINIMUM_WIDTH = 340
+
+
+def test_metadata_panel_fits_a_narrow_dock(qapp, recording):
+    widget = MetadataWidget()
+    assert widget.minimumSizeHint().width() <= METADATA_MAX_MINIMUM_WIDTH
+    widget.setMetadataTree(read_metadata_tree(recording), "rec.h5")
+    assert widget.minimumSizeHint().width() <= METADATA_MAX_MINIMUM_WIDTH
+
+
+def test_icon_only_buttons_say_what_they_do(qapp, recording):
+    widget = MetadataWidget()
+    for button in (
+        widget.openButton,
+        widget.reloadButton,
+        widget.expandButton,
+        widget.collapseButton,
+        widget.copyButton,
+        widget.exportButton,
+        widget.pushButton,
+    ):
+        assert not button.icon().isNull()
+        assert button.toolTip() and button.accessibleName()
+    widget.setMetadataTree(read_metadata_tree(recording), "rec.h5")
+    # The accessible name follows the tab, like the tooltip.
+    assert widget.copyButton.accessibleName() == widget.copyButton.text()
