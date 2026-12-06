@@ -36,6 +36,7 @@ from imswitch.imcontrol.model.stop_coordinator import (
 from .setup_mode_diff import describe_state_changes
 from .setup_mode_bindings import bindingCaptureOptions
 from . import scan_setup_groups as scanGroups
+from .setup_mode_apply_refusal import ComponentStateRefusal
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcommon.model.gui_diagnostics import timedStep
 
@@ -633,6 +634,27 @@ class ScanLifecycleMixin:
             self._logger.error(
                 'A scan-actuator listener failed', exc_info=True
             )
+
+
+def scan_state_restore_busy(controller):
+    """An acquisition can retain ownership while no iteration is running."""
+    state = controller.__dict__
+    return bool(controller.isRunning or state.get('_scanRunToken') is not None
+                or state.get('_triggerScopeRunToken') is not None
+                or state.get('_repeatPending', False)
+                or state.get('awaitingPipeline', False))
+
+
+def legacy_scan_state_refusal(state):
+    """Whole-only panels must not reinterpret a partial or richer snapshot."""
+    if not isinstance(state, dict):
+        return ComponentStateRefusal('Saved scan state is not a dictionary.')
+    if scanGroups.MARKER in state:
+        return ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')
+    required = state.get('requiredFeatures', {})
+    if not isinstance(required, dict) or required:
+        return ComponentStateRefusal('This scan panel cannot restore additional required features; scan state was not applied.')
+    return None
 
 
 class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidgetController):
@@ -2774,7 +2796,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         instead of quietly running part of it. A state without the key (every
         file the other panels write) is unaffected.
         """
-        required = state.get('requiredFeatures') or {}
+        required = state.get('requiredFeatures', {})
         if not isinstance(required, dict):
             return 'Saved scan state declares its required features in an unreadable form; it was not applied.'
         unsupported = [
@@ -2840,23 +2862,38 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             raise ValueError('Cannot capture the requested Scan controls.')
         return projected
 
+    def selectSetupModeHazardState(self, state, *, selectedItems):
+        # Scan's existing hazard hook does not depend on selected groups. Do
+        # not run the capture validator during hazard preflight: an invalid
+        # saved scan must reach the structured refusal in applySetupModeState.
+        # Passing the entire payload is conservative if hazards are added later.
+        return state
+
     def prepareSetupModeItemDraft(self, state, *, selectedItems):
         # Manager add/remove never promotes a sparse snapshot to All settings.
         return scanGroups.project(state, selectedItems)
 
+    def _scanStateRestoreBusy(self):
+        # isRunning alone is false at some repeat/axial/pipeline boundaries.
+        # A retained run token covers deferred and graceful-stop completion.
+        return scan_state_restore_busy(self)
+
+    def _prepareMergedScanSetupState(self, state):
+        """Controller hook for metadata derived from the combined native state."""
+        return state
+
     def applySetupModeState(self, state, *, applyMode, selectedItems=None):
         if selectedItems is None:
-            if scanGroups.MARKER in (state or {}):
-                return ['A grouped Scan snapshot requires explicit item ownership; not applied.']
             return self.applyComponentState(state, applyMode=applyMode)
         if not self.setupModeGroupedScan:
-            return ['This scan panel supports All settings only; scan state was not applied.']
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+            return [ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')]
+        if self._scanStateRestoreBusy():
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.')]
         try:
             merged = scanGroups.merge(self.getComponentState(), state, selectedItems, for_apply=True)
+            merged = self._prepareMergedScanSetupState(merged)
         except (ValueError, TypeError, KeyError, IndexError, ArithmeticError) as error:
-            return [f'Scan state was not applied: {error}']
+            return [ComponentStateRefusal(f'Scan state was not applied: {error}')]
         return self.applyComponentState(merged, applyMode=applyMode)
 
     def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
@@ -2921,15 +2958,18 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if self._scanStateRestoreBusy():
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
 
         if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+            return [ComponentStateRefusal('Saved scan state is not a dictionary.')]
+
+        if scanGroups.MARKER in state:
+            return [ComponentStateRefusal('A grouped Scan snapshot requires explicit item ownership; not applied.')]
 
         refusal = self._unsupportedStateFeatureRefusal(state)
         if refusal:
-            return [refusal]
+            return [ComponentStateRefusal(refusal)]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -2943,28 +2983,34 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         digitalParameterDict = copy.deepcopy(state.get('digitalParameterDict', {}))
 
         if not isinstance(analogParameterDict, dict):
-            return warnings + ['Saved analog scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved analog scan parameters are not a dictionary.')]
         if not isinstance(digitalParameterDict, dict):
-            return warnings + ['Saved digital scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved digital scan parameters are not a dictionary.')]
+
+        for parameters, key in ((analogParameterDict, 'target_device'),
+                                (analogParameterDict, 'scan_dim_target_device'),
+                                (digitalParameterDict, 'target_device')):
+            if key in parameters and not isinstance(parameters[key], (list, tuple)):
+                return warnings + [ComponentStateRefusal(f'Saved scan device selection {key!r} is invalid.')]
 
         missingPositioners = self._getMissingScanDevices(
             analogParameterDict.get('target_device', []),
             set(self.positioners.keys())
         )
         if missingPositioners:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan positioner(s): {", ".join(missingPositioners)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         scanDimDevices = analogParameterDict.get('scan_dim_target_device', [])
         missingScanDims = self._getMissingScanDevices(scanDimDevices, set(self.positioners.keys()))
         if missingScanDims:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan dimension positioner(s): {", ".join(missingScanDims)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         missingTTLDevices = self._getMissingScanDevices(
@@ -2972,27 +3018,25 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             set(self.TTLDevices.keys())
         )
         if missingTTLDevices:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing TTL device(s): {", ".join(missingTTLDevices)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
-
-        self._analogParameterDict = analogParameterDict
-        self._digitalParameterDict = digitalParameterDict
 
         positionersScan = state.get(
             'positionersScan',
             analogParameterDict.get('scan_dim_target_device', self._positionersScan)
         )
+        if positionersScan is not None and not isinstance(positionersScan, (list, tuple)):
+            return warnings + [ComponentStateRefusal('Saved scan dimension selection is invalid; scan state was not applied.')]
+        mode = state.get('mode', {}) or {}
+        if not isinstance(mode, dict):
+            return warnings + [ComponentStateRefusal('Saved scan mode is not a dictionary.')]
+        self._analogParameterDict = analogParameterDict
+        self._digitalParameterDict = digitalParameterDict
         if isinstance(positionersScan, (list, tuple)):
             self._positionersScan = list(positionersScan)
-        elif positionersScan is not None:
-            warnings.append(
-                'Saved scan dimension selection is invalid; keeping the current selection.'
-            )
-
-        mode = state.get('mode', {}) or {}
         try:
             if mode.get('scanMode') is True and hasattr(self._widget, 'setScanMode'):
                 self._widget.setScanMode()
@@ -3020,7 +3064,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         except Exception as e:
             self._logger.error('Failed to apply scan component state')
             self._logger.error(traceback.format_exc())
-            warnings.append(f'Failed to apply scan state: {e}')
+            warnings.append(ComponentStateRefusal(f'Failed to apply scan state: {e}'))
 
         return warnings
 

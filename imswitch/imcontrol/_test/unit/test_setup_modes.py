@@ -2372,3 +2372,57 @@ def test_cancelled_reload_invalidates_previous_dependent_clean_marker(tmp_path, 
     assert calls == ['Path']
     assert modes.getSetupModeSelectionStatuses() == {'general': 'unverified', 'path': 'unverified'}
     assert not modes.canSkipSetupModeReapply('Target')
+
+
+@pytest.mark.parametrize('continue_anyway', [False, True])
+def test_explicit_scan_refusal_blocks_requirement_without_parsing_warning_text(tmp_path, monkeypatch, continue_anyway):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    calls = []
+    scan = WarningSetupModeController('Scan', {'step': 1}, calls,
+                                     [ComponentStateRefusal('Unsupported scan features')])
+    target = DummySetupModeController('Target', {}, calls)
+    modes = make_controller(tmp_path, monkeypatch, {'Scan': scan, 'Target': target})
+    modes.createSetupModeGroup('Scan')
+    modes.saveSetupMode('Saved scan', componentNames=['Scan'], groupId='scan')
+    modes.saveSetupMode('Target', componentNames=['Target'])
+    modes.setSetupModeDependencies('Target', {'scan': 'Saved scan'})
+    # Strict API blocks before dependent settings.
+    modes.loadSetupMode('Target')
+    assert calls == ['Scan']
+    assert modes.getLastSetupModeLoadResult()['blocked']
+    calls.clear()
+    prompts = []
+    def confirm(requested, required, outcome):
+        prompts.append((requested, required, outcome.failedComponents))
+        return continue_anyway
+    modes.loadSetupModeWithRequirementConfirmation('Target', confirm)
+    assert prompts == [('Target', 'Saved scan', ['Scan'])]
+    assert calls == (['Scan', 'Target'] if continue_anyway else ['Scan'])
+    assert not modes.canSkipSetupModeReapply('Target')
+    assert modes.getSetupModeSelectionStatuses()['scan'] == 'unverified'
+
+
+def test_scan_hazard_preflight_does_not_run_capture_validator(tmp_path, monkeypatch):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    class GroupedScan(GranularSetupModeController):
+        def getSetupModeExplicitItemScope(self, state):
+            return list(state.get('scanSetupGroups', []))
+        def selectSetupModeHazardState(self, state, *, selectedItems):
+            return state
+        def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+            self.calls.append('Scan')
+            return [ComponentStateRefusal('Grouped Scan needs All settings')]
+    scan = GroupedScan('Scan', {'scan/geometry': {'step': 1}, 'scanSetupGroups': ['scan/geometry']},
+                       [], ['scan/geometry'])
+    modes = make_controller(tmp_path, monkeypatch, {'Scan': scan})
+    modes.saveSetupMode('Scan', componentNames=['Scan'])
+    mode = modes.getSetupMode('Scan')
+    mode['state']['Scan']['requiredFeatures'] = {'extra': 'an extra feature'}
+    modes._writeMode(mode)
+    def fail_projection(*args, **kwargs):
+        raise ValueError('Cannot capture additional required features')
+    scan.selectSetupModeStateItems = fail_projection
+    assert modes.getSetupModeHazards('Scan', sys.modules['imswitch.imcontrol.controller.basecontrollers'].ComponentStateApplyMode.SETUP_MODE_APPLY) == []
+    outcome = modes.applySetupMode('Scan')
+    assert outcome.failedComponents == ['Scan']
+    assert not modes.canSkipSetupModeReapply('Scan')

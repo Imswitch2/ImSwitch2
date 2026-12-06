@@ -14,6 +14,8 @@ from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.view import guitools
 from ._triggerscope_scan_geometry import TriggerScopeScanGeometryMixin, check_firmware_scan_dac_ranges
 from ._triggerscope_scan_lifecycle import TriggerScopeScanLifecycleMixin
+from ..basecontrollers import scan_state_restore_busy, legacy_scan_state_refusal
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 
 
 class TriggerScopePLSRController(
@@ -309,11 +311,12 @@ class TriggerScopePLSRController(
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if scan_state_restore_busy(self):
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
 
-        if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+        refusal = legacy_scan_state_refusal(state)
+        if refusal:
+            return [refusal]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -327,9 +330,9 @@ class TriggerScopePLSRController(
         deviceParameterDict = state.get('deviceParameterDict', {})
 
         if not isinstance(scanParameterDict, dict):
-            return warnings + ['Saved scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved scan parameters are not a dictionary.')]
         if not isinstance(deviceParameterDict, dict):
-            return warnings + ['Saved device parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved device parameters are not a dictionary.')]
 
         roScanDevice = deviceParameterDict.get('roScanDevice')
         cycleScanDevice = deviceParameterDict.get('cycleScanDevice')
@@ -340,10 +343,10 @@ class TriggerScopePLSRController(
                 missingPositioners.append(device)
 
         if missingPositioners:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan positioner(s): {", ".join(set(missingPositioners))}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         onLaser = deviceParameterDict.get('onLaser')
@@ -363,10 +366,10 @@ class TriggerScopePLSRController(
             missingTTLDevices.append(cameraTTL)
 
         if missingTTLDevices:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing TTL device(s): {", ".join(set(missingTTLDevices))}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         self._scanParameterDict = dict(scanParameterDict)
@@ -374,12 +377,16 @@ class TriggerScopePLSRController(
 
         try:
             self.setParameters()
-            self.setAllSharedAttr()
         except Exception as e:
             self._logger.error('Failed to apply TriggerScope PLSR component state')
             self._logger.error(traceback.format_exc())
-            warnings.append(f'Failed to apply scan state: {e}')
+            return warnings + [ComponentStateRefusal(f'Failed to apply scan state: {e}')]
 
+        try:
+            self.setAllSharedAttr()
+        except Exception as e:
+            self._logger.error('Failed to update shared scan attributes', exc_info=True)
+            warnings.append(f'Scan parameters were applied, but shared scan attributes could not be updated: {e}')
         return warnings
 
     def describeComponentState(self, state: dict) -> list[str]:

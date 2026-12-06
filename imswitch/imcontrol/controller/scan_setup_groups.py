@@ -19,7 +19,7 @@ GROUPS = {
 MARKER = 'scanSetupGroups'
 _GEOMETRY_KEYS = frozenset((
     'target_device', 'scan_dim_target_device', 'axis_length', 'axis_step_size',
-    'axis_centerpos', 'axis_startpos',
+    'axis_centerpos', 'axis_startpos', 'axis_order',
 ))
 _PIXEL_KEYS = frozenset(('Nx', 'Ny'))
 
@@ -34,6 +34,8 @@ def _require_groups(items):
 def group_values(state):
     """Semantic values, excluding derived counts and Simple provenance."""
     state = state or {}
+    if MARKER in state:
+        _validate_metadata(state)
     allowed = state.get(MARKER, GROUPS)
     analog = state.get('analogParameterDict') or {}
     digital = state.get('digitalParameterDict') or {}
@@ -42,7 +44,7 @@ def group_values(state):
     pulses = {k: v for k, v in digital.items() if k not in _PIXEL_KEYS}
     values = {}
     # Legacy per-field payloads must not be mistaken for complete groups.
-    complete_geometry = all(k in geometry for k in _GEOMETRY_KEYS - {'scan_dim_target_device'})
+    complete_geometry = all(k in geometry for k in _GEOMETRY_KEYS - {'scan_dim_target_device', 'axis_order'})
     if GEOMETRY in allowed and complete_geometry and ('positionersScan' in state or 'scan_dim_target_device' in geometry):
         values[GEOMETRY] = {'analogParameterDict': geometry}
         if 'positionersScan' in state:
@@ -55,12 +57,24 @@ def group_values(state):
     return deepcopy(values)
 
 
+def _validate_metadata(state):
+    if not isinstance(state, dict):
+        raise ValueError('Saved Scan state is not a dictionary.')
+    required = state.get('requiredFeatures', {})
+    if not isinstance(required, dict) or required:
+        raise ValueError('Grouped Scan controls cannot restore additional required features; use All settings.')
+    if 'timingPolicy' in state:
+        from imswitch.imcontrol.model.scan_program import resolve_policy
+        resolve_policy(state['timingPolicy'])
+
+
 def project(state, items):
     items = list(items)
     _require_groups(items)
     state = state or {}
+    _validate_metadata(state)
     values = group_values(state)
-    result = {k: deepcopy(state[k]) for k in ('controller', 'scanWidgetType') if k in state}
+    result = {k: deepcopy(state[k]) for k in ('controller', 'scanWidgetType', 'timingPolicy') if k in state}
     result[MARKER] = [item for item in GROUPS if item in items and item in values]
     result['analogParameterDict'] = {}
     result['digitalParameterDict'] = {}
@@ -100,6 +114,8 @@ def merge(base, source, items, *, for_apply=False):
     items = list(items)
     _require_groups(items)
     base, source = deepcopy(base or {}), source or {}
+    _validate_metadata(base)
+    _validate_metadata(source)
     values = group_values(source)
     missing = set(items) - values.keys()
     if missing:
@@ -108,12 +124,14 @@ def merge(base, source, items, *, for_apply=False):
         for key in ('controller', 'scanWidgetType'):
             if source.get(key) and base.get(key) and source[key] != base[key]:
                 raise ValueError('Grouped Scan controls require the same scan controller/widget type.')
-        if source.get('requiredFeatures'):
-            raise ValueError('Grouped Scan controls cannot restore additional required features.')
     else:
         for key in ('controller', 'scanWidgetType'):
             if key in source:
                 base.setdefault(key, deepcopy(source[key]))
+        # Preserve validated provenance in sparse drafts. It will be
+        # recomputed from the combined native parameters at application.
+        if 'timingPolicy' in source:
+            base['timingPolicy'] = deepcopy(source['timingPolicy'])
     analog = base.setdefault('analogParameterDict', {})
     digital = base.setdefault('digitalParameterDict', {})
     if GEOMETRY in items:
@@ -145,11 +163,16 @@ def merge(base, source, items, *, for_apply=False):
         base['mode'] = values[MODE]['mode']
     if for_apply:
         base.pop(MARKER, None)
+        if 'timingPolicy' in source:
+            base.setdefault('timingPolicy', deepcopy(source['timingPolicy']))
         if GEOMETRY in items or PULSES in items:
             devices = analog.get('target_device', [])
             if any(len(analog.get(key, [])) != len(devices) for key in
                    ('axis_length', 'axis_step_size', 'axis_centerpos', 'axis_startpos')):
                 raise ValueError('Inconsistent scan geometry arrays')
+            if 'axis_order' in analog and (not isinstance(analog['axis_order'], (list, tuple))
+                                           or len(analog['axis_order']) != len(devices)):
+                raise ValueError('Inconsistent scan axis traversal orders')
             if analog.get('sequence_time') != digital.get('sequence_time'):
                 raise ValueError('Analog and digital sequence times disagree')
             _rebuild_pixels(base)

@@ -12,7 +12,9 @@ from ..basecontrollers import (
     StatefulComponentMixin,
     ComponentStateApplyMode,
     SetupModeApplyPriority,
+    scan_state_restore_busy, legacy_scan_state_refusal,
 )
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ._triggerscope_scan_geometry import TriggerScopeScanGeometryMixin
 from ._triggerscope_scan_lifecycle import TriggerScopeScanLifecycleMixin
 
@@ -578,7 +580,7 @@ class TriggerScopeScanController(
 
     def applySetupModeState(self, state, *, applyMode, selectedItems=None):
         if selectedItems is not None:
-            return ['TriggerScope Scan supports All settings only; scan state was not applied.']
+            return [ComponentStateRefusal('TriggerScope Scan supports All settings only; scan state was not applied.')]
         return self.applyComponentState(state, applyMode=applyMode)
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
@@ -597,11 +599,12 @@ class TriggerScopeScanController(
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if scan_state_restore_busy(self):
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
 
-        if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+        refusal = legacy_scan_state_refusal(state)
+        if refusal:
+            return [refusal]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -615,26 +618,26 @@ class TriggerScopeScanController(
         adapters = state.get('adapters', {})
 
         if not isinstance(adapters, dict):
-            return warnings + ['Saved adapters state is not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved adapters state is not a dictionary.')]
 
         # Restore both adapters
         for modeName, adapterState in adapters.items():
             if modeName not in self._adapters:
-                warnings.append(f'Unknown scan mode "{modeName}" in saved state.')
+                warnings.append(ComponentStateRefusal(f'Unknown scan mode "{modeName}" in saved state.'))
                 continue
 
             if not isinstance(adapterState, dict):
-                warnings.append(f'Adapter state for mode "{modeName}" is not a dictionary.')
+                warnings.append(ComponentStateRefusal(f'Adapter state for mode "{modeName}" is not a dictionary.'))
                 continue
 
             scanParameterDict = adapterState.get('scanParameterDict', {})
             deviceParameterDict = adapterState.get('deviceParameterDict', {})
 
             if not isinstance(scanParameterDict, dict):
-                warnings.append(f'Scan parameters for mode "{modeName}" are not a dictionary.')
+                warnings.append(ComponentStateRefusal(f'Scan parameters for mode "{modeName}" are not a dictionary.'))
                 continue
             if not isinstance(deviceParameterDict, dict):
-                warnings.append(f'Device parameters for mode "{modeName}" are not a dictionary.')
+                warnings.append(ComponentStateRefusal(f'Device parameters for mode "{modeName}" are not a dictionary.'))
                 continue
 
             # Validate devices for this adapter
@@ -649,10 +652,10 @@ class TriggerScopeScanController(
                     missingPositioners.append(device)
 
             if missingPositioners:
-                warnings.append(
+                warnings.append(ComponentStateRefusal(
                     f'Mode "{modeName}": Missing scan positioner(s): {", ".join(set(missingPositioners))}. '
                     'Parameters for this mode were not applied.'
-                )
+                ))
                 continue
 
             # Check TTL devices (laser keys vary by adapter)
@@ -664,10 +667,10 @@ class TriggerScopeScanController(
                     missingTTLDevices.append(device)
 
             if missingTTLDevices:
-                warnings.append(
+                warnings.append(ComponentStateRefusal(
                     f'Mode "{modeName}": Missing TTL device(s): {", ".join(set(missingTTLDevices))}. '
                     'Parameters for this mode were not applied.'
-                )
+                ))
                 continue
 
             # Apply the state to the adapter
@@ -679,16 +682,18 @@ class TriggerScopeScanController(
             except Exception as e:
                 self._logger.error(f'Failed to apply TriggerScope Scan component state for mode "{modeName}"')
                 self._logger.error(traceback.format_exc())
-                warnings.append(f'Failed to apply scan state for mode "{modeName}": {e}')
+                warnings.append(ComponentStateRefusal(f'Failed to apply scan state for mode "{modeName}": {e}'))
 
         # Restore the active mode
+        if activeMode and activeMode not in self._adapters:
+            warnings.append(ComponentStateRefusal(f'Unknown active scan mode {activeMode!r}.'))
         if activeMode and activeMode in self._adapters:
             try:
                 self._widget.setCurrentMode(activeMode)
             except Exception as e:
                 self._logger.error('Failed to restore active scan mode')
                 self._logger.error(traceback.format_exc())
-                warnings.append(f'Failed to restore active mode "{activeMode}": {e}')
+                warnings.append(ComponentStateRefusal(f'Failed to restore active mode "{activeMode}": {e}'))
 
         try:
             self.setAllSharedAttr()

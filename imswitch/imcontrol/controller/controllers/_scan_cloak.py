@@ -34,6 +34,7 @@ from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable, resolve_sc
 from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
 from imswitch.imcontrol.model.stop_coordinator import stop_coordinator_of
 from imswitch.imcontrol.view.widgets.ScanCloakPanel import ADVANCED, SIMPLE
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 
 
 class ScanCloakController:
@@ -393,6 +394,9 @@ class ScanCloakController:
         return state
 
     def applyComponentState(self, state, *, applyMode):
+        if self._scanStateRestoreBusy():
+            self.__dict__['_stateApplied'] = False
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.')]
         cloak = state.get('cloak') if isinstance(state, dict) else None
         cloak = cloak if isinstance(cloak, dict) else None
         before = self.scanPage()
@@ -402,7 +406,9 @@ class ScanCloakController:
             # Saved on the Advanced page: restore it there, as it is.
             self._enterPage(ADVANCED)
         warnings = super().applyComponentState(state, applyMode=applyMode)
-        applied = bool(self.__dict__.get('_stateApplied'))
+        applied = (bool(self.__dict__.get('_stateApplied'))
+                   and not any(isinstance(w, ComponentStateRefusal) for w in warnings))
+        self.__dict__['_stateApplied'] = applied
         if not applied:
             self._enterPage(before)
         note = self.__dict__.pop('_cloakNote', None)
@@ -414,9 +420,10 @@ class ScanCloakController:
                 try:
                     self.applyCloakStateExtras(extras)
                 except Exception as error:
-                    warnings.append(f'The simple panel settings were not restored: {error}')
+                    warnings.append(ComponentStateRefusal(f'The simple panel settings were not restored: {error}'))
+                    self.__dict__['_stateApplied'] = False
         self._panel.showPage(self.scanPage())
-        if self._onSimplePage():
+        if self.__dict__.get('_stateApplied') and self._onSimplePage():
             self._mirrorToBackend(force=True)
         return warnings
 

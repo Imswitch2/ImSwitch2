@@ -178,3 +178,41 @@ def test_no_existing_scan_controller_supports_any_extra_feature():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_advanced_grouped_timing_policy_recomputed_from_combined_geometry_and_pulses():
+    from imswitch.imcontrol.controller import scan_setup_groups as groups
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _controller(ScanControllerAdvanced)
+    controller._setupInfo.scan.scanDesignerParams = {}
+    controller._setupInfo.scan.scanDesigner = 'BetaScanDesigner'
+    controller._digitalParameterDict['sequence_time'] = controller._analogParameterDict['sequence_time']
+    base = controller.getComponentState()
+    assert base['timingPolicy'] == 'advanced-compatible-v1'
+    strict = copy.deepcopy(base)
+    strict['analogParameterDict']['axis_order'] = ['serpentine', 'forward']
+    strict['timingPolicy'] = 'strict-v1'
+    # Pulse provenance from an ordered scan does not make forward geometry strict.
+    source = groups.project(strict, [groups.PULSES])
+    merged = groups.merge(base, source, [groups.PULSES], for_apply=True)
+    assert controller._prepareMergedScanSetupState(merged)['timingPolicy'] == 'advanced-compatible-v1'
+    # Ordered geometry must make even a formerly compatible pulse program strict.
+    geometry = groups.project(strict, [groups.GEOMETRY])
+    merged = groups.merge(base, geometry, [groups.GEOMETRY], for_apply=True)
+    assert controller._prepareMergedScanSetupState(merged)['timingPolicy'] == 'strict-v1'
+    apply_mode = ComponentStateApplyMode.SETUP_MODE_APPLY
+    assert controller.applySetupModeState(geometry, applyMode=apply_mode,
+                                          selectedItems=[groups.GEOMETRY]) == []
+    assert controller._analogParameterDict['axis_order'] == ['serpentine', 'forward']
+    assert controller.getComponentState()['timingPolicy'] == 'strict-v1'
+    # Native policy validation still applies to whole states.
+    warnings = controller.applyComponentState({**strict, 'timingPolicy': 'not-a-policy'}, applyMode=apply_mode)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    # Unknown visit orders cannot be silently interpreted as forward by the widget.
+    invalid = copy.deepcopy(geometry)
+    invalid['analogParameterDict']['axis_order'] = ['not-an-order', 'forward']
+    warnings = controller.applySetupModeState(invalid, applyMode=apply_mode,
+                                               selectedItems=[groups.GEOMETRY])
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    assert controller._analogParameterDict['axis_order'] == ['serpentine', 'forward']
+    controller.setParameters.assert_called_once()

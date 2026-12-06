@@ -14,6 +14,7 @@ from imswitch.imcontrol.model import getWidgetStatePersistence
 from imswitch.imcontrol.model.workflows.smart_mode_workflow import SMART_MICROSCOPY_ROLES
 
 from .setup_mode_value_fields import formatCompoundValue
+from .setup_mode_apply_refusal import ComponentStateRefusal
 from .setup_mode_bindings import (
     ComparisonStatus, EffectiveValue, aggregateComparisons,
     compareEffectiveValues, observeValue, resolveBinding,
@@ -34,7 +35,7 @@ class ApplyOutcome:
     Carries the recoverable ``warnings`` (identical strings/order to the legacy
     ``loadSetupMode`` return value) alongside structured component status:
 
-    - ``failedComponents``: component names whose ``applyComponentState`` raised.
+    - ``failedComponents``: component names whose state application raised or explicitly refused.
     - ``warningComponents``: component names that produced warnings without
       raising, or could not be fully applied for setup-mode bookkeeping reasons.
 
@@ -1541,6 +1542,17 @@ class SetupModeController:
                         modeState[componentName],
                         applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
                     )
+                if not isinstance(componentResult, SetupModeComponentApplyResult):
+                    nativeWarnings = list(componentResult or [])
+                    refusals = [w for w in nativeWarnings if isinstance(w, ComponentStateRefusal)]
+                    if refusals:
+                        componentResult = SetupModeComponentApplyResult(
+                            warnings=tuple(w for w in nativeWarnings
+                                           if not isinstance(w, ComponentStateRefusal)),
+                            failed=True, failureReason='; '.join(refusals),
+                        )
+                    else:
+                        componentResult = nativeWarnings
                 if isinstance(componentResult, SetupModeComponentApplyResult):
                     componentWarnings = list(componentResult.warnings)
                     if componentResult.failed:
@@ -2173,8 +2185,10 @@ class SetupModeController:
                 if scope is None:
                     activeState.pop(componentName)
                 elif scope.get('kind') == 'items':
-                    activeState[componentName] = controller.selectSetupModeStateItems(
-                        payload, selectedItems=scope['items'])
+                    hazardProjector = getattr(type(controller), 'selectSetupModeHazardState', None)
+                    projector = (controller.selectSetupModeHazardState if callable(hazardProjector)
+                                 else controller.selectSetupModeStateItems)
+                    activeState[componentName] = projector(payload, selectedItems=scope['items'])
             for hazard in self.getModeHazards(activeState, applyMode, context):
                 hazard = dict(hazard)
                 hazard.setdefault('setupModeName', presetName)

@@ -12,6 +12,8 @@ from imswitch.imcontrol.view import guitools
 from imswitch.imcommon.view.guitools import colorutils
 from ._beadrec_scan_source import BeadRecScanSourceMixin
 from ._triggerscope_scan_lifecycle import TriggerScopeScanLifecycleMixin
+from ..basecontrollers import scan_state_restore_busy, legacy_scan_state_refusal
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ._acquisition_layout_source import (
     build_triggerscope_raster_layouts,
     scan_driven_detector_names,
@@ -564,11 +566,12 @@ class TriggerScopeRasterController(
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if scan_state_restore_busy(self):
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
 
-        if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+        refusal = legacy_scan_state_refusal(state)
+        if refusal:
+            return [refusal]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -582,9 +585,9 @@ class TriggerScopeRasterController(
         digitalParameterDict = state.get('digitalParameterDict', {})
 
         if not isinstance(analogParameterDict, dict):
-            return warnings + ['Saved analog scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved analog scan parameters are not a dictionary.')]
         if not isinstance(digitalParameterDict, dict):
-            return warnings + ['Saved digital scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved digital scan parameters are not a dictionary.')]
 
         targetDevices = analogParameterDict.get('target_device', [])
         if not isinstance(targetDevices, list):
@@ -592,10 +595,10 @@ class TriggerScopeRasterController(
         
         missingPositioners = [d for d in targetDevices if d not in self.positioners]
         if missingPositioners:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan positioner(s): {", ".join(missingPositioners)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         ttlDevices = digitalParameterDict.get('target_device', [])
@@ -604,10 +607,10 @@ class TriggerScopeRasterController(
         
         missingTTLDevices = [d for d in ttlDevices if d not in self.TTLDevices]
         if missingTTLDevices:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing TTL device(s): {", ".join(missingTTLDevices)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         self._analogParameterDict = dict(analogParameterDict)
@@ -617,13 +620,18 @@ class TriggerScopeRasterController(
             self.setParameters()
             self.updateSteps()
             self.plotSignalGraph()
-            self.updateScanStageAttrs()
-            self.updateScanTTLAttrs()
+
         except Exception as e:
             self._logger.error('Failed to apply TriggerScope raster component state')
             self._logger.error(traceback.format_exc())
-            warnings.append(f'Failed to apply scan state: {e}')
+            return warnings + [ComponentStateRefusal(f'Failed to apply scan state: {e}')]
 
+        try:
+            self.updateScanStageAttrs()
+            self.updateScanTTLAttrs()
+        except Exception as e:
+            self._logger.error('Failed to update shared scan attributes', exc_info=True)
+            warnings.append(f'Scan parameters were applied, but shared scan attributes could not be updated: {e}')
         return warnings
 
     def describeComponentState(self, state: dict) -> list[str]:

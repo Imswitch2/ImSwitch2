@@ -88,3 +88,53 @@ def test_incompatible_controller_and_missing_group_refused():
         groups.merge(state, source, [groups.MODE], for_apply=True)
     with pytest.raises(ValueError, match='recreate'):
         groups.project(state, ['axis/X/axis_length'])
+
+
+def test_axis_traversal_orders_are_optional_geometry_and_reset_with_forward_geometry():
+    ordered, forward = snapshot(), snapshot()
+    ordered['analogParameterDict']['axis_order'] = ['serpentine', 'interleave:2']
+    geometry = groups.project(ordered, [groups.GEOMETRY])
+    pulses = groups.project(ordered, [groups.PULSES])
+    assert geometry['analogParameterDict']['axis_order'] == ['serpentine', 'interleave:2']
+    assert 'axis_order' not in pulses['analogParameterDict']
+    assert groups.group_values(ordered)[groups.PULSES] == groups.group_values(forward)[groups.PULSES]
+    result = groups.merge(forward, geometry, [groups.GEOMETRY], for_apply=True)
+    assert result['analogParameterDict']['axis_order'] == ['serpentine', 'interleave:2']
+    result = groups.merge(ordered, groups.project(forward, [groups.GEOMETRY]),
+                          [groups.GEOMETRY], for_apply=True)
+    assert 'axis_order' not in result['analogParameterDict']
+    geometry['analogParameterDict']['axis_order'] = ['serpentine']
+    with pytest.raises(ValueError, match='traversal orders'):
+        groups.merge(forward, geometry, [groups.GEOMETRY], for_apply=True)
+
+
+@pytest.mark.parametrize('metadata', [
+    {'requiredFeatures': {'tFrames': '10 T frames'}},
+    {'requiredFeatures': ['tFrames']},
+    {'requiredFeatures': None},
+    {'timingPolicy': 'unrecognized-policy'},
+])
+def test_grouped_capture_and_application_refuse_invalid_metadata(metadata):
+    state = snapshot()
+    with pytest.raises(ValueError):
+        groups.project({**state, **metadata}, [groups.MODE])
+    source = groups.project(state, [groups.MODE])
+    before = deepcopy(state)
+    with pytest.raises(ValueError):
+        groups.merge(state, {**source, **metadata}, [groups.MODE], for_apply=True)
+    with pytest.raises(ValueError):
+        groups.merge({**state, **metadata}, source, [groups.MODE], for_apply=True)
+    with pytest.raises(ValueError):
+        groups.merge(source, {**source, **metadata}, [groups.MODE])
+    assert state == before
+
+
+def test_grouped_drafts_preserve_valid_timing_metadata_until_native_application():
+    saved = {**snapshot(), 'timingPolicy': 'strict-v1'}
+    current = {**snapshot(), 'timingPolicy': 'advanced-compatible-v1'}
+    geometry = groups.project(saved, [groups.GEOMETRY])
+    assert geometry['timingPolicy'] == 'strict-v1'
+    pulses = groups.project(current, [groups.PULSES])
+    draft = groups.merge(geometry, pulses, [groups.PULSES])
+    assert draft['timingPolicy'] == 'advanced-compatible-v1'
+    assert groups.project(draft, [groups.GEOMETRY])['timingPolicy'] == draft['timingPolicy']

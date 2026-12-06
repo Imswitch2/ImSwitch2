@@ -72,6 +72,7 @@ from imswitch.imcontrol.model.scan_program.serialize import (
 )
 from imswitch.imcontrol.view.widgets.ScanWidgetExpert import VIEWS, VIEW_SIMPLE
 from ..basecontrollers import SuperScanController, same_run_signals
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from .ScanControllerAdvanced import SCAN_PROGRESS_INTERVAL_MS, scan_progress
 from ._acquisition_layout_source import (
     build_program_layouts,
@@ -1279,10 +1280,12 @@ class ScanControllerExpert(SuperScanController):
         return state
 
     def applyComponentState(self, state, *, applyMode):
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if self._scanStateRestoreBusy():
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
         if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+            return [ComponentStateRefusal('Saved scan state is not a dictionary.')]
+        if 'scanSetupGroups' in state:
+            return [ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')]
         # The view the panel was left in is restored at startup only: a scan
         # file or a setup-mode switch never changes the panel under the user.
         # A scan that does not apply still opens in it. Anything but a known
@@ -1298,7 +1301,7 @@ class ScanControllerExpert(SuperScanController):
                     critical=False))
         refusal = self._unsupportedStateFeatureRefusal(state)
         if refusal:
-            return warnings + [refusal]
+            return warnings + [ComponentStateRefusal(refusal)]
         remembered = state.get('templateValues')
         if isinstance(remembered, dict):
             self._templateValues = {str(k): dict(v) for k, v in remembered.items()
@@ -1313,13 +1316,12 @@ class ScanControllerExpert(SuperScanController):
             elif is_legacy_advanced_state(state):
                 program, origin = self._programFromAdvanced(state)
             else:
-                return warnings + ['Saved scan state holds no scan program; it was not applied.']
+                return warnings + [ComponentStateRefusal('Saved scan state holds no scan program; it was not applied.')]
         except (ProgramError, AdvancedConversionError, KeyError, ValueError) as error:
-            return warnings + [f'{error} Scan state was not applied.']
+            return warnings + [ComponentStateRefusal(f'{error} Scan state was not applied.')]
         missing = self._missingDevices(program)
         if missing:
-            return warnings + [
-                f'This setup has no {", ".join(missing)}. Scan state was not applied.']
+            return warnings + [ComponentStateRefusal(f'This setup has no {", ".join(missing)}. Scan state was not applied.')]
         mode = state.get('mode') or {}
         if mode.get('repeatEnabled') is not None:
             self._widget.setRepeatEnabled(bool(mode['repeatEnabled']))

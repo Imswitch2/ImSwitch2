@@ -675,3 +675,28 @@ class TestLightSheetMulticolorController:
         )
         
         assert hazards == []
+
+
+@pytest.mark.parametrize('controllerClass', [
+    TriggerScopeGalvoDetectionController, TriggerScopePLSRController,
+    TriggerScopePLSRMulticolorController, TriggerScopeScanController,
+    LightSheetMulticolorController,
+])
+def test_legacy_scan_refuses_active_acquisition_and_partial_states(controllerClass):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    from imswitch.imcontrol.controller.scan_setup_groups import MARKER, GEOMETRY
+
+    controller = controllerClass.__new__(controllerClass)
+    controller._commChannel = Mock()
+    controller.isRunning = False
+    controller._triggerScopeRunToken = object()
+    controller.setParameters = Mock()
+    mode = ComponentStateApplyMode.SETUP_MODE_APPLY
+    result = controller.applyComponentState({}, applyMode=mode)
+    assert isinstance(result[0], ComponentStateRefusal)
+    assert 'active' in result[0]
+    controller._triggerScopeRunToken = None
+    for state in ({'requiredFeatures': {'extra': True}}, {MARKER: [GEOMETRY]}):
+        result = controller.applyComponentState(state, applyMode=mode)
+        assert isinstance(result[0], ComponentStateRefusal)
+    controller.setParameters.assert_not_called()
