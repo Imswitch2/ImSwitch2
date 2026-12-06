@@ -280,8 +280,15 @@ def embed_hdf5_path(path: Path, document: ProvenanceDocument) -> None:
 
 
 def embed_zarr(root, document: ProvenanceDocument) -> None:
+    """Group attribute (JSON text, as in HDF5).
+
+    Text, not an object: Zarr indents its attribute JSON, and a provenance
+    that holds the provenance of a result it was reloaded from would be
+    indented one level deeper on every save-and-reload cycle, so the file
+    would grow faster with every cycle. Readers accept both forms.
+    """
     attributes = dict(root.attrs)
-    attributes[PROVENANCE_KEY] = document.to_dict()
+    attributes[PROVENANCE_KEY] = document.to_json()
     if HISTORY_KEY not in attributes:
         attributes[HISTORY_KEY] = json.dumps(document.history, ensure_ascii=False, default=str)
     root.attrs.update(attributes)
@@ -468,7 +475,8 @@ def _publish(staged: Path, target: Path, published: list[Path]) -> None:
             # ours, and the caller's rollback must know that.
             published.append(target)
             raise
-        if exc.errno not in _NO_HARDLINK_ERRNOS:
+        if (exc.errno not in _NO_HARDLINK_ERRNOS
+                and getattr(exc, "winerror", None) not in _NO_HARDLINK_WINERRORS):
             raise
         # A filesystem without hard links: fall back to the guarded rename.
         if target.exists() or target.is_symlink():
@@ -493,6 +501,11 @@ _NO_HARDLINK_ERRNOS = frozenset(
         getattr(errno, "EMLINK", None), getattr(errno, "EACCES", None),
     ) if code is not None
 )
+
+#: The same on Windows, where a network share or an exFAT/FAT32 drive refuses
+#: hard links with ERROR_INVALID_FUNCTION (1) or ERROR_NOT_SUPPORTED (50).
+#: Python maps both to EINVAL, too broad to match by errno.
+_NO_HARDLINK_WINERRORS = frozenset({1, 50})
 
 
 def _same_file(a: Path, b: Path) -> bool:

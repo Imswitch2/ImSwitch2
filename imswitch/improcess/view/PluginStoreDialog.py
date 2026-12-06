@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.plugins import plugin_store as store
 
 _STATUS_TEXT = {
@@ -55,13 +56,13 @@ class PluginStoreDialog(QtWidgets.QDialog):
         layout.addWidget(self.table)
 
         buttons = QtWidgets.QHBoxLayout()
-        repo_btn = QtWidgets.QPushButton("Open repository...")
+        repo_btn = QtWidgets.QPushButton("Open repository...", icon=instrumentIcon('open-folder'))
         repo_btn.clicked.connect(
             lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl(store.REPO_URL))
         )
-        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn = QtWidgets.QPushButton("Refresh", icon=instrumentIcon('refresh'))
         refresh_btn.clicked.connect(self._refresh)
-        close_btn = QtWidgets.QPushButton("Close")
+        close_btn = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(repo_btn)
         buttons.addStretch()
@@ -137,18 +138,18 @@ class PluginStoreDialog(QtWidgets.QDialog):
         box.setContentsMargins(2, 2, 2, 2)
         box.setSpacing(4)
 
-        def add(label, slot):
-            button = QtWidgets.QPushButton(label)
+        def add(label, symbol, slot):
+            button = QtWidgets.QPushButton(label, icon=instrumentIcon(symbol))
             button.clicked.connect(slot)
             box.addWidget(button)
 
         if status == store.NOT_INSTALLED:
-            add("Install", lambda: self._install(entry))
+            add("Install", "plugin-add", lambda: self._install(entry))
         elif status == store.UPDATE_AVAILABLE:
-            add("Update", lambda: self._install(entry))
-            add("Uninstall", lambda: self._uninstall(entry))
+            add("Update", "refresh", lambda: self._install(entry))
+            add("Uninstall", "trash", lambda: self._uninstall(entry))
         elif status in (store.UP_TO_DATE, store.ORPHAN):
-            add("Uninstall", lambda: self._uninstall(entry))
+            add("Uninstall", "trash", lambda: self._uninstall(entry))
         elif status == store.INCOMPATIBLE:
             label = QtWidgets.QLabel("—")
             label.setToolTip(

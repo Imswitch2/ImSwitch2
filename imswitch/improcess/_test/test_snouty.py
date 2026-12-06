@@ -478,7 +478,8 @@ class TestSnoutyParamsWidget:
         assert values['alpha_deg'] == DEFAULT_PARAMS['alpha_deg']
 
     def test_load_from_attrs_preserves_values_missing_from_metadata(self):
-        """Importing another dataset must not reset user-entered values."""
+        """Importing another dataset must not reset user-entered values (and a
+        file-determined value the user did not edit follows the file)."""
         from imswitch.improcess.reconstructors.snouty.params_widget import SnoutyParamsWidget
 
         widget = SnoutyParamsWidget()
@@ -489,7 +490,6 @@ class TestSnoutyParamsWidget:
         geom.param('Output voxel size').setValue(150.0)
         acq.param('Camera offset').setValue(42.0)
         acq.param('Flip data').setValue(True)
-        acq.param('Cycles').setValue(7)
         acq.param('Planes per cycle').setValue(9)
         acq.param('Restack').setValue(False)
 

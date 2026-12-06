@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .canvas import style as st
 from .thumbnails import image_from_rgb
 
@@ -23,6 +24,7 @@ _STATUS_WORDS = {
     "waiting": "Waiting for the steps before it.",
     "failed": "Failed.",
     "would-write": "Write files is off: this step only says what it would write.",
+    "bypassed": "Bypassed: it does not run; shown is what it passes on, as the step before it made it.",
 }
 
 
@@ -98,14 +100,14 @@ class OutputPanel(QtWidgets.QWidget):
         self.printed.setMaximumHeight(110)
         layout.addWidget(self.printed)
         actions = QtWidgets.QHBoxLayout()
-        self.run_button = QtWidgets.QPushButton("▶| Run to here")
+        self.run_button = QtWidgets.QPushButton("▶| Run to here", icon=instrumentIcon('step'))
         self.run_button.setToolTip("Run this step and what it needs; what is up to date comes from the cache (F6)")
         self.run_button.clicked.connect(self.sigRunToHere.emit)
-        self.view_button = QtWidgets.QPushButton("Show in viewer")
+        self.view_button = QtWidgets.QPushButton("Show in viewer", icon=instrumentIcon('preview'))
         self.view_button.setToolTip("Show this output in the viewer (or the Graph panel, for a curve) until the "
                                     "next preview; it is not added to the results list")
         self.view_button.clicked.connect(lambda: self.sigShowInViewer.emit(self.current_port()))
-        self.pin_button = QtWidgets.QPushButton("Pin")
+        self.pin_button = QtWidgets.QPushButton("Pin", icon=instrumentIcon('pin'))
         self.pin_button.setToolTip("Add this output to the results list, with its history, like any result")
         self.pin_button.clicked.connect(lambda: self.sigPin.emit(self.current_port()))
         for button in (self.run_button, self.view_button, self.pin_button):
@@ -142,8 +144,8 @@ class OutputPanel(QtWidgets.QWidget):
         self.port.blockSignals(False)
         self.port.setVisible(len(self._ports) > 1)
         held = entry is not None and entry.held
-        self.view_button.setEnabled(held and status in ("done", "outdated"))
-        self.pin_button.setEnabled(held and status == "done")
+        self.view_button.setEnabled(held and status in ("done", "outdated", "bypassed"))
+        self.pin_button.setEnabled(held and status in ("done", "bypassed"))
         self.run_button.setEnabled(status not in ("running", "waiting"))
         if error:
             from html import escape
@@ -158,7 +160,7 @@ class OutputPanel(QtWidgets.QWidget):
         else:
             self.error.hide()
             self.printed.hide()
-        self._show_port(dim=status == "outdated")
+        self._show_port(dim=status in ("outdated", "bypassed"))
 
     def _port_changed(self, _index: int) -> None:
         self._show_port()

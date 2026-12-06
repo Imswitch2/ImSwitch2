@@ -17,6 +17,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 
 MODES = ('FLIM', 'Gated STED', 'Tau STED', 'Signals')
@@ -171,11 +172,11 @@ class LifetimeWidget(Widget):
             col += 2
             if col >= 6:
                 row, col = row + 1, 0
-        self.measureRepRateButton = QtWidgets.QPushButton('Measure rep rate')
+        self.measureRepRateButton = QtWidgets.QPushButton('Measure rep rate', icon=instrumentIcon('measure'))
         self.measureRepRateButton.setToolTip('The laser sync, divided and unfiltered, inside a '
                                              'calibration transaction (tutorial 04)')
         self.measureRepRateButton.clicked.connect(self.sigMeasureRepRate)
-        self.findT0Button = QtWidgets.QPushButton('Find t0 from decay')
+        self.findT0Button = QtWidgets.QPushButton('Find t0 from decay', icon=instrumentIcon('fit'))
         self.findT0Button.setToolTip('Move t0 by where the last decay peaks')
         self.findT0Button.clicked.connect(self.sigFindT0)
         if col >= 6:
@@ -261,13 +262,13 @@ class LifetimeWidget(Widget):
         buttons = QtWidgets.QHBoxLayout()
         self.sweepRoleCombo = QtWidgets.QComboBox()
         buttons.addWidget(self.sweepRoleCombo)
-        self.sweepButton = QtWidgets.QPushButton('Trigger sweep')
+        self.sweepButton = QtWidgets.QPushButton('Trigger sweep', icon=instrumentIcon('sweep'))
         self.sweepButton.clicked.connect(lambda: self.sigTriggerSweep.emit(self.sweepRoleCombo.currentText()))
         buttons.addWidget(self.sweepButton)
-        self.scopeButton = QtWidgets.QPushButton('Scope snapshot')
+        self.scopeButton = QtWidgets.QPushButton('Scope snapshot', icon=instrumentIcon('camera'))
         self.scopeButton.clicked.connect(self.sigScopeSnapshot)
         buttons.addWidget(self.scopeButton)
-        self.preflightButton = QtWidgets.QPushButton('Pre-flight')
+        self.preflightButton = QtWidgets.QPushButton('Pre-flight', icon=instrumentIcon('checklist'))
         self.preflightButton.clicked.connect(self.sigPreflight)
         buttons.addWidget(self.preflightButton)
         buttons.addStretch()
@@ -301,12 +302,12 @@ class LifetimeWidget(Widget):
         self.presetCombo = QtWidgets.QComboBox()
         self.presetCombo.setMinimumWidth(140)
         row.addWidget(self.presetCombo)
-        self.loadPresetButton = QtWidgets.QPushButton('Load')
+        self.loadPresetButton = QtWidgets.QPushButton('Load', icon=instrumentIcon('open-folder'))
         self.loadPresetButton.clicked.connect(
             lambda: self.sigPresetSelected.emit(self.presetCombo.currentText()))
         row.addWidget(self.loadPresetButton)
         row.addStretch()
-        self.measureStedButton = QtWidgets.QPushButton('Measure STED pulse')
+        self.measureStedButton = QtWidgets.QPushButton('Measure STED pulse', icon=instrumentIcon('sweep'))
         self.measureStedButton.setToolTip('The STED photodiode against the laser sync: a dashed '
                                           'marker on the decay (needs the sted_pulse role)')
         self.measureStedButton.clicked.connect(self.sigMeasureStedPulse)
@@ -333,12 +334,13 @@ class LifetimeWidget(Widget):
         self._statusStrip = QtWidgets.QLabel('● no card')
         self._statusStrip.setStyleSheet('color: grey;')
         self._footer = QtWidgets.QHBoxLayout()
-        self.runButton = QtWidgets.QPushButton('Run once')
+        self.runButton = QtWidgets.QPushButton('Run once', icon=instrumentIcon('play'))
         self.runButton.clicked.connect(self.sigRunOnce)
         self.liveButton = QtWidgets.QPushButton('Live ▶')
         self.liveButton.setCheckable(True)
         self.liveButton.toggled.connect(self.sigLiveToggled)
-        self.stopButton = QtWidgets.QPushButton('Stop')
+        self.stopButton = QtWidgets.QPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(self.sigStop)
         for button in (self.runButton, self.liveButton, self.stopButton):
             self._footer.addWidget(button)
@@ -353,7 +355,7 @@ class LifetimeWidget(Widget):
         self.nameEdit = QtWidgets.QLineEdit('lifetime')
         self.nameEdit.setMaximumWidth(160)
         self._footer.addWidget(self.nameEdit)
-        self.saveButton = QtWidgets.QPushButton('Save')
+        self.saveButton = QtWidgets.QPushButton('Save', icon=instrumentIcon('save'))
         self.saveButton.setToolTip("Save the last products into the Recording widget's folder")
         self.saveButton.clicked.connect(self.sigSave)
         self._footer.addWidget(self.saveButton)

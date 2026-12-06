@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.devices import (
     DeviceConnectionState,
     DeviceRelationKind,
@@ -41,11 +42,13 @@ _HEALTH_COLORS = {
     "ok": "#2e7d32",
     "issue": "#c62828",
     "mixed": "#ef6c00",
+    "warning": "#ef6c00",
     "neutral": "#757575",
 }
 
 _HEALTH_LABELS = {
     "ok": "Connected",
+    "warning": "Connected, with a warning",
     "issue": "Connection issue",
     "neutral": "Status unavailable / not applicable",
 }
@@ -70,7 +73,7 @@ def _health(status) -> str:
     if status.mode is DeviceRuntimeMode.MOCK:
         return "neutral"
     if status.connection is DeviceConnectionState.CONNECTED:
-        return "ok"
+        return "warning" if status.warning else "ok"
     # UNKNOWN is deliberately neutral at device level. It means ImSwitch has
     # no verified connection fact, not that the device is in a warning state.
     return "neutral"
@@ -99,10 +102,12 @@ def _category_health(statuses) -> str:
     # Orange is reserved for a mixed group: at least one verified healthy
     # device and at least one known issue. Neutral children do not degrade a
     # healthy group.
-    if "ok" in healths and "issue" in healths:
+    if ("ok" in healths or "warning" in healths) and "issue" in healths:
         return "mixed"
     if "issue" in healths:
         return "issue"
+    if "warning" in healths:
+        return "warning"
     if "ok" in healths:
         return "ok"
     return "neutral"
@@ -126,6 +131,7 @@ def _category_summary(category, statuses) -> str:
     parts = [f"{len(statuses)} {noun}{'s' if len(statuses) != 1 else ''}"]
     labels = (
         ("ok", "connected"),
+        ("warning", "connected with a warning"),
         ("mock", "mock"),
         ("absent", "not connected"),
         ("issue", "issue"),
@@ -153,6 +159,7 @@ class _StatusRow:
     components: tuple = ()
     dependencies: tuple = ()
     via: str | None = None
+    warning: str | None = None
 
     @classmethod
     def forHardware(cls, status):
@@ -169,6 +176,7 @@ class _StatusRow:
             manager_names=status.manager_names,
             components=status.components,
             dependencies=status.dependencies,
+            warning=status.warning,
         )
 
     @classmethod
@@ -187,6 +195,7 @@ class _StatusRow:
             manager_names=(status.manager_name,),
             dependencies=parent.dependencies,
             via=parent.name,
+            warning=status.warning,
         )
 
 
@@ -214,20 +223,20 @@ class HardwareStatusWidget(Widget):
 
         self.operationLabel = QtWidgets.QLabel("")
         self.operationLabel.setWordWrap(True)
-        self.reconnectButton = QtWidgets.QPushButton("Reconnect")
+        self.reconnectButton = QtWidgets.QPushButton("Reconnect", icon=instrumentIcon('connect'))
         self.reconnectButton.setEnabled(False)
         self.reconnectButton.clicked.connect(self._requestReconnect)
-        self.connectButton = QtWidgets.QPushButton("Connect")
+        self.connectButton = QtWidgets.QPushButton("Connect", icon=instrumentIcon('connect'))
         self.connectButton.setEnabled(False)
         self.connectButton.clicked.connect(self._requestConnect)
-        self.disconnectButton = QtWidgets.QPushButton("Disconnect")
+        self.disconnectButton = QtWidgets.QPushButton("Disconnect", icon=instrumentIcon('disconnect'))
         self.disconnectButton.setEnabled(False)
         self.disconnectButton.clicked.connect(self._requestDisconnect)
-        self.probeButton = QtWidgets.QPushButton("Check")
+        self.probeButton = QtWidgets.QPushButton("Check", icon=instrumentIcon('apply'))
         self.probeButton.setEnabled(False)
         self.probeButton.setToolTip("Ask the device whether it is still there (nothing is replaced).")
         self.probeButton.clicked.connect(self._requestProbe)
-        self.refreshButton = QtWidgets.QPushButton("Refresh")
+        self.refreshButton = QtWidgets.QPushButton("Refresh", icon=instrumentIcon('refresh'))
         self.refreshButton.clicked.connect(self.sigRefreshRequested)
 
         self.tree = QtWidgets.QTreeWidget()
@@ -461,6 +470,8 @@ class HardwareStatusWidget(Widget):
             label = "Status unavailable"
         elif health == "issue":
             label = "Connection issue"
+        elif health == "warning":
+            label = "Warning"
         elif status.via is not None and status.connection is DeviceConnectionState.CONNECTED:
             label = "Connected"
         else:
@@ -480,6 +491,8 @@ class HardwareStatusWidget(Widget):
             parts.append(status.summary)
         if status.details:
             parts.append(status.details)
+        if status.warning:
+            parts.append(f"WARNING: {status.warning}")
         return "\n".join(parts)
 
     def _clearDetails(self) -> None:
@@ -524,7 +537,9 @@ class HardwareStatusWidget(Widget):
             if status.failure_kind is not None
             else "—"
         )
-        message_parts = [part for part in (status.summary, status.details) if part]
+        message_parts = [part for part in (
+            status.summary, status.details,
+            f"WARNING: {status.warning}" if status.warning else None) if part]
         self.detailMessage.setText("\n".join(message_parts) if message_parts else "—")
         self._updateReconnectButton()
 

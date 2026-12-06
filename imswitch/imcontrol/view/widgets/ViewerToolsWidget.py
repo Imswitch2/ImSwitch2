@@ -16,6 +16,7 @@
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 
@@ -33,28 +34,28 @@ class ViewerToolsWidget(Widget):
         self.toolButtonGroup = QtWidgets.QButtonGroup()
         self.toolButtonGroup.setExclusive(True)
 
-        self.panButton = guitools.BetterPushButton('Pan')
+        self.panButton = guitools.BetterPushButton('Pan', icon=instrumentIcon('pan'))
         self.panButton.setCheckable(True)
         self.panButton.setChecked(True)
         self.panButton.setToolTip('Pan and zoom (no drawing)')
 
-        self.rectangleButton = guitools.BetterPushButton('Rectangle ROI')
+        self.rectangleButton = guitools.BetterPushButton('Rectangle ROI', icon=instrumentIcon('roi'))
         self.rectangleButton.setCheckable(True)
         self.rectangleButton.setToolTip('Draw a rectangle ROI')
 
-        self.lineButton = guitools.BetterPushButton('Line')
+        self.lineButton = guitools.BetterPushButton('Line', icon=instrumentIcon('line'))
         self.lineButton.setCheckable(True)
         self.lineButton.setToolTip('Draw a line')
 
-        self.crosshairButton = guitools.BetterPushButton('Crosshair')
+        self.crosshairButton = guitools.BetterPushButton('Crosshair', icon=instrumentIcon('crosshair'))
         self.crosshairButton.setCheckable(True)
         self.crosshairButton.setToolTip('Click in the viewer to place a crosshair')
 
-        self.gridButton = guitools.BetterPushButton('Grid')
+        self.gridButton = guitools.BetterPushButton('Grid', icon=instrumentIcon('grid'))
         self.gridButton.setCheckable(True)
         self.gridButton.setToolTip('Show static grid overlay')
 
-        self.intensityTraceButton = guitools.BetterPushButton('ROI Intensity vs T')
+        self.intensityTraceButton = guitools.BetterPushButton('ROI Intensity vs T', icon=instrumentIcon('graph'))
         self.intensityTraceButton.setCheckable(True)
         self.intensityTraceButton.setToolTip(
             'Draw a rectangle ROI and plot its mean intensity over time in the'

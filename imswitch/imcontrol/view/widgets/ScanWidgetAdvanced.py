@@ -6,6 +6,7 @@ import numpy as np
 from qtpy.QtWidgets import QWidget, QCheckBox, QSpinBox, QGridLayout
 from qtpy import QtCore, QtWidgets
 from qtpy.QtCore import Signal
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .ScanWidgetBase import SuperScanWidget
 
@@ -183,7 +184,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
         self._pixelXAxisUnitCombo.setMaximumWidth(90)
         self._lastPixelPlotArgs = None
 
-        self.plotScanButton = guitools.BetterPushButton("Plot")
+        self.plotScanButton = guitools.BetterPushButton("Plot", icon=instrumentIcon('graph'))
         self.plotIncludeTTLBox = QtWidgets.QCheckBox("include TTL")
 
         # Scan progress: shown while a scan runs, unless switched off.
