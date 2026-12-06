@@ -10,7 +10,7 @@ import h5py
 import numpy as np
 from qtpy import QtCore
 
-from imswitch.imcommon.framework import FrameworkUtils, Signal, Timer
+from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
 from imswitch.imcontrol.model.acquisition_result import (
@@ -3776,17 +3776,21 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
         manager = self._master.recordingManager
         files: Dict[str, BytesIO] = {}    # memory recording name -> its bytes
+        filesLock = threading.Lock()
         ended = threading.Event()
         failure: List[str] = []
 
-        # PyQt queues a plain function to the thread that connected it, and a
-        # script thread's event loop is blocked by the script: these run when
-        # the wait below pumps that loop, as the script waiters do. The files
-        # are announced by the writer before the end is published (once the
-        # writer has drained and the scan has ended), so every file is in
-        # ``files`` by the time ``ended`` is set.
+        # These slots only record what arrived, so they run directly on the
+        # emitting thread. Queued to the caller's thread instead, they would
+        # never run on a plain Python thread (the REST server's, a workflow's):
+        # it has no Qt event loop to deliver them, and the wait would time out
+        # although the recording had ended. The files are announced by the
+        # writer before the end is published (once the writer has drained and
+        # the scan has ended), so every file is in ``files`` by the time
+        # ``ended`` is set.
         def onFile(name, file, _filePath, _savedToDisk):
-            files[str(name)] = file
+            with filesLock:
+                files[str(name)] = file
 
         def onEnded():
             ended.set()
@@ -3801,7 +3805,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             (self._commChannel.sigRecordingFailed, onFailed),
         )
         for signal, slot in connections:
-            signal.connect(slot)
+            try:
+                signal.connect(slot, QtCore.Qt.DirectConnection)
+            except TypeError:
+                signal.connect(slot)    # a signal stand-in without types
         previous = None
         try:
             previous, names = self._onControllerThread(
@@ -3810,7 +3817,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
             deadline = time.monotonic() + float(timeout)
             while True:
-                FrameworkUtils.processPendingEventsCurrThread()
                 if ended.is_set():
                     break
                 if time.monotonic() > deadline:
@@ -3830,23 +3836,32 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             else:
                 arrays = self._readMemoryRecordings(files.values(), names)
         finally:
-            for signal, slot in connections:
-                try:
-                    signal.disconnect(slot)
-                except (TypeError, RuntimeError):
-                    pass
-            if previous is not None:
-                if self.recording and not ended.is_set():
-                    # Timed out or cancelled: stop what is still running.
+            try:
+                if previous is not None:
+                    if self.recording and not ended.is_set():
+                        # Timed out or cancelled: stop what is still running,
+                        # and give it time to end, so the memory recording
+                        # its writer announces is known here and dropped
+                        # below instead of staying in RAM.
+                        self._onControllerThread(
+                            lambda: self._widget.setRecButtonChecked(False),
+                            timeout,
+                        )
+                        ended.wait(min(float(timeout), 30.0))
                     self._onControllerThread(
-                        lambda: self._widget.setRecButtonChecked(False), timeout
+                        lambda: self._restoreRecordingSettings(previous), timeout
                     )
+            finally:
+                for signal, slot in connections:
+                    try:
+                        signal.disconnect(slot)
+                    except (TypeError, RuntimeError):
+                        pass
+            with filesLock:
+                announced = dict(files)
+            if not keep and announced:
                 self._onControllerThread(
-                    lambda: self._restoreRecordingSettings(previous), timeout
-                )
-            if not keep and files:
-                self._onControllerThread(
-                    lambda: self._dropMemoryRecordings(files), timeout
+                    lambda: self._dropMemoryRecordings(announced), timeout
                 )
         if structured:
             return result

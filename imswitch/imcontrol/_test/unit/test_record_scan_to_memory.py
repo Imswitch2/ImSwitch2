@@ -400,3 +400,96 @@ def test_rec_refuses_a_memory_save_mode_its_format_cannot_honour(saveMode, saveF
     assert ctrl.recording is False
     assert ctrl._widget.recChecked is False
     assert saveFormat.name in ctrl._lastRecordingFailure
+
+
+class _QtChannel:
+    """The real signals: emitted on the GUI thread, waited for on another."""
+
+    def __init__(self):
+        from imswitch.imcommon.framework import Signal, SignalInterface
+
+        class _Signals(SignalInterface):
+            sigMemoryRecordingAvailable = Signal(str, object, str, bool)
+            sigRecordingEnded = Signal()
+            sigRecordingFailed = Signal(str)
+
+        self.signals = _Signals()
+
+
+def _qtController():
+    ctrl = _controller()
+    channel = _QtChannel().signals
+    ctrl._master.recordingManager.sigMemoryRecordingAvailable = (
+        channel.sigMemoryRecordingAvailable)
+    ctrl._commChannel.sigRecordingEnded = channel.sigRecordingEnded
+    ctrl._commChannel.sigRecordingFailed = channel.sigRecordingFailed
+    return ctrl, channel
+
+
+def _callOnPlainThread(qtbot, func):
+    """``func()`` on a threading.Thread (no Qt event loop), as the REST
+    server's or a workflow's thread runs it; the GUI thread keeps running."""
+    import threading
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome['value'] = func()
+        except BaseException as error:  # noqa: BLE001 - handed to the test
+            outcome['error'] = error
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, outcome
+
+
+def _announce(ctrl, channel, name, data):
+    buffer = _hdf5({'Camera': data})
+    ctrl._moduleCommChannel.memoryRecordings[name] = buffer
+    channel.sigMemoryRecordingAvailable.emit(name, buffer, f'/recordings/{name}', False)
+
+
+def test_a_plain_thread_sees_the_end_the_gui_thread_announces(qtbot):
+    ctrl, channel = _qtController()
+    started = []
+    ctrl._widget.onRec = lambda: (setattr(ctrl, 'recording', True), started.append(1))
+    frames = np.arange(4, dtype=np.uint16).reshape(1, 2, 2)
+
+    thread, outcome = _callOnPlainThread(
+        qtbot, lambda: ctrl.recordFramesToMemory('Camera', 1, timeout=3))
+    qtbot.waitUntil(lambda: bool(started), timeout=3000)
+    qtbot.wait(100)                       # the caller is waiting by now
+    _announce(ctrl, channel, '10h00m00s_rec_Camera.h5', frames)
+    channel.sigRecordingEnded.emit()      # on the GUI thread, as the controller does
+    qtbot.waitUntil(lambda: not thread.is_alive(), timeout=5000)
+
+    assert 'error' not in outcome, outcome.get('error')
+    np.testing.assert_array_equal(outcome['value'], frames)
+    assert ctrl._moduleCommChannel.memoryRecordings == {}
+
+
+def test_a_timed_out_recording_to_memory_leaves_no_recording_in_ram(qtbot):
+    ctrl, channel = _qtController()
+    started, stopped = [], []
+    widget = ctrl._widget
+    widget.onRec = lambda: (setattr(ctrl, 'recording', True), started.append(1))
+    stop = widget.setRecButtonChecked
+
+    def setRecButtonChecked(checked):
+        stop(checked)
+        if not checked:
+            stopped.append(1)
+    widget.setRecButtonChecked = setRecButtonChecked
+
+    thread, outcome = _callOnPlainThread(
+        qtbot, lambda: ctrl.recordFramesToMemory('Camera', 1000, timeout=1))
+    qtbot.waitUntil(lambda: bool(stopped), timeout=5000)
+    # The stopped recording is finalised and announced afterwards.
+    _announce(ctrl, channel, '10h00m01s_rec_Camera.h5', np.zeros((3, 2, 2)))
+    channel.sigRecordingEnded.emit()
+    qtbot.waitUntil(lambda: not thread.is_alive(), timeout=5000)
+
+    assert isinstance(outcome.get('error'), TimeoutError)
+    assert ctrl._moduleCommChannel.memoryRecordings == {}, (
+        'the stopped recording stayed in RAM')
