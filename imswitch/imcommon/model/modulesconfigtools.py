@@ -1,5 +1,6 @@
 import dataclasses
 import importlib
+import importlib.util
 import os
 import pkgutil
 import sys
@@ -143,6 +144,13 @@ def getAvailableModules():
 
         # E.g. "imswitch.imcontrol" -> "imcontrol"
         moduleId = modulePkgPath[modulePkgPath.rindex('.') + 1:]
+
+        # A module is a package. Plain files next to them (demo.py, the
+        # test_*.py files) are not imported: a packaged application has no
+        # pytest for the tests to import.
+        spec = importlib.util.find_spec(modulePkgPath)
+        if spec is None or spec.submodule_search_locations is None:
+            continue
 
         modulePkg = importlib.import_module(modulePkgPath)
 

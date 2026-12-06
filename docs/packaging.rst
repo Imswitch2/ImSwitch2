@@ -463,7 +463,7 @@ Continuous integration
 ======================
 
 ``.github/workflows/imswitch-bundle.yml`` builds both bundles with Python 3.12
-on ``windows-latest`` and ``macos-14``, runs the self-test (of each of the three
+on ``windows-latest`` and ``macos-15``, runs the self-test (of each of the three
 Windows executables, and of the macOS launchers), and on a published
 release attaches the ``.exe`` and ``.dmg`` to it with the run's own
 ``GITHUB_TOKEN``.  ``workflow_dispatch`` builds without touching any release,

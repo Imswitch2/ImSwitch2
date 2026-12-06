@@ -292,3 +292,29 @@ def test_a_run_with_imcontrol_still_reads_the_setup():
     assert not pc.hardware_setup_excluded()
     tools.useModulesForThisRun(None)
     assert not pc.hardware_setup_excluded()
+
+
+def test_module_discovery_does_not_import_plain_files_next_to_the_modules(monkeypatch):
+    """A packaged application has no pytest; the test files that sit next to
+    the module packages must not be imported to list the modules."""
+    import builtins
+    import sys
+
+    from imswitch.imcommon.model import modulesconfigtools
+
+    for name in ('imswitch.test_no_hardware_profile', 'imswitch.test_no_hardware_ui_smoke'):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    realImport = builtins.__import__
+
+    def importWithoutPytest(name, *args, **kwargs):
+        if name == 'pytest' and sys._getframe(1).f_globals.get('__name__', '').startswith(
+                'imswitch.test_'):
+            raise ModuleNotFoundError("No module named 'pytest'")
+        return realImport(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, '__import__', importWithoutPytest)
+
+    modules = modulesconfigtools.getAvailableModules()
+
+    assert {'imcontrol', 'improcess', 'imscripting'} <= set(modules)
+    assert 'imswitch.test_no_hardware_profile' not in sys.modules
