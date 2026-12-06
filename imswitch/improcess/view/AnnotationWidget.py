@@ -23,6 +23,7 @@ from pathlib import Path
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.controller.AnnotationLayerSync import (
     PLANE_ALL,
     PLANE_THIS,
@@ -87,6 +88,12 @@ def _spin(minimum, maximum, value, suffix, tooltip):
     return spin
 
 
+def _icon(name: str, owner=None) -> QtGui.QIcon:
+    """A Midnight Porcelain symbol (``"trash"``) or a qtawesome name
+    (``"mdi6.ruler"``) for the shapes that have no symbol of their own."""
+    return namedIcon(name, owner=owner) if "." in name else instrumentIcon(name)
+
+
 class AnnotationWidget(QtWidgets.QWidget):
     """Annotate the displayed result for figures."""
 
@@ -115,16 +122,16 @@ class AnnotationWidget(QtWidgets.QWidget):
         self._toolGroup.setExclusive(True)
         buttons = []
         for kind, icon, text, tooltip in TOOLS:
-            button = iconToolButton(namedIcon(icon, owner=self), tooltip, text=text,
+            button = iconToolButton(_icon(icon, self), tooltip, text=text,
                                     checkable=kind not in (TEXT, SCALEBAR), parent=self)
             button.clicked.connect(lambda _checked=False, k=kind: self._toolClicked(k))
             if button.isCheckable():
                 self._toolGroup.addButton(button)
             self.toolButtons[kind] = button
             buttons.append(button)
-        self.undoButton = iconToolButton(namedIcon("mdi6.undo", owner=self), "Undo the last change",
+        self.undoButton = iconToolButton(_icon("undo", self), "Undo the last change",
                                          text="Undo", parent=self)
-        self.redoButton = iconToolButton(namedIcon("mdi6.redo", owner=self), "Redo",
+        self.redoButton = iconToolButton(_icon("redo", self), "Redo",
                                          text="Redo", parent=self)
         self.undoButton.clicked.connect(self.sync.undo)
         self.redoButton.clicked.connect(self.sync.redo)
@@ -193,7 +200,7 @@ class AnnotationWidget(QtWidgets.QWidget):
         hintRow = QtWidgets.QHBoxLayout()
         self.copyHintLabel = QtWidgets.QLabel("")
         self.copyHintLabel.setWordWrap(True)
-        self.copyButton = QtWidgets.QPushButton("Copy")
+        self.copyButton = QtWidgets.QPushButton("Copy", icon=instrumentIcon('duplicate'))
         self.copyButton.setToolTip("Copy those annotations onto this result")
         self.copyButton.clicked.connect(self._copyFromSameGrid)
         hintRow.addWidget(self.copyHintLabel, 1)
@@ -232,11 +239,11 @@ class AnnotationWidget(QtWidgets.QWidget):
 
         # -- item and file actions ---------------------------------------------
         def action(icon, text, tooltip, slot):
-            button = iconToolButton(namedIcon(icon, owner=self), tooltip, text=text, parent=self)
+            button = iconToolButton(_icon(icon, self), tooltip, text=text, parent=self)
             button.clicked.connect(lambda _checked=False: slot())
             return button
 
-        self.duplicateButton = action("mdi6.content-copy", "Duplicate", "Duplicate the selected items",
+        self.duplicateButton = action("duplicate", "Duplicate", "Duplicate the selected items",
                                       self._duplicate)
         self.upButton = action("mdi6.arrow-up", "Move up", "Draw the selected items later (on top)",
                                lambda: self._move(+1))
@@ -245,18 +252,18 @@ class AnnotationWidget(QtWidgets.QWidget):
         self.planeButton = action("mdi6.layers-outline", "Plane",
                                   "Switch the selected items between this plane only and all planes",
                                   self._togglePlane)
-        self.deleteButton = action("mdi6.delete-outline", "Delete", "Delete the selected items",
+        self.deleteButton = action("trash", "Delete", "Delete the selected items",
                                    self._delete)
-        self.clearButton = action("mdi6.delete-sweep-outline", "Clear all",
+        self.clearButton = action("clear", "Clear all",
                                   "Delete every annotation of this result (Undo brings them back)",
                                   self.sync.clear)
-        self.saveButton = action("mdi6.content-save-outline", "Save annotations",
+        self.saveButton = action("save", "Save annotations",
                                  "Save annotations… as a JSON file, to reuse them on another image",
                                  self.saveAnnotationsInteractive)
-        self.loadButton = action("mdi6.folder-open-outline", "Load annotations",
+        self.loadButton = action("open-folder", "Load annotations",
                                  "Load annotations… from a JSON file (replaces these; Undo restores)",
                                  self.loadAnnotationsInteractive)
-        self.exportButton = action("mdi6.file-image-outline", "Export figure",
+        self.exportButton = action("export", "Export figure",
                                    "Export figure… with these annotations (SVG, PDF, PNG, TIFF)",
                                    self.openExportDialog)
         actionRow = FlowLayout()
