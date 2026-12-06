@@ -30,7 +30,8 @@ def test_a_background_bin_holding_over_a_tenth_is_ignored():
 
 def test_a_uniform_image_gets_its_own_range_not_inverted_levels():
     low, high = bestLevels(np.full((64, 64), 7.0))
-    assert (low, high) == (7.0, 7.0)
+    # Its own value, widened to one unit so the range is never empty.
+    assert (low, high) == (7.0, 8.0)
 
 
 def test_no_qualifying_bin_falls_back_to_minimum_and_maximum():

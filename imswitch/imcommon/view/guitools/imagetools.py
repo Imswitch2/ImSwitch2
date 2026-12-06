@@ -20,7 +20,8 @@ def bestLevels(arr):
     as background, and the levels running from the first to the last bin
     holding more than 1/5000 of them -- so a few hot or dead pixels saturate
     instead of setting the range. As in ImageJ, when no bin qualifies, or
-    the two ends meet, the levels are the data's own minimum and maximum.
+    the two ends meet, the levels are the data's own minimum and maximum
+    (finite values only; one unit wide for a constant image).
 
     The earlier port (via the CMCI ImageJ cookbook) began its search at the
     second bin, and returned inverted levels for an image with no
@@ -36,7 +37,13 @@ def bestLevels(arr):
         high = bin_edges[qualifying[-1]]
         if high > low:
             return low, high
-    return data.min(), data.max()
+    # No qualifying bin (a flat or constant image): the data's own finite
+    # range, one unit wide for a constant image so the levels never collapse.
+    values = data[np.isfinite(data)] if np.issubdtype(data.dtype, np.floating) else data
+    if not values.size:
+        return data.min(), data.max()
+    low, high = float(values.min()), float(values.max())
+    return low, (high if high > low else low + 1)
 
 
 def minmaxLevels(arr):
@@ -45,7 +52,8 @@ def minmaxLevels(arr):
     minlevel = 0
     arr = np.asarray(arr)
     finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
-    maxlevel = (finite.max() if finite.size else 0) + 2
+    # A Python number: adding 2 to a uint16 255 scalar wraps around on NumPy 2.
+    maxlevel = (finite.max().item() if finite.size else 0) + 2
 
     return minlevel, maxlevel
 
