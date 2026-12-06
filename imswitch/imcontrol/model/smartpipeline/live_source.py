@@ -16,9 +16,20 @@ detector at each delivery, so a ROI or binning change while armed reaches
 the engine's grid check -- as a
 :class:`~imswitch.imcommon.model.smartpipeline.FrameIdentity` -- the
 manager's ``shape`` is ``(width, height)`` and ``frameStart`` ``(x, y)``,
-so both are turned round. A frame the poll re-reads unchanged (no new
-exposure since the last tick) is recognised by a strided sample and counted
-as a duplicate rather than ticked twice.
+so both are turned round.
+
+**Duplicates.** The poll can deliver the same acquisition twice (no new
+exposure since the last poll); that is counted as a duplicate rather than
+ticked twice. A delivered array that carries a ``frame_id`` attribute (a
+detector that numbers its exposures) is a duplicate exactly when its id is
+the last one's. Without an id -- every shipped detector manager today -- it
+is a duplicate when it equals the last delivered frame pixel for pixel
+(shape, type and every pixel; a cheap strided sample first, so a changed
+frame rarely costs the full comparison; with the copy kept for the next
+comparison, 1 to 4 ms per frame on 2048 x 2048 16-bit, on the GUI thread).
+Two real exposures are practically never bit-identical (read noise), so a
+new event, however small, reaches detection; a simulated camera that
+returns exactly the same image twice is ticked once.
 """
 
 from __future__ import annotations
@@ -97,8 +108,8 @@ class LiveFrameSource:
         self._lease = None
         self._lock = threading.Lock()
         self._sequence = -1
-        self._last_sample = None
-        self._last_shape = None
+        self._last_frame = None      # the last frame delivered, for the duplicate check
+        self._last_frame_id = None
         self.release_pending = False
         self.identity: FrameIdentity | None = None
         self.duplicates = 0
@@ -221,7 +232,7 @@ class LiveFrameSource:
         array = np.asarray(image)
         if array.ndim < 2:
             return False
-        if self._duplicate_check and self._is_duplicate(array):
+        if self._duplicate_check and self._is_duplicate(array, getattr(image, "frame_id", None)):
             self.duplicates += 1
             self._inbox.stats.duplicates += 1
             return False
@@ -254,14 +265,22 @@ class LiveFrameSource:
         self.last_frame_t = time.monotonic()
         return self._inbox.push(frame)
 
-    def _is_duplicate(self, array: np.ndarray) -> bool:
-        step = max(1, min(array.shape[-2:]) // 32)
-        sample = np.ascontiguousarray(array[..., ::step, ::step])
-        if self._last_sample is not None and self._last_shape == array.shape and np.array_equal(sample, self._last_sample):
-            return True
-        self._last_sample = sample.copy()
-        self._last_shape = array.shape
-        return False
+    def _is_duplicate(self, array: np.ndarray, frame_id=None) -> bool:
+        """Whether ``array`` is the acquisition delivered last (see the module's *Duplicates*)."""
+        if frame_id is not None:
+            duplicate = self._last_frame_id is not None and frame_id == self._last_frame_id
+            self._last_frame_id = frame_id
+            self._last_frame = None
+            return duplicate
+        last, self._last_frame_id = self._last_frame, None
+        duplicate = False
+        if last is not None and last.shape == array.shape and last.dtype == array.dtype:
+            step = max(1, min(array.shape[-2:]) // 32)
+            duplicate = (np.array_equal(array[..., ::step, ::step], last[..., ::step, ::step])
+                         and np.array_equal(array, last))
+        if not duplicate:
+            self._last_frame = np.array(array, copy=True)
+        return duplicate
 
     def capture_latest(self, *, metadata: dict | None = None) -> bool:
         """The detector's latest frame as a tick, with the scan geometry it

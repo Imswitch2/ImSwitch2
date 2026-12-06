@@ -474,3 +474,35 @@ def test_a_camera_grid_change_while_armed_stops_the_run_at_the_first_changed_fra
     assert result.outcome == TICK_FAILED and reason in engine.summary.error
     assert [r.tick for r in actions.requests] == [1]               # no move for the changed grid
     source.close()
+
+
+def test_a_small_new_spot_between_sample_points_is_a_new_frame_and_a_re_read_is_not():
+    source = LiveFrameSource(FakeDetectorsManager([FakeDetector()]), "Camera")
+    source.start()
+    blank = np.zeros((512, 512), np.uint16)
+    spot = blank.copy()
+    spot[5:8, 5:8] = 1000                          # 3 x 3, off every 16th row and column
+    assert source.on_image("Camera", blank)
+    assert source.on_image("Camera", spot), "a new exposure with a small event was taken as a duplicate"
+    assert not source.on_image("Camera", spot.copy())          # the same acquisition delivered again
+    assert source.duplicates == 1
+    source.close()
+
+
+def test_a_frame_id_the_detector_gives_decides_what_is_a_duplicate():
+    class Stamped(np.ndarray):
+        frame_id = None
+
+    def stamped(image, frame_id):
+        view = np.asarray(image).view(Stamped)
+        view.frame_id = frame_id
+        return view
+
+    source = LiveFrameSource(FakeDetectorsManager([FakeDetector()]), "Camera")
+    source.start()
+    dark = np.zeros((64, 64), np.uint16)
+    assert source.on_image("Camera", stamped(dark, 7))
+    assert source.on_image("Camera", stamped(dark.copy(), 8))         # identical pixels, a new exposure
+    assert not source.on_image("Camera", stamped(_image(), 8))        # the same exposure delivered again
+    assert source.duplicates == 1
+    source.close()
