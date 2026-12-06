@@ -220,11 +220,14 @@ class MasterController:
         if self.__setupInfo.scan:
             # scanWidgetType is always the real scan backend.  A cloak only
             # changes the frontend selected by the main view/controller.
+            # A scan section that cannot be read stops startup: returning
+            # here would skip the device supervisor and
+            # every manager -> commChannel connection below, leaving an
+            # application that starts but shows no frames.
             try:
                 scanType = resolve_scan_info(self.__setupInfo.scan).backend_type
             except ValueError as error:
-                self.__logger.error(str(error))
-                return
+                raise ValueError(f'Setup file, scan section: {error}') from error
             if scanType == "PointScan":
                 self.scanManager = ScanManagerPointScan(self.__setupInfo)
             elif scanType == "Base":
@@ -240,11 +243,10 @@ class MasterController:
                                                            self.triggerScopeManager)
             else:
                 known = ["Base", "PointScan", "MoNaLISA", "Advanced", "Expert", "TriggerScope"]
-                self.__logger.error(
-                    'ScanWidgetType in SetupInfo["scan"] not recognized, choose one of the '
-                    f'following: {known}.'
+                raise ValueError(
+                    f'Setup file, scan section: scanWidgetType {scanType!r} is not '
+                    f'recognized; choose one of {known}.'
                 )
-                return
 
         # Read-only device inventory/status facade. It observes the managers
         # created above and deliberately performs no probing or lifecycle work.
