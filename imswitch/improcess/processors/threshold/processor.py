@@ -38,6 +38,9 @@ class ThresholdProcessor(Processor):
     output_kind = "labels"
     # The mask is pixel-for-pixel aligned with the image it came from.
     preserves_grid = True
+    # Otsu picks the level per plane and the labels are per plane, so a
+    # preview of the plane on screen is that plane of a full run.
+    supports_preview = True
     accepts_roi = True
     roi_modes = ("mask", "crop")
 
