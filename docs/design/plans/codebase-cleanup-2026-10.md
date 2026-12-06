@@ -247,6 +247,14 @@ Added on main after this triage (they arrived with the 2026-11-04 merge of
 main and were not triaged here): `calibration-tools.md` (its own status says
 superseded by `transient-instruments-step-scans.md`), `device-reconnect-2.0.md`,
 `improcess-workflow-editor-2.md` and `transient-instruments-step-scans.md`.
+The 2026-12-06 merge of main brought `expert-simple-view.md`,
+`improcess-fiji-integration.md`, `improcess-workflow-schema-2.md`,
+`lifetime-2-0.md`, `lifetime-2-1.md`, `scan-engines-and-expert-scan.md`,
+`scan-engines-rig-test-plan.md`, `scan-engines-summary.md`,
+`scan-stop-now.md`, `scan-timing-configurable-dwell.md` and
+`smart-microscopy-pipeline-designer.md`; not triaged either. The section 11 main added to
+`improcess-python-step.md` (deleted here as implemented) went into the Python
+step section of `docs/improcess.rst`.
 
 Also flagged (not in a plan): EtSTED/EtMonalisa design their slow scan with
 `scanManager.makeFullScan` directly (`EtSTEDTriggeredScanRunner.py:~54`),

@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .guitools import BetterPushButton
 
 
@@ -57,7 +58,7 @@ class ScanParamsDialog(QtWidgets.QDialog):
 
         self.unidirCheck = QtWidgets.QCheckBox('Unidirectional scan')
 
-        okBtn = BetterPushButton('OK')
+        okBtn = BetterPushButton('OK', icon=instrumentIcon('apply'))
         okBtn.clicked.connect(self.okClicked)
 
         layout = QtWidgets.QGridLayout()

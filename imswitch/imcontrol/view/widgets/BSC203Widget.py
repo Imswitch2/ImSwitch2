@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 
@@ -13,7 +14,7 @@ class BSC203Widget(Widget):
         super().__init__(*args, **kwargs)
         self.setWindowTitle('NanoMax Stepper motor controller')
 
-        self.homeBtn = guitools.BetterPushButton('Home all motors')
+        self.homeBtn = guitools.BetterPushButton('Home all motors', icon=instrumentIcon('stage-home'))
         self.homeBtn.clicked.connect(self._homeClicked)
 
         self.XYVelLabel = QtWidgets.QLabel('X/Y velocity [um/s]')
@@ -41,8 +42,8 @@ class BSC203Widget(Widget):
         self.setZEdit.setMaximum(8000)
         self.setZEdit.setMinimum(0)
 
-        self.moveToBtn = guitools.BetterPushButton('Move to pos')
-        self.stopBtn = guitools.BetterPushButton('Stop movement')
+        self.moveToBtn = guitools.BetterPushButton('Move to pos', icon=instrumentIcon('stage'))
+        self.stopBtn = guitools.BetterPushButton('Stop movement', icon=instrumentIcon('halt'))
 
         self.pos0Label = QtWidgets.QLabel('X position [µm]')
         self.pos0EditLabel = QtWidgets.QLabel()

@@ -124,6 +124,16 @@ Detectors
     ``DetectorManager`` as ``Detector:<DetectorName>:Param:<Name>``
     (e.g. readout time for ``HamamatsuManager``).
 
+    ``HamamatsuManager`` also records the camera it actually opened, as the
+    DCAM driver reports it: ``Detector:<DetectorName>:Camera serial`` (the
+    camera ID, e.g. ``S/N: 002``; empty when the driver reports none, and
+    ``mock`` for a simulated camera) and ``Camera list index``. When the setup
+    names a ``cameraSerialNumber`` it adds ``Configured serial`` and
+    ``Serial mismatch`` (boolean), which is ``True`` when the opened camera is
+    not the configured one, i.e. ImSwitch fell back to the camera at
+    ``cameraListIndex`` (see :doc:`devices/detectors`). Check it before
+    trusting which physical camera produced a file.
+
 Lasers
     Per laser:
 
@@ -374,6 +384,10 @@ In ImProcess
     recognises the structured layout for both HDF5 and Zarr and exposes
     ``DataObj.attrs`` as a flat dict in the legacy ``Category:Subkey``
     form so existing reconstructor metadata adapters work unchanged.
+    Every result reconstructed from the recording carries these
+    attributes, complete, in its provenance, into every format it is
+    saved in, so they survive the recording being moved or deleted (see
+    :ref:`improcess-saved-result-contents`).
 
 In ImageJ
     HDF5 files open with the *HDF5* plugin, which reads

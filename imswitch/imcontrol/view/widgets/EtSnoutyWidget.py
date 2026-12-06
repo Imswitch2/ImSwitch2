@@ -2,6 +2,7 @@
 
 import os
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
@@ -75,24 +76,32 @@ class EtSnoutyWidget(Widget):
         self.param_names = []
         self.param_edits = []
 
-        self.savePipelineParamsBtn = guitools.BetterPushButton('Save pipeline parameters')
-        self.loadPipelineParamsBtn = guitools.BetterPushButton('Load pipeline parameters')
+        self.savePipelineParamsBtn = guitools.BetterPushButton('Save pipeline parameters', icon=instrumentIcon('save'))
+        self.loadPipelineParamsBtn = guitools.BetterPushButton('Load pipeline parameters', icon=instrumentIcon('open-folder'))
 
-        self.initiateButton = guitools.BetterPushButton('Initiate etSnouty')
+        self.initiateButton = guitools.BetterPushButton('Initiate etSnouty', icon=instrumentIcon('play'))
         self.initiateButton.setSizePolicy(
             QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding
         )
-        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline')
+        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline', icon=instrumentIcon('open-folder'))
 
-        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask')
-        self.loadBinaryMaskButton = guitools.BetterPushButton('Load binary mask')
-        self.clearBinaryMaskButton = guitools.BetterPushButton('Clear binary mask')
-        self.showBinaryMaskButton = guitools.BetterPushButton('Show binary mask')
+        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask', icon=instrumentIcon('record'))
+        self.loadBinaryMaskButton = guitools.BetterPushButton('Load binary mask', icon=instrumentIcon('open-folder'))
+        self.clearBinaryMaskButton = guitools.BetterPushButton('Clear binary mask', icon=instrumentIcon('clear'))
+        self.showBinaryMaskButton = guitools.BetterPushButton('Show binary mask', icon=instrumentIcon('preview'))
 
         self.setUpdatePeriodCheck = QtWidgets.QCheckBox('Use Widefield camera frameRate')
         self.TestModeCheck = QtWidgets.QCheckBox('Test Mode')
-        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock')
+        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock', icon=instrumentIcon('unlock'))
         self.endlessScanCheck = QtWidgets.QCheckBox('Endless')
+
+        self.slowScanPar_label = QtWidgets.QLabel('Slow scan')
+        self.slowScanPar_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignVCenter)
+        self.slowScanPar = QtWidgets.QComboBox()
+        self.slowScanPar.setToolTip(
+            'What a detected event starts: the TriggerScope pLSR routine, or one run of a '
+            'scan panel\'s program -- the Expert panel\'s, say. The event is recorded with '
+            'the run (ScanEvent:triggeredBy).')
 
         self.update_period_label = QtWidgets.QLabel('Update period (ms)')
         self.update_period_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
@@ -137,8 +146,28 @@ class EtSnoutyWidget(Widget):
         self.grid.addWidget(self.fastImgLasersPar, currentRow, 3)
         self.grid.addWidget(self.fastImgLasersPower_edit, currentRow, 4)
 
+        currentRow += 1
+        self.grid.addWidget(self.slowScanPar_label, currentRow, 2)
+        self.grid.addWidget(self.slowScanPar, currentRow, 3)
+
         self.savePipelineParamsBtn.clicked.connect(self.sigSavePipelineClicked)
         self.loadPipelineParamsBtn.clicked.connect(self.sigLoadPipelineClicked)
+
+    def setSlowScanSources(self, labels):
+        """The slow scans an event can start, keeping the current choice
+        when it is still one of them."""
+        current = self.slowScanPar.currentText()
+        self.slowScanPar.blockSignals(True)
+        try:
+            self.slowScanPar.clear()
+            self.slowScanPar.addItems(list(labels))
+            if current in labels:
+                self.slowScanPar.setCurrentText(current)
+        finally:
+            self.slowScanPar.blockSignals(False)
+
+    def getSlowScanSource(self) -> str:
+        return self.slowScanPar.currentText()
 
     def initParamFields(self, parameters: dict):
         """Initialize widget parameter fields for the loaded pipeline."""

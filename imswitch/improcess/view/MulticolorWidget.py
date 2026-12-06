@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.analysis.multicolor import (
     alignment_summary,
     apply_alignment,
@@ -100,8 +102,8 @@ class MulticolorWidget(QtWidgets.QWidget):
 
         self.alignmentPathEdit = QtWidgets.QLineEdit()
         self.alignmentPathEdit.setPlaceholderText("alignment .h5")
-        self.browseLoadButton = QtWidgets.QPushButton("Browse")
-        self.browseSaveButton = QtWidgets.QPushButton("Save As")
+        self.browseLoadButton = QtWidgets.QPushButton("Browse", icon=instrumentIcon('open-folder'))
+        self.browseSaveButton = QtWidgets.QPushButton("Save As", icon=instrumentIcon('save'))
 
         self.beadSigmaSpin = QtWidgets.QDoubleSpinBox()
         self.beadSigmaSpin.setRange(0.01, 100.0)
@@ -132,17 +134,17 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.ransacInlierSpin.setDecimals(2)
         self.ransacInlierSpin.setValue(3.0)
 
-        self.findBeadsButton = QtWidgets.QPushButton("Find Beads")
+        self.findBeadsButton = QtWidgets.QPushButton("Find Beads", icon=instrumentIcon('beads'))
         self.findBeadsButton.setToolTip(
             "Step 1 (descriptor_3d): detect beads per channel and mark them in the viewer"
         )
-        self.registerButton = QtWidgets.QPushButton("Register")
+        self.registerButton = QtWidgets.QPushButton("Register", icon=improcessIcon('register'))
         self.registerButton.setToolTip(
             "Step 2: compute the alignment (reuses found beads when parameters match)"
         )
-        self.loadButton = QtWidgets.QPushButton("Load")
-        self.applyButton = QtWidgets.QPushButton("Apply")
-        self.saveCurrentButton = QtWidgets.QPushButton("Save Current")
+        self.loadButton = QtWidgets.QPushButton("Load", icon=instrumentIcon('open-folder'))
+        self.applyButton = QtWidgets.QPushButton("Apply", icon=instrumentIcon('apply'))
+        self.saveCurrentButton = QtWidgets.QPushButton("Save Current", icon=instrumentIcon('save'))
 
         self.summaryLabel = QtWidgets.QLabel("Run registration or load an alignment.")
         self.summaryLabel.setWordWrap(True)

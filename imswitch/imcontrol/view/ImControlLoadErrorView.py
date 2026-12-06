@@ -1,8 +1,10 @@
 import dataclasses
+import functools
 from pathlib import Path
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import ostools
 from imswitch.imcommon.view import ModuleLoadErrorView
 from imswitch.imcontrol.model import configfiletools
@@ -39,13 +41,13 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
         helpLabel.setAlignment(QtCore.Qt.AlignCenter)
         helpLabel.setStyleSheet('font-size: 13pt')
 
-        pickButton = QtWidgets.QPushButton('Pick hardware setup…')
+        pickButton = QtWidgets.QPushButton('Pick hardware setup…', icon=instrumentIcon('open-folder'))
         pickButton.setObjectName('recoveryButton')
         pickButton.clicked.connect(self.pickSetup)
         pickButton.setMinimumSize(150, 50)
         pickButton.setDefault(True)
 
-        editButton = QtWidgets.QPushButton('Edit hardware configuration…')
+        editButton = QtWidgets.QPushButton('Edit hardware configuration…', icon=instrumentIcon('edit'))
         editButton.setObjectName('recoveryButton')
         editButton.clicked.connect(self.openConfigEditor)
         editButton.setMinimumSize(220, 50)
@@ -131,7 +133,14 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
         """Choose a setup without requiring the failed ImControl controller."""
         try:
             options, _ = configfiletools.loadOptions()
-            setups = configfiletools.getSetupList()
+            folder = configfiletools.getSetupFilesDir(options)
+            setups = configfiletools.getSetupList(folder)
+            if not setups and getattr(options, 'setupFolder', ''):
+                # The setup folder is gone or empty (a share not mounted):
+                # offer the default folder's setups rather than an empty list.
+                options = dataclasses.replace(options, setupFolder='')
+                folder = configfiletools.getSetupFilesDir(options)
+                setups = configfiletools.getSetupList(folder)
         except Exception as exc:  # noqa: BLE001
             QtWidgets.QMessageBox.critical(
                 self,
@@ -141,6 +150,7 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             return
 
         dialog = PickSetupDialog(self)
+        dialog.setFolder(folder)
         dialog.setSetups(setups)
         dialog.setSelectedSetup(options.setupFileName)
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
@@ -161,9 +171,7 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             return
 
         try:
-            configfiletools.saveOptions(
-                dataclasses.replace(options, setupFileName=setupFileName)
-            )
+            configfiletools.saveSetupChoice(setupFileName)
         except Exception as exc:  # noqa: BLE001
             QtWidgets.QMessageBox.critical(
                 self,
@@ -172,7 +180,7 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             )
             return
 
-        self._restartAfterShutdown()
+        self._restartAfterShutdown(setupChosen=True)
 
     def openConfigEditor(self):
         """Open Config Studio even though the normal ImControl controller failed."""
@@ -206,8 +214,9 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             return
         self._configEditor = None
 
+        setupChosen = editor.active_config_changed
         needsRestart = (
-            editor.active_config_changed
+            setupChosen
             or (
                 self._activeSetupPath is not None
                 and self._activeSetupPath in editor.saved_files()
@@ -216,9 +225,11 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
         editor.deleteLater()
 
         if needsRestart:
-            QtCore.QTimer.singleShot(0, self._promptRestartAfterConfigEdit)
+            QtCore.QTimer.singleShot(
+                0, functools.partial(self._promptRestartAfterConfigEdit, setupChosen=setupChosen)
+            )
 
-    def _promptRestartAfterConfigEdit(self):
+    def _promptRestartAfterConfigEdit(self, setupChosen=False):
         proceed = QtWidgets.QMessageBox.question(
             self,
             'Restart ImSwitch?',
@@ -228,9 +239,11 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             QtWidgets.QMessageBox.Yes,
         )
         if proceed == QtWidgets.QMessageBox.Yes:
-            self._restartAfterShutdown()
+            self._restartAfterShutdown(setupChosen=setupChosen)
 
-    def _restartAfterShutdown(self):
+    def _restartAfterShutdown(self, setupChosen=False):
         # Use the same deferred-restart path as the normal ImControl UI so
-        # every successfully loaded module is shut down before re-exec.
-        ostools.restartAfterShutdown(self.window().close)
+        # every successfully loaded module is shut down before re-exec. A
+        # setup the user just chose must not be overridden by --setup.
+        arguments = configfiletools.restartArgumentsForSetupChoice() if setupChosen else None
+        ostools.restartAfterShutdown(self.window().close, arguments=arguments)

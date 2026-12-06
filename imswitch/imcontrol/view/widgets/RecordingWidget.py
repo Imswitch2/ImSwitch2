@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.shortcut import shortcut
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -37,6 +38,25 @@ class _ElidedLabel(QtWidgets.QLabel):
         super().setText(text)
 
 
+class _RecButton(guitools.BetterPushButton):
+    """REC, whose click while recording is the common Stop.
+
+    While ``stopClicked`` is set and the button is checked, a click does not
+    uncheck it: it calls ``stopClicked()`` instead, and the recording ends --
+    after its current timepoint, or now on a second click -- when the
+    controller switches REC off. Unchecking it from code is the immediate
+    stop it always was.
+    """
+
+    stopClicked = None
+
+    def nextCheckState(self):
+        if self.isChecked() and callable(self.stopClicked):
+            self.stopClicked()
+            return
+        super().nextCheckState()
+
+
 class RecordingWidget(Widget):
     """ Widget to control image or sequence recording. """
 
@@ -63,6 +83,9 @@ class RecordingWidget(Widget):
 
     sigSnapRequested = QtCore.Signal()
     sigRecToggled = QtCore.Signal(bool)  # (enabled)
+    # REC clicked while recording, when the controller takes that as the
+    # common Stop (setRecStopIntercepted); REC is then left checked.
+    sigRecStopClicked = QtCore.Signal()
     sigScanSourceChanged = QtCore.Signal()
     sigScanSeriesSettingsEdited = QtCore.Signal()
 
@@ -87,7 +110,7 @@ class RecordingWidget(Widget):
         self.initialDir = self._options.recording.folderFor()
 
         self.folderEdit = QtWidgets.QLineEdit(self.initialDir)
-        self.openFolderButton = guitools.BetterPushButton('Open')
+        self.openFolderButton = guitools.BetterPushButton('Open', icon=instrumentIcon('open-folder'))
         self.specifyfile = QtWidgets.QCheckBox('Specify file name')
         self.filenameEdit = QtWidgets.QLineEdit('Current time')
         self.scanFilenameSuffixLabel = _ElidedLabel()
@@ -95,11 +118,11 @@ class RecordingWidget(Widget):
         self.scanFilenameSuffixLabel.setStyleSheet('color: #d98c10;')
 
         # Snap and recording buttons
-        self.snapTIFFButton = guitools.BetterPushButton('Snap')
+        self.snapTIFFButton = guitools.BetterPushButton('Snap', icon=instrumentIcon('camera'))
         self.snapTIFFButton.setStyleSheet("font-size:16px")
         self.snapTIFFButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                           QtWidgets.QSizePolicy.Expanding)
-        self.recButton = guitools.BetterPushButton('REC')
+        self.recButton = _RecButton('REC', icon=instrumentIcon('record'))
         self.recButton.setStyleSheet("font-size:16px")
         self.recButton.setCheckable(True)
         self.recButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
@@ -452,6 +475,12 @@ class RecordingWidget(Widget):
         for detectorName, detectorModel in detectorModels.items():
             self.detectorList.addItem(f'{detectorModel} ({detectorName})', detectorName)
 
+    def updateDetectorLabel(self, detectorName, detectorModel):
+        """Refresh the label without replacing the item or its selection state."""
+        index = self.detectorList.findData(detectorName)
+        if index >= 0:
+            self.detectorList.setItemText(index, f'{detectorModel} ({detectorName})')
+
     def setLasersList(self, laserModels):
         for laserName, _ in laserModels.items():
             self.lasersList.addItem(f'{laserName}', laserName)
@@ -611,6 +640,31 @@ class RecordingWidget(Widget):
 
     def setRecButtonChecked(self, checked):
         self.recButton.setChecked(checked)
+        if not checked:
+            self.setStopState('idle')
+
+    def setRecStopIntercepted(self, intercepted):
+        """Make a click on REC while recording emit ``sigRecStopClicked``
+        (the common Stop) instead of switching REC off."""
+        self.recButton.stopClicked = (
+            self.sigRecStopClicked.emit if intercepted else None)
+
+    def setStopState(self, state, message=''):
+        """What REC says about the common Stop: ``'graceful'`` (``message``,
+        e.g. "Stopping after this timepoint... (click again to stop now)") or
+        ``'idle'``."""
+        shown = self.__dict__.get('_recStopTooltip')
+        if state == 'graceful':
+            if shown is None:
+                self._recStopTooltip = self.recButton.toolTip()
+            self.recButton.setText(message or 'Stopping\u2026 (click again to stop now)')
+            self.recButton.setToolTip(
+                'The recording stops when its current timepoint is complete. '
+                'Click again to stop it now.')
+        elif shown is not None:
+            self._recStopTooltip = None
+            self.recButton.setText('REC')
+            self.recButton.setToolTip(shown)
 
     def setNumExpositions(self, numExpositions):
         self.numExpositionsEdit.setText(str(numExpositions))
@@ -649,6 +703,9 @@ class RecordingWidget(Widget):
               displayName="Record", initiallyBound=True)
     def toggleRecButton(self):
         if self.recButton.isEnabled():
+            if self.recButton.isChecked() and callable(self.recButton.stopClicked):
+                self.recButton.stopClicked()
+                return
             self.recButton.toggle()
 
 

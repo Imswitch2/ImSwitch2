@@ -1088,10 +1088,16 @@ class _NidaqArming:
         self._logger = _Logger()
         self._setupInfo = lasers._setupInfo
         self._commChannel = _wire(lasers, self.events)
-        self._master = SimpleNamespace(
-            nidaqManager=SimpleNamespace(resolveScanTTLDevices=resolve)
+        # The NI-DAQ seen as the scan engine the panel runs on.
+        self._engine = SimpleNamespace(
+            name='nidaq', resolveScanTTLDevices=resolve,
+            run_signals=lambda signalDict, scanInfoDict: None,
         )
-        self._scanCoordinator = SimpleNamespace(arm=self._arm)
+        self._master = SimpleNamespace()
+        self._scanCoordinator = SimpleNamespace(armWithStarter=self._arm)
+
+    def _engineForScans(self):
+        return self._engine
 
     def _publishScanActuators(self):
         pass
@@ -1099,7 +1105,7 @@ class _NidaqArming:
     def emitScanSignal(self, signal, *args):
         signal.emit(*args)
 
-    def _arm(self, signalDict, scanInfoDict, owner):
+    def _arm(self, starter, owner, scanInfoDict):
         self.events.append(('arm', tuple(self._lasers._scanArmedLasers)))
         return 'iteration'
 

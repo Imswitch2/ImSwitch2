@@ -75,7 +75,7 @@ class TestConfigEditorSchemaDefaults:
         
         # Check props fields
         props = result["managerProperties"]
-        assert props["cameraListIndex"] == 0
+        assert props["cameraListIndex"] == ""  # no implicit fallback for identity-only selection
         # A default the template states as a value keeps its kind. These used
         # to come out as the strings "0" and "False"; display_transform.py had
         # grown parsers to absorb exactly that, which is how the quirk survived

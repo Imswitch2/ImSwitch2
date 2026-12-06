@@ -2,6 +2,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
 from imswitch.imcontrol.view import guitools
@@ -269,8 +270,9 @@ class TilingWidget(Widget):
 
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.startButton = guitools.BetterPushButton('Start Tiling')
-        self.stopButton = guitools.BetterPushButton('Stop')
+        self.startButton = guitools.BetterPushButton('Start Tiling', icon=instrumentIcon('tiles'))
+        self.stopButton = guitools.BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.setEnabled(False)
         self.navigateToggle = QtWidgets.QCheckBox('Navigate on click')
         self.navigateToggle.setToolTip(
@@ -329,9 +331,9 @@ class TilingWidget(Widget):
         row = QtWidgets.QHBoxLayout()
         self.tuneSegmentationButton = guitools.BetterPushButton(
             'Tune segmentation...'
-        )
+        , icon=instrumentIcon('segmentation'))
         self.tuneSegmentationButton.setEnabled(False)
-        self.runCellTargetingButton = guitools.BetterPushButton('Detect cells')
+        self.runCellTargetingButton = guitools.BetterPushButton('Detect cells', icon=instrumentIcon('segmentation'))
         self.runCellTargetingButton.setEnabled(False)
         row.addWidget(self.tuneSegmentationButton)
         row.addWidget(self.runCellTargetingButton)
@@ -356,6 +358,22 @@ class TilingWidget(Widget):
     def setRunning(self, running: bool) -> None:
         self.startButton.setEnabled(not running)
         self.stopButton.setEnabled(running)
+        self.setStopState('idle')
+
+    def setStopState(self, state, message: str = '') -> None:
+        """What Stop says about the common Stop: ``'graceful'`` (a stop
+        after the current tile is pending; ``message`` is the text, and the
+        button takes the second click that stops now), ``'stopping'`` (now:
+        no second click) or ``'idle'``."""
+        if state == 'graceful':
+            self.stopButton.setText(
+                message or 'Stopping after this tile\u2026 (click again to stop now)')
+            self.stopButton.setEnabled(True)
+        elif state == 'stopping':
+            self.stopButton.setText('Stopping\u2026')
+            self.stopButton.setEnabled(False)
+        else:
+            self.stopButton.setText('Stop')
 
     def _matchTileCounts(self, value: int) -> None:
         """Hold the counts equal while the lock is on, without recursing."""

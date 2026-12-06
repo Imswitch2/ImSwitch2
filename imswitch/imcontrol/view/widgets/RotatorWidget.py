@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -32,11 +33,11 @@ class RotatorWidget(Widget):
         self.pars['RelStepUnit'+name] = QtWidgets.QLabel(' deg')
         self.pars['SpeedEdit'+name] = QtWidgets.QLineEdit('100')
         self.pars['SpeedUnit'+name] = QtWidgets.QLabel(' mrpm')
-        self.pars['SetZeroButton'+name] = guitools.BetterPushButton('Set zero')
-        self.pars['AbsButton'+name] = guitools.BetterPushButton('Abs')
-        self.pars['SetSpeedButton'+name] = guitools.BetterPushButton('Set speed')
-        self.pars['StartMoveButton'+name] = guitools.BetterPushButton('Start move')
-        self.pars['StopMoveButton'+name] = guitools.BetterPushButton('Stop move')
+        self.pars['SetZeroButton'+name] = guitools.BetterPushButton('Set zero', icon=instrumentIcon('crosshair'))
+        self.pars['AbsButton'+name] = guitools.BetterPushButton('Abs', icon=instrumentIcon('stage'))
+        self.pars['SetSpeedButton'+name] = guitools.BetterPushButton('Set speed', icon=instrumentIcon('speed'))
+        self.pars['StartMoveButton'+name] = guitools.BetterPushButton('Start move', icon=instrumentIcon('play'))
+        self.pars['StopMoveButton'+name] = guitools.BetterPushButton('Stop move', icon=instrumentIcon('halt'))
         self.pars['AbsPosEdit'+name] = QtWidgets.QLineEdit('0')
         self.pars['AbsPosUnit'+name] = QtWidgets.QLabel(' deg')
 

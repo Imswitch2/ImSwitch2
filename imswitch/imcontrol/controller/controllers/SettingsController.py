@@ -465,6 +465,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             if name not in self.allParams:
                 continue
             detector = self._master.detectorsManager[name]
+            self._widget.updateDetectorLabel(name, detector.model)
             # Pure readback: nothing travels back to the new backend.
             self.updateParamsFromDetector(detector=detector, blockSignals=True)
             if name == current:
@@ -663,6 +664,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             self.setSharedAttr(dName, _pixelSizeAttr, dManager.pixelSizeUm)
             self.setSharedAttr(dName, _binningAttr, dManager.binning)
             self.setSharedAttr(dName, _ROIAttr, [*dManager.frameStart, *dManager.shape])
+            for attr, value in (getattr(dManager, 'recordingAttributes', None) or {}).items():
+                self.setSharedAttr(dName, attr, value)
 
             for parameterName, parameter in dManager.parameters.items():
                 self.setSharedAttr(dName, parameterName, parameter.value, isDetectorParameter=True)
@@ -681,6 +684,15 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         getDetectorParameters lists them. Raises AttributeError for a name
         the detector does not have. """
         return self._getDetectorParameterObj(detectorName, parameterName).value
+
+    @APIExport()
+    def getDetectorLatestFrame(self, detectorName: str) -> np.ndarray:
+        """ Returns a copy of the latest image the specified detector
+        produced -- after a point scan, the scan image (what the live view
+        shows for it). A script compares two detectors' images with it
+        (tutorial timetagger/09). """
+        detector = self._master.detectorsManager[detectorName]
+        return np.array(detector.getLatestFrameShared(), copy=True)
 
     @APIExport(runOnUIThread=True)
     def getDetectorParameters(self, detectorName: str) -> Dict[str, Dict[str, Any]]:

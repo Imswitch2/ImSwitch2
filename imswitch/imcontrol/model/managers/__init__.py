@@ -11,6 +11,7 @@ from .RecordingManager import RecordingManager, RecMode, SaveMode, SaveFormat
 from .SLMsManager import SLMsManager
 from .ScanManagerBase import ScanManagerBase
 from .ScanManagerAdvanced import ScanManagerAdvanced
+from .ScanManagerExpert import ScanManagerExpert
 from .ScanManagerTriggerScope import ScanManagerTriggerScope
 from .StandManager import StandManager
 from .RotatorsManager import RotatorsManager
@@ -29,6 +30,7 @@ __all__ = [
     'SLMsManager',
     'ScanManagerBase',
     'ScanManagerAdvanced',
+    'ScanManagerExpert',
     'ScanManagerTriggerScope',
     'StandManager',
     'RotatorsManager',

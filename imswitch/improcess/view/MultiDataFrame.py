@@ -1,8 +1,10 @@
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.content_summary import describe_data_obj
 
 from .ContentDelegate import ContentDelegate
+from .icons import improcessIcon
 from .guitools import BetterPushButton
 
 
@@ -44,9 +46,9 @@ class MultiDataFrame(QtWidgets.QFrame):
         self.relocalizeEachDataItemCheck.setVisible(False)
 
         # Standalone actions (no Selected/All twin)
-        self.addDataBtn = BetterPushButton('Add data')
+        self.addDataBtn = BetterPushButton('Add data', icon=improcessIcon('add-to-data-list'))
         self.addDataBtn.clicked.connect(self.sigAddDataClicked)
-        self.setDataBtn = BetterPushButton('Set as current data')
+        self.setDataBtn = BetterPushButton('Set as current data', icon=instrumentIcon('apply'))
         self.setDataBtn.clicked.connect(self.sigSetAsCurrentDataClicked)
 
         # Paired actions collapse into one QToolButton each, with a popup

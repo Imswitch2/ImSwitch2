@@ -395,9 +395,13 @@ declares capability properties -- ``jitter_ns``, ``min_pulse_width_ns``,
 ``connected`` -- so a consumer can inspect what it was given, and the
 operations ``setDigital``, ``setAnalog``, ``program_sequence`` (a list of
 ``PulseStep``), ``run``, ``stop`` and ``snap``, plus ``sigSequenceStarted``,
-``sigSequenceDone`` and ``sigSequenceFailed``.  ``MasterController`` builds the
-Teensy manager when ``teensyPulse`` is set and injects it as the
-``pulseGeneratorManager`` low-level manager.  To add a backend see
+``sigSequenceDone`` and ``sigSequenceFailed``.  The ``pulseGenerators``
+section is registry-backed through a loader of its own
+(``managers/pulsegen/loader.py``): each entry is built as
+``cls(info, name, **lowLevelManagers)`` and handed to the devices as
+``lowLevelManagers['pulseGenerators']``.  The legacy ``teensyPulse`` section
+still makes ``MasterController`` build its one Teensy directly and inject it
+as the ``pulseGeneratorManager`` low-level manager.  To add a backend see
 :doc:`how-to/add-pulse-generator-backend`; for the Teensy see
 :doc:`how-to/wire-teensy`.
 

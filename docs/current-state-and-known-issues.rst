@@ -33,7 +33,8 @@ MoNaLISA 1 and 2, WidefieldSTARSS and SNOUTY rigs — has been carried out
 successfully.  Every pull request is reviewed by at least one person besides
 its author, and that reviewer is a maintainer who tests it on their own
 microscope before it merges.  The main open workstream is the scanning engine work
-(scan engines and the expert scan, on their own branch) and the remaining
+(the scan engines and the Expert scan panel are on ``main``; their rig test
+plan is ``docs/design/plans/scan-engines-rig-test-plan.md``) and the remaining
 galvo/DAQ items below.
 
 Known Issues and Limitations
@@ -46,7 +47,10 @@ The no-hardware tests in CI do not exercise physical timing, laser emission,
 stage movement or DAQ output, so anything that times lasers, scans, triggers
 or stage moves is covered by the maintainer review on a real microscope
 described above.  Those rig runs are not yet written up in the
-documentation.
+documentation.  The FLIM re-test on the etSTED rig (the lifetime from each
+fit method on a reference dye) still awaits its rig session; the protocol and
+tooling are ready (:doc:`timetagger/validation`, tutorial ``timetagger/10``
+with ``EXTENDED = True``, sign-off log ``docs/setup-validation/etsted.md``).
 
 Scanning and galvo modernization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -57,6 +61,17 @@ but not to the ``line_clock`` the TimeTagger follows), the linestep
 ``line_clock`` count, and galvo trajectory magic numbers.  These must be
 addressed with narrow no-hardware tests first and physical hardware
 verification before enabling behavior changes.
+
+The linestep count: ``__generate_all_clocks`` tiles ``line_clock`` for the
+physical number of lines, but an Advanced scan with more than one line step
+has that many line periods per line, so the clock has too few edges.  Until
+it is fixed, ``SwabianTimeTaggerManager`` refuses such scans with an error
+naming this item.  The card-side half of the detector-sync fix is in place:
+``lineClockDelayPs`` (positive starts the pixel-marker pattern later, for an
+early clock; negative sets an input delay on the card, for a late one) and
+``pixelPatternOffsetPs``, so that the frame edge leads pixel 0; tutorial
+``timetagger/09`` measures the delay from the FLIM-versus-APD shift.  Fixing
+the clock count lifts the refusal.
 
 Two related ``GalvoScanDesigner`` defects were measured on 2026-09-25, by
 comparing the generated waveform at each pixel's read time with the nominal

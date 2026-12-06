@@ -62,7 +62,7 @@ python scripts/utilities/scopeaid_seed_from_config.py <input_json> -o <output_di
 **Example:**
 ```bash
 python scripts/utilities/scopeaid_seed_from_config.py \
-    imswitch/_data/user_defaults/imcontrol_setups/example_sted.json \
+    imswitch/_data/user_defaults/imcontrol_setups/real/sted/example_sted.json \
     -o ~/microscope_kb/sted_system
 ```
 

@@ -17,10 +17,12 @@ side; the shell loads whichever are enabled in ``modules.json`` (see
 .. image:: ./images/imcontrol-window.png
    :alt: The ImSwitch2 window with the module tabs — Hardware Control,
          Image Processing and Scripting — running down the left edge, and
-         the Hardware Control module open on a point-scanning microscope.
+         the Hardware Control module open on a simulated point-scanning
+         microscope.
    :align: center
 
-ImSwitch2 running a point-scanning microscope.  The tabs down the left edge
+ImSwitch2 running a simulated point-scanning microscope (the image is the
+virtual tubulin and vimentin sample).  The tabs down the left edge
 switch between modules — **Hardware Control** (ImControl), **Image
 Processing** (ImProcess) and **Scripting** (ImScripting) — and the module
 that is open fills the rest of the window.  Here that is ImControl.
@@ -113,10 +115,13 @@ ImControl adds its own menus, each holding one kind of thing:
   a saved HDF5 file or Zarr store back into the widgets, and *Save Widget
   States…* / *Load Widget States…* (see below).
 * **Hardware** — which microscope this is: *Pick hardware setup…*
-  (:doc:`imcontrol-setups`) and *Edit hardware configuration…* (the config
-  editor, :doc:`imcontrol-setups`).
-* **View** — *Reset panel layout*, which puts every panel back where the
-  hardware setup places it, at the sizes its contents ask for.
+  (:doc:`imcontrol-setups`), *Edit hardware configuration…* (the config
+  editor, :doc:`imcontrol-setups`) and *What this setup can scan…*, every
+  scan engine of the setup and what it can do (:doc:`devices/scan_engines`).
+* **View** — *Add panel…*, which adds a panel to the running session
+  (:ref:`adding-panels`), *Log*, and *Reset panel layout*, which puts every
+  panel back where the hardware setup places it, at the sizes its contents
+  ask for.
 * **Shortcuts** — *Configure Shortcuts…* and the current bindings.
 * **Preferences** — settings of this computer, stored in
   ``imcontrol_options.json`` and applied as soon as they are saved:

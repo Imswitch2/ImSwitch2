@@ -11,6 +11,8 @@ import json
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.model.metadata_tree import (
     DEFAULT_LIMITS,
     KIND_ARRAY,
@@ -63,10 +65,10 @@ class MetadataWidget(QtWidgets.QWidget):
         self.sourceLabel.setSizePolicy(
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
         )
-        self.openButton = QtWidgets.QPushButton("Open file...")
+        self.openButton = QtWidgets.QPushButton("Open file...", icon=instrumentIcon('open-folder'))
         self.openButton.setToolTip("Read metadata from any supported file, without loading its data")
         self.openButton.clicked.connect(self.sigOpenFileRequested)
-        self.reloadButton = QtWidgets.QPushButton("Reload")
+        self.reloadButton = QtWidgets.QPushButton("Reload", icon=instrumentIcon('refresh'))
         self.reloadButton.setToolTip("Re-read the metadata of the current file")
         self.reloadButton.setEnabled(False)
         self.reloadButton.clicked.connect(self.sigReloadRequested)
@@ -103,17 +105,17 @@ class MetadataWidget(QtWidgets.QWidget):
         header.setStretchLastSection(False)
         layout.addWidget(self.tree, 1)
 
-        self.expandButton = QtWidgets.QPushButton("Expand all")
+        self.expandButton = QtWidgets.QPushButton("Expand all", icon=instrumentIcon('expand'))
         self.expandButton.clicked.connect(self.tree.expandAll)
-        self.collapseButton = QtWidgets.QPushButton("Collapse all")
+        self.collapseButton = QtWidgets.QPushButton("Collapse all", icon=instrumentIcon('collapse'))
         self.collapseButton.clicked.connect(self._collapseToTop)
-        self.copyButton = QtWidgets.QPushButton("Copy")
+        self.copyButton = QtWidgets.QPushButton("Copy", icon=instrumentIcon('duplicate'))
         self.copyButton.setToolTip("Copy the selected rows as tab-separated text")
         self.copyButton.clicked.connect(self.copySelectionToClipboard)
-        self.exportButton = QtWidgets.QPushButton("Export...")
+        self.exportButton = QtWidgets.QPushButton("Export...", icon=instrumentIcon('export'))
         self.exportButton.setToolTip("Save the whole metadata tree as JSON or CSV")
         self.exportButton.clicked.connect(self._onExport)
-        self.pushButton = QtWidgets.QPushButton("To Results")
+        self.pushButton = QtWidgets.QPushButton("To Results", icon=improcessIcon("append-table"))
         self.pushButton.setToolTip("Send the visible metadata entries to the Results table")
         self.pushButton.clicked.connect(self.pushToResults)
 

@@ -4,6 +4,7 @@ import numpy as np
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import pythontools, APIExport, SharedAttributes
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.stop_coordinator import StopCoordinator
 from .WorkflowServices import (
     LiveScreeningWorkflowService, RecordingWorkflowService, ScanWorkflowService,
 )
@@ -111,6 +112,10 @@ class CommunicationChannel(SignalInterface):
     sigScanGeometryShown = Signal(str, object)
     sigSetVisibleLayers = Signal(object)  # (detectorNameTuple) — Snouty setup switching
     sigSetConfig = Signal(str)  # (configName) — Snouty setup switching
+    # Named, stable viewer layers for products that update in place (the
+    # Lifetime widget's lifetime / intensity / overlay images).
+    sigUpsertStaticLayer = Signal(str, np.ndarray, object, object)  # (name, image, scale, options: colormap/rgb/contrast_limits)
+    sigRemoveStaticLayer = Signal(str)  # (name)
 
     # Recording events.
     sigRecordingStarted = Signal()
@@ -122,11 +127,17 @@ class CommunicationChannel(SignalInterface):
         str, np.ndarray, object, bool
     )  # (name, image, filePath, savedToDisk)
     sigStartRecording = Signal()
+    # The immediate stop of the recording, as it always was (see sigAbortScan).
     sigStopRecording = Signal()
+    # The common Stop changed stage (idle / graceful / now) or what it stops.
+    # Emitted from whichever thread changed it; panels' slots run queued.
+    sigStopStateChanged = Signal()
 
     # Scan orchestration events. These are hardware-adjacent and must keep
     # their current semantics unless reviewed with hardware access.
     sigRunScan = Signal(bool, bool)  # (recalculateSignals, isNonFinalPartOfSequence)
+    # The immediate stop of every running scan, as it always was. The common
+    # two-stage Stop of every panel is stopAcquisition(); see stopCoordinator.
     sigAbortScan = Signal()
     sigScanStarting = Signal()
     # (deviceList) — the devices the imminent scan will drive, published before
@@ -186,6 +197,9 @@ class CommunicationChannel(SignalInterface):
         self.scanWorkflow = ScanWorkflowService(self)
         self.liveScreeningWorkflow = LiveScreeningWorkflowService(self)
         self.recordingWorkflow = RecordingWorkflowService(self)
+        # The one Stop every panel and script shares (docs/gui.rst, "Stop").
+        self.stopCoordinator = StopCoordinator(logger=self.__logger)
+        self.stopCoordinator.addListener(self.sigStopStateChanged.emit)
         self.__main._moduleCommChannel.sigExecutionFinished.connect(self.executionFinished)
 
     def controllerRegistry(self) -> Mapping:
@@ -566,6 +580,35 @@ class CommunicationChannel(SignalInterface):
         self._scriptExecution = False
 
     @APIExport(runOnUIThread=True)
+    def stopAcquisition(self, now: bool = False) -> str:
+        """ The Stop of every panel: stops whatever is running -- a scan, a
+        recording, a timelapse, tiling, and what they drive.
+
+        The first call stops gracefully: each running activity finishes the
+        unit it is in (a scan its frame, a scan timelapse its timepoint,
+        tiling its tile) so that what it recorded is valid, then starts
+        nothing further; files are closed with what was acquired. A
+        further call while that stop is pending, or ``now=True``, stops
+        immediately, exactly as the panels' Stop always did. Nothing can be
+        started while a stop is pending.
+
+        Returns the stage the stop is in: ``'graceful'``, ``'now'``, or
+        ``'idle'`` when nothing was running (nothing to wait for). Wait for
+        ``signals().scanEnded`` / ``recordingEnded`` as usual, or poll
+        ``getStopState()`` until its ``stage`` is ``'idle'``.
+        """
+        return self.stopCoordinator.request_stop(now=bool(now))
+
+    @APIExport()
+    def getStopState(self) -> dict:
+        """ What the common Stop is doing: ``{'stage': 'idle' | 'graceful'
+        | 'now', 'message': ..., 'unit': ..., 'failed': ...,
+        'failureMessage': ..., 'activities': [...]}``. While idle,
+        ``activities`` names what is running; otherwise what is being
+        stopped. """
+        return self.stopCoordinator.state().asDict()
+
+    @APIExport(runOnUIThread=True)
     def setSessionNote(self, note: str) -> None:
         """ Set the free-text note attached to recordings made from now on.
 
@@ -607,6 +650,7 @@ class CommunicationChannel(SignalInterface):
             'recordingEnded': self.sigRecordingEnded,
             'recordingFailed': self.sigRecordingFailed,
             'scanStarting': self.sigScanStarting,
+            'scanBuilt': self.sigScanBuilt,
             'scanStarted': self.sigScanStarted,
             'scanDone': self.sigScanDone,
             'scanEnded': self.sigScanEnded,

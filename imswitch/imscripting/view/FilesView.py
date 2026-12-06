@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .guitools import BetterPushButton
 
 
@@ -41,13 +42,13 @@ class FilesView(QtWidgets.QWidget):
         self.rootPathEdit.returnPressed.connect(
             lambda: self.sigRootPathSubmit.emit(self.rootPathEdit.text())
         )
-        self.rootPathBrowse = BetterPushButton('Browse…')
+        self.rootPathBrowse = BetterPushButton('Browse…', icon=instrumentIcon('open-folder'))
         self.rootPathBrowse.clicked.connect(self.sigBrowseClicked)
 
         self.rootPickerLayout.addWidget(self.rootPathEdit)
         self.rootPickerLayout.addWidget(self.rootPathBrowse)
 
-        self.openRootButton = QtWidgets.QPushButton('Show folder in OS file explorer')
+        self.openRootButton = QtWidgets.QPushButton('Show folder in OS file explorer', icon=instrumentIcon('open-folder'))
         self.openRootButton.clicked.connect(self.sigOpenRootInOSClicked)
 
         layout = QtWidgets.QVBoxLayout()

@@ -92,8 +92,8 @@ def _style_app(app) -> None:
     """
     if os.environ.get("IMSWITCH_SCREENSHOT_LIGHT"):
         return
-    from imswitch.imcommon.view.guitools.stylesheet import getBaseStyleSheet
-    app.setStyleSheet(getBaseStyleSheet())
+    from imswitch.imcommon.view.guitools.stylesheet import applyApplicationStyle
+    applyApplicationStyle(app)
 
 
 def _import_widget_module(modname: str):
@@ -270,17 +270,80 @@ def _populate_fft(w) -> None:
     w.updatePosLines(0.5, n, n)
 
 
-def _populate_flim_hist(w) -> None:
-    """Push a synthetic lifetime distribution into the histogram."""
+def _populate_lifetime(w) -> None:
+    """A decay, a bimodal lifetime distribution and the card's roles."""
     import numpy as np
     rng = np.random.default_rng(0)
+    t = (np.arange(391) + 0.5) * 0.032
+    decay = 4000 * np.exp(-np.clip(t - 0.5, 0, None) / 2.5) * (t > 0.5) + 2.0
+    w.updateDecay(t, rng.poisson(decay), peak_ns=0.5, background_per_bin=2.0,
+                  direction='forward', tau_ns=2.5, binwidth_ps=32)
     # Bimodal: a slow (~3.5 ns) and a fast (~1.2 ns) population.
-    sample = np.concatenate([
-        rng.normal(3.5, 0.4, 4000),
-        rng.normal(1.2, 0.2, 2000),
+    sample = np.concatenate([rng.normal(3.5, 0.4, 4000), rng.normal(1.2, 0.2, 2000)])
+    w.updateLifetimeHistogram(sample[sample > 0].astype(np.float32))
+    w.updatePhasor(0.42, 0.47)
+    for key, value in dict(fit_method='moment', min_counts=20, rep_rate_mhz=80.0, binwidth_ps=32,
+                           n_bins=391, t0_ps=1300, background_hz=2000.0, tau_min_ns=0.5,
+                           tau_max_ns=5.0).items():
+        w.setSetting(key, value)
+    w.updateLifetimeHistogram(sample[sample > 0].astype(np.float32))
+    w.setDetectors(['FLIM'], 'FLIM')
+    w.setRoles(['photons', 'laser_sync', 'line_clock', 'frame_clock'])
+    w.updateRates({'photons': 1.2e6, 'laser_sync': 80e6, 'line_clock': 0.0, 'frame_clock': 0.0})
+    w.setStatusStrip('● photons 1.20 Mcps   ● laser_sync 80.00 Mcps   ● line_clock 0 cps   '
+                     '● frame_clock 0 cps   pile-up max 2 %   overflows 0   [mock]')
+
+
+def _lifetime_variant_gated(w) -> None:
+    """The Gated STED view with the shipped preset loaded as regions."""
+    w.setMode('Gated STED')
+    w.setGates([dict(name='early', start_ns=0.5, stop_ns=2.5, reference='peak'),
+                dict(name='late', start_ns=2.5, stop_ns=8.0, reference='peak')])
+    w.setPresets(['sted_early_late', 'detection_window'])
+    w.ratioCheck.setChecked(True)
+    w.setStedMarker(0.8)
+    w.setGateStatus('preset sted_early_late: 2 gate(s), applied on the next Run.')
+
+
+def _lifetime_variant_tau(w) -> None:
+    import numpy as np
+    rng = np.random.default_rng(1)
+    w.setMode('Tau STED')
+    intensity = rng.gamma(4.0, 60.0, 3000)
+    tau = np.where(rng.random(3000) < 0.6, rng.normal(2.5, 0.25, 3000), rng.normal(1.0, 0.15, 3000))
+    w.updateScatter(intensity, tau)
+    w.pileupMapCheck.setChecked(True)
+
+
+def _lifetime_variant_signals(w) -> None:
+    w.setMode('Signals')
+    w.setTriggerLevel('photons', -0.25)
+    w.setTriggerLevel('laser_sync', 0.5)
+    w.setTriggerLevel('line_clock', 0.5)
+    w.setTriggerLevel('frame_clock', 0.5)
+    w.updateRates({'photons': 1.2e6, 'laser_sync': 80e6, 'line_clock': 0.0, 'frame_clock': 0.0},
+                  direction='forward', filter_on=False, overflows=0)
+    w.setPreflight([
+        ('ok', 'FLIM pre-flight: green with warnings'),
+        ('ok', '[ok]   card connected: Time Tagger X (mock), MOCK-000001'),
+        ('ok', '[ok]   laser sync rate matches laser_rep_rate_mhz: 80.0000 MHz'),
+        ('ok', '[ok]   TCSPC window spans the laser period: 391 x 32 ps = 12.51 ns'),
+        ('warn', '[WARN] background_rate_hz is 0: measure it (tutorial 03)'),
+        ('ok', '[ok]   photon rate 1.20 Mcps, pile-up 1.5 % at 100 us dwell'),
+        ('skipped', '[skip] line clock edges: needs a scan (tutorial 07)'),
+        ('skipped', '[skip] last frame closes: needs a scan (tutorial 08)'),
     ])
-    sample = sample[sample > 0]
-    w.updateHistogram(sample.astype(np.float32))
+
+
+#: Extra captures per widget: ``<WidgetName>-<variant>.png`` after the base
+#: image, each applied on top of the populated widget.
+_VARIANTS = {
+    "LifetimeWidget": (
+        ("gated", _lifetime_variant_gated),
+        ("tau", _lifetime_variant_tau),
+        ("signals", _lifetime_variant_signals),
+    ),
+}
 
 
 def _populate_beadrec(w) -> None:
@@ -369,6 +432,8 @@ def _populate_ulenses(w) -> None:
 
 
 POPULATORS = {
+    "FlipMirrorWidget": lambda widget: widget.addFlipMirror("Detection path", {0: "Bypass", 1: "Mirror"}),
+    "WellPlateWidget": lambda widget: widget.add_plate_view("Mock stage"),
     "LaserWidget": _populate_laser,
     "PositionerWidget": _populate_positioner,
     "ScanWidgetBase": _populate_scan,
@@ -378,7 +443,7 @@ POPULATORS = {
     "FocusLockWidget": _populate_focuslock,
     "RotatorWidget": _populate_rotator,
     "FFTWidget": _populate_fft,
-    "FLIMHistWidget": _populate_flim_hist,
+    "LifetimeWidget": _populate_lifetime,
     "BeadRecWidget": _populate_beadrec,
     "AlignmentLineWidget": _populate_alignment_line,
     "AlignAverageWidget": _populate_align_average,
@@ -458,14 +523,79 @@ def _grab(widget, path: Path) -> None:
     # Logical size: at --scale 2 an empty 22x22 frame is 44x44 pixels.
     ratio = pixmap.devicePixelRatio() or 1
     width, height = pixmap.width() / ratio, pixmap.height() / ratio
-    if width < 32 or height < 32:
+    if width < 32 or height < 32 or _is_blank(pixmap):
         # A widget whose content its controller adds renders as an empty
-        # frame of a few pixels; a blank image is worse than none.
+        # frame; a blank image is worse than none.
         raise RuntimeError(
             f"empty capture ({width:g}x{height:g}): its content is "
             "added by the controller; use --mock-setup for a populated one"
         )
     pixmap.save(str(path), "PNG")
+
+
+def _is_blank(pixmap) -> bool:
+    """True when everything inside the frame's border is one flat colour.
+
+    An empty panel (``ScanWidgetExpert``, ``SLMsWidget`` before their
+    controllers fill them) grabs as a rounded frame around nothing; its
+    border is anti-aliased, so only the inside is checked.
+    """
+    from qtpy import QtGui
+
+    image = pixmap.toImage().convertToFormat(QtGui.QImage.Format_RGB32)
+    w, h = image.width(), image.height()
+    mx, my = max(4, w // 16), max(4, h // 16)
+    colours = set()
+    for y in range(my, h - my, max(1, (h - 2 * my) // 64)):
+        for x in range(mx, w - mx, max(1, (w - 2 * mx) // 64)):
+            colours.add(image.pixel(x, y))
+            if len(colours) > 2:
+                return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Dialogs
+#
+# Start-up dialogs that are not ``Widget`` subclasses, built as the
+# application builds them and saved as ``<name>.png``.
+# ---------------------------------------------------------------------------
+
+
+def _dialog_setup_picker():
+    """The setup picker of a first start, as ``imcontrol.getMainViewAndController`` shows it."""
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.view.PickSetupDialog import PickSetupDialog
+
+    dialog = PickSetupDialog()
+    # The setups shipped in the package, which a first start copies into
+    # ImSwitchConfig/imcontrol_setups; written as the user's own folder.
+    from imswitch.imcommon.model.dirtools import DataFileDirs
+    shipped = Path(DataFileDirs.UserDefaults) / "imcontrol_setups"
+    setups = configfiletools.getSetupList(str(shipped))
+    dialog.setFolder(os.path.join("~", "ImSwitchConfig", "imcontrol_setups"))
+    dialog.setSetups(setups)
+    dialog.setSelectedSetup(configfiletools._defaultSetupFileName(setups))
+    return dialog
+
+
+def _dialog_module_selection():
+    """Preferences -> Set active modules..., with every module of a new installation enabled."""
+    from imswitch.imcommon.model import modulesconfigtools
+    from imswitch.imcommon.view.PickModulesDialog import PickModulesDialog
+
+    dialog = PickModulesDialog()
+    modules = modulesconfigtools.getAvailableModules()
+    dialog.setModules(modules)
+    dialog.setSelectedModules(list(modules))
+    return dialog
+
+
+#: Output name (without ``.png``) -> builder of the dialog to capture.
+DIALOGS = {
+    "setup-picker": _dialog_setup_picker,
+    "module-selection": _dialog_module_selection,
+}
 
 
 def _capture_mock_setup(setup_name: str) -> int:
@@ -561,6 +691,21 @@ def _capture_one(name: str) -> int:
     # importing only pyqtgraph works as it does in the application.
     import pyqtgraph.dockarea  # noqa: F401
 
+    if name in DIALOGS:
+        out = OUT_DIR / f"{name}.png"
+        try:
+            dialog = DIALOGS[name]()
+            _grab(dialog, out)
+            dialog.deleteLater()
+            app.processEvents()
+            print(f"  wrote {_display_path(out)}")
+            return 0
+        except Exception as exc:  # noqa: BLE001
+            print(f"  skip {name}: {type(exc).__name__}: {exc}")
+            if os.environ.get("IMSWITCH_SCREENSHOT_DEBUG"):
+                traceback.print_exc(limit=3)
+            return 1
+
     target = None
     for cand_name, cls in _discover_widget_classes():
         if cand_name == name:
@@ -575,6 +720,14 @@ def _capture_one(name: str) -> int:
         widget = _instantiate(target)
         _populate(widget, name)
         _grab(widget, out)
+        for variant, apply in _VARIANTS.get(name, ()):
+            try:
+                apply(widget)
+                app.processEvents()
+                _grab(widget, OUT_DIR / f"{name}-{variant}.png")
+                print(f"  wrote {_display_path(OUT_DIR / f'{name}-{variant}.png')}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"  skip {name}-{variant}: {type(exc).__name__}: {exc}")
         widget.deleteLater()
         app.processEvents()
         print(f"  wrote {_display_path(out)}")
@@ -587,7 +740,7 @@ def _capture_one(name: str) -> int:
 
 
 def _enumerate_names() -> list[str]:
-    return [name for name, _cls in _discover_widget_classes()]
+    return [name for name, _cls in _discover_widget_classes()] + list(DIALOGS)
 
 
 def main() -> int:

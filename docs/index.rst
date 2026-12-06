@@ -171,6 +171,13 @@ start-up, managers, signal buses, the recording path — see
     devices/rotators
     devices/stands
     devices/instruments
+    devices/pulse_generators
+    devices/scan_engines
+    devices/step-engine-protocol
+    devices/triggerscope-firmware
+    timetagger/index
+    timetagger/debugging
+    timetagger/validation
 
 .. toctree::
     :hidden:

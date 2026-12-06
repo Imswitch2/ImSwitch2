@@ -9,18 +9,18 @@ from __future__ import annotations
 
 from qtpy import QtGui
 
-CANVAS_BG = "#111921"
-GRID_DOT = "#223040"
-NODE_BODY = "#1c2732"
-NODE_BORDER = "#2e3e4f"
-NODE_SELECTED = "#9b9bff"
-TEXT = "#e3e6ea"
-TEXT_DIM = "#93a0ad"
+CANVAS_BG = "#0B1929"
+GRID_DOT = "#263E52"
+NODE_BODY = "#142B40"
+NODE_BORDER = "#3A5368"
+NODE_SELECTED = "#A2BED3"
+TEXT = "#EEECE5"
+TEXT_DIM = "#A5B7C6"
 CODE_TEXT = "#c3d1a3"
-CODE_BG = "#121a22"
+CODE_BG = "#0D2031"
 OUTDATED = "#e8913a"
-ERROR = "#e2554f"
-DONE = "#46b978"
+ERROR = "#E596A9"
+DONE = "#8ADBB7"
 RUNNING = "#5aa9e6"
 HIGHLIGHT = "#ffffff"
 
@@ -34,6 +34,9 @@ KIND_COLOURS = {
     "table": "#c792ea",
     "localization": "#ff7a90",
     "rgb": "#f6e05e",
+    "points": "#ff9f5a",
+    "value": "#9ad0f5",
+    "event": "#f28cb1",
     "any": "#d9dee4",
     "unknown": "#6c7c8c",
 }
@@ -46,6 +49,9 @@ KIND_WORDS = {
     "table": "table",
     "localization": "localizations",
     "rgb": "RGB",
+    "points": "points",
+    "value": "value",
+    "event": "event",
     "any": "decided when run",
     "unknown": "not declared",
 }

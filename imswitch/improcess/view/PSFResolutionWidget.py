@@ -32,6 +32,7 @@ from __future__ import annotations
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.algorithms.layer_selection import PSF_PREVIEW_LAYER_NAME as PREVIEW_LAYER_NAME
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.processors import PSFBeadSelectProcessor, PSFResolutionProcessor
@@ -89,14 +90,14 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         spec = [f for f in self.fitProcessor.param_spec() if f.key not in _SELECTION_KEYS]
         self.form = build_form(self, spec, collapsed=(CALIBRATION_GROUP, "Advanced"))
         self.sourceCombo = self.form.controls["source"]
-        self.previewButton = QtWidgets.QPushButton("Preview beads")
+        self.previewButton = QtWidgets.QPushButton("Preview beads", icon=instrumentIcon('beads'))
         self.previewButton.setToolTip(
             "Detect, fit and select the beads without publishing anything; every candidate is "
             "marked in the viewer, coloured by whether and why it was rejected."
         )
-        self.clearPreviewButton = QtWidgets.QPushButton("Clear")
+        self.clearPreviewButton = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
         self.clearPreviewButton.setToolTip("Remove the preview markers.")
-        self.fitButton = QtWidgets.QPushButton("Fit")
+        self.fitButton = QtWidgets.QPushButton("Fit", icon=instrumentIcon('fit'))
         self.fitButton.setToolTip("Measure the PSF with the current selection and publish the measurement "
                                   "and the averaged PSF.")
         self.previewButton.setEnabled(False)
@@ -161,7 +162,7 @@ class PSFResolutionWidget(QtWidgets.QWidget):
         self.histogram, self.region = self._make_histogram()
         self.selectForm = build_form(self, SELECTION_FIELDS, collapsed=("Selection",))
         self.selectForm.sections["Selection"].setTitle("Selection bounds")
-        self.autoButton = QtWidgets.QPushButton("Automatic range")
+        self.autoButton = QtWidgets.QPushButton("Automatic range", icon=instrumentIcon('contrast-range'))
         self.autoButton.setToolTip("Back to the automatic ranges (median ± k MAD) and thresholds.")
         self.applySelectionButton = QtWidgets.QPushButton("Re-select")
         self.applySelectionButton.setToolTip(

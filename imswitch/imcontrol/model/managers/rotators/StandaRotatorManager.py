@@ -29,7 +29,9 @@ class StandaRotatorManager(RotatorManager):
             connect_on_startup=bool(getattr(rotatorInfo, 'connectOnStartup', False)),
         )
         if self.backendHolder.backend:
-            self.get_pos()
+            # Read, do not wait: a motor still rotating from an earlier
+            # session (or waiting on its sync input) must not hold start-up.
+            self.get_pos(wait=False)
 
     def readPosition(self):
         """ Fresh position in degrees (waits until the motor has stopped). """
@@ -56,8 +58,13 @@ class StandaRotatorManager(RotatorManager):
         for info_piece in info:
             self.__logger.debug(f'{info_piece}: {info[info_piece]}')
 
-    def get_pos(self):
-        self._position = self._motor.get_pos()
+    def get_pos(self, wait=True):
+        """ Refresh the position. ``wait``: wait first until the motor has
+        stopped, for at most the driver's limit; False reads it as it is. """
+        try:
+            self._position = self._motor.get_pos(wait=wait)
+        except TypeError:       # a driver object without the argument
+            self._position = self._motor.get_pos()
 
     def move_rel(self, move_dist):
         self._motor.moverel(move_dist)
@@ -101,7 +108,7 @@ class StandaRotatorManager(RotatorManager):
         return MockStandaMotor(lib_loc)
 
     def _lifecycleReinitialise(self) -> None:
-        self.get_pos()
+        self.get_pos(wait=False)     # as at start-up: read, never wait
 
     def _lifecycleProbe(self):
         """Check: a fresh position read (Hardware status -> Check)."""

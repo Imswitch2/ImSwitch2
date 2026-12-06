@@ -2,6 +2,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -13,7 +14,7 @@ class AutofocusWidget(Widget):
         super().__init__(*args, **kwargs)
 
         # Focus lock
-        self.focusButton = guitools.BetterPushButton('Autofocus')
+        self.focusButton = guitools.BetterPushButton('Autofocus', icon=instrumentIcon('focus'))
         self.focusButton.setCheckable(True)
         self.focusButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                       QtWidgets.QSizePolicy.Expanding)
