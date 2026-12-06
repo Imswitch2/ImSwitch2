@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.naparitools import NapariROISetOverlay
 from imswitch.imcommon.view.guitools.viewer_tools import (
     WINDOW_MODE_UNSUPPORTED_TOOLTIP,
@@ -114,7 +115,6 @@ from .ResultsTableWidget import format_table_value
 from .ROIMeasurementsDialog import ROIMeasurementsDialog
 from .ROIPropertiesDialog import ROIPropertiesDialog, ROISpecifyDialog
 from .ROIPreflightDialog import ROIPreflightDialog
-from .icons import improcessIcon
 from .toolbar_tools import FlowLayout, iconToolButton, menuToolButton, toolGroup
 
 #: Verdict for an ROI whose capture frame the set does not know — an ROI that

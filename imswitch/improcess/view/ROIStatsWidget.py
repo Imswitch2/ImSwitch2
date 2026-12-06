@@ -45,13 +45,13 @@ class ROIStatsWidget(QtWidgets.QWidget):
         )
         self.modeCombo.setMinimumContentsLength(MODE_COMBO_MIN_CHARS)
         self.runButton = iconButton(
-            "mdi6.refresh", "Update", "Measure again with the current image and rectangle"
+            "refresh", "Update", "Measure again with the current image and rectangle"
         )
         self.clearButton = iconButton(
-            "mdi6.selection-off", "Clear ROI", "Remove the rectangle drawn for this panel"
+            "clear", "Clear ROI", "Remove the rectangle drawn for this panel"
         )
         self.pushButton = iconButton(
-            "mdi6.table-arrow-right",
+            "append-table",
             "Push to table",
             "Append these statistics as one row to the Results table",
         )

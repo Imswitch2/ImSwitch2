@@ -1,19 +1,19 @@
 {
   "coverage": {
     "alias_spellings": 9,
-    "constrained": 57,
-    "docs_agree": 213,
-    "docs_documented": 213,
-    "keys": 294,
+    "constrained": 58,
+    "docs_agree": 215,
+    "docs_documented": 215,
+    "keys": 296,
     "managers": 72,
-    "none_default_only": 59,
+    "none_default_only": 61,
     "none_only": 16,
-    "optional": 231,
+    "optional": 233,
     "reads_any": 68,
     "refs": 15,
     "required": 63,
     "typed_by_code": 143,
-    "typed_with_docs": 238,
+    "typed_with_docs": 240,
     "typed_with_examples": 183,
     "uncertain": 0,
     "unresolved_reads": 0,
@@ -267,7 +267,7 @@
         "DetectorManager"
       ],
       "overridden": true,
-      "properties": 6,
+      "properties": 7,
       "required": 1
     },
     "HamamatsuSLMdviManager": {
@@ -500,7 +500,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 13,
+      "properties": 14,
       "required": 0
     },
     "PhotometricsManager": {

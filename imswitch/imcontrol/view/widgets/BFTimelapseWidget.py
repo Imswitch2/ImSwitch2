@@ -1,3 +1,4 @@
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 
 from pyqtgraph.Qt import QtGui, QtCore
@@ -20,7 +21,7 @@ class BFTimelapseWidget(Widget):
         self.detectorsPar_label = QtWidgets.QLabel('Detector')
         self.detectorsPar_label.setAlignment(QtCore.Qt.AlignRight | QtCore.Qt.AlignBottom)
 
-        self.initiateButton = guitools.BetterPushButton('Start')
+        self.initiateButton = guitools.BetterPushButton('Start', icon=instrumentIcon('play'))
         self.initiateButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding)
 
         self.interval_label = QtWidgets.QLabel('Interval (s)')

@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.CollapsibleSection import CollapsibleSection
 from imswitch.improcess.analysis.multicolor import (
     alignment_summary,
@@ -140,11 +142,11 @@ class MulticolorWidget(QtWidgets.QWidget):
         # Icon-only, so the path box keeps the room: two text buttons beside it
         # made the Alignment row about as wide as a narrow dock.
         self.browseLoadButton = iconButton(
-            "mdi6.folder-open-outline", "Browse", "Choose an alignment file to load",
+            "open-folder", "Browse", "Choose an alignment file to load",
             owner=self,
         )
         self.browseSaveButton = iconButton(
-            "mdi6.content-save-outline", "Save As", "Choose where to save the alignment",
+            "save", "Save As", "Choose where to save the alignment",
             owner=self,
         )
 
@@ -177,19 +179,19 @@ class MulticolorWidget(QtWidgets.QWidget):
         self.ransacInlierSpin.setDecimals(2)
         self.ransacInlierSpin.setValue(3.0)
 
-        self.findBeadsButton = QtWidgets.QPushButton("Find Beads")
+        self.findBeadsButton = QtWidgets.QPushButton("Find Beads", icon=instrumentIcon('beads'))
         self.findBeadsButton.setToolTip(
             "Step 1 (descriptor_3d): detect beads per channel and mark them in the viewer"
         )
-        self.registerButton = QtWidgets.QPushButton("Register")
+        self.registerButton = QtWidgets.QPushButton("Register", icon=improcessIcon('register'))
         self.registerButton.setToolTip(
             "Step 2: compute the alignment (reuses found beads when parameters match)"
         )
-        self.loadButton = QtWidgets.QPushButton("Load")
-        self.applyButton = QtWidgets.QPushButton("Apply")
+        self.loadButton = QtWidgets.QPushButton("Load", icon=instrumentIcon('open-folder'))
+        self.applyButton = QtWidgets.QPushButton("Apply", icon=instrumentIcon('apply'))
         # "Save", paired with "Load": the tooltip says it is the current
         # alignment. The longer label made its grid column the widest one.
-        self.saveCurrentButton = QtWidgets.QPushButton("Save")
+        self.saveCurrentButton = QtWidgets.QPushButton("Save", icon=instrumentIcon('save'))
 
         self.summaryLabel = QtWidgets.QLabel("Run registration or load an alignment.")
         self.summaryLabel.setWordWrap(True)

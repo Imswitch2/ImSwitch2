@@ -31,6 +31,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.analysis.segmentation import SegmentationAnalysis
 from imswitch.improcess.analysis.segmentation_preview import (  # noqa: F401 - re-exported
@@ -345,12 +346,15 @@ class SegmentationWidget(QtWidgets.QWidget):
         self.previewButton = self._previewControls.previewButton
         self.previewClearButton = self._previewControls.clearButton
         self.liveCheck = self._previewControls.liveCheck
-        self.runButton = QtWidgets.QPushButton("Segment")
+        self.runButton = QtWidgets.QPushButton("Segment", icon=improcessIcon('segmentation'))
         self.runButton.setToolTip(
             "Segment the selected result and add the labels to the result list."
         )
         buttons = QtWidgets.QHBoxLayout()
         buttons.setContentsMargins(0, 0, 0, 0)
+        # Two pixels between the buttons: with the Segment icon the row would
+        # otherwise need more than a 320 px dock with a wider system font.
+        buttons.setSpacing(2)
         buttons.addWidget(self.previewButton)
         buttons.addWidget(self.previewClearButton)
         buttons.addWidget(self.liveCheck)
@@ -386,7 +390,7 @@ class SegmentationWidget(QtWidgets.QWidget):
         self.prefixEdit.setToolTip(
             "ROIs added to the ROI manager are named with this prefix and a number."
         )
-        self.addRoisButton = QtWidgets.QPushButton("Add ROIs")
+        self.addRoisButton = QtWidgets.QPushButton("Add ROIs", icon=improcessIcon('roi-manager'))
         self.addRoisButton.setToolTip(
             "Add each object of the last segmentation to the ROI manager as an ROI."
         )

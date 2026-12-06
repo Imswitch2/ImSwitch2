@@ -1,6 +1,7 @@
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .guitools import BetterPushButton
 
 #: Size a data view asks for, and the smallest it may shrink to, in pixels.
@@ -96,8 +97,7 @@ class DataEditDialog(QtWidgets.QDialog):
         self.imgHist = pg.HistogramLUTItem(image=self.img)
         imageWidget.addItem(self.imgHist, row=0, col=1)
 
-        self.showMeanBtn = BetterPushButton()
-        self.showMeanBtn.setText('Show mean image')
+        self.showMeanBtn = BetterPushButton('Show mean image', icon=instrumentIcon('image'))
         self.showMeanBtn.pressed.connect(self.sigShowMeanClicked)
 
         frameLabel = QtWidgets.QLabel('Frame # ')
@@ -193,7 +193,7 @@ class DataEditActions(QtWidgets.QFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        setDarkFrameBtn = BetterPushButton('Set Dark/Offset frame')
+        setDarkFrameBtn = BetterPushButton('Set Dark/Offset frame', icon=instrumentIcon('contrast-range'))
         setDarkFrameBtn.clicked.connect(self.sigSetDarkFrame)
 
         layout = QtWidgets.QGridLayout()

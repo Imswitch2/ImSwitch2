@@ -32,6 +32,9 @@ except Exception:  # noqa: BLE001 -- the editor degrades the same way
 SECTION_TEMPLATE_DIR = Path(__file__).resolve().parent / "builtin_templates" / "sections"
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 def load_section_schemas(resolve_options=None) -> dict:
     """Load singleton-section schemas from builtin_templates/sections/.
 
@@ -680,7 +683,7 @@ class SectionEditorDialog(QDialog):
             self._tabs = tabs
 
             add_row = QHBoxLayout()
-            add_prop_btn = QPushButton("⊕ Add property")
+            add_prop_btn = QPushButton("⊕ Add property", icon=instrumentIcon('add'))
             add_prop_btn.setFixedHeight(22)
             add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
             add_prop_btn.setToolTip("Add an arbitrary key to these settings")
@@ -698,9 +701,9 @@ class SectionEditorDialog(QDialog):
         # ── Buttons ──
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
+        ok_btn = QPushButton("Apply", icon=instrumentIcon('apply'))
         ok_btn.setDefault(True)
         ok_btn.setStyleSheet(
             "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"

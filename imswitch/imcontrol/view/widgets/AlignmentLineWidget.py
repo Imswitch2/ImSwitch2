@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -17,7 +18,7 @@ class AlignmentLineWidget(Widget):
         # Graphical elements
         self.angleEdit = QtWidgets.QLineEdit('30')
         self.alignmentCheck = QtWidgets.QCheckBox('Show Alignment Tool')
-        self.alignmentLineMakerButton = guitools.BetterPushButton('Alignment Line')
+        self.alignmentLineMakerButton = guitools.BetterPushButton('Alignment Line', icon=instrumentIcon('line'))
         self.alignmentLine = naparitools.VispyLineVisual(movable=True)
 
         # Add items to GridLayout

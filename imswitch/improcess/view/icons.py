@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from qtpy import QtGui, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 
 
@@ -98,24 +99,61 @@ _FALLBACK_STANDARDS = {
     "roi-labels": QtWidgets.QStyle.SP_FileDialogInfoView,
 }
 
+# Panel commands that have their own artwork in addition to the toolbar actions.
+_PANEL_SYMBOLS = {
+    "add-to-data-list", "append-table", "detach-slice", "measure-dx", "measure-results", "measure-roi",
+    "measure-stack", "overlay-curves", "reconstruct", "reconstruct-batch", "register",
+    "update-placement",
+}
+
 _QTAWESOME_MISSING_WARNED = False
 _QTAWESOME_ICON_WARNED: set[str] = set()
 
 
 def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
     """Return a semantic toolbar icon, falling back to Qt built-ins."""
-    icon_name = IMPROCESS_ICON_NAMES.get(str(action_id))
+    icon_name = IMPROCESS_ICON_NAMES.get(action_id)
+    if icon_name or action_id in _PANEL_SYMBOLS:
+        symbol = instrumentIcon(f"improcess/{action_id}")
+        if not symbol.isNull():
+            return symbol
     if icon_name:
+        symbol = instrumentIcon(str(action_id))
+        if not symbol.isNull():
+            return symbol
         icon = _qtawesomeIcon(icon_name, owner)
         if icon is not None:
             return icon
     return _fallbackIcon(str(action_id), owner)
 
 
+_CONTENT_SYMBOLS = {
+    "mdi6.image-outline": "image", "mdi6.image-multiple-outline": "stack",
+    "mdi6.filmstrip": "film", "mdi6.layers-triple-outline": "channels",
+    "mdi6.shape-outline": "roi", "mdi6.table": "results-table",
+    "mdi6.chart-line": "graph", "mdi6.scatter-plot": "points",
+    "mdi6.palette-outline": "make-rgb", "mdi6.numeric": "number",
+    "mdi6.file-image-outline": "image", "mdi6.folder-multiple-image": "open-folder",
+    "mdi6.file-outline": "document", "mdi6.chart-bell-curve": "fit",
+}
+
+
 def namedIcon(icon_name: str, color: str | None = None, owner=None) -> QtGui.QIcon:
-    """The qtawesome icon ``icon_name`` (``"mdi6.image-outline"``) in
-    ``color`` (default: the palette's button text), or Qt's generic file icon
-    when qtawesome or the name is missing."""
+    """Draw built-in content types in the row's ink and support plugin icon names."""
+    if icon_name in _CONTENT_SYMBOLS:
+        symbol = instrumentIcon(_CONTENT_SYMBOLS[icon_name])
+        if not color:
+            return symbol
+        # The list delegate caches by ink, including the selected row's alpha.
+        tinted = QtGui.QIcon()
+        for size in (16, 32, 64):
+            pixmap = symbol.pixmap(size, size)
+            painter = QtGui.QPainter(pixmap)
+            painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+            painter.fillRect(QtCore.QRect(0, 0, size, size), QtGui.QColor(color))
+            painter.end()
+            tinted.addPixmap(pixmap)
+        return tinted
     icon = _qtawesomeIcon(icon_name, owner, color=color)
     return icon if icon is not None else _style(owner).standardIcon(QtWidgets.QStyle.SP_FileIcon)
 
