@@ -56,9 +56,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # 3.12, not the 3.10 the package still supports: SciPy for 3.10 stops
+      # at 1.15, whose _spropack extension the newest macOS loader refuses,
+      # so the macOS app failed at start.  SciPy >= 1.16 needs Python >= 3.11.
+      # ci.yml tests on 3.12 too (the `bundle-python` lane), so the bundled
+      # interpreter version is tested on every PR.  Change both together.
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.12'
 
       # Installing the built wheel rather than the source tree keeps the
       # editable-install import hook out of PyInstaller's module graph, and is
