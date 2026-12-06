@@ -105,6 +105,32 @@ class _StubDetectors:
         return self._detectors[name]
 
 
+def _settle_probe_recording(manager, timeout_s=30.0):
+    """Wait until the recording a probe started has really ended.
+
+    The probes below stub only ``__prepareRecordingThread`` (the manager made
+    its worker in ``__init__``), so ``startRecording`` still starts the real
+    worker thread, which fails at once on the stub detectors and releases its
+    acquisition ticket from that thread, some time after ``startRecording``
+    has returned. A test that returns first leaves the ticket in the
+    process-wide gate for the teardown check, which on a loaded machine runs
+    before the worker has finished. Ending the recording and waiting for the
+    manager's own shutdown condition makes the release deterministic.
+    """
+    import time
+
+    from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+
+    manager.endRecording(emitSignal=False, wait=True)
+    gate = get_acquisition_gate()
+    deadline = time.monotonic() + timeout_s
+    while not (manager.shutdownComplete() and not gate.active()):
+        assert time.monotonic() < deadline, (
+            f"probe recording did not end: gate holds {gate.active()}"
+        )
+        time.sleep(0.01)
+
+
 def _gate(layout, *, detector="CAM", recFrames, numCamTTL):
     """Run RecordingManager's pre-open validation, nothing else."""
     from imswitch.imcontrol.model import RecMode, RecordingManager, SaveMode
@@ -122,6 +148,7 @@ def _gate(layout, *, detector="CAM", recFrames, numCamTTL):
         numCamTTL={detector: numCamTTL},
         acquisitionLayouts={detector: layout},
     )
+    _settle_probe_recording(manager)
     return opened
 
 
@@ -670,6 +697,7 @@ def test_a_layout_disagreeing_with_its_legacy_attributes_is_reported(caplog):
             numCamTTL={"CAM": 1},
             acquisitionLayouts={"CAM": layout},
         )
+        _settle_probe_recording(manager)
 
     assert opened == [True], "a disagreement must not block the measurement"
     assert any(

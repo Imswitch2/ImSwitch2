@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .guitools import BetterPushButton
 
 _COLUMNS = ('Name', 'Type', 'Shape', 'dtype', 'Size', 'Value')
@@ -36,7 +37,7 @@ class VariablesView(QtWidgets.QWidget):
         self.statusLabel = QtWidgets.QLabel(_EMPTY)
         self.statusLabel.setWordWrap(True)
         bottom.addWidget(self.statusLabel, 1)
-        self.showButton = BetterPushButton('Show image')
+        self.showButton = BetterPushButton('Show image', icon=instrumentIcon('preview'))
         self.showButton.setToolTip(
             "Shows the selected array in ImControl's image view (double-click "
             'a row does the same).'

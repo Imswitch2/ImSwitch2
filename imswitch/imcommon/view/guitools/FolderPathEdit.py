@@ -3,6 +3,9 @@ import os
 from qtpy import QtCore, QtWidgets
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class FolderPathEdit(QtWidgets.QWidget):
     """ A folder path field with a Browse… button, for settings dialogs.
 
@@ -23,7 +26,7 @@ class FolderPathEdit(QtWidgets.QWidget):
         self.lineEdit = QtWidgets.QLineEdit()
         self.lineEdit.setClearButtonEnabled(clearable)
         self.lineEdit.textChanged.connect(self.textChanged)
-        self.browseButton = QtWidgets.QPushButton('Browse…')
+        self.browseButton = QtWidgets.QPushButton('Browse…', icon=instrumentIcon('open-folder'))
         self.browseButton.clicked.connect(self.browse)
 
         layout = QtWidgets.QHBoxLayout()

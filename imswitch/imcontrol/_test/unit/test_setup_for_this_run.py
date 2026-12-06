@@ -512,3 +512,21 @@ def test_choosing_a_setup_folder_makes_its_setup_the_default_and_restarts_withou
         ostools.restartSoftware()
     assert execv.call_args.args[1][-1:] == ['--debug']
     assert '--setup' not in execv.call_args.args[1]
+
+
+def test_processing_welcome_describes_the_setup_for_this_run(setups):
+    from imswitch.improcess.model.processing_config import load_processing_setup
+
+    setupDir, _ = setups
+    processing = {'reconstructors': ['view-only'], 'processors': ['projection']}
+    (setupDir / 'b_scope.json').write_text(json.dumps({
+        'processing': processing, '// description': 'Offline analysis.',
+        'disabledDevices': {'detectors': {'Parked camera': {}}},
+    }))
+    configfiletools.useSetupForThisRun('b_scope.json')
+    config, (filename, summary) = load_processing_setup()
+    assert filename == 'b_scope.json'
+    assert config == processing
+    assert 'Offline analysis.' in summary
+    assert 'projection' in summary
+    assert 'Parked camera' not in summary

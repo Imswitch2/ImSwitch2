@@ -11,7 +11,8 @@ from imswitch.imcontrol.model.devices.camera_identity import CameraIdentity
 from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
-from ._mock_lattice import MockLattice, MockLatticeFrames, trigger_positions_um
+from ._mock_lattice import MockLattice, MockLatticeFrames, trigger_conditions
+from ._mock_optics import LaserStates, unlit_message
 import copy
 
 
@@ -125,6 +126,14 @@ class _HamamatsuLifecycle:
         )
 
 
+def _serialKey(value):
+    """A camera ID as the setup spells a serial: ``S/N: 001`` equals ``001``."""
+    value = (value or '').strip()
+    if value[:4].casefold() == 's/n:':
+        value = value[4:].strip()
+    return value.casefold()
+
+
 class DcamResetUnsafeError(RuntimeError):
     """An automatic DCAM session reset is not safe in this configuration."""
 
@@ -164,7 +173,12 @@ class HamamatsuManager(DetectorManager):
       disables matching). Both supplied criteria must match a unique camera;
       otherwise log a warning and use cameraListIndex if supplied. At least
       one nonempty selector is required; without a fallback index a failed
-      identity match uses the normal mock-on-failure path.
+      identity match uses the normal mock-on-failure path. When a configured
+      serial number is not found and the index camera is opened instead, the
+      detector runs with a prominent warning (log, Hardware status) and the
+      opened camera's model and serial are recorded in the metadata
+      (``Detector:<name>:Camera serial``, ``Configured serial``,
+      ``Serial mismatch``).
     - ``hamamatsu`` -- dictionary of DCAM API properties to pass to the driver
     - ``cameraPixelSizeUm`` -- optically effective (sample-plane) pixel size in
       micrometers, i.e. physical sensor pitch divided by total optical
@@ -174,8 +188,12 @@ class HamamatsuManager(DetectorManager):
       frames show the synthetic sample under a MoNaLISA foci lattice, placed
       from the scan waveforms. ``{"axes": {"<x device>": <µm per V>,
       "<y device>": <µm per V>}}`` plus optional ``latticePeriodUm``,
-      ``latticeAngleDeg``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts``
-      and ``seed``; see ``_mock_lattice.py``.
+      ``latticeAngleDeg``, ``spotSigmaUm``, ``excitationFwhmUm``,
+      ``peakCounts``, ``offsetCounts``, ``readNoiseCounts``, ``excitation``,
+      ``switching``, ``zAxis``, ``bleachHalfLifeS``, ``preset`` and ``seed``;
+      see ``_mock_lattice.py``.
+    - ``mockRandomSeed`` -- simulation only: seed of the ``mockSample``
+      frames' camera noise, for reproducible mock recordings.
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
@@ -184,6 +202,8 @@ class HamamatsuManager(DetectorManager):
 
         self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', '')
         self._cameraSelection = None
+        self._inventoryHasIds = False
+        self._serialMismatch = False
         self._currentCameraIdentity = None
         self._lastCameraIdentity = None
         self._retiredCameraBackends = []
@@ -261,11 +281,18 @@ class HamamatsuManager(DetectorManager):
         if (mockLattice is not None and nidaqManager is not None
                 and getattr(nidaqManager, 'isSimulated', False)
                 and hasattr(self._camera, 'mock_frame_source')):
-            self._mockFrames = MockLatticeFrames(mockLattice, self.pixelSizeUm[-1])
+            # The lasers' set state, for the live view and the scans:
+            # unknown (lit) until the master controller attaches it.
+            self._mockFrames = MockLatticeFrames(
+                mockLattice, self.pixelSizeUm[-1],
+                seed=detectorInfo.managerProperties.get('mockRandomSeed'),
+                states=LaserStates(),
+            )
             self._camera.mock_frame_source = self._mockFrames
             nidaqManager.sigScanBuilt.connect(self.__onSimScanBuilt)
             # Built once per process (about a second); not on the first frame.
-            threading.Thread(target=mockLattice.sample.texture, daemon=True,
+            threading.Thread(target=mockLattice.sample.view,
+                             args=(mockLattice.excitation_sigma_um,), daemon=True,
                              name='mock-sample').start()
 
         if self._startupRealCamera:
@@ -365,6 +392,12 @@ class HamamatsuManager(DetectorManager):
         if hasattr(self._camera, 'mockTrigger'):
             self._camera.mockTrigger(n)
 
+    def attachMockLaserStates(self, states):
+        """Simulation only: where the mock frames read the lasers' set state
+        (a read-only ``_mock_optics.LaserStates``; see MasterController)."""
+        if self._mockFrames is not None:
+            self._mockFrames.states = states
+
     def mockStartScan(self, scanInfoDict, signalDict):
         self.flushBuffers()
 
@@ -374,14 +407,19 @@ class HamamatsuManager(DetectorManager):
     def mockScanDone(self):
         return True
 
-    def __onSimScanBuilt(self, _scanInfoDict, signalDict, _devices):
-        """Simulation only: the stage position of each camera trigger."""
-        positions = trigger_positions_um(
-            signalDict, self.__name, self._mockFrames.lattice.sample.axes
+    def __onSimScanBuilt(self, scanInfoDict, signalDict, _devices):
+        """Simulation only: where the sample is, and what the lasers did to
+        it, at each camera trigger."""
+        conditions = trigger_conditions(
+            signalDict, self.__name, self._mockFrames.lattice,
+            (scanInfoDict or {}).get('scan_time_step'),
+            states=self._mockFrames.states,
         )
-        if positions is None:
-            positions = []
-        self._mockFrames.setScan(positions, pixel_um=self.pixelSizeUm[-1])
+        lattice = self._mockFrames.lattice
+        if conditions and lattice.excitation and not any(c.readout > 0 for c in conditions):
+            self.__logger.warning(unlit_message(lattice.excitation))
+        self._mockFrames.setScan([], pixel_um=self.pixelSizeUm[-1],
+                                 conditions=conditions or [])
 
     def __onSimScanFrameTrigger(self, detectorName, nFrames):
         """Simulation only: forward a simulated NIDAQ scan's frame triggers to
@@ -952,6 +990,8 @@ class HamamatsuManager(DetectorManager):
             HamamatsuCameraMR, enumerateCameraIdentities, resolveCameraIndex,
         )
         self._cameraSelection = None
+        # Whether the driver's camera list carried IDs to look a serial up in.
+        self._inventoryHasIds = False
         index = self._cameraId
         has_index = index is not None and bool(str(index).strip())
         model = self._cameraModelSelector or ''
@@ -966,6 +1006,7 @@ class HamamatsuManager(DetectorManager):
             try:
                 identities = enumerateCameraIdentities()
                 self.__logger.info(f'DCAM camera inventory (index, model, ID): {identities!r}')
+                self._inventoryHasIds = any(row[2] for row in identities)
                 index = resolveCameraIndex(identities, model=model, serial=serial)
             except Exception as exc:
                 if not has_index:
@@ -975,10 +1016,13 @@ class HamamatsuManager(DetectorManager):
                     ) from exc
                 method = 'Camera list index (fallback)'
                 warning = f'Identity selection failed: {exc}'
-                self.__logger.warning(
-                    f'{warning}; falling back to configured cameraListIndex={index!r}. '
-                    'Verify the physical camera assignment before acquisition.'
-                )
+                if not serial:
+                    # A configured serial gets its own, fuller warning once the
+                    # camera is open and its real identity is known.
+                    self.__logger.warning(
+                        f'{warning}; falling back to configured cameraListIndex={index!r}. '
+                        'Verify the physical camera assignment before acquisition.'
+                    )
             else:
                 method = ('Model + serial number' if model and serial else
                           'Model' if model else 'Serial number')
@@ -1022,7 +1066,61 @@ class HamamatsuManager(DetectorManager):
             details.extend((warning, 'Verify the physical camera assignment before acquisition.'))
         if identity.config_updates(self._cameraModelSelector, self._cameraSerialSelector):
             details.append('The detected camera identity can be imported into your configuration using Config Studio.')
-        self._setConnected(summary, details='\n'.join(details))
+        serialWarning = self._serialFallbackWarning(identity, self._cameraModel(camera), selection)
+        self._serialMismatch = serialWarning is not None
+        if serialWarning:
+            self.__logger.warning(serialWarning)
+        self._setConnected(summary, details='\n'.join(details), warning=serialWarning)
+
+    def _serialFallbackWarning(self, identity, model, selection):
+        """The warning for a camera opened although the configured serial
+        number is not the one it reports (or could not be checked), else None.
+        Judged on what the driver says the opened camera is, whichever way it
+        was chosen (start-up, reconnect, shared recovery)."""
+        configured = (self._cameraSerialSelector or '')
+        configured = configured.strip() if isinstance(configured, str) else ''
+        if not configured:
+            return None
+        opened = identity.camera_id
+        if opened and _serialKey(opened) == _serialKey(configured):
+            return None
+        fellBack = bool(selection and (selection[2] or selection[0] == 'Camera list index (fallback)'))
+        if not opened and not fellBack:
+            return None
+        wanted = f'serial {configured!r}'
+        if isinstance(self._cameraModelSelector, str) and self._cameraModelSelector.strip():
+            wanted += f' (model {self._cameraModelSelector.strip()!r})'
+        if self._inventoryHasIds:
+            problem = 'no connected camera has that serial, so it was not found'
+        else:
+            problem = 'the driver reports no camera IDs, so the serial could not be checked'
+        return (
+            f'Hamamatsu detector {self.__name!r}: the setup asks for {wanted}, but {problem}. '
+            f'Opened instead: DCAM list index {identity.index}, '
+            f'model {model or "not reported by the driver"}, '
+            f'serial {opened or "not reported by the driver"} (as the driver reports them). '
+            f'Frames from this camera are recorded under the name {self.__name!r}, '
+            'although it may not be the physical camera the setup describes. '
+            'Check the camera power and cable, or correct cameraSerialNumber in the setup '
+            '(scripts/diagnostics/hamamatsu_cam_order.py lists the connected cameras).'
+        )
+
+    @property
+    def recordingAttributes(self):
+        """What was actually opened, for the recording metadata: the opened
+        camera's list index and ID as the driver reports them, and, when the
+        setup names a serial number, that serial and whether it differed."""
+        identity = self._currentCameraIdentity
+        if (self.runtimeMode is not DeviceRuntimeMode.REAL or identity is None
+                or self.connectionState is not DeviceConnectionState.CONNECTED):
+            return {'Camera serial': 'mock' if self.runtimeMode is DeviceRuntimeMode.MOCK else ''}
+        attrs = {'Camera list index': identity.index,
+                 'Camera serial': identity.camera_id or ''}
+        configured = self._cameraSerialSelector
+        if isinstance(configured, str) and configured.strip():
+            attrs['Configured serial'] = configured.strip()
+            attrs['Serial mismatch'] = bool(self._serialMismatch)
+        return attrs
 
     def _makeMockCamera(self):
         from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
@@ -1148,13 +1246,14 @@ class HamamatsuManager(DetectorManager):
                                  mock_active=True)
         return True
 
-    def _openSharedRecoveryCamera(self, selection, replay):
+    def _openSharedRecoveryCamera(self, selection, replay, inventoryHasIds=True):
         from imswitch.imcontrol.model.interfaces.hamamatsu import HamamatsuCameraMR
         method, index, warning = selection
         camera = None
         try:
             camera = HamamatsuCameraMR(index)
             self._cameraSelection = selection
+            self._inventoryHasIds = inventoryHasIds
             self._configureReplacementCamera(camera, **replay)
         except Exception:
             self._camera = None

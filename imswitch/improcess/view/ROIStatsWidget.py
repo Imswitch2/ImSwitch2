@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 from imswitch.improcess.analysis.roi_stats import ROIStats, compute_roi_stats
 from imswitch.improcess.analysis.roi_frame_adapter import world_to_data
@@ -33,9 +35,9 @@ class ROIStatsWidget(QtWidgets.QWidget):
 
         self.modeCombo = QtWidgets.QComboBox()
         self.modeCombo.addItems(["Full image", "Rectangle ROI"])
-        self.runButton = QtWidgets.QPushButton("Update")
-        self.clearButton = QtWidgets.QPushButton("Clear ROI")
-        self.pushButton = QtWidgets.QPushButton("Push to table")
+        self.runButton = QtWidgets.QPushButton("Update", icon=instrumentIcon('refresh'))
+        self.clearButton = QtWidgets.QPushButton("Clear ROI", icon=instrumentIcon('clear'))
+        self.pushButton = QtWidgets.QPushButton("Push to table", icon=improcessIcon('append-table'))
 
         self.table = ResultsTableWidget(show_filter=False, show_csv=False)
 
@@ -197,11 +199,14 @@ class ROIStatsWidget(QtWidgets.QWidget):
         layer = self._active_image_layer()
         if layer is None:
             return None
-        data = np.asarray(layer.data)
+        # Slice before converting: a lazy stack read whole is not a plane.
+        data = layer.data
+        if not hasattr(data, "ndim"):
+            data = np.asarray(data)
         if data.ndim < 2:
             return None
         if data.ndim == 2:
-            return data
+            return np.asarray(data)
         step = self._current_step(data.ndim)
         indexer = []
         for axis, size in enumerate(data.shape):

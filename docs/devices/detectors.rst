@@ -168,7 +168,7 @@ scan driven by ``NidaqManager``.
    * - ``mockSample``
      - object or null
      - ``None``
-     - Simulation only: image a synthetic sample (cells and beads) instead of uniform noise. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "seed": 0}`` names the scanners whose waveforms move the beam across the sample's x and y, each with its positioner's ``conversionFactor``. The mean count is ``mockPhotonCountMean`` times the brightness under the beam. An axis the scan does not sweep reads as 0 µm.
+     - Simulation only: image a virtual sample instead of uniform noise. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "seed": 0}`` names the scanners whose waveforms move the beam across the sample's x and y, each with its positioner's ``conversionFactor``. The mean count is ``mockPhotonCountMean`` times the brightness under the beam. An axis the scan does not sweep reads as 0 µm. Optional: ``preset`` (``cells``, ``filaments``, ``beads``, ``resolution``), ``psfFwhmUm``, ``zAxis``/``focusUm``/``rayleighRangeUm`` (defocus), ``excitation`` (lasers whose TTL or on/off state and power light the sample), ``saturationPower``/``scatterBackground`` (how the fluorophores and background answer the power), ``bleachHalfLifeS`` and ``darkCountRate``; see :doc:`../mock-infrastructure`.
 
 **Low-level dependencies**
 
@@ -304,22 +304,67 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - Dictionary of DCAM API property name → value pairs applied via ``setPropertyValue`` at startup.
    * - ``mockSample``
      - object or null
-     - Simulation only (mock camera on a simulated NI-DAQ): the frames show the synthetic sample (cells and beads) under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Without it the mock frames are uniform noise.
+     - Simulation only (mock camera on a simulated NI-DAQ): the frames show the virtual sample under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Optional: the point-scan keys (``preset``, ``zAxis``, ``bleachHalfLifeS``), ``excitation`` (readout lasers, with ``saturationPower``/``scatterBackground``), ``switching`` (ON/OFF lasers, RESOLFT), ``excitationFwhmUm``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts`` and ``readNoiseCounts``; see :doc:`../mock-infrastructure`. Without it the mock frames are uniform noise.
+   * - ``mockRandomSeed``
+     - int or null
+     - Simulation only: seed of the ``mockSample`` frames' camera noise, for reproducible mock recordings.  ``None`` draws fresh noise every run.
 
 ``hamamatsu`` is **required**, along with at least one nonempty selector:
 ``cameraListIndex``, ``cameraModel`` or ``cameraSerialNumber``.
 The index can be omitted or left blank for identity-only selection;
-``mockSample`` defaults to ``null``.
+``mockSample`` and ``mockRandomSeed`` default to ``null``.
 Both identity fields default to an empty string (disabled). At startup and
 reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
 If one or both identity fields are set, it requires a unique match of all
 supplied fields (case-insensitive, with surrounding whitespace ignored).
-Missing, ambiguous or unreadable identities produce a warning and use the
-configured list index instead, if supplied. With no fallback index, or if
-opening the selected index fails, the usual mock fallback applies. An identity fallback may open a different physical camera:
-check the log and physical assignment before acquiring data. DCAM may expose a
-bus-specific ID rather than a serial on some models. The fallback policy above
-applies to startup and individual reconnects.
+What happens when the identity does not match:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - Configured
+     - If no single camera matches
+   * - ``cameraModel`` and/or ``cameraSerialNumber``, with ``cameraListIndex``
+     - The camera at the list index is opened (*Camera list index
+       (fallback)*). A model-only selection logs one warning and shows the
+       fallback in Hardware Status. When a **serial number** was configured,
+       the camera at the index may be a different physical camera than the
+       one the setup describes, so ImSwitch warns loudly, see below. The
+       same holds when the driver reports no camera IDs at all: the serial
+       cannot be checked, and the camera at the index is opened with the same
+       warning.
+   * - ``cameraModel`` and/or ``cameraSerialNumber``, no index
+     - The usual mock fallback.
+
+If opening the selected camera fails, the usual mock fallback applies. DCAM
+may expose a bus-specific ID rather than a serial on some models; the
+configured value is compared with whatever the camera reports, with or without
+the ``S/N:`` prefix. These rules apply to startup, to individual reconnects
+and to the shared reconnect of several cameras.
+``scripts/diagnostics/hamamatsu_cam_order.py`` (Windows, with ImSwitch closed)
+prints each connected camera's list index, model and camera ID, which is what
+to put in these fields.
+
+**Warning when the configured serial number is not found.** The detector runs
+(it is neither an error nor a mock), but frames recorded from it may come from
+another physical camera than the one the setup names. This is shown in three
+places:
+
+- The log: one ``WARNING`` line per detector, at start-up and at every
+  reconnect that falls back, naming the detector, the serial (and model) the
+  setup asked for, that it was not found (or that the driver reports no camera
+  IDs, so it could not be checked), the camera opened instead (list index,
+  model and serial as the driver reports them, or "not reported by the
+  driver"), that its frames are recorded under the detector's name, and what to
+  do (check power and cable, or correct ``cameraSerialNumber``).
+- Hardware status and the start-up notice: the detector is listed as
+  *Connected, with a warning* (orange) with the same text, separate from
+  "mock" and "not connected". It stays usable.
+- The recording metadata: ``Detector:<name>:Camera serial`` holds the serial
+  of the camera that was actually opened, ``Configured serial`` the one the
+  setup names, and ``Serial mismatch`` is ``True`` when they differ. See
+  :doc:`../Hdf5datafile`.
 
 With multiple real-intended Hamamatsu detectors configured, Reconnect in
 Hardware Status asks for confirmation and then closes all of their backends,
@@ -442,6 +487,10 @@ card.  Image is built during a scan driven by ``NidaqManager``.
      - int or null
      - ``None``
      - Seed of the mock source's random generator, for reproducible mock scans.  Also read as ``mock_random_seed``.
+   * - ``mockSample``
+     - object or null
+     - ``None``
+     - Simulation only: the voltage also follows the virtual sample under the beam, as for ``APDManager`` (same keys, see :doc:`../mock-infrastructure`): ``photonsPerSample`` photons per detector sample at brightness 1 (default ``20``), Poisson-distributed, each adding ``signalVolts / photonsPerSample`` volts (``signalVolts`` default ``1.0``) on top of the noise above.
 
 **Low-level dependencies**
 
