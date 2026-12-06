@@ -178,7 +178,7 @@ def test_apply_smart_mode_config_normalizes_persists_and_updates_live_service(mo
     monkeypatch.setattr(
         configfiletools,
         "saveSetupInfo",
-        lambda option, info: saved.append((option, info)),
+        lambda option, info, sections=None: saved.append((option, info)),
     )
 
     controller._applySmartModeConfig(

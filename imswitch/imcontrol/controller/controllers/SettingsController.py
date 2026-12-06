@@ -375,7 +375,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
             # Set in setup info
             self._setupInfo.setROI(name, x0, y0, width, height)
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=['rois'])
 
             # Update selected ROI in GUI
             for params in self.allParams.values():
@@ -403,7 +404,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
             # Remove from setup info
             self._setupInfo.removeROI(modeToDelete)
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=['rois'])
 
     def updateBinning(self):
         """ Update a new binning to the detector. """
