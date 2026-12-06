@@ -1,5 +1,6 @@
 import os
 import inspect
+import logging
 import threading
 import time
 from io import BytesIO
@@ -566,10 +567,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if self.__dict__.get('_shutdownRequested', False):
             return
         if checked and not self._recordingAcquisitionStartAllowed():
-            self.__logger.info(
+            message = (
                 'Recording acquisition is currently configured by a scan widget; '
                 'start it from that scan widget instead.'
             )
+            self.__logger.info(message)
+            RecordingController._showRecordingStatus(self, message, 'warning')
             self._finalizingRecCycle = True
             try:
                 self._widget.setRecButtonChecked(False)
@@ -586,10 +589,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # REC-off no longer waits for the writer: the previous recording
             # is still being finalized in the background. Refuse quietly and
             # keep the button honest; recordingEnded will reset the state.
-            self.__logger.info(
+            message = (
                 'The previous recording is still being finalized; wait for '
                 'it to end before starting a new one.'
             )
+            self.__logger.info(message)
+            RecordingController._showRecordingStatus(self, message, 'warning')
             self._finalizingRecCycle = True
             try:
                 self._widget.setRecButtonChecked(False)
@@ -602,6 +607,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 # Nothing starts while the common Stop is stopping something.
                 self.__logger.warning(refusal)
                 self._lastRecordingFailure = refusal
+                RecordingController._showRecordingStatus(
+                    self, f'Recording not started: {refusal}', 'warning')
                 self._finalizingRecCycle = True
                 try:
                     self._widget.setRecButtonChecked(False)
@@ -616,6 +623,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 # (or silently skip the memory hand-over) after it started.
                 self.__logger.warning(problem)
                 self._lastRecordingFailure = problem
+                RecordingController._showRecordingStatus(
+                    self, f'Recording not started: {problem}', 'warning')
                 self._finalizingRecCycle = True
                 try:
                     self._widget.setRecButtonChecked(False)
@@ -2659,6 +2668,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 and started > baseline
             ):
                 generation = started
+        RecordingController._showRecordingStatus(
+            self, f'Recording failed: {message}'
+            if isinstance(generation, int) or not operationActive
+            else f'Recording not started: {message}',
+            'error',
+        )
         if (
             operationActive
             and isinstance(generation, int)
@@ -2797,6 +2812,51 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def recordingStarted(self):
         self._widget.setFieldsEnabled(False)
+        # A new recording is under way: what the last one said is history.
+        RecordingController._showRecordingStatus(self, '')
+
+    def _showRecordingStatus(self, text, level='info'):
+        """The Recording panel's status line (empty clears it); the log keeps
+        its own line. Never fails a recording over a widget that has none."""
+        setStatus = getattr(self.__dict__.get('_widget'), 'setRecordingStatus', None)
+        if not callable(setStatus):
+            return
+        try:
+            setStatus(str(text or ''), level)
+        except Exception:
+            logging.getLogger(__name__).debug(
+                'Could not update the recording status line', exc_info=True)
+
+    def _showRecordingOutcome(self, generation):
+        """After a session ended: why it stopped early, or where it went."""
+        try:
+            manager = self._master.recordingManager
+            stoppedEarly = getattr(manager, 'stoppedEarlyReason', None)
+            reason = stoppedEarly(generation) if callable(stoppedEarly) else None
+            if reason:
+                RecordingController._showRecordingStatus(
+                    self, f'Recording stopped early: {reason}', 'warning')
+                return
+            locators = getattr(manager, 'payloadLocators', None)
+            found = locators(generation) if callable(locators) else {}
+            paths = sorted({str(locator.path) for locator in found.values()})
+        except Exception:
+            logging.getLogger(__name__).debug(
+                'No outcome to show for the recording', exc_info=True)
+            return
+        if not paths:
+            return
+        args = self.__dict__.get('recordingArgs') or {}
+        if args.get('saveMode') == SaveMode.RAM:
+            RecordingController._showRecordingStatus(
+                self, 'Kept in memory: '
+                + ', '.join(os.path.basename(path) for path in paths))
+        else:
+            # Only what is there: an aborted recording removed its file.
+            paths = [path for path in paths if os.path.exists(path)]
+            if paths:
+                RecordingController._showRecordingStatus(
+                    self, 'Saved to ' + ', '.join(paths))
 
     def _recordingSignalMatches(self, generation) -> bool:
         if not self.__dict__.get('_recordingOperationActive', False):
@@ -2828,6 +2888,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def _recordingEndedDetailed(self, generation):
         if self._recordingSignalMatches(generation):
+            RecordingController._showRecordingOutcome(self, generation)
             self.recordingEnded()
 
     def _recordingFailedDetailed(self, message, generation):

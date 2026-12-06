@@ -2350,6 +2350,9 @@ class RecordingManager(SignalInterface):
         # against existing files, so they cannot be predicted), and marked
         # complete only at writer finalisation.
         self.__payloadLocators = {}
+        # (generation, reason) of the last session that ended itself before
+        # its end and kept its frames; read by the Recording panel.
+        self._stoppedEarly = (None, None)
         self.__endSignalEmitted = False
         self.__failureSignalEmitted = False
         self.__lastRecordingError = None
@@ -2974,6 +2977,15 @@ class RecordingManager(SignalInterface):
             return
         with self.__recordingSignalLock:
             self.__payloadLocators[int(generation)] = dict(locators)
+
+    def stoppedEarlyReason(self, generation) -> Optional[str]:
+        """Why session ``generation`` ended itself before its end, keeping
+        what it recorded (``stopped_early``), or None."""
+        recorded, reason = self.__dict__.get('_stoppedEarly', (None, None))
+        return reason if recorded is not None and recorded == generation else None
+
+    def _noteSessionStoppedEarly(self, generation, reason) -> None:
+        self._stoppedEarly = (generation, str(reason))
 
     def payloadLocators(self, generation) -> Dict[str, 'PayloadLocator']:
         """Where a session's data ended up, per detector.
@@ -4905,6 +4917,8 @@ class RecordingWorker(Worker):
                         )
                         self.__logger.error(reason)
                         writerThread.noteStoppedEarly(reason)
+                        self.__recordingManager._noteSessionStoppedEarly(
+                            getattr(self, 'recordingGeneration', None), reason)
                         shouldStopNext = True
                     if n > 0:
                         # Clip frames if needed for SpecFrames mode

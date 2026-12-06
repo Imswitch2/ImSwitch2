@@ -200,6 +200,15 @@ parameter (laser power, scan parameters, …) is stored alongside the images.
 When ImProcess is loaded, **Rec save mode** can also keep a recording in
 memory for reconstruction, with or without saving it to disk.
 
+A status line under **REC** says why the last recording did not start
+(a save mode the format cannot honour, a Stop still in progress, a device
+refusing), why it failed (a full disk, a stalled detector, with where the
+frames written before the failure were kept), or why it stopped early (the
+frame shape changed, the memory limit was reached).  After a recording that
+finished it names where the data went.  The line is hidden while there is
+nothing to say and cleared when the next recording starts; the log keeps
+the same messages.
+
 Single images can also be saved after a scan via the **Snap** button —
 this is typical when working with point detectors as in confocal or
 STED imaging.
