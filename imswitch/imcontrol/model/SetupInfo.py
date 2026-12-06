@@ -599,8 +599,9 @@ class ScanInfo:
     """ Optional simplified frontend over ``scanWidgetType``. The cloak must
     declare that it supports the selected scan widget type. """
 
-    maxScanTimeMin: Optional[int] = None
-    """ Max scan time allowed, in min. ``null``/omitted = no limit. """
+    maxScanTimeMin: Optional[float] = None
+    """ Max scan time allowed, in min (``0.5`` = 30 s). ``null``/omitted = no
+    limit. """
 
     lineClockLine: Optional[Union[str, int]] = None
     """ Line for line clock output. ``null`` if not wanted or NI-DAQ is not used.
