@@ -78,7 +78,7 @@ class DetectorInfo(DeviceInfo):
     colormap: Optional[str] = None
     """ Colormap its live image starts with in the viewer: ``"grayclip"`` (gray
     with saturated pixels red; the default when ``null``), or a napari colormap
-    name such as ``"red"``, ``"magenta"``, ``"hot"`` or ``"viridis"``. An
+    name such as ``"red"``, ``"magenta"``, ``"hot"``, ``"hotcyan"``, ``"bipolarblack"`` or ``"viridis"``. An
     unknown name is logged and ``"grayclip"`` used. Only the initial colormap:
     changing it in the viewer is kept. """
 
