@@ -93,9 +93,11 @@ Two ways in: a ready-made installer, or `pip`.
 | **Windows** (64-bit) | [**ImSwitch2-win64-setup.exe**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-win64-setup.exe) | ~135 MB |
 | **macOS** (Apple Silicon) | [**ImSwitch2-macOS-arm64.dmg**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-macOS-arm64.dmg) | ~175 MB |
 
+Each installs three applications: **ImSwitch2** (everything), **ImSwitch2 ImProcess** (image processing alone, no hardware) and **ImSwitch2 Config Studio** (the setup editor).  Windows puts them in the Start Menu; on macOS drag all three from the disk image into *Applications*.
+
 Both links always point at the newest release.  Three things to know before you click:
 
-* **They are unsigned.**  Windows SmartScreen says "unrecognized app" — choose *More info* → *Run anyway*.  macOS refuses to open it at all on first launch — right-click **ImSwitch2** and choose *Open*.  Nothing is wrong with the download; code-signing certificates cost money the project has not spent yet.
+* **They are unsigned.**  Windows SmartScreen says "unrecognized app" — choose *More info* → *Run anyway*.  macOS refuses to open them at all on first launch — right-click each app and choose *Open*.  Nothing is wrong with the download; code-signing certificates cost money the project has not spent yet.
 * **A bundled Imswitch2 cannot load pip-installed device plugins or vendor SDKs**, and scripts in it can only import what was bundled.  Great for analysis, teaching and trying it out; for a microscope, install with `pip` instead.
 * **macOS is Apple Silicon only**, and in practice macOS runs the analysis side — NI-DAQmx has no macOS support at all, and the Thorlabs and TIS camera SDKs are Windows/Linux only.
 
@@ -103,9 +105,9 @@ Having trouble, or want to build one yourself?  See [`docs/packaging.rst`](docs/
 
 ### Install with Python
 
-> Requires **Python 3.10+** and **PyQt5**.  Windows / macOS / Linux all supported.
+> Requires **Python 3.10+** (3.12 recommended; on the newest macOS 3.11+) and **PyQt5**.  Windows / macOS / Linux all supported.
 
-`pip install imswitch2`, then run `imswitch`.  This is the right choice for a
+`pip install imswitch2`, then run `imswitch` — or `imswitch-improcess` for ImProcess alone and `imswitch-config-studio` for the setup editor alone.  This is the right choice for a
 microscope: a `pip` install can load device plugins and vendor SDKs, and a
 bundled one cannot.
 
@@ -120,6 +122,7 @@ pip install -e .
 # 2. Launch
 python -m imswitch
 python -m imswitch.demo           # or: try a simulated microscope, no hardware needed
+python -m imswitch --modules improcess   # or: ImProcess alone, for this run only
 ```
 
 Imswitch2 creates `~/ImSwitchConfig/` on first launch and opens a setup-picker dialog:

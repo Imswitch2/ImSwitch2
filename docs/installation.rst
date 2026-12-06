@@ -13,6 +13,13 @@ rather not own a Python environment.  Both links always point at the newest one:
 * macOS (Apple Silicon): `ImSwitch2-macOS-arm64.dmg
   <https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-macOS-arm64.dmg>`_
 
+Each installs three applications: **ImSwitch2** (everything), **ImSwitch2
+ImProcess** (image processing alone, no hardware control and no hardware setup)
+and **ImSwitch2 Config Studio** (the setup editor alone).  On Windows they are
+Start Menu entries (desktop shortcuts are an option in the installer); on macOS
+drag all three apps from the disk image into *Applications* -- the ImProcess
+and Config Studio apps are small launchers that start ``ImSwitch2.app``.
+
 They are unsigned, so Windows SmartScreen and macOS Gatekeeper both complain on
 first launch, and a bundle cannot load pip-installed device plugins or vendor
 SDKs — a ``pip`` install remains the right choice for a rig.  See
@@ -21,7 +28,10 @@ SDKs — a ``pip`` install remains the right choice for a rig.  See
 Requirements
 ============
 
-* **Python 3.10 or later** (CPython, 64-bit).
+* **Python 3.10 or later** (CPython, 64-bit).  The standalone installers are
+  built with Python 3.12, and 3.12 is the recommended version.  On the newest
+  macOS use Python 3.11 or later: SciPy for Python 3.10 stops at 1.15, which
+  that macOS refuses to load.
 * **PyQt5** (installed automatically as a dependency).
 * Windows, macOS, or Linux.  A few optional components (the MoNaLISA
   reconstruction DLLs, TIS cameras) are Windows-only — the generic
@@ -46,7 +56,9 @@ Then launch:
 
 .. code-block:: bash
 
-   imswitch
+   imswitch                          # ImSwitch2: the modules modules.json names
+   imswitch-improcess                # ImProcess alone, no hardware control
+   imswitch-config-studio [FOLDER]   # the Config Studio alone, on FOLDER or the setup folder
 
 .. note::
 
@@ -102,6 +114,16 @@ and lists them (``x/dup``, ``y/dup``). A path to a file inside the setup folder
 works too, but one that leads outside it (``../x``, or a file elsewhere) is
 refused: copy the setup into the folder first. ``--setup choose`` asks for it in
 the setup dialog instead.
+
+``--modules improcess`` starts with those modules for this run only, the
+modules ImSwitch normally starts with (``ImSwitchConfig/config/modules.json``)
+stay as they are.  It is a comma-separated list of module ids: ``imcontrol``
+(Hardware Control), ``improcess`` and ``imscripting``.  Without ``imcontrol``
+no hardware setup is asked for or loaded -- ImProcess uses its standalone
+defaults -- and ``--setup`` / ``--demo`` are refused.  ImProcess alone has its
+own window title, icon and Windows taskbar button; ``imswitch-improcess`` is
+``imswitch --modules improcess``.  Choosing modules in the window while such a
+run is open saves the choice, and the restart comes up with it.
 
 Try it without a microscope
 ---------------------------

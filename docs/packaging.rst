@@ -22,11 +22,107 @@ parallel with the PyPI upload.  Nothing extra to run by hand.
    `Verifying a bundle`_).  The Windows path shares the same spec and the same
    self-test but has not yet been run on a Windows machine.
 
+   Two changes for 0.5.0 have not been through a bundle build yet: Python 3.12
+   as the bundled interpreter, and the three applications (Windows: three
+   executables; macOS: two launcher apps).  See `Not verified until the bundle
+   workflow runs`_.
+
+
+Python version
+==============
+
+The bundles are built with **Python 3.12**: ``imswitch-bundle.yml`` and both
+build scripts, which refuse anything older than 3.11 and warn on anything but
+3.12.  The package itself still supports 3.10 (``python_requires >= 3.10``)
+for pip installs.
+
+Why not 3.10 any longer: the newest SciPy for 3.10 is 1.15, whose
+``_spropack`` extension the loader of the newest macOS refuses, so the macOS
+app failed at start.  SciPy 1.16 fixes it and needs Python 3.11 or later;
+``setup.cfg`` requires ``scipy>=1.16`` on Python >= 3.11 (and ``scipy>=1.7`` on
+3.10), and the self-test imports ``scipy.sparse.linalg`` -- the import that
+failed -- and fails a macOS bundle carrying an older SciPy.  3.12 rather than
+3.13: every dependency has had 3.12 wheels for Windows x64 and macOS arm64 for
+a long time.
+
+CI tests the bundled version on every pull request: the ``bundle-python`` lane
+of ``ci.yml`` runs the ``core`` paths on 3.12 beside the 3.10 lanes.  Change
+the version in ``imswitch-bundle.yml`` and that lane together.
+
+
+Three applications
+==================
+
+An installation offers three applications, all the same program:
+
+==========================  ==============================  ==================================
+Application                 Starts                          Windows / macOS
+==========================  ==============================  ==================================
+ImSwitch2                   the modules ``modules.json``    ``ImSwitch2.exe`` / ``ImSwitch2.app``
+                            names (normally all)
+ImSwitch2 ImProcess         ``--modules improcess``:        ``ImSwitch2-ImProcess.exe`` /
+                            ImProcess alone, no hardware    ``ImSwitch2 ImProcess.app``
+                            setup
+ImSwitch2 Config Studio     the setup editor alone          ``ImSwitch2-ConfigStudio.exe`` /
+                                                            ``ImSwitch2 Config Studio.app``
+==========================  ==============================  ==================================
+
+A pip install has the same three as ``imswitch``, ``imswitch-improcess`` and
+``imswitch-config-studio``.  Each has its own icon and Windows taskbar identity
+(``imswitch/imcommon/model/launchmodes.py``): ``ImSwitch2.ImSwitch2``,
+``ImSwitch2.ImProcess``, ``ImSwitch2.ConfigStudio``.  Icons:
+``imswitch/_data/icon``, ``improcess_icon`` and ``config_editor_icon``
+(``.ico`` and ``.png``), and for macOS ``release/macos/ImSwitch2.icns``,
+``ImSwitch2-ImProcess.icns`` and ``ImSwitch2-ConfigStudio.icns``.
+
+**Windows: three executables, one** ``_internal``.  ``imswitch.spec`` makes
+three ``EXE`` targets from the one ``Analysis`` and its ``PYZ`` and collects
+them into the one ``COLLECT`` -- PyInstaller's multi-executable onedir layout,
+without a second analysis that would double the build time.  All three run
+the same entry script, which starts the application its own file name names
+(``launchmodes.BUNDLE_EXECUTABLES``; rename one and it starts ImSwitch2).  The
+cost: each executable embeds its own copy of the PYZ (the pure-Python
+modules), so the two extra ones each add about the size of ``ImSwitch2.exe``
+to the installed folder.  The installer compresses with ``lzma2/ultra64``, a
+dictionary large enough to store the repeats nearly for free, so the download
+hardly grows.  The installer creates a Start Menu entry for each, carrying the
+matching AppUserModelID, and one optional task for the three desktop
+shortcuts; the uninstaller removes all of it.
+
+**macOS: one app, two launchers.**  A ``.app`` has one main executable, so a
+second application would be a second ~400 MB copy.  Instead
+``release/macos/make_launcher_app.sh`` makes ``ImSwitch2 ImProcess.app`` and
+``ImSwitch2 Config Studio.app``: a few hundred kB each, with their own name,
+icon and bundle identifier (``io.github.imswitch2.improcess`` /
+``.configstudio``), whose executable is a shell script that runs ``open -n``
+on ``ImSwitch2.app`` with ``--modules improcess`` or ``--config-studio``.  It
+looks for ``ImSwitch2.app`` in its own folder first, then by bundle
+identifier through Launch Services, so it works wherever the user put it, and
+shows a dialog saying what to do when it is found nowhere.  ``-n`` matters:
+without it, ``open`` would bring a running ImSwitch2 to the front and drop the
+arguments.  Trade-offs:
+
+* the running process is ``ImSwitch2.app``'s.  The Dock shows the ImProcess
+  icon once the window is up (Qt sets the Dock icon from the application
+  icon), but its name in the Dock and the menu bar is *ImSwitch2*, from that
+  bundle's ``Info.plist``;
+* the launchers are ``LSUIElement`` apps (no Dock icon of their own; they exit
+  once ImSwitch2 is started).  Keeping one in the Dock is done by dragging it
+  there from *Applications*;
+* each of the three apps needs the Gatekeeper first-launch *Open* once (see
+  `Code signing`_);
+* a launcher without ``ImSwitch2.app`` does nothing but say so.
+
+The simpler alternative, if the launchers prove troublesome, needs no build
+change at all: ``open -n -a ImSwitch2 --args --modules improcess`` from a
+terminal.
+
 
 Naming
 ======
 
-The installed artifacts are called **ImSwitch2** -- ``ImSwitch2.exe``,
+The installed artifacts are called **ImSwitch2** -- ``ImSwitch2.exe`` (and
+``ImSwitch2-ImProcess.exe``, ``ImSwitch2-ConfigStudio.exe``),
 ``ImSwitch2.app``, ``Program Files\\ImSwitch2`` -- with their own Inno Setup
 ``AppId`` and their own macOS bundle identifier
 (``io.github.imswitch2.imswitch2``).
@@ -79,7 +175,8 @@ alone.
 Building on Windows
 ===================
 
-Requirements: 64-bit Python 3.10+ on ``PATH`` and `Inno Setup 6
+Requirements: 64-bit Python 3.12 on ``PATH`` (or named with ``set PYTHON=py
+-3.12``) and `Inno Setup 6
 <https://jrsoftware.org/isdl.php>`_ at its default location.  Both are checked
 before the build starts.
 
@@ -89,14 +186,17 @@ before the build starts.
 
 Outputs:
 
-* ``build\windows\dist\ImSwitch2\`` -- the unpacked bundle
+* ``build\windows\dist\ImSwitch2\`` -- the unpacked bundle, with
+  ``ImSwitch2.exe``, ``ImSwitch2-ImProcess.exe`` and
+  ``ImSwitch2-ConfigStudio.exe``
 * ``build\windows\ImSwitch2-<version>-win64-setup.exe`` -- the installer
 
 
 Building on macOS
 =================
 
-Requirements: macOS 11+ and Python 3.10+.  Nothing else -- the image is built
+Requirements: macOS 11+ and Python 3.12 (3.11 at the least; see `Python
+version`_).  Nothing else -- the image is built
 with ``hdiutil`` from the base system.  Installing ``create-dmg``
 (``brew install create-dmg``) is optional and only buys a laid-out window with
 an *Applications* drop target.
@@ -105,8 +205,10 @@ an *Applications* drop target.
 
    bash release/macos/create_macos_dmg.sh
 
-Outputs ``build/macos/dist/ImSwitch2.app`` and
-``build/macos/ImSwitch2-<version>-macOS-<arch>.dmg``.
+Outputs ``build/macos/dist/ImSwitch2.app``, the two launcher apps beside it
+(``ImSwitch2 ImProcess.app``, ``ImSwitch2 Config Studio.app``) and
+``build/macos/ImSwitch2-<version>-macOS-<arch>.dmg`` holding all three and the
+*Applications* link.
 
 The build is **not universal** -- it produces a bundle for the architecture of
 the machine that built it.  Build on Apple Silicon unless you specifically need
@@ -114,10 +216,10 @@ an Intel bundle.
 
 Two knobs:
 
-``PYTHON=/path/to/python3.10``
-    Which interpreter the build environment is created from.  Worth setting:
-    the ``python3`` on ``PATH`` is often not the version the project targets,
-    and it decides the Python the bundle ships.
+``PYTHON=/path/to/python3.12``
+    Which interpreter the build environment is created from (default
+    ``python3.12`` if there is one, else ``python3``).  Worth setting: it
+    decides the Python the bundle ships.
 
 ``IMSWITCH_SKIP_DMG=1``
     Stop after the ``.app``, skip imaging it.
@@ -186,6 +288,14 @@ carries a self-test, and both build scripts and CI run it:
 
    ./dist/ImSwitch2/ImSwitch2 --bundle-selftest        # macOS / Linux
    dist\ImSwitch2\ImSwitch2.exe --bundle-selftest      # Windows
+   dist\ImSwitch2\ImSwitch2-ImProcess.exe --bundle-selftest --expect-mode improcess
+
+``--expect-mode`` fails the run when the executable's name does not start the
+application named (``imswitch``, ``improcess``, ``config-studio``); the Windows
+build runs it for each of the three executables, the macOS build runs the app
+with ``--config-studio`` as its launcher does and checks the launchers find
+``ImSwitch2.app`` (``IMSWITCH_LAUNCHER_DRY_RUN=1`` prints the command a launcher
+would run).
 
 A passing run::
 
@@ -195,6 +305,10 @@ A passing run::
    ok    own distribution metadata (imswitch2 0.2.0)
    ok    data files (18 default setups)
    ok    module packages (imcontrol, improcess, imscripting)
+   ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
+   ok    launch mode (ImSwitch2 -> imswitch)
+   ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)
+   ok    Config Studio application (ImSwitch Config Studio — [new])
    ok    npe2 plugin discovery (napari, napari-console, napari-svg)
    ok    vispy backend (PyQt5)
    ok    napari viewer (1 layer)
@@ -287,6 +401,33 @@ MoNaLISA GPU reconstruction library and its CUDA runtime, OpenCV 3.4, and the
 Hamamatsu SLM libraries.  None of them can load outside Windows.
 
 
+Not verified until the bundle workflow runs
+===========================================
+
+Python 3.12 and the three applications were written and checked on Linux:
+the launch modes and console scripts by the test suite, the multi-executable
+spec layout by a small PyInstaller build (three executables in one folder
+sharing one ``_internal``, each starting the mode its name names), the
+launcher script by a dry run.  Only a ``workflow_dispatch`` run of
+``imswitch-bundle.yml`` shows the rest:
+
+* that every dependency resolves on Python 3.12 on both runners and the
+  bundle starts (the self-test's ``scipy.sparse.linalg`` line names the SciPy
+  that went in: it must be 1.16 or later);
+* Windows: that the three executables exist, carry their icons and pass their
+  self-tests; that ISCC accepts the script (``AppUserModelID`` on the
+  shortcuts, ``lzma2/ultra64``) and the size of the installer;
+* macOS: that the launchers sign, pass ``codesign --verify`` and
+  ``plutil -lint``, find ``ImSwitch2.app`` in the dry run, and that the DMG
+  holds the three apps.
+
+By hand, on real machines: that a Start Menu entry and a pinned taskbar
+button of each application stay separate; that a launcher started from
+*Applications* (and from the mounted image) starts ImSwitch2 in its mode,
+also while ImSwitch2 is already running; Gatekeeper's first-launch prompt for
+a launcher; and the start-up on the newest macOS that 3.12 is for.
+
+
 Code signing
 ============
 
@@ -306,7 +447,9 @@ or run
 
 .. code-block:: bash
 
-   xattr -dr com.apple.quarantine /Applications/ImSwitch2.app
+   xattr -dr com.apple.quarantine /Applications/ImSwitch2*.app
+
+That goes for each of the three apps; the launchers are ad-hoc signed too.
 
 Removing that needs an Apple Developer Program membership (USD 99/year), a
 Developer ID certificate, and notarisation of every build.
@@ -319,8 +462,9 @@ macOS, and documents the bypass.
 Continuous integration
 ======================
 
-``.github/workflows/imswitch-bundle.yml`` builds both bundles on
-``windows-latest`` and ``macos-14``, runs the self-test, and on a published
+``.github/workflows/imswitch-bundle.yml`` builds both bundles with Python 3.12
+on ``windows-latest`` and ``macos-14``, runs the self-test (of each of the three
+Windows executables, and of the macOS launchers), and on a published
 release attaches the ``.exe`` and ``.dmg`` to it with the run's own
 ``GITHUB_TOKEN``.  ``workflow_dispatch`` builds without touching any release,
 which is how to test a change to the spec or to either build script.
