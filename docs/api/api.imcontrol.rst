@@ -898,7 +898,8 @@ api.imcontrol
       Live remains hardware-backed. Scan remains software-only until a
       separated acquisition applies it; in coupled mode it can therefore be
       configured as dormant future separated-mode state without affecting
-      current hardware.
+      current hardware. A value that is not a number or lies outside the
+      laser's range raises ValueError and changes nothing.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -910,7 +911,9 @@ api.imcontrol
 
    .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> None
 
-      Set the live value of a laser (legacy API).
+      Set the live value of a laser (legacy API). A value that is not a
+      number or lies outside the laser's range (``getLaserInfo``) raises
+      ValueError and is not sent.
 
       Needs *Laser* in ``availableWidgets``.
 
