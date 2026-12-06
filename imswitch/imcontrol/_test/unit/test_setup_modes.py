@@ -2232,3 +2232,14 @@ def test_update_preview_compares_follow_to_raw_snapshot(
     else:
         assert diff['lines'] == []
     assert saved['Angle']['position']['fallback'] == 45.0
+
+
+def test_read_saved_ownership_does_not_query_live_item_catalog(tmp_path, monkeypatch):
+    component = GranularSetupModeController('Device', {'one': 1}, [], ['one'])
+    modes = make_controller(tmp_path, monkeypatch, {'Device': component})
+    scope = {'Device': {'kind': 'items', 'items': ['one']}}
+    modes.setSetupModeGroupOwnership('general', scope)
+    def unavailable_catalog(*args, **kwargs):
+        raise AssertionError('Persisted ownership should not read the runtime catalog')
+    monkeypatch.setattr(modes, 'getSetupModeStateItems', unavailable_catalog)
+    assert modes.getSetupModeGroupOwnership('general') == scope

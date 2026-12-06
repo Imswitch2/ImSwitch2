@@ -2736,12 +2736,12 @@ class SetupModeController:
                     items.append(itemId)
             if not items:
                 continue
-            if componentName in controllers:
+            if componentName in controllers and validateComponents:
                 availableIds = {
                     item['id'] for item in self.getSetupModeStateItems(componentName)
                 }
                 unknown = [itemId for itemId in items if itemId not in availableIds]
-                if unknown and validateComponents:
+                if unknown:
                     raise ValueError(
                         f'Unknown setup-mode item(s) for "{componentName}": ' +
                         ', '.join(unknown)
