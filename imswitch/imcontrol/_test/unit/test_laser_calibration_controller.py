@@ -118,7 +118,8 @@ def test_out_of_range_requests_are_refused_on_every_set_path(rig488):
     assert manager.setValue(-1) is False
     with pytest.raises(RawDriveError):
         manager.applyValue(100.5)
-    controller.setLaserValue('488', 120)                   # scripting / UI path
+    with pytest.raises(ValueError):                        # scripting / UI path
+        controller.setLaserValue('488', 120)
     assert daq.analog == before
     with pytest.raises(Exception):
         manager.powerCalibration.drive_for_percent_array([0, 101])
