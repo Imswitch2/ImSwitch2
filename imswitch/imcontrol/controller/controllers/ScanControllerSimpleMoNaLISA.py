@@ -703,7 +703,8 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         new_scan = dataclasses.replace(previous_scan, simpleMoNaLISA=raw)
         self._setupInfo.scan = new_scan
         try:
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=[('scan', 'simpleMoNaLISA')])
         except Exception:
             self._setupInfo.scan = previous_scan
             raise

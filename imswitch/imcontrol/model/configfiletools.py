@@ -3,8 +3,10 @@ import json
 import os
 import sys
 
+import numpy as np
+
 from imswitch.imcommon.model import dirtools, initLogger
-from . import setupfolder
+from . import setup_patch, setupfolder
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
 
@@ -121,10 +123,75 @@ def pruneDefaultSetupInfoFields(setupInfo) -> dict:
     return data
 
 
-def saveSetupInfo(options, setupInfo):
-    with open(getSetupFilePath(options.setupFileName, options), 'w',
-              encoding='utf-8') as setupFile:
-        json.dump(pruneDefaultSetupInfoFields(setupInfo), setupFile, indent=4)
+def saveSetupInfo(options, setupInfo, *, sections=None):
+    """Write ``setupInfo`` to the setup file of ``options``.
+
+    With ``sections`` -- top-level keys, or tuples of keys naming a part of a
+    section, e.g. ``('focusLock', 'frameCropx')`` -- only those parts are
+    written, into the file as it is on disk now. Everything else in it stays
+    as it is: changes the Config Studio saved since this setup was loaded,
+    keys the typed setup does not know, their order. A save of one thing
+    (a laser preset, a ROI) must not write the whole stale in-memory setup.
+    Without ``sections`` the whole setup is written.
+
+    The text is produced before the file is touched, and replaces it in one
+    step: a value that cannot be written leaves the file as it was.
+    """
+    path = getSetupFilePath(options.setupFileName, options)
+    data = _plainJson(pruneDefaultSetupInfoFields(setupInfo))
+    if sections is None or not os.path.isfile(path):
+        setup_patch.writeTextAtomically(path, json.dumps(data, indent=4, ensure_ascii=False))
+        return
+    with open(path, encoding='utf-8') as setupFile:
+        text = setupFile.read()
+    onDisk = json.loads(text)
+    if not isinstance(onDisk, dict):
+        raise ValueError(f'{path} does not hold a setup (a JSON object)')
+    before = json.dumps(onDisk)
+    for section in sections:
+        _copyPart(data, onDisk, (section,) if isinstance(section, str) else tuple(section))
+    if json.dumps(onDisk) != before:
+        setup_patch.writeTextAtomically(
+            path,
+            json.dumps(onDisk, indent=setup_patch._indentOf(text), ensure_ascii=False)
+            + ('\n' if text.endswith('\n') else ''),
+        )
+
+
+def _plainJson(data):
+    """``data`` as JSON reads it back; numpy numbers (a laser value a
+    script set as ``np.int64``) become plain numbers. Raises before any
+    file is opened when something cannot be written."""
+    def plain(value):
+        if isinstance(value, np.generic):
+            return value.item()
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+    return json.loads(json.dumps(data, default=plain))
+
+
+_MISSING = object()
+
+
+def _copyPart(source, target, keys):
+    """Set the part ``keys`` of ``target`` (the file) to that of ``source``
+    (the typed setup); a part ``source`` does not have is removed. A section
+    the file does not have as an object is taken whole from ``source``."""
+    for depth, key in enumerate(keys):
+        value = source.get(key, _MISSING) if isinstance(source, dict) else _MISSING
+        last = depth == len(keys) - 1
+        if not last and not isinstance(target.get(key), dict):
+            if value is not _MISSING:
+                target[key] = value
+            return
+        if last:
+            if value is _MISSING:
+                target.pop(key, None)
+            else:
+                target[key] = value
+            return
+        source, target = value, target[key]
 
 
 def loadOptions():

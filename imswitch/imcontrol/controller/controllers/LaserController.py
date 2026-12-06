@@ -780,7 +780,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         )
         preset = self.makePreset(context=sourceContext)
         self._writePresetDefinition(name, preset, targetContext)
-        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                      sections=['laserPresets'])
         if select:
             if self._isSeparatedPowerMode() and sourceContext is LaserPowerContext.SCAN:
                 for laserName, info in preset.items():
@@ -803,7 +804,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         for presetContext in (LaserPowerContext.LIVE, LaserPowerContext.SCAN):
             if self._selectedPresetByContext.get(presetContext) == name:
                 self._selectedPresetByContext[presetContext] = None
-        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                      sections=['laserPresets'])
         self._emitLaserPresetListChanged(context)
         self._refreshPresetControls()
         return True
@@ -826,7 +828,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         for presetContext in (LaserPowerContext.LIVE, LaserPowerContext.SCAN):
             if self._selectedPresetByContext.get(presetContext) == oldName:
                 self._selectedPresetByContext[presetContext] = newName
-        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                      sections=['laserPresets'])
         self._emitLaserPresetListChanged(context)
         self._refreshPresetControls()
         return True

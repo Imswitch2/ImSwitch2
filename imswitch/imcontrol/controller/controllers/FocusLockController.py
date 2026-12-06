@@ -955,7 +955,9 @@ class FocusLockController(ImConWidgetController):
         )
         try:
             configfiletools.saveSetupInfo(
-                configfiletools.loadOptions()[0], self._setupInfo
+                configfiletools.loadOptions()[0], self._setupInfo,
+                sections=[('focusLock', key) for key in
+                          ('frameCropx', 'frameCropy', 'frameCropw', 'frameCroph')],
             )
         except Exception:
             self._logger.error(
