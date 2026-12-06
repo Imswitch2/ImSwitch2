@@ -45,6 +45,19 @@ import sys
 # replacement, and a frozen build needs it on every platform.
 multiprocessing.freeze_support()
 
+# An executable built without a console window (the Config Studio on Windows)
+# starts with no stdout and stderr at all, and the first print or traceback
+# would take it down.  Give it somewhere to write: the file named by
+# IMSWITCH_BUNDLE_OUTPUT (the build's self-test reads its report from there),
+# or nowhere.
+if sys.stdout is None or sys.stderr is None:
+    _sink = open(os.environ.get('IMSWITCH_BUNDLE_OUTPUT') or os.devnull, 'w',
+                 encoding='utf-8', errors='replace', buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _sink
+    if sys.stderr is None:
+        sys.stderr = _sink
+
 os.environ['IMSWITCH_IS_BUNDLE'] = '1'
 
 import imswitch  # noqa: E402  (must follow the env var)

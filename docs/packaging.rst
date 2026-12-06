@@ -195,7 +195,8 @@ Outputs:
 Building on macOS
 =================
 
-Requirements: macOS 11+ and Python 3.12 (3.11 at the least; see `Python
+Requirements: macOS 14+ (what the NumPy and SciPy wheels for Apple Silicon
+need; the applications state it, so an older Mac says so instead of crashing) and Python 3.12 (3.11 at the least; see `Python
 version`_).  Nothing else -- the image is built
 with ``hdiutil`` from the base system.  Installing ``create-dmg``
 (``brew install create-dmg``) is optional and only buys a laid-out window with
@@ -268,7 +269,8 @@ installed:
 ``IMSWITCH_BUNDLE_CONSOLE=0`` builds without a console window on Windows.  The
 default keeps it, because "read me the last line in the black window" is a
 workable remote support step for a rig, and ImSwitch2 logs hardware faults
-there.
+there.  The Config Studio executable never has one: it is an editor and drives
+no hardware.
 
 .. note::
 

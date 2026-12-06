@@ -107,7 +107,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$VERSION</string>
     <key>CFBundleVersion</key><string>$VERSION</string>
-    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
     <!-- The launcher exits as soon as ImSwitch2 is started: no Dock icon of
          its own that bounces and disappears. The running window is
          ImSwitch2.app's process. -->

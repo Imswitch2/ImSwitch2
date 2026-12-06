@@ -150,6 +150,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **The packaged applications state macOS 14 as their minimum** (it was 11): the NumPy and SciPy builds inside need it, and an older Mac now says so instead of crashing at start. On Windows the Config Studio no longer opens a black log window behind it; ImSwitch2 and ImProcess keep theirs.
 - **The macOS app starts on the newest macOS again.** The bundles were built with Python 3.10, whose newest SciPy (1.15) has a ``_spropack`` extension the newest macOS loader refuses, so the app failed at start. The bundles are now built with **Python 3.12** and SciPy 1.16 or later, which the bundle self-test checks; on Python 3.11 and later a pip install requires ``scipy>=1.16`` too. Python 3.10 stays supported for pip installs, and CI now also tests on 3.12.
 - **ImProcess: the multidata button no longer sits alone in half a row.** With a reconstructor that only passes data on (View only), *Reconstruct current* is hidden and *Load multidata* was left in the right half of its row, opening a menu with a single entry. The button that is left now takes the whole row, is as tall as the buttons around it, and does its one action on a click.
 - **ImProcess panels no longer overwrite what you typed or keep another file's

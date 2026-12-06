@@ -247,10 +247,12 @@ pyz = PYZ(a.pure)  # noqa: F821
 # this one in their mode (release/macos/make_launcher_app.sh).
 _DATA = PROJECT_ROOT / 'imswitch' / '_data'
 APPLICATIONS = [
-    # (executable name, Windows icon)
-    (APP_NAME, _DATA / 'icon.ico'),
-    (f'{APP_NAME}-ImProcess', _DATA / 'improcess_icon.ico'),
-    (f'{APP_NAME}-ConfigStudio', _DATA / 'config_editor_icon.ico'),
+    # (executable name, Windows icon, console window)
+    (APP_NAME, _DATA / 'icon.ico', CONSOLE),
+    (f'{APP_NAME}-ImProcess', _DATA / 'improcess_icon.ico', CONSOLE),
+    # The Config Studio is an editor: it drives no hardware, so there is no
+    # log worth a second window.
+    (f'{APP_NAME}-ConfigStudio', _DATA / 'config_editor_icon.ico', False),
 ]
 if IS_MACOS:
     APPLICATIONS = APPLICATIONS[:1]
@@ -267,9 +269,9 @@ executables = [
         bootloader_ignore_signals=False,
         strip=False,
         upx=False,
-        console=CONSOLE,
+        console=console,
     )
-    for name, icon in APPLICATIONS
+    for name, icon, console in APPLICATIONS
 ]
 
 coll = COLLECT(  # noqa: F821
@@ -300,7 +302,7 @@ if IS_MACOS:
             'CFBundleVersion': VERSION,
             'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True,
-            'LSMinimumSystemVersion': '11.0',
+            'LSMinimumSystemVersion': '14.0',
             # Suppresses "Python" in the menu bar and the dock.
             'CFBundleName': APP_NAME,
             'CFBundleDisplayName': APP_NAME,

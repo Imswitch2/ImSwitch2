@@ -99,7 +99,14 @@ jobs:
           if [ "$RUNNER_OS" == "Windows" ]; then
             ./dist/ImSwitch2/ImSwitch2.exe --bundle-selftest --expect-mode imswitch
             ./dist/ImSwitch2/ImSwitch2-ImProcess.exe --bundle-selftest --expect-mode improcess
-            ./dist/ImSwitch2/ImSwitch2-ConfigStudio.exe --bundle-selftest --expect-mode config-studio
+            # No console window: it has no stdout unless one is handed to it,
+            # and then writes its report to the file named here.
+            IMSWITCH_BUNDLE_OUTPUT="$PWD/selftest-configstudio-file.txt" \
+              ./dist/ImSwitch2/ImSwitch2-ConfigStudio.exe --bundle-selftest --expect-mode config-studio \
+              > selftest-configstudio-std.txt 2>&1 || status=$?
+            cat selftest-configstudio-*.txt
+            test "${status:-0}" = 0
+            cat selftest-configstudio-*.txt | grep -q 'ok    launch mode'
           else
             ./dist/ImSwitch2/ImSwitch2 --bundle-selftest --expect-mode imswitch
           fi

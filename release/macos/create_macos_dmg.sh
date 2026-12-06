@@ -10,7 +10,7 @@
 #   bash release/macos/create_macos_dmg.sh
 #
 # Requirements:
-#   * macOS 11+.  The build is not universal: it produces a bundle for the
+#   * macOS 14+.  The build is not universal: it produces a bundle for the
 #     architecture of the machine that builds it.
 #   * Python 3.12, the version the release bundles are built with (3.11 at
 #     the least: SciPy >= 1.16, which current macOS needs, has no wheels for
