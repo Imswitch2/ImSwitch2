@@ -4877,9 +4877,11 @@ def test_tiff_writer_finalize_failure_aborts_partial_output(tmp_path):
     assert not partial_path.exists()
 
 
-def test_finalize_failure_emits_failure_without_success_and_removes_output(
+def test_finalize_failure_emits_failure_without_success_and_keeps_output(
         qtbot, tmp_path):
-    """RecordingManager publishes only failure after writer finalization fails."""
+    """RecordingManager publishes only failure after writer finalization
+    fails, and the file holding the frame written is left in place, not
+    removed."""
     class _ImmediateDetector:
         shape = (2, 2)
         dtype = np.dtype(np.uint16)
@@ -4972,11 +4974,12 @@ def test_finalize_failure_emits_failure_without_success_and_removes_output(
     storer = _FinalizeFailingStorer.instances[-1]
     assert len(failures) == 1
     assert failures[0][1] == generation
-    assert 'partial output was aborted' in failures[0][0]
+    assert 'finalize failed' in failures[0][0]
+    assert 'were kept in' in failures[0][0]
     assert successes == []
     assert legacySuccesses == []
-    assert storer.aborted is True
-    assert all(not os.path.exists(path) for path in storer.paths)
+    assert storer.aborted is False
+    assert storer.paths and all(os.path.exists(path) for path in storer.paths)
 
 
 def test_hdf5storer_abort_removes_partial_file(tmp_path):

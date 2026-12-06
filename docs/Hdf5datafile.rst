@@ -249,6 +249,9 @@ acquisition itself:
   and ``actual_frames``; ``planned_partitions`` and ``actual_partitions``
 * ``completion_outcome``: ``complete``, or ``stopped_early`` when fewer
   frames were written than planned — a recording stopped before its end
+* ``stop_reason``: present when the recording ended before its end for a
+  reason other than Stop — a write error such as a full disk, a stalled
+  detector, a changed ROI or binning — and says which
 * ``discarded_frames``: frames the detector delivered beyond the plan
   (a free-running camera, extra trigger pulses) that were not written
 * ``num_timepoints``, ``lapse_index``, ``single_lapse_file`` and, where
@@ -268,9 +271,18 @@ acquisition itself:
 A detector that delivered no frame at all leaves a file or store without
 ``data``; its root then carries ``recording:detector_name``,
 ``recording:completion_outcome = "stopped_early"`` and
-``recording:actual_frames = 0``.  A recording that *fails*, rather than
-being stopped, has its partial file removed — except a single-lapse file
-that already holds earlier timepoints.
+``recording:actual_frames = 0``.
+
+A recording that *fails* after frames were written (a write error such as a
+full disk, a stalled detector, a failed finalisation) keeps its file: what
+was written is finalised, marked ``stopped_early`` with a
+``recording:stop_reason`` naming the failure, and the failure message says
+where the file is.  The recording is still reported as failed.  If even that
+finalisation fails, the file is closed and left as written (for HDF5 with
+``frames_committed`` and ``stream_complete`` set, so a reader sees the frames
+written).  A recording that fails before writing any frame leaves no file.
+In a single-lapse file the timepoints recorded before a failing one are
+never removed.
 
 When the recording was started with an acquisition layout (scan
 recordings, when the scan panel supplies one), ``data`` also carries

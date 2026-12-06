@@ -208,7 +208,12 @@ frame intervals if that is longer (a camera with a 30 s exposure, say), is
 treated as stalled and the recording fails.  A recording that ends early is
 marked ``stopped_early`` in its ``recording:completion_outcome`` attribute
 rather than ``complete``, and frames a detector delivered beyond the planned
-count are counted in ``recording:discarded_frames``.
+count are counted in ``recording:discarded_frames``.  A recording that fails
+after writing frames -- a stalled detector, a full disk, any other write
+error -- is reported as failed but keeps its file: the frames written are
+kept, marked ``stopped_early`` with a ``recording:stop_reason`` saying why,
+and the failure message names the file.  Only a recording that fails before
+writing a single frame leaves no file.
 
 
 .. _session-notes:
