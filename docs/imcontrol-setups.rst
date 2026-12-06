@@ -47,9 +47,10 @@ hardware-free point-scanning microscope (one mock camera, one simulated APD,
 the SimplePointScan panel).  To switch later, use **Hardware → Pick hardware
 setup…** in the menu bar.
 
-.. image:: ./images/setup-picker.png
+.. image:: ./images/auto/setup-picker.png
    :alt: The dialog that asks which hardware setup file to load
    :align: center
+   :width: 364px
 
 The choice is stored as ``setupFileName`` in
 ``ImSwitchConfig/config/imcontrol_options.json``, relative to the setup
@@ -144,7 +145,7 @@ which keeps the centre and the most room:
        (Focus Lock, Autofocus).
    * - Right column
      - The workflow panels as tabs: Recording, Scan, Timelapse, Smart
-       Pipeline, Tiling, Script Runner, Watcher, Rotation Scan and the
+       Pipeline, Tiling, Script Runner, File Watcher, Rotation Scan and the
        TriggerScope panels; under them the Lifetime plots; then Viewer Tools
        and Line Profile; then the analysis and smart-microscopy tools
        (etSTED, alignment, uLenses, FFT, Live Recon, Bead Rec, Setup Modes,

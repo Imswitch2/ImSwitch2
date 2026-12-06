@@ -80,7 +80,7 @@ _FALLBACK_STANDARDS = {
 
 # Panel commands that have their own artwork in addition to the toolbar actions.
 _PANEL_SYMBOLS = {
-    "append-table", "detach-slice", "measure-dx", "measure-results", "measure-roi",
+    "add-to-data-list", "append-table", "detach-slice", "measure-dx", "measure-results", "measure-roi",
     "measure-stack", "overlay-curves", "reconstruct", "reconstruct-batch", "register",
     "update-placement",
 }
