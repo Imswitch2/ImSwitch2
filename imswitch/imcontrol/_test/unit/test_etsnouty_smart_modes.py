@@ -336,7 +336,7 @@ def test_the_slow_scan_can_be_a_scan_panels_program():
     assert controller.runSlowScan() is True
 
     assert controller._commChannel.asked == ['Scan']
-    assert controller._commChannel.sigRunScanTriggerScopePLSRMulticolor.emitted == []
+    assert controller._commChannel.scanWorkflow.plsr_runs == 0
     [(recalculate, nonFinal, event)] = panel.runs
     assert (recalculate, nonFinal) == (True, False)
     event = json.loads(event)
@@ -381,7 +381,7 @@ def test_the_routine_stays_the_default_and_the_panels_are_offered():
     controller._widget.getSlowScanSource = lambda: etsnouty_module.SLOW_SCAN_ROUTINE
     assert controller._slowScanSourceKey() is None
     assert controller.runSlowScan() is True
-    assert controller._commChannel.sigRunScanTriggerScopePLSRMulticolor.emitted == [()]
+    assert controller._commChannel.scanWorkflow.plsr_runs == 1
 
 
 def test_run_slow_scan_does_not_trigger_scan_when_event_mode_fails():
