@@ -135,8 +135,9 @@ class BetaScanDesigner(ScanDesigner):
         # with one or two scanning stages sends fewer than the three
         # fast/middle/slow slots built below. The missing slots become virtual
         # zero-length axes: they keep the slot arithmetic unchanged and never
-        # emit a signal. The step of 1 mirrors the controller's placeholder
-        # for parked positioners (ScanControllerPointScan.getParameters).
+        # emit a signal. The step of 1 mirrors the placeholder the scan
+        # parameters give a parked positioner (scan_parameters.py, non-scan
+        # axes).
         devices = list(parameterDict['target_device'])
         nDevices = len(devices)
         if not 1 <= nDevices <= 3:

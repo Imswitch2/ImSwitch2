@@ -55,23 +55,22 @@ with ``EXTENDED = True``, sign-off log ``docs/setup-validation/etsted.md``).
 Scanning and galvo modernization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-This is red-zone work. Open issues include the detector-sync offset
-(``phase_delay`` is applied on the detector side by the APD and PMT managers
-but not to the ``line_clock`` the TimeTagger follows), the linestep
-``line_clock`` count, and galvo trajectory magic numbers.  These must be
+This is red-zone work. Open issues include the Time Tagger's line steps
+(below) and galvo trajectory magic numbers.  (The detector-sync offset is
+gone: the NI-DAQ plays every digital line, the line and frame clocks the
+Time Tagger follows included, later by the scan's phase delay.)  These must be
 addressed with narrow no-hardware tests first and physical hardware
 verification before enabling behavior changes.
 
-The linestep count: ``__generate_all_clocks`` tiles ``line_clock`` for the
-physical number of lines, but an Advanced scan with more than one line step
-has that many line periods per line, so the clock has too few edges.  Until
-it is fixed, ``SwabianTimeTaggerManager`` refuses such scans with an error
-naming this item.  The card-side half of the detector-sync fix is in place:
-``lineClockDelayPs`` (positive starts the pixel-marker pattern later, for an
-early clock; negative sets an input delay on the card, for a late one) and
-``pixelPatternOffsetPs``, so that the frame edge leads pixel 0; tutorial
-``timetagger/09`` measures the delay from the FLIM-versus-APD shift.  Fixing
-the clock count lifts the refusal.
+Line steps and the Time Tagger: the TTL designer emits one ``line_clock``
+edge per line step (``Ny*S`` for ``S`` line steps), but the FLIM image has no
+line-step axis yet, so ``SwabianTimeTaggerManager`` refuses a scan with more
+than one line step.  The card-side half of the detector-sync fix is in
+place: ``timeTagger.lineClockDelayPs`` (what remains after the scan's phase
+delay, such as a long cable; positive starts the pixel-marker pattern later,
+negative sets an input delay on the card) and ``pixelPatternOffsetPs``, so
+that the frame edge leads pixel 0; tutorial ``timetagger/09`` measures the
+delay from the FLIM-versus-APD shift.
 
 Two related ``GalvoScanDesigner`` defects were measured on 2026-09-25, by
 comparing the generated waveform at each pixel's read time with the nominal
@@ -136,7 +135,7 @@ Open work
 Carried over from the migration roadmap; each is a candidate, not a
 commitment.
 
-* **Scanning.** Detector sync and the linestep ``line_clock`` count (above);
+* **Scanning.** A line-step axis in the FLIM image (above);
   a jerk-limited raster in place of the fixed acceleration points
   (``test_galvo_jerk_limit.py`` is skipped: it was written against an API
   that does not exist); galvo position-feedback pixel binning, a sinusoidal
