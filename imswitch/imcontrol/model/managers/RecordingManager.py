@@ -3,6 +3,7 @@ import json
 import math
 import os
 import shutil
+import sys
 import time
 import threading
 import queue
@@ -631,6 +632,15 @@ class Storer(abc.ABC):
         """
         raise NotImplementedError
 
+    def closePartialStream(self, currentFrames: Dict[str, int]) -> None:
+        """Close a failed stream's handles and leave its output on disk.
+
+        The fallback when a recording failed after frames were written and
+        finalizing what it holds failed too: what is on disk is still worth
+        more to the user than nothing, so it is closed, never removed.
+        Best-effort; failures are logged, not raised.
+        """
+
     @staticmethod
     def _group_metadata_by_category(attrs: Dict[str, str]) -> Dict[str, Dict[str, str]]:
         """Group flat metadata by category prefix.
@@ -1084,14 +1094,24 @@ class ZarrStorer(Storer):
             stream.resize((start + len(rows), *shape))
             stream[start:start + len(rows), ...] = rows
 
+    def closePartialStream(self, currentFrames):
+        for store in getattr(self, '_stores', {}).values():
+            try:
+                self._close_store(store)
+            except Exception as e:
+                logger.warning(f'Zarr: failed to close the store of a failed recording: {e}')
+
     def finalizeStream(self, currentFrames: Dict[str, int], filePaths: Dict[str, str],
                        recordingManager, saveMode: 'SaveMode') -> None:
         """Close Zarr stores and emit memory-recording signals when applicable."""
         finalized_attrs = self._finalize_recording_attrs(currentFrames)
         for detectorName, dataset in self._datasets.items():
             dataset.attrs['writing'] = False
-            if currentFrames[detectorName] < 1:
-                dataset.resize((0, *dataset.shape[1:]))
+            # Empty, or longer than what was committed: a write that failed
+            # had already grown the array.
+            committed = int(max(0, currentFrames[detectorName]))
+            if dataset.shape[0] > committed:
+                dataset.resize((committed, *dataset.shape[1:]))
             dataset.attrs['recording:frames_committed'] = int(
                 max(0, currentFrames.get(detectorName, 0))
             )
@@ -1657,9 +1677,11 @@ class HDF5Storer(Storer):
         # same h5py.File; closing inside this loop invalidates later datasets.
         for detectorName, dataset in self._datasets.items():
             file = self._files[detectorName]
-            # Remove empty datasets (if no frames captured)
-            if dataset is not None and currentFrames[detectorName] < 1:
-                dataset.resize(0, axis=0)
+            # Remove empty datasets (if no frames captured), and frames past
+            # the committed ones that a failed write had already grown.
+            committedFrames = int(max(0, currentFrames[detectorName]))
+            if dataset is not None and dataset.shape[0] > committedFrames:
+                dataset.resize(committedFrames, axis=0)
 
             # Final barrier + completion marker, written while the SWMR handle
             # is still open so a live SWMR reader (which never sees the
@@ -1825,6 +1847,34 @@ class HDF5Storer(Storer):
                     f'Recording for {detectorName!r} finalized with no frames; '
                     f'the file holds no image and is marked stopped_early.'
                 )
+
+    def closePartialStream(self, currentFrames):
+        """Close the files of a failed stream, keeping them readable: the
+        committed-frames barrier and the end-of-stream marker are written
+        first, so a reader sees the frames written and no recording still in
+        progress."""
+        for detectorName in getattr(self, '_datasets', {}):
+            try:
+                committed = self._committedDatasets.get(detectorName)
+                if committed is not None:
+                    committed[0] = int(max(0, currentFrames.get(detectorName, 0)))
+                complete = self._completeDatasets.get(detectorName)
+                if complete is not None:
+                    complete[0] = 1
+            except Exception as e:
+                logger.warning(
+                    f'HDF5: could not mark the end of the failed stream of '
+                    f'{detectorName!r}: {e}'
+                )
+        processed = set()
+        for file in getattr(self, '_files', {}).values():
+            if id(file) in processed:
+                continue
+            processed.add(id(file))
+            try:
+                file.close()
+            except Exception as e:
+                logger.warning(f'HDF5: failed to close the file of a failed recording: {e}')
 
     def abortStream(self, filePaths, fileDests, saveMode):
         """Close HDF5 files and remove this session's partial output.
@@ -2030,13 +2080,22 @@ class TiffStorer(Storer):
                 attrs = self._attrs.setdefault(detectorName, {})
                 attrs.update(auxiliary['attrs'])
                 self.__dict__.setdefault('_auxiliary', {})[detectorName] = auxiliary
-        self._spatial[detectorName] = tuple(
-            int(s) for s in frames.shape[1:]
-        )
+        frameShape = tuple(int(s) for s in frames.shape[1:])
+        if self._spatial.setdefault(detectorName, frameShape) != frameShape:
+            # As HDF5/Zarr: one frame shape per file. Appended, the frames
+            # would start a second series the OME-XML cannot describe.
+            raise ValueError(
+                f'TIFF recording of {detectorName!r} holds frames of shape '
+                f'{self._spatial[detectorName]}, not {frameShape}'
+            )
         tw = self._writers[detectorName]
+        written = self.__dict__.setdefault('_framesWritten', {})
         # One contiguous (N,Y,X) series: write each 2D plane appended in place.
         for frame in frames:
             tw.write(frame, contiguous=True)
+            # Counted per frame: after a failed write, the frames of its batch
+            # already in the file are described too.
+            written[detectorName] = written.get(detectorName, 0) + 1
 
     def writeFrameAuxiliary(self, detectorName, carried):
         """Keep what travelled with the frames just written, for the
@@ -2050,6 +2109,11 @@ class TiffStorer(Storer):
 
     def finalizeStream(self, currentFrames, filePaths, recordingManager, saveMode):
         """Close writers, then embed OME-XML now that the frame count is known."""
+        # The frames in the file. The same as the writer's count, except after
+        # a failed write, which can leave part of its batch in the file.
+        currentFrames = {
+            **currentFrames, **(self.__dict__.get('_framesWritten') or {})
+        }
         self._finalize_recording_attrs(currentFrames)
         errors = []
         for detectorName, tw in getattr(self, '_writers', {}).items():
@@ -2127,6 +2191,13 @@ class TiffStorer(Storer):
             stored_shape=stored_shape,
             frame_axis_stored=n_frames > 1,
         )
+
+    def closePartialStream(self, currentFrames):
+        for tw in getattr(self, '_writers', {}).values():
+            try:
+                tw.close()
+            except Exception as e:
+                logger.warning(f'TIFF: failed to close the file of a failed recording: {e}')
 
     def abortStream(self, filePaths, fileDests, saveMode):
         """Close any open writers and delete the partial file(s)."""
@@ -3448,6 +3519,11 @@ class WriterThread(threading.Thread):
         self._discardedFrames: Dict[str, int] = {}
         # Why the producer ended the recording before its end, if it did.
         self._stoppedEarlyReason = None
+        # Set by stopAfterFailure(): the recording failed, and what it wrote
+        # is kept as stopped early (or removed when it wrote nothing).
+        self._failureStop = False
+        # The paths of a failed recording's output kept on disk, once kept.
+        self._keptPartialOutput = None
         
         # Handshake for openStream completion (success or exception)
         self._opened_event = threading.Event()
@@ -3482,6 +3558,67 @@ class WriterThread(threading.Thread):
             )
         finally:
             self._stream_cleanup_done.set()
+
+    def _keepOrAbortPartialStream(self, reason):
+        """After a failure, keep what the recording wrote, marked as stopped
+        early with ``reason``; remove the output only when nothing was written.
+
+        A truncated recording is worth more than none. Its failure is still
+        reported; the file says where it stops and why. A user abort that
+        raced in, or a RAM recording, is discarded as before.
+        """
+        if self._stream_cleanup_done.is_set():
+            return
+        if (self._abort_event.is_set()
+                or self._saveMode not in (SaveMode.Disk, SaveMode.DiskAndRAM)
+                or not any(self._currentFrames.values())):
+            self._abort_partial_stream()
+            return
+        paths = sorted({
+            path for path in self._filePaths.values() if isinstance(path, str)
+        })
+        try:
+            noteStopped = getattr(self._storer, 'noteStoppedEarly', None)
+            if callable(noteStopped):
+                noteStopped(reason)
+            self._phase = 'finalizing'
+            self._storer.finalizeStream(
+                self._currentFrames,
+                self._filePaths,
+                self._recordingManager,
+                self._saveMode,
+            )
+            logger.warning(
+                f'The recording failed after {dict(self._currentFrames)} '
+                f'frames were written. They are kept in {", ".join(paths)}, '
+                f'marked as stopped early: {reason}'
+            )
+        except Exception as finalizeError:
+            # Left as written rather than removed: whatever it holds is the
+            # user's to recover.
+            logger.error(
+                f'Could not finalize the partial recording in '
+                f'{", ".join(paths)} ({finalizeError}); the file(s) are left '
+                f'in place as written, without the stopped-early mark.',
+                exc_info=True,
+            )
+            closePartial = getattr(self._storer, 'closePartialStream', None)
+            if callable(closePartial):
+                try:
+                    closePartial(dict(self._currentFrames))
+                except Exception as closeError:
+                    logger.error(
+                        f'Could not close the partial recording: {closeError}',
+                        exc_info=True,
+                    )
+        finally:
+            self._keptPartialOutput = paths
+            self._stream_cleanup_done.set()
+
+    @property
+    def keptPartialOutput(self):
+        """The paths of a failed recording's output kept on disk, or None."""
+        return self._keptPartialOutput
 
     def _raise_if_failed(self):
         if self._open_exception is not None:
@@ -3698,6 +3835,12 @@ class WriterThread(threading.Thread):
                         self._stream_cleanup_done.set()
                     else:
                         self._flush_all_batches()
+                        if (self._failureStop
+                                and not any(self._currentFrames.values())):
+                            # The recording failed before a frame was
+                            # written: there is nothing to keep.
+                            self._abort_partial_stream()
+                            break
                         payloadInfo = {
                             detectorName: self._storer.streamPayloadInfo(
                                 detectorName, self._currentFrames
@@ -3707,11 +3850,10 @@ class WriterThread(threading.Thread):
                             for detectorName in self._detectorNames
                         }
                         finalLocators = self._final_payload_locators(payloadInfo)
-                        # finish() can time out while a slow backend is
-                        # flushing, after which the owner escalates to
-                        # abort(). Re-check at both blocking boundaries so a
+                        # A user abort can arrive while a slow backend is
+                        # flushing. Re-check at both blocking boundaries so a
                         # late abort cannot leave a finalized file behind
-                        # while the session reports failure/partial cleanup.
+                        # while the session reports it discarded.
                         if self._abort_event.is_set():
                             self._storer.abortStream(
                                 self._filePaths,
@@ -3742,6 +3884,11 @@ class WriterThread(threading.Thread):
                                     self._fileDests,
                                     self._saveMode,
                                 )
+                            elif self._failureStop:
+                                self._keptPartialOutput = sorted({
+                                    path for path in self._filePaths.values()
+                                    if isinstance(path, str)
+                                })
                             elif self._recordingManager is not None:
                                 self._recordingManager.registerPayloadLocators(
                                     self._recordingGeneration,
@@ -3780,10 +3927,18 @@ class WriterThread(threading.Thread):
             # thread never blocks forever on a full queue.
             logger.exception(f"WriterThread failed during write loop: {e}")
             self._write_exception = e
-            # A write/finalize failure is not a successful recording. Remove
-            # the partial stream in this writer thread so callers cannot
-            # mistake a truncated output for a completed acquisition.
-            self._abort_partial_stream()
+            # A write/finalize failure is not a successful recording, and is
+            # reported as a failure. What was written before it is kept,
+            # marked as stopped early with the reason, so it cannot pass for
+            # a completed acquisition; a stream with nothing written is
+            # removed.
+            step = (
+                'Finalizing' if self._phase == 'finalizing' else 'Writing'
+            )
+            self._keepOrAbortPartialStream(
+                f'{step} the recording failed ({type(e).__name__}: {e}); '
+                f'the recording stopped there.'
+            )
     
     def _flush_batch(self, detectorName):
         """Flush accumulated frames for a detector to disk."""
@@ -3953,6 +4108,20 @@ class WriterThread(threading.Thread):
         """The producer ended the recording early; the files say why."""
         self._stoppedEarlyReason = str(reason)
 
+    def stopAfterFailure(self, reason: str) -> None:
+        """End a recording that failed outside the writer (a stalled detector).
+
+        The frames received are written and finalized, marked as stopped
+        early with ``reason``, and kept; a recording that wrote nothing is
+        removed. A RAM recording is discarded, as by abort().
+        """
+        if self._saveMode not in (SaveMode.Disk, SaveMode.DiskAndRAM):
+            self._request_stop(abort=True)
+            return
+        self._stoppedEarlyReason = str(reason)
+        self._failureStop = True
+        self._request_stop(abort=False)
+
     def finish(self):
         """Signal end of recording and wait for writer thread to complete.
         
@@ -4060,6 +4229,36 @@ class WriterThread(threading.Thread):
                     'waiting for it to finish rather than discarding the '
                     'recording.'
                 )
+
+
+def _describeFailure(error) -> str:
+    """``error`` in plain words, with its type unless it is a plain
+    RuntimeError, whose message already says what happened."""
+    if type(error) is RuntimeError:
+        return str(error) or 'RuntimeError'
+    return f'{type(error).__name__}: {error}'
+
+
+def _keptOutputNote(writerThread):
+    """What a failed recording kept on disk, for its failure message; None
+    when it kept nothing."""
+    kept = writerThread.keptPartialOutput
+    if kept:
+        return (
+            f'The frames written before the failure were kept in '
+            f'{", ".join(kept)}, marked as stopped early.'
+        )
+    if writerThread.is_alive() and not writerThread._abort_event.is_set():
+        paths = sorted({
+            path for path in writerThread._filePaths.values()
+            if isinstance(path, str)
+        })
+        if paths and writerThread._saveMode in (SaveMode.Disk, SaveMode.DiskAndRAM):
+            return (
+                f'The file(s) are left in place at {", ".join(paths)}; the '
+                f'writer may still be completing them.'
+            )
+    return None
 
 
 class RecordingWorker(Worker):
@@ -4881,17 +5080,28 @@ class RecordingWorker(Worker):
                         exc_info=True,
                     )
             
-            # Tear down the writer thread. On abort, discard partial output;
-            # otherwise drain the queue and finalize. Both enqueue a sentinel and
-            # join, so finalize/abortStream completes before _record returns.
+            # Tear down the writer thread. On a user abort, discard partial
+            # output; after a failure, keep what was written, marked as
+            # stopped early; otherwise drain the queue and finalize. All
+            # enqueue a sentinel and join, so finalize/abortStream completes
+            # before _record returns.
+            userAbort = self.__recordingManager.aborting
+            # What ended the recording, when something failed.
+            failure = sys.exc_info()[1] or (
+                cleanupErrors[0] if cleanupErrors else None
+            )
             aborting = (
-                self.__recordingManager.aborting
+                userAbort
                 or not recordingSucceeded
                 or bool(cleanupErrors)
             )
             try:
-                if aborting:
+                if aborting and (userAbort or failure is None):
                     writerThread.abort()
+                elif aborting:
+                    writerThread.stopAfterFailure(
+                        f'The recording failed: {_describeFailure(failure)}'
+                    )
                 else:
                     writerThread.noteDiscardedFrames(
                         discardedFrames,
@@ -4906,15 +5116,15 @@ class RecordingWorker(Worker):
                     exc_info=True,
                 )
                 if not aborting:
-                    try:
-                        writerThread.abort()
-                    except Exception as abortError:
-                        cleanupErrors.append(abortError)
-                        self.__logger.error(
-                            f'Failed to abort writer after finalization '
-                            f'failure: {abortError}',
-                            exc_info=True,
-                        )
+                    # The writer stalled while draining, or failed while
+                    # finalizing (it then kept what it wrote itself). Not
+                    # aborted: that would delete the frames written. A
+                    # writer still busy finalizes them when it gets there,
+                    # marked as stopped early.
+                    writerThread.noteStoppedEarly(
+                        f'The recording writer did not finish: '
+                        f'{_describeFailure(error)}'
+                    )
                 aborting = True
             finally:
                 self._clearWriterReferenceIfStopped(writerThread)
@@ -4939,6 +5149,14 @@ class RecordingWorker(Worker):
                     self.recordingGeneration,
                     emitLegacy=emitLegacy,
                 )
+            kept = None if userAbort else _keptOutputNote(writerThread)
+            if kept is not None:
+                # Still a failure, and the user is told where the frames
+                # written before it are.
+                cause = failure or cleanupErrors[0]
+                keptError = RuntimeError(f'{_describeFailure(cause)} {kept}')
+                keptError.failureKind = getattr(cause, 'failureKind', None)
+                raise keptError from cause
             if cleanupErrors:
                 raise RuntimeError(
                     'Recording cleanup failed; partial output was aborted'
