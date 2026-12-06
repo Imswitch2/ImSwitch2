@@ -17,6 +17,8 @@ class ModuleCommunicationChannel(SignalInterface):
     sigStopScriptRun = Signal(str)  # (requestId)
     sigScriptRunStarted = Signal(object)  # (ScriptRunResult)
     sigScriptRunFinished = Signal(object)  # (ScriptRunResult)
+    #: A script run has ended; True if it ran to completion (not cancelled or failed).
+    sigScriptRunEnded = Signal(bool)  # (succeeded)
     sigLiveReconResult = Signal(str, object, object)  # (name, image, scale)
     #: A ``ProcessingResult`` made outside ImProcess -- ImControl's live
     #: reconstruction tool sends the one it holds -- offered to ImProcess's

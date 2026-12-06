@@ -2,7 +2,7 @@ import os
 
 from imswitch.imcommon.model import dirtools
 from imswitch.imscripting.model import (
-    ScriptExecutor, ScriptStore, ScriptEntry, ScriptRunResult, cellAt,
+    ScriptExecutor, ScriptStore, ScriptEntry, ScriptRunResult, ScriptRunStatus, cellAt,
 )
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
 from imswitch.imscripting.model.ScriptStore import editorText
@@ -252,6 +252,9 @@ class EditorController(ImScrWidgetController):
         # connection dropped the result silently).
         self._moduleCommChannel.sigExecutionFinished.emit()
         self._moduleCommChannel.sigScriptRunFinished.emit(result)
+        self._moduleCommChannel.sigScriptRunEnded.emit(
+            result.status == ScriptRunStatus.SUCCEEDED
+        )
 
     def closeEvent(self):
         """ Module close: stop a running script with a bound. The application
