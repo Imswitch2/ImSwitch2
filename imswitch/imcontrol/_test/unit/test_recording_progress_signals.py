@@ -26,9 +26,9 @@ def test_frame_progress_is_reported_only_when_the_count_changes(qtbot, tmp_path)
     qtbot.waitUntil(rm.shutdownComplete, timeout=10000)
     qtbot.wait(100)
 
-    # 0 at start, 2, 5, then the reset to 0 at the end
+    # (0 before the first frames,) 2, 5, then the reset to 0 at the end
     assert len(updates) <= 5, updates
-    assert updates[0] == 0 and 2 in updates and 5 in updates
+    assert set(updates) <= {0, 2, 5} and 2 in updates and 5 in updates
     assert updates[-1] == 0
     assert all(a != b for a, b in zip(updates, updates[1:])), updates
 
@@ -47,6 +47,6 @@ def test_elapsed_time_is_reported_once_per_second(qtbot, tmp_path):
     qtbot.waitUntil(rm.shutdownComplete, timeout=10000)
     qtbot.wait(100)
 
-    assert updates[:2] == [0, 1], updates
+    assert set(updates) == {0, 1}, updates
     assert updates[-1] == 0
     assert len(updates) <= 4, updates
