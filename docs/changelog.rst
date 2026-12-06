@@ -161,7 +161,6 @@ Unreleased
   tooltip, and *Use the file's values*). The SMLM panel now shows the pixel
   size a run will use (**Pixel size used**), from the same function the run
   calls.
-
 - **ImProcess workflows: a parameter written in the file always wins.**  A
   MoNaLISA (or lattice) step that wrote ``pixel_size_nm: 77.0`` -- the
   default -- was silently given the input's voxel size (200 nm after a
@@ -189,7 +188,6 @@ Unreleased
   The text output now ends an auto-indexed step with ``[looped over T=2]``
   and a map or fold with ``[map over T=12]`` / ``[fold over T=12, carry
   init=… next=…]``; ``--json`` already had it.
-
 - **ImProcess: a result carries the complete metadata of the recording it
   was made from.**  A saved result had the pixel size, axes and the
   provenance of every step, but none of the recording's own attributes
@@ -209,7 +207,22 @@ Unreleased
   older ImSwitch reads the new files, but refuses one whose provenance
   exceeds its 8 MiB limit (a recording with attributes of millions of
   values).  See :ref:`improcess-saved-result-contents`.
-
+- **Aborting one timepoint of a single-file Zarr lapse no longer deletes the
+  timepoints already recorded.**  Each later timepoint reopens the lapse's one
+  ``.zarr`` store and adds its own ``scan{N}`` group, but the Zarr abort path
+  removed every store the session had opened. An abort, or any writer failure
+  (a full disk, a failed write), at timepoint k therefore deleted timepoints 0
+  to k-1 with it. The abort now removes only what this session added: its own
+  ``scan{N}`` group in a store that already existed, and a store it created
+  itself. HDF5 lapse files were already kept.
+- **A PI stage's absolute moves are in micrometres, like every other positioner.**
+  ``PIStageManager.setPosition`` took millimetres while its ``move``, its reported
+  ``position`` and all callers -- the ``setPositioner`` API, Tiling's click-to-move,
+  the measurement adapter -- use micrometres. A target such as 12000 µm was dropped
+  as out of range (logged only at debug level), and a small value such as 12 µm
+  drove the stage to 12 mm. The conversion to the controller's millimetres now
+  happens inside the manager.
+- **An IC4 Imaging Source camera that fails is reported and can be reconnected.** ``tis.camera-ic4`` fell back to its mock on any failure without telling anyone, and had no Reconnect, so a camera that was off at start-up, or unplugged later, stayed a mock until ImSwitch2 was restarted. The start-up fallback stays, but it is now an error in the start-up report, the hardware notice and Hardware status (with the requested serial and the driver's message), and Hardware status offers Reconnect: acquisition is stopped, the old camera closed, the camera reopened (the device list is enumerated afresh) and exposure, gain, trigger mode and region replayed. A camera lost while running (USB unplugged) turns the status to *IC4 TIS camera lost* once, without a silent swap to the mock. A camera whose open failed half-way no longer stays held by the half-open device. See :doc:`devices/plugins`.
 - **One laser that does not answer at start-up no longer takes the Laser panel with it.** A laser whose start-up switch-off or minimum-power call raised (an AA AOTF channel timing out) aborted the controller, so the panel was left out with every other laser. The panel now comes up; that laser is logged by name, greyed out with the reason (a failed switch-off says its state is unknown and is never shown as off), listed in the hardware notice and Hardware status, and refuses commands without raising; a reconnect brings its controls back. Shutdown still tries to switch every laser off, including that one, and no laser raising stops the others.
 - **A Hamamatsu camera opened by its list index because its configured serial number was not found now says so loudly, and the file records which camera it was.** The fallback to ``cameraListIndex`` is kept (at start-up, on reconnect and in the shared reconnect of several cameras), but it can open a different physical camera than the setup describes, with its frames recorded under this detector's name. Each such detector now logs one ``WARNING`` naming the serial (and model) asked for, the camera opened instead (list index, model, serial as the driver reports them) and what to do; or, when the driver reports no camera IDs, that the serial could not be checked. Hardware status and the start-up notice list it as *connected, with a warning* (the detector stays usable; it is not a mock). The recording metadata gains ``Detector:<name>:Camera serial`` (and ``Camera list index``) for the camera actually opened, plus ``Configured serial`` and ``Serial mismatch`` when the setup names a serial number. See :doc:`devices/detectors` and :doc:`Hdf5datafile`.
 

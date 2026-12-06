@@ -640,6 +640,54 @@ def test_aborting_one_lapse_timepoint_keeps_the_ones_already_recorded(tmp_path):
     assert not fresh.exists(), 'this session\'s own partial file should go'
 
 
+def test_aborting_one_zarr_lapse_timepoint_keeps_the_ones_already_recorded(tmp_path):
+    """The Zarr twin of the HDF5 case above.
+
+    A later timepoint of a single-file lapse reopens the store the earlier
+    timepoints were written into. The Zarr abort path removed every store it
+    had opened, so an abort -- or any writer failure -- at timepoint k deleted
+    timepoints 0..k-1. Only what this session added may go: its own ``scan{N}``
+    group, and a store it created itself.
+    """
+    import zarr
+
+    from imswitch.imcontrol.model.managers.RecordingManager import ZarrStorer
+
+    camera = SimpleNamespace(dtype=np.dtype(np.uint16), pixelSizeUm=[1.0, 1.0, 1.0])
+    detectors = _ManualDetectorsManager({'Camera': camera, 'Other': camera})
+    lapse = tmp_path / 'lapse_Camera.zarr'
+    fresh = tmp_path / 'lapse_Other.zarr'
+    recorded = np.arange(2 * 4 * 4, dtype=np.uint16).reshape(2, 4, 4)
+
+    first = ZarrStorer(str(tmp_path / 'lapse'), detectors)
+    first.openStream(
+        {'Camera': str(lapse)}, ['Camera'], {'Camera': (4, 4)}, {'Camera': {}},
+        singleMultiDetectorFile=False, singleLapseFile=True, saveMode=SaveMode.Disk,
+    )
+    first.writeFrames('Camera', recorded)
+    first.finalizeStream({'Camera': 2}, {'Camera': str(lapse)}, None, SaveMode.Disk)
+
+    dests = {'Camera': str(lapse), 'Other': str(fresh)}
+    second = ZarrStorer(str(tmp_path / 'lapse'), detectors)
+    second.openStream(
+        dests, ['Camera', 'Other'], {'Camera': (4, 4), 'Other': (4, 4)},
+        {'Camera': {}, 'Other': {}},
+        singleMultiDetectorFile=False, singleLapseFile=True, saveMode=SaveMode.Disk,
+    )
+    second.writeFrames('Camera', recorded + 1)
+    second.writeFrames('Other', recorded)
+    assert 'scan1' in zarr.open_group(str(lapse), mode='r')
+
+    second.abortStream(dests, dests, SaveMode.Disk)
+
+    assert lapse.is_dir(), 'an abort destroyed earlier timepoints'
+    kept = zarr.open_group(str(lapse), mode='r')
+    np.testing.assert_array_equal(kept['scan0/Camera/data'][:], recorded)
+    assert 'scan1' not in kept, 'this session\'s partial timepoint should go'
+    assert DataObj.getDatasetNames(str(lapse)) == ['scan0/Camera']
+    assert not fresh.exists(), 'this session\'s own partial store should go'
+
+
 def _record_single_file_lapse(recording, nidaq, controller, base, tmp_path, total):
     """One complete single-file scan lapse into ``tmp_path/'lapse'``."""
     ended = []

@@ -4,6 +4,10 @@
 (46 tests green). **Phase 0 passed on the rig 2026-07-22** — see §4a. Remaining:
 the external-TTL half of Phase 0, then in-app validation. In-tree `TISManager`
 untouched.
+*Update:* a camera that fails to open falls back to the mock **and is reported**
+(start-up report, hardware notice, Hardware status), and Hardware status offers
+*Reconnect*; a camera lost while running is reported as lost, not swapped to the
+mock. Not yet verified on the rig.
 **Date:** 2026-07-21 (revised same day after source + vendor-API verification;
 re-scoped to a plugin later the same day).
 **Scope:** Replace the vendored `pyicic` ctypes wrapper for The Imaging Source

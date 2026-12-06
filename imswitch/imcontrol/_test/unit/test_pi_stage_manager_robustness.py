@@ -404,7 +404,7 @@ def test_failed_reconnect_refuses_moves_until_a_real_backend_returns(fake_pi, mo
 
     monkeypatch.setattr(pi_module.gcs2pitools, 'startup', lambda device: None)
     assert manager.getDeviceLifecycle().reconnect().success is True
-    manager.setPosition(1.0, 'X')                       # real backend again
+    manager.setPosition(1000.0, 'X')                    # real backend again
     assert manager.position['X'] == pytest.approx(1000.0)
 
 
@@ -417,3 +417,15 @@ def test_moves_send_joystick_off_only_when_it_is_on(fake_pi):
     manager.joystickStatus = True
     manager.setPosition(2.0, 'X')
     assert [e for e in fake_pi.events if e[0] == 'jon']
+
+
+def test_set_position_takes_micrometres_like_move_and_position(fake_pi):
+    """``setPosition`` took millimetres while ``move``, ``position`` and every
+    caller (the ``setPositioner`` API, Tiling's click-to-move, the measurement
+    adapter) use micrometres: a 12 mm target given as 12000 um was dropped as
+    out of range, and 12 um would have driven the stage to 12 mm."""
+    manager = PIStageManager(_info(), 'PI')
+    manager.setPosition(12000.0, 'X')
+    assert manager.position['X'] == pytest.approx(12000.0)
+    manager.setPosition(12.0, 'X')
+    assert manager.position['X'] == pytest.approx(12.0)
