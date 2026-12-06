@@ -148,6 +148,7 @@ Unreleased
 
 **Bug Fixes**
 
+- **Expert scan panel: the Simple | Expert switch stays under the cursor with a wider font.** *Change template values…* sat beside the scan's title, above the switch, and the Simple view hides it beside the template's own form; with a wider typeface (DejaVu Sans, as on a system without the bundled font) the title row wrapped in Expert only, so switching view moved the switch 35 px. The button is now the last of the tools after the switch, where the other buttons a view hides are, and it is shown before Undo, Redo and Tables so the header does not change height twice in one switch. Fixes the CI failure of ``test_the_panel_opens_in_expert_and_simple_hides_what_adds_or_restructures``.
 - **ImProcess: the multidata button no longer sits alone in half a row.** With a reconstructor that only passes data on (View only), *Reconstruct current* is hidden and *Load multidata* was left in the right half of its row, opening a menu with a single entry. The button that is left now takes the whole row, is as tall as the buttons around it, and does its one action on a click.
 - **ImProcess panels no longer overwrite what you typed or keep another file's
   value.**  The SNOUTY deskew panel overwrote a camera pixel, scan step, cycles
