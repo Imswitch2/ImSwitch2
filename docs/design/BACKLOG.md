@@ -10,7 +10,7 @@ published documentation.
 the change that does it (the changelog records what was done). Keep the
 reason and where the evidence is; do not keep finished items.
 
-Last reviewed: 2026-12-03.
+Last reviewed: 2026-12-06.
 
 ## Waiting for a decision
 
@@ -75,6 +75,11 @@ Last reviewed: 2026-12-03.
   the matrix.
 - **Reconstructor panels that do not follow the file yet:** none known after
   MoNaLISA, SNOUTY and SMLM; check new reconstructors against the rule.
+
+- **I/O test instrument (NI-DAQ test panel).** An optional expert instrument
+  to drive and read the card's lines by hand; plan in
+  `plans/io-test-instrument.md`, safety model agreed (2026-12-06). After
+  0.5.0. Overlaps with `plans/scanner-calibration-widget.md` P-0.
 
 ## Ideas (not planned)
 

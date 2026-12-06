@@ -120,6 +120,15 @@ manually tuned offsets and magic numbers, especially for fast scans.
   per-line `d2Step` event batching, `getLatestFrame(is_save=True)` sending the
   raw stack to the live view, and a configurable TimeTagger live-preview cadence
   for STED tuning.
+- ⬜ **I/O test instrument (NI-DAQ test panel) — proposed, after 0.5.0.**
+  An optional expert instrument that lists the card's analog and digital
+  inputs and outputs and counters, sets static levels or simple waveforms on
+  outputs and reads or watches inputs, like the NI MAX test panels. Lines the
+  setup assigns to a device are locked until unlocked per line for the
+  session; voltages are limited to the configured range; a scan and the test
+  instrument refuse each other. Generic interface with capability flags: full
+  for NI-DAQ, static outputs only for TriggerScope and the pulse generators.
+  Plan: [docs/design/plans/io-test-instrument.md](docs/design/plans/io-test-instrument.md).
 
 ---
 
