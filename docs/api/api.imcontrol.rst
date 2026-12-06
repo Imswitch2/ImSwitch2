@@ -556,7 +556,11 @@ api.imcontrol
 
    .. method:: loadScanParamsFromFile(filePath: str) -> None
 
-      Loads scanning parameters from the specified file.
+      Loads scanning parameters from the specified file. Raises
+      OSError when the file cannot be read, and ValueError when it is not
+      a scan file or does not fit the setup (a device the setup lacks,
+      say), naming what could not be applied. Notes on a scan that was
+      applied (shown on another page, say) are only logged.
 
       Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
@@ -785,7 +789,9 @@ api.imcontrol
 
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
-      Saves the set scanning parameters to the specified file.
+      Saves the set scanning parameters to the specified file. Raises
+      OSError when the file cannot be written and TypeError when the
+      parameters cannot be; an existing file is then left as it was.
 
       Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
