@@ -3517,8 +3517,8 @@ Using a plugin
    discovery).  Ready-to-copy examples live in
    ``examples/improcess_plugins/`` (``invert.py``, ``gaussian_blur.py``, the
    photophysics analysis ``photophysics_suite.py``, the reconstructor
-   ``frame_average.py``, and ``lisai_restore.py``, see
-   `LISAI restoration`_).
+   ``frame_average.py``, ``lisai_restore.py``, see
+   `LISAI restoration`_, and ``n2v_denoise.py``, see `Noise2Void denoising`_).
 #. If you copied the file by hand, choose **Plugins → Reload plugins** (or
    restart ImProcess).
 #. A processor appears under the Plugins toolbar's **Plugins ▾** button, in
@@ -3555,6 +3555,48 @@ ImProcess), and at least one promoted model (``lisai models download <name>
 up-sampling model's output gets correspondingly smaller pixel scales.  A
 multi-frame model predicts each frame from its neighbours, so the first and
 last frames of a time series are dropped unless *Pad edge frames* is ticked.
+
+Noise2Void denoising
+--------------------
+
+``examples/improcess_plugins/n2v_denoise.py`` adds two processors in the
+*Restoration* category, built on `CAREamics <https://github.com/CAREamics/careamics>`_
+(``pip install careamics``, in the same Python environment as ImSwitch2; it
+brings PyTorch).  The plugin always registers; running it without CAREamics
+says what to install.
+
+* **N2V train** learns to denoise the selected result from that result
+  itself: no clean image and no second noisy copy are needed.  Parameters:
+  model name, epochs, patch size (a power of two, no larger than the image),
+  batch size, *Use N2V2*, and *Replace an existing model*.  It prints one
+  line per epoch, stops at the next batch when you press Cancel (nothing is
+  saved then), saves the model and outputs the denoised input as a new result.
+  With no GPU it warns that training will be slow, but still runs.
+* **N2V apply** runs a saved model, chosen by name (the panel lists the saved
+  ones), on the selected result; images larger than the tile size are
+  denoised in overlapping tiles.
+
+Data layouts: a 2-D image ``(Y, X)``, or a stack ``(N, Y, X)`` whose first
+axis is time, Z or any series of frames.  Every frame is treated as an
+independent 2-D image; a Z axis is not treated as a third dimension.  Data
+with more axes, or a stack whose first axis is channels, is refused with a
+message: select one channel or plane first.
+
+Models are stored in ``ImSwitchConfig/denoising_models/n2v/<model name>/`` as
+``model.ckpt`` and a small ``training.json`` (what it was trained on, the
+settings, the CAREamics version and the device).  The processor parameters
+are recorded in the result's provenance, so it shows the model name and the
+training settings.
+
+When it works: noise that is independent from one pixel to the next, such as
+photon shot noise and read noise of a camera or detector.  When it does not:
+noise that is correlated between neighbouring pixels, such as sCMOS column
+patterns or the line noise of a point-scanning microscope.  Noise2Void cannot
+tell that pattern from real structure, so it is kept, or the output shows a
+checkerboard; *Use N2V2* reduces the checkerboard but does not cure
+correlated noise.  The output is a prediction of what the image probably
+looked like, not a measurement: do not quantify intensities from it without
+checking against the raw data.  Training is only practical on a GPU.
 
 Installing from the online store
 --------------------------------
