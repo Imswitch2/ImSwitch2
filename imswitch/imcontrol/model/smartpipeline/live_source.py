@@ -302,11 +302,16 @@ class LiveFrameSource:
             scale = tuple(float(v) for v in scale)
         except (TypeError, ValueError):
             scale = ()
+        # A camera's frame taken after a scan is a camera frame: its grid is
+        # the camera's, checked by the engine like any other (only a
+        # scan-driven frame's grid is the scan's).
+        identity = None if self.scan_driven else frame_identity_of(detector)
         self._sequence += 1
         frame = Frame(
             image=np.array(array, copy=True), detector=self.detector, sequence=self._sequence, t=self._clock(),
-            scale=scale, unit="um" if scale else "px",
-            metadata={"scan_driven": True, "geometry": geometry, "wall_time": time.time(), **dict(metadata or {})},
+            scale=scale, unit="um" if scale else "px", identity=identity,
+            metadata={"scan_driven": self.scan_driven, "geometry": geometry, "wall_time": time.time(),
+                      **dict(metadata or {})},
         )
         return self._inbox.push(frame)
 

@@ -506,3 +506,20 @@ def test_a_frame_id_the_detector_gives_decides_what_is_a_duplicate():
     assert not source.on_image("Camera", stamped(_image(), 8))        # the same exposure delivered again
     assert source.duplicates == 1
     source.close()
+
+
+def test_a_camera_frame_captured_after_a_scan_keeps_the_cameras_grid_check():
+    class Camera(FakeDetector):
+        def getLatestFrameShared(self, is_save=False):
+            return _image(30, 30)
+
+    detector = Camera()
+    source = LiveFrameSource(FakeDetectorsManager([detector]), "Camera")
+    source.start()
+    detector.frameStart = (100, 200)                  # the ROI origin moved since the lease
+    assert source.capture_latest(metadata={"scan": {"mode": "acquisition"}})
+    frame = source._inbox.take(timeout=0)
+    # Not a scan-driven frame: the engine compares its grid like any camera frame's.
+    assert not frame.metadata["scan_driven"] and frame.identity.offset == (200, 100)
+    assert frame.identity.binning == (2, 2)
+    source.close()
