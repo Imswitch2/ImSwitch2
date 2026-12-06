@@ -8,6 +8,7 @@
       "cameraPixelSizeUm": 1.5,
       "cameraSerialNumber": "example",
       "hamamatsu": {},
+      "mockRandomSeed": 1,
       "mockSample": {}
     }
   }

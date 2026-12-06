@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model.shortcut import shortcut
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -109,7 +110,7 @@ class RecordingWidget(Widget):
         self.initialDir = self._options.recording.folderFor()
 
         self.folderEdit = QtWidgets.QLineEdit(self.initialDir)
-        self.openFolderButton = guitools.BetterPushButton('Open')
+        self.openFolderButton = guitools.BetterPushButton('Open', icon=instrumentIcon('open-folder'))
         self.specifyfile = QtWidgets.QCheckBox('Specify file name')
         self.filenameEdit = QtWidgets.QLineEdit('Current time')
         self.scanFilenameSuffixLabel = _ElidedLabel()
@@ -117,11 +118,11 @@ class RecordingWidget(Widget):
         self.scanFilenameSuffixLabel.setStyleSheet('color: #d98c10;')
 
         # Snap and recording buttons
-        self.snapTIFFButton = guitools.BetterPushButton('Snap')
+        self.snapTIFFButton = guitools.BetterPushButton('Snap', icon=instrumentIcon('camera'))
         self.snapTIFFButton.setStyleSheet("font-size:16px")
         self.snapTIFFButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,
                                           QtWidgets.QSizePolicy.Expanding)
-        self.recButton = _RecButton('REC')
+        self.recButton = _RecButton('REC', icon=instrumentIcon('record'))
         self.recButton.setStyleSheet("font-size:16px")
         self.recButton.setCheckable(True)
         self.recButton.setSizePolicy(QtWidgets.QSizePolicy.Preferred,

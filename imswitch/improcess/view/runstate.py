@@ -17,6 +17,9 @@ CANCEL_TOOLTIP = (
 )
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class RunState:
     """Owns a panel's Cancel button and decides whether its Run button may be on.
 
@@ -27,7 +30,7 @@ class RunState:
 
     def __init__(self, runButton: QtWidgets.QPushButton, layout, onCancel):
         self.runButton = runButton
-        self.cancelButton = QtWidgets.QPushButton("Cancel")
+        self.cancelButton = QtWidgets.QPushButton("Cancel", icon=instrumentIcon('cancel'))
         self.cancelButton.setToolTip(CANCEL_TOOLTIP)
         self.cancelButton.hide()
         layout.insertWidget(layout.indexOf(runButton) + 1, self.cancelButton)
