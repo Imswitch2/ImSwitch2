@@ -36,13 +36,13 @@ def _writeModulesFile():
     fail with a JSONDecodeError. """
     text = _modules.to_json(indent=4)
     try:
-        with open(_modulesFilePath, 'r') as modulesFile:
+        with open(_modulesFilePath, 'r', encoding='utf-8') as modulesFile:
             if modulesFile.read() == text:
                 return
     except OSError:
         pass
     temporary = f'{_modulesFilePath}.{os.getpid()}.tmp'
-    with open(temporary, 'w') as modulesFile:
+    with open(temporary, 'w', encoding='utf-8') as modulesFile:
         modulesFile.write(text)
     os.replace(temporary, _modulesFilePath)
 
@@ -98,7 +98,7 @@ if not os.path.isfile(_modulesFilePath):
     # keep this list in step with that file.
     _modules = _Modules(enabled=['imcontrol', 'improcess', 'imscripting'])
 else:
-    with open(_modulesFilePath, 'r') as modulesFile:
+    with open(_modulesFilePath, 'r', encoding='utf-8') as modulesFile:
         _modules = _Modules.from_json(modulesFile.read(), infer_missing=True)
 
 _writeModulesFile()

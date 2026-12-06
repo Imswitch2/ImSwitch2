@@ -261,7 +261,7 @@ class WidgetStatePersistence:
             # Save to legacy path: imcontrol_widget_states/<controller_name>/default.json
             # Use the ORIGINAL registration key for the file path (not canonical name)
             file_path = self._getStatePath(controller_name, state_name)
-            with open(file_path, 'w') as f:
+            with open(file_path, 'w', encoding='utf-8') as f:
                 json.dump(full_state, f, indent=2)
             
             self._logger.debug(f'Saved widget state: {controller_name} -> {state_name}')
@@ -306,7 +306,7 @@ class WidgetStatePersistence:
                 return None
         
         try:
-            with open(file_path, 'r') as f:
+            with open(file_path, 'r', encoding='utf-8') as f:
                 full_state = json.load(f)
             
             metadata_dict = full_state.get('_metadata', {})
@@ -483,7 +483,7 @@ class WidgetStatePersistence:
             except Exception as e:
                 self._logger.warning(f'Skipping {canonical_name} during export: {e}')
 
-        with open(file_path, 'w') as f:
+        with open(file_path, 'w', encoding='utf-8') as f:
             json.dump(bundle, f, indent=2)
         self._logger.info(f'Widget states exported to {file_path}')
 
@@ -500,7 +500,7 @@ class WidgetStatePersistence:
         caller can report partial failures instead of announcing unconditional
         success.
         """
-        with open(file_path, 'r') as f:
+        with open(file_path, 'r', encoding='utf-8') as f:
             bundle = json.load(f)
 
         count = 0
