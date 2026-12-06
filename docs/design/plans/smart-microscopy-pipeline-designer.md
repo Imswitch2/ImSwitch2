@@ -179,7 +179,9 @@ sequential action chain, sinks anywhere.**
   gate upstream did not open, or the step that made it failed — is
   *suppressed* for the tick; a processing failure is logged and the tick
   goes on (overlays keep drawing). A gate always emits its `fired` event,
-  so a sink on it logs the "no" ticks too.
+  so a sink on it logs the "no" ticks too; an action wired to it is
+  suppressed on those ticks (an event that did not fire never starts an
+  action, whichever action it is).
 - The **action chain** is the action steps in file order. The first one whose
   inputs are there starts and the tick ends; the pipeline is *busy* until its
   completion settles, then the next action starts with the values the tick

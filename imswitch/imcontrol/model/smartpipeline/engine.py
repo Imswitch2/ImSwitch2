@@ -5,7 +5,9 @@ in file order: the source port carries the frame (as the step runner's
 image result), processing steps run through the step runner, a transform
 through the transform registry, a gate decides, a sink logs. A step whose
 input is missing -- because a gate upstream did not open, or because the
-step that made it failed -- is *suppressed* for the tick. Then the **action
+step that made it failed -- is *suppressed* for the tick; so is an action
+whose input is an event that did not fire (a closed gate's ``fired`` port
+carries ``False`` for observers, it never triggers an action). Then the **action
 chain**: the first action whose inputs are all there starts; the tick ends;
 the pipeline is *busy* until that action's completion settles, and then the
 next action of the chain starts with the values the tick had when the chain
@@ -703,6 +705,11 @@ class Engine:
                     result.suppressed.append(step.id)
                     continue
                 inputs = [values[self._key(ref, values)] for ref in refs]
+                if isinstance(step, Action) and _not_fired(inputs):
+                    # An event that did not fire (a closed gate's ``fired``)
+                    # is there for observers; an action is not triggered by it.
+                    result.suppressed.append(step.id)
+                    continue
                 try:
                     if isinstance(step, Action):
                         if chain_started:
@@ -1085,6 +1092,8 @@ class Engine:
             if any(self._key(ref, values) not in values for ref in refs):
                 continue
             inputs = [values[self._key(ref, values)] for ref in refs]
+            if _not_fired(inputs):
+                continue
             try:
                 self._start_action(step, inputs, values, pending.tick, index)
             except Exception as exc:
@@ -1094,6 +1103,11 @@ class Engine:
         self._fresh_after = self._last_sequence
         self._note_actions(settled=True, did_something=not nothing_done)
         self.log.append(pending.tick, now, "pipeline", "chain-done", fresh_after=self._fresh_after)
+
+
+def _not_fired(inputs: list) -> bool:
+    """Whether an input is an event (or a yes/no) that did not fire."""
+    return any(kind_of(value) == "event" and fired_of(value) is False for value in inputs)
 
 
 def _would(action: str, params: dict, inputs: list) -> dict:

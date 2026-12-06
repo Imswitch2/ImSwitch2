@@ -2646,7 +2646,9 @@ the reason and that stage stays reserved until it returns. Closing ImSwitch
 stops a running pipeline the same way.
 
 The **event log** lists every gate decision, action and sink of every tick
-and saves as CSV or JSON (**Save log…**). A ``sink`` of kind ``overlay``
+and saves as CSV or JSON (**Save log…**). A gate's ``fired`` port carries its
+decision on every tick, yes or no: a sink on it logs both, while an action
+wired to it starts only on the ticks the gate opened. A ``sink`` of kind ``overlay``
 marks the points it receives (in the detector's pixels) on the live view
 while the pipeline runs.
 

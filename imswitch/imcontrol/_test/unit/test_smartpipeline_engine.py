@@ -518,3 +518,36 @@ def test_the_event_log_can_keep_a_window_and_feed_a_sink():
         log.append(index, 0.0, "s", "e", n=index)
     assert [e.detail["n"] for e in log] == [2, 3] and len(seen) == 4
     assert str(seen[0]).startswith("[    0     0.000] s: e (n=0)")
+
+
+@pytest.mark.parametrize("action, params", [("snap", {"detector": "Camera"}), ("log", {"message": "seen"}),
+                                            ("wait", {"seconds": 0.0}), ("run-scan", {"mode": "overview"})])
+def test_an_action_wired_to_a_gates_fired_port_starts_only_when_the_gate_opened(action, params):
+    document = SmartPipelineDocument(Workflow("p", [
+        Live("cam", detector="Camera"),
+        Process("c", "centroid", {}, inputs=["cam"]),
+        Gate("g", "condition", inputs=["c"]),
+        Action("act", action, params, inputs=["g.fired"]),
+    ]))
+    document.settings = PipelineSettings(roles={"scouting": "widefield", "idle": "off"})
+    eng = engine(document, mode="experiment")
+    summary = eng.run()
+    assert summary.ok, summary.error
+    # three observable decisions: open, closed, open -- and the closed one dispatches nothing
+    assert [e.event for e in eng.log.events(step="g")] == ["open", "closed", "open"]
+    assert [r.tick for r in eng.actions.requests] == [1, 3]
+    assert len(eng.log.events("done", step="act")) == 2 and summary.actions_completed == 2
+    if action == "snap":
+        assert eng.actions.snaps == ["Camera", "Camera"]
+
+
+def test_the_live_backend_refuses_an_event_that_did_not_fire():
+    from imswitch.imcontrol.model.smartpipeline.live_actions import LiveActionBackend, SnapAdapter
+    from imswitch.imcontrol.model.smartpipeline.ports import ActionRequest
+
+    snapped = []
+    backend = LiveActionBackend([SnapAdapter(lambda detector: snapped.append(detector))])
+    request = ActionRequest("sn", "snap", {"detector": "Camera"}, [Event(False)], "experiment", 1, 1)
+    with pytest.raises(RuntimeError, match="did not fire"):
+        backend.start(request)
+    assert snapped == []

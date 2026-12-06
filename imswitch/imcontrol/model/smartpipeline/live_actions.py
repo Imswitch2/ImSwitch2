@@ -27,7 +27,7 @@ from typing import Any, Callable, Protocol
 
 import numpy as np
 
-from imswitch.imcommon.model.smartpipeline import ActionCatalog, ActionSpec, points_of
+from imswitch.imcommon.model.smartpipeline import ActionCatalog, ActionSpec, Event, points_of
 from imswitch.imcontrol.model.smartpipeline.boxes import BOX_COLUMNS, SOURCE_BOX_COLUMNS, box_of_row, plan_box_scan
 from imswitch.imcontrol.model.smartpipeline.catalog import (
     FLIP_MIRROR,
@@ -1176,6 +1176,9 @@ class LiveActionBackend:
         adapter = self.adapter(request.action)
         if adapter is None:
             raise RuntimeError(f"no adapter for action {request.action!r}")
+        if any(isinstance(value, Event) and not value.fired for value in request.inputs):
+            # The engine never starts an action on an event that did not fire; refuse rather than act on one.
+            raise RuntimeError(f"{request.action}: its input event did not fire")
         self.started.append(request)
         return adapter.start(request, self.token)
 
