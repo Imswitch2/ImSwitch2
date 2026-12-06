@@ -19,6 +19,9 @@ class GRBLStageManager(PositionerManager):
     - ``rs232device`` -- name of the defined RS232 communication channel
     - ``PHYS_TO_GRBL_FAC`` -- optional XY conversion factor (physical µm to GRBL units)
     - ``PHYS_TO_GRBL_FAC_Z`` -- optional Z conversion factor
+
+    ``setPosition`` (an absolute move) is sent as a relative move by the
+    difference to the tracked position, non-blocking like ``move``.
     """
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
@@ -99,7 +102,12 @@ class GRBLStageManager(PositionerManager):
 
     def setPosition(self, value, axis):
         self._requirePosition()
-        self._position[axis] = value
+        # Sent as a relative move by the difference, so the tracked position
+        # stays what move() records.
+        delta = value - self._position[axis]
+        if delta == 0:
+            return
+        self.move(delta, axis)
 
     def closeEvent(self):
         self.board.close()

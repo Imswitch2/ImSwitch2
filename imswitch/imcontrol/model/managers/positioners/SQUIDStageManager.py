@@ -27,6 +27,14 @@ class _MockSquid:
 
 
 class SQUIDStageManager(PositionerManager):
+    """ PositionerManager for the SQUID XYZ stage (microstep moves through the
+    RS232 manager's ``_squid`` board).
+
+    ``setPosition`` (an absolute move) is sent as a relative move by the
+    difference to the tracked position, rounded to whole microsteps like
+    ``move``.
+    """
+
     PHYS_FACTOR = 1
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
@@ -75,7 +83,12 @@ class SQUIDStageManager(PositionerManager):
         self._position[axis] = self._position[axis] + usteps / self.PHYS_FACTOR
 
     def setPosition(self, value, axis):
-        self._position[axis] = value
+        # Sent as a relative move by the difference, so the tracked position
+        # stays what move() records (whole microsteps).
+        delta = value - self._position[axis]
+        if delta == 0:
+            return
+        self.move(delta, axis)
 
     def closeEvent(self):
         self._rs232manager._squid.close()
