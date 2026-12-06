@@ -625,10 +625,6 @@ Edits reach the SLM 0.8 s after the last change.  A setup mode that includes
 the SLMs loads the configuration it names.  The widget has no scripting
 functions.
 
-.. image:: ./images/auto/SLMsWidget.png
-   :align: center
-   :width: 600px
-
 
 Focus lock widget
 -----------------
@@ -1229,10 +1225,6 @@ the board may still be scanning.
 A scan recording expects one frame per pixel of the first two axes from each
 detector that has a Start/End row.  Scripts can use
 ``api.imcontrol.saveScanParamsToFile(...)`` and ``loadScanParamsFromFile(...)``.
-
-.. image:: ./images/auto/TriggerScopeRasterWidget.png
-   :align: center
-   :width: 600px
 
 pLS-RESOLFT scan
 ~~~~~~~~~~~~~~~~
