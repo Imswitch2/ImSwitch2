@@ -10,7 +10,7 @@ import h5py
 import numpy as np
 from qtpy import QtCore
 
-from imswitch.imcommon.framework import FrameworkUtils, Signal, Timer
+from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
 from imswitch.imcontrol.model.acquisition_result import (
@@ -99,6 +99,48 @@ def _dispatchWithoutLifecycle(dispatch, *args):
         if 'notify_starting' not in str(error):
             raise
     return dispatch(*args)
+
+
+def unsupported_memory_save_mode(saveMode, saveFormat):
+    """Why this save mode and format cannot be recorded, or ``None``.
+
+    Only HDF5 can be recorded to memory alone: Zarr has no memory store (the
+    writer fails at open) and a TIFF in memory fails when it is finalised. A
+    Zarr recording kept beside its file is handed over as a group and works;
+    a TIFF recording is never handed over, so *keep in memory* would silently
+    mean *on disk only*. Refusing before the first frame beats either.
+    """
+    if saveMode not in (SaveMode.RAM, SaveMode.DiskAndRAM):
+        return None
+    if saveFormat == SaveFormat.HDF5:
+        return None
+    if saveFormat == SaveFormat.ZARR and saveMode == SaveMode.DiskAndRAM:
+        return None
+    if saveMode == SaveMode.RAM:
+        return (
+            f'"Save in memory" needs the HDF5 format; a {saveFormat.name} '
+            f'recording cannot be kept in memory alone. Choose HDF5, '
+            f'"Save on disk and keep in memory" (HDF5 or ZARR), or '
+            f'"Save on disk".'
+        )
+    return (
+        f'"Save on disk and keep in memory" is not available for the '
+        f'{saveFormat.name} format; a {saveFormat.name} recording is never '
+        f'handed over in memory. Choose HDF5 or ZARR, or "Save on disk".'
+    )
+
+
+def _memory_save_mode_problem(widget):
+    """The refusal for the widget's selected save mode and format, or ``None``.
+
+    A widget that cannot answer (a bare test double) has no selection to check.
+    """
+    try:
+        saveMode = SaveMode(widget.getRecSaveMode())
+        saveFormat = SaveFormat(widget.getSaveFormat())
+    except Exception:
+        return None
+    return unsupported_memory_save_mode(saveMode, saveFormat)
 
 
 def _recordingScanBoundary(recMode, source):
@@ -560,6 +602,20 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 # Nothing starts while the common Stop is stopping something.
                 self.__logger.warning(refusal)
                 self._lastRecordingFailure = refusal
+                self._finalizingRecCycle = True
+                try:
+                    self._widget.setRecButtonChecked(False)
+                finally:
+                    self._finalizingRecCycle = False
+                return
+            problem = _memory_save_mode_problem(
+                self.__dict__.get('_widget')
+            )
+            if problem is not None:
+                # Refused before anything is armed, as the writer would fail
+                # (or silently skip the memory hand-over) after it started.
+                self.__logger.warning(problem)
+                self._lastRecordingFailure = problem
                 self._finalizingRecCycle = True
                 try:
                     self._widget.setRecButtonChecked(False)
@@ -1329,15 +1385,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self.recordingArgs['savename'] = f'{self.savename}_scan{lapseCurrentStr}'
 
         try:
+            # Every timepoint records the settings it was acquired with
+            # (lasers, positions, detector parameters), as the camera lapse
+            # does; a snapshot from the first point would mislabel the rest.
+            self.recordingArgs['attrs'] = {
+                detectorName:
+                    self._commChannel.sharedAttrs.getHDF5Attributes()
+                for detectorName in self.recordingArgs['detectorNames']
+            }
+            # What this point's attributes start from; a positioned point
+            # adds its own on top (_applyPositionedAttributes).
+            self._lapseBaseAttrs = None
             if isFirstLapse:
-                self.recordingArgs['attrs'] = {  # Update
-                    detectorName:
-                        self._commChannel.sharedAttrs.getHDF5Attributes()
-                    for detectorName in self.recordingArgs['detectorNames']
-                }
-                # What every point's attributes start from; a positioned
-                # point adds its own on top (_applyPositionedAttributes).
-                self._lapseBaseAttrs = None
                 # Read through the pinned source, never the global accessors:
                 # nothing is scanning yet, so a rig with several capable
                 # controllers cannot be resolved by the channel.
@@ -3717,17 +3776,21 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
         manager = self._master.recordingManager
         files: Dict[str, BytesIO] = {}    # memory recording name -> its bytes
+        filesLock = threading.Lock()
         ended = threading.Event()
         failure: List[str] = []
 
-        # PyQt queues a plain function to the thread that connected it, and a
-        # script thread's event loop is blocked by the script: these run when
-        # the wait below pumps that loop, as the script waiters do. The files
-        # are announced by the writer before the end is published (once the
-        # writer has drained and the scan has ended), so every file is in
-        # ``files`` by the time ``ended`` is set.
+        # These slots only record what arrived, so they run directly on the
+        # emitting thread. Queued to the caller's thread instead, they would
+        # never run on a plain Python thread (the REST server's, a workflow's):
+        # it has no Qt event loop to deliver them, and the wait would time out
+        # although the recording had ended. The files are announced by the
+        # writer before the end is published (once the writer has drained and
+        # the scan has ended), so every file is in ``files`` by the time
+        # ``ended`` is set.
         def onFile(name, file, _filePath, _savedToDisk):
-            files[str(name)] = file
+            with filesLock:
+                files[str(name)] = file
 
         def onEnded():
             ended.set()
@@ -3742,7 +3805,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             (self._commChannel.sigRecordingFailed, onFailed),
         )
         for signal, slot in connections:
-            signal.connect(slot)
+            try:
+                signal.connect(slot, QtCore.Qt.DirectConnection)
+            except TypeError:
+                signal.connect(slot)    # a signal stand-in without types
         previous = None
         try:
             previous, names = self._onControllerThread(
@@ -3751,7 +3817,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
             deadline = time.monotonic() + float(timeout)
             while True:
-                FrameworkUtils.processPendingEventsCurrThread()
                 if ended.is_set():
                     break
                 if time.monotonic() > deadline:
@@ -3771,23 +3836,32 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             else:
                 arrays = self._readMemoryRecordings(files.values(), names)
         finally:
-            for signal, slot in connections:
-                try:
-                    signal.disconnect(slot)
-                except (TypeError, RuntimeError):
-                    pass
-            if previous is not None:
-                if self.recording and not ended.is_set():
-                    # Timed out or cancelled: stop what is still running.
+            try:
+                if previous is not None:
+                    if self.recording and not ended.is_set():
+                        # Timed out or cancelled: stop what is still running,
+                        # and give it time to end, so the memory recording
+                        # its writer announces is known here and dropped
+                        # below instead of staying in RAM.
+                        self._onControllerThread(
+                            lambda: self._widget.setRecButtonChecked(False),
+                            timeout,
+                        )
+                        ended.wait(min(float(timeout), 30.0))
                     self._onControllerThread(
-                        lambda: self._widget.setRecButtonChecked(False), timeout
+                        lambda: self._restoreRecordingSettings(previous), timeout
                     )
+            finally:
+                for signal, slot in connections:
+                    try:
+                        signal.disconnect(slot)
+                    except (TypeError, RuntimeError):
+                        pass
+            with filesLock:
+                announced = dict(files)
+            if not keep and announced:
                 self._onControllerThread(
-                    lambda: self._restoreRecordingSettings(previous), timeout
-                )
-            if not keep and files:
-                self._onControllerThread(
-                    lambda: self._dropMemoryRecordings(files), timeout
+                    lambda: self._dropMemoryRecordings(announced), timeout
                 )
         if structured:
             return result
@@ -3815,6 +3889,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         widget = self._widget
         previous = {
             'saveMode': widget.getRecSaveMode(),
+            'saveFormat': widget.getSaveFormat(),
             'recMode': self.recMode,
             'numFrames': widget.getNumExpositions(),
             'detectorMode': widget.getDetectorMode(),
@@ -3829,6 +3904,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             if not names:
                 raise RuntimeError('No detector is selected to record')
             widget.setRecSaveMode(SaveMode.RAM.value)
+            # The recording is read back from HDF5, the one format a
+            # recording to memory can use, whatever the widget shows.
+            widget.setSaveFormatByName(SaveFormat.HDF5.name)
             setRecMode()
             widget.clearCustomFilename()      # named by the time, as any RAM recording
             widget.setRecButtonChecked(True)  # toggleREC: self.recording on success
@@ -3851,6 +3929,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
          }[previous['recMode']]()
         widget.setNumExpositions(previous['numFrames'])
         widget.setRecSaveMode(previous['saveMode'])
+        widget.setSaveFormatByName(SaveFormat(previous['saveFormat']).name)
         widget.setDetectorMode(previous['detectorMode'])
         widget.setSelectedSpecificDetectors(previous['detectors'])
         widget.setMultiDetectorSingleFile(previous['singleFile'])

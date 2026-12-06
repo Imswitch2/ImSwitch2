@@ -640,6 +640,51 @@ def test_aborting_one_lapse_timepoint_keeps_the_ones_already_recorded(tmp_path):
     assert not fresh.exists(), 'this session\'s own partial file should go'
 
 
+def test_an_aborted_lapse_timepoint_leaves_no_unfinished_group_behind(tmp_path):
+    """Only the complete timepoints stay in a single-file lapse after an abort.
+
+    The aborted timepoint's partial ``scanN`` group used to stay, marked
+    ``writing=True`` and ``stream_complete=0``: to a reader, a timepoint still
+    being recorded.
+    """
+    from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer
+
+    from ._fake_frame_source import FakeDetector, FakeDetectorsManager
+
+    detectors = FakeDetectorsManager([FakeDetector('Camera', shape=(4, 4))])
+    path = str(tmp_path / 'lapse_Camera.hdf5')
+
+    def timepoint(*, abort):
+        storer = HDF5Storer(str(tmp_path / 'lapse'), detectors)
+        storer.openStream(
+            {'Camera': path}, ['Camera'], {'Camera': (4, 4)}, {'Camera': {}},
+            singleMultiDetectorFile=False, singleLapseFile=True,
+            saveMode=SaveMode.Disk,
+        )
+        storer.writeFrames('Camera', np.ones((2, 4, 4), np.uint16))
+        if abort:
+            storer.abortStream({'Camera': path}, {'Camera': path}, SaveMode.Disk)
+        else:
+            storer.finalizeStream({'Camera': 2}, {'Camera': path}, None,
+                                  SaveMode.Disk)
+
+    timepoint(abort=False)
+    timepoint(abort=False)
+    timepoint(abort=True)
+
+    with h5py.File(path, 'r') as h5file:
+        assert sorted(h5file) == ['scan0', 'scan1']
+        for group in ('scan0', 'scan1'):
+            assert not h5file[f'{group}/Camera/data'].attrs['writing']
+            assert h5file[f'{group}/Camera/stream_complete'][0] == 1
+
+    # The next timepoint takes the freed slot.
+    timepoint(abort=False)
+    with h5py.File(path, 'r') as h5file:
+        assert sorted(h5file) == ['scan0', 'scan1', 'scan2']
+        assert h5file['scan2/Camera/data'].shape == (2, 4, 4)
+
+
 def _record_single_file_lapse(recording, nidaq, controller, base, tmp_path, total):
     """One complete single-file scan lapse into ``tmp_path/'lapse'``."""
     ended = []

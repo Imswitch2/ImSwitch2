@@ -404,6 +404,7 @@ class Storer(abc.ABC):
             # for -- the single fact this field exists to carry.
             "recording:discarded_frames",
             "recording:pre_scan_frames_discarded",
+            "recording:stop_reason",
             # Frames from a mock must not pass as real in any format.
             "recording:detector_simulated",
             "recording:detector_simulation_reason",
@@ -492,12 +493,23 @@ class Storer(abc.ABC):
             None if preScan is None else {str(k): int(v) for k, v in preScan.items()}
         )
 
+    def noteStoppedEarly(self, reason: str) -> None:
+        """The recording was stopped before its end for ``reason``.
+
+        Recorded at finalize as ``recording:completion_outcome`` =
+        ``stopped_early`` and ``recording:stop_reason``, whatever the frame
+        counts say: a recording until Stop has no planned count to fall short
+        of.
+        """
+        self._stoppedEarlyReason = str(reason)
+
     def _finalize_recording_attrs(
         self,
         currentFrames: Dict[str, int],
     ) -> Dict[str, Dict[str, Any]]:
         """Add final counts/outcomes without changing writer-liveness markers."""
         finalized: Dict[str, Dict[str, Any]] = {}
+        stopReason = getattr(self, "_stoppedEarlyReason", None)
         source = getattr(self, "_attrs", {}) or {}
         discarded = getattr(self, "_discardedFrames", {}) or {}
         detector_names = set(source) | set(currentFrames)
@@ -519,9 +531,13 @@ class Storer(abc.ABC):
             attrs["recording:actual_partitions"] = 1
             attrs["recording:completion_outcome"] = (
                 "stopped_early"
-                if planned_frames is not None and actual_frames < planned_frames
+                if stopReason is not None or (
+                    planned_frames is not None and actual_frames < planned_frames
+                )
                 else "complete"
             )
+            if stopReason is not None:
+                attrs["recording:stop_reason"] = stopReason
             finalized[detectorName] = attrs
             self._set_ome_annotations(detectorName, attrs)
         self._attrs = finalized
@@ -1815,9 +1831,17 @@ class HDF5Storer(Storer):
 
         A single-lapse file is shared with the timepoints already recorded into
         it, which are complete and are not this session's to discard. Aborting
-        one timepoint of a lapse therefore leaves the file alone; only a file
-        this session created is removed.
+        one timepoint of a lapse therefore keeps the file and removes only the
+        ``scanN`` group this session added to it; a file this session created
+        is removed.
         """
+        # The lapse group this session opened, per file (openStream picked a
+        # scanN that did not exist yet, so all of it is this session's).
+        sessionGroups = {}
+        for detectorName, groupPath in getattr(self, '_groupPaths', {}).items():
+            path = filePaths.get(detectorName)
+            if groupPath and path:
+                sessionGroups.setdefault(path, set()).add(groupPath)
         processed = set()
         for file in getattr(self, '_files', {}).values():
             if id(file) in processed:
@@ -1835,12 +1859,35 @@ class HDF5Storer(Storer):
                         f'HDF5 abort: keeping {path}; it holds timepoints '
                         f'recorded before this one.'
                     )
+                    # Left in place, the partial group reads as one more
+                    # timepoint still being written (writing=True,
+                    # stream_complete=0).
+                    self._removeSessionGroups(path, sessionGroups.get(path, ()))
                     continue
                 try:
                     if os.path.exists(path):
                         os.remove(path)
                 except Exception as e:
                     logger.warning(f'HDF5 abort: failed to remove {path}: {e}')
+
+    @staticmethod
+    def _removeSessionGroups(path, groupPaths) -> None:
+        if not groupPaths:
+            return
+        try:
+            with h5py.File(path, 'r+', libver=HDF5_STREAM_LIBVER) as file:
+                for groupPath in sorted(groupPaths):
+                    if groupPath in file:
+                        del file[groupPath]
+                        logger.info(
+                            f'HDF5 abort: removed the aborted timepoint '
+                            f'{groupPath!r} from {path}.'
+                        )
+        except Exception as e:
+            logger.warning(
+                f'HDF5 abort: could not remove the aborted timepoint '
+                f'{sorted(groupPaths)} from {path}: {e}'
+            )
 
     def streamPayloadInfo(self, detectorName, currentFrames):
         dataset = getattr(self, '_datasets', {}).get(detectorName)
@@ -3399,6 +3446,8 @@ class WriterThread(threading.Thread):
         self._currentFrames = {detectorName: 0 for detectorName in detectorNames}
         # Frames the producer discarded beyond the plan, reported at finalize.
         self._discardedFrames: Dict[str, int] = {}
+        # Why the producer ended the recording before its end, if it did.
+        self._stoppedEarlyReason = None
         
         # Handshake for openStream completion (success or exception)
         self._opened_event = threading.Event()
@@ -3676,6 +3725,9 @@ class WriterThread(threading.Thread):
                                     dict(self._discardedFrames),
                                     preScan=getattr(self, '_preScanDiscarded', None),
                                 )
+                            noteStopped = getattr(self._storer, 'noteStoppedEarly', None)
+                            if self._stoppedEarlyReason and callable(noteStopped):
+                                noteStopped(self._stoppedEarlyReason)
                             self._phase = 'finalizing'
                             self._storer.finalizeStream(
                                 self._currentFrames,
@@ -3896,6 +3948,10 @@ class WriterThread(threading.Thread):
         self._preScanDiscarded = (
             None if preScan is None else {k: int(v) for k, v in preScan.items()}
         )
+
+    def noteStoppedEarly(self, reason: str) -> None:
+        """The producer ended the recording early; the files say why."""
+        self._stoppedEarlyReason = str(reason)
 
     def finish(self):
         """Signal end of recording and wait for writer thread to complete.
@@ -4555,6 +4611,12 @@ class RecordingWorker(Worker):
         startedConsumers = []
         recordingSucceeded = False
         shouldStopNext = False
+        # The loop polls every FRAME_POLL_INTERVAL; each emit is a queued
+        # event for the GUI thread, so only report a value that changed.
+        lastProgress = None
+        # The frame shape each detector is being recorded with, from its
+        # first written frames. A file holds one shape per detector.
+        recordedShapes = {}
         try:
             # Establish an atomic per-consumer boundary after detector
             # ownership and writer readiness. Existing consumers retain
@@ -4608,14 +4670,43 @@ class RecordingWorker(Worker):
                     with self._boundaryLock:
                         newFrames = self._getNewFrames(detectorName)
                         frameAuxiliary = list(self.__dict__.get('_newFrameAuxiliary') or ())
+                        changedShape, heldBack = (
+                            self.__dict__.pop('_chunkShapeChange', None)
+                            or (None, 0)
+                        )
                         n = len(newFrames)
-                        if n > 0 and not self._boundaryReleased:
+                        if not self._boundaryReleased:
                             # Read before the scan's frame boundary: not the
                             # scan's. Counted, not written.
-                            self._preScanDiscarded[detectorName] = (
-                                self._preScanDiscarded.get(detectorName, 0) + n
-                            )
+                            if n + heldBack > 0:
+                                self._preScanDiscarded[detectorName] = (
+                                    self._preScanDiscarded.get(detectorName, 0)
+                                    + n + heldBack
+                                )
                             n = 0
+                            changedShape = None
+                    if n > 0:
+                        shape = tuple(newFrames.shape[1:])
+                        expected = recordedShapes.setdefault(detectorName, shape)
+                        if shape != expected:
+                            changedShape, n = shape, 0
+                    if changedShape is not None:
+                        # The ROI or binning changed under the recording. The
+                        # file cannot take frames of another shape, so the
+                        # recording ends here and what it holds is kept,
+                        # marked as stopped early, rather than failing and
+                        # being deleted. The frames before the change in this
+                        # read are still written below.
+                        reason = (
+                            f'The frame shape of detector {detectorName!r} '
+                            f'changed from {recordedShapes[detectorName]} to '
+                            f'{tuple(changedShape)} during the recording (ROI '
+                            f'or binning changed); the recording was stopped '
+                            f'there.'
+                        )
+                        self.__logger.error(reason)
+                        writerThread.noteStoppedEarly(reason)
+                        shouldStopNext = True
                     if n > 0:
                         # Clip frames if needed for SpecFrames mode
                         if self.recMode in [
@@ -4665,23 +4756,28 @@ class RecordingWorker(Worker):
                     RecMode.CameraLapse,
                 ]:
                     # Report the lowest frame number (for multi-detector)
-                    self.__recordingManager.sigRecordingFrameNumUpdated.emit(
-                        min(list(currentFrame.values()))
-                    )
+                    progress = min(list(currentFrame.values()))
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingFrameNumUpdated.emit(
+                            progress
+                        )
                 elif self.recMode == RecMode.SpecTime:
-                    currentRecTime = time.time() - startTime
                     # sigRecordingTimeUpdated is declared Signal(int); PyQt5 does
                     # NOT coerce a numpy.float64 here, it reinterprets the bits
                     # into a garbage int. Emit a plain Python int.
-                    self.__recordingManager.sigRecordingTimeUpdated.emit(
-                        int(currentRecTime)
-                    )
+                    progress = int(time.time() - startTime)
+                    if progress != lastProgress:
+                        lastProgress = progress
+                        self.__recordingManager.sigRecordingTimeUpdated.emit(
+                            progress
+                        )
                 
                 # Check for stalled detectors (only for modes with frame targets)
                 if self.recMode in [
                     RecMode.SpecFrames, RecMode.ScanOnce, RecMode.ScanLapse,
                     RecMode.CameraLapse,
-                ]:
+                ] and not shouldStopNext:
                     now = time.time()
                     for detectorName in self.detectorNames:
                         # Skip detectors that have already reached their target
@@ -4880,6 +4976,8 @@ class RecordingWorker(Worker):
                 return None
             for detectorName in list(getattr(self, 'detectorNames', None) or []):
                 dropped = len(self._getNewFrames(detectorName))
+                dropped += (self.__dict__.pop('_chunkShapeChange', None)
+                            or (None, 0))[1]
                 self._preScanDiscarded[detectorName] = (
                     self._preScanDiscarded.get(detectorName, 0) + dropped
                 )
@@ -4904,6 +5002,18 @@ class RecordingWorker(Worker):
         # What travels with each frame (a trajectory's measurements), read
         # before stacking, which keeps only the pixels.
         self._newFrameAuxiliary = [frame_auxiliary_of(frame) for frame in newFrames]
+        # A shape change inside one read (ROI or binning changed between two
+        # frames): hand on the frames before it and say what came after, as
+        # the frames cannot be stacked into one array.
+        shapes = [np.shape(frame) for frame in newFrames]
+        cut = next(
+            (i for i, shape in enumerate(shapes) if shape != shapes[0]), None
+        )
+        if cut is not None:
+            # (the new shape, how many frames of the read were held back)
+            self._chunkShapeChange = (shapes[cut], len(newFrames) - cut)
+            newFrames = newFrames[:cut]
+            self._newFrameAuxiliary = self._newFrameAuxiliary[:cut]
         # Preserve native dtype: no silent promotion to float64.
         # readChunk returns List[ndarray] already in detector's native dtype.
         if len(newFrames) == 0:
