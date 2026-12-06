@@ -168,3 +168,56 @@ def test_load_state_tolerates_corrupt_sidecar(plugins_dir):
     (plugins_dir / store._SIDECAR).write_text("{ not valid json")
     state = store.load_state()
     assert state == {"plugins": {}, "trust_acknowledged": False}
+
+
+# --- safety of install / uninstall ------------------------------------------
+
+
+@pytest.mark.parametrize("bad_id", ["../../escaped", "/abs/escaped", "a/b", "..", ".hidden", "_x", "a\\b", ""])
+def test_install_refuses_ids_that_are_not_plain_file_names(plugins_dir, monkeypatch, tmp_path, bad_id):
+    monkeypatch.setattr(store, "_get", lambda url: b"print('x')\n")
+    state = {"plugins": {}}
+
+    with pytest.raises(ValueError):
+        store.install({"id": bad_id, "file": "x.py"}, state)
+
+    assert state["plugins"] == {}
+    assert not (tmp_path / "escaped.py").exists()
+    assert not list(tmp_path.parent.glob("escaped.py"))
+
+
+def test_fetch_manifest_drops_entries_with_unsafe_ids(monkeypatch):
+    manifest = {"plugins": [{"id": "../evil", "file": "e.py"}, {"id": "ok", "file": "ok.py"}]}
+    monkeypatch.setattr(store, "_get", lambda url: json.dumps(manifest).encode())
+    assert [e["id"] for e in store.fetch_manifest()] == ["ok"]
+
+
+def test_install_refuses_to_overwrite_a_users_own_plugin(plugins_dir, monkeypatch):
+    plugins_dir.mkdir(parents=True)
+    (plugins_dir / "myfilter.py").write_text("# mine\n")
+    monkeypatch.setattr(store, "_get", lambda url: b"# downloaded\n")
+    state = {"plugins": {}}
+
+    with pytest.raises(FileExistsError):
+        store.install({"id": "myfilter", "file": "myfilter.py", "version": "1"}, state)
+
+    assert (plugins_dir / "myfilter.py").read_text() == "# mine\n"
+    assert "myfilter" not in state["plugins"]
+
+
+def test_update_of_a_store_installed_plugin_replaces_it(plugins_dir, monkeypatch):
+    entry = {"id": "invert", "file": "plugins/invert.py", "version": "1.0.0"}
+    state = {"plugins": {}}
+    monkeypatch.setattr(store, "_get", lambda url: b"# v1\n")
+    store.install(entry, state)
+    monkeypatch.setattr(store, "_get", lambda url: b"# v2\n")
+    store.install({**entry, "version": "2.0.0"}, state)
+    assert (plugins_dir / "invert.py").read_text() == "# v2\n"
+    assert not list(plugins_dir.glob(".*.download"))
+
+
+def test_uninstall_keeps_a_file_the_store_did_not_install(plugins_dir):
+    plugins_dir.mkdir(parents=True)
+    (plugins_dir / "a.py").write_text("# mine\n")
+    store.uninstall("a", {"plugins": {}})
+    assert (plugins_dir / "a.py").exists()

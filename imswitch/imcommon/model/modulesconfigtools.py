@@ -1,14 +1,16 @@
 import dataclasses
 import importlib
+import json
 import os
 import pkgutil
+import shutil
 from dataclasses import dataclass
 from typing import List
 
 from dataclasses_json import dataclass_json
 
 import imswitch
-from imswitch.imcommon.model import dirtools
+from imswitch.imcommon.model import dirtools, initLogger
 
 
 @dataclass_json
@@ -33,16 +35,21 @@ def _writeModulesFile():
     The file is replaced in one step (a temporary file beside it, then
     os.replace): it is read at import, and a second ImSwitch -- or a second
     test worker -- starting at that moment used to find it truncated and
-    fail with a JSONDecodeError. """
-    text = _modules.to_json(indent=4)
+    fail with a JSONDecodeError.
+
+    Same content means the same JSON, and the file ends with a newline like
+    the shipped one: a rewrite that differs from the shipped file only in
+    its layout made syncUserDefaults take it for one the user edited, and
+    updates of the default never arrived. """
+    text = _modules.to_json(indent=4) + '\n'
     try:
-        with open(_modulesFilePath, 'r') as modulesFile:
-            if modulesFile.read() == text:
+        with open(_modulesFilePath, 'r', encoding='utf-8') as modulesFile:
+            if json.loads(modulesFile.read()) == json.loads(text):
                 return
-    except OSError:
+    except (OSError, ValueError):
         pass
     temporary = f'{_modulesFilePath}.{os.getpid()}.tmp'
-    with open(temporary, 'w') as modulesFile:
+    with open(temporary, 'w', encoding='utf-8') as modulesFile:
         modulesFile.write(text)
     os.replace(temporary, _modulesFilePath)
 
@@ -92,14 +99,40 @@ def getAvailableModules():
 dirtools.initUserFilesIfNeeded()
 _modulesFilePath = os.path.join(dirtools.UserFileDirs.Config, 'modules.json')
 
-if not os.path.isfile(_modulesFilePath):
-    # Modules file doesn't exist, create it. Normally the copy of
+
+def _readModulesFile():
+    """ The modules modules.json enables, or None when there is no such
+    file. It is read at import, before any window or log file exists: a
+    file that cannot be read (cut short, edited by hand) must not stop
+    ImSwitch from starting, so it counts as none and is kept as ``.bad``. """
+    if not os.path.isfile(_modulesFilePath):
+        return None
+    try:
+        with open(_modulesFilePath, 'r', encoding='utf-8') as modulesFile:
+            data = json.loads(modulesFile.read())
+        enabled = data.get('enabled') if isinstance(data, dict) else None
+        if not isinstance(enabled, list) or not all(
+                isinstance(moduleId, str) for moduleId in enabled):
+            raise ValueError('"enabled" is not a list of module names')
+        return _Modules.from_dict(data, infer_missing=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        badPath = _modulesFilePath + '.bad'
+        logger = initLogger('modules config')
+        logger.warning(f'Could not read {_modulesFilePath} ({error}); enabling the '
+                       f'default modules. The file is kept as {badPath}')
+        try:
+            shutil.copyfile(_modulesFilePath, badPath)
+        except OSError as copyError:
+            logger.warning(f'Could not keep a copy of {_modulesFilePath}: {copyError}')
+        return None
+
+
+_modules = _readModulesFile()
+if _modules is None:
+    # No (readable) modules file: create it. Normally the copy of
     # _data/user_defaults/config/modules.json above has already created it;
     # keep this list in step with that file.
     _modules = _Modules(enabled=['imcontrol', 'improcess', 'imscripting'])
-else:
-    with open(_modulesFilePath, 'r') as modulesFile:
-        _modules = _Modules.from_json(modulesFile.read(), infer_missing=True)
 
 _writeModulesFile()
 

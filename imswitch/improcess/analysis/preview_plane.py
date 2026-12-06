@@ -102,7 +102,7 @@ def find_display_layer(viewer, result, *, exclude_names=()):
     offered as an input) also by the component's name. Falls back to the
     active image layer when it has exactly the input's shape.
     """
-    from imswitch.improcess.layer_selection import active_image_layer, is_image_layer
+    from imswitch.imcommon.algorithms.layer_selection import active_image_layer, is_image_layer
 
     if viewer is None or result is None:
         return None

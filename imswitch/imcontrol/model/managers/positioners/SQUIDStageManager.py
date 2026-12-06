@@ -27,6 +27,14 @@ class _MockSquid:
 
 
 class SQUIDStageManager(PositionerManager):
+    """ PositionerManager for the SQUID XYZ stage (microstep moves through the
+    RS232 manager's ``_squid`` board).
+
+    ``setPosition`` (an absolute move) is sent as a relative move by the
+    difference to the tracked position, rounded to whole microsteps like
+    ``move``.
+    """
+
     PHYS_FACTOR = 1
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
@@ -59,19 +67,28 @@ class SQUIDStageManager(PositionerManager):
             )
 
     def move(self, value, axis):
+        # The board moves in whole microsteps: send the nearest, and track the
+        # distance it moves, not the one asked for, so the position does not
+        # drift from the stage's over many small moves.
+        usteps = round(value * self.PHYS_FACTOR)
         if axis == 'X':
-            self._rs232manager._squid.move_x_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_x_usteps(usteps)
         elif axis == 'Y':
-            self._rs232manager._squid.move_y_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_y_usteps(usteps)
         elif axis == 'Z':
-            self._rs232manager._squid.move_z_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_z_usteps(usteps)
         else:
             self.__logger.error('Wrong axis, has to be "X" "Y" or "Z".')
             return
-        self._position[axis] = self._position[axis] + value
+        self._position[axis] = self._position[axis] + usteps / self.PHYS_FACTOR
 
     def setPosition(self, value, axis):
-        self._position[axis] = value
+        # Sent as a relative move by the difference, so the tracked position
+        # stays what move() records (whole microsteps).
+        delta = value - self._position[axis]
+        if delta == 0:
+            return
+        self.move(delta, axis)
 
     def closeEvent(self):
         self._rs232manager._squid.close()

@@ -9,6 +9,10 @@ libraries.  Four managers have no card here yet:
 ``ESP32StageManager``, ``GRBLStageManager``, ``SerialDacZManager`` and
 ``TriggerScopePositionerManager``.
 
+``ESP32StageManager`` and ``GRBLStageManager`` move relative only, like
+``SQUIDStageManager``: an absolute move (``setPosition``) is sent as a
+non-blocking relative move by the difference to the tracked position.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`; to wrap a driver from another project see
 :doc:`/how-to/port-from-third-party`.
@@ -156,7 +160,7 @@ repeated moves self-correct.  A forward jog is assumed to increase the encoder
 way on your rig, list it in ``invertJogAxes``.
 
 * ``invertJogAxes`` — axis labels whose jog direction should be flipped
-  (default ``[]``).  Use ``utility_scripts/bsc203_diag.py calibrate`` to confirm
+  (default ``[]``).  Use ``scripts/diagnostics/bsc203_diag.py calibrate`` to confirm
   direction empirically.
 
 **PositionerInfo fields used**
@@ -1091,6 +1095,12 @@ that exposes a ``_squid`` attribute with ``move_x_usteps`` /
 
 Three-axis (X/Y/Z).  Not validated by length; axis labels are
 checked at use time.
+
+**Absolute moves**
+
+The board moves relative only: ``setPosition`` sends the difference to the
+tracked position as a relative move (whole microsteps, like ``move``), and
+sends nothing when the stage is already there.
 
 **Jog API**
 

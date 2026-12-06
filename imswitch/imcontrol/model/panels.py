@@ -199,8 +199,6 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
           stack='acquisition', tabRank=4),
     _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE,
           stack='light'),
-    _spec('SLM', 'SLM', 'Advanced', _S, _HARDWARE,
-          stack='light', layoutOnly=True),
     _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED',
           stack='tools', tabRank=0),
     _spec('EtMonalisa', 'EtMonalisa', 'Advanced', _S, _HARDWARE,
@@ -246,10 +244,6 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
           'Opens its flip mirrors on serial ports when it is built. '
           'Add it to the setup file and restart.',
           stack='tools', size=_SC),
-    _spec('WellPlate', 'Well Plate', 'Other', _S,
-          'Moves every stage to 0 when it closes. '
-          'Add it to the setup file and restart.',
-          stack='stage'),
     _spec('TriggerScopeRaster', 'TriggerScope Raster Scan', 'Other', _S, _HARDWARE,
           stack='acquisition'),
     _spec('TriggerScopePLSR', 'TriggerScope pLS-RESOLFT', 'Other', _S, _HARDWARE,
