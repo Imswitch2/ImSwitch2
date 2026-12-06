@@ -1,6 +1,6 @@
 """Settable memory limits for buffering and automatic work.
 
-Four limits, each named for the one thing it bounds and each defaulting to
+Five limits, each named for the one thing it bounds and each defaulting to
 the literal the code already carried:
 
 - ``writerQueueMB`` -- how much backlog the recording writer may hold before
@@ -14,6 +14,12 @@ the literal the code already carried:
   interactive runs so a re-run starts from them (``DEFAULT_CACHE_BYTES`` in
   ``improcess.model.workfloweditor.session``). Not a hard cap: the selected
   step's results and pinned ones are exempt, and evicting costs a re-run.
+- ``memoryRecordingMB`` -- how much recordings kept only in memory ("Save
+  in memory") may hold, the ones still held included. Unset by default (and
+  then not configured here): a recording may fill half of the memory
+  available when it starts (see ``RecordingManager.memoryRecordingRoom``).
+  A hard cap, unlike the others: a recording that would not fit is refused,
+  one that reaches it stops and keeps its frames. Not shown in the dialog.
 
 They live on ``Options.memory`` in ``imcontrol_options.json`` -- a property
 of the computer, not of the microscope, so never in a setup file -- and are
@@ -47,6 +53,7 @@ SETTING_FIELDS: Dict[str, str] = {
     'perDetectorQueueBytes': 'perDetectorQueueMB',
     'processingWorkingSetBytes': 'processingWorkingSetMB',
     'workflowCacheBytes': 'workflowCacheMB',
+    'memoryRecordingBytes': 'memoryRecordingMB',
 }
 
 _lock = threading.Lock()

@@ -78,6 +78,9 @@ holds the per-computer settings that are not part of any setup:
   ``memory.processingWorkingSetMB`` (1024) and ``memory.workflowCacheMB``
   (4096): memory limits in MiB, editable with **Preferences → Memory
   limits…** (see :ref:`improcess-memory-limits`)
+* ``memory.memoryRecordingMB`` (unset: half of the memory available when a
+  recording starts): the hard limit for recordings kept only in memory, in
+  MiB; set it in the file (see :ref:`improcess-memory-limits`)
 
 .. tip::
 

@@ -91,6 +91,35 @@ def _writerQueueMaxBytes() -> int:
     """The writer budget in force: ``memory.writerQueueMB`` if set, else the literal."""
     return memory_limits.effectiveBytes('writerQueueBytes', WRITER_QUEUE_MAX_BYTES)
 
+
+#: A recording kept only in memory ("Save in memory") grows in a BytesIO
+#: until ImProcess drops it; unbounded, a Run until STOP fills the computer
+#: and ImSwitch dies with the data. Unless ``memory.memoryRecordingMB`` sets
+#: a fixed limit, a recording may fill this share of the memory available
+#: when it starts (what is already held is no longer "available" then); the
+#: rest is headroom for the buffer's own growth and everything else.
+MEMORY_RECORDING_AVAILABLE_SHARE = 0.5
+#: ... but never less than this, unless less than that is available at all.
+MEMORY_RECORDING_FLOOR_BYTES = 512 * 1024 * 1024
+#: The limit when the available memory cannot be read.
+MEMORY_RECORDING_FALLBACK_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def _availableMemoryBytes() -> Optional[int]:
+    """Physical memory available now, or None when it cannot be read."""
+    try:
+        import psutil
+        return int(psutil.virtual_memory().available)
+    except Exception:
+        return None
+
+
+def _describeMemory(nbytes) -> str:
+    nbytes = int(nbytes)
+    if nbytes >= 1024 ** 3:
+        return f'{nbytes / 1024 ** 3:.1f} GiB'
+    return memory_limits.describeBytes(nbytes)
+
 # Finishing a recording drains whatever the writer queue holds -- up to
 # WRITER_QUEUE_MAX_BYTES of full-size camera frames, minutes of writing on a
 # slow disk -- so the drain is bounded by *progress*, not by a deadline: a
@@ -2816,6 +2845,8 @@ class RecordingManager(SignalInterface):
         self.__recordingWorker.acquisitionLayouts = acquisitionLayouts
         self.__recordingWorker.holdUntilScanBoundary = bool(holdUntilScanBoundary)
         self.__recordingWorker.stallTimeout = stallTimeout if stallTimeout is not None else DEFAULT_STALL_TIMEOUT
+        if saveMode == SaveMode.RAM:
+            self.__refuseMemoryRecordingThatCannotFit(self.__recordingWorker)
 
         self.__activeDetectorNames = detectorNames
         self.__abort = False
@@ -2977,6 +3008,64 @@ class RecordingManager(SignalInterface):
             return
         with self.__recordingSignalLock:
             self.__payloadLocators[int(generation)] = dict(locators)
+
+    def heldMemoryRecordingBytes(self) -> int:
+        """What the recordings kept only in memory hold now. One that
+        ImProcess dropped is closed, and counts nothing."""
+        held = 0
+        for buffer in list(self._memRecordings.values()):
+            try:
+                if not buffer.closed:
+                    with buffer.getbuffer() as view:
+                        held += view.nbytes
+            except Exception:
+                continue
+        return held
+
+    def memoryRecordingRoom(self) -> Tuple[int, str]:
+        """(bytes, why): what a recording kept only in memory may hold.
+
+        ``memory.memoryRecordingMB`` when set, less what the recordings still
+        held in memory take; otherwise a share of the memory available now
+        (MEMORY_RECORDING_AVAILABLE_SHARE, at least the floor).
+        """
+        setting = memory_limits.settingRef('memoryRecordingBytes')
+        configured = memory_limits.configuredBytes('memoryRecordingBytes')
+        if configured is not None:
+            held = self.heldMemoryRecordingBytes()
+            why = f'{setting} is {_describeMemory(configured)}'
+            if held:
+                why += (f', of which earlier recordings kept in memory hold '
+                        f'{_describeMemory(held)}')
+            return max(0, configured - held), why
+        available = _availableMemoryBytes()
+        if available is None:
+            return MEMORY_RECORDING_FALLBACK_BYTES, (
+                f'the available memory could not be read; {setting} sets '
+                f'another limit')
+        room = max(int(available * MEMORY_RECORDING_AVAILABLE_SHARE),
+                   min(MEMORY_RECORDING_FLOOR_BYTES, int(available * 0.9)))
+        return room, (f'{_describeMemory(available)} of memory is available '
+                      f'now; {setting} sets a fixed limit')
+
+    def __refuseMemoryRecordingThatCannotFit(self, worker) -> None:
+        """Refuse, before anything opens, a recording kept only in memory
+        whose planned size does not fit (lapse: its remaining timepoints)."""
+        planned = worker.plannedMemoryBytes()
+        if planned is None:
+            return       # length unknown: the running limit stops it instead
+        room, why = self.memoryRecordingRoom()
+        if planned <= room:
+            return
+        message = (
+            f'This recording would hold about {_describeMemory(planned)} in '
+            f'memory, more than the {_describeMemory(room)} a recording kept '
+            f'in memory may use ({why}). Record it to disk instead ("Save on '
+            f'disk", or "Save on disk and keep in memory", which keeps the '
+            f'frames in the file), or record fewer frames.'
+        )
+        self.__logger.warning(message)
+        raise RuntimeError(message)
 
     def stoppedEarlyReason(self, generation) -> Optional[str]:
         """Why session ``generation`` ended itself before its end, keeping
@@ -4609,6 +4698,34 @@ class RecordingWorker(Worker):
             return recFrames * int(declared)
         return recFrames * numCamTTL.get(detectorName, 1)
 
+    def plannedMemoryBytes(self) -> Optional[int]:
+        """The frame bytes this session -- and a lapse's remaining
+        timepoints -- will record, or None when the length is not known
+        (time or Run until STOP, an unreadable plan). A scan-driven
+        detector's volume is sized only when its scan is built, so it is left
+        to the running limit."""
+        planned = (RecMode.SpecFrames, RecMode.ScanOnce, RecMode.ScanLapse,
+                   RecMode.CameraLapse)
+        if self.recMode not in planned or self.recFrames is None:
+            return None
+        scanMode = self.recMode in (RecMode.ScanOnce, RecMode.ScanLapse)
+        total = 0
+        try:
+            for name in self.detectorNames:
+                if scanMode and self._isScanDrivenDetector(name):
+                    continue
+                detector = self.__recordingManager.detectorsManager[name]
+                frameBytes = (int(np.prod(detector.shape, dtype=np.int64))
+                              * int(np.dtype(detector.dtype).itemsize))
+                total += frameBytes * self._expectedFramesFor(
+                    name, self.recFrames, self.numCamTTL or {})
+        except Exception:
+            return None
+        if self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse):
+            total *= max(1, int(getattr(self, 'recLapseTotal', 1) or 1)
+                         - int(getattr(self, 'recLapseIndex', 0) or 0))
+        return total
+
     def _stallAllowanceFor(self, detectorName) -> float:
         """How long this detector may go without a frame before it is stalled.
 
@@ -4664,6 +4781,13 @@ class RecordingWorker(Worker):
         
         # Prepare file destinations
         fileDests, filePaths = self._getFileDests()
+        # A recording kept only in memory stops, keeping its frames, when it
+        # reaches what it may hold (counted in frame bytes, shared by all its
+        # detectors).
+        memoryRoom = memoryWhy = None
+        if self.saveMode == SaveMode.RAM:
+            memoryRoom, memoryWhy = self.__recordingManager.memoryRecordingRoom()
+        memoryUsed = 0
         
         # Get detector shapes
         shapes = {detectorName: self.__recordingManager.detectorsManager[detectorName].shape
@@ -4953,7 +5077,34 @@ class RecordingWorker(Worker):
                                 newFrames = newFrames[:remaining]
                                 frameAuxiliary = frameAuxiliary[:remaining]
                                 n = remaining
-                        
+
+                        if (memoryRoom is not None
+                                and memoryUsed + newFrames.nbytes > memoryRoom):
+                            fit = max(0, memoryRoom - memoryUsed) // max(
+                                1, newFrames.nbytes // n)
+                            newFrames = newFrames[:fit]
+                            frameAuxiliary = frameAuxiliary[:fit]
+                            n = fit
+                            if memoryWhy is not None:
+                                reason = (
+                                    f'The memory limit of '
+                                    f'{_describeMemory(memoryRoom)} for a '
+                                    f'recording kept in memory was reached '
+                                    f'({memoryWhy}); the recording was '
+                                    f'stopped there and keeps the frames '
+                                    f'recorded before it. Record to disk for '
+                                    f'a longer recording.'
+                                )
+                                self.__logger.warning(reason)
+                                writerThread.noteStoppedEarly(reason)
+                                self.__recordingManager._noteSessionStoppedEarly(
+                                    getattr(self, 'recordingGeneration', None),
+                                    reason)
+                                memoryWhy = None      # said once
+                            shouldStopNext = True
+                        memoryUsed += newFrames.nbytes
+
+                    if n > 0:
                         # Enqueue frames for writer thread (blocks if queue full, providing backpressure)
                         if any(item is not None for item in frameAuxiliary):
                             writerThread.enqueue_frames(detectorName, newFrames,

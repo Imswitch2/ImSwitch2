@@ -671,8 +671,12 @@ class ImConMainController(MainController):
 
         from imswitch.imcontrol.model.Options import MemoryOptions
         try:
-            memory = MemoryOptions(**{field: int(value) for field, value in values.items()})
             options, _ = configfiletools.loadOptions()
+            # A limit the dialog does not show (memoryRecordingMB) keeps what
+            # the file holds.
+            memory = dataclasses.replace(
+                getattr(options, 'memory', None) or MemoryOptions(),
+                **{field: int(value) for field, value in values.items()})
             configfiletools.saveOptions(dataclasses.replace(options, memory=memory))
         except Exception as e:
             self.__logger.error(f'Could not save the memory limits: {e}', exc_info=True)
