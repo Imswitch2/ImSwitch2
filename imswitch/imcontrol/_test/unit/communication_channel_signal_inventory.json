@@ -380,5 +380,11 @@
   {
     "name": "sigScriptExecutionFinished",
     "args": []
+  },
+  {
+    "name": "sigScriptRunEnded",
+    "args": [
+      "bool"
+    ]
   }
 ]
