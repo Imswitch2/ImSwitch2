@@ -37,9 +37,8 @@ Default placement
     ``imswitch.imcommon.model.dock_placement``; ``view/panel_docks.py``
     applies it.
 
-Adding a panel the registry does not know yet (for example ``Timelapse`` or
-``ScriptRunner`` once they land) takes one ``PanelSpec`` entry here, beside
-its lazy widget/controller and dock-table entries.
+Adding a panel the registry does not know yet takes one ``PanelSpec`` entry
+here, beside its lazy widget/controller and dock-table entries.
 
 Qt-free on purpose: the registry is read by the view, the controller and the
 tests alike.
@@ -194,6 +193,13 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # -- Advanced -------------------------------------------------------------
     _spec('Watcher', 'File Watcher', 'Advanced', _L,
           stack='acquisition', tabRank=6),
+    # Repeats an acquisition from the panels that exist: loadable as it is
+    # (its timelapse section only holds defaults).
+    _spec('Timelapse', 'Timelapse', 'Advanced', _L,
+          stack='acquisition', tabRank=5),
+    # Runs a script file through the Scripting module: loadable as it is.
+    _spec('ScriptRunner', 'Script Runner', 'Advanced', _L,
+          stack='tools'),
     _spec('Tiling', 'Tiling', 'Advanced', _F,
           section='tiling', silentWithoutSection=True,
           stack='acquisition', tabRank=4),
