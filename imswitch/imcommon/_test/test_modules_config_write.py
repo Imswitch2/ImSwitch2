@@ -31,3 +31,51 @@ def test_the_file_is_replaced_in_one_step_and_only_when_it_changes(tmp_path, mon
     tools.setEnabledModuleIds(['imcontrol', 'improcess'])
     assert json.loads(path.read_text()) == {'enabled': ['imcontrol', 'improcess']}
     assert len(seen) == 2 and seen[1][1] is True
+
+
+def test_an_unchanged_shipped_modules_file_is_not_taken_for_a_user_edit(tmp_path, monkeypatch):
+    from imswitch.imcommon.model import dirtools
+
+    userRoot = tmp_path / 'ImSwitchConfig'
+    history = dirtools.loadDefaultsHistory()
+    dirtools.syncUserDefaults(dirtools.DataFileDirs.UserDefaults, userRoot, history,
+                              trash=lambda p: None)
+    path = userRoot / 'config' / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    monkeypatch.setattr(tools, '_modules', tools._readModulesFile())
+    tools._writeModulesFile()                                    # what every start does
+
+    report = dirtools.syncUserDefaults(dirtools.DataFileDirs.UserDefaults, userRoot,
+                                       history, trash=lambda p: None)
+    assert 'config/modules.json' not in report.keptEdited
+
+    tools.setEnabledModuleIds(['imcontrol'])
+    assert path.read_text(encoding='utf-8').endswith('}\n')
+
+
+def test_a_modules_file_rewritten_by_an_older_imswitch_still_gets_updates(tmp_path):
+    from imswitch.imcommon.model import dirtools
+
+    userRoot = tmp_path / 'ImSwitchConfig'
+    (userRoot / 'config').mkdir(parents=True)
+    # What an older ImSwitch left of the first shipped default (imcontrol only).
+    (userRoot / 'config' / 'modules.json').write_text(
+        json.dumps({'enabled': ['imcontrol']}, indent=4), encoding='utf-8')
+
+    dirtools.syncUserDefaults(dirtools.DataFileDirs.UserDefaults, userRoot,
+                              dirtools.loadDefaultsHistory(), trash=lambda p: None)
+
+    enabled = json.loads((userRoot / 'config' / 'modules.json').read_text())['enabled']
+    assert enabled == ['imcontrol', 'improcess', 'imscripting']
+
+
+def test_an_unreadable_modules_file_counts_as_none_and_is_kept_aside(tmp_path, monkeypatch):
+    path = tmp_path / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    for broken in ('{"enabled": ["imcontrol", ', '', '{"enabled": "imcontrol"}', '[]'):
+        path.write_text(broken, encoding='utf-8')
+        assert tools._readModulesFile() is None
+        assert (tmp_path / 'modules.json.bad').read_text(encoding='utf-8') == broken
+
+    path.write_text('{"enabled": ["imcontrol"]}', encoding='utf-8')
+    assert tools._readModulesFile().enabled == ['imcontrol']

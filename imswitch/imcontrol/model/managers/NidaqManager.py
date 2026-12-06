@@ -1936,6 +1936,9 @@ class NidaqManager(SignalInterface):
         self.aoTaskWaiter = None
         self.doTaskWaiter = None
         self.timerTaskWaiter = None
+        # Set once this run's output plan is recorded: only then can a failed
+        # arm have driven an output, and only then is the plan this run's.
+        outputsPlanned = False
         try:
             if self.tasks:
                 raise NidaqManagerError(
@@ -2016,6 +2019,7 @@ class NidaqManager(SignalInterface):
             self._lastAnalogWrite = (list(AOdevices), [np.asarray(s) for s in AOsignals],
                                      lagShift)
             self._lastAnalogChannels = list(AOchannels)
+            outputsPlanned = True
 
             hasOutputSignals = len(AOsignals) > 0 or len(DOsignals) > 0
             if not hasOutputSignals and not self.__simulating:
@@ -2219,6 +2223,7 @@ class NidaqManager(SignalInterface):
             self.__logger.error(traceback.format_exc())
             with self._scanStateLock:
                 self._scanTransactionActive = False
+                snapshot = self._outputSnapshot()
             cleanupSucceeded = self._cleanupScanResources()
             with self._scanStateLock:
                 # A driver that refused to stop/close remains registered and
@@ -2228,6 +2233,8 @@ class NidaqManager(SignalInterface):
                 self.busy = not cleanupSucceeded
                 emitFailure = not self._scanBuildFailureEmitted
                 self._scanBuildFailureEmitted = True
+            if outputsPlanned:
+                self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
             if emitFailure:
                 self.sigScanBuildFailed.emit()
             # runScan is a synchronous arm API.  Its caller must not report
@@ -2451,6 +2458,7 @@ class NidaqManager(SignalInterface):
             self._scanTransactionActive = False
             emitFailure = not self._scanBuildFailureEmitted
             self._scanBuildFailureEmitted = True
+            snapshot = self._outputSnapshot()
 
         self.__logger.error(
             'NI-DAQ task "%s" failed while waiting for completion: %s',
@@ -2466,9 +2474,45 @@ class NidaqManager(SignalInterface):
             # have returned. Unresolved tasks, waiters, or simulator workers
             # keep it asserted permanently.
             self.busy = not cleanupSucceeded
+        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True
+
+    def _outputSnapshot(self):
+        """The last run's output plan, for its rest writes (lock held)."""
+        return {
+            'digital': self.__dict__.get('_lastDigitalWrite') or ((), (), 0),
+            'lines': list(self.__dict__.get('_lastDigitalLines') or ()),
+            'analog': self.__dict__.get('_lastAnalogWrite') or ((), (), 0),
+            'channels': list(self.__dict__.get('_lastAnalogChannels') or ()),
+        }
+
+    def _restOutputsAfterFailedRun(self, snapshot, cleanupSucceeded):
+        """A failed run's outputs to rest, by the rule a Stop follows: once
+        its tasks are closed, every digital line to its off level and each
+        laser's analog power to its off; scanners stay where they are (their
+        position is not known). NI-DAQ outputs hold their last value after
+        their task is closed, so without this a laser gate the waveform had
+        high stays high. If the tasks did not all close, nothing is
+        written."""
+        if self.__dict__.get('_shutdownRequested', False):
+            return  # no new task may be created; shutdown owns the outputs
+        if not cleanupSucceeded:
+            self.__logger.error(
+                'The failed scan\'s tasks did not all close; its outputs were not '
+                'put to rest: a laser may still be on (use Reset NI-DAQ in the '
+                'Hardware status window).')
+            return
+        stop = {'found': {}, 'left': {}, 'held': {}, 'errors': []}
+        try:
+            self._writeStoppedOutputs(
+                snapshot['digital'], snapshot['lines'], snapshot['analog'],
+                snapshot['channels'], {}, stop)
+        except Exception:
+            self.__logger.error(
+                'The failed scan\'s outputs could not be put to rest: a laser may '
+                'still be on.', exc_info=True)
 
     def _terminalScanFailure(self, error, *, skipWaiter=None):
         """Fail an active scan after a runtime resource error."""
@@ -2479,6 +2523,7 @@ class NidaqManager(SignalInterface):
             self._scanTransactionActive = False
             emitFailure = not self._scanBuildFailureEmitted
             self._scanBuildFailureEmitted = True
+            snapshot = self._outputSnapshot()
 
         self.__logger.error(
             'NI-DAQ scan failed during resource teardown: %s',
@@ -2490,6 +2535,7 @@ class NidaqManager(SignalInterface):
         )
         with self._scanStateLock:
             self.busy = not cleanupSucceeded
+        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True

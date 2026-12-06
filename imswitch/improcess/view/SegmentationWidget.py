@@ -41,7 +41,7 @@ from imswitch.improcess.analysis.segmentation_preview import (  # noqa: F401 - r
     SegmentationPreview,
     preview_data_for_analysis,
 )
-from imswitch.improcess.layer_selection import active_image_layer
+from imswitch.imcommon.algorithms.layer_selection import active_image_layer
 from imswitch.improcess.processors import SegmentationProcessor
 from imswitch.improcess.processors.execution import execute_preview
 from imswitch.improcess.view.preview_controls import (  # noqa: F401 - LIVE_PREVIEW_DELAY_MS re-exported

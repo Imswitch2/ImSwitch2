@@ -12,6 +12,7 @@ class PickSetupDialog(QtWidgets.QDialog):
         self.informationLabel = QtWidgets.QLabel(
             'Select the configuration file for your hardware setup:'
         )
+        self.informationLabel.setWordWrap(True)
         # Which folder the list comes from: the setup folder is a setting
         # (Preferences > Setup folder…), so it is not always the default one.
         self.folderLabel = QtWidgets.QLabel()

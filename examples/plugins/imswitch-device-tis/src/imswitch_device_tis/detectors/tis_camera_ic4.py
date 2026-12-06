@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from imswitch.imcontrol.model.devices import (
+    DeviceId, DeviceLifecycleAction, DeviceLifecycleCapabilities,
+    DeviceLifecycleNotSupportedError, DeviceLifecycleResult,
+    DeviceRuntimeMode, HardwareDeviceId,
+)
 from imswitch.pluginapi import (
     DetectorManager, DetectorListParameter, DetectorNumberParameter,
 )
@@ -20,12 +25,103 @@ except Exception:  # pragma: no cover - only when run outside ImSwitch
         return logging.getLogger(name)
 
 
+class _IC4Lifecycle:
+    """Reconnect one IC4 TIS camera without replacing its detector manager.
+
+    Mirrors the lifecycle of the in-tree ``TISManager``: the detectors manager
+    keeps acquisition away from the camera for the duration, the manager swaps
+    its backend, and the camera is left idle.
+    """
+
+    def __init__(self, manager, detectorsManager, detectorName):
+        self._manager = manager
+        self._detectorsManager = detectorsManager
+        self._detectorName = detectorName
+        self.hardware_id = HardwareDeviceId(
+            category='detector', key=f'detector:{detectorName}'
+        )
+        self.capabilities = DeviceLifecycleCapabilities(reconnect=True)
+
+    def _unsupported(self, action):
+        raise DeviceLifecycleNotSupportedError(
+            f'IC4 TIS lifecycle does not yet support {action.value}.'
+        )
+
+    def connect(self):
+        return self._unsupported(DeviceLifecycleAction.CONNECT)
+
+    def disconnect(self):
+        return self._unsupported(DeviceLifecycleAction.DISCONNECT)
+
+    def probe(self):
+        return self._unsupported(DeviceLifecycleAction.PROBE)
+
+    def shutdown(self):
+        return self._unsupported(DeviceLifecycleAction.SHUTDOWN)
+
+    def reconnect(self):
+        device_id = DeviceId('detector', self._detectorName)
+        with self._detectorsManager.detectorLifecycleMaintenance(
+            self._detectorName
+        ):
+            try:
+                hardware_connected = self._manager._reconnectCameraBackend()
+            except Exception as exc:
+                self._manager._setConnectionError(
+                    exc, summary='IC4 TIS camera reconnect failed'
+                )
+                return DeviceLifecycleResult(
+                    hardware_id=self.hardware_id,
+                    action=DeviceLifecycleAction.RECONNECT,
+                    success=False,
+                    summary='IC4 TIS camera reconnect failed',
+                    details=str(exc),
+                    affected_device_ids=(device_id,),
+                )
+
+            # A completed backend replacement makes any stop failure from the
+            # retired backend obsolete, including real -> mock fallback.
+            self._detectorsManager.clearFaultAfterHardwareReplacement(
+                self._detectorName
+            )
+
+        if hardware_connected:
+            return DeviceLifecycleResult(
+                hardware_id=self.hardware_id,
+                action=DeviceLifecycleAction.RECONNECT,
+                success=True,
+                summary='IC4 TIS camera reconnected; acquisition remains stopped',
+                affected_device_ids=(device_id,),
+            )
+
+        if self._manager._configuredForMock:
+            return DeviceLifecycleResult(
+                hardware_id=self.hardware_id,
+                action=DeviceLifecycleAction.RECONNECT,
+                success=True,
+                summary=(
+                    'Mock IC4 TIS camera reinitialized; acquisition remains '
+                    'stopped'
+                ),
+                affected_device_ids=(device_id,),
+            )
+
+        return DeviceLifecycleResult(
+            hardware_id=self.hardware_id,
+            action=DeviceLifecycleAction.RECONNECT,
+            success=False,
+            summary='IC4 TIS hardware reconnect failed; mock fallback active',
+            details=self._manager.connectionStatusDetails,
+            affected_device_ids=(device_id,),
+        )
+
+
 class TISCameraIC4Manager(DetectorManager):
     """DetectorManager for TIS cameras on the IC4 SDK.
 
     Replaces the in-tree ``TISManager``, which drives the same hardware through
     the legacy ``pyicic``/IC3 wrapper and cannot capture one distinct frame per
-    hardware trigger. See ``docs/design/plans/tis-camera-ic4-migration.md``.
+    hardware trigger. The retired migration plan is in git history (``tis-camera-ic4-migration.md``).
 
     This manager deliberately does **not** claim the ``TISManager`` name. The
     registry resolves plugin contributions ahead of in-tree managers, so an alias
@@ -49,6 +145,15 @@ class TISCameraIC4Manager(DetectorManager):
         - ``exposure_us`` (default 5000), ``gain`` (default 0)
         - ``trigger_mode``: ``'Off'`` | ``'Hardware'`` (default ``'Off'``)
         - ``trigger_source``: e.g. ``'Line1'`` (default null = device default)
+
+    **Camera not found, and reconnecting.** A camera that cannot be opened at
+    start-up (unplugged, held by another program, IC4 / GenTL producer missing)
+    does not stop the microscope: the detector starts on the mock camera, and
+    says so -- the start-up report, the hardware notice and Hardware status list
+    it as failed, with the driver's message. Once the camera is available,
+    *Reconnect* in Hardware status opens it in place. A camera that disappears
+    while running (USB unplugged) is reported as lost the same way; it is *not*
+    replaced by the mock until Reconnect is pressed.
     """
 
     _TRIGGER_MODES = ('Off', 'Hardware')
@@ -61,11 +166,20 @@ class TISCameraIC4Manager(DetectorManager):
         # saves a blank text box as "", not null. Read that as "first available
         # camera" rather than hunting for a camera whose serial is empty.
         serial = props.get('cameraSerial') or None
-        maxQueued = int(props.get('maxQueuedFrames', 256))
-        pixelFormat = props.get('pixelFormat', None)
+        self._cameraSerial = serial
+        self._maxQueued = int(props.get('maxQueuedFrames', 256))
+        self._pixelFormat = props.get('pixelFormat', None)
         defaults = props.get('defaults', {})
 
-        self._camera = self._initCamera(serial, maxQueued, pixelFormat)
+        self._detectorLifecycle = None
+        # True while a reconnect swaps the backend; frame polls then answer
+        # from the manager's own geometry instead of touching a closing camera.
+        self._swapping = False
+        self._lossReported = False
+
+        self._camera = self._initCamera(
+            serial, self._maxQueued, self._pixelFormat
+        )
         self._triggerSource = defaults.get('trigger_source', None)
         self._triggerActivation = defaults.get('trigger_activation', None)
 
@@ -104,19 +218,31 @@ class TISCameraIC4Manager(DetectorManager):
             f'Initialized {self._camera.model}, serial: {self._camera.serial}'
         )
 
+    @property
+    def _configuredForMock(self):
+        serial = self._cameraSerial
+        return serial is not None and str(serial).startswith('MOCK_')
+
     def _initCamera(self, serial, maxQueued, pixelFormat):
-        """Open the camera, falling back to the mock on any failure."""
+        """Open the camera, falling back to the mock on any failure.
+
+        The fallback is reported, not silent: status is set to connected, to
+        mock-active ("configured"), or to an error with the mock active and the
+        driver's own message, which is what the user needs to fix the cause.
+        """
         from .._ic4_driver import IC4Camera, MockIC4Camera
 
-        useMock = serial is not None and str(serial).startswith('MOCK_')
-
-        if not useMock:
+        if self._configuredForMock:
+            self._setMockActive('Mock camera configured')
+        else:
             try:
-                return IC4Camera(
+                camera = IC4Camera(
                     serial=serial,
                     max_queued_frames=maxQueued,
                     pixel_format=pixelFormat,
                 )
+                self._setConnected('IC4 TIS camera initialized')
+                return camera
             except Exception as e:
                 # Deliberately broad. The SDK signals *every* device-level
                 # failure as ``IC4Exception``, which derives straight from
@@ -131,10 +257,185 @@ class TISCameraIC4Manager(DetectorManager):
                     f'Failed to initialize IC4 TIS camera: {e}. Loading mock '
                     f'camera — frames will be synthetic.', exc_info=True
                 )
+                asked = (
+                    f'serial {serial}' if serial is not None
+                    else 'the first available camera'
+                )
+                detail = f'Requested IC4 camera {asked}: {e}'
+                self._setConnectionError(
+                    ImportError(detail) if isinstance(e, ImportError) else detail,
+                    summary='IC4 TIS camera initialization failed; mock '
+                            'fallback active',
+                    mock_active=True,
+                )
 
         return MockIC4Camera(
             serial=serial, max_queued_frames=maxQueued, pixel_format=pixelFormat
         )
+
+    # -- lifecycle --------------------------------------------------------
+
+    def _bindDetectorLifecycleHost(self, detectorsManager, detectorName):
+        """Bind the acquisition owner after DetectorsManager construction."""
+        self._detectorLifecycle = _IC4Lifecycle(
+            self, detectorsManager, detectorName
+        )
+
+    def getDeviceLifecycle(self):
+        """Return the already-bound lifecycle without touching hardware."""
+        return self._detectorLifecycle
+
+    def _closeCameraBackend(self, camera):
+        if camera is None:
+            return
+        model = getattr(camera, 'model', 'unknown')
+        try:
+            camera.dispose()
+        except Exception as exc:
+            # Reconnect must still get a chance to open a fresh backend when
+            # the lost device refuses to close cleanly.
+            self.__logger.warning(
+                f'Error while retiring IC4 TIS camera {model}: {exc}'
+            )
+
+    def _replayCameraState(self, camera, state):
+        """Write the manager-held state to a freshly opened camera."""
+        self._storeApplied('Exposure', camera.set_exposure_us(state['exposure']))
+        self._storeApplied('Gain', camera.set_gain(state['gain']))
+        camera.set_trigger_enabled(
+            state['trigger'] == 'Hardware',
+            source=self._triggerSource,
+            activation=self._triggerActivation,
+        )
+        self.parameters['Trigger Mode'].value = state['trigger']
+
+    def _reconnectCameraBackend(self):
+        """Replace the IC4 backend and replay ImSwitch-owned runtime state.
+
+        Called only inside ``DetectorsManager.detectorLifecycleMaintenance``, so
+        no acquisition lease is held. The old camera is closed *first*: a device
+        still open in this process refuses a second open ('permission denied').
+        The device list is enumerated afresh by the new ``IC4Camera``, so a
+        camera unplugged and plugged back is found. The replacement always
+        stays idle. Returns whether it is real hardware (rather than mock).
+        """
+        state = {
+            'exposure': self.parameters['Exposure'].value,
+            'gain': self.parameters['Gain'].value,
+            'trigger': self.parameters['Trigger Mode'].value,
+        }
+        hpos, vpos = self.frameStart
+        hsize, vsize = self.shape
+        oldFullShape = tuple(self.fullShape)
+        wasFullFrame = (hpos, vpos) == (0, 0) and (hsize, vsize) == oldFullShape
+
+        old, self._camera = self._camera, None
+        self._swapping = True
+        try:
+            self._closeCameraBackend(old)
+            camera = self._initCamera(
+                self._cameraSerial, self._maxQueued, self._pixelFormat
+            )
+            try:
+                self._replayCameraState(camera, state)
+                newFullShape = (
+                    int(camera.sensor_width_pixels),
+                    int(camera.sensor_height_pixels),
+                )
+                if wasFullFrame:
+                    hpos, vpos, hsize, vsize = (0, 0, *newFullShape)
+                else:
+                    # Keep the old ROI where it fits; clamp it onto the sensor.
+                    hpos = min(hpos, max(0, newFullShape[0] - 1))
+                    vpos = min(vpos, max(0, newFullShape[1] - 1))
+                    hsize = max(1, min(hsize, newFullShape[0] - hpos))
+                    vsize = max(1, min(vsize, newFullShape[1] - vpos))
+                    hpos, vpos, hsize, vsize = self._resolveAppliedRoi(
+                        camera.set_roi(hpos, vpos, hsize, vsize),
+                        (hpos, vpos, hsize, vsize),
+                    )
+            except Exception as exc:
+                # The camera opened but would not take the saved state: do not
+                # keep a half-configured device. Fall back like start-up does.
+                self.__logger.warning(
+                    f'Could not restore the settings on the reopened IC4 TIS '
+                    f'camera: {exc}', exc_info=True
+                )
+                self._closeCameraBackend(camera)
+                self._setConnectionError(
+                    exc,
+                    summary='IC4 TIS camera initialization failed; mock '
+                            'fallback active',
+                    mock_active=True,
+                )
+                from .._ic4_driver import MockIC4Camera
+                camera = MockIC4Camera(
+                    serial=self._cameraSerial, max_queued_frames=self._maxQueued,
+                    pixel_format=self._pixelFormat,
+                )
+                newFullShape = (
+                    camera.sensor_width_pixels, camera.sensor_height_pixels
+                )
+                hpos, vpos, hsize, vsize = (0, 0, *newFullShape)
+        except Exception:
+            self._swapping = False
+            raise
+
+        # Replacement ready: publish its geometry before polling resumes.
+        self._setFullShape(newFullShape)
+        self._frameStart = (hpos, vpos)
+        self._shape = (hsize, vsize)
+        self._setModel(camera.model)
+        self._camera = camera
+        self._lossReported = False
+        self._swapping = False
+        if self.runtimeMode is DeviceRuntimeMode.REAL:
+            self._setConnected('IC4 TIS camera reconnected')
+        return self.runtimeMode is DeviceRuntimeMode.REAL
+
+    def _reportDeviceLost(self):
+        """Turn the status to an error, once per loss.
+
+        The real camera stays in place -- no mid-session swap to a mock, which
+        would let a recording carry synthetic frames. Reconnect recovers it.
+        """
+        if self._lossReported:
+            return
+        self._lossReported = True
+        camera = self._camera
+        serial = getattr(camera, 'serial', self._cameraSerial)
+        self.__logger.error(
+            f'IC4 TIS camera {serial} was lost (unplugged or powered off); '
+            f'press Reconnect in Hardware status once it is back.'
+        )
+        self._setConnectionError(
+            f'IC4 camera {serial} stopped responding (device lost). Check the '
+            f'USB cable and power, then press Reconnect.',
+            summary='IC4 TIS camera lost',
+        )
+
+    def _cameraLost(self, camera):
+        """Whether ``camera`` has been lost; reports it the first time."""
+        if camera is None or self._swapping:
+            return False
+        if self._lossReported:
+            return True
+        if getattr(camera, 'device_lost', False):
+            self._reportDeviceLost()
+            return True
+        return False
+
+    def _frameShape(self, camera):
+        """(H, W) of the frames the camera delivers, without trusting a lost
+        or closing device to answer."""
+        if camera is not None and not self._lossReported and not self._swapping:
+            try:
+                return camera.image_height_pixels, camera.image_width_pixels
+            except Exception:
+                if not self._cameraLost(camera):
+                    raise
+        width, height = self.shape
+        return height, width
 
     # -- frames -----------------------------------------------------------
 
@@ -156,7 +457,7 @@ class TISCameraIC4Manager(DetectorManager):
         """Drain every frame retained since the last call, as ``(N, H, W)``.
 
         Two invariants, both learned the hard way on the sibling ThorCam TSI
-        manager (see ``docs/advanced_scan_triggered_recording_audit.md``):
+        manager (see ``docs/advanced_scan_triggered_recording_audit.md`` (retired; see git history)):
 
         1. **Never fabricate.** An empty ``(0, H, W)`` is returned when no
            trigger has fired. ``getLatestFrame`` may synthesize a frame for live
@@ -166,13 +467,14 @@ class TISCameraIC4Manager(DetectorManager):
            decomposes one image into H row vectors, and the recording completes
            early with one mangled frame.
         """
-        frames = self._camera.pop_frames()
+        camera = self._camera
+        frames = [] if camera is None or self._cameraLost(camera) \
+            else camera.pop_frames()
         if not frames:
-            return np.empty(
-                (0, self._camera.image_height_pixels,
-                 self._camera.image_width_pixels),
-                dtype=self.dtype,
-            )
+            # A loss that happened since the last poll shows up here.
+            self._cameraLost(camera)
+            height, width = self._frameShape(camera)
+            return np.empty((0, height, width), dtype=self.dtype)
         return np.stack(frames, axis=0)
 
     def getLatestFrame(self, is_save=False):
@@ -182,22 +484,27 @@ class TISCameraIC4Manager(DetectorManager):
         frames from a concurrent recording or BeadRec scan, both of which pull
         through ``readChunk``.
         """
-        frame = self._camera.latest_frame()
+        camera = self._camera
+        self._cameraLost(camera)
+        frame = None if camera is None or self._swapping \
+            else camera.latest_frame()
         if frame is None:
-            return np.zeros(
-                (self._camera.image_height_pixels,
-                 self._camera.image_width_pixels),
-                dtype=self.dtype,
-            )
+            height, width = self._frameShape(camera)
+            return np.zeros((height, width), dtype=self.dtype)
         return frame
 
     def flushBuffers(self):
-        self._camera.flush()
+        if self._camera is not None:
+            self._camera.flush()
 
     # -- parameters -------------------------------------------------------
 
     def setParameter(self, name, value):
         super().setParameter(name, value)
+
+        if self._camera is None:
+            # Mid-reconnect: the value is kept and replayed onto the new camera.
+            return self.parameters
 
         # Store back what the device took, not what was asked for. Exposure is
         # clamped to the sensor's range (and to the frame period, which the
@@ -247,13 +554,29 @@ class TISCameraIC4Manager(DetectorManager):
     # -- acquisition ------------------------------------------------------
 
     def startAcquisition(self):
+        if self._cameraLost(self._camera):
+            raise RuntimeError(
+                'The IC4 TIS camera is lost; press Reconnect in Hardware '
+                'status.'
+            )
         self._camera.start_stream()
 
     def stopAcquisition(self):
-        self._camera.stop_stream()
+        camera = self._camera
+        if camera is None:
+            return
+        try:
+            camera.stop_stream()
+        except Exception:
+            # Stopping a stream on a device that is gone fails inside the SDK.
+            # That is the loss itself, already reported; propagating it would
+            # also quarantine the detector as having a stuck stop.
+            if not self._cameraLost(camera):
+                raise
+            self.__logger.debug('stop_stream ignored: camera is lost')
 
     def stopAcquisitionForROIChange(self):
-        self._camera.stop_stream()
+        self.stopAcquisition()
 
     def crop(self, hpos, vpos, hsize, vsize):
         wasStreaming = self._camera.is_streaming

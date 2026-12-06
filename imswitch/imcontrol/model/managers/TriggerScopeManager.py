@@ -292,15 +292,17 @@ class TriggerScopeManager(SignalInterface):
         self.send(f'TTL{line},{val}')
 
     def setAnalog(self, target, voltage):
-        """ Set the DAC voltage for a named device.  Clamps to configured range. """
+        """ Set the DAC voltage for a named device. A voltage outside the
+        configured range is not sent; returns whether it was sent. """
         info = self._deviceInfo[target]
         if info['MinV'] <= voltage <= info['MaxV']:
             self.send(f'DAC{info["DACChannel"]},{voltage}')
-        else:
-            self.__logger.warning(
-                f'Voltage {voltage} V outside [{info["MinV"]}, {info["MaxV"]}] V'
-                f' for target "{target}" — command ignored'
-            )
+            return True
+        self.__logger.warning(
+            f'Voltage {voltage} V outside [{info["MinV"]}, {info["MaxV"]}] V'
+            f' for target "{target}" — command ignored'
+        )
+        return False
 
     # ------------------------------------------------------------------
     # Lifecycle

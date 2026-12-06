@@ -4,12 +4,12 @@
   "properties": {
     "PHYS_TO_GRBL_FAC": {
       "x-imswitch-source": [
-        "code:optional(try/except bare)"
+        "code:optional(get)"
       ]
     },
     "PHYS_TO_GRBL_FAC_Z": {
       "x-imswitch-source": [
-        "code:optional(try/except bare)"
+        "code:optional(get)"
       ]
     },
     "rs232device": {
