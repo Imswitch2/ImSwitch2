@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+import weakref
 from typing import Any, Dict
 
 import numpy as np
@@ -155,6 +156,7 @@ class ImProcessMainController(MainController):
         self._resultFollowers = set()
         # ROI manager panels already given their shortcuts and autosave hook.
         self._roiManagerPanels = set()
+        self._roiManagerWidgets = []
 
         # Configurable keyboard shortcuts (shared imcommon ShortcutManager,
         # Fiji-parity defaults, per-user JSON overrides). Never let shortcut
@@ -350,6 +352,7 @@ class ImProcessMainController(MainController):
         self.__mainView.updateActionShortcutDisplays(
             self._shortcutManager.getEffectiveBindings()
         )
+        self._showROIShortcutKeys()
 
     def _refresh_runtime_processor_choices(self):
         from imswitch.improcess.model.runtime_tools import (
@@ -770,6 +773,8 @@ class ImProcessMainController(MainController):
                 register_roi_manager_shortcuts(
                     self._shortcutManager, widget, owner=self.__mainView
                 )
+                self._roiManagerWidgets.append(weakref.ref(widget))
+                self._showROIShortcutKeys()
             except Exception:
                 self.__logger.debug(
                     "Could not register ROI manager shortcuts", exc_info=True
@@ -778,6 +783,22 @@ class ImProcessMainController(MainController):
         signal = getattr(widget, "sigStateChanged", None)
         if signal is not None:
             signal.connect(self._autosaveROIState)
+
+    def _showROIShortcutKeys(self) -> None:
+        """Put the current ROI keys into the open ROI panels' tooltips."""
+        if self._shortcutManager is None:
+            return
+        # Actions registered after the first computation have no effective
+        # binding until it is run again.
+        self._shortcutManager.computeEffectiveBindings()
+        bindings = self._shortcutManager.getEffectiveBindings()
+        alive = []
+        for reference in self._roiManagerWidgets:
+            panel = reference()
+            if panel is not None:
+                panel.setShortcutKeys(bindings)
+                alive.append(reference)
+        self._roiManagerWidgets = alive
 
     def _autosaveROIState(self) -> None:
         """Persist the ROI sets between shutdowns, so a crash costs seconds.

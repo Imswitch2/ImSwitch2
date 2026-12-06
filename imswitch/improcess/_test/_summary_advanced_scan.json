@@ -1,0 +1,173 @@
+{
+ "ScanStage:target_device": [
+  "X",
+  "Y",
+  "Z"
+ ],
+ "ScanStage:axis_length": [
+  2.0,
+  1.5,
+  1.0
+ ],
+ "ScanStage:axis_step_size": [
+  0.1,
+  0.1,
+  1.0
+ ],
+ "ScanStage:axis_centerpos": [
+  0.0,
+  0.0,
+  0.0
+ ],
+ "ScanStage:axis_startpos": [
+  [
+   0.0
+  ],
+  [
+   0.0
+  ],
+  [
+   0.0
+  ]
+ ],
+ "ScanStage:scan_dim_target_device": [
+  "X",
+  "Y",
+  "None"
+ ],
+ "ScanStage:sequence_time": 2e-05,
+ "ScanStage:phase_delay": 0.0,
+ "ScanStage:positive_direction": [
+  true,
+  true,
+  true
+ ],
+ "ScanStage:scan_axis_devices": [
+  "X",
+  "Y"
+ ],
+ "ScanStage:scan_axis_physical": [
+  "X",
+  "Y"
+ ],
+ "ScanTTL:target_device": [
+  "405 (ON)",
+  "488 (EXC)",
+  "561 (EXC)"
+ ],
+ "ScanTTL:n_linesteps": 1,
+ "ScanTTL:Nx": 20,
+ "ScanTTL:Ny": 15,
+ "ScanTTL:linestep_enable": {
+  "405 (ON)": [
+   true
+  ],
+  "488 (EXC)": [
+   true
+  ],
+  "561 (EXC)": [
+   true
+  ]
+ },
+ "ScanTTL:pulse_starts_s": {
+  "405 (ON)": [
+   []
+  ],
+  "488 (EXC)": [
+   []
+  ],
+  "561 (EXC)": [
+   []
+  ]
+ },
+ "ScanTTL:pulse_ends_s": {
+  "405 (ON)": [
+   []
+  ],
+  "488 (EXC)": [
+   []
+  ],
+  "561 (EXC)": [
+   []
+  ]
+ },
+ "ScanTTL:sequence_time": 0.001,
+ "ScanTTL:advanced_mode": false,
+ "ScanTTL:linestep_power_percent": {
+  "405 (ON)": [
+   100.0
+  ],
+  "488 (EXC)": [
+   100.0
+  ],
+  "561 (EXC)": [
+   100.0
+  ]
+ },
+ "ScanTTL:linestep_power_enabled": {
+  "405 (ON)": true,
+  "488 (EXC)": true,
+  "561 (EXC)": true
+ },
+ "ScanTTL:intra_pixel_positioner_movement": false,
+ "ScanTTL:positioner_target_device": [],
+ "ScanTTL:positioner_linestep_enable": {},
+ "ScanTTL:positioner_movement_starts_s": {},
+ "ScanTTL:positioner_movement_ends_s": {},
+ "ScanTTL:positioner_step_size_um": {},
+ "ScanTTL:advanced_program_mode": "timing",
+ "ScanTTL:advanced_sequence_rows": [
+  []
+ ],
+ "ScanTTL:line_program_devices_enabled": false,
+ "ScanTTL:advanced_device_lock_master": {
+  "405 (ON)": false,
+  "488 (EXC)": false,
+  "561 (EXC)": false
+ },
+ "ScanTTL:advanced_device_lock_target": {},
+ "ScanStage:scan_schedule": {
+  "policy": {
+   "id": "advanced-compatible-v1",
+   "contents": {
+    "schema": "imswitch.scan-timing-policy/1",
+    "id": "advanced-compatible-v1",
+    "title": "What the Advanced scan designers play today",
+    "rationale": "Keeps Advanced scans as they are (docs/design/plans/scan-engines-and-expert-scan.md \u00a72.6): it documents the roundings the designers already make, so a legacy Advanced scan runs byte-identically and every rounding is reported instead of refused. BetaScanDesigner rounds the dwell, the line return, the move and the settle UP to whole samples (np.ceil, BetaScanDesigner.py). AdvancedScanTTLCycleDesigner rounds each pulse-window edge to the NEAREST sample with Python's round (ties to even), relative to its pixel, clips it to the pixel, and drops a window that rounds to nothing. Used only for recognized legacy Advanced scans and for Advanced-shaped programs compiled through today's designers. One deviation: a step whose rounded move and settle leave it no stationary sample is refused, as BetaScanDesigner intends for the unrounded values (its own check runs before rounding).",
+    "rounding": {
+     "step": "ceil",
+     "return": "ceil",
+     "move": "ceil",
+     "settle": "ceil",
+     "wait": "ceil",
+     "preparation": "ceil",
+     "event_edges": "nearest-even"
+    },
+    "events": {
+     "clip_to_step": true,
+     "vanished": "drop",
+     "relations": "as-designers"
+    },
+    "scheduling": "sequential",
+    "tolerances": {}
+   }
+  },
+  "grid_s": 1e-05,
+  "changes": [],
+  "sources": [
+   {
+    "quantity": "timing grid",
+    "value": 1e-05,
+    "unit": "s",
+    "source": "given"
+   },
+   {
+    "quantity": "timing policy",
+    "value": "advanced-compatible-v1",
+    "unit": null,
+    "source": "published policy"
+   }
+  ],
+  "approach_s": 0.0
+ }
+}
