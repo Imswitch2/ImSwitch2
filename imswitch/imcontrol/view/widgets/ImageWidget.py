@@ -14,12 +14,12 @@ from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 class ImageWidget(QtWidgets.QWidget):
     """ Widget containing viewbox that displays the new detector frames. """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, setupSummary=None, **kwargs):
         super().__init__(*args, **kwargs)
 
         self._logger = initLogger(self)
         naparitools.addNapariGrayclipColormap()
-        self.napariViewer = naparitools.EmbeddedNapari()
+        self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
         self.updateLevelsWidget = naparitools.NapariUpdateLevelsWidget.addToViewer(
             self.napariViewer
         )

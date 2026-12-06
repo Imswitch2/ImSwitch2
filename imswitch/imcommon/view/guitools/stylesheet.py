@@ -1,7 +1,84 @@
 import os
+from pathlib import Path
 
 import qdarkstyle
 from qdarkstyle import DarkPalette
+from qtpy import QtGui, QtWidgets
+
+from imswitch.imcommon.model import dirtools
+
+
+#: The identity Windows groups the taskbar entry under. Without one of its
+#: own the process counts as "python" and takes whatever icon was set last.
+APP_USER_MODEL_ID = 'ImSwitch2.ImSwitch2'
+
+
+def _dataIcon(name: str) -> QtGui.QIcon:
+    """An icon from the application data folder: the ``.ico`` with all its
+    sizes where Qt can read it, else the 256 px ``.png``."""
+    root = dirtools.DataFileDirs.Root
+    icon = QtGui.QIcon(os.path.join(root, f'{name}.ico'))
+    if icon.isNull() or not icon.availableSizes():
+        icon = QtGui.QIcon(os.path.join(root, f'{name}.png'))
+    return icon
+
+
+def applicationIcon() -> QtGui.QIcon:
+    """The ImSwitch window and taskbar icon."""
+    return _dataIcon('icon')
+
+
+def configEditorIcon() -> QtGui.QIcon:
+    """The Config Studio's window icon: the ImSwitch icon with a gear."""
+    return _dataIcon('config_editor_icon')
+
+
+def applyApplicationIcon(app: QtWidgets.QApplication = None) -> None:
+    """Give the application the ImSwitch icon, and keep it.
+
+    napari makes its own logo the *application* icon whenever it builds a
+    window and whenever its theme changes; with a viewer embedded, the napari
+    logo then shows in every ImSwitch title bar and in the taskbar. After
+    this call a later ``app.setWindowIcon(...)`` from Python sets the ImSwitch
+    icon again, whatever it was given. A window that wants its own icon sets
+    it on itself (the Config Studio does).
+    """
+    app = app or QtWidgets.QApplication.instance()
+    if app is None:
+        return
+    icon = applicationIcon()
+    QtWidgets.QApplication.setWindowIcon(icon)
+    if not getattr(app, '_imswitchIconPinned', False):
+        try:
+            app.setWindowIcon = lambda _icon=None: QtWidgets.QApplication.setWindowIcon(
+                applicationIcon())
+            app._imswitchIconPinned = True
+        except Exception:
+            pass        # a binding that refuses the attribute: icon set once
+
+
+def applyApplicationIdentity(appId: str = APP_USER_MODEL_ID) -> None:
+    """On Windows, give the process its own taskbar identity (once, before the
+    first window is shown); a no-op elsewhere."""
+    if os.name != 'nt':
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(appId)
+    except Exception:
+        pass
+
+
+def applyApplicationStyle(app: QtWidgets.QApplication) -> None:
+    """Apply the bundled typeface and control palette to an application."""
+    font_id = QtGui.QFontDatabase.addApplicationFont(
+        os.path.join(dirtools.DataFileDirs.Root, 'fonts', 'InstrumentSans.ttf')
+    )
+    if font_id >= 0:
+        font = app.font()
+        font.setFamily(QtGui.QFontDatabase.applicationFontFamilies(font_id)[0])
+        app.setFont(font)
+    app.setStyleSheet(getBaseStyleSheet())
 
 
 def getBaseStyleSheet():
@@ -13,6 +90,15 @@ def getBaseStyleSheet():
 
         QWidget {{
             font-size: 10px;
+            color: #EEECE5;
+            background-color: #0B1929;
+            selection-background-color: #375B79;
+            selection-color: #EEECE5;
+        }}
+
+        QLineEdit, QComboBox, QAbstractSpinBox, QAbstractItemView, QMenu, QToolBar,
+        QPushButton, QToolButton, QTabBar::tab {{
+            background-color: #11263B;
         }}
 
         QComboBox {{
@@ -22,23 +108,6 @@ def getBaseStyleSheet():
 
         QPushButton {{
             min-width: 20px;
-        }}
-
-        QPushButton:disabled {{
-            color: #788D9C;
-        }}
-
-        QPushButton:checked {{
-            background-color: #2B333D;
-            border: 2px solid #1464A0;
-        }}
-
-        QPushButton:pressed {{
-            background-color: #262E38;
-        }}
-
-        QScrollArea QWidget QPushButton:disabled {{
-            background-color: {DarkPalette.COLOR_BACKGROUND_4};
         }}
 
         QSplitter {{
@@ -65,7 +134,9 @@ def getBaseStyleSheet():
             min-width: 128px;
         }}
     '''
-    return baseStyleSheet
+    skin = Path(dirtools.DataFileDirs.Root) / 'midnight.qss'
+    symbols = (skin.parent / 'icons').as_posix()
+    return baseStyleSheet + skin.read_text(encoding='utf-8').replace('@symbols', symbols)
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

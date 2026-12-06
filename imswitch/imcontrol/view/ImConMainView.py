@@ -1,11 +1,14 @@
 from dataclasses import dataclass
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from pyqtgraph.dockarea import Dock, DockArea
+from pyqtgraph.dockarea import DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.dockarea.Container import HContainer, VContainer
 from pyqtgraph.dockarea.DockArea import TempAreaWindow
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.model.setup_summary import viewerSetupSummary
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view import PickDatasetsDialog
 from imswitch.imcommon.view.LogWidget import LogWidget
@@ -199,6 +202,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
 
         self.viewSetupInfo = viewSetupInfo
+        self._setupSummary = viewerSetupSummary(options.setupFileName, viewSetupInfo)
 
         # Widget factory
         self.factory = widgets.WidgetFactory(options)
@@ -360,15 +364,23 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.cwidget.setLayout(layout)
         self.setCentralWidget(self.cwidget)
 
-        # Dock area — use layout from setup JSON when present, else the defaults.
+        # Which panels are built, in which order (controllers are built in
+        # the order of self.widgets, as they always were), and their titles:
+        # the setup's widgetLayout first, then the default tables.
         if viewSetupInfo.widgetLayout is None:
-            rightDockInfos = _DEFAULT_RIGHT_DOCK_INFOS
-            leftDockInfos = _DEFAULT_LEFT_DOCK_INFOS
+            rightDockInfos = dict(_DEFAULT_RIGHT_DOCK_INFOS)
+            leftDockInfos = dict(_DEFAULT_LEFT_DOCK_INFOS)
+            layoutRows = {}
         else:
             rightDockInfos = dict(_build_dock_infos_from_layout(viewSetupInfo.widgetLayout.right))
             leftDockInfos = dict(_build_dock_infos_from_layout(viewSetupInfo.widgetLayout.left))
-            # Widgets not mentioned in the explicit layout fall back to their default
-            # panel placement so nothing enabled is silently dropped.
+            layoutRows = {
+                panels.DockZone.RIGHT: _layoutRows(viewSetupInfo.widgetLayout.right),
+                panels.DockZone.LEFT: _layoutRows(viewSetupInfo.widgetLayout.left),
+            }
+            # Widgets not mentioned in the explicit layout still get built,
+            # and docked where their default placement puts them, so nothing
+            # enabled is silently dropped.
             placed = set(rightDockInfos) | set(leftDockInfos)
             for key, info in _DEFAULT_RIGHT_DOCK_INFOS.items():
                 if key not in placed:
@@ -377,8 +389,12 @@ class ImConMainView(QtWidgets.QMainWindow):
                 if key not in placed:
                     leftDockInfos[key] = info
 
-        # Kept for panels added later, which go where this layout puts them.
-        self._panelDockInfos = {'right': rightDockInfos, 'left': leftDockInfos}
+        # Where each dock goes is not decided by these tables: the setup's
+        # widgetLayout places the panels it names, and every other panel goes
+        # to its default stack (model/panels.py STACKS) -- see panel_docks.
+        self._explicitPlacements = panel_docks.explicitPlacements(layoutRows)
+        self._panelTitles = {key: info.name
+                             for key, info in {**rightDockInfos, **leftDockInfos}.items()}
 
         otherDockKeys = ['Image']
         allDockKeys = list(rightDockInfos.keys()) + list(leftDockInfos.keys()) + otherDockKeys
@@ -397,23 +413,20 @@ class ImConMainView(QtWidgets.QMainWindow):
             enabledDockKeys = list(enabledDockKeys) + ['Instruments']
 
         if 'Image' in enabledDockKeys:
-            self.docks['Image'] = Dock('Image Display', size=(1, 1))
-            self.widgets['Image'] = self.factory.createWidget(widgets.ImageWidget)
+            self.docks['Image'] = titledDock('Image Display', size=(1, 1))
+            self.widgets['Image'] = self.factory.createWidget(
+                widgets.ImageWidget, setupSummary=self._setupSummary
+            )
             self.docks['Image'].addWidget(self.widgets['Image'])
             self.factory.setArgument('napariViewer', self.widgets['Image'].napariViewer)
+            # The viewer keeps the centre; every column and strip is put
+            # beside or under it.
+            self.dockArea.addDock(self.docks['Image'])
 
-        self._addDocks(
-            {k: v for k, v in rightDockInfos.items() if k in enabledDockKeys},
-            self.dockArea, 'right'
-        )
-
-        if 'Image' in enabledDockKeys:
-            self.dockArea.addDock(self.docks['Image'], 'left')
-
-        self._addDocks(
-            {k: v for k, v in leftDockInfos.items() if k in enabledDockKeys},
-            self.dockArea, 'left'
-        )
+        builtKeys = self._buildPanelDocks(
+            {k: v for k, v in rightDockInfos.items() if k in enabledDockKeys})
+        builtKeys += self._buildPanelDocks(
+            {k: v for k, v in leftDockInfos.items() if k in enabledDockKeys})
 
         # --- Log panel ---
         # Deliberately not a _DEFAULT_*_DOCK_INFOS entry: those drive the widget
@@ -426,10 +439,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         # bundle has no console behind it, so on macOS the log is otherwise
         # unreachable.  The records it shows were buffered from startup, long
         # before anyone opens the panel.
-        self.docks['Log'] = Dock('Log', size=(1, 1))
+        self.docks['Log'] = titledDock('Log', size=(1, _LOG_HEIGHT_STRETCH))
         self.logWidget = LogWidget()
         self.docks['Log'].addWidget(self.logWidget)
-        self.dockArea.addDock(self.docks['Log'], 'bottom')
+        builtKeys.append('Log')
+
+        panel_docks.placeDocks(self, builtKeys)
+
         if 'Log' not in enabledDockKeys:
             self.docks['Log'].hide()
         self.logAction.setChecked(not self.docks['Log'].isHidden())
@@ -495,10 +511,19 @@ class ImConMainView(QtWidgets.QMainWindow):
 
             hint = (widget.panelContentSizeHint()
                     if hasattr(widget, 'panelContentSizeHint') else widget.sizeHint())
-            height = min(max(hint.height(), _MIN_DOCK_STRETCH), _MAX_DOCK_STRETCH)
+            # A panel of stacked plots is the one in its column that needs
+            # the height; a form scrolls.
+            placement = panel_docks.placementFor(self, widgetKey)
+            spec = panels.panelSpec(widgetKey)
+            tallest = _MAX_DOCK_STRETCH * (
+                _PLOT_HEIGHT_FACTOR if spec is not None and spec.size is panels.SizeClass.PLOT
+                else 1)
+            height = min(max(hint.height(), _MIN_DOCK_STRETCH), tallest)
             width = min(max(hint.width(), _MIN_DOCK_WIDTH_STRETCH),
                         _MAX_DOCK_WIDTH_STRETCH)
-            widestPanel = max(widestPanel, width)
+            if placement.zone is not panels.DockZone.BOTTOM:
+                # The strip under the viewer is as wide as the viewer.
+                widestPanel = max(widestPanel, width)
             # The splitter divides the column between whole docks, title bar
             # included, so a dock asking for exactly its panel's height opens
             # one title bar short of it -- which is enough to cut off the last
@@ -507,9 +532,15 @@ class ImConMainView(QtWidgets.QMainWindow):
 
         if 'Image' in self.docks:
             # Stretch factors share one scale across the whole area, so the
-            # viewer's width share has to be expressed against the panel
-            # columns it sits next to rather than as a bare number.
-            self.docks['Image'].setStretch(widestPanel * _IMAGE_WIDTH_MULTIPLE, 1)
+            # viewer's share has to be expressed against the panel columns
+            # beside it (width) and the strip under it (height) rather than
+            # as a bare number.
+            tallestUnder = max(
+                [dock.stretch()[1] for key, dock in self.docks.items()
+                 if key != 'Image' and panel_docks.placementFor(self, key).zone
+                 is panels.DockZone.BOTTOM] or [_MIN_DOCK_STRETCH])
+            self.docks['Image'].setStretch(widestPanel * _IMAGE_WIDTH_MULTIPLE,
+                                           tallestUnder * _IMAGE_HEIGHT_MULTIPLE)
 
     def _setLogVisible(self, visible):
         dock = self.docks.get('Log')
@@ -526,12 +557,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         if getattr(self, '_defaultDockState', None) is None:
             return
         try:
-            self.dockArea.restoreState(
-                self._defaultDockState, missing='ignore', extra='bottom'
-            )
+            panel_docks.restoreLayout(self, self._defaultDockState)
         except Exception as e:
             self.__logger.warning(f'Failed to reset GUI dock layout: {e}')
             return
+        finally:
+            # pyqtgraph shows every dock it lays out; the Log stays as View > Log says.
+            self._setLogVisible(self.logAction.isChecked())
         self.applyContentAwareDockSizing()
         self._redistributeDockSpace()
 
@@ -550,6 +582,14 @@ class ImConMainView(QtWidgets.QMainWindow):
             QtCore.QTimer.singleShot(0, self._applyInitialDockLayout)
         else:
             self._initialDockLayoutPending = True
+
+    def runWhenShown(self, callback):
+        """ Run ``callback`` once this window is on screen and laid out
+        (queued: the dock area gets its final size after the show event). """
+        if self.isVisible():
+            QtCore.QTimer.singleShot(0, callback)
+        else:
+            self.__dict__.setdefault('_runWhenShown', []).append(callback)
 
     def _applyInitialDockLayout(self):
         self.applyContentAwareDockSizing()
@@ -647,9 +687,9 @@ class ImConMainView(QtWidgets.QMainWindow):
         if self.__dict__.get('_hardwareNoticeLabel') is None:
             self._hardwareNoticeLabel = QtWidgets.QLabel()
             self._hardwareNoticeLabel.setStyleSheet('font-weight: bold;')
-            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026')
+            self._hardwareNoticeButton = QtWidgets.QPushButton('Hardware status\u2026', icon=instrumentIcon('settings'))
             self._hardwareNoticeButton.clicked.connect(self.showHardwareStatus)
-            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss')
+            self._hardwareNoticeDismiss = QtWidgets.QPushButton('Dismiss', icon=instrumentIcon('cancel'))
             self._hardwareNoticeDismiss.clicked.connect(self._dismissHardwareNotice)
             bar.addWidget(self._hardwareNoticeLabel, 1)
             bar.addPermanentWidget(self._hardwareNoticeButton)
@@ -729,13 +769,17 @@ class ImConMainView(QtWidgets.QMainWindow):
             return
 
         try:
-            self.dockArea.restoreState(dockAreaState, missing='ignore', extra='bottom')
+            # Panels the saved layout does not mention (added to the setup
+            # since) go where a fresh layout would put them.
+            panel_docks.restoreLayout(self, dockAreaState)
         except Exception as e:
             self.__logger.warning(f'Failed to restore GUI dock layout: {e}')
         else:
             # The saved splitter sizes are the user's own; don't overwrite them
             # with content-derived ones when the window is first shown.
             self._layoutRestored = True
+        # pyqtgraph shows every dock it lays out; the Log stays as View > Log says.
+        self._setLogVisible(self.logAction.isChecked())
 
     def closeEvent(self, event):
         self.sigClosing.emit()
@@ -750,17 +794,19 @@ class ImConMainView(QtWidgets.QMainWindow):
             # itself in lazily (the detector parameter trees) only reports
             # its real size once it has been shown.
             QtCore.QTimer.singleShot(0, self._applyInitialDockLayout)
+        for callback in self.__dict__.pop('_runWhenShown', []):
+            QtCore.QTimer.singleShot(0, callback)
         self.sigModuleVisibilityChanged.emit(True)
 
     def hideEvent(self, event):
         super().hideEvent(event)
         self.sigModuleVisibilityChanged.emit(False)
 
-    def _addDocks(self, dockInfoDict, dockArea, position):
-        docks = []
-
-        prevDock = None
-        prevDockYPosition = -1
+    def _buildPanelDocks(self, dockInfoDict):
+        """ Build the widget and dock of every panel in ``dockInfoDict``, in
+        its order; returns the keys built. The docks are placed afterwards,
+        all together (see ``panel_docks.placeDock``). """
+        built = []
         for widgetKey, dockInfo in dockInfoDict.items():
             try:
                 self._createPanelWidget(widgetKey)
@@ -774,22 +820,13 @@ class ImConMainView(QtWidgets.QMainWindow):
                 self.panelBuildErrors[widgetKey] = f'{type(e).__name__}: {e}'
                 self._forgetAvailableWidget(widgetKey)
                 continue
-            self.docks[widgetKey] = Dock(dockInfo.name, size=(1, 1))
+            self.docks[widgetKey] = titledDock(dockInfo.name, size=(1, 1))
             if widgetKey in self.widgets:
                 self.docks[widgetKey].addWidget(self.widgets[widgetKey])
             else:
                 self.docks[widgetKey].addWidget(self.panelPlaceholders[widgetKey])
-            if prevDock is None:
-                dockArea.addDock(self.docks[widgetKey], position)
-            elif dockInfo.yPosition > prevDockYPosition:
-                dockArea.addDock(self.docks[widgetKey], 'bottom', prevDock)
-            else:
-                dockArea.addDock(self.docks[widgetKey], 'above', prevDock)
-            prevDock = self.docks[widgetKey]
-            prevDockYPosition = dockInfo.yPosition
-            docks.append(prevDock)
-
-        return docks
+            built.append(widgetKey)
+        return built
 
     # ------------------------------------------------------------------
     # Panels: built at startup or added while running (see panel_docks)
@@ -806,7 +843,8 @@ class ImConMainView(QtWidgets.QMainWindow):
         widget = self.factory.createWidget(
             getattr(widgets, f'{widgetKey}Widget')
             if widgetKey != 'Scan' else
-            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}')
+            getattr(widgets, f'{widgetKey}Widget{resolve_scan_info(self.viewSetupInfo.scan).frontend_type}'),
+            **({'setupSummary': self._setupSummary} if widgetKey in ('EtSTED', 'EtMonalisa') else {})
         )
         self.widgets[widgetKey] = widget
         return widget
@@ -829,6 +867,8 @@ class ImConMainView(QtWidgets.QMainWindow):
             self.docks[widgetKey] = panel_docks.addPanelDock(self, widgetKey, widget)
             self._rememberAvailableWidget(widgetKey)
             self.applyContentAwareDockSizing()
+            # A new row is given the room its content asks for in its column.
+            panel_docks.redivideColumnsOf(self, [widgetKey], tabsToo=False)
         except Exception:
             self.removePanel(widgetKey)
             raise
@@ -917,18 +957,28 @@ class ImConMainView(QtWidgets.QMainWindow):
 # in proportion to each other, so these are in "pixels of content" units.
 _MIN_DOCK_STRETCH = 64     # a one-row panel still gets a usable slice
 _MAX_DOCK_STRETCH = 420    # keeps a greedy parameter tree from eating the column
+# ...except for a panel of stacked plots (SizeClass.PLOT: Lifetime, Focus
+# Lock), which is unreadable squeezed and may ask for this many times as much.
+_PLOT_HEIGHT_FACTOR = 2
 # A panel column narrower than this is unusable whatever its widgets claim --
 # a tree or list reports Qt's default size hint, not the width of its rows.
-_MIN_DOCK_WIDTH_STRETCH = 240
+# The compact panels are laid out for a column of about this width.
+_MIN_DOCK_WIDTH_STRETCH = 360
 # ...and one unusually wide panel must not squeeze every other column (and the
 # viewer) down to nothing. Panels scroll sideways too, so the cost of the cap
 # is a horizontal scrollbar on that one panel.
 _MAX_DOCK_WIDTH_STRETCH = 480
 # Viewer width, in multiples of the widest panel column: with the usual one
-# or two columns of panels beside it this leaves the image ~67-80% of the
-# window, and unlike the hard-coded 16-against-3-against-1 it does not
-# starve a second column of panels.
-_IMAGE_WIDTH_MULTIPLE = 4
+# or two columns of panels beside it this leaves the image 60-75% of the
+# window (two 360 px columns at 1920 px), and unlike the hard-coded
+# 16-against-3-against-1 it does not starve a second column of panels.
+_IMAGE_WIDTH_MULTIPLE = 3
+# The Log has no size hint worth the name (a text view): this many rows of
+# content, against the viewer's _IMAGE_HEIGHT_MULTIPLE of it.
+_LOG_HEIGHT_STRETCH = 200
+# Viewer height, in multiples of the tallest panel of the strip under it
+# (console, log): the strip takes at most a quarter of the viewer's column.
+_IMAGE_HEIGHT_MULTIPLE = 3
 # The largest fraction of the screen this window may insist on. Anything above
 # 1.0 puts the bottom edge off-screen with no way back.
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
@@ -944,7 +994,9 @@ def _dockTitleHeight(dock):
 @dataclass
 class _DockInfo:
     name: str
-    yPosition: int
+    yPosition: Optional[int] = None
+    """ The row of a setup's ``widgetLayout``; None for the default tables,
+    whose panels go to their default stack (``model/panels.py``). """
 
 
 #: Widget keys retired in favour of another: a setup file naming the old key
@@ -1023,53 +1075,62 @@ _DOCK_DISPLAY_NAMES = {
     'Image': 'Image Display',
 }
 
-# Default dock layout, mirroring the previous hard-coded behaviour exactly.
-# Used whenever widgetLayout is absent from the setup JSON.
+# The panels a setup builds when its widgetLayout does not place them, with
+# their dock titles, in the order they are built: the "right" table first,
+# then the "left" one -- the names are historical, and the order is kept
+# because controllers are created in it.  Where each dock goes is NOT decided
+# here: every panel has a default stack and zone in model/panels.py (STACKS),
+# applied by view/panel_docks.py.
 _DEFAULT_RIGHT_DOCK_INFOS = {
-    'Autofocus':     _DockInfo(name='Autofocus',                     yPosition=0),
-    'FocusLock':     _DockInfo(name='Focus Lock',                    yPosition=0),
-    'EtSTED':        _DockInfo(name='EtSTED',                        yPosition=0),
-    'EtMonalisa':    _DockInfo(name='EtMonalisa',                    yPosition=0),
-    'Positioner':    _DockInfo(name='Positioner',                    yPosition=0),
-    'BSC203':        _DockInfo(name='BSC203 Stage',                  yPosition=0),
-    'Laser':         _DockInfo(name='Laser Control',                 yPosition=0),
-    'Rotator':       _DockInfo(name='Rotator',                       yPosition=1),
-    'Instruments':   _DockInfo(name='Instruments',                   yPosition=1),
-    'MotCorr':       _DockInfo(name='Motorized Correction Collar',   yPosition=1),
-    'SLMs':          _DockInfo(name='SLMs',                          yPosition=2),
-    'Scan':          _DockInfo(name='Scan',                          yPosition=2),
-    'Lifetime':      _DockInfo(name='Lifetime (FLIM / STED)',        yPosition=2),
-    'RotationScan':  _DockInfo(name='RotationScan',                  yPosition=2),
-    'BeadRec':       _DockInfo(name='Bead Rec',                      yPosition=3),
-    'AlignmentLine': _DockInfo(name='Alignment Tool',                yPosition=3),
-    'AlignAverage':  _DockInfo(name='Axial Alignment Tool',          yPosition=3),
-    'AlignXY':       _DockInfo(name='Rotational Alignment Tool',     yPosition=3),
-    'ULenses':       _DockInfo(name='uLenses Tool',                  yPosition=3),
-    'FFT':           _DockInfo(name='FFT Tool',                      yPosition=3),
-    'FlipMirror':    _DockInfo(name='Flip Mirrors',                  yPosition=0),
-    'Watcher':               _DockInfo(name='File Watcher',           yPosition=3),
-    'Tiling':               _DockInfo(name='Tiling',                 yPosition=3),
-    'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor', yPosition=3),
-    'WellPlate':            _DockInfo(name='Well Plate',             yPosition=3),
-    'EtSnouty':                    _DockInfo(name='EtSnouty',                              yPosition=0),
-    'SetupStatus':                 _DockInfo(name='Setup Status',                          yPosition=0),
-    'SetupModes':                  _DockInfo(name='Setup Modes',                           yPosition=0),
-    'TriggerScopeRaster':          _DockInfo(name='TriggerScope Raster Scan',               yPosition=3),
-    'TriggerScopePLSR':            _DockInfo(name='TriggerScope pLS-RESOLFT',               yPosition=3),
-    'TriggerScopeGalvoDetection':  _DockInfo(name='TriggerScope Galvo Detection',           yPosition=3),
-    'TriggerScopePLSRMulticolor':  _DockInfo(name='TriggerScope pLS-RESOLFT Multicolor',    yPosition=3),
-    'TriggerScopeScan':            _DockInfo(name='TriggerScope Scan',                       yPosition=3),
-    'TriggerScopeLSXYR':           _DockInfo(name='TriggerScope LS-XY-RESOLFT',             yPosition=3),
+    'Autofocus':     _DockInfo(name='Autofocus'),
+    'FocusLock':     _DockInfo(name='Focus Lock'),
+    'EtSTED':        _DockInfo(name='EtSTED'),
+    'EtMonalisa':    _DockInfo(name='EtMonalisa'),
+    'Positioner':    _DockInfo(name='Positioner'),
+    'BSC203':        _DockInfo(name='BSC203 Stage'),
+    'Laser':         _DockInfo(name='Laser Control'),
+    'Rotator':       _DockInfo(name='Rotator'),
+    'Instruments':   _DockInfo(name='Instruments'),
+    'MotCorr':       _DockInfo(name='Motorized Correction Collar'),
+    'SLMs':          _DockInfo(name='SLMs'),
+    'Scan':          _DockInfo(name='Scan'),
+    'Lifetime':      _DockInfo(name='Lifetime (FLIM / STED)'),
+    'RotationScan':  _DockInfo(name='RotationScan'),
+    'BeadRec':       _DockInfo(name='Bead Rec'),
+    'AlignmentLine': _DockInfo(name='Alignment Tool'),
+    'AlignAverage':  _DockInfo(name='Axial Alignment Tool'),
+    'AlignXY':       _DockInfo(name='Rotational Alignment Tool'),
+    'ULenses':       _DockInfo(name='uLenses Tool'),
+    'FFT':           _DockInfo(name='FFT Tool'),
+    'FlipMirror':    _DockInfo(name='Flip Mirrors'),
+    'Watcher':               _DockInfo(name='File Watcher'),
+    'Tiling':               _DockInfo(name='Tiling'),
+    'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor'),
+    'WellPlate':            _DockInfo(name='Well Plate'),
+    'EtSnouty':                    _DockInfo(name='EtSnouty'),
+    'SetupStatus':                 _DockInfo(name='Setup Status'),
+    'SetupModes':                  _DockInfo(name='Setup Modes'),
+    'TriggerScopeRaster':          _DockInfo(name='TriggerScope Raster Scan'),
+    'TriggerScopePLSR':            _DockInfo(name='TriggerScope pLS-RESOLFT'),
+    'TriggerScopeGalvoDetection':  _DockInfo(name='TriggerScope Galvo Detection'),
+    'TriggerScopePLSRMulticolor':  _DockInfo(name='TriggerScope pLS-RESOLFT Multicolor'),
+    'TriggerScopeScan':            _DockInfo(name='TriggerScope Scan'),
+    'TriggerScopeLSXYR':           _DockInfo(name='TriggerScope LS-XY-RESOLFT'),
 }
 _DEFAULT_LEFT_DOCK_INFOS = {
-    'LeicaStand':  _DockInfo(name='Stand',              yPosition=0),
-    'Settings':    _DockInfo(name='Detector Settings',  yPosition=1),
-    'View':        _DockInfo(name='Image Controls',     yPosition=2),
-    'ViewerTools': _DockInfo(name='Viewer Tools',       yPosition=3),
-    'LineProfile': _DockInfo(name='Line Profile',       yPosition=4),
-    'Recording':   _DockInfo(name='Recording',          yPosition=5),
-    'Console':     _DockInfo(name='Console',            yPosition=6),
+    'LeicaStand':  _DockInfo(name='Stand'),
+    'Settings':    _DockInfo(name='Detector Settings'),
+    'View':        _DockInfo(name='Image Controls'),
+    'ViewerTools': _DockInfo(name='Viewer Tools'),
+    'LineProfile': _DockInfo(name='Line Profile'),
+    'Recording':   _DockInfo(name='Recording'),
+    'Console':     _DockInfo(name='Console'),
 }
+
+
+def _layoutRows(tab_groups):
+    """A ``widgetLayout`` side as rows of panel keys, retired keys renamed."""
+    return [_renameRetiredWidgetKeys(group) for group in tab_groups]
 
 
 def _build_dock_infos_from_layout(tab_groups):

@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 from .PoincareView import PoincareView
 
@@ -16,7 +17,7 @@ class _InstrumentBox(QtWidgets.QGroupBox):
         top = QtWidgets.QHBoxLayout()
         self.stateLabel = QtWidgets.QLabel('Not connected')
         self.stateLabel.setWordWrap(True)
-        self.connectButton = QtWidgets.QPushButton('Connect')
+        self.connectButton = QtWidgets.QPushButton('Connect', icon=instrumentIcon('connect'))
         self.liveCheck = QtWidgets.QCheckBox('Live')
         self.liveCheck.setChecked(True)
         self.liveCheck.setToolTip('Read the instrument continuously while it is connected '
@@ -63,7 +64,7 @@ class _InstrumentBox(QtWidgets.QGroupBox):
             spin.setRange(0.0, 1e6)
             spin.setDecimals(1)
             spin.setSuffix(f' {spec.unit}' if spec.unit else '')
-            button = QtWidgets.QPushButton('Set')
+            button = QtWidgets.QPushButton('Set', icon=instrumentIcon('apply'))
             row.addWidget(spin, 1)
             row.addWidget(button)
             layout.addLayout(row)
@@ -75,6 +76,8 @@ class _InstrumentBox(QtWidgets.QGroupBox):
             row = QtWidgets.QHBoxLayout()
             for spec in actions:
                 button = QtWidgets.QPushButton(spec.label)
+                if spec.name == "zero":
+                    button.setIcon(instrumentIcon("crosshair"))
                 button.setToolTip(spec.confirm or spec.label)
                 row.addWidget(button)
                 self.actionButtons[spec.name] = (button, spec)

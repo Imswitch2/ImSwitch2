@@ -4,6 +4,8 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.model import PlotPayload, PlotSeries
 from imswitch.improcess.model.plotting import (
     build_graph_delta_x_record,
@@ -31,7 +33,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.plotSelector = QtWidgets.QComboBox()
         self.plotSelector.currentIndexChanged.connect(self._plotSelected)
 
-        self.overlayButton = QtWidgets.QPushButton("Overlay")
+        self.overlayButton = QtWidgets.QPushButton("Overlay", icon=improcessIcon('overlay-curves'))
         self.overlayButton.setCheckable(True)
         self.overlayButton.setToolTip(
             "Draw every pushed curve in one plot instead of showing them one "
@@ -39,18 +41,18 @@ class GraphWidget(QtWidgets.QWidget):
         )
         self.overlayButton.toggled.connect(lambda _checked: self._renderCurrent())
 
-        self.unpinButton = QtWidgets.QPushButton("Clear pushed")
+        self.unpinButton = QtWidgets.QPushButton("Clear pushed", icon=instrumentIcon('clear'))
         self.unpinButton.setToolTip("Forget the curves pushed into this panel")
         self.unpinButton.clicked.connect(self.clearPinnedPayloads)
 
-        self.measureButton = QtWidgets.QPushButton("Measure Δx")
+        self.measureButton = QtWidgets.QPushButton("Measure Δx", icon=improcessIcon('measure-dx'))
         self.measureButton.setCheckable(True)
         self.measureButton.setToolTip(
             "Show two draggable vertical markers and measure their horizontal distance"
         )
         self.measureButton.toggled.connect(self._measurementToggled)
 
-        self.pushMeasurementButton = QtWidgets.QPushButton("Push to table")
+        self.pushMeasurementButton = QtWidgets.QPushButton("Push to table", icon=improcessIcon('append-table'))
         self.pushMeasurementButton.setToolTip(
             "Append this plot's parameters and per-curve summary to the "
             "Results table, plus the Δx measurement when markers are shown"

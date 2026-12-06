@@ -3,6 +3,7 @@ from qtpy import QtCore, QtWidgets
 # guitools widgets used here (BetterPushButton, askForFolderPath) are shared
 # imcommon widgets; import them from imcommon directly rather than through
 # imcontrol's re-export, so improcess does not depend on imcontrol.
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view import guitools
 
 
@@ -27,7 +28,7 @@ class DirectoryWatcherFrame(QtWidgets.QFrame):
         self.path = ''
         self.folderEdit = QtWidgets.QLineEdit(self.path)
 
-        self.browseFolderButton = guitools.BetterPushButton('Browse')
+        self.browseFolderButton = guitools.BetterPushButton('Browse', icon=instrumentIcon('open-folder'))
         self.liveCheck = QtWidgets.QCheckBox('Start monitoring')
         self.saveCheck = QtWidgets.QCheckBox('Save reconstruction(s) (.tif)')
         self.saveCheck.setToolTip(
@@ -35,13 +36,13 @@ class DirectoryWatcherFrame(QtWidgets.QFrame):
             'to <watched folder>_recon/<name>_recon.tif, next to the watched '
             'folder.'
         )
-        self.skipButton = guitools.BetterPushButton('Skip directory')
+        self.skipButton = guitools.BetterPushButton('Skip directory', icon=instrumentIcon('step'))
         self.skipButton.setToolTip(
             'Stop reconstructing the current timelapse and move on to the next '
             'one. What has already been reconstructed is kept; the timepoint in '
             'progress is finished first.'
         )
-        self.resetButton = guitools.BetterPushButton('Reset')
+        self.resetButton = guitools.BetterPushButton('Reset', icon=instrumentIcon('reset'))
         self.resetButton.setToolTip(
             'Forget which timelapse folders have been processed, so the watched '
             'folder is reconstructed again from the start. Already-reconstructed '
