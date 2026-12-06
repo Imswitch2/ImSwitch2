@@ -78,6 +78,15 @@ api.imcontrol
 
       Always available.
 
+   .. method:: changed3StepDelayPar(d3StepDelay)
+
+      Removed: raises RuntimeError. The D3 (slice step delay) field is
+      gone; the pause before each slice is the slice positioner's
+      ``settleTimeS`` in the setup. Kept so that an old script stops with
+      that message instead of an unknown name.
+
+      Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+
    .. method:: changeRotationParameters(rotationPars)
 
       Sets the rotation scan's parameters, the fields of the Rotation

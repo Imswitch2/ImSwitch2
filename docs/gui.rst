@@ -1042,7 +1042,11 @@ with ``Base`` -- is refused the same way.  The per-device **Line steps** /
 **Axis** pattern (``TTL_sequence``) of the old panel has no equivalent.
 
 Scripts can set the geometry with ``api.imcontrol.changeScanSize(...)`` and
-``changeScanCenterPos(...)``.
+``changeScanCenterPos(...)``.  ``changed3StepDelayPar(...)``, which set the D3
+field, raises an error saying so: declare ``settleTimeS`` on the slice
+positioner instead (a setup's ``scanDesignerParams.d3step_delay`` and a
+per-scan ``d3step_delay`` scan parameter are still honoured by the galvo scan
+designer).
 
 Retired MoNaLISA variant
 ~~~~~~~~~~~~~~~~~~~~~~~~
