@@ -667,7 +667,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     self._widget.setRecButtonChecked(False)
                 finally:
                     self._finalizingRecCycle = False
-                self._widget.showRecordingRefused(problem)
                 return
             self.stopRequested = False
             # Open a fresh two-terminal window before the writer can arm. A

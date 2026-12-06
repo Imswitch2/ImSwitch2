@@ -82,8 +82,8 @@ class _Widget:
         self.saveFormat = SaveFormat[str(name).upper()].value
         return True
 
-    def showRecordingRefused(self, message):
-        self.refused = message
+    def setRecordingStatus(self, text, level='info'):
+        self.status = (text, level)
 
     def getDetectorMode(self):
         return self.detectorMode
@@ -403,7 +403,9 @@ def test_rec_refuses_a_memory_save_mode_its_format_cannot_honour(saveMode, saveF
     assert ctrl.recording is False
     assert ctrl._widget.recChecked is False
     assert saveFormat.name in ctrl._lastRecordingFailure
-    assert ctrl._widget.refused == ctrl._lastRecordingFailure  # said in the panel too
+    # Said in the panel's status line too.
+    assert ctrl._widget.status == (
+        f'Recording not started: {ctrl._lastRecordingFailure}', 'warning')
 
 
 class _QtChannel:

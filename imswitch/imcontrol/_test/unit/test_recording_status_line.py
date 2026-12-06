@@ -74,7 +74,7 @@ def test_a_refused_start_shows_its_reason(widget):
 
     text, level = _shown(widget)
     assert text.startswith('Recording not started:')
-    assert '"Save in memory" needs the HDF5 format' in text
+    assert 'needs the HDF5 format' in text
     assert level == 'warning'
     assert not widget.recStatusLabel.isHidden()
     assert ctrl._lastRecordingFailure in text       # the same words as the log

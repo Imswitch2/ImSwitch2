@@ -44,8 +44,10 @@ def test_rec_is_refused_before_anything_is_armed():
     RecordingController.toggleREC.__get__(stub)(True)
 
     widget.setRecButtonChecked.assert_called_once_with(False)
-    widget.showRecordingRefused.assert_called_once()
-    assert 'HDF5' in widget.showRecordingRefused.call_args.args[0]
+    # The reason is shown in the panel's status line, without a dialog.
+    widget.setRecordingStatus.assert_called_once()
+    text, level = widget.setRecordingStatus.call_args.args
+    assert 'HDF5' in text and level == 'warning'
     assert stub.recording is False
     assert stub._finalizingRecCycle is False
 
