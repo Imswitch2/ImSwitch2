@@ -1971,6 +1971,9 @@ class TilingController(ImConWidgetController):
                         lit = True
                         gate.before_tile(i)
                     frame, wasFresh = tileSource.acquire()
+                    # The settings in force while this tile was acquired,
+                    # not whatever they are when it is written.
+                    tileSharedAttrs = self._sharedAttrsSnapshot()
                     if frame is not None and save_tiles:
                         images = self._captureSaveSet(
                             saveSet, camera, frame, tileSource
@@ -2076,6 +2079,7 @@ class TilingController(ImConWidgetController):
                     self._saveTile(
                         images, camera, gx, gy, stage_xy, dataset, saveFolder,
                         alignmentImage=displayFrame,
+                        sharedAttrs=tileSharedAttrs,
                         # Where this tile's recording finalised, if one ran.
                         # Read after its terminal, never guessed at dispatch.
                         payloads=(dispatcher.locatorsForLastPoint()
@@ -2495,7 +2499,8 @@ class TilingController(ImConWidgetController):
         return stage_dx, stage_dy
 
     def _saveTile(self, images, alignmentDetector, gx, gy, stage_xy, dataset,
-                  folder, payloads=None, alignmentImage=None):  # noqa: D401
+                  folder, payloads=None, alignmentImage=None,
+                  sharedAttrs=None):  # noqa: D401
         """Write one tile — every selected detector — with its stage position.
 
         Goes through RecordingManager's storer layer rather than writing files
@@ -2512,7 +2517,10 @@ class TilingController(ImConWidgetController):
 
         name = f'tile_x{gx:+03d}_y{gy:+03d}'
         savename = str(Path(folder) / name)
-        attrs = {detectorName: self._tileAttrs(gx, gy, stage_xy)
+        # The acquisition settings a snap carries (laser powers, scan and
+        # detector settings), with the tile's own identity winning a clash.
+        attrs = {detectorName: {**(sharedAttrs or {}),
+                                **self._tileAttrs(gx, gy, stage_xy)}
                  for detectorName in images}
         try:
             written = self._master.recordingManager.snapImagesPrev(
@@ -2789,6 +2797,25 @@ class TilingController(ImConWidgetController):
     def _canvasOriginStage(self) -> Optional[Tuple[float, float]]:
         """Stage position of canvas pixel (0, 0), for the mosaic's metadata."""
         return self._canvasPixelToStage(0, 0)
+
+    def _sharedAttrsSnapshot(self) -> dict:
+        """The shared acquisition attributes, in the key format a snap uses.
+
+        Read from the tiling worker thread while the GUI thread may still set
+        attributes, so a concurrent change is retried rather than allowed to
+        abort the run; a failure to read costs the tile its settings, not the
+        tile.
+        """
+        for _ in range(3):
+            try:
+                return dict(self._commChannel.sharedAttrs.getHDF5Attributes())
+            except RuntimeError:        # dict changed size during iteration
+                continue
+            except Exception as e:
+                self._logger.warning(
+                    f'Tiling: could not read the acquisition settings: {e}')
+                return {}
+        return {}
 
     @staticmethod
     def _tileAttrs(gx, gy, stage_xy) -> dict:

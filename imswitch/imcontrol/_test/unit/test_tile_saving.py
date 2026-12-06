@@ -717,3 +717,70 @@ def test_save_extension_tracks_the_format():
 
     assert ctrl._saveFormat is SaveFormat.ZARR
     assert ctrl._saveExtension == '.zarr'
+
+
+# ----------------------------------------------------------------------
+# A saved tile carries the acquisition settings
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('saveFormat, suffix', [
+    (SaveFormat.TIFF, '.ome.tiff'), (SaveFormat.HDF5, '.h5'),
+    (SaveFormat.ZARR, '.zarr'),
+])
+def test_a_saved_tile_carries_the_acquisition_settings_and_its_grid_position(
+        tmp_path, saveFormat, suffix):
+    import h5py
+    import tifffile
+    import zarr
+
+    from imswitch.imcommon.model import SharedAttributes
+    from imswitch.imcontrol.model import DetectorsManager, RecordingManager
+
+    from . import detectorInfosBasic
+
+    detectorName = list(detectorInfosBasic)[0]
+    shared = SharedAttributes()
+    shared[('Laser', '488', 'Value')] = 42.0
+    shared[('Detector', detectorName, 'Exposure')] = 7.5
+    shared[('Tiling', 'grid_x')] = 99        # a clash: the tile's own value wins
+
+    ctrl = TilingController.__new__(TilingController)
+    ctrl._master = SimpleNamespace(recordingManager=RecordingManager(
+        DetectorsManager(detectorInfosBasic, updatePeriod=100)))
+    ctrl._commChannel = SimpleNamespace(sharedAttrs=shared)
+    ctrl._setupInfo = SimpleNamespace(tiling=SimpleNamespace(saveFormat=saveFormat.name))
+    ctrl._logger = _Logger()
+    ctrl._orientation = (False, False, False)
+    ctrl._saveSetTransforms = {}
+    ctrl._stitcher = SimpleNamespace(
+        placement=lambda *_args: (0, 0), nominal_placement=lambda *_args: (0, 0))
+    dataset = TileDataset(pixel_size_um=(1.0, 1.0))
+
+    taken = ctrl._sharedAttrsSnapshot()
+    shared[('Laser', '488', 'Value')] = 1.0     # changes after acquisition
+    ctrl._saveTile({detectorName: np.ones((8, 8), np.uint16)}, detectorName,
+                   3, -2, (10.0, 20.0), dataset, tmp_path, sharedAttrs=taken)
+
+    path = next(tmp_path.glob(f'*{suffix}'))
+    if saveFormat is SaveFormat.TIFF:
+        xml = tifffile.TiffFile(path).ome_metadata
+        for entry in ('<M K="Laser:488:Value">42.0</M>',
+                      '<M K="Detector:CAM:Exposure">7.5</M>',
+                      '<M K="Tiling:grid_x">3</M>', '<M K="Tiling:grid_y">-2</M>'):
+            assert entry in xml
+        return
+    if saveFormat is SaveFormat.HDF5:
+        with h5py.File(path, 'r') as f:
+            group = f[detectorName]
+            meta = group['metadata']
+            assert meta['Laser'].attrs['488:Value'] == 42.0
+            assert meta['Detector'].attrs[f'{detectorName}:Exposure'] == 7.5
+            assert meta['Tiling'].attrs['grid_x'] == 3
+            assert meta['Tiling'].attrs['grid_y'] == -2
+    else:
+        group = zarr.open(str(path), mode='r')[detectorName]
+        meta = group['metadata']
+        assert meta['Laser'].attrs['488:Value'] == 42.0
+        assert meta['Detector'].attrs[f'{detectorName}:Exposure'] == 7.5
+        assert meta['Tiling'].attrs['grid_x'] == 3
