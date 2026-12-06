@@ -8,6 +8,8 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
 
 #: What the histogram asks for, in pixels. pyqtgraph's own hint (640 x 480)
 #: made the dialog much larger than its controls; the plot takes any extra.
@@ -96,8 +98,8 @@ class ContrastBrightnessDialog(QtWidgets.QDialog):
         self.scopeCombo.setToolTip("Histogram source for auto contrast")
 
         self.autoButton = QtWidgets.QPushButton("Auto")
-        self.resetButton = QtWidgets.QPushButton("Reset")
-        self.closeButton = QtWidgets.QPushButton("Close")
+        self.resetButton = QtWidgets.QPushButton("Reset", icon=instrumentIcon('reset'))
+        self.closeButton = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
 
         form = QtWidgets.QFormLayout()
         form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)

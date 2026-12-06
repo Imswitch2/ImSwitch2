@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
 #: Gaussian sigma (nm) the width spin boxes span. The upper end is generous
 #: on purpose: a deliberately over-blurred render is a legitimate way to look
 #: at sparse data.
@@ -182,7 +184,7 @@ class SmlmRenderWidget(QtWidgets.QWidget):
 
         heading = self._heading("Crop range")
         heading.setToolTip(tip)
-        reset = QtWidgets.QPushButton("Show all")
+        reset = QtWidgets.QPushButton("Show all", icon=instrumentIcon('preview'))
         reset.setToolTip("Clear the crop: draw the whole dataset again.")
         reset.clicked.connect(self.resetRange)
         self._showAllButton = reset

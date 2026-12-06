@@ -145,7 +145,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
 
         if show_copy:
             self.copyButton = iconButton(
-                "mdi6.content-copy",
+                "duplicate",
                 "Copy",
                 "Copy the selected cells, or the whole table when none are "
                 "selected, as tab-separated text (Ctrl+C)",
@@ -154,11 +154,11 @@ class ResultsTableWidget(QtWidgets.QWidget):
             toolbar.addWidget(self.copyButton)
         if show_csv:
             self.csvButton = iconButton(
-                "mdi6.content-save-outline", "Save CSV…", "Save the table as a CSV file"
+                "export", "Save CSV…", "Save the table as a CSV file"
             )
             self.csvButton.clicked.connect(self._on_save_csv)
             self.loadCsvButton = iconButton(
-                "mdi6.folder-open-outline",
+                "import",
                 "Load CSV…",
                 "Replace the table with the contents of a CSV file",
             )
@@ -335,7 +335,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self.plotXLabel = QtWidgets.QLabel("X")
         self.plotYLabel = QtWidgets.QLabel("Y")
         self.plotButton = iconButton(
-            "mdi6.chart-line", "Plot", "Plot this into the Graph panel"
+            "graph", "Plot", "Plot this into the Graph panel"
         )
         self.plotButton.setEnabled(False)
 

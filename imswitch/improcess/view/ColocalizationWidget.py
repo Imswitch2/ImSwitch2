@@ -15,6 +15,7 @@ from qtpy import QtCore, QtWidgets
 
 import numpy as np
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.processors import ColocalizationProcessor
 from imswitch.improcess.processors._extraction import resolve_axis
@@ -84,7 +85,7 @@ class ColocalizationWidget(QtWidgets.QWidget):
             "intensity units) do not count as signal"
         )
 
-        self.runButton = QtWidgets.QPushButton("Run colocalization")
+        self.runButton = QtWidgets.QPushButton("Run colocalization", icon=instrumentIcon('play'))
         self.runButton.setToolTip(
             "Measure the overlap of the two planes and publish the metrics "
             "to the Results table and the Graph panel"

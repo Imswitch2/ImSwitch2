@@ -79,13 +79,13 @@ class MetadataWidget(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
         )
         self.openButton = iconButton(
-            "mdi6.folder-open-outline",
+            "open-folder",
             "Open file...",
             "Open file...: read metadata from any supported file, without loading its data",
         )
         self.openButton.clicked.connect(self.sigOpenFileRequested)
         self.reloadButton = iconButton(
-            "mdi6.reload", "Reload", "Reload: re-read the metadata of the current file"
+            "refresh", "Reload", "Reload: re-read the metadata of the current file"
         )
         self.reloadButton.setEnabled(False)
         self.reloadButton.clicked.connect(self.sigReloadRequested)
@@ -136,26 +136,26 @@ class MetadataWidget(QtWidgets.QWidget):
         layout.addWidget(self.tabs, 1)
 
         self.expandButton = iconButton(
-            "mdi6.unfold-more-horizontal", "Expand all", "Expand all entries of the tree"
+            "expand", "Expand all", "Expand all entries of the tree"
         )
         self.expandButton.clicked.connect(self.tree.expandAll)
         self.collapseButton = iconButton(
-            "mdi6.unfold-less-horizontal", "Collapse all", "Collapse the tree to its top level"
+            "collapse", "Collapse all", "Collapse the tree to its top level"
         )
         self.collapseButton.clicked.connect(self._collapseToTop)
         self.copyButton = iconButton(
-            "mdi6.content-copy", "Copy", "Copy the selected rows as tab-separated text"
+            "duplicate", "Copy", "Copy the selected rows as tab-separated text"
         )
         self.copyButton.clicked.connect(self._onCopy)
         self.exportButton = iconButton(
-            "mdi6.export",
+            "export",
             "Export...",
             "Export...: save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
             "or the summary as text",
         )
         self.exportButton.clicked.connect(self._onExport)
         self.pushButton = iconButton(
-            "mdi6.table-arrow-right",
+            "append-table",
             "To Results",
             "To Results: send the visible metadata entries to the Results table",
         )
