@@ -1,6 +1,6 @@
 # etSTED setup — validation sign-off
 
-Sign-off log for ROADMAP 13.A. One row per check: the ImSwitch2 commit it was
+Sign-off log for the etSTED rig validation (`docs/current-state-and-known-issues.rst`). One row per check: the ImSwitch2 commit it was
 run on, the date, the tester, and the measured result. The FLIM rows follow
 the protocol in `docs/timetagger/validation.rst`; their numbers also go into
 `docs/design/plans/lifetime-2-1.md`.

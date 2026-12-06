@@ -55,7 +55,15 @@ class VFileCollection(SignalInterface):
             raise TypeError('Value must be a VFileItem')
 
         if name in self._data and self._data[name] != value:
+            # Two recordings can share a name (the same file name in two
+            # folders). Remove the old one as __delitem__ does, so its bytes
+            # are freed and its listeners drop it, instead of orphaning it.
+            old = self._data[name]
+            self.sigDataWillRemove.emit(name)
+            if old.data is not value.data:
+                old.data.close()
             del self._data[name]
+            self.sigDataRemoved.emit(name)
 
         self._data[name] = value
         self.sigDataSet.emit(name, value)
