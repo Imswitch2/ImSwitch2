@@ -66,6 +66,12 @@ class MemoryOptions:
     #: number. A run whose histograms would exceed it is refused before it
     #: starts, saying the size and this limit.
     keptHistogramsMB: Any = 2048
+    #: What recordings kept only in memory ("Save in memory") may hold in
+    #: all, the ones still held included. MiB, a positive whole number;
+    #: unset (None), a recording may fill half of the memory available when
+    #: it starts. A recording that would not fit is refused; one that reaches
+    #: it stops and keeps its frames.
+    memoryRecordingMB: Any = None
 
 
 @dataclass_json(undefined=Undefined.INCLUDE)

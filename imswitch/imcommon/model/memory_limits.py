@@ -17,6 +17,12 @@ the literal the code already carried:
 - ``keptHistogramsMB`` -- the per-pixel TCSPC histograms (cubes) the
   Lifetime panel keeps from its last run when "Keep histograms" is ticked.
   A run whose cubes would exceed it is refused before it starts.
+- ``memoryRecordingMB`` -- how much recordings kept only in memory ("Save
+  in memory") may hold, the ones still held included. Unset by default (and
+  then not configured here): a recording may fill half of the memory
+  available when it starts (see ``RecordingManager.memoryRecordingRoom``).
+  A hard cap, unlike the others: a recording that would not fit is refused,
+  one that reaches it stops and keeps its frames. Not shown in the dialog.
 
 They live on ``Options.memory`` in ``imcontrol_options.json`` -- a property
 of the computer, not of the microscope, so never in a setup file -- and are
@@ -51,6 +57,7 @@ SETTING_FIELDS: Dict[str, str] = {
     'processingWorkingSetBytes': 'processingWorkingSetMB',
     'workflowCacheBytes': 'workflowCacheMB',
     'keptHistogramsBytes': 'keptHistogramsMB',
+    'memoryRecordingBytes': 'memoryRecordingMB',
 }
 
 _lock = threading.Lock()

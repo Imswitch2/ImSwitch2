@@ -169,7 +169,11 @@ driven.
 TIFF and Zarr, each written with OME metadata; every user-interactable
 parameter (laser power, scan parameters, …) is stored alongside the images.
 When ImProcess is loaded, **Rec save mode** can also keep a recording in
-memory for reconstruction, with or without saving it to disk.
+memory for reconstruction, with or without saving it to disk.  A recording
+kept *only* in memory has a hard limit (half of the memory available when it
+starts, or ``memory.memoryRecordingMB``, see :ref:`improcess-memory-limits`):
+one that would not fit is refused, and a *Run until STOP* recording stops
+at the limit and keeps what it recorded.
 
 A status line under **REC** says why the last recording did not start
 (a save mode the format cannot honour, a Stop still in progress, a device

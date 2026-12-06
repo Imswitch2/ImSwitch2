@@ -3093,7 +3093,8 @@ How much RAM ImSwitch2 may spend on buffering and on automatic work is a
 property of the computer, so it lives in the per-machine options file
 ``imcontrol_options.json`` (under the user config directory) rather than in
 the setup file, which travels between machines. The ``memory`` group holds
-five limits in MiB, each named for the one thing it bounds; the values
+five limits in MiB, each named for the one thing it bounds (a sixth,
+``memoryRecordingMB``, is set in the file only; see below); the values
 shown are the defaults. Edit them in ImControl under **Preferences → Memory
 limits…**, which saves this file and applies the new limits at once, or edit
 the file by hand and restart::
@@ -3138,6 +3139,21 @@ the file by hand and restart::
     request. Opening a dataset whose decoded size exceeds it is announced in
     the status bar before decoding starts, naming the size and whether
     *Open virtual* offers a lazy path for that source. Nothing is refused.
+
+``memoryRecordingMB`` (not set by default, not in the dialog)
+    How much recordings kept only in memory (*Save in memory for
+    reconstruction*) may hold, the ones still listed in ImProcess included
+    (removing one from the list frees it). Unset, a recording may fill half
+    of the memory available when it starts, at least 512 MiB (or 90 % of
+    what is available, if that is less), and 2 GiB when the available memory
+    cannot be read. Unlike the other limits this one is hard: a recording
+    whose planned size (frames x frame size x detectors, for a lapse its
+    remaining timepoints) does not fit is refused before it starts, saying
+    the size and the limit; one of unknown length (*Run until STOP*, a time)
+    stops when it reaches the limit and keeps its frames, marked
+    ``stopped_early`` with the reason. Both show in the Recording panel's
+    status line. *Save on disk and keep in memory* is not limited: its
+    frames are in the file, and memory gets a handle onto it.
 
 ``workflowCacheMB``
     The results the workflow editor keeps between interactive runs, so that
