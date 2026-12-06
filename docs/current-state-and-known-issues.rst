@@ -149,10 +149,11 @@ commitment.
   store; producer-driven acquisition (``ChunkBroker``) is parked; a
   scan-source abort for scan-driven detectors (``NidaqManager`` has no
   ``abortScan``).
-* **Tiling.** The per-tile recording session is never opened: the session
-  lookup reads a name-mangled attribute and always yields ``None``, so tiling
-  falls back to snapshots (``TilingController``; fix the lookup together with
-  explicit session ownership).
+* **Tiling.** Tiles are saved as snapshots, one file per tile and position,
+  with the acquisition settings; this is the supported format. The per-tile
+  recording session path in ``TilingController`` is dormant and deferred until
+  after 0.5.0: it needs tiling to own a recording session that starts the
+  recording lapse, not only a working controller lookup.
 * **Scan metadata.** ImControl still writes the legacy ``ScanStage:*`` /
   ``ScanTTL:*`` attributes beside the acquisition layout; stopping that behind
   a setup flag is open and needs a maintainer decision.  The unimplemented

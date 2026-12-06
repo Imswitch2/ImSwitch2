@@ -7,18 +7,25 @@ dispatch, memory budget; durable documentation is `docs/tiling.rst`). The
 detailed phase 0/1/1a/2 specifications and the per-revision history were removed;
 git history has them.
 
-**OPEN - Phase 1b session entry (verified 2026-10-17).** The per-tile recording
-session is never opened: `TilingController.py:~1543` finds the Recording
-controller via `self._commChannel.__dict__.get('_main', None)`, but
-`CommunicationChannel` stores the main controller name-mangled as `__main`
-(`_CommunicationChannel__main`), so the lookup always yields `None` and tiling
-always falls back to compatibility snapshots. The public accessor is
-`CommunicationChannel.controllerRegistry()`. Fix the lookup **together with**
-explicit session startup/ownership; changing the lookup alone hands scan dispatch
-to an inactive session and stalls the run. The test
-`test_tile_layout_partition.py:~185` masks the defect with
-`SimpleNamespace(_main=...)` and must be changed to the real accessor. End-to-end
-rig validation of the full per-tile payload is blocked on this.
+**OPEN - Phase 1b session entry (deferred until after 0.5.0).** The per-tile
+recording session is never opened and is now explicitly unreachable
+(`TilingController._payloadSessionsSupported`, `_startPayloadSession`): tiles are
+saved as snapshots, with the acquisition settings, and that is the supported
+format. The dormant code looked the Recording controller up through
+`self._commChannel.__dict__.get('_main', None)`, but `CommunicationChannel`
+stores the main controller name-mangled (`_CommunicationChannel__main`), so it
+always yielded `None`. The public accessor is
+`CommunicationChannel.controllerRegistry()`. The real fix is tiling owning a
+recording session (explicit startup/ownership). End-to-end rig validation of the
+full per-tile payload is blocked on this.
+
+**Note (2026-12-06).** Fixing the lookup alone is not enough: nothing starts the
+recording lapse the dispatcher waits for, so the run would hang at the first
+tile. The old `test_tile_layout_partition.py` test masked the defect with
+`SimpleNamespace(_main=...)`; it now tests the path that really runs (snapshots,
+one INFO line per run). The coverage of the session start (partition kind
+`tile`, older hosts without `partitionKind`) was only reachable through that
+fake and is dormant until the session path is revived.
 
 **OPEN - Phase 3** (3D alignment, deferred, incl. Snouty deskew-aware overlap) and
 the section-end open questions (PMT display of summed line steps, per-tile
