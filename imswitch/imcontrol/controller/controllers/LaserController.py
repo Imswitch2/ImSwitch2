@@ -1867,29 +1867,51 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             laserName, self._master.lasersManager[laserName], value)
         if refusal:
             raise ValueError(f'{refusal}; not sent to the laser.')
+        manager = self._master.lasersManager[laserName]
         try:
-            self._master.lasersManager[laserName].setValue(value)
+            applied = manager.setValue(value)
         except DeviceNotConnectedError as exc:
             self._refuseNotConnected(laserName, exc)
+            return
+        livePanel = (getattr(self, '_currentPowerContext', LaserPowerContext.LIVE)
+                     is LaserPowerContext.LIVE)
+
+        def switchOffForZeroPower():
+            # Zero power also switches emission off. Only show OFF when the
+            # manager did not report the switch-off as not applied.
+            if manager.setEnabled(False) is False:
+                self._logger.warning(
+                    f'Laser {laserName}: switch-off for zero power was not applied.')
+                return
+            self._widget.setLaserActive(laserName, False, emitSignal=False)
+            self.setSharedAttr(laserName, _enabledAttr, False)
+
+        zeroPower = value <= 0 and not manager.isBinary
+        # Managers return False when the value did not reach the hardware
+        # (refused, or a device error they logged). Keep showing the last
+        # applied value then, so the panel and the shared attributes that
+        # scripts read do not claim a power the laser is not at.
+        if applied is False:
+            self._logger.warning(
+                f'Laser {laserName}: power {value} was not applied; '
+                'keeping the last applied value.')
+            if zeroPower:
+                switchOffForZeroPower()
+            previous = getattr(self, '_livePowerValues', {}).get(
+                laserName, self._commChannel.sharedAttrs.get(
+                    (_attrCategory, laserName, _valueAttr)))
+            if livePanel and previous is not None:
+                self._widget.setValue(laserName, previous, emitSignal=False)
+            self._refreshLaserRow(laserName, updatePrimary=False)
             return
         if not hasattr(self, '_livePowerValues'):
             self._livePowerValues = {}
         self._livePowerValues[laserName] = value
-        if getattr(self, '_currentPowerContext', LaserPowerContext.LIVE) is LaserPowerContext.LIVE:
+        if livePanel:
             self._widget.setValue(laserName, value, emitSignal=False)
         self.setSharedAttr(laserName, _valueAttr, value)
-        try:
-            numericValue = float(value)
-        except (TypeError, ValueError):
-            numericValue = None
-        if (
-            numericValue is not None
-            and numericValue <= 0
-            and not self._master.lasersManager[laserName].isBinary
-        ):
-            self._master.lasersManager[laserName].setEnabled(False)
-            self._widget.setLaserActive(laserName, False, emitSignal=False)
-            self.setSharedAttr(laserName, _enabledAttr, False)
+        if zeroPower:
+            switchOffForZeroPower()
         self._emitLaserPowerChanged(laserName, LaserPowerContext.LIVE, value)
         # In Scan view an unset Scan value follows Live dynamically. Refresh
         # the primary editor only while that fallback is active; once Scan has
