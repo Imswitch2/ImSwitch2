@@ -1329,15 +1329,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self.recordingArgs['savename'] = f'{self.savename}_scan{lapseCurrentStr}'
 
         try:
+            # Every timepoint records the settings it was acquired with
+            # (lasers, positions, detector parameters), as the camera lapse
+            # does; a snapshot from the first point would mislabel the rest.
+            self.recordingArgs['attrs'] = {
+                detectorName:
+                    self._commChannel.sharedAttrs.getHDF5Attributes()
+                for detectorName in self.recordingArgs['detectorNames']
+            }
+            # What this point's attributes start from; a positioned point
+            # adds its own on top (_applyPositionedAttributes).
+            self._lapseBaseAttrs = None
             if isFirstLapse:
-                self.recordingArgs['attrs'] = {  # Update
-                    detectorName:
-                        self._commChannel.sharedAttrs.getHDF5Attributes()
-                    for detectorName in self.recordingArgs['detectorNames']
-                }
-                # What every point's attributes start from; a positioned
-                # point adds its own on top (_applyPositionedAttributes).
-                self._lapseBaseAttrs = None
                 # Read through the pinned source, never the global accessors:
                 # nothing is scanning yet, so a rig with several capable
                 # controllers cannot be resolved by the channel.
