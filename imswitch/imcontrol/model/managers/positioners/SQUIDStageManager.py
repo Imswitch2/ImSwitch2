@@ -59,16 +59,20 @@ class SQUIDStageManager(PositionerManager):
             )
 
     def move(self, value, axis):
+        # The board moves in whole microsteps: send the nearest, and track the
+        # distance it moves, not the one asked for, so the position does not
+        # drift from the stage's over many small moves.
+        usteps = round(value * self.PHYS_FACTOR)
         if axis == 'X':
-            self._rs232manager._squid.move_x_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_x_usteps(usteps)
         elif axis == 'Y':
-            self._rs232manager._squid.move_y_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_y_usteps(usteps)
         elif axis == 'Z':
-            self._rs232manager._squid.move_z_usteps(int(value*self.PHYS_FACTOR))
+            self._rs232manager._squid.move_z_usteps(usteps)
         else:
             self.__logger.error('Wrong axis, has to be "X" "Y" or "Z".')
             return
-        self._position[axis] = self._position[axis] + value
+        self._position[axis] = self._position[axis] + usteps / self.PHYS_FACTOR
 
     def setPosition(self, value, axis):
         self._position[axis] = value

@@ -386,6 +386,26 @@ def test_squid_stage_on_the_mock_path_can_move():
     stage.closeEvent()
 
 
+def test_squid_stage_tracks_the_whole_microsteps_the_board_moves():
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.model.managers.positioners.SQUIDStageManager import SQUIDStageManager
+    from imswitch.imcontrol.model.SetupInfo import PositionerInfo
+
+    sent = []
+    board = SimpleNamespace(move_x_usteps=sent.append)
+    info = PositionerInfo(managerName="SQUIDStageManager", axes=["X"],
+                          managerProperties={"rs232device": "board"}, forPositioning=True)
+    stage = SQUIDStageManager(info, "stage",
+                              rs232sManager={"board": SimpleNamespace(_squid=board)})
+    for _ in range(10):
+        stage.move(0.6, "X")                    # 0.6 µstep each: the board moves 1
+    assert sent == [1] * 10
+    assert stage.position["X"] == sum(sent)     # where the stage is, not 6
+    stage.move(-0.4, "X")                       # rounds to no move at all
+    assert sent[-1] == 0 and stage.position["X"] == 10
+
+
 # -------------------------------------------------- vendor library guards
 @pytest.mark.parametrize("module, vendor, flag", [
     ("imswitch.imcontrol.model.managers.NidaqManager", "nidaqmx", "_NIDAQMX_AVAILABLE"),
