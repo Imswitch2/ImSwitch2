@@ -95,7 +95,8 @@ class OmeImageMeta:
     def padded_to(self, ndim: int) -> 'OmeImageMeta':
         """Return a copy whose axes/scale match ``ndim``.
 
-        Missing leading dimensions follow OME's ``T, C, Z, Y, X`` order.
+        Missing leading dimensions follow OME's ``T, C, Z, Y, X`` order. The
+        axes already present keep the order of the data they describe.
         This matters for scan-driven detector frames shaped ``(T, C, Y, X)``,
         where ``C`` represents separately retained line-step planes.
         """
@@ -115,14 +116,6 @@ class OmeImageMeta:
             additions.insert(0, OmeAxis('t', 'time', _TIME_UNIT))
         axes = additions + axes
         scale = [1.0] * len(additions) + scale
-        canonical = {'t': 0, 'c': 1, 'z': 2, 'y': 3, 'x': 4}
-        if len({axis.name for axis in axes}) == len(axes):
-            ordered = sorted(
-                zip(axes, scale),
-                key=lambda item: canonical.get(item[0].name, 99),
-            )
-            axes = [item[0] for item in ordered]
-            scale = [item[1] for item in ordered]
         if len(axes) > ndim:
             axes = axes[len(axes) - ndim:]
             scale = scale[len(scale) - ndim:]
