@@ -268,20 +268,7 @@ class SetupModesWidget(Widget):
                 index = combo.findData(selectedName)
                 if index >= 0:
                     combo.setCurrentIndex(index)
-            status = statuses.get(groupId)
-            if selectedName and status in ('modified', 'unverified', 'selected'):
-                index = combo.findData(selectedName)
-                if index >= 0:
-                    suffix = {'modified': ' [modified]',
-                              'unverified': ' [unverified]',
-                              'selected': ' [selected]'}[status]
-                    combo.setItemText(index, combo.itemText(index) + suffix)
-            combo.setToolTip({
-                'applied': 'Applied: controlled settings match the current state.',
-                'modified': 'Modified: controlled settings differ from the saved preset.',
-                'unverified': 'Unverified: some settings could not be checked reliably.',
-                'selected': 'Selected: this preset has not been applied in this session.',
-            }.get(status, 'Select a preset to apply its settings.'))
+            self._setGroupStatus(groupId, selectedName, statuses.get(groupId))
             combo.blockSignals(False)
             current = combo.currentData()
             groupLabel = group.get('label', groupId)
@@ -296,6 +283,99 @@ class SetupModesWidget(Widget):
         self._updateInfoButton()
         self._updateModeControls()
         self.setMaximumHeight(105 + max(0, len(visibleGroups) - 1) * 30)
+
+    def _setGroupStatus(self, groupId, selectedName, status):
+        """Update one selector's status without rebuilding its choices."""
+        row = self._groupRows.get(groupId)
+        if row is None:
+            return
+        combo = row['combo']
+        if selectedName:
+            index = combo.findData(selectedName)
+            summary = self._modeSummaries.get(selectedName)
+            if index >= 0 and summary is not None:
+                label = summary.get('displayName', summary['name'])
+                suffix = {'modified': ' [modified]',
+                          'unverified': ' [unverified]',
+                          'selected': ' [selected]'}.get(status, '')
+                combo.setItemText(index, label + suffix)
+        combo.setToolTip({
+            'applied': 'Applied: controlled settings match the current state.',
+            'modified': 'Modified: controlled settings differ from the saved preset.',
+            'unverified': 'Unverified: some settings could not be checked reliably.',
+            'selected': 'Selected: this preset has not been applied in this session.',
+        }.get(status, 'Select a preset to apply its settings.'))
+
+    def setModeStatuses(self, statuses, *, selectedNames=None, activeNames=None):
+        """Refresh read-only status badges without rebuilding controls or drafts.
+
+        SLM notifications change the current state, not saved mode definitions;
+        neither the preset list nor its inline editors should be recreated.
+        """
+        selectedNames = selectedNames or {}
+        for groupId, row in self._groupRows.items():
+            combo = row['combo']
+            combo.blockSignals(True)
+            try:
+                self._setGroupStatus(groupId, selectedNames.get(groupId),
+                                     statuses.get(groupId))
+            finally:
+                combo.blockSignals(False)
+        self._updateManagerStatuses(statuses, selectedNames, activeNames or {})
+
+    def _updateManagerStatuses(self, statuses, selectedNames, activeNames):
+        """Update Manager status labels in place, preserving any active draft."""
+        if self._setupModeManagerDialog is None:
+            return
+        self._setupModeManagerStatuses = dict(statuses)
+        self._setupModeManagerSelectedNames = dict(selectedNames)
+        self._setupModeManagerActiveNames = dict(activeNames)
+        modeList = self._setupModeManagerWidgets.get('modeList')
+        if modeList is None:
+            return
+        for row in range(modeList.count()):
+            item = modeList.item(row)
+            name = item.data(QtCore.Qt.UserRole)
+            if name is None:
+                continue
+            details = self._setupModeManagerDetails.get(name)
+            if details is None:
+                continue
+            groupId = details.get('groupId', 'general')
+            selected = name == selectedNames.get(groupId)
+            active = name == activeNames.get(groupId)
+            status = statuses.get(groupId) if selected else None
+            statusText = {
+                'applied': 'Applied', 'modified': 'Modified',
+                'unverified': 'Unverified', 'selected': 'Selected',
+            }.get(status, 'Applied' if active else '')
+            label = details.get('displayName') or name
+            item.setText(f'  {label} ({statusText})' if statusText else f'  {label}')
+            font = item.font()
+            font.setBold(bool(status or active))
+            item.setFont(font)
+            item.setToolTip({
+                'applied': 'Applied: all controlled settings match.',
+                'modified': 'Modified: controlled settings differ.',
+                'unverified': 'Unverified: hardware or state not fully checked.',
+                'selected': 'Selected, not applied in this session.',
+            }.get(status, 'Last cleanly applied preset.' if active else ''))
+        name = self.getSetupModeManagerSelectedName()
+        details = self._setupModeManagerDetails.get(name)
+        activeLabel = self._setupModeManagerWidgets.get('activeLabel')
+        if activeLabel is not None and details is not None:
+            groupId = details.get('groupId', 'general')
+            status = (statuses.get(groupId) if name == selectedNames.get(groupId)
+                      else 'applied' if name == activeNames.get(groupId) else None)
+            activeLabel.setVisible(bool(status))
+            if status:
+                activeLabel.setText(status.capitalize())
+                activeLabel.setToolTip({
+                    'applied': 'Controlled settings match the saved preset.',
+                    'modified': 'Some controlled settings differ from saved values.',
+                    'unverified': 'Some settings could not be verified.',
+                    'selected': 'Selected but not fully applied.',
+                }.get(status, ''))
 
     def _rebuildDynamicGroupRows(self, visibleGroups):
         wantedIds = {group["id"] for group in visibleGroups}
