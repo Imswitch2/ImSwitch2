@@ -13,6 +13,7 @@ import pytest
 import imswitch.improcess.plugins as plugins
 import imswitch.improcess.processors as processors
 from imswitch.improcess.plugins.user_plugins import (
+    discover_plugins,
     discover_processor_plugins,
     user_plugins_directory,
 )
@@ -250,3 +251,13 @@ def test_user_plugins_directory_creates_inert_template(tmp_path, monkeypatch):
     classes, errors = discover_processor_plugins(directory)
     assert classes == {}
     assert errors == []
+
+
+def test_plugin_that_calls_sys_exit_is_reported_and_does_not_stop_discovery(tmp_path):
+    (tmp_path / "a_script.py").write_text("import sys\nsys.exit(0)\n")
+    (tmp_path / "good.py").write_text(
+        "from imswitch.improcess.plugins.user_plugins import InvertProcessor\n"
+        "class Good(InvertProcessor):\n    id = 'user.good'\n"
+    )
+    result = discover_plugins(str(tmp_path))
+    assert any("a_script" in error.path for error in result.errors)
