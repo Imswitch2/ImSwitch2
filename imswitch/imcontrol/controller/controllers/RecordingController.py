@@ -497,8 +497,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if saveMode == SaveMode.RAM:
             self._widget.setsaveFormat(SaveFormat.TIFF.value)
 
-    def snap(self):
-        """ Take a snap and save it to a file. """
+    def snap(self, *, detectorNames=None):
+        """ Take a snap and save it to a file. ``detectorNames`` (for callers
+        other than the panel, such as a smart pipeline) snaps exactly those
+        detectors instead of the panel's selection, and returns the names of
+        those whose frame was taken. """
         if self.__dict__.get('_shutdownRequested', False):
             return False
         self.updateRecAttrs(isSnapping=True)
@@ -511,17 +514,20 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             os.makedirs(folder)
         time.sleep(0.01)
 
-        detectorNames = self.getDetectorNamesToCapture()
+        named = detectorNames is not None
+        detectorNames = list(detectorNames) if named else self.getDetectorNamesToCapture()
         savename = os.path.join(folder, self.getFileName()) + '_snap'
 
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
                  for detectorName in detectorNames}
         
-        self._master.recordingManager.snap(detectorNames,
-                                           savename,
-                                           SaveMode(self._widget.getSnapSaveMode()),
-                                           SaveFormat(self._widget.getSaveSnapFormat()),
-                                           attrs)
+        images = self._master.recordingManager.snap(detectorNames,
+                                                    savename,
+                                                    SaveMode(self._widget.getSnapSaveMode()),
+                                                    SaveFormat(self._widget.getSaveSnapFormat()),
+                                                    attrs)
+        if named:
+            return [name for name in detectorNames if name in (images or {})]
         return True
         
     def snapNumpy(self):

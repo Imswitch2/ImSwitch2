@@ -584,7 +584,8 @@ class SmartPipelineController(ImConWidgetController):
                                controllers=self._commChannel.controllerRegistry, apply_mode=self._applyMode,
                                setup_modes=lambda: self._marshal(self._setupModeNames) or [],
                                rotators=getattr(self._master, 'rotatorsManager', None),
-                               notify_rotator=self._notifyRotator)
+                               notify_rotator=self._notifyRotator,
+                               detectors=lambda: self._master.detectorsManager.getAllDeviceNames())
         try:
             transforms = self._transforms()
             steps = self._stepRunner(document)
@@ -1455,10 +1456,19 @@ class SmartPipelineController(ImConWidgetController):
             return f'{type(e).__name__}: {e}'
 
     def _snap(self, detectorName):
+        """ Snap exactly ``detectorName`` through the Recording panel (never
+        the panel's own detector selection); the names recorded. """
+        if not detectorName:
+            raise RuntimeError('the snap step names no detector')
+        if detectorName not in list(self._master.detectorsManager.getAllDeviceNames()):
+            raise RuntimeError(f'no detector {detectorName!r} in this setup')
         recording = self._commChannel.controllerRegistry().get('Recording')
         if recording is None:
             raise RuntimeError('no Recording panel to snap with')
-        return recording.snap()
+        recorded = recording.snap(detectorNames=[detectorName])
+        if recorded is False:
+            raise RuntimeError('the Recording panel is shutting down')
+        return list(recorded)
 
     # ------------------------------------------------------------------ #
     # Status and log                                                      #

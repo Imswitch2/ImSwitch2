@@ -2575,7 +2575,11 @@ baseline length -- takes effect at the next arm even though it is applied.
   through the Flip Mirrors panel, followers included -- e.g. switching
   etSNOUTY's beam path when a cell triggers; ``setup-mode``: apply a saved setup
   mode as the Setup Modes panel does (what etSNOUTY does on an event).
-- *Recording* -- ``snap``.
+- *Recording* -- ``snap``: one image of the step's ``detector``, saved
+  through the Recording panel (its folder, file name and snap format), whatever
+  detectors the panel itself has selected; the log names the detector
+  recorded. A step without a detector, or naming one the setup does not have,
+  is refused at arm; a detector that gives no frame fails the action.
 - *Other* -- ``wait``, ``log``.
 
 ``rotate``, ``laser``, ``flip-mirror`` and ``setup-mode`` are offered only on

@@ -90,16 +90,31 @@ class WaitAdapter:
 
 class SnapAdapter:
     """One image through whatever ``snap(detector)`` does on the GUI thread
-    (the recording controller's snap), marshalled."""
+    (the recording controller's snap of exactly that detector), marshalled.
+    ``snap`` returns the detectors it recorded; the action fails unless the
+    named one is among them, and its result names what was recorded."""
 
     spec = SNAP
 
-    def __init__(self, snap: Callable[[str], Any] | None, marshal: Callable[[Callable[[], Any]], Any] | None = None):
+    def __init__(self, snap: Callable[[str], Any] | None, marshal: Callable[[Callable[[], Any]], Any] | None = None,
+                 detectors: Callable[[], Any] | None = None):
         self._snap = snap
         self._marshal = marshal if marshal is not None else (lambda fn: fn())
+        self._detectors = detectors
 
     def resources(self, params: dict) -> set[str]:
         return set()
+
+    def problems(self, params: dict) -> list[str]:
+        """Checked at arm: the step names a detector of this setup."""
+        detector = str(params.get("detector") or "")
+        if not detector:
+            return ["snap: the step names no detector"]
+        if self._detectors is not None:
+            known = [str(d) for d in (self._detectors() or ())]
+            if detector not in known:
+                return [f"snap: no detector {detector!r} in this setup (have: {', '.join(known) or 'none'})"]
+        return []
 
     def start(self, request: ActionRequest, token: str | None) -> SimpleCompletion:
         completion = SimpleCompletion(request.epoch)
@@ -107,12 +122,20 @@ class SnapAdapter:
             completion.fail("snap: no recording controller is available")
             return completion
         detector = str(request.params.get("detector") or "")
+        if not detector:
+            completion.fail("snap: the step names no detector")
+            return completion
         try:
             result = self._marshal(lambda: self._snap(detector))
         except Exception as exc:
             completion.fail(f"snap: {type(exc).__name__}: {exc}")
             return completion
-        completion.complete({"snapped": True, "detector": detector, "result": result if isinstance(result, (str, int, float, bool)) else None})
+        recorded = [str(name) for name in result] if isinstance(result, (list, tuple)) else None
+        if recorded is not None and detector not in recorded:
+            completion.fail(f"snap: {detector!r} gave no frame; nothing was recorded"
+                            + (f" (recorded: {', '.join(recorded)})" if recorded else ""))
+            return completion
+        completion.complete({"snapped": True, "detector": detector, "recorded": recorded})
         return completion
 
 
@@ -1227,16 +1250,17 @@ class LiveActionBackend:
 
 def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, logger=None, scan=None,
                  devices: SetupDevices | None = None, controllers=None, apply_mode=None,
-                 setup_modes=None, rotators=None, notify_rotator=None) -> LiveActionBackend:
+                 setup_modes=None, rotators=None, notify_rotator=None, detectors=None) -> LiveActionBackend:
     """The backend: move-to, snap, log, wait, -- with ``scan`` (a dict of
     ``controllers``, ``workflow``, ``capture``) -- run-scan, and the device
     actions of :func:`~.catalog.catalog` for what ``devices`` has (through
     the panels in ``controllers``; ``apply_mode``/``setup_modes`` apply and
     list the setup modes; ``rotators`` is the rotators manager and
-    ``notify_rotator(name)`` refreshes the Rotator panel)."""
+    ``notify_rotator(name)`` refreshes the Rotator panel; ``detectors()``
+    lists the setup's detectors, which a ``snap`` must name one of)."""
     adapters = [
         MoveToAdapter(positionersManager, executor=executor, logger=logger),
-        SnapAdapter(snap, marshal),
+        SnapAdapter(snap, marshal, detectors),
         LogAdapter(),
         WaitAdapter(),
     ]

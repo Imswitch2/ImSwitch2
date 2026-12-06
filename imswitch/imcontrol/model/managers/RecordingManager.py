@@ -3302,7 +3302,8 @@ class RecordingManager(SignalInterface):
     def snap(self, detectorNames, savename, saveMode, saveFormat, attrs):
         """ Saves an image with the specified detectors to a file
         with the specified name prefix, save mode, file format and attributes
-        to save to the capture per detector. """
+        to save to the capture per detector. Returns ``{detector: image}`` of
+        what was taken (a detector with no complete frame is left out). """
         # Iterators/generators must be materialized once: acquire(), the frame
         # loop and filename generation all consume this selection.
         detectorNames = tuple(detectorNames)
@@ -3353,8 +3354,7 @@ class RecordingManager(SignalInterface):
 
         finally:
             self.__detectorsManager.release(acqHandle)
-        if saveMode == SaveMode.Numpy:
-            return images
+        return images
 
     def snapImagePrev(self, detectorName, savename, saveFormat, image, attrs,
                       stagePositionUm=None, zStepUm=None):
