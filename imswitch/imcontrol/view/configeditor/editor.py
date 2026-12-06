@@ -6850,10 +6850,11 @@ def dark_theme(app, palette):
 # =============================================================================
 def main():
     app = QApplication(sys.argv)
-    app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.model.launchmodes import CONFIG_STUDIO
+    app.setApplicationName(CONFIG_STUDIO.windowTitle)
     from imswitch.imcommon.view.guitools.stylesheet import (
         applyApplicationIdentity, configEditorIcon)
-    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    applyApplicationIdentity(CONFIG_STUDIO.appUserModelId)
     app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 

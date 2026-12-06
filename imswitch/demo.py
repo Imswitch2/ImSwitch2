@@ -70,8 +70,8 @@ def describeDemos():
 def splitArguments(argv):
     """ ``(demo name or None, arguments for imswitch)`` from the command line
     after the program name. The name is the first argument that is not an
-    option, or an option spelling a demo (``--monalisa``); the value of
-    ``--scale`` is not taken for a name. """
+    option, or an option spelling a demo (``--monalisa``); the values of
+    ``--scale`` and ``--modules`` are not taken for a name. """
     names = {demo.name for demo in DEMOS}
     name, rest, skip = None, [], False
     for arg in argv:
@@ -84,7 +84,7 @@ def splitArguments(argv):
             name = arg.lower()
         else:
             rest.append(arg)
-            skip = arg == '--scale'
+            skip = arg in ('--scale', '--modules')
     return name, rest
 
 

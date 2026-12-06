@@ -23,9 +23,15 @@ def _dataIcon(name: str) -> QtGui.QIcon:
     return icon
 
 
+#: The icon applicationIcon() gives: ``icon`` for ImSwitch2, another file of
+#: the data folder for another application of the installation (the ImProcess
+#: application sets ``improcess_icon``; see imcommon.model.launchmodes).
+_applicationIconName = 'icon'
+
+
 def applicationIcon() -> QtGui.QIcon:
-    """The ImSwitch window and taskbar icon."""
-    return _dataIcon('icon')
+    """The window and taskbar icon of the application this process is."""
+    return _dataIcon(_applicationIconName)
 
 
 def configEditorIcon() -> QtGui.QIcon:
@@ -33,8 +39,16 @@ def configEditorIcon() -> QtGui.QIcon:
     return _dataIcon('config_editor_icon')
 
 
-def applyApplicationIcon(app: QtWidgets.QApplication = None) -> None:
+def improcessAppIcon() -> QtGui.QIcon:
+    """The ImProcess application's icon (``imswitch --modules improcess``)."""
+    return _dataIcon('improcess_icon')
+
+
+def applyApplicationIcon(app: QtWidgets.QApplication = None, iconName: str = None) -> None:
     """Give the application the ImSwitch icon, and keep it.
+
+    ``iconName`` makes another icon of the data folder the application icon
+    for the rest of this process, as the ImProcess application does.
 
     napari makes its own logo the *application* icon whenever it builds a
     window and whenever its theme changes; with a viewer embedded, the napari
@@ -43,6 +57,9 @@ def applyApplicationIcon(app: QtWidgets.QApplication = None) -> None:
     icon again, whatever it was given. A window that wants its own icon sets
     it on itself (the Config Studio does).
     """
+    global _applicationIconName
+    if iconName:
+        _applicationIconName = iconName
     app = app or QtWidgets.QApplication.instance()
     if app is None:
         return
