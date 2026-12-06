@@ -61,6 +61,12 @@ class MemoryOptions:
     #: so a re-run starts from them. MiB, a positive whole number. Least
     #: recently used results go first; evicting one only costs a re-run.
     workflowCacheMB: Any = 4096
+    #: What recordings kept only in memory ("Save in memory") may hold in
+    #: all, the ones still held included. MiB, a positive whole number;
+    #: unset (None), a recording may fill half of the memory available when
+    #: it starts. A recording that would not fit is refused; one that reaches
+    #: it stops and keeps its frames.
+    memoryRecordingMB: Any = None
 
 
 @dataclass_json(undefined=Undefined.INCLUDE)

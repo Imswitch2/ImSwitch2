@@ -38,6 +38,17 @@ class _ElidedLabel(QtWidgets.QLabel):
         super().setText(text)
 
 
+#: Text colour of the status line by level, the colours the scan panels use
+#: for their own error and warning lines (the style sheet has no roles).
+_STATUS_COLOURS = {'error': '#d9534f', 'warning': '#d98c10'}
+
+
+def _breakablePath(text):
+    """``text`` with a break opportunity after every path separator, so a
+    long path wraps inside the panel instead of widening it."""
+    return text.replace('/', '/\u200b').replace('\\', '\\\u200b')
+
+
 class _RecButton(guitools.BetterPushButton):
     """REC, whose click while recording is the common Stop.
 
@@ -88,6 +99,8 @@ class RecordingWidget(Widget):
     sigRecStopClicked = QtCore.Signal()
     sigScanSourceChanged = QtCore.Signal()
     sigScanSeriesSettingsEdited = QtCore.Signal()
+    # A status update asked for from another thread, applied on this one.
+    _sigRecordingStatusRequested = QtCore.Signal(str, str)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -313,8 +326,23 @@ class RecordingWidget(Widget):
             QtWidgets.QSizePolicy.Expanding,
         )
 
+        # Why the last recording did not start, failed or stopped early (and
+        # where a finished one went). Word-wrapped under REC; it never sets
+        # the panel's width: a long path wraps at its separators.
+        self.recStatusLabel = QtWidgets.QLabel()
+        self.recStatusLabel.setObjectName('recStatusLabel')
+        self.recStatusLabel.setWordWrap(True)
+        self.recStatusLabel.setTextFormat(QtCore.Qt.PlainText)
+        self.recStatusLabel.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.recStatusLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
+                                          QtWidgets.QSizePolicy.Minimum)
+        self.recStatusLabel.setVisible(False)
+        self._recordingStatus = ('', '')
+        self._sigRecordingStatusRequested.connect(self._applyRecordingStatus)
+
         layout.addWidget(self.scrollArea)
         layout.addWidget(buttonWidget)
+        layout.addWidget(self.recStatusLabel)
 
         # Initial condition of fields and checkboxes.
         self.filenameEdit.setEnabled(False)
@@ -665,6 +693,33 @@ class RecordingWidget(Widget):
             self._recStopTooltip = None
             self.recButton.setText('REC')
             self.recButton.setToolTip(shown)
+
+    def setRecordingStatus(self, text, level='error'):
+        """Show ``text`` in the status line under REC; empty text hides it.
+
+        ``level`` is ``'error'``, ``'warning'`` or ``'info'`` (neutral). Safe
+        from any thread: the label is only touched on the widget's own.
+        """
+        text, level = str(text or ''), str(level or 'info')
+        if QtCore.QThread.currentThread() is not self.thread():
+            self._sigRecordingStatusRequested.emit(text, level)
+            return
+        self._applyRecordingStatus(text, level)
+
+    def clearRecordingStatus(self):
+        self.setRecordingStatus('')
+
+    def getRecordingStatus(self):
+        """(text, level) shown in the status line; ``('', '')`` when hidden."""
+        return self._recordingStatus
+
+    def _applyRecordingStatus(self, text, level):
+        self._recordingStatus = (text, level) if text else ('', '')
+        self.recStatusLabel.setText(_breakablePath(text))
+        self.recStatusLabel.setToolTip(text)
+        colour = _STATUS_COLOURS.get(level)
+        self.recStatusLabel.setStyleSheet(f'color: {colour};' if colour else '')
+        self.recStatusLabel.setVisible(bool(text))
 
     def setNumExpositions(self, numExpositions):
         self.numExpositionsEdit.setText(str(numExpositions))
