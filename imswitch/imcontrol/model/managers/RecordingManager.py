@@ -1037,7 +1037,17 @@ class ZarrStorer(Storer):
         self._currentFrames = {}
         self._groupPaths = {}
         self._dtypeWarned = set()  # Track detectors for which dtype mismatch was warned
-        
+        # Stores that were already on disk when this session opened. A
+        # single-file lapse reopens one for every timepoint, and the timepoints
+        # already in it are complete recordings that an abort of a *later*
+        # timepoint must not destroy. Without singleLapseFile the store is
+        # opened with overwrite=True, so its old content is this session's to
+        # replace and the whole store stays this session's to remove.
+        self._preexistingStores = {
+            dest for dest in fileDests.values()
+            if singleLapseFile and isinstance(dest, str) and os.path.isdir(dest)
+        }
+
         for detectorName in detectorNames:
             dest = fileDests[detectorName]
             if dest not in self._stores:
@@ -1206,18 +1216,43 @@ class ZarrStorer(Storer):
         )
 
     def abortStream(self, filePaths, fileDests, saveMode):
-        """Close Zarr stores and remove the partial .zarr directories."""
+        """Close Zarr stores and remove this session's partial output.
+
+        A single-lapse store is shared with the timepoints already recorded
+        into it, which are complete and are not this session's to discard.
+        Aborting one timepoint of a lapse therefore removes only the
+        ``scan{N}`` group(s) this session added to that store; a store this
+        session created is removed entirely.
+        """
         for store in getattr(self, '_stores', {}).values():
             try:
                 self._close_store(store)
             except Exception as e:
                 logger.warning(f'Zarr abort: failed to close store: {e}')
-        for dest in set(getattr(self, '_fileDests', {}).values()):
+        sessionDests = getattr(self, '_fileDests', {})
+        preexisting = getattr(self, '_preexistingStores', set())
+        groupPaths = getattr(self, '_groupPaths', {})
+        for dest in set(sessionDests.values()):
+            if not isinstance(dest, str):
+                continue
             try:
-                if isinstance(dest, str) and os.path.isdir(dest):
+                if dest in preexisting:
+                    sessionGroups = {
+                        groupPaths.get(name) for name, path in sessionDests.items()
+                        if path == dest and groupPaths.get(name)
+                    }
+                    for group in sessionGroups:
+                        partial = os.path.join(dest, group)
+                        if os.path.isdir(partial):
+                            shutil.rmtree(partial, ignore_errors=True)
+                    logger.info(
+                        f'Zarr abort: keeping {dest}; it holds timepoints '
+                        f'recorded before this one.'
+                    )
+                elif os.path.isdir(dest):
                     shutil.rmtree(dest, ignore_errors=True)
             except Exception as e:
-                logger.warning(f'Zarr abort: failed to remove store {dest}: {e}')
+                logger.warning(f'Zarr abort: failed to remove output in {dest}: {e}')
 
 
 class HDF5Storer(Storer):

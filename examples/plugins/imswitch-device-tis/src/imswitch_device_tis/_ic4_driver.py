@@ -156,11 +156,31 @@ class IC4Camera:
                 )
             dev_info = matches[0]
 
+        self._device_lost = False
         self._grabber = ic4.Grabber(dev_info)
         self._pm = self._grabber.device_property_map
         self._serial = dev_info.serial
         self._model = dev_info.model_name
 
+        # From here the device is open. A failure in the rest of the
+        # constructor must close it again: the half-built object is never
+        # returned, so nobody else could, and a device left open makes every
+        # later attempt (a Reconnect included) fail with 'permission denied'.
+        try:
+            self._configure_opened_device(ic4, reset_to_default, pixel_format)
+        except BaseException:
+            self._close_grabber_quietly()
+            raise
+
+        self._queue = FrameQueue(maxlen=max_queued_frames, logger=logger)
+        self._listener = _QueueListener(self._queue)
+        self._sink = None
+        self._streaming = False
+
+        logger.info(f"Opened IC4 camera: {self._model} ({self._serial})")
+        self._log_state("after open")
+
+    def _configure_opened_device(self, ic4, reset_to_default, pixel_format) -> None:
         if reset_to_default:
             # try_set_value: not every model supports user sets. On a command
             # node (which UserSetLoad is) IC4 executes the command when the
@@ -185,13 +205,47 @@ class IC4Camera:
             activeFormat = None
         self._dtype = dtype_for_pixel_format(activeFormat)
 
-        self._queue = FrameQueue(maxlen=max_queued_frames, logger=logger)
-        self._listener = _QueueListener(self._queue)
-        self._sink = None
-        self._streaming = False
+        # Watch for the device disappearing (USB unplugged, camera power-cycled).
+        # The handler runs on an SDK thread, so it only sets a flag; the manager
+        # reads it from the frame path and reports the loss once.
+        try:
+            self._grabber.event_add_device_lost(self._on_device_lost)
+        except Exception as e:
+            logger.warning(
+                f"Cannot watch for device loss ({e}); a lost camera will only "
+                f"show as a stream that stopped delivering frames."
+            )
 
-        logger.info(f"Opened IC4 camera: {self._model} ({self._serial})")
-        self._log_state("after open")
+    def _on_device_lost(self, grabber=None) -> None:
+        self._device_lost = True
+        logger.warning(f"IC4 camera {self._serial} reported device lost")
+
+    @property
+    def device_lost(self) -> bool:
+        """True once the SDK has reported the device gone.
+
+        Cheap enough for the frame path: a flag set by the device-lost event,
+        with the grabber's own ``is_device_lost`` as a second opinion for SDK
+        builds that do not deliver the event.
+        """
+        if self._device_lost:
+            return True
+        grabber = self._grabber
+        try:
+            lost = bool(grabber is not None and grabber.is_device_lost)
+        except Exception:
+            return False
+        self._device_lost = lost
+        return lost
+
+    def _close_grabber_quietly(self) -> None:
+        grabber, self._grabber = self._grabber, None
+        if grabber is None:
+            return
+        try:
+            grabber.device_close()
+        except Exception as e:
+            logger.debug(f"IC4 device_close ignored while abandoning open: {e}")
 
     # -- identity ---------------------------------------------------------
 
@@ -543,6 +597,10 @@ class IC4Camera:
         except Exception as e:
             logger.debug(f"IC4 trigger disarm ignored during dispose: {e}")
         try:
+            self._grabber.event_remove_device_lost(self._on_device_lost)
+        except Exception as e:
+            logger.debug(f"IC4 device-lost handler removal ignored: {e}")
+        try:
             self._grabber.device_close()
         except Exception as e:
             logger.warning(f"IC4 device_close failed: {e}")
@@ -662,6 +720,7 @@ class MockIC4Camera:
         self._trigger_source = None
         self._trigger_activation = None
         self._streaming = False
+        self._device_lost = False
         self._frame_count = 0
         self._dtype = dtype_for_pixel_format(pixel_format)
 
@@ -761,6 +820,15 @@ class MockIC4Camera:
 
     def execute_software_trigger(self) -> None:
         self._emit_frame()
+
+    @property
+    def device_lost(self) -> bool:
+        return self._device_lost
+
+    def simulate_device_lost(self) -> None:
+        """Test helper: the device disappears, as when USB is unplugged."""
+        self._device_lost = True
+        self._streaming = False
 
     def simulate_hardware_trigger(self, n: int = 1) -> None:
         """Test helper: fire ``n`` external triggers."""
