@@ -29,6 +29,11 @@ class SegmentationWidget(QtWidgets.QWidget):
     # constructed instances (unit tests build the widget via __new__).
     _preview_layer_name = "Segmentation preview"
     _binary_preview_layer_name = "Binarization preview"
+    #: True while the panel adds, updates or removes its own preview layer.
+    #: napari makes a newly added layer the active one, and the panel drops
+    #: its preview when the active layer changes -- without this flag,
+    #: pressing Preview removed the layer it had just added.
+    _changing_own_layers = False
 
     def __init__(self, napariViewer, roiManagerWidget=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -484,7 +489,7 @@ class SegmentationWidget(QtWidgets.QWidget):
         # stepMode draws the bars against bin *edges*, so the plot shows where
         # each count actually sits rather than at a bin's midpoint.
         self.histogramPlot.plot(
-            edges, counts, stepMode=True, fillLevel=0,
+            edges, counts, stepMode="center", fillLevel=0,
             brush=(120, 120, 120, 150), pen=pg.mkPen("#888"),
         )
         if threshold is not None and np.isfinite(threshold):
@@ -545,59 +550,12 @@ class SegmentationWidget(QtWidgets.QWidget):
                 analysis.threshold,
             )
             preview_mode = self._preview_mode()
-            preview_name = self._current_preview_layer_name(preview_mode)
-            self._remove_inactive_preview_layers(preview_name)
-            preview_layer = self._get_preview_layer(preview_name)
             preview_data = self._preview_data_for_analysis(analysis, preview_mode)
-            preview_metadata = {
-                "axis_labels": ["Y", "X"],
-                "scale_unit": self._layer_scale_unit(layer),
-                "segmentation": analysis.metadata,
-                "preview_mode": preview_mode,
-            }
-            if preview_layer is None:
-                # napari activates freshly added layers; restore the previous
-                # active layer so the preview never becomes its own source.
-                try:
-                    prev_active = self._viewer.layers.selection.active
-                except Exception:
-                    prev_active = None
-                if preview_mode == "mask":
-                    self._viewer.add_image(
-                        preview_data,
-                        name=preview_name,
-                        scale=self._spatial_layer_scale(layer),
-                        translate=self._preview_translate(layer),
-                        opacity=0.45,
-                        colormap="green",
-                        blending="translucent",
-                        metadata=preview_metadata,
-                    )
-                else:
-                    self._viewer.add_labels(
-                        preview_data,
-                        name=preview_name,
-                        scale=self._spatial_layer_scale(layer),
-                        translate=self._preview_translate(layer),
-                        opacity=0.5,
-                        metadata=preview_metadata,
-                    )
-                if prev_active is not None:
-                    try:
-                        self._viewer.layers.selection.active = prev_active
-                    except Exception:
-                        pass
-            else:
-                preview_layer.data = preview_data
-                preview_layer.scale = self._spatial_layer_scale(layer)
-                try:
-                    preview_layer.translate = self._preview_translate(layer)
-                except Exception:
-                    pass
-                try:
-                    preview_layer.metadata = preview_metadata
-                except Exception:
-                    pass
+            self._changing_own_layers = True
+            try:
+                self._show_preview_layer(layer, analysis, preview_mode, preview_data)
+            finally:
+                self._changing_own_layers = False
             if preview_mode == "mask":
                 foreground = int(np.count_nonzero(preview_data))
                 self.summaryLabel.setText(
@@ -610,18 +568,83 @@ class SegmentationWidget(QtWidgets.QWidget):
         except Exception as exc:
             self.summaryLabel.setText(str(exc))
 
+    def _show_preview_layer(self, layer, analysis, preview_mode, preview_data) -> None:
+        """Add the preview layer, or update the one already in the viewer."""
+        preview_name = self._current_preview_layer_name(preview_mode)
+        self._remove_inactive_preview_layers(preview_name)
+        preview_layer = self._get_preview_layer(preview_name)
+        preview_metadata = {
+            "axis_labels": ["Y", "X"],
+            "scale_unit": self._layer_scale_unit(layer),
+            "segmentation": analysis.metadata,
+            "preview_mode": preview_mode,
+        }
+        if preview_layer is None:
+            # napari activates freshly added layers; restore the previous
+            # active layer so the preview never becomes its own source.
+            try:
+                prev_active = self._viewer.layers.selection.active
+            except Exception:
+                prev_active = None
+            if preview_mode == "mask":
+                self._viewer.add_image(
+                    preview_data,
+                    name=preview_name,
+                    scale=self._spatial_layer_scale(layer),
+                    translate=self._preview_translate(layer),
+                    opacity=0.45,
+                    colormap="green",
+                    blending="translucent",
+                    metadata=preview_metadata,
+                )
+            else:
+                self._viewer.add_labels(
+                    preview_data,
+                    name=preview_name,
+                    scale=self._spatial_layer_scale(layer),
+                    translate=self._preview_translate(layer),
+                    opacity=0.5,
+                    metadata=preview_metadata,
+                )
+            if prev_active is not None:
+                try:
+                    self._viewer.layers.selection.active = prev_active
+                except Exception:
+                    pass
+        else:
+            preview_layer.data = preview_data
+            preview_layer.scale = self._spatial_layer_scale(layer)
+            try:
+                preview_layer.translate = self._preview_translate(layer)
+            except Exception:
+                pass
+            try:
+                preview_layer.metadata = preview_metadata
+            except Exception:
+                pass
+
+    def _on_view_changed(self) -> None:
+        """The slice or the active layer changed; drop a preview that is now stale.
+
+        Changes the panel makes itself (adding its preview layer, putting the
+        source layer back as the active one) are not a change of view.
+        """
+        if self._changing_own_layers:
+            return
+        self._invalidate_preview()
+
     def _connect_viewer_events(self) -> None:
         try:
             if self._dims_connection is None:
                 self._dims_connection = self._viewer.dims.events.current_step.connect(
-                    lambda _: self._invalidate_preview()
+                    lambda _: self._on_view_changed()
                 )
         except Exception:
             pass
         try:
             if self._layer_selection_connection is None:
                 self._layer_selection_connection = self._viewer.layers.selection.events.active.connect(
-                    lambda _: self._invalidate_preview()
+                    lambda _: self._on_view_changed()
                 )
         except Exception:
             pass
