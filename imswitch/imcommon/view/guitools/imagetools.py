@@ -36,6 +36,14 @@ def bestLevels(arr):
         high = bin_edges[qualifying[-1]]
         if high > low:
             return low, high
+    # No qualifying bin (or the two ends met): the data range. A constant
+    # image has a zero-width range, which is no valid display range: widen it
+    # to one unit so the levels are never inverted or empty.
+    values = np.asarray(data, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size:
+        low, high = float(values.min()), float(values.max())
+        return low, (high if high > low else low + 1)
     return data.min(), data.max()
 
 

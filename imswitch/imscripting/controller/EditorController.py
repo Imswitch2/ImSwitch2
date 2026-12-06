@@ -2,7 +2,7 @@ import os
 
 from imswitch.imcommon.model import dirtools
 from imswitch.imscripting.model import (
-    ScriptExecutor, ScriptStore, ScriptEntry, ScriptRunResult, cellAt,
+    ScriptExecutor, ScriptRunResult, ScriptRunStatus, ScriptStore, ScriptEntry, cellAt,
 )
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
 from imswitch.imcommon.model import initLogger
@@ -200,7 +200,11 @@ class EditorController(ImScrWidgetController):
             return
 
         if self.scriptExecutor.isStopping():
-            return  # Already stopping; the watchdog escalates by itself
+            # Already stopping; the watchdog escalates by itself. A run queued
+            # behind it is still dropped, so Stop is never ignored.
+            if self.scriptExecutor.hasPendingRun():
+                self.scriptExecutor.cancel()
+            return
 
         if not guitools.askYesNoQuestion(self._widget,
                                          'Stop execution?',
@@ -220,6 +224,9 @@ class EditorController(ImScrWidgetController):
         # The module-level signal carries no payload (the old signal-to-signal
         # connection dropped the result silently).
         self._moduleCommChannel.sigExecutionFinished.emit()
+        self._moduleCommChannel.sigScriptRunEnded.emit(
+            result.status == ScriptRunStatus.SUCCEEDED
+        )
         self._moduleCommChannel.sigScriptRunFinished.emit(result)
 
     def closeEvent(self):

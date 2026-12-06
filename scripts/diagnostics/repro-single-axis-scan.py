@@ -1,4 +1,4 @@
-"""Repro/demonstrator for docs/galvo-designer-single-axis-findings.md.
+"""Repro/demonstrator for docs/galvo-designer-single-axis-findings.md (retired; see git history).
 
 Originally the crash reproduction; since the branch's fixes EVERY case below
 generates. With the real example_sted setup (ND-GalvoX conv 17.44, ND-GalvoY
@@ -43,7 +43,7 @@ from imswitch.imcontrol.model.signaldesigners.GalvoScanDesigner import GalvoScan
 from imswitch.imcontrol.model.signaldesigners.BetaScanDesigner import BetaScanDesigner
 
 SETUP_JSON = os.path.expanduser(
-    '~/ImSwitchConfig/imcontrol_setups/example_sted.json')
+    '~/ImSwitchConfig/imcontrol_setups/real/sted/example_sted.json')
 
 with open(SETUP_JSON) as f:
     setupInfo = ViewSetupInfo.from_json(f.read(), infer_missing=True)

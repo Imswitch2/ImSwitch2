@@ -125,7 +125,7 @@ class ImSwitchServer(Worker):
 
         def includePyro(func):
             @Pyro5.server.expose
-            def wrapper(*args, **kwargs):
+            def wrapper(_server, *args, **kwargs):
                 return serializeApiResult(func(*args, **kwargs))
             return wrapper
 
@@ -135,7 +135,11 @@ class ImSwitchServer(Worker):
                 module = func.module
             else:
                 module = func.__module__.split('.')[-1]
-            self.func = includePyro(includeAPI("/"+module+"/"+f, func))
+            includeAPI("/"+module+"/"+f, func)
+            # Pyro calls the function directly: the FastAPI wrapper is a
+            # coroutine function. Pyro only exposes members of the class, under
+            # the API function's own name.
+            setattr(type(self), f, includePyro(func))
 
 
 # Copyright (C) 2020-2022 ImSwitch developers
