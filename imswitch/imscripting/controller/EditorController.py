@@ -5,7 +5,10 @@ from imswitch.imscripting.model import (
     ScriptExecutor, ScriptRunResult, ScriptRunStatus, ScriptStore, ScriptEntry, cellAt,
 )
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
+from imswitch.imscripting.model.ScriptStore import editorText
+from imswitch.imscripting.model.scriptnames import completionTree, highlightNames
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.sourcetext import normalizeNewlines
 from imswitch.imscripting.view import guitools
 from .basecontrollers import ImScrWidgetController
 
@@ -46,6 +49,12 @@ class EditorController(ImScrWidgetController):
         self._widget.sigStopClicked.connect(self.stopExecution)
         self._widget.sigTextChanged.connect(self.textChanged)
         self._widget.sigInstanceCloseClicked.connect(self.instanceCloseClicked)
+
+        # The names a script can use, coloured in the editor: read from the
+        # scope itself, so they match what this setup's API offers.
+        self._widget.setHighlightedNames(highlightNames(self._scriptScope))
+        self._widget.setCompletions(completionTree(self._scriptScope))
+        self._commChannel.sigInsertCode.connect(self.insertCode)
 
         # Basic setup
         self.newFile()
@@ -102,13 +111,31 @@ class EditorController(ImScrWidgetController):
         scriptEntry = ScriptEntry.loadFromFile(scriptPath)
         instance = self._widget.addEditor(os.path.basename(scriptPath))
 
+        code, notice = editorText(scriptEntry.code, os.path.basename(scriptPath))
         self.loadingFile = True
         try:
-            instance.setText(scriptEntry.code)
+            instance.setText(code)
         finally:
             self.loadingFile = False
 
         self.scriptStore[instance.getID()] = scriptEntry
+        if code != normalizeNewlines(scriptEntry.code):
+            # Only the tab conversion counts as an edit; line ends are
+            # written as \n on the next save anyway.
+            scriptEntry.unsaved = True
+            self._widget.setEditorName(instance.getID(), f'{self.getScriptName(instance.getID())}*')
+        if notice:
+            self.__logger.warning(notice)
+            self._commChannel.sigOutputAppended.emit(notice + '\n')
+
+    def insertCode(self, code):
+        """ Inserts code (from the API browser) into the current editor at
+        the cursor, at the indentation of the cursor's line. """
+        instance = self._widget.getCurrentInstance()
+        if instance is None:
+            self.newFile()
+            instance = self._widget.getCurrentInstance()
+        instance.insertCode(code)
 
     def saveFile(self):
         """ Saves the current file. If it's not already saved to a file, the

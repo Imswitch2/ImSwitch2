@@ -90,6 +90,90 @@ run a step at a time, and it reads only the scripting API, so every line in
 it is one you could have written. ``api.imcontrol.getRecordingSettings()``
 is what it reads of the Recording widget.
 
+.. _scripting-editor:
+
+Editing scripts
+===============
+
+The editor indents the way Python's style guide (PEP 8) asks: **four spaces
+per level, never a tab character**. Python refuses a file in which some
+lines are indented with tabs and others with spaces (``TabError``), so:
+
+* **Tab** inserts spaces up to the next level; with several lines selected
+  it indents them all. **Shift+Tab** takes the line (or the selected lines)
+  one level left, wherever the cursor is; **Backspace** in the indentation
+  removes a whole level.
+* **Enter** starts the new line at the indentation of the statement above,
+  one level deeper after a line ending in ``:`` (``if``, ``for``, ``def``,
+  ``with``) or inside an unclosed bracket. A statement spread over several
+  lines counts from its first line.
+* **Pasting** turns tabs in the indentation into spaces, non-breaking
+  spaces (common in code copied from web pages) into ordinary ones, and
+  Windows line ends into ``\n``. Several lines pasted on an indented empty
+  line keep their indentation relative to each other and move to the
+  cursor's level.
+* **Opening a file** with Windows line ends shows it with ``\n`` (saved
+  that way). A file indented with tabs only is converted to four spaces per
+  tab, the Output says so and the tab shows the file as changed; save to
+  keep it. A file that mixes tabs and spaces is left as it is and the Output
+  names a line of each kind, to be fixed by hand.
+* **Run selection** runs whole lines, even when the selection starts after
+  a line's indentation; a selection or cell whose lines are all indented
+  (code from inside a loop) is shifted left before it runs.
+* When a script fails with ``IndentationError`` or ``TabError``, the Output
+  adds a line that names the line and says whether a tab is involved.
+
+**Colours.** Python keywords, strings, numbers and comments have their own
+colours, in a light or a dark set to match the window. The names ImSwitch
+gives a script are shown in a colour of their own (cyan on the dark theme,
+blue on a light one): ``api``, its modules such as ``imcontrol``, every
+function the running setup's API offers, the helpers (``getLogger``,
+``importScript``, ``getScriptDirPath``, ``waitUntil``, ``show``, ...) and
+``mainWindow`` with its functions. The list is read from the live objects
+when the Scripting tab opens, so it is exactly what this setup offers: a
+misspelled name (``api.imcontrol.setLaserValu``) or a function of a widget
+the setup does not load stays in the plain colour -- a cheap typo check
+before running.
+
+**Completion.** Typing ``api.`` lists the modules, ``api.imcontrol.`` the
+functions this setup offers and ``mainWindow.`` its functions; keep typing
+to narrow the list, Enter or Tab takes the name, Escape closes it.
+**Ctrl+Space** lists the names that start with what is typed (``getL`` ->
+``getLogger``).
+
+.. _scripting-api-browser:
+
+API browser
+-----------
+
+The **API browser** panel (under *Files*; close it with its title bar's
+button, bring it back with **View > API browser**) lists what a script can
+call, read from the running ImSwitch when the Scripting tab opens:
+
+* the **API** tab: ``api.imcontrol`` and any other module, grouped by the
+  widget that provides the functions (*Laser*, *Positioner*, *Recording*,
+  *Scan (Advanced)*, ...) -- only what this setup loads;
+* the **Script helpers** tab: the functions every script has without
+  importing them (``getLogger``, ``importScript``, ``waitUntil``,
+  ``show``, ...), ``mainWindow``'s functions and the objects ``api``,
+  ``controllers`` and ``moduleCommChannel``.
+
+The search box keeps the entries whose name or description contains every
+word typed (``laser power``). Selecting a function shows its signature, its
+description, the tutorials and workflows that use it (**Used in**: click
+one to open it) and a call to paste, with every parameter named::
+
+    api.imcontrol.movePositioner(positionerName='Galvo X', axis='X', dist=0.0)
+
+Parameters this setup can fill in -- detector, laser, positioner and
+rotator names, a positioner's axes -- get a drop-down with the values the
+API's own getters return (``getLaserNames()``, ...); others show their
+default or a placeholder for their type (``0.0``, ``'...'``, ``...`` where
+nothing better is known). A getter's value is assigned to a name
+(``laserNames = api.imcontrol.getLaserNames()``). **Insert at cursor** (or a
+double-click) puts the call into the open script at the cursor's
+indentation; **Copy** puts it on the clipboard.
+
 Threading model and waiting for events
 ======================================
 

@@ -16,9 +16,10 @@ disabling the console and the Reset action during runs.
 
 import linecache
 import re
-import textwrap
 import types
 from typing import Any, Dict, List, Optional, Tuple
+
+from imswitch.imcommon.model.sourcetext import dedentFragment
 
 from .actions import getActionsScope
 
@@ -146,10 +147,9 @@ def compileForEditor(code: str, firstLine: int, name: str) -> types.CodeType:
     """Compiles a part of an editor's text so that a traceback names the
     editor's own line numbers and shows the code as it is in the editor, not
     as last saved: ``code`` starts at the 0-based ``firstLine``, a selection
-    that starts indented is dedented, and the text is registered with
+    or cell whose statements share an indentation is dedented, and the text is registered with
     linecache under ``name``."""
-    if code.lstrip('\n')[:1] in (' ', '\t'):
-        code = textwrap.dedent(code)
+    code = dedentFragment(code)
     padded = '\n' * firstLine + code
     if not padded.endswith('\n'):
         padded += '\n'
