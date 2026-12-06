@@ -11,7 +11,7 @@ from imswitch.imcommon.model import (
     initLogger, interruptThread, routeThisThreadsOutputTo, setCurrentCancelToken,
 )
 from imswitch.imcommon.model.sourcetext import describeIndentationError
-from .actions import getActionsScope
+from .actions import closeOpenWaiters, getActionsScope
 from .ScriptRunResult import ScriptRunResult, ScriptRunStatus
 from .ScriptSession import ScriptSession, compileForEditor, editorFileName
 
@@ -416,6 +416,7 @@ class ExecutionThread(Worker):
 
                 self._finishRun(token, result)
         finally:
+            closeOpenWaiters()
             clearCurrentCancelToken()
             self._isWorking = False
             self._currentResult = None

@@ -1,14 +1,33 @@
 import importlib.util
 import logging
 import os
+import threading
 import time
 from typing import Any, Callable, Mapping, Optional, Sequence
+
+from qtpy import QtCore
 
 from imswitch.imcommon.framework import Signal, FrameworkUtils
 from imswitch.imcommon.model import (
     APIExport, OperationCancelled, cancellableSleep, checkpoint, convertInputText, generateAPI,
     initLogger,
 )
+
+
+# Waiters of getWaitForSignal that have not been awaited or closed yet. A script
+# run ends them all (closeOpenWaiters), so a waiter nobody awaited does not stay
+# connected to its signal.
+_openWaiters = set()
+_openWaitersLock = threading.Lock()
+
+
+def closeOpenWaiters():
+    """ Stops every getWaitForSignal waiter that is still listening. """
+    with _openWaitersLock:
+        waiters = list(_openWaiters)
+        _openWaiters.clear()
+    for close in waiters:
+        close()
 
 
 class _Actions:
@@ -95,7 +114,12 @@ class _Actions:
             nonlocal emitted
             emitted = True
 
-        signal.connect(setEmitted)
+        # Direct: the slot only sets a flag, and a queued delivery would never
+        # arrive when the script waits on a plain Python thread (no event loop).
+        try:
+            signal.connect(setEmitted, QtCore.Qt.DirectConnection)
+        except TypeError:
+            signal.connect(setEmitted)  # a signal object without a connection type
         connected = True
 
         def wait(timeout: Optional[float] = timeout) -> None:
@@ -123,6 +147,8 @@ class _Actions:
         def close() -> None:
             """ Stops listening without waiting. """
             nonlocal connected
+            with _openWaitersLock:
+                _openWaiters.discard(close)
             if connected:
                 connected = False
                 try:
@@ -131,6 +157,8 @@ class _Actions:
                     pass  # Already disconnected or the emitter is gone
 
         wait.close = close
+        with _openWaitersLock:
+            _openWaiters.add(close)
         return wait
 
     @APIExport()
