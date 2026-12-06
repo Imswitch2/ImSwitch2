@@ -167,7 +167,9 @@ def _resolve_key(results: dict, ref: Ref) -> str:
 
 
 def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_\-]+", "-", str(text)).strip("-") or "result"
+    # Unicode word characters stay: ASCII-only made "Zelle_ä1" and "Zelle_ö1"
+    # the same file name.
+    return re.sub(r"[^\w\-]+", "-", str(text)).strip("-") or "result"
 
 
 #: Container suffixes a source file may carry, longest first.
@@ -432,7 +434,13 @@ def run(
                             f"source {step.id!r}: verify_hash asked, but the recorded run kept no hash "
                             "(record one with hash_sources=True / --hash-sources)"
                         )
-                    problems = fingerprint_mismatches(recorded, fingerprint_of(data_obj)) if recorded else []
+                    # mtime is not compared: a copy of the same file (backup,
+                    # scp) has a new one; size, shape, dtype and the attribute
+                    # digest (and sha256 when recorded) identify the data.
+                    problems = (
+                        fingerprint_mismatches(recorded, fingerprint_of(data_obj), strict_mtime=False)
+                        if recorded else []
+                    )
                     if not recorded:
                         problems.append("no fingerprint was recorded for this source")
                     if problems:
