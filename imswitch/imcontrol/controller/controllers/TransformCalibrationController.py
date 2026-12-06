@@ -337,7 +337,9 @@ class TransformCalibrationController(ImConWidgetController):
                     calibration_file=self._storedCalibrationPath(path),
                 )
             )
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(
+                configfiletools.loadOptions()[0], self._setupInfo,
+                sections=[('calibrations', 'transforms', self.calibrationKey)])
         except Exception as error:
             self.__logger.warning("Failed to save transform startup setting: %s", error)
             self._widget.setStatus(f"Could not set startup calibration: {error}")

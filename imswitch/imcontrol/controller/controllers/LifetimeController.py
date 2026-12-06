@@ -1634,15 +1634,19 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         level = round(float(volts), 3)
         if role in inputs:
             name = f'inputs.{role}.triggerV'
+            part = ('timeTagger', 'inputs', role, 'triggerV')
             inputs[role] = replace(inputs[role], triggerV=level)
             updated = replace(info, inputs=inputs)
         else:
             name = fields[1]
+            part = ('timeTagger', fields[1])
             updated = replace(info, **{fields[1]: level})
         try:
             # The block is a frozen dataclass: the setup gets an updated copy.
             self._setupInfo.timeTagger = updated
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            # Only this level is written into the file as it is on disk.
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=[part])
         except Exception as error:
             self._logger.warning(f'Could not keep {name} in the setup file: {error}')
             return f'; NOT kept in the setup file ({error}): copy the setup line instead'

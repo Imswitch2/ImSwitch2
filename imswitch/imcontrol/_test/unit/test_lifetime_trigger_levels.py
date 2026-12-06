@@ -107,16 +107,20 @@ _REAL_FIND = _F.find_trigger_level
 
 def test_apply_and_keep_writes_the_setup_file_through_the_existing_mechanism(make, qtbot, monkeypatch):
     monkeypatch.setattr(_F, 'find_trigger_level', _fast_find)
-    saved = []
+    saved, sections_written = [], []
     from imswitch.imcontrol.model import configfiletools
     monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (SimpleNamespace(setupFileName='x.json'), False))
     monkeypatch.setattr(configfiletools, 'saveSetupInfo',
-                        lambda options, setup: saved.append(setup.timeTagger.laserSyncTriggerV))
+                        lambda options, setup, sections=None: (
+                            saved.append(setup.timeTagger.laserSyncTriggerV),
+                            sections_written.append(sections)))
     rig = make(_card())
     result = _find(rig, qtbot, 'laser_sync')
     rig.widget.keepLevelButton.click()
     qtbot.waitUntil(lambda: bool(saved), timeout=5000)
     assert saved == [round(result.level_v, 3)]
+    # Only the kept level is written into the file, not the whole setup.
+    assert sections_written == [[('timeTagger', 'laserSyncTriggerV')]]
     assert rig.setup.timeTagger.laserSyncTriggerV == round(result.level_v, 3)
     assert rig.card.channelInfo('laser_sync').trigger_v == result.level_v
     assert 'kept in the setup file' in rig.widget.footerStatus.text()
