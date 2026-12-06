@@ -2,6 +2,7 @@ import os
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 
@@ -23,7 +24,7 @@ class ScriptRunnerWidget(Widget):
         self.scriptLabel = QtWidgets.QLabel()
         self.scriptLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,
                                        QtWidgets.QSizePolicy.Preferred)
-        self.browseButton = guitools.BetterPushButton('Choose script…')
+        self.browseButton = guitools.BetterPushButton('Choose script…', icon=instrumentIcon('open-folder'))
 
         self.inputsBox = QtWidgets.QWidget()
         self.inputsLayout = QtWidgets.QFormLayout(self.inputsBox)
@@ -33,8 +34,8 @@ class ScriptRunnerWidget(Widget):
         self.messageLabel.setWordWrap(True)
         self.messageLabel.hide()
 
-        self.runButton = guitools.BetterPushButton('Run')
-        self.stopButton = guitools.BetterPushButton('Stop')
+        self.runButton = guitools.BetterPushButton('Run', icon=instrumentIcon('play'))
+        self.stopButton = guitools.BetterPushButton('Stop', icon=instrumentIcon('stop'))
         self.stopButton.setEnabled(False)
         self.statusLabel = QtWidgets.QLabel()
         self.statusLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored,

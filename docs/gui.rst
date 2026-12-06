@@ -90,8 +90,19 @@ Either during a scan or in free-running mode, the recording section
 collects images from the selected detectors and saves them.
 
 **Detector(s) to capture** chooses what is recorded: *Current detector at
-start*, or, on setups with more than one detector, *All acquisition
-detectors* or *Specific detector(s)*.  With several detectors, **Save
+start*, or, on setups with more than one detector, *Auto (detectors that are
+acquiring)*, *All acquisition detectors* or *Specific detector(s)*.  *Auto*
+saves only the detectors that deliver data.  In a scan recording (*Scan once*,
+*Scan lapse*) these are the detectors the scan drives: the cameras it gates
+with a TTL pulse and the point detectors whose image it builds; a camera that
+is only live is left out, and the log says so.  If the scan source cannot say
+which detectors it drives, the rule below applies and the log says that; if the
+scan drives none, the recording is refused (gate a camera in the scan, choose
+the detector, or use another mode).  Otherwise *Auto* saves those holding an
+acquisition lease (live view with that detector ticked under *Acquire with*, or
+a recording using it); with live view off, those ticked under *Acquire with*;
+failing both, the current detector.  It is resolved once when the recording
+starts and kept until it ends.  With several detectors, **Save
 recordings in a single file** writes them into one file instead of one file
 per detector.
 
@@ -251,7 +262,7 @@ images are redrawn as lines arrive, at a limited rate.
 
 .. image:: ./images/auto/mock-View.png
    :align: center
-   :width: 187px
+   :width: 178px
 
 
 Choosing which detectors acquire
@@ -306,8 +317,8 @@ Viewer tools
 ------------
 
 Drawing and reference tools for the image viewer.  ``ViewerTools`` in
-``availableWidgets`` loads the panel, by default in the left column below
-*Image Controls*; it draws on the viewer of the ``Image`` panel, which has to
+``availableWidgets`` loads the panel, by default as the first tab of the
+viewer-tools stack in the column right of the image; it draws on the viewer of the ``Image`` panel, which has to
 be listed too.
 
 One tool is active at a time, and choosing any tool, **Pan** included, clears
@@ -335,8 +346,8 @@ Line profile
 
 Plots profiles of the live image: the intensity along a line, the mean
 projections of a rectangle, or the mean inside a rectangle over time.
-``LineProfile`` in ``availableWidgets`` loads it, by default below *Viewer
-Tools* in the left column; list ``Image`` as well.  It is the same panel as
+``LineProfile`` in ``availableWidgets`` loads it, by default as a tab next
+to *Viewer Tools* in the column right of the image; list ``Image`` as well.  It is the same panel as
 ImProcess's *Profile* panel (see :doc:`improcess`), so the two behave alike.
 
 Draw with the panel's mode buttons or with the Viewer Tools panel:
@@ -382,8 +393,8 @@ One panel for a time-resolved detector such as the Swabian Time Tagger
 (``SwabianTimeTaggerManager``, see :doc:`devices/detectors` and
 :doc:`timetagger/index`): the fitted lifetimes of a FLIM scan, the
 tau-STED view, and the card's live signals. ``Lifetime`` in
-``availableWidgets`` loads it (*Lifetime (FLIM / STED)*, in the right dock
-next to Scan); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
+``availableWidgets`` loads it (*Lifetime (FLIM / STED)*, in the right-hand
+column under the Recording and Scan tabs); ``FLIMHist``, the panel's old key, is renamed to ``Lifetime``
 when an older setup file loads, with a log line asking for the edit.
 
 * **Detector** and **Mode** -- the time-resolved detector the panel follows
@@ -689,7 +700,7 @@ complements the Positioner widget, which moves the same stage in relative
 steps.
 
 The panel is loaded by ``BSC203`` in ``availableWidgets`` and docks in the
-right-hand column as *BSC203 Stage*.  It controls the positioner named exactly
+left-hand column, as a tab next to the other stage panels, as *BSC203 Stage*.  It controls the positioner named exactly
 ``BSC203``, whose ``managerName`` is ``BSC203StageManager`` (see
 :doc:`devices/positioners`); if there is no such entry, or the controller did
 not connect, the panel is greyed out.
@@ -716,7 +727,7 @@ Rotator widget
 --------------
 
 Turns motorized rotation mounts, such as wave plates.  It is loaded by
-``Rotator`` in ``availableWidgets``, docks in the right-hand column, and shows
+``Rotator`` in ``availableWidgets``, docks in the left-hand column with the stages, and shows
 one block per entry of the setup file's ``rotators`` section (see
 :doc:`devices/rotators`).
 
@@ -749,7 +760,7 @@ Steps the polarization through a list of angles during a scan, one angle per
 frame, by turning every mount in ``rotators`` (for example a half- and a
 quarter-wave plate) to calibrated positions.  It is loaded by
 ``RotationScan`` in ``availableWidgets`` and docks in the right-hand column as
-*RotationScan*.
+*RotationScan*, a tab next to *Recording*.
 
 A calibration maps each polarization angle to a position of every mount.
 **Calibrate polarization** asks, in the grey field, for linear polarization at
@@ -791,7 +802,7 @@ Switches motorized two-position flip mounts (Thorlabs MFF101/MFF102) and can
 tie one mirror to another so that it follows it.
 
 The panel is loaded by ``FlipMirror`` in ``availableWidgets`` and docks in the
-right-hand column as *Flip Mirrors*.  It shows one row per entry of the setup
+left-hand column, as a tab next to the laser panels, as *Flip Mirrors*.  It shows one row per entry of the setup
 file's ``flipMirrors`` section (see :doc:`setupinfo-reference`); without that
 section it shows only its header.
 
@@ -804,9 +815,9 @@ section it shows only its header.
   moves whenever the master does, and its own **State** buttons are disabled.
   Links are one level deep — a follower cannot be a master, and a master
   cannot follow.
-* The last column reads *OK*, *Disconnected* or *Error*.  **Reset**, at the top
-  of that column, closes and reopens every mirror's connection and brings the
-  followers back in line with their masters.
+* **Status** reads *OK*, *Disconnected* or *Error*.  A mirror that lost its
+  connection is reconnected from the Hardware status panel; that leaves it
+  where it is and does not move its followers.
 
 Apart from an entry's ``initial_state``, nothing moves when ImSwitch2 starts:
 a mirror found in a different position from the saved state is only reported
@@ -820,7 +831,7 @@ and ``reset_connections()``.
 
 .. image:: ./images/auto/mock-FlipMirror.png
    :align: center
-   :width: 452px
+   :width: 450px
 
 Stand widget (Leica DMI8)
 -------------------------
@@ -863,7 +874,7 @@ Correction collar widget
 
 Meant to set the motorized correction collar of a Leica glycerol objective
 (STED WHITE motCORR) through the microscope stand.  It is loaded by
-``MotCorr`` in ``availableWidgets``, docks in the right-hand column as
+``MotCorr`` in ``availableWidgets``, docks in the left-hand column with the stages as
 *Motorized Correction Collar*, and sends its value to the stand configured
 under ``microscopeStand`` (see :doc:`devices/stands`).
 
@@ -891,7 +902,7 @@ derive from the abstract ``SignalDesigner``).
 
 .. image:: ./images/auto/ScanWidgetBase.png
    :align: center
-   :width: 432px
+   :width: 468px
 
 Five scan widget variants exist — ``Base``, ``PointScan``, ``MoNaLISA``,
 ``Advanced`` and ``Expert`` — selected by ``scan.scanWidgetType``. An optional
@@ -1030,7 +1041,7 @@ Scripts can set the geometry with ``api.imcontrol.changeScanSize(...)``,
 
 .. image:: ./images/auto/ScanWidgetPointScan.png
    :align: center
-   :width: 432px
+   :width: 468px
 
 MoNaLISA variant
 ~~~~~~~~~~~~~~~~
@@ -1054,7 +1065,7 @@ including the Start/End pulse table and **Cont. Laser Pulses**, and adds:
 
 .. image:: ./images/auto/ScanWidgetMoNaLISA.png
    :align: center
-   :width: 432px
+   :width: 468px
 
 
 Advanced scanning: line steps
@@ -1120,7 +1131,7 @@ recordings keep the steps as separate channels, as the APD's do — see
 
 .. image:: ./images/auto/ScanWidgetAdvanced.png
    :align: center
-   :width: 432px
+   :width: 468px
 
 See :doc:`advanced-scanning` for the exact pixel-count convention, Sequence
 Builder timing semantics, galvo setup requirements, scan-size guards and the
@@ -1362,6 +1373,10 @@ stage from well to well.  ``WellPlate`` in ``availableWidgets`` loads it
 ``forPositioning`` set (see :doc:`devices/positioners`).  Clicking a well does
 not move the stage yet: it only writes the well's name to the debug log.
 
+.. image:: ./images/auto/WellPlateWidget.png
+   :alt: Well plate selector with 96 labeled wells.
+   :width: 460px
+
 .. warning::
 
    Do not enable this panel on a working microscope yet.  When ImSwitch2
@@ -1393,7 +1408,7 @@ Scripts can do the same with ``api.imcontrol.listSetupModes()`` and
 
 .. image:: ./images/auto/mock-SetupModes.png
    :align: center
-   :width: 371px
+   :width: 395px
 
 Setup status widget
 -------------------
@@ -1424,7 +1439,7 @@ moves the mirrors to straight widefield.
 
 .. image:: ./images/auto/SetupStatusWidget.png
    :align: center
-   :width: 516px
+   :width: 485px
 
 Event-triggered imaging
 =======================
@@ -1748,8 +1763,8 @@ Console
 -------
 
 A Python prompt inside the running ImSwitch2 (pyqtgraph's console), for quick
-checks.  ``Console`` in ``availableWidgets`` loads it, by default at the bottom
-of the left column.
+checks.  ``Console`` in ``availableWidgets`` loads it, by default in a strip under
+the image, only as wide as the image.
 
 Code typed at the ``>>>`` prompt runs in the ImSwitch2 process itself, on the
 thread that draws the window, so a long command freezes the GUI until it

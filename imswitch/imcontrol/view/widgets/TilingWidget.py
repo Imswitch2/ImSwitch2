@@ -4,6 +4,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools.imagetools import bestLevels
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
@@ -308,8 +309,9 @@ class TilingWidget(Widget):
 
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.startButton = guitools.BetterPushButton('Start Tiling')
-        self.stopButton = guitools.BetterPushButton('Stop')
+        self.startButton = guitools.BetterPushButton('Start Tiling', icon=instrumentIcon('tiles'))
+        self.stopButton = guitools.BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.setEnabled(False)
         # One chooser rather than two checkboxes: a click cannot both drive
         # the stage and mark a target, so the choices are exclusive.
@@ -428,14 +430,14 @@ class TilingWidget(Widget):
         outer.addWidget(self.targetsTable)
 
         buttons = QtWidgets.QHBoxLayout()
-        self.goToTargetButton = guitools.BetterPushButton('Go to')
+        self.goToTargetButton = guitools.BetterPushButton('Go to', icon=instrumentIcon('crosshair'))
         self.goToTargetButton.setToolTip(
             'Drive the stage to the selected target.'
         )
-        self.removeTargetButton = guitools.BetterPushButton('Remove')
-        self.clearTargetsButton = guitools.BetterPushButton('Clear')
-        self.saveTargetsButton = guitools.BetterPushButton('Save…')
-        self.loadTargetsButton = guitools.BetterPushButton('Load…')
+        self.removeTargetButton = guitools.BetterPushButton('Remove', icon=instrumentIcon('remove'))
+        self.clearTargetsButton = guitools.BetterPushButton('Clear', icon=instrumentIcon('clear'))
+        self.saveTargetsButton = guitools.BetterPushButton('Save…', icon=instrumentIcon('save'))
+        self.loadTargetsButton = guitools.BetterPushButton('Load…', icon=instrumentIcon('open-folder'))
         self.saveTargetsButton.setToolTip(
             'Write the list to a JSON file a script or a later session can\n'
             'load again.'

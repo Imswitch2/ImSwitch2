@@ -115,7 +115,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
-    assert report.keys == 291
+    # 293 with the virtual sample: the PMT's mockSample and the Hamamatsu's
+    # mockRandomSeed.
+    assert report.keys == 293
     assert report.alias_spellings == 9
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -137,7 +139,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 212 with main: the instrument managers' optional keys, the seven
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    assert report.optional == 228
+    # 230 with the virtual sample: the PMT's mockSample, the Hamamatsu's
+    # mockRandomSeed.
+    assert report.optional == 230
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -154,7 +158,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 58 with main: PM100 and PAX1000 read wavelengthNm with .get() (None =
     # keep the instrument's own), MockPAX plate1Rotator / plate2Rotator, and
     # the Hamamatsu's mockSample block (None = no synthetic sample).
-    assert report.none_default_only == 58
+    # 60 with the virtual sample: the PMT's mockSample and the Hamamatsu's
+    # mockRandomSeed.
+    assert report.none_default_only == 60
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -176,7 +182,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
-    assert (report.docs_agree, report.docs_documented) == (210, 210)
+    # 212 with the virtual sample: the PMT's mockSample row and the
+    # Hamamatsu's mockRandomSeed.
+    assert (report.docs_agree, report.docs_documented) == (212, 212)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):

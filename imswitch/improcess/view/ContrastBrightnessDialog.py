@@ -7,6 +7,9 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class ContrastBrightnessDialog(QtWidgets.QDialog):
     """ImageJ-like display range editor for the active image layer."""
 
@@ -53,8 +56,8 @@ class ContrastBrightnessDialog(QtWidgets.QDialog):
         self.scopeCombo.setToolTip("Histogram source for auto contrast")
 
         self.autoButton = QtWidgets.QPushButton("Auto")
-        self.resetButton = QtWidgets.QPushButton("Reset")
-        self.closeButton = QtWidgets.QPushButton("Close")
+        self.resetButton = QtWidgets.QPushButton("Reset", icon=instrumentIcon('reset'))
+        self.closeButton = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
 
         form = QtWidgets.QFormLayout()
         form.addRow("Minimum", self.minSpin)

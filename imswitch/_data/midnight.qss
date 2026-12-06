@@ -1,0 +1,121 @@
+/* Dense instrument controls: preserve the native editor and hit target. */
+QPushButton, QToolButton {
+    background-color: #182F45;
+    border: 1px solid #38516A;
+    border-bottom-color: #071422;
+    border-radius: 4px;
+    padding: 3px 6px;
+}
+QToolButton { padding: 2px; }
+QPushButton:hover:enabled, QToolButton:hover:enabled {
+    background-color: #28465F;
+    border-color: #68869F;
+}
+QPushButton:checked, QToolButton:checked, QTabBar::tab:selected {
+    background-color: #375B79;
+    color: #FAF6EF;
+}
+QPushButton:pressed:enabled, QToolButton:pressed:enabled {
+    background-color: #102338;
+    border-color: #7395AF;
+}
+QPushButton:disabled, QToolButton:disabled {
+    color: #8294A4;
+    border-color: #263B50;
+    background-color: #132539;
+}
+QPushButton[scanAction="run"]:enabled {
+    color: #0B1929; background-color: #8ADBB7; border-color: #75BDA0;
+}
+QPushButton[scanAction="run"]:hover:enabled { background-color: #A2E3C6; }
+QPushButton[scanAction="run"]:pressed:enabled { background-color: #72C5A1; }
+QPushButton[scanAction="stop"]:enabled {
+    color: #FAF6EF; background-color: #742D43; border-color: #A85D70;
+}
+QPushButton[scanAction="stop"]:hover:enabled { background-color: #89394F; }
+QPushButton[scanAction="stop"]:pressed:enabled { background-color: #642639; }
+/* Live view: the same mint as Run while the cameras are running. */
+QPushButton[acquisition="live"]:checked:enabled {
+    color: #0B1929; background-color: #8ADBB7; border-color: #75BDA0;
+}
+QPushButton[acquisition="live"]:checked:hover:enabled { background-color: #A2E3C6; }
+QPushButton[acquisition="live"]:checked:pressed:enabled { background-color: #72C5A1; }
+
+QPushButton#laserEmissionSwitch { min-width: 52px; padding: 4px 8px; }
+QPushButton#laserEmissionSwitch:checked {
+    background-color: #8ADBB7; border-color: #75BDA0; color: #0B1929;
+}
+QPushButton#laserEmissionSwitch:checked:hover:enabled { background-color: #A2E3C6; }
+QPushButton#laserEmissionSwitch:checked:disabled {
+    background-color: #70978A; border-color: #587568; color: #102338;
+}
+QPushButton#laserEmissionSwitch:focus { border-color: #EEECE5; }
+
+QLineEdit, QAbstractSpinBox, QComboBox {
+    background-color: #0D2031; border: 1px solid #3D566B; border-radius: 3px;
+}
+QPushButton:focus, QToolButton:focus, QLineEdit:focus,
+QAbstractSpinBox:focus, QComboBox:focus {
+    border-color: #B0CEE0;
+}
+QMenu { padding: 4px; border: 1px solid #415D73; }
+QMenu::separator { height: 1px; margin: 3px 6px; background-color: #30475B; }
+QGroupBox { border: 1px solid #2A4054; border-radius: 4px; }
+QHeaderView::section {
+    background-color: #172E42; color: #D5DFE6;
+    border: none; border-bottom: 1px solid #3A5368; padding: 3px;
+}
+QTabBar::tab { border: none; border-bottom: 2px solid #21384C; padding: 4px 7px; }
+QTabBar::tab:selected { border-bottom-color: #9CBACD; }
+QSplitter::handle { background-color: #213749; }
+QSplitter::handle:hover { background-color: #62859F; }
+QSlider::groove:horizontal {
+    height: 4px; border: none; border-radius: 2px; background-color: #284155;
+}
+QSlider::sub-page:horizontal { background-color: #7498B4; border-radius: 2px; }
+QSlider::handle:horizontal {
+    width: 12px; margin: -4px 0; border-radius: 6px;
+    background-color: #EEECE5; border: 1px solid #A5B8C6;
+}
+QSlider::handle:horizontal:disabled { background-color: #697E8E; }
+QProgressBar { background-color: #112438; border: 1px solid #38516A; border-radius: 3px; }
+QProgressBar::chunk { background-color: #50799A; }
+QScrollBar::handle { background-color: #415B70; border-radius: 3px; }
+QScrollBar::handle:hover { background-color: #607F97; }
+QToolTip { color: #EEECE5; background-color: #20394D; border: 1px solid #7691A5; }
+
+QLabel#wellCoordinate { color: #A9BECE; font-weight: bold; }
+QPushButton#plateWell {
+    background: qradialgradient(cx:0.46, cy:0.38, radius:0.75, fx:0.46, fy:0.38,
+                               stop:0 #213C52, stop:0.83 #11273B, stop:1 #0B1929);
+    border: 1px solid #45637A; border-radius: 15px; padding: 0;
+}
+QPushButton#plateWell:hover, QPushButton#plateWell:focus {
+    background-color: #375B79; border: 2px solid #ACCBDB;
+}
+QPushButton#plateWell:pressed { background-color: #112338; }
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 12px; height: 12px;
+    border: 1px solid #7691A5; background-color: #102335;
+}
+QCheckBox::indicator { border-radius: 3px; }
+QRadioButton::indicator { border-radius: 7px; }
+QCheckBox::indicator:checked {
+    image: url("@symbols/apply.svg"); background-color: #375B79;
+}
+QCheckBox::indicator:indeterminate {
+    image: url("@symbols/remove.svg"); background-color: #375B79;
+}
+QRadioButton::indicator:checked {
+    background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+                               stop:0 #EEECE5, stop:0.53 #EEECE5, stop:0.65 #375B79, stop:1 #375B79);
+}
+QCheckBox::indicator:hover, QRadioButton::indicator:hover { border-color: #C4DCEB; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled { border-color: #415669; }
+QSlider::groove:vertical { width: 4px; border-radius: 2px; background-color: #284155; }
+QSlider::handle:vertical {
+    height: 12px; margin: 0 -4px; border-radius: 6px;
+    background-color: #EEECE5; border: 1px solid #A5B8C6;
+}
+QSlider::handle:vertical:disabled { background-color: #697E8E; }

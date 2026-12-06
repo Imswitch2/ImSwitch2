@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.processors import ColocalizationProcessor
 
@@ -55,7 +56,7 @@ class ColocalizationWidget(QtWidgets.QWidget):
         self.thresholdBSpin.setRange(-1e12, 1e12)
         self.thresholdBSpin.setValue(0.0)
 
-        self.runButton = QtWidgets.QPushButton("Run")
+        self.runButton = QtWidgets.QPushButton("Run", icon=instrumentIcon('play'))
         self.runButton.setEnabled(False)
 
         self._selectText = (
