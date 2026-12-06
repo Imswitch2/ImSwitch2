@@ -210,3 +210,46 @@ marks.append('never')
     assert marks[0][0] == 'slept' and marks[0][1] >= 0.09
     assert 'until-timeout' in marks and 'until-ok' in marks
     assert 'never' not in marks
+
+
+def test_a_waiter_nobody_awaited_is_disconnected_when_the_run_ends(qtbot, chan):
+    ex = ScriptExecutor(scriptScope={'chan': chan}, cleanupBudgetS=2.0, escalateAfterMs=200)
+    ex.sigOutputAppended.connect(lambda _t: None)
+    code = (
+        "waitForEnd = getWaitForSignal(chan.scanEnded, timeout=60)\n"
+        "raise RuntimeError('start refused')\n"
+    )
+    try:
+        before = chan.receivers(chan.scanEnded)
+        for _ in range(3):
+            with qtbot.waitSignal(ex.sigExecutionFinished, timeout=5000):
+                ex.execute(None, code)
+        assert chan.receivers(chan.scanEnded) == before
+    finally:
+        ex.shutdown(timeoutMs=3000)
+
+
+def test_getWaitForSignal_completes_on_a_plain_python_thread(qtbot, chan):
+    import threading
+
+    from imswitch.imscripting.model.actions import _Actions
+    actions = _Actions({}, None)
+    result = {}
+    ready = threading.Event()
+
+    def worker():
+        wait = actions.getWaitForSignal(chan.scanEnded, timeout=3.0)
+        ready.set()
+        try:
+            wait()
+            result['ok'] = True
+        except TimeoutError:
+            result['ok'] = False
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    assert ready.wait(2)
+    chan.scanEnded.emit()
+    qtbot.waitUntil(lambda: 'ok' in result, timeout=5000)
+    thread.join(5)
+    assert result['ok'] is True

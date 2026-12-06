@@ -38,13 +38,29 @@ def format_table_value(value) -> str:
     return str(value)
 
 
+def format_csv_value(value) -> str:
+    """A cell for a file: like :func:`format_table_value`, but floats keep every digit.
+
+    ``repr`` is the shortest text that reads back as the same float, so
+    ``123456.789`` stays ``123456.789`` (the display form's 6 significant digits
+    wrote ``123457``) and a whole number stays ``1234567``.
+    """
+    if isinstance(value, (float, np.floating)):
+        number = float(value)
+        if number != number:
+            return ""
+        text = repr(number)
+        return text[:-2] if text.endswith(".0") else text
+    return format_table_value(value)
+
+
 def records_to_csv(columns: list[str], records: list[dict]) -> str:
-    """CSV text with header row = columns and one row per record using format_table_value(record.get(col, ""))."""
+    """CSV text with header row = columns and one row per record using format_csv_value(record.get(col, ""))."""
     output = io.StringIO()
     writer = csv.writer(output, lineterminator='\n')
     writer.writerow(columns)
     for record in records:
-        row = [format_table_value(record.get(col, "")) for col in columns]
+        row = [format_csv_value(record.get(col, "")) for col in columns]
         writer.writerow(row)
     return output.getvalue()
 
@@ -76,10 +92,10 @@ def series_to_csv(series) -> str:
     for index in range(rows):
         row = []
         for _name, x, y in series:
-            row.append(format_table_value(float(x[index])) if index < x.size else "")
-            row.append(format_table_value(float(y[index])) if index < y.size else "")
+            row.append(format_csv_value(float(x[index])) if index < x.size else "")
+            row.append(format_csv_value(float(y[index])) if index < y.size else "")
         writer.writerow(row)
     return output.getvalue()
 
 
-__all__ = ["format_table_value", "merge_columns", "records_to_csv", "series_to_csv"]
+__all__ = ["format_csv_value", "format_table_value", "merge_columns", "records_to_csv", "series_to_csv"]

@@ -505,7 +505,9 @@ class SLMsController(StatefulComponentMixin, ImConWidgetController):
             else:
                 managerProperties.pop("startConfig", None)
 
-        configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+        configfiletools.saveSetupInfo(
+            configfiletools.loadOptions()[0], self._setupInfo,
+            sections=[('slms', slmName, 'managerProperties', 'startConfig')])
 
     def on_open_config_folder(self, slmKey):
         """Open this SLM's configuration directory in the OS file browser."""

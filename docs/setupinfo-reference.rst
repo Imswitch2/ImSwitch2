@@ -357,14 +357,15 @@ Required if you want to use the ``Scan`` widget.
 Key fields:
 
 * ``scanWidgetType``: Real scan backend/widget — one of ``"Base"``,
-  ``"PointScan"``, ``"MoNaLISA"``, ``"Advanced"``, ``"Expert"`` or
-  ``"TriggerScope"``. ``"Expert"`` edits scan programs and compiles them on
-  the scan engine (:doc:`expert-scanning`); it uses no signal designers, so
+  ``"Advanced"``, ``"Expert"`` or ``"TriggerScope"`` (the retired
+  ``"PointScan"`` and ``"MoNaLISA"`` stop the setup with a message naming the
+  replacement). ``"Expert"`` edits scan programs and compiles them on the scan
+  engine (:doc:`expert-scanning`); it uses no signal designers, so
   ``scanDesigner`` and ``TTLCycleDesigner`` can be ``null``.
   ``"TriggerScope"`` runs scans on the TriggerScope board (see `triggerScope`_)
   from the ``TriggerScope*`` panels; there is no ``Scan`` panel for it.
 * ``cloak``: Optional simplified frontend over that backend. ``"SimplePointScan"``
-  and ``"SimpleMoNaLISA"`` are registered for ``"Advanced"``. PointScan has
+  and ``"SimpleMoNaLISA"`` are registered for ``"Advanced"``. SimplePointScan has
   overview and acquisition scan modes; SimpleMoNaLISA keeps one acquisition scan
   plan and adds a non-scan Live screening workflow.
   Old setups that used ``scanWidgetType: "SimplePointScan"`` are still accepted
@@ -386,7 +387,7 @@ Key fields:
   declare it there -- and a 2-D scan starts after a ``d3step_delay``, as it
   did before the panel's D3 field went. A stepped fast axis plays no such
   pause; the timing note says so.
-* ``TTLCycleDesigner``: TTL signal generator class (e.g., ``"PointScanTTLCycleDesigner"``, ``"AdvancedScanTTLCycleDesigner"``)
+* ``TTLCycleDesigner``: TTL signal generator class (e.g., ``"BetaTTLCycleDesigner"``, ``"AdvancedScanTTLCycleDesigner"``)
 * ``TTLCycleDesignerParams``: Parameters merged into the TTL designer's
   input; the shipped setups leave it ``{}``
 * ``sampleRate``: The waveform sample rate in Hz: the analog and digital
@@ -493,9 +494,7 @@ Key fields:
 The widget type and the two designers have to match, because each panel
 hands its designers a fixed set of parameters.  The shipped setups use:
 
-* ``"Base"`` and ``"MoNaLISA"``: ``BetaScanDesigner`` + ``BetaTTLCycleDesigner``
-* ``"PointScan"``: ``GalvoScanDesigner`` + ``PointScanTTLCycleDesigner``
-  (``example_sted.json``)
+* ``"Base"``: ``BetaScanDesigner`` + ``BetaTTLCycleDesigner``
 * ``"Advanced"``: normally ``GalvoScanDesigner`` +
   ``AdvancedScanTTLCycleDesigner`` (``galvo_apd_mock_scan_setup.json``); the
   ``SimpleMoNaLISA`` cloak uses the same Advanced frontend/backend with
@@ -672,7 +671,7 @@ Available widget names (case-sensitive):
   ``FlipMirror``, ``BSC203``, ``SLMs``
 * Stand integration (need `microscopeStand`_): ``LeicaStand``, ``MotCorr``
   (Leica motorized correction collar)
-* Scanning and acquisition: ``Scan``, ``Tiling``, ``WellPlate``,
+* Scanning and acquisition: ``Scan``, ``Tiling``,
   ``LightSheetMulticolor``, and the TriggerScope panels
   ``TriggerScopeRaster``, ``TriggerScopePLSR``, ``TriggerScopeGalvoDetection``,
   ``TriggerScopePLSRMulticolor``, ``TriggerScopeScan``, ``TriggerScopeLSXYR``
@@ -764,7 +763,7 @@ documented below with full field lists and examples:
 
 **Legacy / deprecated sections**:
 
-* `slm (singular)`_ — superseded by ``slms``; only used by old ``SLMController``
+* `slm (singular)`_ — removed; no longer read
 * `pulseStreamer`_ — no effect; a Pulse Streamer is a `pulseGenerators`_ entry
 
 
@@ -1461,14 +1460,13 @@ slm (singular)
 --------------
 
 .. deprecated:: ImSwitch2
-   Use ``slms`` (plural) for new setups.  The ``slm`` field is only read by
-   the legacy ``SLMController`` and is superseded by the multi-SLM ``slms``
-   map.
+   Removed.  The single-SLM panel (``SLM`` in ``availableWidgets``) and its
+   ``slm`` section no longer exist; an ``slm`` key in an old setup file is
+   ignored (``validate-setup`` notes it) and dropped the next time ImSwitch2
+   rewrites the file.  Configure the device in ``slms`` and use the ``SLMs``
+   panel.
 
-Optional :class:`SLMInfo` object.  Prefer
-``slms`` for all new configurations.
-
-**See also**: :class:`SLMInfo`, `slms`_
+**See also**: `slms`_
 
 
 pulseStreamer
@@ -1577,7 +1575,7 @@ See the bundled example configurations in
 
 Hardware-free scan setups (simulated NI-DAQ, see :doc:`mock-infrastructure`):
 
-* ``mock_scan_setup.json`` — mock camera, MoNaLISA scan, for the
+* ``mock_scan_setup.json`` — mock camera, Base scan panel, for the
   record-and-reconstruct loop
 * ``galvo_apd_mock_scan_setup.json`` — APD with an Advanced galvo scan
 * ``galvo_flim_mock_scan_setup.json`` — the same plus a simulated Swabian
@@ -1599,7 +1597,7 @@ run it from a source checkout with:
 
 .. code-block:: bash
 
-   python utility_scripts/imswitch_config_editor.py
+   python scripts/utilities/imswitch_config_editor.py
 
 or, from an installed copy:
 

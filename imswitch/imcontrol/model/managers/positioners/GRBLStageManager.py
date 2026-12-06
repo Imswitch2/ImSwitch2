@@ -19,18 +19,20 @@ class GRBLStageManager(PositionerManager):
     - ``rs232device`` -- name of the defined RS232 communication channel
     - ``PHYS_TO_GRBL_FAC`` -- optional XY conversion factor (physical µm to GRBL units)
     - ``PHYS_TO_GRBL_FAC_Z`` -- optional Z conversion factor
+
+    ``setPosition`` (an absolute move) is sent as a relative move by the
+    difference to the tracked position, non-blocking like ``move``.
     """
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
         self._rs232manager = lowLevelManagers['rs232sManager'][
             positionerInfo.managerProperties['rs232device']
         ]
-        global PHYS_TO_GRBL_FAC, PHYS_TO_GRBL_FAC_Z
-        try:
-            PHYS_TO_GRBL_FAC = positionerInfo.managerProperties['PHYS_TO_GRBL_FAC']
-            PHYS_TO_GRBL_FAC_Z = positionerInfo.managerProperties['PHYS_TO_GRBL_FAC_Z']
-        except (KeyError, TypeError):
-            pass
+        # Per stage, each with its own default: two GRBL stages with
+        # different factors must not share (and overwrite) one setting.
+        properties = positionerInfo.managerProperties or {}
+        self._physToGrblFac = properties.get('PHYS_TO_GRBL_FAC', PHYS_TO_GRBL_FAC)
+        self._physToGrblFacZ = properties.get('PHYS_TO_GRBL_FAC_Z', PHYS_TO_GRBL_FAC_Z)
 
         self._backlash = None
         self.settle_time = 0.5
@@ -89,18 +91,23 @@ class GRBLStageManager(PositionerManager):
     def move(self, value, axis):
         self._requirePosition()
         if axis == 'X':
-            self.board.move_rel((value * PHYS_TO_GRBL_FAC * DIR_X, 0, 0), blocking=False)
+            self.board.move_rel((value * self._physToGrblFac * DIR_X, 0, 0), blocking=False)
         elif axis == 'Y':
-            self.board.move_rel((0, value * PHYS_TO_GRBL_FAC * DIR_Y, 0), blocking=False)
+            self.board.move_rel((0, value * self._physToGrblFac * DIR_Y, 0), blocking=False)
         elif axis == 'Z':
-            self.board.move_rel((0, 0, value * PHYS_TO_GRBL_FAC_Z * DIR_Z), blocking=False)
+            self.board.move_rel((0, 0, value * self._physToGrblFacZ * DIR_Z), blocking=False)
         else:
             return
         self._position[axis] = self._position[axis] + value
 
     def setPosition(self, value, axis):
         self._requirePosition()
-        self._position[axis] = value
+        # Sent as a relative move by the difference, so the tracked position
+        # stays what move() records.
+        delta = value - self._position[axis]
+        if delta == 0:
+            return
+        self.move(delta, axis)
 
     def closeEvent(self):
         self.board.close()

@@ -17,7 +17,7 @@ import pytest
 from imswitch.imcontrol.controller.controllers.RecordingController import (
     RecordingController,
 )
-from imswitch.imcontrol.model import RecMode, SaveMode
+from imswitch.imcontrol.model import RecMode, SaveFormat, SaveMode
 
 
 class _Signal:
@@ -59,6 +59,7 @@ def _hdf5(frames):
 class _Widget:
     def __init__(self):
         self.saveMode = SaveMode.Disk.value
+        self.saveFormat = SaveFormat.TIFF.value
         self.detectorMode = -1
         self.specific = []
         self.singleFile = False
@@ -73,6 +74,13 @@ class _Widget:
 
     def setRecSaveMode(self, value):
         self.saveMode = value
+
+    def getSaveFormat(self):
+        return self.saveFormat
+
+    def setSaveFormatByName(self, name):
+        self.saveFormat = SaveFormat[str(name).upper()].value
+        return True
 
     def getDetectorMode(self):
         return self.detectorMode
@@ -123,7 +131,7 @@ class _Widget:
 
     def state(self):
         return (self.saveMode, self.detectorMode, self.specific, self.singleFile,
-                self.filename, self.numFrames)
+                self.filename, self.numFrames, self.saveFormat)
 
 
 def _controller():
@@ -147,6 +155,8 @@ def _plays(ctrl, frames, *, fail=None, end=True, recMode=RecMode.ScanOnce):
     """REC on: the recording runs and announces its files, then its end."""
     def onRec():
         assert ctrl._widget.saveMode == SaveMode.RAM.value
+        assert ctrl._widget.saveFormat == SaveFormat.HDF5.value, (
+            'a recording to memory is HDF5 whatever the widget had selected')
         assert ctrl.recMode == recMode
         assert ctrl._widget.filename is None, 'named by the time, like any RAM recording'
         ctrl.recording = True
@@ -342,3 +352,144 @@ def test_every_widget_access_happens_on_the_controller_thread(method, args, recM
     else:
         with pytest.raises(TimeoutError):
             getattr(ctrl, method)(*args, timeout=0.2)
+
+
+@pytest.mark.parametrize('saveMode, saveFormat, refused', [
+    (SaveMode.Disk, SaveFormat.TIFF, False),
+    (SaveMode.Disk, SaveFormat.ZARR, False),
+    (SaveMode.RAM, SaveFormat.HDF5, False),
+    (SaveMode.DiskAndRAM, SaveFormat.HDF5, False),
+    (SaveMode.DiskAndRAM, SaveFormat.ZARR, False),     # handed over as a group
+    (SaveMode.RAM, SaveFormat.TIFF, True),             # fails when finalised
+    (SaveMode.RAM, SaveFormat.ZARR, True),             # no memory store
+    (SaveMode.DiskAndRAM, SaveFormat.TIFF, True),      # never handed over
+])
+def test_only_save_modes_a_recording_can_honour_are_accepted(saveMode, saveFormat,
+                                                             refused):
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        unsupported_memory_save_mode,
+    )
+    problem = unsupported_memory_save_mode(saveMode, saveFormat)
+    assert (problem is not None) == refused, problem
+    if refused:
+        assert saveFormat.name in problem
+
+
+@pytest.mark.parametrize('saveMode, saveFormat', [
+    (SaveMode.RAM, SaveFormat.TIFF),
+    (SaveMode.RAM, SaveFormat.ZARR),
+    (SaveMode.DiskAndRAM, SaveFormat.TIFF),
+])
+def test_rec_refuses_a_memory_save_mode_its_format_cannot_honour(saveMode, saveFormat):
+    ctrl = RecordingController.__new__(RecordingController)
+    ctrl._RecordingController__logger = SimpleNamespace(
+        warning=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
+    ctrl._widget = _Widget()
+    ctrl._widget.saveMode = saveMode.value
+    ctrl._widget.saveFormat = saveFormat.value
+    ctrl._widget.recChecked = True                  # the operator pressed REC
+    ctrl.recording = False
+    ctrl._finalizingRecCycle = False
+    ctrl._commChannel = SimpleNamespace()
+    ctrl._recordingAcquisitionStartAllowed = lambda: True
+    ctrl._master = SimpleNamespace(recordingManager=SimpleNamespace(
+        startRecording=lambda **_k: pytest.fail('a refused recording was started')))
+
+    ctrl.toggleREC(True)
+
+    assert ctrl.recording is False
+    assert ctrl._widget.recChecked is False
+    assert saveFormat.name in ctrl._lastRecordingFailure
+
+
+class _QtChannel:
+    """The real signals: emitted on the GUI thread, waited for on another."""
+
+    def __init__(self):
+        from imswitch.imcommon.framework import Signal, SignalInterface
+
+        class _Signals(SignalInterface):
+            sigMemoryRecordingAvailable = Signal(str, object, str, bool)
+            sigRecordingEnded = Signal()
+            sigRecordingFailed = Signal(str)
+
+        self.signals = _Signals()
+
+
+def _qtController():
+    ctrl = _controller()
+    channel = _QtChannel().signals
+    ctrl._master.recordingManager.sigMemoryRecordingAvailable = (
+        channel.sigMemoryRecordingAvailable)
+    ctrl._commChannel.sigRecordingEnded = channel.sigRecordingEnded
+    ctrl._commChannel.sigRecordingFailed = channel.sigRecordingFailed
+    return ctrl, channel
+
+
+def _callOnPlainThread(qtbot, func):
+    """``func()`` on a threading.Thread (no Qt event loop), as the REST
+    server's or a workflow's thread runs it; the GUI thread keeps running."""
+    import threading
+
+    outcome = {}
+
+    def run():
+        try:
+            outcome['value'] = func()
+        except BaseException as error:  # noqa: BLE001 - handed to the test
+            outcome['error'] = error
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, outcome
+
+
+def _announce(ctrl, channel, name, data):
+    buffer = _hdf5({'Camera': data})
+    ctrl._moduleCommChannel.memoryRecordings[name] = buffer
+    channel.sigMemoryRecordingAvailable.emit(name, buffer, f'/recordings/{name}', False)
+
+
+def test_a_plain_thread_sees_the_end_the_gui_thread_announces(qtbot):
+    ctrl, channel = _qtController()
+    started = []
+    ctrl._widget.onRec = lambda: (setattr(ctrl, 'recording', True), started.append(1))
+    frames = np.arange(4, dtype=np.uint16).reshape(1, 2, 2)
+
+    thread, outcome = _callOnPlainThread(
+        qtbot, lambda: ctrl.recordFramesToMemory('Camera', 1, timeout=3))
+    qtbot.waitUntil(lambda: bool(started), timeout=3000)
+    qtbot.wait(100)                       # the caller is waiting by now
+    _announce(ctrl, channel, '10h00m00s_rec_Camera.h5', frames)
+    channel.sigRecordingEnded.emit()      # on the GUI thread, as the controller does
+    qtbot.waitUntil(lambda: not thread.is_alive(), timeout=5000)
+
+    assert 'error' not in outcome, outcome.get('error')
+    np.testing.assert_array_equal(outcome['value'], frames)
+    assert ctrl._moduleCommChannel.memoryRecordings == {}
+
+
+def test_a_timed_out_recording_to_memory_leaves_no_recording_in_ram(qtbot):
+    ctrl, channel = _qtController()
+    started, stopped = [], []
+    widget = ctrl._widget
+    widget.onRec = lambda: (setattr(ctrl, 'recording', True), started.append(1))
+    stop = widget.setRecButtonChecked
+
+    def setRecButtonChecked(checked):
+        stop(checked)
+        if not checked:
+            stopped.append(1)
+    widget.setRecButtonChecked = setRecButtonChecked
+
+    thread, outcome = _callOnPlainThread(
+        qtbot, lambda: ctrl.recordFramesToMemory('Camera', 1000, timeout=1))
+    qtbot.waitUntil(lambda: bool(stopped), timeout=5000)
+    # The stopped recording is finalised and announced afterwards.
+    _announce(ctrl, channel, '10h00m01s_rec_Camera.h5', np.zeros((3, 2, 2)))
+    channel.sigRecordingEnded.emit()
+    qtbot.waitUntil(lambda: not thread.is_alive(), timeout=5000)
+
+    assert isinstance(outcome.get('error'), TimeoutError)
+    assert ctrl._moduleCommChannel.memoryRecordings == {}, (
+        'the stopped recording stayed in RAM')
