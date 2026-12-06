@@ -1179,8 +1179,7 @@ class ScanWidgetExpert(SuperScanWidget):
         topHost = QtWidgets.QWidget()
         top = FlowLayout(topHost)
         self.subtitleLabel.setWordWrap(True)
-        for widget in (self.titleLabel, self.templateValuesButton, self.statusChip,
-                       self.scanButton, self.stopButton):
+        for widget in (self.titleLabel, self.statusChip, self.scanButton, self.stopButton):
             top.addWidget(widget)
         headerLayout.addWidget(topHost)
         headerLayout.addWidget(self.subtitleLabel)
@@ -1188,9 +1187,14 @@ class ScanWidgetExpert(SuperScanWidget):
         headerLayout.addWidget(self.factsHost)
         toolsHost = QtWidgets.QWidget()
         tools = FlowLayout(toolsHost)
+        # Nothing above the switch depends on the view: a button the view
+        # hides goes after it, Change template values... too. Beside the title
+        # it wrapped the title row in Expert only (a wider font: DejaVu Sans),
+        # and the switch moved under the cursor.
         for widget in (_group(self.simpleViewButton, self.expertViewButton),
                        self.templateButton, self.loadScanBtn, self.saveScanBtn,
-                       self.undoButton, self.redoButton, self.repeatBox, self.tablesButton):
+                       self.undoButton, self.redoButton, self.repeatBox, self.tablesButton,
+                       self.templateValuesButton):
             tools.addWidget(widget)
         headerLayout.addWidget(toolsHost)
         headerLayout.addWidget(self.engineLabel)
@@ -2029,6 +2033,11 @@ class ScanWidgetExpert(SuperScanWidget):
                 part.setVisible(mode != 'empty')
             self.step.setReadOnly(False)
             self.check.setVisible(True)
+            # Change template values... (last) before Undo, Redo and Tables: a
+            # widget shown lays the panel out at once, and the toolbar without
+            # it would wrap as neither view does -- the header would change
+            # height twice in one switch.
+            self._showTemplateValuesButton()
             for button in (self.undoButton, self.redoButton, self.tablesButton):
                 button.setVisible(True)
             for part in (self.order, self.positions, self.step, self.waitsCard, self.recording):
@@ -2051,6 +2060,13 @@ class ScanWidgetExpert(SuperScanWidget):
         return cannot or bool((check.get('facts') or {}).get('changes')) \
             or self._checkRequested
 
+    def _showTemplateValuesButton(self):
+        """*Change template values…* for a template's scan, except beside the
+        template's own form, which it would only repeat."""
+        own_form = self._view == VIEW_SIMPLE and self.parameters.showsTemplate()
+        self.templateValuesButton.setVisible(bool(self._check.get('preset'))
+                                             and self._mode() != 'empty' and not own_form)
+
     def _refreshHeader(self):
         check = self._check
         loops = self.tableRows('loops')
@@ -2061,11 +2077,7 @@ class ScanWidgetExpert(SuperScanWidget):
         self.titleLabel.setText(check.get('title') or 'New scan')
         self.subtitleLabel.setText(' › '.join(parts) if parts else
                                    check.get('subtitle') or 'Nothing to scan yet')
-        preset = check.get('preset') or ''
-        # beside the template's own form it would only repeat it
-        own_form = self._view == VIEW_SIMPLE and self.parameters.showsTemplate()
-        self.templateValuesButton.setVisible(bool(preset) and self._mode() != 'empty'
-                                             and not own_form)
+        self._showTemplateValuesButton()
         self.templateValuesButton.setToolTip(
             'Open the template\'s form with the values this scan was made from. The scan has '
             'been edited since: the form holds the template\'s values, not the edits.'
