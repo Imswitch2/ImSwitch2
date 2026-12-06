@@ -130,13 +130,11 @@ def replayInto(controller, path, isZarr, decide=None):
 def main(outDir):
     report = {}
     source = loadSetup('simple_mock_setup')
-    # Give two of the (simulated) NI-DAQ lasers an analog line so they have a
-    # power value to replay; the shipped ones are on/off only.
-    source['lasers']['488 (EXC)']['analogChannel'] = 'Dev1/ao2'
-    source['lasers']['561 (EXC)']['analogChannel'] = 'Dev1/ao3'
+    # The shipped lasers have a simulated analog line (0-5 V), so each has a
+    # power value to replay.
     viewA, a = boot(source, 'simple_mock_setup.json')
-    a.controllers['Laser'].setLaserValue('488 (EXC)', 42.0)
-    a.controllers['Laser'].setLaserValue('561 (EXC)', 150.0)
+    a.controllers['Laser'].setLaserValue('488 (EXC)', 2.5)
+    a.controllers['Laser'].setLaserValue('561 (EXC)', 4.5)
     a.controllers['Laser'].setLaserActive('405 (ON)', True)
     a.controllers['Positioner'].setPositioner('Z', 'Z', 3.0)
     h5 = snap(a, os.path.join(outDir, 'a_h5'), 'HDF5')
@@ -146,7 +144,7 @@ def main(outDir):
 
     variant = json.loads(json.dumps(source))
     variant['lasers']['Ex488'] = variant['lasers'].pop('488 (EXC)')
-    variant['lasers']['561 (EXC)']['valueRangeMax'] = 100
+    variant['lasers']['561 (EXC)']['valueRangeMax'] = 3
     variant['positioners']['Focus'] = variant['positioners'].pop('Z')
     for key in ('scan',):
         variant.pop(key, None)
