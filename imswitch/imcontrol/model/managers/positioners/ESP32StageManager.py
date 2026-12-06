@@ -11,6 +11,9 @@ class ESP32StageManager(PositionerManager):
     - ``rs232device`` -- name of the defined RS232/ESP32 communication channel
     - ``SPEED`` -- optional motor speed (default 1000)
     - ``PHYS_FACTOR`` -- optional steps-per-unit conversion factor (default 1)
+
+    ``setPosition`` (an absolute move) is sent as a relative move by the
+    difference to the tracked position, non-blocking like ``move``.
     """
 
     SPEED = 1000
@@ -42,7 +45,12 @@ class ESP32StageManager(PositionerManager):
         self._position[axis] = self._position[axis] + value
 
     def setPosition(self, value, axis):
-        self._position[axis] = value
+        # The board takes relative moves only: go there by the difference, so
+        # the tracked position stays what move() records.
+        delta = value - self._position[axis]
+        if delta == 0:
+            return
+        self.move(delta, axis)
 
     def closeEvent(self):
         pass

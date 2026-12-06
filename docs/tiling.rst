@@ -297,6 +297,13 @@ Individual tiles
     HDF5 and Zarr are useful inside ImSwitch2 but are not interchangeable with
     OME-TIFF in external stitching programs.
 
+    Tiles are saved as snapshots: one file per tile and position (all the
+    selected detectors of a position share the file in HDF5 and Zarr, one file
+    each in OME-TIFF). Each tile carries the acquisition settings in force when
+    it was acquired -- laser powers, scan and detector settings, as in any
+    snapshot -- plus its ``Tiling:grid_x``/``grid_y``/``stage_x_um``/
+    ``stage_y_um`` values, so the Metadata panel of ImProcess shows them.
+
 ``TileConfiguration.txt``
     The layout format used by Fiji's Grid/Collection Stitching plugin and by
     BigStitcher. Not an OME standard, but the de-facto one for handing a tile
@@ -320,6 +327,8 @@ Individual tiles
     manifest's own guess from the Z step.
 
 Per-tile payload recordings
+    (Not available yet: tiling does not currently start a recording session, so
+    runs save snapshots only; this describes the intended format.)
     Each payload recorded for a tile identifies itself without the manifest:
     its acquisition layout carries a ``tile`` partition (the tile's ordinal
     and the run's tile count), and its shared attributes carry the same

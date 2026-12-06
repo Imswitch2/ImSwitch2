@@ -939,6 +939,9 @@ class TilingController(ImConWidgetController):
                     (origin_xy[0] + gx * step_um, origin_xy[1] + gy * step_um),
                 )
                 frame, wasFresh = tileSource.acquire()
+                # The settings in force while this tile was acquired, not
+                # whatever they are when it is written.
+                tileSharedAttrs = self._sharedAttrsSnapshot()
                 if frame is None and self._stopRequested:
                     # Stopped now: the tile in flight was dropped on purpose.
                     self._logger.info(
@@ -1027,6 +1030,7 @@ class TilingController(ImConWidgetController):
                     self._saveTile(
                         images, camera, gx, gy, stage_xy, dataset, saveFolder,
                         alignmentImage=displayFrame,
+                        sharedAttrs=tileSharedAttrs,
                         # Where this tile's recording finalised, if one ran.
                         # Read after its terminal, never guessed at dispatch.
                         payloads=(dispatcher.locatorsForLastPoint()
@@ -1208,7 +1212,8 @@ class TilingController(ImConWidgetController):
         return stage_dx, stage_dy
 
     def _saveTile(self, images, alignmentDetector, gx, gy, stage_xy, dataset,
-                  folder, payloads=None, alignmentImage=None):  # noqa: D401
+                  folder, payloads=None, alignmentImage=None,
+                  sharedAttrs=None):  # noqa: D401
         """Write one tile — every selected detector — with its stage position.
 
         Goes through RecordingManager's storer layer rather than writing files
@@ -1225,7 +1230,10 @@ class TilingController(ImConWidgetController):
 
         name = f'tile_x{gx:+03d}_y{gy:+03d}'
         savename = str(Path(folder) / name)
-        attrs = {detectorName: self._tileAttrs(gx, gy, stage_xy)
+        # The acquisition settings a snap carries (laser powers, scan and
+        # detector settings), with the tile's own identity winning a clash.
+        attrs = {detectorName: {**(sharedAttrs or {}),
+                                **self._tileAttrs(gx, gy, stage_xy)}
                  for detectorName in images}
         try:
             written = self._master.recordingManager.snapImagesPrev(
@@ -1497,6 +1505,25 @@ class TilingController(ImConWidgetController):
         """Stage position of canvas pixel (0, 0), for the mosaic's metadata."""
         return self._canvasPixelToStage(0, 0)
 
+    def _sharedAttrsSnapshot(self) -> dict:
+        """The shared acquisition attributes, in the key format a snap uses.
+
+        Read from the tiling worker thread while the GUI thread may still set
+        attributes, so a concurrent change is retried rather than allowed to
+        abort the run; a failure to read costs the tile its settings, not the
+        tile.
+        """
+        for _ in range(3):
+            try:
+                return dict(self._commChannel.sharedAttrs.getHDF5Attributes())
+            except RuntimeError:        # dict changed size during iteration
+                continue
+            except Exception as e:
+                self._logger.warning(
+                    f'Tiling: could not read the acquisition settings: {e}')
+                return {}
+        return {}
+
     @staticmethod
     def _tileAttrs(gx, gy, stage_xy) -> dict:
         return {
@@ -1643,6 +1670,9 @@ class TilingController(ImConWidgetController):
         )
         self._logger.info(f'Tiling: {report.globalSolve}')
 
+    # Flip once tiling owns a recording session (deferred until after 0.5.0).
+    _payloadSessionsSupported = False
+
     def _startPayloadSession(self, saveSet, nTiles, tileSource, folder):
         """Open one recording session for the run and hand it scan dispatch.
 
@@ -1652,7 +1682,20 @@ class TilingController(ImConWidgetController):
         controller cannot host one -- in which case tiling keeps dispatching
         its own scans and saves snapshots, exactly as before.
         """
-        controllers = getattr(self._commChannel.__dict__.get('_main', None),
+        # Per-tile recording sessions are not supported yet: nothing starts the
+        # recording lapse a session would wait for, so the first tile would
+        # hang. Tiles are saved as snapshots (the supported format). The
+        # session code below is dormant, kept as the starting point of the
+        # later fix; it is deliberately unreachable.
+        if not self._payloadSessionsSupported:
+            # Called once per run, so this is one line per run.
+            self._logger.info(
+                'Tiling: per-tile recording sessions are not supported '
+                'yet; tiles are saved as snapshots.'
+            )
+            return None
+
+        controllers = getattr(getattr(self._commChannel, '_main', None),
                               'controllers', None) or {}
         recording = controllers.get('Recording')
         if recording is None or not hasattr(recording, 'setPositioningProvider'):

@@ -32,8 +32,8 @@ def _manager(sampleRate, detectionRateHz=None, timerCounterChannel='Dev1/ctr2'):
         nidaq['detectionRateHz'] = detectionRateHz
     setup = SetupInfo.from_json(json.dumps({
         'detectors': {}, 'lasers': {}, 'positioners': {},
-        'scan': {'scanWidgetType': 'PointScan', 'scanDesigner': 'GalvoScanDesigner',
-                 'scanDesignerParams': {}, 'TTLCycleDesigner': 'PointScanTTLCycleDesigner',
+        'scan': {'scanWidgetType': 'Advanced', 'scanDesigner': 'GalvoScanDesigner',
+                 'scanDesignerParams': {}, 'TTLCycleDesigner': 'AdvancedScanTTLCycleDesigner',
                  'TTLCycleDesignerParams': {}, 'sampleRate': sampleRate},
         'nidaq': nidaq,
     }), infer_missing=True)

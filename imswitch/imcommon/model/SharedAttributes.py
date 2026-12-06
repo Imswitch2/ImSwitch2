@@ -31,7 +31,8 @@ class SharedAttributes(SignalInterface):
         """ Returns a dictionary of HDF5 attributes representing this object.
         """
         attrs = {}
-        for key, value in self._data.items():
+        # A copy of the items: workers (tiling) read while the GUI sets values.
+        for key, value in list(self._data.items()):
             attrs[':'.join(key)] = value
 
         return attrs

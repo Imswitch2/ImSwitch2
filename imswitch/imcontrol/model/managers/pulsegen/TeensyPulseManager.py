@@ -73,7 +73,8 @@ class TeensyPulseManager(DeviceManagerStatusMixin, PulseGeneratorManager):
     _JITTER_NS = 1_000
 
     #: The v4 wire protocol sends step durations as whole microseconds
-    #: (``<dur_us>,<bitmask_hex>``, docs/design/ARCHITECTURE.md).
+    #: (``<dur_us>,<bitmask_hex>``; docs/design/ARCHITECTURE.md, retired, see
+    #: git history -- the firmware repository owns the protocol).
     _TIMING_RESOLUTION_NS = 1_000
 
     #: v4 firmware keeps ``n_reps`` in a ``uint32_t`` (``seqNReps`` in

@@ -21,7 +21,6 @@ _WIDGET_MODULES = {
     "EtMonalisaWidget": "EtMonalisaWidget",
     "EtSTEDWidget": "EtSTEDWidget",
     "EtSnoutyWidget": "EtSnoutyWidget",
-    # "EtWidget": "EtWidget",  # Prototype on old Monalisa machine.
     "FFTWidget": "FFTWidget",
     "FlipMirrorWidget": "FlipMirrorWidget",
     "FocusLockWidget": "FocusLockWidget",
@@ -42,14 +41,11 @@ _WIDGET_MODULES = {
     "ScanWidgetAdvanced": "ScanWidgetAdvanced",
     "ScanWidgetBase": "ScanWidgetBase",
     "ScanWidgetExpert": "ScanWidgetExpert",
-    "ScanWidgetMoNaLISA": "ScanWidgetMoNaLISA",
-    "ScanWidgetPointScan": "ScanWidgetPointScan",
     "ScanWidgetSimplePointScan": "ScanWidgetSimplePointScan",
     "ScanWidgetSimpleMoNaLISA": "ScanWidgetSimpleMoNaLISA",
     "SettingsWidget": "SettingsWidget",
     "SetupStatusWidget": "SetupStatusWidget",
     "SetupModesWidget": "SetupModesWidget",
-    "SLMWidget": "SLMWidget",
     "SLMsWidget": "SLMsWidget",
     "TilingWidget": "TilingWidget",
     "TriggerScopeLSXYRWidget": "TriggerScopeLSXYRWidget",
@@ -62,7 +58,6 @@ _WIDGET_MODULES = {
     "ViewWidget": "ViewWidget",
     "ViewerToolsWidget": "ViewerToolsWidget",
     "WatcherWidget": "WatcherWidget",
-    "WellPlateWidget": "WellPlateWidget",
     "WidgetFactory": "basewidgets",
 }
 

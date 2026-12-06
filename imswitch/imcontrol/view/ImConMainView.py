@@ -15,6 +15,7 @@ from imswitch.imcommon.view.LogWidget import LogWidget
 from imswitch.imcontrol.model import panels
 from imswitch.imcontrol.model.scan_cloak import resolve_scan_info
 from . import panel_docks, widgets
+from imswitch.imcontrol.model.SetupInfo import retiredScanWidgetTypeError
 from .PickSetupDialog import PickSetupDialog
 from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
@@ -828,6 +829,20 @@ class ImConMainView(QtWidgets.QMainWindow):
         all together (see ``panel_docks.placeDock``). """
         built = []
         for widgetKey, dockInfo in dockInfoDict.items():
+            if widgetKey == 'Scan':
+                # A retired scan type stops ImControl with a message naming
+                # its replacement; it is not an optional panel failing.
+                retired = retiredScanWidgetTypeError(self.viewSetupInfo.scan.scanWidgetType)
+                if retired is not None:
+                    raise retired
+            elif not self._isKnownWidget(widgetKey):
+                # Same rule as availableWidgets, which ignores unknown keys:
+                # a layout naming a panel that no longer exists (e.g. the
+                # retired single-SLM "SLM", now "SLMs") must not stop ImControl.
+                self.__logger.warning(
+                    f'widgetLayout names "{widgetKey}", which is not a known'
+                    f' widget; skipping it.')
+                continue
             try:
                 self._createPanelWidget(widgetKey)
             except Exception as e:
@@ -847,6 +862,13 @@ class ImConMainView(QtWidgets.QMainWindow):
                 self.docks[widgetKey].addWidget(self.panelPlaceholders[widgetKey])
             built.append(widgetKey)
         return built
+
+    @staticmethod
+    def _isKnownWidget(widgetKey):
+        """ Whether ``widgetKey`` names a widget class, without importing it
+        (an import error is a panel failing to build, reported as such). """
+        name = f'{widgetKey}Widget'
+        return name in widgets.__all__ or name in vars(widgets)
 
     # ------------------------------------------------------------------
     # Panels: built at startup or added while running (see panel_docks)
@@ -1060,7 +1082,6 @@ _DOCK_DISPLAY_NAMES = {
     'Instruments': 'Instruments',
     'MotCorr': 'Motorized Correction Collar',
     'SLMs': 'SLMs',
-    'SLM': 'SLM',
     'Scan': 'Scan',
     'RotationScan': 'RotationScan',
     'BeadRec': 'Bead Rec',
@@ -1075,7 +1096,6 @@ _DOCK_DISPLAY_NAMES = {
     'Tiling': 'Tiling',
     'BFTimelapse': 'BFTimelapse',
     'LightSheetMulticolor': 'Light-Sheet Multicolor',
-    'WellPlate': 'Well Plate',
     'EtSnouty': 'EtSnouty',
     'SetupStatus': 'Setup Status',
     'SetupModes': 'Setup Modes',
@@ -1126,7 +1146,6 @@ _DEFAULT_RIGHT_DOCK_INFOS = {
     'Watcher':               _DockInfo(name='File Watcher'),
     'Tiling':               _DockInfo(name='Tiling'),
     'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor'),
-    'WellPlate':            _DockInfo(name='Well Plate'),
     'EtSnouty':                    _DockInfo(name='EtSnouty'),
     'SetupStatus':                 _DockInfo(name='Setup Status'),
     'SetupModes':                  _DockInfo(name='Setup Modes'),
