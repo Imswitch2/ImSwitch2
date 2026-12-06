@@ -1,7 +1,7 @@
 import os
 
 from imswitch.imcommon.model import dirtools
-from imswitch.imscripting.model import ScriptExecutor, ScriptStore, ScriptEntry, cellAt
+from imswitch.imscripting.model import ScriptExecutor, ScriptRunStatus, ScriptStore, ScriptEntry, cellAt
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
 from imswitch.imcommon.model import initLogger
 from imswitch.imscripting.view import guitools
@@ -219,6 +219,9 @@ class EditorController(ImScrWidgetController):
         # The module-level signal carries no payload (the old signal-to-signal
         # connection dropped the result silently).
         self._moduleCommChannel.sigExecutionFinished.emit()
+        self._moduleCommChannel.sigScriptRunEnded.emit(
+            result.status == ScriptRunStatus.SUCCEEDED
+        )
 
     def closeEvent(self):
         """ Module close: stop a running script with a bound. The application

@@ -180,6 +180,7 @@ class CommunicationChannel(SignalInterface):
 
     # Scripting events.
     sigScriptExecutionFinished = Signal()
+    sigScriptRunEnded = Signal(bool)  # (succeeded)
 
     @property
     def sharedAttrs(self):
@@ -201,6 +202,7 @@ class CommunicationChannel(SignalInterface):
         self.stopCoordinator = StopCoordinator(logger=self.__logger)
         self.stopCoordinator.addListener(self.sigStopStateChanged.emit)
         self.__main._moduleCommChannel.sigExecutionFinished.connect(self.executionFinished)
+        self.__main._moduleCommChannel.sigScriptRunEnded.connect(self.sigScriptRunEnded)
 
     def controllerRegistry(self) -> Mapping:
         """The live widget-key -> controller mapping (empty before setup)."""
