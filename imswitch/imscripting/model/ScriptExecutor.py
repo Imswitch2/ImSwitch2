@@ -175,9 +175,11 @@ class ScriptExecutor(SignalInterface):
     def cancel(self):
         """Request cooperative cancellation of the running script and return
         immediately. Returns True if a script was running. Does nothing if
-        no script is running."""
+        no script is running. A run that is deferred behind the stopping
+        one is dropped (cancelled), so Stop also stops what was queued."""
         if not self.isExecuting():
             return False
+        self._dropPendingRun()
         if self._executionWorker.requestStop():
             print()  # Blank line
             self.__logger.info('Cancelling script...')
@@ -186,6 +188,17 @@ class ScriptExecutor(SignalInterface):
             self._lastInjectionAt = None
             self._watchdog.start()
         return True
+
+    def _dropPendingRun(self):
+        pending = self._pendingRun
+        self._pendingRun = None
+        if pending is not None:
+            pending[2].mark_cancelled()
+            self.sigExecutionFinished.emit(pending[2])
+
+    def hasPendingRun(self):
+        """Whether a run is deferred until the running one has ended."""
+        return self._pendingRun is not None
 
     def _onWatchdogTick(self):
         if not self.isExecuting():

@@ -196,7 +196,11 @@ class EditorController(ImScrWidgetController):
             return
 
         if self.scriptExecutor.isStopping():
-            return  # Already stopping; the watchdog escalates by itself
+            # Already stopping; the watchdog escalates by itself. A run queued
+            # behind it is still dropped, so Stop is never ignored.
+            if self.scriptExecutor.hasPendingRun():
+                self.scriptExecutor.cancel()
+            return
 
         if not guitools.askYesNoQuestion(self._widget,
                                          'Stop execution?',
