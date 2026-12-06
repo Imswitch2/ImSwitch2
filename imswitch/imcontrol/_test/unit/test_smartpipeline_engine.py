@@ -551,3 +551,45 @@ def test_the_live_backend_refuses_an_event_that_did_not_fire():
     with pytest.raises(RuntimeError, match="did not fire"):
         backend.start(request)
     assert snapped == []
+
+
+def test_a_live_action_deadline_expires_without_another_frame_and_a_late_completion_is_ignored():
+    aborts = []
+
+    class Counting(MockActions):
+        def start(self, request):
+            completion = super().start(request)
+            completion.abort_hook = lambda: aborts.append(request.action) or True
+            return completion
+
+    inbox = CoalescingInbox()
+    actions = Counting(auto_complete=False)
+    document = pipeline(chain=("move", "snap"))
+    document.workflow.step("mv").timeout_s = 0.03
+    eng = Engine(document, source=inbox, steps=FunctionStepRunner(FUNCTIONS), actions=actions,
+                 transforms=transforms(), mode="experiment", wait_actions=False, cleanup_budget_s=0.5)
+    eng.arm()
+    done = threading.Event()
+    threading.Thread(target=lambda: (eng.run(), done.set()), daemon=True).start()
+    inbox.push(Frame(FRAMES[0], "Camera", 0, 0.0))            # one frame, then none
+    # The deadline wakes the run by itself: aborted once, the timeout recorded, the run over.
+    assert done.wait(1.0), "the run kept waiting for a frame after the deadline"
+    assert not eng.summary.ok and "timeout" in eng.summary.error and eng.summary.actions_failed == 1
+    assert eng.log.events("timeout", step="mv") and aborts == ["move-to"]
+    # A completion that arrives after the deadline counts for nothing and starts nothing.
+    actions.pending[0].complete({"moved": True})
+    assert eng.summary.actions_completed == 0 and [r.action for r in actions.requests] == ["move-to"]
+
+
+def test_a_completion_settled_after_its_deadline_is_a_timeout_not_a_success():
+    clock = sleep_clock()
+    actions = MockActions(auto_complete=False)
+    document = pipeline(chain=("move", "snap"))
+    document.workflow.step("mv").timeout_s = 1.0
+    eng = engine(document, mode="experiment", actions=actions, clock=clock, wait_actions=False)
+    eng.arm()
+    eng.tick(Frame(FRAMES[0], "Camera", 0, 0.0))
+    clock.advance(2.0)                                        # past the deadline, before anything polled
+    actions.pending[0].complete({"moved": True})
+    assert not eng.summary.ok and "timeout" in eng.summary.error
+    assert eng.summary.actions_completed == 0 and [r.action for r in actions.requests] == ["move-to"]

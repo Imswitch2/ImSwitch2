@@ -197,7 +197,10 @@ sequential action chain, sinks anywhere.**
   pending completion and drains, bounded by a cleanup budget; an action that
   did not end is reported in the summary as `unfinished_action` (Phase 2
   keeps its devices reserved, the control executor's quarantine). A completion
-  from an earlier arm is ignored. Per-step `timeout_s` is a timeout.
+  from an earlier arm is ignored. Per-step `timeout_s` is a timeout: a timer
+  wakes the run at the deadline (it does not wait for the next frame), aborts
+  the action once and stops the run; a completion that settles after the
+  deadline is a timeout too, and starts nothing after it.
 - **Freshness** (finding 6): a `Frame` envelope carries the detector, a
   sequence number, a timestamp, the exposure and the pixel grid
   (`FrameIdentity`: shape, binning, ROI offset, axis order). Ingress is a

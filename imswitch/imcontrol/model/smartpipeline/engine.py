@@ -15,6 +15,8 @@ started, and so on until the chain is done. While busy, a tick runs its
 processing and sinks as usual (overlays keep drawing), a ``busy`` gate
 closes, and an action that would start is counted as dropped. A failed,
 cancelled or timed-out action stops the pipeline: failure enters cleanup.
+An action's ``timeout_s`` is watched by a timer, so it expires even when no
+frame comes; a completion that settles after it is a timeout, not a success.
 
 **Freshness.** After an action chain completes, frames whose sequence is
 not above the last one seen while the chain ran are stale (taken before
@@ -350,6 +352,10 @@ class _Pending:
     #: The gates the starting tick opened, with what they held before
     #: (``(id, fired, last_t)``): given back when the action did nothing.
     opened: list = field(default_factory=list)
+    #: When the completion settled (engine clock), set by its done callback.
+    settled_at: float | None = None
+    #: Wakes the engine at the step's deadline when no frame comes.
+    timer: Any = None
 
 
 @dataclass
@@ -500,7 +506,8 @@ class Engine:
         if not self.armed:
             self.arm()
         try:
-            self._kickoff()
+            with self._lock:
+                self._kickoff()
             if self.wait_actions and self._pending is not None:
                 self._wait_chain()
             for frame in self.source.frames():
@@ -541,7 +548,9 @@ class Engine:
             pending = self._pending
             timeout = pending.step.timeout_s or self.cleanup_budget_s
             pending.completion.wait(timeout)
-            self._poll_completion(force_timeout=not pending.completion.done)
+            with self._lock:
+                if self._pending is pending:
+                    self._poll_completion(force_timeout=not pending.completion.done)
 
     def stop(self) -> None:
         """Ask the run to end; safe from any thread, idempotent."""
@@ -578,6 +587,8 @@ class Engine:
         with self._lock:
             pending, self._pending = self._pending, None
         if pending is not None:
+            if pending.timer is not None:
+                pending.timer.cancel()
             completion = pending.completion
             try:
                 completion.abort()
@@ -949,6 +960,13 @@ class Engine:
         subscribe = getattr(completion, "add_done_callback", None)
         if callable(subscribe):
             subscribe(lambda _completion: self._on_settled(pending))
+        if step.timeout_s and not getattr(completion, "done", False):
+            # The deadline must not wait for a frame (a live source blocks
+            # until one comes): a timer checks it. The margin makes the
+            # engine clock -- which decides -- see it passed.
+            pending.timer = threading.Timer(float(step.timeout_s) + 0.005, self._on_deadline, args=(pending,))
+            pending.timer.daemon = True
+            pending.timer.start()
         self._poll_completion()
 
     def _give_back(self, pending: "_Pending", now: float) -> None:
@@ -1022,8 +1040,17 @@ class Engine:
     def _on_settled(self, pending: "_Pending") -> None:
         """A completion settled (any thread): continue the chain if it is
         still the pending one."""
+        if pending.settled_at is None:
+            pending.settled_at = self.clock()   # before the lock: a tick may hold it a while
         with self._lock:
             if self._pending is pending and not self._stop.is_set():
+                self._poll_completion()
+
+    def _on_deadline(self, pending: "_Pending") -> None:
+        """The step's deadline (timer thread): time the action out if it is
+        still the pending one."""
+        with self._lock:
+            if self._pending is pending:
                 self._poll_completion()
 
     def _poll_completion(self, *, force_timeout: bool = False) -> None:
@@ -1041,6 +1068,8 @@ class Engine:
         timed_out = force_timeout or (timeout is not None and now - pending.started_at > timeout)
         if not completion.done and not timed_out:
             return
+        if pending.timer is not None:
+            pending.timer.cancel()
         if not completion.done:
             self._pending = None   # before the abort: its settlement must not re-enter here
             try:
@@ -1048,6 +1077,10 @@ class Engine:
             except Exception:
                 pass
             outcome, error = TIMEOUT, f"no completion after {timeout or self.cleanup_budget_s:g} s"
+        elif (timeout is not None and completion.outcome == OK and pending.settled_at is not None
+              and pending.settled_at - pending.started_at > timeout):
+            # Settled, but after its deadline: not a success, and nothing follows it.
+            outcome, error = TIMEOUT, f"completed only after its {timeout:g} s deadline"
         else:
             outcome, error = completion.outcome, completion.error
         self._pending = None
