@@ -78,12 +78,6 @@ api.imcontrol
 
       Always available.
 
-   .. method:: changed3StepDelayPar(d3StepDelay)
-
-      Set the D3 (frame-step) delay field, in microseconds.
-
-      Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
-
    .. method:: changeRotationParameters(rotationPars)
 
       Sets the rotation scan's parameters, the fields of the Rotation
@@ -436,7 +430,7 @@ api.imcontrol
       ``TTL_end`` in s) and ``positionersScan``. Edit it and give it back
       with setScanParameters.
 
-      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: getScanRequestStatus(requestId: str) -> dict
 
@@ -564,7 +558,7 @@ api.imcontrol
 
       Loads scanning parameters from the specified file.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: loadSetupMode(name, componentNames=None)
 
@@ -793,7 +787,7 @@ api.imcontrol
 
       Saves the set scanning parameters to the specified file.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: saveSetupMode(name, componentNames=None, description=None, shortcut=None)
 
@@ -1026,7 +1020,7 @@ api.imcontrol
       ValueError, naming what could not be applied, when the dict does
       not fit the setup (a device the setup lacks, say).
 
-      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: setSessionNote(note: str) -> None
 
