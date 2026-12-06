@@ -4,6 +4,7 @@ import weakref
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.ResultInputList import ResultInputListWidget
 from imswitch.improcess.view.runstate import RunState
 
@@ -49,7 +50,8 @@ class ResultProcessorWidget(QtWidgets.QWidget):
         self.statusLabel = QtWidgets.QLabel("No result selected.")
         self.statusLabel.setWordWrap(True)
         self.runButton = QtWidgets.QPushButton(
-            getattr(processor, "run_label", None) or f"Run {processor.name}"
+            getattr(processor, "run_label", None) or f"Run {processor.name}",
+            icon=instrumentIcon("play"),
         )
         self.runButton.setEnabled(False)
 

@@ -41,6 +41,7 @@ from typing import Callable, Dict, List, Optional, Sequence
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.scan_program import visits
 from imswitch.imcontrol.model.scan_program.program import Motion
 from imswitch.imcontrol.model.scan_program.serialize import FORMAT, program_from_dict
@@ -234,8 +235,8 @@ class _RowTable(QtWidgets.QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.itemChanged.connect(lambda _item: self._edited())
         buttons = QtWidgets.QHBoxLayout()
-        self.addButton = QtWidgets.QPushButton('Add')
-        self.removeButton = QtWidgets.QPushButton('Remove')
+        self.addButton = QtWidgets.QPushButton('Add', icon=instrumentIcon('add'))
+        self.removeButton = QtWidgets.QPushButton('Remove', icon=instrumentIcon('trash'))
         self.upButton = QtWidgets.QPushButton('Up')
         self.downButton = QtWidgets.QPushButton('Down')
         for button in (self.addButton, self.removeButton, self.upButton, self.downButton):
@@ -932,7 +933,7 @@ QLabel#expertChip {{
     border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 8px; padding: 1px 8px; }}
 QFrame#expertLoop {{ border: 1px solid rgba(128, 128, 128, 0.6); border-radius: 6px; }}
 QFrame#expertInspector {{ background-color: rgba(128, 128, 128, 0.12); border-radius: 6px; }}
-QPushButton#expertRun {{ background-color: #185FA5; color: white; font-weight: bold;
+QPushButton#expertRun {{ background-color: #8ADBB7; color: #0B1929; font-weight: bold;
     padding: 4px 18px; border-radius: 4px; }}
 QPushButton#expertRun:disabled {{ background-color: #444441; color: #B4B2A9; }}
 QToolButton::menu-indicator {{ image: none; width: 0px; }}
@@ -1099,7 +1100,7 @@ class ScanWidgetExpert(SuperScanWidget):
         self.report = QtWidgets.QPlainTextEdit()
         self.report.setReadOnly(True)
         self.report.setMinimumHeight(0)
-        self.plotButton = QtWidgets.QPushButton('Show preview')
+        self.plotButton = QtWidgets.QPushButton('Show preview', icon=instrumentIcon('preview'))
         self.plotButton.setToolTip('Draw what every device does, from the same compile the '
                                    'run uses.')
         self.plotButton.clicked.connect(self.sigPlotClicked)
@@ -1178,8 +1179,7 @@ class ScanWidgetExpert(SuperScanWidget):
         topHost = QtWidgets.QWidget()
         top = FlowLayout(topHost)
         self.subtitleLabel.setWordWrap(True)
-        for widget in (self.titleLabel, self.templateValuesButton, self.statusChip,
-                       self.scanButton, self.stopButton):
+        for widget in (self.titleLabel, self.statusChip, self.scanButton, self.stopButton):
             top.addWidget(widget)
         headerLayout.addWidget(topHost)
         headerLayout.addWidget(self.subtitleLabel)
@@ -1187,9 +1187,14 @@ class ScanWidgetExpert(SuperScanWidget):
         headerLayout.addWidget(self.factsHost)
         toolsHost = QtWidgets.QWidget()
         tools = FlowLayout(toolsHost)
+        # Nothing above the switch depends on the view: a button the view
+        # hides goes after it, Change template values... too. Beside the title
+        # it wrapped the title row in Expert only (a wider font: DejaVu Sans),
+        # and the switch moved under the cursor.
         for widget in (_group(self.simpleViewButton, self.expertViewButton),
                        self.templateButton, self.loadScanBtn, self.saveScanBtn,
-                       self.undoButton, self.redoButton, self.repeatBox, self.tablesButton):
+                       self.undoButton, self.redoButton, self.repeatBox, self.tablesButton,
+                       self.templateValuesButton):
             tools.addWidget(widget)
         headerLayout.addWidget(toolsHost)
         headerLayout.addWidget(self.engineLabel)
@@ -2028,6 +2033,11 @@ class ScanWidgetExpert(SuperScanWidget):
                 part.setVisible(mode != 'empty')
             self.step.setReadOnly(False)
             self.check.setVisible(True)
+            # Change template values... (last) before Undo, Redo and Tables: a
+            # widget shown lays the panel out at once, and the toolbar without
+            # it would wrap as neither view does -- the header would change
+            # height twice in one switch.
+            self._showTemplateValuesButton()
             for button in (self.undoButton, self.redoButton, self.tablesButton):
                 button.setVisible(True)
             for part in (self.order, self.positions, self.step, self.waitsCard, self.recording):
@@ -2050,6 +2060,13 @@ class ScanWidgetExpert(SuperScanWidget):
         return cannot or bool((check.get('facts') or {}).get('changes')) \
             or self._checkRequested
 
+    def _showTemplateValuesButton(self):
+        """*Change template values…* for a template's scan, except beside the
+        template's own form, which it would only repeat."""
+        own_form = self._view == VIEW_SIMPLE and self.parameters.showsTemplate()
+        self.templateValuesButton.setVisible(bool(self._check.get('preset'))
+                                             and self._mode() != 'empty' and not own_form)
+
     def _refreshHeader(self):
         check = self._check
         loops = self.tableRows('loops')
@@ -2060,11 +2077,7 @@ class ScanWidgetExpert(SuperScanWidget):
         self.titleLabel.setText(check.get('title') or 'New scan')
         self.subtitleLabel.setText(' › '.join(parts) if parts else
                                    check.get('subtitle') or 'Nothing to scan yet')
-        preset = check.get('preset') or ''
-        # beside the template's own form it would only repeat it
-        own_form = self._view == VIEW_SIMPLE and self.parameters.showsTemplate()
-        self.templateValuesButton.setVisible(bool(preset) and self._mode() != 'empty'
-                                             and not own_form)
+        self._showTemplateValuesButton()
         self.templateValuesButton.setToolTip(
             'Open the template\'s form with the values this scan was made from. The scan has '
             'been edited since: the form holds the template\'s values, not the edits.'

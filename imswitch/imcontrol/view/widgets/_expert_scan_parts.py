@@ -64,6 +64,9 @@ POSITIONER_COLOR = '#F0997B'
 DETECTOR_COLOR = '#B4B2A9'
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 def dark_theme() -> bool:
     """Whether the panel is drawn on a dark background: ImSwitch's own style
     sheet (qdarkstyle), else the palette."""
@@ -1692,7 +1695,7 @@ class TrajectoryCard(Card):
         self.body.addWidget(self.text)
         self.events = _muted()
         self.body.addWidget(self.events)
-        self.editButton = QtWidgets.QPushButton('Edit the path…')
+        self.editButton = QtWidgets.QPushButton('Edit the path…', icon=instrumentIcon('edit'))
         self.editButton.clicked.connect(
             lambda: panel.sigPresetRequested.emit(self._preset))
         self.header.addWidget(self.editButton)

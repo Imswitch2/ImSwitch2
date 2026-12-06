@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.naparitools import NapariROISetOverlay
 from imswitch.imcommon.view.guitools.viewer_tools import (
     WINDOW_MODE_UNSUPPORTED_TOOLTIP,
@@ -275,19 +277,19 @@ class ROIManagerWidget(QtWidgets.QWidget):
             "What the next drag draws. Add Shape captures whatever is on the "
             "layer, so shapes of different kinds can be added together."
         )
-        self.drawButton = QtWidgets.QPushButton("Draw")
+        self.drawButton = QtWidgets.QPushButton("Draw", icon=instrumentIcon('brush'))
         self.drawButton.setToolTip(
             "Take the viewer tool and start drawing the chosen shape"
         )
-        self.captureButton = QtWidgets.QPushButton("Add Shape")
+        self.captureButton = QtWidgets.QPushButton("Add Shape", icon=instrumentIcon('roi'))
         self.captureButton.setToolTip(
             "Add every shape drawn on the current layer, points included"
         )
-        self.renameButton = QtWidgets.QPushButton("Rename")
-        self.duplicateButton = QtWidgets.QPushButton("Duplicate")
-        self.deleteButton = QtWidgets.QPushButton("Delete")
-        self.clearButton = QtWidgets.QPushButton("Clear")
-        self.refreshButton = QtWidgets.QPushButton("Refresh Stats")
+        self.renameButton = QtWidgets.QPushButton("Rename", icon=instrumentIcon('edit'))
+        self.duplicateButton = QtWidgets.QPushButton("Duplicate", icon=instrumentIcon('duplicate'))
+        self.deleteButton = QtWidgets.QPushButton("Delete", icon=instrumentIcon('trash'))
+        self.clearButton = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
+        self.refreshButton = QtWidgets.QPushButton("Refresh Stats", icon=instrumentIcon('refresh'))
         self.showAllCheck = QtWidgets.QCheckBox("Show All")
         self.showAllCheck.setChecked(True)
         self.showAllCheck.setToolTip("Draw every visible ROI in the viewer")
@@ -298,39 +300,39 @@ class ROIManagerWidget(QtWidgets.QWidget):
             "Record the slice each ROI was drawn on. Off by default, as in "
             "ImageJ, where an ROI applies to every slice."
         )
-        self.removeSliceInfoButton = QtWidgets.QPushButton("Remove Slice Info")
+        self.removeSliceInfoButton = QtWidgets.QPushButton("Remove Slice Info", icon=improcessIcon("detach-slice"))
         self.removeSliceInfoButton.setToolTip(
             "Detach every ROI from the slice it was drawn on"
         )
-        self.undoButton = QtWidgets.QPushButton("Undo")
-        self.redoButton = QtWidgets.QPushButton("Redo")
+        self.undoButton = QtWidgets.QPushButton("Undo", icon=instrumentIcon('undo'))
+        self.redoButton = QtWidgets.QPushButton("Redo", icon=instrumentIcon('redo'))
         for button in (self.undoButton, self.redoButton):
             button.setEnabled(False)
-        self.measurementsButton = QtWidgets.QPushButton("Measurements…")
+        self.measurementsButton = QtWidgets.QPushButton("Measurements…", icon=instrumentIcon('measure'))
         self.measurementsButton.setToolTip(
             "Choose which measurements are taken (ImageJ's Set Measurements)"
         )
-        self.measureButton = QtWidgets.QPushButton("Measure")
+        self.measureButton = QtWidgets.QPushButton("Measure", icon=improcessIcon("measure-roi"))
         self.measureButton.setToolTip(
             "Push the selected ROI — or every ROI, if none is selected — to "
             "the Results table"
         )
-        self.multiMeasureButton = QtWidgets.QPushButton("Multi Measure")
+        self.multiMeasureButton = QtWidgets.QPushButton("Multi Measure", icon=improcessIcon("measure-stack"))
         self.multiMeasureButton.setToolTip(
             "Measure every ROI on every slice of a stack axis"
         )
-        self.multiPlotButton = QtWidgets.QPushButton("Multi Plot")
+        self.multiPlotButton = QtWidgets.QPushButton("Multi Plot", icon=improcessIcon("overlay-curves"))
         self.multiPlotButton.setToolTip(
             "Plot the last Multi Measure: one curve per ROI along the stack axis"
         )
         self.multiPlotButton.setEnabled(False)
-        self.acrossResultsButton = QtWidgets.QPushButton("Across Results")
+        self.acrossResultsButton = QtWidgets.QPushButton("Across Results", icon=improcessIcon("measure-results"))
         self.acrossResultsButton.setToolTip(
             "Measure this ROI set on every loaded result, gated by spatial "
             "compatibility"
         )
         self.acrossResultsButton.setEnabled(False)
-        self.cancelButton = QtWidgets.QPushButton("Cancel")
+        self.cancelButton = QtWidgets.QPushButton("Cancel", icon=instrumentIcon('cancel'))
         self.cancelButton.setToolTip("Stop the running measurement")
         self.cancelButton.setVisible(False)
         self.progressBar = QtWidgets.QProgressBar()
@@ -344,24 +346,26 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.setCombo.setMinimumWidth(120)
         self.setsButton = QtWidgets.QToolButton()
         self.setsButton.setText("Sets")
+        self.setsButton.setIcon(instrumentIcon('stack'))
+        self.setsButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.setsButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.setsMenu = QtWidgets.QMenu(self.setsButton)
         self._buildSetsMenu()
         self.setsButton.setMenu(self.setsMenu)
 
-        self.deselectButton = QtWidgets.QPushButton("Deselect")
+        self.deselectButton = QtWidgets.QPushButton("Deselect", icon=instrumentIcon('cancel'))
         self.deselectButton.setToolTip(
             "Clear the selection, so actions apply to every ROI again"
         )
-        self.updateButton = QtWidgets.QPushButton("Update")
+        self.updateButton = QtWidgets.QPushButton("Update", icon=instrumentIcon('refresh'))
         self.updateButton.setToolTip(
             "Replace the selected ROI's geometry with the shape now drawn, "
             "keeping its identity"
         )
-        self.propertiesButton = QtWidgets.QPushButton("Properties…")
-        self.specifyButton = QtWidgets.QPushButton("Specify…")
+        self.propertiesButton = QtWidgets.QPushButton("Properties…", icon=instrumentIcon('settings'))
+        self.specifyButton = QtWidgets.QPushButton("Specify…", icon=instrumentIcon('edit'))
         self.specifyButton.setToolTip("Create an ROI at exact coordinates")
-        self.sortButton = QtWidgets.QPushButton("Sort")
+        self.sortButton = QtWidgets.QPushButton("Sort", icon=instrumentIcon('sort'))
         self.sortButton.setToolTip("Order the list by name")
         self.filterEdit = QtWidgets.QLineEdit()
         self.filterEdit.setPlaceholderText("Filter by name…")
@@ -374,15 +378,19 @@ class ROIManagerWidget(QtWidgets.QWidget):
 
         self.moreButton = QtWidgets.QToolButton()
         self.moreButton.setText("More")
+        self.moreButton.setIcon(instrumentIcon('settings'))
+        self.moreButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.moreButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.moreButton.setToolTip("Set and shape operations on the selected ROIs")
         self.moreMenu = QtWidgets.QMenu(self.moreButton)
         self._buildMoreMenu()
         self.moreButton.setMenu(self.moreMenu)
-        self.exportCsvButton = QtWidgets.QPushButton("Export CSV")
-        self.exportJsonButton = QtWidgets.QPushButton("Export JSON")
+        self.exportCsvButton = QtWidgets.QPushButton("Export CSV", icon=instrumentIcon('export'))
+        self.exportJsonButton = QtWidgets.QPushButton("Export JSON", icon=instrumentIcon('export'))
         self.fileButton = QtWidgets.QToolButton()
         self.fileButton.setText("File")
+        self.fileButton.setIcon(instrumentIcon('document'))
+        self.fileButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.fileButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.fileMenu = QtWidgets.QMenu(self.fileButton)
         self._buildFileMenu()

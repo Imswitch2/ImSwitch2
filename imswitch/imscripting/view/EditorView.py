@@ -2,6 +2,7 @@ import uuid
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import PythonCodeEditor
 
 from .guitools import BetterPushButton
@@ -163,7 +164,7 @@ class EditorInstanceView(QtWidgets.QWidget):
             )
         )
 
-        self.runAllButton = BetterPushButton('Run all')
+        self.runAllButton = BetterPushButton('Run all', icon=instrumentIcon('play'))
         self.runAllButton.setToolTip(
             'Runs the whole script in a fresh namespace: the same result every '
             'time, nothing left over from earlier runs.'
@@ -173,7 +174,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         )
         topContainer.addWidget(self.runAllButton, 0)
 
-        self.runCellButton = BetterPushButton('Run cell')
+        self.runCellButton = BetterPushButton('Run cell', icon=instrumentIcon('play'))
         self.runCellButton.setToolTip(
             'Runs the cell the cursor is in -- from a "# %%" line to the next -- '
             'in the session, where variables of earlier cells and selections '
@@ -183,7 +184,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.runCellButton.clicked.connect(lambda: self.sigRunCellClicked.emit(False))
         topContainer.addWidget(self.runCellButton, 0)
 
-        self.runSelectionButton = BetterPushButton('Run selection')
+        self.runSelectionButton = BetterPushButton('Run selection', icon=instrumentIcon('play'))
         self.runSelectionButton.setToolTip(
             'Runs the selected lines, or the line the cursor is on, in the '
             'session (F9).'
@@ -191,7 +192,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.runSelectionButton.clicked.connect(self._emitRunSelection)
         topContainer.addWidget(self.runSelectionButton, 0)
 
-        self.resetSessionButton = BetterPushButton('Reset session')
+        self.resetSessionButton = BetterPushButton('Reset session', icon=instrumentIcon('reset'))
         self.resetSessionButton.setToolTip(
             'Forgets every variable of Run cell, Run selection and the console. '
             'Not while a script runs.'
@@ -199,7 +200,8 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.resetSessionButton.clicked.connect(self.sigResetSessionClicked)
         topContainer.addWidget(self.resetSessionButton, 0)
 
-        self.stopButton = BetterPushButton('Stop')
+        self.stopButton = BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(
             lambda: self.sigStopClicked.emit()
         )

@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 import os
@@ -16,7 +17,7 @@ class WatcherWidget(Widget):
         self.path = self._options.watcher.outputFolder
         self.folderEdit = QtWidgets.QLineEdit(self.path)
 
-        self.browseFolderButton = guitools.BetterPushButton('Browse')
+        self.browseFolderButton = guitools.BetterPushButton('Browse', icon=instrumentIcon('open-folder'))
         self.watchCheck = QtWidgets.QCheckBox('Watch and run')
 
         self.listWidget = QtWidgets.QListWidget()
