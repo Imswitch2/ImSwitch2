@@ -1,10 +1,13 @@
 import dataclasses
 import json
 import os
+import shutil
 import sys
 
+import numpy as np
+
 from imswitch.imcommon.model import dirtools, initLogger
-from . import setupfolder
+from . import setup_patch, setupfolder
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
 
@@ -57,7 +60,8 @@ def loadSetupInfo(options, setupInfoType):
     with its JSON path and the field's default is used instead (see
     :mod:`setup_file_values`). The file on disk is left as written.
     """
-    with open(getSetupFilePath(options.setupFileName, options)) as setupFile:
+    # UTF-8 whatever the locale: the Config Studio writes setups as UTF-8.
+    with open(getSetupFilePath(options.setupFileName, options), encoding='utf-8') as setupFile:
         data = json.loads(setupFile.read())
     data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName)
     return setupInfoType.from_dict(data, infer_missing=True)
@@ -114,9 +118,75 @@ def pruneDefaultSetupInfoFields(setupInfo) -> dict:
     return data
 
 
-def saveSetupInfo(options, setupInfo):
-    with open(getSetupFilePath(options.setupFileName, options), 'w') as setupFile:
-        json.dump(pruneDefaultSetupInfoFields(setupInfo), setupFile, indent=4)
+def saveSetupInfo(options, setupInfo, *, sections=None):
+    """Write ``setupInfo`` to the setup file of ``options``.
+
+    With ``sections`` -- top-level keys, or tuples of keys naming a part of a
+    section, e.g. ``('focusLock', 'frameCropx')`` -- only those parts are
+    written, into the file as it is on disk now. Everything else in it stays
+    as it is: changes the Config Studio saved since this setup was loaded,
+    keys the typed setup does not know, their order. A save of one thing
+    (a laser preset, a ROI) must not write the whole stale in-memory setup.
+    Without ``sections`` the whole setup is written.
+
+    The text is produced before the file is touched, and replaces it in one
+    step: a value that cannot be written leaves the file as it was.
+    """
+    path = getSetupFilePath(options.setupFileName, options)
+    data = _plainJson(pruneDefaultSetupInfoFields(setupInfo))
+    if sections is None or not os.path.isfile(path):
+        setup_patch.writeTextAtomically(path, json.dumps(data, indent=4, ensure_ascii=False))
+        return
+    with open(path, encoding='utf-8') as setupFile:
+        text = setupFile.read()
+    onDisk = json.loads(text)
+    if not isinstance(onDisk, dict):
+        raise ValueError(f'{path} does not hold a setup (a JSON object)')
+    before = json.dumps(onDisk)
+    for section in sections:
+        _copyPart(data, onDisk, (section,) if isinstance(section, str) else tuple(section))
+    if json.dumps(onDisk) != before:
+        setup_patch.writeTextAtomically(
+            path,
+            json.dumps(onDisk, indent=setup_patch._indentOf(text), ensure_ascii=False)
+            + ('\n' if text.endswith('\n') else ''),
+        )
+
+
+def _plainJson(data):
+    """``data`` as JSON reads it back; numpy numbers (a laser value a
+    script set as ``np.int64``) become plain numbers. Raises before any
+    file is opened when something cannot be written."""
+    def plain(value):
+        if isinstance(value, np.generic):
+            return value.item()
+        if isinstance(value, np.ndarray):
+            return value.tolist()
+        raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+    return json.loads(json.dumps(data, default=plain))
+
+
+_MISSING = object()
+
+
+def _copyPart(source, target, keys):
+    """Set the part ``keys`` of ``target`` (the file) to that of ``source``
+    (the typed setup); a part ``source`` does not have is removed. A section
+    the file does not have as an object is taken whole from ``source``."""
+    for depth, key in enumerate(keys):
+        value = source.get(key, _MISSING) if isinstance(source, dict) else _MISSING
+        last = depth == len(keys) - 1
+        if not last and not isinstance(target.get(key), dict):
+            if value is not _MISSING:
+                target[key] = value
+            return
+        if last:
+            if value is _MISSING:
+                target.pop(key, None)
+            else:
+                target[key] = value
+            return
+        source, target = value, target[key]
 
 
 def loadOptions():
@@ -126,7 +196,8 @@ def loadOptions():
 
     optionsDidNotExist = False
     if _options is None:
-        if not os.path.isfile(_optionsFilePath):
+        _options = _readOptionsFile()
+        if _options is None:
             _options = Options(
                 setupFileName=_defaultSetupFileName(
                     getSetupList(setupfolder.defaultSetupFolder())
@@ -134,13 +205,32 @@ def loadOptions():
             )
             optionsDidNotExist = True
         else:
-            with open(_optionsFilePath, 'r') as optionsFile:
-                _options = Options.from_json(optionsFile.read(), infer_missing=True)
             _options = _followMovedSetup(_options)
 
     if _setupForThisRun is not None:
         return dataclasses.replace(_options, setupFileName=_setupForThisRun), optionsDidNotExist
     return _options, optionsDidNotExist
+
+
+def _readOptionsFile():
+    """ The options the options file holds, or None when there is none. A
+    file that cannot be read (empty, cut short, not options) counts as
+    none, so that the setup picker comes up instead of ImSwitch failing to
+    start; it is kept beside as ``.bad`` for the operator to look at. """
+    if not os.path.isfile(_optionsFilePath):
+        return None
+    try:
+        with open(_optionsFilePath, encoding='utf-8') as optionsFile:
+            return Options.from_json(optionsFile.read(), infer_missing=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        badPath = _optionsFilePath + '.bad'
+        _logger.warning(f'Could not read the options file {_optionsFilePath} ({error}); '
+                        f'starting as if there were none. The file is kept as {badPath}')
+        try:
+            shutil.copyfile(_optionsFilePath, badPath)
+        except OSError as copyError:
+            _logger.warning(f'Could not keep a copy of the options file: {copyError}')
+        return None
 
 
 def _followMovedSetup(options):
@@ -159,8 +249,7 @@ def _followMovedSetup(options):
     logger = initLogger('setup files')
     logger.info(f'Setup "{name}" is now "{found}" in the setup folder; using it')
     try:
-        with open(_optionsFilePath, 'w') as optionsFile:
-            optionsFile.write(moved.to_json(indent=4))
+        _writeOptionsFile(moved)
     except OSError as error:
         logger.warning(f'Could not record the new place of the setup in the options: {error}')
     return moved
@@ -188,8 +277,21 @@ def _writeOptions(options):
     global _options
 
     _options = options
-    with open(_optionsFilePath, 'w') as optionsFile:
-        optionsFile.write(_options.to_json(indent=4))
+    _writeOptionsFile(options)
+
+
+def _writeOptionsFile(options):
+    """ Write the options file, unless it already says the same -- it is
+    written at every start, and read by a second ImSwitch or the Config
+    Studio at any time, so it is replaced in one step, never emptied. """
+    text = options.to_json(indent=4)
+    try:
+        with open(_optionsFilePath, encoding='utf-8') as optionsFile:
+            if optionsFile.read() == text:
+                return
+    except (OSError, ValueError):
+        pass
+    setup_patch.writeTextAtomically(_optionsFilePath, text)
 
 
 def resolveSetupArgument(value):
