@@ -221,15 +221,21 @@ def metadata_tree_from_result(result: Any, *, limits: MetadataLimits = DEFAULT_L
         history = derive_history(graph)
         provenance: dict[str, Any] = {
             "steps": [
-                f"{step.get('operation', step.get('op', '?'))}: {step.get('plugin_id', '')}"
+                str(step.get("label") or step.get("operation") or step.get("op") or "?")
                 for step in history
             ],
             "history": history,
-            "graph": graph,
+            "graph": _graph_without_recording_metadata(graph),
         }
         children.append(MetadataNode(
             name="Provenance", kind=KIND_GROUP, path="/provenance",
-            children=tuple(_attribute_nodes(provenance, "/provenance", context, 1)),
+            # The recordings' metadata first: it is what the file of a
+            # moved or deleted recording can no longer show, and the tree's
+            # node budget must not be spent on the raw graph before it.
+            children=(
+                _recording_metadata_node(graph, context),
+                *_attribute_nodes(provenance, "/provenance", context, 1),
+            ),
         ))
         for node in graph.get("nodes", {}).values():
             source = node.get("source") if isinstance(node, dict) else None
@@ -239,6 +245,117 @@ def metadata_tree_from_result(result: Any, *, limits: MetadataLimits = DEFAULT_L
                 break
 
     return MetadataNode(name=name, kind=KIND_ROOT, path="", children=tuple(children))
+
+
+#: Where the recordings' metadata sits in a result's tree.
+RECORDING_METADATA_PATH = "/provenance/recording_metadata"
+
+RECORDING_METADATA_NOTE = (
+    "The metadata of the original recording(s) this result was made from, as "
+    "recorded when they were opened. It describes the raw data, not this result."
+)
+
+NOT_RECORDED_NOTE = (
+    "The recording's metadata was not recorded: this provenance was written "
+    "before ImSwitch kept it. Only the path and fingerprint are known."
+)
+
+
+def _graph_without_recording_metadata(graph: dict) -> dict:
+    """``graph`` for display, the source metadata replaced by a pointer.
+
+    The metadata is shown decoded under *Recording metadata*; its encoded
+    form in the graph would show the same values twice, as markers.
+    """
+    from imswitch.improcess.model.provenance import SOURCE_METADATA_KEYS
+
+    nodes = {}
+    for node_id, node in (graph.get("nodes") or {}).items():
+        description = node.get("source") if isinstance(node, dict) else None
+        if isinstance(description, dict) and any(key in description for key in SOURCE_METADATA_KEYS):
+            description = {
+                key: ("(see Recording metadata)" if key in SOURCE_METADATA_KEYS else value)
+                for key, value in description.items()
+            }
+            node = {**node, "source": description}
+        nodes[node_id] = node
+    return {**graph, "nodes": nodes}
+
+
+def _recording_metadata_node(graph: dict, context: "_WalkContext") -> MetadataNode:
+    """*Recording metadata*: one group per source recording, decoded."""
+    from imswitch.improcess.model.provenance import source_metadata, source_nodes
+
+    try:
+        recorded = source_metadata(graph)
+    except Exception as exc:
+        return _error_node("Could not read the recording metadata", exc, RECORDING_METADATA_PATH)
+    children: list[MetadataNode] = []
+    for node_id, description in source_nodes(graph):
+        label = _recording_label(description, node_id)
+        path = _join(RECORDING_METADATA_PATH, node_id)
+        if node_id in recorded:
+            children.append(_recording_node(label, recorded[node_id], path, context))
+        else:
+            children.append(MetadataNode(
+                name=label, kind=KIND_INFO, path=path, value=NOT_RECORDED_NOTE, detail="not recorded",
+            ))
+    for node_id, entry in recorded.items():
+        if entry.get("via"):
+            label = f"{_recording_label(entry, node_id)} (via {Path(str(entry['via'][-1])).name})"
+            children.append(_recording_node(label, entry, _join(RECORDING_METADATA_PATH, node_id), context))
+    if not children:
+        children.append(MetadataNode(
+            name="No source recording", kind=KIND_INFO, path=_join(RECORDING_METADATA_PATH, "!none"),
+            value="This result's provenance names no recording it was made from.",
+        ))
+    return MetadataNode(
+        name="Recording metadata", kind=KIND_GROUP, path=RECORDING_METADATA_PATH,
+        value=RECORDING_METADATA_NOTE, children=tuple(children),
+    )
+
+
+def _recording_label(description: dict, node_id: str) -> str:
+    path = description.get("path")
+    name = Path(str(path)).name if path else (description.get("name") or node_id)
+    dataset = description.get("dataset")
+    return f"{name} :: {dataset}" if dataset else str(name)
+
+
+def _recording_node(label: str, entry: dict, path: str, context: "_WalkContext") -> MetadataNode:
+    about: dict[str, Any] = {
+        "path": entry.get("path") or "",
+        "dataset": entry.get("dataset") or "",
+        "kind": entry.get("kind") or "",
+    }
+    if entry.get("via"):
+        about["via"] = " -> ".join(str(item) for item in entry["via"])
+    verified = entry.get("attrs_verified")
+    if verified is not None:
+        about["attributes match the recorded digest"] = bool(verified)
+    children = list(_attribute_nodes(about, path, context, 1))
+    sections = (
+        ("attrs", "Attributes"),
+        ("file_attrs", "File attributes"),
+        ("group_attrs", "Group attributes"),
+        ("lapse", "Time lapse"),
+        ("manifest_document", "Manifest"),
+    )
+    for key, name in sections:
+        value = entry.get(key)
+        if key != "attrs" and value is None:
+            continue
+        section_path = _join(path, key)
+        if isinstance(value, dict):
+            section_children = tuple(_attribute_nodes(value, section_path, context, 1))
+        else:
+            section_children = (_attribute_node(key, value, path, context, 2),)
+        children.append(MetadataNode(
+            name=name, kind=KIND_GROUP, path=section_path,
+            detail=f"{len(value)} entries" if isinstance(value, dict) else "",
+            children=section_children,
+        ))
+    return MetadataNode(name=label, kind=KIND_GROUP, path=path, children=tuple(children))
 
 
 def metadata_tree_to_dict(

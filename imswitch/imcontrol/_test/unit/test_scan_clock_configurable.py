@@ -32,8 +32,8 @@ def _manager(sampleRate, detectionRateHz=None, timerCounterChannel='Dev1/ctr2'):
         nidaq['detectionRateHz'] = detectionRateHz
     setup = SetupInfo.from_json(json.dumps({
         'detectors': {}, 'lasers': {}, 'positioners': {},
-        'scan': {'scanWidgetType': 'PointScan', 'scanDesigner': 'GalvoScanDesigner',
-                 'scanDesignerParams': {}, 'TTLCycleDesigner': 'PointScanTTLCycleDesigner',
+        'scan': {'scanWidgetType': 'Advanced', 'scanDesigner': 'GalvoScanDesigner',
+                 'scanDesignerParams': {}, 'TTLCycleDesigner': 'AdvancedScanTTLCycleDesigner',
                  'TTLCycleDesignerParams': {}, 'sampleRate': sampleRate},
         'nidaq': nidaq,
     }), infer_missing=True)
@@ -443,3 +443,45 @@ def test_the_timing_note_states_a_lag_the_two_clocks_play_differently(qtbot):
         assert 'phase delay plays' not in rig.widget.timingNoteLabel.text()
     finally:
         rig.close()
+
+
+def test_a_digital_output_that_follows_another_clock_needs_no_maximum_of_its_own():
+    """Seen at a rig (2026-11-30, a board without a digital timing engine):
+    every scan with a digital line was refused, because the digital output
+    task -- clocked by the analog output -- has no maximum sample clock rate
+    for the driver to report (status -200452). That is an answer, not a
+    missing one; the clock it follows is verified where it is made."""
+    class _DaqError(Exception):
+        error_code = -200452
+
+    class _NotApplicable:
+        @property
+        def samp_clk_max_rate(self):
+            raise _DaqError('Specified property is not supported by the device or is not '
+                            'applicable to the task.\nProperty: DAQmx_SampClk_MaxRate\n'
+                            '\nTask Name: ScanDOTask\n\nStatus Code: -200452')
+
+    class _Silent:
+        @property
+        def samp_clk_max_rate(self):
+            raise RuntimeError('the driver did not answer')
+
+    manager = _manager(100_000)
+    said = []
+    manager._NidaqManager__logger = SimpleNamespace(
+        info=lambda message: said.append(message), debug=lambda *a, **k: None)
+    for _scan in range(3):
+        manager._verifyTaskClock(SimpleNamespace(timing=_NotApplicable()), 'digital output',
+                                 1e5, generated=False)
+    assert len(said) == 1 and '\n' not in said[0]
+    assert 'status -200452' in said[0] and 'no sample clock of its own' in said[0]
+
+    # A task that makes its own clock must still report its maximum ...
+    with pytest.raises(Exception, match='Cannot verify the digital output task'):
+        manager._verifyTaskClock(SimpleNamespace(timing=_NotApplicable()), 'digital output',
+                                 1e5, generated=True)
+    # ... and a driver that does not answer at all still refuses the scan.
+    with pytest.raises(Exception, match='Cannot verify the digital output task'):
+        manager._verifyTaskClock(SimpleNamespace(timing=_Silent()), 'digital output',
+                                 1e5, generated=False)
+

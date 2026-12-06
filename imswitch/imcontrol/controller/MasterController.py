@@ -1,9 +1,10 @@
 from imswitch.imcommon.model import VFileItem, initLogger
 from imswitch.imcontrol.model import (
     DetectorsManager, FlipMirrorsManager, InstrumentsManager, LasersManager, MultiManager, NidaqManager, PositionersManager, RecordingManager, RS232sManager,
-    ScanManagerPointScan, ScanManagerBase, ScanManagerMoNaLISA, ScanManagerTriggerScope, StandManager,
+    ScanManagerBase, ScanManagerTriggerScope, StandManager,
     RotatorsManager, SLMsManager, ScanManagerAdvanced, ScanManagerExpert
 )
+from imswitch.imcontrol.model.SetupInfo import retiredScanWidgetTypeError
 from imswitch.imcontrol.model.managers.TriggerScopeManager import TriggerScopeManager
 from imswitch.imcontrol.model.scan_cloak import resolve_scan_info
 from imswitch.imcontrol.model.managers._scan_execution import (
@@ -27,6 +28,26 @@ class MasterController:
             # propagating the original startup error.
             self._cleanupAfterInitializationFailure()
             raise
+
+    def _attachMockLaserStates(self):
+        """Simulation only: detectors that image a virtual sample read the
+        lasers' set state (on/off, power) from what the laser controller
+        publishes as shared attributes, and each laser's configured range.
+        Read-only; detectors without a virtual sample ignore it, and no
+        hardware path changes."""
+        # Only a simulated NI-DAQ drives virtual samples; on hardware there is
+        # nothing to attach.
+        if getattr(self.nidaqManager, 'isSimulated', False) is not True:
+            return
+        attributes = getattr(self.__commChannel, 'sharedAttrs', None)
+        if attributes is None:
+            return
+        from imswitch.imcontrol.model.managers.detectors._mock_optics import LaserStates
+        states = LaserStates(attributes, self.lasersManager)
+        for _, detector in self.detectorsManager:
+            attach = getattr(detector, 'attachMockLaserStates', None)
+            if callable(attach):
+                attach(states)
 
     def _initialize(self, setupInfo, commChannel, moduleCommChannel):
         self.__logger = initLogger(self)
@@ -123,6 +144,7 @@ class MasterController:
 
         self.lasersManager = LasersManager(self.__setupInfo.lasers,
                                            **lowLevelManagers)
+        self._attachMockLaserStates()
         self.positionersManager = PositionersManager(self.__setupInfo.positioners,
                                                      **lowLevelManagers)
         self.rotatorsManager = RotatorsManager(self.__setupInfo.rotators,
@@ -180,19 +202,21 @@ class MasterController:
 
         # Generate scanManager type according to setupInfo
         if self.__setupInfo.scan:
+            retired = retiredScanWidgetTypeError(self.__setupInfo.scan.scanWidgetType)
+            if retired is not None:
+                raise retired
             # scanWidgetType is always the real scan backend.  A cloak only
             # changes the frontend selected by the main view/controller.
+            # A scan section that cannot be read stops startup, as a retired
+            # type does: returning here would skip the device supervisor and
+            # every manager -> commChannel connection below, leaving an
+            # application that starts but shows no frames.
             try:
                 scanType = resolve_scan_info(self.__setupInfo.scan).backend_type
             except ValueError as error:
-                self.__logger.error(str(error))
-                return
-            if scanType == "PointScan":
-                self.scanManager = ScanManagerPointScan(self.__setupInfo)
-            elif scanType == "Base":
+                raise ValueError(f'Setup file, scan section: {error}') from error
+            if scanType == "Base":
                 self.scanManager = ScanManagerBase(self.__setupInfo)
-            elif scanType == "MoNaLISA":
-                self.scanManager = ScanManagerMoNaLISA(self.__setupInfo)
             elif scanType == "Advanced":
                 self.scanManager = ScanManagerAdvanced(self.__setupInfo)
             elif scanType == "Expert":
@@ -201,12 +225,11 @@ class MasterController:
                 self.scanManager = ScanManagerTriggerScope(self.__setupInfo,
                                                            self.triggerScopeManager)
             else:
-                known = ["Base", "PointScan", "MoNaLISA", "Advanced", "Expert", "TriggerScope"]
-                self.__logger.error(
-                    'ScanWidgetType in SetupInfo["scan"] not recognized, choose one of the '
-                    f'following: {known}.'
+                known = ["Base", "Advanced", "Expert", "TriggerScope"]
+                raise ValueError(
+                    f'Setup file, scan section: scanWidgetType {scanType!r} is not '
+                    f'recognized; choose one of {known}.'
                 )
-                return
 
         # Read-only device inventory/status facade. It observes the managers
         # created above and deliberately performs no probing or lifecycle work.

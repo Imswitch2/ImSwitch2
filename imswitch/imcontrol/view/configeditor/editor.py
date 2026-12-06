@@ -5,7 +5,7 @@ Visual editor for ImSwitch JSON configuration files.
 
 Two ways in:
 
-* standalone --- ``python utility_scripts/imswitch_config_editor.py
+* standalone --- ``python scripts/utilities/imswitch_config_editor.py
   [/path/to/config/dir]``, which owns its own QApplication and dark theme;
 * embedded --- ``Hardware > Edit hardware configuration...`` in imcontrol, which
   opens :class:`MainWindow` as a window of the running application and leaves
@@ -25,8 +25,9 @@ import shutil
 import sys
 from pathlib import Path, PurePosixPath
 import glob
-from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint
+from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QPalette, QColor
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialogButtonBox,
@@ -34,7 +35,7 @@ from PyQt5.QtWidgets import (
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSplitter, QStatusBar, QTabWidget, QToolBar, QHeaderView,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAction,
-    QDialog, QTextEdit, QLayout, QLayoutItem, QStyle,
+    QDialog, QTextEdit, QLayout, QLayoutItem,
 )
 
 # Try to import the manager catalog (Phase 1: registry-backed discovery)
@@ -275,7 +276,7 @@ def _discover_managers() -> dict:
     base_managers = {
         "DetectorManager", "LaserManager", "PositionerManager", "RotatorManager",
         "FlipMirrorManager", "PulseGeneratorManager", "StandManager",
-        "RS232Manager", "SLMManager"
+        "RS232Manager"
     }
 
     for cat, (_, dir_name) in _CATEGORY_REGISTRY.items():
@@ -334,6 +335,7 @@ def _load_section_schemas() -> dict:
 #: ``test_config_editor_plugin_fallback.py`` fails when they drift apart.
 IMPROCESS_RECONSTRUCTOR_FALLBACK = [
     "beadrec",
+    "linestep-sum",
     "monalisa",
     "monalisa-lattice",
     "monalisa-legacy",
@@ -348,6 +350,8 @@ IMPROCESS_RECONSTRUCTOR_FALLBACK = [
 ]
 
 IMPROCESS_PROCESSOR_FALLBACK = [
+    "axis-swap",
+    "bead-fwhm",
     "channel-merge",
     "channel-split",
     "colocalization",
@@ -364,10 +368,12 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "math",
     "multicolor-apply",
     "multicolor-registration",
+    "pick",
     "projection",
     "psf-bead-select",
     "psf-resolution",
     "python",
+    "regionprops",
     "resize",
     "segmentation",
     "smlm-drift",
@@ -375,11 +381,14 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "smlm-filter",
     "smlm-group",
     "smlm-render",
+    "spot-count",
     "stack-combine",
     "stack-split",
     "stack-subset",
     "subtract-background",
     "table-to-localizations",
+    "threshold",
+    "tile-spots",
     "transform",
 ]
 
@@ -781,11 +790,33 @@ def _schema_for_manager(manager_name: str) -> dict:
     json_schema = _plugin_schema_for_manager(manager_name)
 
     if _schema_module is not None:
-        return _schema_module.materialize_device_schema(
+        schema = _schema_module.materialize_device_schema(
             template=template, json_schema=json_schema,
             kind_schema=_kind_schema_for_manager(manager_name),
         )
+        if _get_category_for_manager(manager_name) == "detectors":
+            _offer_colormaps(schema)
+        return schema
     return copy.deepcopy(template) if template else {}
+
+
+def _offer_colormaps(schema: dict) -> None:
+    """Make a detector's ``colormap`` a drop-down of the colormaps ImSwitch offers.
+
+    The empty choice is ``null`` (the default, ``grayclip``). The list is
+    plain names from ``imcommon``: reading it must not import napari. A value
+    a file holds that is not in the list stays selectable, so opening and
+    saving never changes it.
+    """
+    from imswitch.imcommon.model.colormaps import COLORMAP_NAMES, DEFAULT_LIVE_COLORMAP
+
+    for field in schema.get("top", []):
+        if field.get("key") == "colormap":
+            field["type"] = "select"
+            field["opts"] = [None, *COLORMAP_NAMES]
+            field["option_labels"] = {"None": f"default ({DEFAULT_LIVE_COLORMAP})"}
+            field["default"] = None
+            field["nullable"] = True
 
 
 def _kind_schema_for_category(category: str | None) -> dict | None:
@@ -1013,17 +1044,17 @@ def get_themed_colors(is_dark: bool):
     """Return dict of colors appropriate for current theme."""
     if is_dark:
         return {
-            'card_bg': '#2B2B2B',
-            'card_bg_selected': '#1E3A52',
-            'card_bg_hover': '#3C3F41',
-            'card_border': '#3C3F41',
-            'header_bg': '#252525',
-            'extras_bar_bg': '#1E1E1E',
-            'extras_bar_border': '#3C3F41',
-            'chip_bg': '#3C3F41',
-            'chip_border': '#555555',
-            'button_bg': '#3C3F41',
-            'button_bg_hover': '#4C5F6B',
+            'card_bg': '#0B1929',
+            'card_bg_selected': '#284960',
+            'card_bg_hover': '#2B4458',
+            'card_border': '#2B4458',
+            'header_bg': '#11263B',
+            'extras_bar_bg': '#0D2031',
+            'extras_bar_border': '#2B4458',
+            'chip_bg': '#2B4458',
+            'chip_border': '#49647A',
+            'button_bg': '#2B4458',
+            'button_bg_hover': '#375B79',
         }
     else:
         return {
@@ -1501,7 +1532,7 @@ class DeviceCanvas(QScrollArea):
         hlay.addStretch()
 
         if category_schema:
-            settings_btn = QPushButton("⚙ Settings")
+            settings_btn = QPushButton("⚙ Settings", icon=instrumentIcon('settings'))
             settings_btn.setFixedHeight(22)
             settings_btn.setStyleSheet("font-size:8pt; padding:0 7px;")
             settings_btn.setToolTip(
@@ -1512,7 +1543,7 @@ class DeviceCanvas(QScrollArea):
             )
             hlay.addWidget(settings_btn)
 
-        add_btn = QPushButton("＋ Add")
+        add_btn = QPushButton("＋ Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(22)
         add_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1735,13 +1766,13 @@ class ConfigPane(QWidget):
         self._state_lbl.setStyleSheet("font-size:8pt;")
         hl.addWidget(self._state_lbl)
 
-        self._paste_btn = QPushButton("Paste")
+        self._paste_btn = QPushButton("Paste", icon=instrumentIcon('paste'))
         self._paste_btn.setFixedHeight(22)
         self._paste_btn.setToolTip("Paste the copied device into this config")
         self._paste_btn.clicked.connect(self.sig_paste_requested.emit)
         hl.addWidget(self._paste_btn)
 
-        self._save_btn = QPushButton("Save")
+        self._save_btn = QPushButton("Save", icon=instrumentIcon('save'))
         self._save_btn.setFixedHeight(22)
         self._save_btn.clicked.connect(self.sig_save_requested.emit)
         hl.addWidget(self._save_btn)
@@ -2207,8 +2238,13 @@ class PropertyEditor(QWidget):
     sig_modified = pyqtSignal()               # any change to config settings (widgets, sections)
     sig_show_config = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_identity_provider = runtime_identity_provider
+        self._identity_panel = None
+        self._identity_timer = QTimer(self)
+        self._identity_timer.setInterval(750)
+        self._identity_timer.timeout.connect(self._refresh_detected_identity)
         self.setMinimumWidth(320)
         self._cat = ""
         self._name = ""
@@ -2240,12 +2276,12 @@ class PropertyEditor(QWidget):
         self._name_lbl.setFont(bold)
         row1.addWidget(self._name_lbl)
         row1.addStretch()
-        self._rename_btn = QPushButton("Rename…")
+        self._rename_btn = QPushButton("Rename…", icon=instrumentIcon('edit'))
         self._rename_btn.setFixedHeight(22)
         self._rename_btn.setStyleSheet("font-size:8pt;")
         self._rename_btn.clicked.connect(self._do_rename)
         row1.addWidget(self._rename_btn)
-        self._close_device_btn = QPushButton("Config Settings")
+        self._close_device_btn = QPushButton("Config Settings", icon=instrumentIcon('settings'))
         self._close_device_btn.setFixedHeight(22)
         self._close_device_btn.setStyleSheet("font-size:8pt;")
         self._close_device_btn.setToolTip("Close device details and return to general config settings")
@@ -2290,13 +2326,13 @@ class PropertyEditor(QWidget):
         self._add_row_widget = QWidget(self)
         add_row = QHBoxLayout(self._add_row_widget)
         add_row.setContentsMargins(0, 0, 0, 0)
-        self._add_top_btn = QPushButton("⊕ Add field")
+        self._add_top_btn = QPushButton("⊕ Add field", icon=instrumentIcon('add'))
         self._add_top_btn.setFixedHeight(22)
         self._add_top_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
         self._add_top_btn.setToolTip("Add an arbitrary top-level field to this device")
         self._add_top_btn.clicked.connect(lambda: self._add_custom_field("top"))
         add_row.addWidget(self._add_top_btn)
-        self._add_prop_btn = QPushButton("⊕ Add property")
+        self._add_prop_btn = QPushButton("⊕ Add property", icon=instrumentIcon('add'))
         self._add_prop_btn.setFixedHeight(22)
         self._add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
         self._add_prop_btn.setToolTip("Add an arbitrary field inside managerProperties")
@@ -2305,7 +2341,7 @@ class PropertyEditor(QWidget):
         outer.addWidget(self._add_row_widget)
 
         # ── Apply button (for device view) ──
-        self._apply_btn = QPushButton("Apply Changes")
+        self._apply_btn = QPushButton("Apply Changes", icon=instrumentIcon('apply'))
         self._apply_btn.setStyleSheet("""
             QPushButton {
                 background:#3A7FC1; color:white; border-radius:4px;
@@ -2363,7 +2399,7 @@ class PropertyEditor(QWidget):
         w_lay.addWidget(self._widgets_inner)
 
         # Edit widgets button
-        edit_w_btn = QPushButton("Edit Widgets…")
+        edit_w_btn = QPushButton("Edit Widgets…", icon=instrumentIcon('edit'))
         edit_w_btn.setFixedHeight(26)
         edit_w_btn.setToolTip("Choose which widgets are available")
         edit_w_btn.setStyleSheet(
@@ -2432,6 +2468,8 @@ class PropertyEditor(QWidget):
 
     def _show_config_view(self):
         """Switch to Config Settings view (hide device form)."""
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._name_lbl.setText("Config Settings")
         self._hdr.setVisible(True)
         self._rename_btn.setVisible(False)
@@ -2511,6 +2549,7 @@ class PropertyEditor(QWidget):
         is_custom = new_mgr == "__custom__"
         self._custom_mgr_edit.setVisible(is_custom)
         if is_custom:
+            self._refresh_detected_identity()
             return  # user types the manager name; rebuild happens on Apply
         if new_mgr and new_mgr != self._device.get("managerName"):
             default = _build_default_device(new_mgr)
@@ -2519,6 +2558,8 @@ class PropertyEditor(QWidget):
             self._rebuild_form()
 
     def _rebuild_form(self):
+        self._identity_timer.stop()
+        self._identity_panel = None
         self._tabs.clear()
         self._field_widgets.clear()
         # What the file had, so Apply can leave alone what it did not have:
@@ -2599,6 +2640,9 @@ class PropertyEditor(QWidget):
                 form.addRow(row_label, fw)
                 self._field_widgets[(section, f["key"])] = fw
 
+            if (grp == "Basic" and mgr == "HamamatsuManager"
+                    and self._cat == "detectors" and self._runtime_identity_provider is not None):
+                self._add_detected_identity_row(form)
             scroll.setWidget(inner)
             self._tabs.addTab(scroll, grp)
 
@@ -2628,6 +2672,88 @@ class PropertyEditor(QWidget):
             _make_raw_tab(unknown_props, "raw_prop", "Properties")
         if unknown_top:
             _make_raw_tab(unknown_top, "raw", "Other")
+
+    def _add_detected_identity_row(self, form):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 4, 0, 4)
+        self._identity_label = QLabel()
+        self._identity_label.setTextFormat(Qt.PlainText)
+        self._identity_label.setWordWrap(True)
+        layout.addWidget(self._identity_label)
+        self._identity_import_btn = QPushButton("Use detected identity")
+        self._identity_import_btn.setToolTip(
+            "Populate the model and serial number from the connected camera. "
+            "Review, Apply Changes and Save as usual; the index is retained."
+        )
+        self._identity_import_btn.clicked.connect(self._import_detected_identity)
+        layout.addWidget(self._identity_import_btn)
+        form.addRow(panel)
+        self._identity_panel = panel
+        for key in ("cameraModel", "cameraSerialNumber", "cameraListIndex"):
+            field = self._field_widgets.get(("props", key))
+            if field is not None:
+                field.sig_edited.connect(self._refresh_detected_identity)
+        self._refresh_detected_identity()
+        # Refresh cached data only, never query hardware. The action also
+        # rechecks synchronously before importing, including after confirmation.
+        self._identity_timer.start()
+
+    def _detected_identity_and_updates(self):
+        if (self._identity_panel is None or self._runtime_identity_provider is None
+                or self._mgr_combo.currentData() != "HamamatsuManager"):
+            return None, {}
+        index = self._field_widgets.get(("props", "cameraListIndex"))
+        if index is not None and str(index.get_value()).strip().lower().startswith("mock"):
+            return None, {}
+        model = self._field_widgets.get(("props", "cameraModel"))
+        serial = self._field_widgets.get(("props", "cameraSerialNumber"))
+        if model is None or serial is None or not self._enabled:
+            return None, {}
+        identity = self._runtime_identity_provider(self._cat, self._name, self._setup)
+        if identity is None:
+            return None, {}
+        return identity, identity.config_updates(model.get_value(), serial.get_value())
+
+    def _refresh_detected_identity(self):
+        if self._identity_panel is None:
+            return
+        identity, updates = self._detected_identity_and_updates()
+        self._identity_panel.setVisible(identity is not None)
+        self._identity_import_btn.setEnabled(bool(updates))
+        if identity is not None:
+            serial = identity.serial_number or "Unavailable (not confirmed by DCAM)"
+            self._identity_label.setText(
+                f"Detected model: {identity.model or 'Unavailable'}\n"
+                f"Detected serial number: {serial}"
+            )
+
+    def _import_detected_identity(self):
+        identity, updates = self._detected_identity_and_updates()
+        if not updates:
+            self._refresh_detected_identity()
+            return
+        replacements = []
+        for key, value in updates.items():
+            old = self._field_widgets[("props", key)].get_value()
+            if old is not None and str(old).strip():
+                replacements.append(f"{key}: {old!r} → {value!r}")
+        if replacements:
+            answer = QMessageBox.question(
+                self, "Replace configured camera identity?",
+                "The currently connected camera differs from the entered identity. "
+                "Only proceed if this is the intended physical camera.\n\n"
+                + "\n".join(replacements),
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        if self._detected_identity_and_updates() != (identity, updates):
+            self._refresh_detected_identity()
+            return
+        for key, value in updates.items():
+            self._field_widgets[("props", key)].set_imported_text(value)
+        self._refresh_detected_identity()
 
     def _collect_unknown(self, schema: dict):
         """Return (unknown_props dict, unknown_top dict) — fields not covered by schema."""
@@ -2775,6 +2901,13 @@ class PropertyEditor(QWidget):
 
         # Validate required fields
         warnings = []
+        manager_schema = _plugin_schema_for_manager(mgr) or {}
+        if mgr == "HamamatsuManager" and manager_schema.get("anyOf"):
+            if not any(v is not None and str(v).strip() for v in (
+                props.get("cameraListIndex"), props.get("cameraModel"),
+                props.get("cameraSerialNumber"),
+            )):
+                warnings.append("⚠  Required: at least one of Camera List Index, Camera Model or Camera Serial Number")
         for f in schema.get("top", []) + schema.get("props", []):
             if f["req"]:
                 v = new_device.get(f["key"]) if f in schema.get("top", []) else props.get(f["key"])
@@ -2875,7 +3008,7 @@ class PropertyEditor(QWidget):
         # sign rendered like a small down-arrow with some platform fonts, which
         # made this destructive action unnecessarily ambiguous.
         del_btn = QPushButton()
-        del_btn.setIcon(self.style().standardIcon(QStyle.SP_TitleBarCloseButton))
+        del_btn.setIcon(instrumentIcon('cancel'))
         del_btn.setIconSize(QSize(10, 10))
         del_btn.setFixedSize(18, 18)
         del_btn.setToolTip(f"Remove widget '{name}'")
@@ -2995,7 +3128,7 @@ class PropertyEditor(QWidget):
 
         unconfigured = [k for k in sorted(SECTION_SCHEMAS.keys()) if k not in configured]
         if unconfigured:
-            add_sys_btn = QPushButton("＋ Add System Section…")
+            add_sys_btn = QPushButton("＋ Add System Section…", icon=instrumentIcon('add'))
             add_sys_btn.setFixedHeight(26)
             add_sys_btn.setStyleSheet(
                 f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3025,7 +3158,7 @@ class PropertyEditor(QWidget):
             self._sections_lay.addWidget(btn)
 
         # Always show ＋ Add custom for free-form keys
-        add_extra_btn = QPushButton("＋ Add Custom Section…")
+        add_extra_btn = QPushButton("＋ Add Custom Section…", icon=instrumentIcon('add'))
         add_extra_btn.setFixedHeight(26)
         add_extra_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid "
@@ -3068,7 +3201,7 @@ class PropertyEditor(QWidget):
 
         # All rows here are present (the System group only shows configured
         # sections now); ＋ Add is handled by the picker below.
-        edit_btn = QPushButton("Edit…")
+        edit_btn = QPushButton("Edit…", icon=instrumentIcon('edit'))
         edit_btn.setFixedHeight(22)
         edit_btn.setStyleSheet(
             f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid {colors['chip_border']}; "
@@ -3246,9 +3379,9 @@ class JsonEditorDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
+        ok_btn = QPushButton("Apply", icon=instrumentIcon('apply'))
         ok_btn.setDefault(True)
         ok_btn.setStyleSheet(
             "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"
@@ -3362,11 +3495,12 @@ def _load_widget_registry() -> dict:
         "BFTimelapse": "Analysis",
         # Advanced
         "SLMs": "Advanced",
-        "SLM": "Advanced",          # Docstring uses SLM (singular)
         "EtSTED": "Advanced",
         "EtMonalisa": "Advanced",
         "Tiling": "Advanced",
+        "Timelapse": "Advanced",
         "Watcher": "Advanced",
+        "ScriptRunner": "Advanced",
     }
 
     # ── Source 1: hardcoded baseline (always present) ──
@@ -3404,12 +3538,13 @@ def _load_widget_registry() -> dict:
             ("BFTimelapse",    "Brightfield timelapse"),
         ],
         "Advanced": [
-            ("SLM",        "SLM control (single)"),
             ("SLMs",       "SLM control (multi)"),
             ("EtSTED",     "EtSTED widget"),
             ("EtMonalisa", "EtMonalisa widget"),
             ("Tiling",     "Spiral tiling scan"),
+            ("Timelapse",  "Timelapse of camera frames, scans or tilings"),
             ("Watcher",    "File watcher"),
+            ("ScriptRunner", "Run a script with inputs"),
         ],
     }
 
@@ -3526,7 +3661,7 @@ class SectionPickerDialog(QDialog):
 
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
         btns.addWidget(cancel_btn)
         lay.addLayout(btns)
@@ -3607,7 +3742,7 @@ class WidgetPickerDialog(QDialog):
         self._custom_entry.setPlaceholderText("e.g. MyExperimental")
         self._custom_entry.returnPressed.connect(self._add_custom_from_entry)
         entry_row.addWidget(self._custom_entry, 1)
-        add_btn = QPushButton("Add")
+        add_btn = QPushButton("Add", icon=instrumentIcon('add'))
         add_btn.setFixedHeight(24)
         add_btn.clicked.connect(self._add_custom_from_entry)
         entry_row.addWidget(add_btn)
@@ -3899,7 +4034,7 @@ class LeftPanel(QWidget):
         config_hdr.addWidget(hdr)
         config_hdr.addStretch()
 
-        open_btn = QPushButton("Folder…")
+        open_btn = QPushButton("Folder…", icon=instrumentIcon('open-folder'))
         open_btn.setFixedHeight(22)
         open_btn.setToolTip(
             "Browse another folder of setup JSON files. ImSwitch keeps taking its "
@@ -3908,7 +4043,7 @@ class LeftPanel(QWidget):
         open_btn.clicked.connect(self._open_folder)
         config_hdr.addWidget(open_btn)
 
-        reload_btn = QPushButton("Reload")
+        reload_btn = QPushButton("Reload", icon=instrumentIcon('refresh'))
         reload_btn.setFixedHeight(22)
         reload_btn.setToolTip("Reload JSON configs from the currently selected folder")
         reload_btn.clicked.connect(self.reload_folder)
@@ -3944,22 +4079,22 @@ class LeftPanel(QWidget):
         config_actions_lay.setContentsMargins(0, 0, 0, 0)
         config_actions_lay.setSpacing(3)
 
-        self._new_config_btn = QPushButton("New")
+        self._new_config_btn = QPushButton("New", icon=instrumentIcon('add'))
         self._new_config_btn.setToolTip("Create a new unsaved configuration (Ctrl+N)")
         self._new_config_btn.clicked.connect(self.sig_config_new.emit)
         config_actions_lay.addWidget(self._new_config_btn)
 
-        self._duplicate_config_btn = QPushButton("Duplicate")
+        self._duplicate_config_btn = QPushButton("Duplicate", icon=instrumentIcon('duplicate'))
         self._duplicate_config_btn.setToolTip("Duplicate the selected config (Ctrl+D)")
         self._duplicate_config_btn.clicked.connect(self._request_duplicate)
         config_actions_lay.addWidget(self._duplicate_config_btn)
 
-        self._rename_config_btn = QPushButton("Rename")
+        self._rename_config_btn = QPushButton("Rename", icon=instrumentIcon('edit'))
         self._rename_config_btn.setToolTip("Rename the selected config (F2)")
         self._rename_config_btn.clicked.connect(self._request_rename)
         config_actions_lay.addWidget(self._rename_config_btn)
 
-        self._delete_config_btn = QPushButton("Delete")
+        self._delete_config_btn = QPushButton("Delete", icon=instrumentIcon('trash'))
         self._delete_config_btn.setToolTip("Delete the selected config (Delete)")
         self._delete_config_btn.clicked.connect(self._request_delete)
         config_actions_lay.addWidget(self._delete_config_btn)
@@ -3976,7 +4111,7 @@ class LeftPanel(QWidget):
         self._install_file_list_shortcut("F2", self._request_rename)
         self._install_file_list_shortcut("Delete", self._request_delete)
 
-        show_tmpl_btn = QPushButton("Device Templates…")
+        show_tmpl_btn = QPushButton("Device Templates…", icon=instrumentIcon('settings'))
         show_tmpl_btn.setToolTip(
             "Show built-in and saved device templates. Templates add devices; "
             "they do not replace the current config."
@@ -3997,14 +4132,14 @@ class LeftPanel(QWidget):
         tmpl_lbl.setTextFormat(Qt.RichText)
         tmpl_hdr.addWidget(tmpl_lbl)
         tmpl_hdr.addStretch()
-        new_cat_btn = QPushButton("＋ Category")
+        new_cat_btn = QPushButton("＋ Category", icon=instrumentIcon('add'))
         new_cat_btn.setFixedHeight(20)
         new_cat_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         new_cat_btn.setToolTip("Create a new user template category")
         new_cat_btn.clicked.connect(self._new_user_category)
         tmpl_hdr.addWidget(new_cat_btn)
 
-        hide_tmpl_btn = QPushButton("Hide Templates")
+        hide_tmpl_btn = QPushButton("Hide Templates", icon=instrumentIcon('hide'))
         hide_tmpl_btn.setFixedHeight(20)
         hide_tmpl_btn.setStyleSheet("font-size:8pt; padding:0 4px;")
         hide_tmpl_btn.clicked.connect(self._hide_templates)
@@ -4195,7 +4330,7 @@ class LeftPanel(QWidget):
             parent = self._folder_item(folders, relative.parent)
             item = QTreeWidgetItem([relative.name])
             item.setFlags(Qt.ItemIsEnabled)
-            item.setIcon(0, self.style().standardIcon(QStyle.SP_DirIcon))
+            item.setIcon(0, instrumentIcon('open-folder'))
             item.setToolTip(0, key)
             if parent is None:
                 self._file_list.addTopLevelItem(item)
@@ -4614,9 +4749,17 @@ class MainWindow(QMainWindow):
     #: what the session wrote; a standalone run has nothing connected.
     sig_closed = pyqtSignal()
 
-    def __init__(self, start_folder: str = "", parent=None):
+    def __init__(self, start_folder: str = "", parent=None, *,
+                 runtime_setup_path=None, runtime_identity_provider=None):
         super().__init__(parent)
+        self._runtime_setup_path = self._resolved_path(runtime_setup_path) if runtime_setup_path else None
+        self._runtime_identity_provider = runtime_identity_provider
+        self._runtime_documents = {}
+        # A name reused after a structural edit is not proof of physical identity.
+        self._runtime_invalid_names = set()
         self.setWindowTitle("ImSwitch Config Studio")
+        from imswitch.imcommon.view.guitools.stylesheet import configEditorIcon
+        self.setWindowIcon(configEditorIcon())
         self.resize(1280, 780)
         self._data: dict = {}
         self._path: str = ""
@@ -4754,7 +4897,7 @@ class MainWindow(QMainWindow):
         self._editing_lbl.setStyleSheet("font-size:10pt;")
         editing_row.addWidget(self._editing_lbl)
 
-        self._reset_editing_btn = QPushButton("Reset")
+        self._reset_editing_btn = QPushButton("Reset", icon=instrumentIcon('reset'))
         self._reset_editing_btn.setFixedHeight(22)
         self._reset_editing_btn.setStyleSheet(
             "QPushButton { color:#D98C2B; border:1px solid #D98C2B; "
@@ -4768,7 +4911,7 @@ class MainWindow(QMainWindow):
         self._reset_editing_btn.clicked.connect(self._reset_editing_config)
         editing_row.addWidget(self._reset_editing_btn)
 
-        self._set_active_btn = QPushButton("Set as Active")
+        self._set_active_btn = QPushButton("Set as Active", icon=instrumentIcon('settings'))
         self._set_active_btn.setFixedHeight(22)
         self._set_active_btn.setToolTip(
             "Make the config currently being edited the active ImSwitch setup"
@@ -4786,7 +4929,7 @@ class MainWindow(QMainWindow):
         self._active_lbl.setStyleSheet("font-size:8pt;")
         active_row.addWidget(self._active_lbl)
 
-        self._select_active_btn = QPushButton("Select")
+        self._select_active_btn = QPushButton("Select", icon=instrumentIcon('apply'))
         self._select_active_btn.setFixedHeight(22)
         self._select_active_btn.setToolTip(
             "Open the active ImSwitch config in the editor"
@@ -4830,12 +4973,12 @@ class MainWindow(QMainWindow):
         view_bar_lay.setContentsMargins(8, 4, 8, 4)
         view_bar_lay.setSpacing(4)
         view_bar_lay.addWidget(QLabel("<b>Compare view:</b>"))
-        self._cards_view_btn = QPushButton("Cards")
+        self._cards_view_btn = QPushButton("Cards", icon=instrumentIcon('tiles'))
         self._cards_view_btn.setCheckable(True)
         self._cards_view_btn.setFixedHeight(23)
         self._cards_view_btn.clicked.connect(lambda: self._set_compare_view("cards"))
         view_bar_lay.addWidget(self._cards_view_btn)
-        self._summary_view_btn = QPushButton("Summary")
+        self._summary_view_btn = QPushButton("Summary", icon=instrumentIcon('results-table'))
         self._summary_view_btn.setCheckable(True)
         self._summary_view_btn.setFixedHeight(23)
         self._summary_view_btn.clicked.connect(lambda: self._set_compare_view("summary"))
@@ -4894,7 +5037,9 @@ class MainWindow(QMainWindow):
         self._editor_source_lbl.setStyleSheet("padding:5px 8px; font-size:8pt;")
         self._editor_source_lbl.setVisible(False)
         editor_lay.addWidget(self._editor_source_lbl)
-        self._editor = PropertyEditor()
+        self._editor = PropertyEditor(runtime_identity_provider=(
+            self._runtime_identity_for_device if self._runtime_identity_provider is not None else None
+        ))
         self._editor.sig_apply.connect(self._on_editor_apply)
         self._editor.sig_rename.connect(self._on_device_rename)
         self._editor.sig_enabled_changed.connect(self._on_device_enabled_changed)
@@ -4953,6 +5098,32 @@ class MainWindow(QMainWindow):
 
     def _pane_path(self, pane: str) -> str:
         return self._compare_path if pane == "compare" else self._path
+
+    def _is_running_setup(self, path):
+        return bool(path and self._runtime_setup_path
+                    and self._resolved_path(path) == self._runtime_setup_path)
+
+    def _remember_runtime_document(self, pane):
+        self._runtime_documents.pop(pane, None)
+        if self._is_running_setup(self._pane_path(pane)):
+            self._runtime_documents[pane] = self._pane_data(pane)
+
+    def _invalidate_runtime_device(self, pane, cat, *names):
+        if cat == "detectors" and self._is_running_setup(self._pane_path(pane)):
+            self._runtime_invalid_names.update(names)
+
+    def _runtime_identity_for_device(self, cat, name, setup):
+        pane = self._editor_pane
+        if (cat != "detectors" or name in self._runtime_invalid_names
+                or self._runtime_identity_provider is None
+                or not self._is_running_setup(self._pane_path(pane))
+                or self._runtime_documents.get(pane) is not setup
+                or self._pane_data(pane) is not setup):
+            return None
+        device, enabled = _locate_device(setup, cat, name)
+        if not enabled or not device or device.get("managerName") != "HamamatsuManager":
+            return None
+        return self._runtime_identity_provider(name)
 
     def _pane_name(self, pane: str) -> str:
         path = self._pane_path(pane)
@@ -5181,6 +5352,7 @@ class MainWindow(QMainWindow):
                 else:
                     with open(self._compare_path, encoding="utf-8") as fh:
                         self._compare_data = json.load(fh)
+                self._remember_runtime_document("compare")
                 self._refresh_comparison_view()
         except Exception:
             self._compare_data = {}
@@ -5218,6 +5390,7 @@ class MainWindow(QMainWindow):
 
         self._compare_data = data
         self._compare_path = path
+        self._remember_runtime_document("compare")
         self._compare_modified = False
         self._compare_pane.set_selected_path(path)
         self._compare_summary.set_selected_path(path)
@@ -5301,6 +5474,7 @@ class MainWindow(QMainWindow):
                 with open(path, encoding="utf-8") as fh:
                     self._data = json.load(fh)
             self._path = path
+            self._remember_runtime_document("primary")
             self._left.show_folder_of(path)
             self._set_modified(False)
             self._left.select_config_path(path)
@@ -5451,6 +5625,9 @@ class MainWindow(QMainWindow):
                 except Exception:
                     target.rename(source)
                     raise
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             if was_current:
                 self._path = str(target)
             if was_compare:
@@ -5505,6 +5682,9 @@ class MainWindow(QMainWindow):
 
         try:
             source.unlink()
+            if self._is_running_setup(str(source)):
+                self._runtime_documents.clear()
+                self._runtime_setup_path = None
             self._saved_files.discard(self._resolved_path(source))
             if is_compare:
                 self._compare_path = ""
@@ -5581,6 +5761,9 @@ class MainWindow(QMainWindow):
                     del data_to_write["others"]
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(data_to_write, fh, indent=2, ensure_ascii=False)
+            if (state.get("_runtime_setup_path") and self._is_running_setup(path)
+                    and self._runtime_documents.get("primary") is not self._data):
+                self._runtime_invalid_names.update(self._data.get("detectors", {}))
             self._path = path
             # Save As may move the editor to a different setup folder. Refresh
             # that list so the newly written file and its EDITING marker appear
@@ -5680,9 +5863,11 @@ class MainWindow(QMainWindow):
     def _on_editor_apply(self, cat: str, name: str, new_device: dict):
         pane = self._editor_pane if self._compare_mode else "primary"
         data = self._pane_data(pane)
-        _, enabled = _locate_device(data, cat, name)
+        old_device, enabled = _locate_device(data, cat, name)
         if enabled is None:
             enabled = True
+        if not old_device or old_device.get("managerName") != new_device.get("managerName"):
+            self._invalidate_runtime_device(pane, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = new_device
         self._mark_pane_modified(pane)
@@ -5706,6 +5891,7 @@ class MainWindow(QMainWindow):
             return
         section = _device_section(data, cat, enabled=enabled)
         section[new_name] = section.pop(old_name)
+        self._invalidate_runtime_device(pane, cat, old_name, new_name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, new_name)
@@ -5796,6 +5982,7 @@ class MainWindow(QMainWindow):
             QMessageBox.Yes | QMessageBox.No,
         )
         if r == QMessageBox.Yes:
+            self._invalidate_runtime_device(pane, cat, name)
             _remove_device(data, cat, name)
             self._mark_pane_modified(pane)
             self._refresh_pane(pane)
@@ -5832,6 +6019,7 @@ class MainWindow(QMainWindow):
             base = f"{name_signal}_copy{i}"
             i += 1
         section[base] = copy.deepcopy(original)
+        self._invalidate_runtime_device(pane, cat_signal, base)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat_signal, base)
@@ -5887,6 +6075,7 @@ class MainWindow(QMainWindow):
             _remove_device(data, cat, name)
         section = _device_section(data, cat, enabled=enabled, create=True)
         section[name] = copy.deepcopy(device)
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._validate_pane(pane)
@@ -5926,6 +6115,7 @@ class MainWindow(QMainWindow):
                 i += 1
             name = f"{base}_{i}"
         active[name] = device
+        self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, name)
@@ -6349,85 +6539,85 @@ class MainWindow(QMainWindow):
 def _dark_palette(palette):
     """Return ``palette`` with the editor's dark colours set."""
     # Set dark palette colors
-    palette.setColor(QPalette.Window, QColor("#2B2B2B"))
-    palette.setColor(QPalette.Base, QColor("#1E1E1E"))
-    palette.setColor(QPalette.AlternateBase, QColor("#252525"))
-    palette.setColor(QPalette.Text, QColor("#E0E0E0"))
-    palette.setColor(QPalette.WindowText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.ButtonText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.Button, QColor("#3C3F41"))
-    palette.setColor(QPalette.Highlight, QColor("#2979C0"))
+    palette.setColor(QPalette.Window, QColor("#0B1929"))
+    palette.setColor(QPalette.Base, QColor("#0D2031"))
+    palette.setColor(QPalette.AlternateBase, QColor("#11263B"))
+    palette.setColor(QPalette.Text, QColor("#EEECE5"))
+    palette.setColor(QPalette.WindowText, QColor("#EEECE5"))
+    palette.setColor(QPalette.ButtonText, QColor("#EEECE5"))
+    palette.setColor(QPalette.Button, QColor("#2B4458"))
+    palette.setColor(QPalette.Highlight, QColor("#375B79"))
     palette.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
-    palette.setColor(QPalette.ToolTipBase, QColor("#2B2B2B"))
-    palette.setColor(QPalette.ToolTipText, QColor("#E0E0E0"))
-    palette.setColor(QPalette.Link, QColor("#2979C0"))
-    palette.setColor(QPalette.BrightText, QColor("#FF5555"))
+    palette.setColor(QPalette.ToolTipBase, QColor("#0B1929"))
+    palette.setColor(QPalette.ToolTipText, QColor("#EEECE5"))
+    palette.setColor(QPalette.Link, QColor("#375B79"))
+    palette.setColor(QPalette.BrightText, QColor("#E596A9"))
     # Disabled text
-    palette.setColor(QPalette.Disabled, QPalette.Text, QColor("#707070"))
-    palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#707070"))
-    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#707070"))
+    palette.setColor(QPalette.Disabled, QPalette.Text, QColor("#8497A6"))
+    palette.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#8497A6"))
+    palette.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#8497A6"))
     return palette
 
 
 # Comprehensive QSS stylesheet
 _DARK_STYLESHEET = """
         QFrame {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
+            background-color: #0B1929;
+            color: #EEECE5;
         }
         /* HLine / VLine separators — just a coloured line, no box */
         QFrame[frameShape="4"], QFrame[frameShape="5"] {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border: none;
-            max-width: 1px;
-            max-height: 1px;
         }
+        QFrame[frameShape="4"] { max-height: 1px; }
+        QFrame[frameShape="5"] { max-width: 1px; }
 
         QGroupBox {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 4px;
             margin-top: 8px;
             padding-top: 8px;
         }
         QGroupBox::title {
-            color: #E0E0E0;
+            color: #EEECE5;
             subcontrol-origin: margin;
             subcontrol-position: top left;
             padding: 2px 5px;
         }
 
         QLineEdit, QTextEdit {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px;
-            selection-background-color: #2979C0;
+            selection-background-color: #375B79;
             selection-color: #FFFFFF;
         }
         QLineEdit:focus, QTextEdit:focus {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QLineEdit:disabled, QTextEdit:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
 
         QComboBox {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px 5px;
         }
         QComboBox:hover {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QComboBox:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
         QComboBox::drop-down {
             border: none;
@@ -6437,104 +6627,104 @@ _DARK_STYLESHEET = """
             image: none;
             border-left: 4px solid transparent;
             border-right: 4px solid transparent;
-            border-top: 5px solid #E0E0E0;
+            border-top: 5px solid #EEECE5;
             margin-right: 5px;
         }
         QComboBox QAbstractItemView {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            selection-background-color: #2979C0;
+            background-color: #2B4458;
+            color: #EEECE5;
+            selection-background-color: #375B79;
             selection-color: #FFFFFF;
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
 
         QSpinBox, QDoubleSpinBox {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 3px;
         }
         QSpinBox:focus, QDoubleSpinBox:focus {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QSpinBox:disabled, QDoubleSpinBox:disabled {
-            color: #707070;
-            background-color: #252525;
+            color: #8497A6;
+            background-color: #11263B;
         }
         QSpinBox::up-button, QDoubleSpinBox::up-button,
         QSpinBox::down-button, QDoubleSpinBox::down-button {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border: none;
         }
         QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
         QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
 
         QScrollArea {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             border: none;
         }
         QScrollBar:vertical {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             width: 12px;
             border: none;
         }
         QScrollBar::handle:vertical {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border-radius: 6px;
             min-height: 20px;
         }
         QScrollBar::handle:vertical:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
             height: 0px;
         }
         QScrollBar:horizontal {
-            background-color: #2B2B2B;
+            background-color: #0B1929;
             height: 12px;
             border: none;
         }
         QScrollBar::handle:horizontal {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             border-radius: 6px;
             min-width: 20px;
         }
         QScrollBar::handle:horizontal:hover {
-            background-color: #2979C0;
+            background-color: #375B79;
         }
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
             width: 0px;
         }
 
         QTreeWidget {
-            background-color: #1E1E1E;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
-            alternate-background-color: #252525;
+            background-color: #0D2031;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
+            alternate-background-color: #11263B;
         }
         QTreeWidget::item:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QTreeWidget::item:hover {
-            background-color: #3C3F41;
+            background-color: #2B4458;
         }
         QTreeWidget::branch {
-            background-color: #1E1E1E;
+            background-color: #0D2031;
         }
 
         QTabWidget::pane {
-            background-color: #2B2B2B;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            border: 1px solid #2B4458;
             border-radius: 3px;
         }
         QTabBar::tab {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-bottom: none;
             border-top-left-radius: 3px;
             border-top-right-radius: 3px;
@@ -6542,7 +6732,7 @@ _DARK_STYLESHEET = """
             margin-right: 2px;
         }
         QTabBar::tab:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QTabBar::tab:hover:!selected {
@@ -6550,82 +6740,82 @@ _DARK_STYLESHEET = """
         }
 
         QPushButton {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #3C3F41;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #2B4458;
             border-radius: 3px;
             padding: 5px 15px;
         }
         QPushButton:hover {
-            background-color: #2979C0;
-            border: 1px solid #2979C0;
+            background-color: #375B79;
+            border: 1px solid #375B79;
         }
         QPushButton:pressed {
             background-color: #1E5A8E;
         }
         QPushButton:disabled {
-            color: #707070;
-            background-color: #252525;
-            border: 1px solid #252525;
+            color: #8497A6;
+            background-color: #11263B;
+            border: 1px solid #11263B;
         }
 
         QCheckBox {
-            color: #E0E0E0;
+            color: #EEECE5;
             spacing: 5px;
         }
         QCheckBox::indicator {
             width: 16px;
             height: 16px;
-            border: 1px solid #3C3F41;
+            border: 1px solid #2B4458;
             border-radius: 3px;
-            background-color: #1E1E1E;
+            background-color: #0D2031;
         }
         QCheckBox::indicator:checked {
-            background-color: #2979C0;
-            border: 1px solid #2979C0;
+            background-color: #375B79;
+            border: 1px solid #375B79;
         }
         QCheckBox::indicator:hover {
-            border: 1px solid #2979C0;
+            border: 1px solid #375B79;
         }
         QCheckBox:disabled {
-            color: #707070;
+            color: #8497A6;
         }
 
         QLabel {
-            color: #E0E0E0;
+            color: #EEECE5;
             background-color: transparent;
         }
 
         QToolBar {
-            background-color: #2B2B2B;
-            border: 1px solid #3C3F41;
+            background-color: #0B1929;
+            border: 1px solid #2B4458;
             spacing: 3px;
             padding: 3px;
         }
         QToolBar::separator {
-            background-color: #3C3F41;
+            background-color: #2B4458;
             width: 1px;
             margin: 3px;
         }
 
         QStatusBar {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
-            border-top: 1px solid #3C3F41;
+            background-color: #0B1929;
+            color: #EEECE5;
+            border-top: 1px solid #2B4458;
         }
 
         QMenu {
-            background-color: #3C3F41;
-            color: #E0E0E0;
-            border: 1px solid #2979C0;
+            background-color: #2B4458;
+            color: #EEECE5;
+            border: 1px solid #375B79;
         }
         QMenu::item:selected {
-            background-color: #2979C0;
+            background-color: #375B79;
             color: #FFFFFF;
         }
         QMenu::separator {
             height: 1px;
-            background-color: #252525;
+            background-color: #11263B;
             margin: 3px 0;
         }
     """
@@ -6638,8 +6828,8 @@ _DARK_STYLESHEET = """
 # specificity, still win.
 _HOSTED_OVERRIDES = """
         QWidget {
-            background-color: #2B2B2B;
-            color: #E0E0E0;
+            background-color: #0B1929;
+            color: #EEECE5;
         }
         QToolBar QToolButton {
             background-color: transparent;
@@ -6647,7 +6837,7 @@ _HOSTED_OVERRIDES = """
             padding: 3px 6px;
         }
         QToolBar QToolButton:hover {
-            background-color: #3C3F41;
+            background-color: #2B4458;
         }
 """
 
@@ -6663,6 +6853,10 @@ def dark_theme(app, palette):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.view.guitools.stylesheet import (
+        applyApplicationIdentity, configEditorIcon)
+    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 
     # Apply dark theme with comprehensive styling

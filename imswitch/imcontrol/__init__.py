@@ -11,7 +11,7 @@ def getMainViewAndController(moduleCommChannel, *_args,
 
     logger = initLogger('imcontrol init')
 
-    def pickSetup(options):
+    def pickSetup(options, information=None, selected=None):
         import dataclasses
         import sys
         from imswitch.imcontrol.view.PickSetupDialog import askForSetup
@@ -28,7 +28,8 @@ def getMainViewAndController(moduleCommChannel, *_args,
             options = dataclasses.replace(options, setupFolder='')
             folder = configfiletools.getSetupFilesDir(options)
             setups = configfiletools.getSetupList(folder)
-        setupFileName = askForSetup(setups, options.setupFileName, folder=folder)
+        setupFileName = askForSetup(setups, selected or options.setupFileName,
+                                    information=information, folder=folder)
         if not setupFileName:
             logger.critical('User did not pick a setup to use')
             sys.exit()
@@ -50,8 +51,18 @@ def getMainViewAndController(moduleCommChannel, *_args,
         try:
             setupInfo = configfiletools.loadSetupInfo(options, ViewSetupInfo)
         except FileNotFoundError:
-            # Have user pick setup anyway
-            options = pickSetup(options)
+            # Have user pick setup anyway. A file of the same name elsewhere
+            # in the setup folder (a backup, an archived copy) is only
+            # suggested: the options name it once the user confirms it.
+            candidate = configfiletools.movedSetupCandidate(options)
+            information = None
+            if candidate is not None:
+                information = (
+                    f'The setup "{options.setupFileName}" was not found; a file of '
+                    f'the same name was found at "{candidate}".\n'
+                    f'Select the configuration file for your hardware setup:'
+                )
+            options = pickSetup(options, information=information, selected=candidate)
             configfiletools.saveOptions(options)
             setupInfo = configfiletools.loadSetupInfo(options, ViewSetupInfo)
     else:

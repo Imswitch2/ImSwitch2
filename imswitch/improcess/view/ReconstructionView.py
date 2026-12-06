@@ -3,6 +3,7 @@ import warnings
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.improcess.model.content_summary import describe_result
@@ -66,7 +67,13 @@ def _applyIdentityMetadata(layer, identity, *, overrides=None) -> None:
 
 
 class ReconstructionView(QtWidgets.QFrame):
-    """ Frame for showing the reconstructed image"""
+    """Frame for showing the reconstructed image: the embedded napari display.
+
+    Implements :class:`~imswitch.improcess.view.result_display.ResultDisplay`
+    (rendering and contrast) and
+    :class:`~imswitch.improcess.view.result_display.ResultListPane` (the list
+    of loaded results); ``_test/test_result_display.py`` guards both.
+    """
 
     # Signals
     sigItemSelected = QtCore.Signal()
@@ -84,6 +91,7 @@ class ReconstructionView(QtWidgets.QFrame):
     def __init__(
         self,
         *args,
+        setupSummary=None,
         showLayerControls: bool = True,
         useNapariStormViewer: bool = False,
         **kwargs,
@@ -93,7 +101,7 @@ class ReconstructionView(QtWidgets.QFrame):
 
         # Image Widget
         naparitools.addNapariGrayclipColormap()
-        self.napariViewer = naparitools.EmbeddedNapari()
+        self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
         self.napariViewer.dims.events.connect(self.dimsChanged)
         naparitools.NapariUpdateLevelsWidget.addToViewer(self.napariViewer)
 
@@ -170,9 +178,9 @@ class ReconstructionView(QtWidgets.QFrame):
         # selection — so it needs its own signal.
         self.reconList.itemSelectionChanged.connect(self.sigSelectionChanged)
         self.reconList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
-        removeReconBtn = guitools.BetterPushButton('Remove current')
+        removeReconBtn = guitools.BetterPushButton('Remove current', icon=instrumentIcon('trash'))
         removeReconBtn.clicked.connect(self.removeRecon)
-        removeAllReconBtn = guitools.BetterPushButton('Remove all')
+        removeAllReconBtn = guitools.BetterPushButton('Remove all', icon=instrumentIcon('trash'))
         removeAllReconBtn.clicked.connect(self.removeAllRecon)
 
         # Set initial states
@@ -185,6 +193,7 @@ class ReconstructionView(QtWidgets.QFrame):
 
         # --- Left pane: napari viewer + the view-mode chooser --------------
         leftPane = QtWidgets.QWidget()
+        self._canvasPane = leftPane
         leftLayout = QtWidgets.QGridLayout(leftPane)
         leftLayout.setContentsMargins(0, 0, 0, 0)
         leftLayout.addWidget(self.napariViewer.get_widget(), 0, 0, 4, 1)
@@ -225,6 +234,15 @@ class ReconstructionView(QtWidgets.QFrame):
         outerLayout = QtWidgets.QVBoxLayout(self)
         outerLayout.setContentsMargins(0, 0, 0, 0)
         outerLayout.addWidget(self._reconSplitter)
+
+    def setCanvasVisible(self, visible: bool) -> None:
+        """Show or hide the napari canvas pane, leaving the results list in place.
+
+        Window mode shows results in their own windows, so the canvas has
+        nothing to draw; the list pane (and the viewer object itself, which
+        napari plugins and the storm display still use) stay.
+        """
+        self._canvasPane.setVisible(bool(visible))
 
     def setNapariLayerControlsVisible(self, visible: bool) -> None:
         """Show/hide napari's built-in layer controls dock."""
@@ -716,6 +734,13 @@ class ReconstructionView(QtWidgets.QFrame):
                     "setDisplayLayers: skipping %r (shape %s): an image layer needs two axes",
                     spec.name, tuple(getattr(data, "shape", ()) or ()),
                 )
+                continue
+            empty = (data.size == 0) if hasattr(data, "size") else (len(data) == 0)
+            if empty:
+                # Nothing found is a normal outcome. An empty layer (a points
+                # layer of zero rows with per-point styling, a zero-size image)
+                # raises inside napari and leaves the viewer half-built.
+                self._logger.info("setDisplayLayers: %r is empty; not shown", spec.name)
                 continue
             specs.append(spec)
         if not specs:

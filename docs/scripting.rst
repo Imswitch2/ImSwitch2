@@ -90,6 +90,90 @@ run a step at a time, and it reads only the scripting API, so every line in
 it is one you could have written. ``api.imcontrol.getRecordingSettings()``
 is what it reads of the Recording widget.
 
+.. _scripting-editor:
+
+Editing scripts
+===============
+
+The editor indents the way Python's style guide (PEP 8) asks: **four spaces
+per level, never a tab character**. Python refuses a file in which some
+lines are indented with tabs and others with spaces (``TabError``), so:
+
+* **Tab** inserts spaces up to the next level; with several lines selected
+  it indents them all. **Shift+Tab** takes the line (or the selected lines)
+  one level left, wherever the cursor is; **Backspace** in the indentation
+  removes a whole level.
+* **Enter** starts the new line at the indentation of the statement above,
+  one level deeper after a line ending in ``:`` (``if``, ``for``, ``def``,
+  ``with``) or inside an unclosed bracket. A statement spread over several
+  lines counts from its first line.
+* **Pasting** turns tabs in the indentation into spaces, non-breaking
+  spaces (common in code copied from web pages) into ordinary ones, and
+  Windows line ends into ``\n``. Several lines pasted on an indented empty
+  line keep their indentation relative to each other and move to the
+  cursor's level.
+* **Opening a file** with Windows line ends shows it with ``\n`` (saved
+  that way). A file indented with tabs only is converted to four spaces per
+  tab, the Output says so and the tab shows the file as changed; save to
+  keep it. A file that mixes tabs and spaces is left as it is and the Output
+  names a line of each kind, to be fixed by hand.
+* **Run selection** runs whole lines, even when the selection starts after
+  a line's indentation; a selection or cell whose lines are all indented
+  (code from inside a loop) is shifted left before it runs.
+* When a script fails with ``IndentationError`` or ``TabError``, the Output
+  adds a line that names the line and says whether a tab is involved.
+
+**Colours.** Python keywords, strings, numbers and comments have their own
+colours, in a light or a dark set to match the window. The names ImSwitch
+gives a script are shown in a colour of their own (cyan on the dark theme,
+blue on a light one): ``api``, its modules such as ``imcontrol``, every
+function the running setup's API offers, the helpers (``getLogger``,
+``importScript``, ``getScriptDirPath``, ``waitUntil``, ``show``, ...) and
+``mainWindow`` with its functions. The list is read from the live objects
+when the Scripting tab opens, so it is exactly what this setup offers: a
+misspelled name (``api.imcontrol.setLaserValu``) or a function of a widget
+the setup does not load stays in the plain colour -- a cheap typo check
+before running.
+
+**Completion.** Typing ``api.`` lists the modules, ``api.imcontrol.`` the
+functions this setup offers and ``mainWindow.`` its functions; keep typing
+to narrow the list, Enter or Tab takes the name, Escape closes it.
+**Ctrl+Space** lists the names that start with what is typed (``getL`` ->
+``getLogger``).
+
+.. _scripting-api-browser:
+
+API browser
+-----------
+
+The **API browser** panel (under *Files*; close it with its title bar's
+button, bring it back with **View > API browser**) lists what a script can
+call, read from the running ImSwitch when the Scripting tab opens:
+
+* the **API** tab: ``api.imcontrol`` and any other module, grouped by the
+  widget that provides the functions (*Laser*, *Positioner*, *Recording*,
+  *Scan (Advanced)*, ...) -- only what this setup loads;
+* the **Script helpers** tab: the functions every script has without
+  importing them (``getLogger``, ``importScript``, ``waitUntil``,
+  ``show``, ...), ``mainWindow``'s functions and the objects ``api``,
+  ``controllers`` and ``moduleCommChannel``.
+
+The search box keeps the entries whose name or description contains every
+word typed (``laser power``). Selecting a function shows its signature, its
+description, the tutorials and workflows that use it (**Used in**: click
+one to open it) and a call to paste, with every parameter named::
+
+    api.imcontrol.movePositioner(positionerName='Galvo X', axis='X', dist=0.0)
+
+Parameters this setup can fill in -- detector, laser, positioner and
+rotator names, a positioner's axes -- get a drop-down with the values the
+API's own getters return (``getLaserNames()``, ...); others show their
+default or a placeholder for their type (``0.0``, ``'...'``, ``...`` where
+nothing better is known). A getter's value is assigned to a name
+(``laserNames = api.imcontrol.getLaserNames()``). **Insert at cursor** (or a
+double-click) puts the call into the open script at the cursor's
+indentation; **Copy** puts it on the clipboard.
+
 Threading model and waiting for events
 ======================================
 
@@ -233,9 +317,23 @@ can decide whether to wait for the end of the recording
 ``tutorial/scanning/05_laser_power_series.py`` is this pattern in full,
 runnable on a mock setup.
 
+**The panels' Stop from a script.** ``api.imcontrol.stopAcquisition()`` is the
+Stop every panel has (:ref:`common-stop`): it stops whatever runs -- a scan, a
+recording, a timelapse, tiling. The first call lets each activity finish its
+unit (a frame, a timepoint, a tile) and start nothing further; a second call,
+or ``stopAcquisition(now=True)``, stops at once. It returns ``'graceful'``,
+``'now'``, or ``'idle'`` when nothing was running; ``getStopState()['stage']``
+is back to ``'idle'`` once everything it stopped has ended, and nothing can be
+started before that::
+
+    api.imcontrol.stopAcquisition()            # after the current timepoint
+    waitUntil(lambda: api.imcontrol.getStopState()['stage'] == 'idle', timeout=600)
+
+``stopRecording()`` and the scan's abort stay what they were: immediate stops
+of the recording or the scan alone.
+
 Reading and setting the microscope
 ==================================
-
 Every device the setup file declares can be read as well as set, so a
 script can act on what it finds. The names come first --
 ``getDetectorNames()``, ``getLaserNames()``, ``getPositionerNames()``,
@@ -286,6 +384,35 @@ back, for a time lapse that must not image before it is::
 :doc:`api/api.imcontrol` lists every function a script can call, with
 its signature and the widget that provides it.
 
+.. _scripting-inputs:
+
+Script inputs and the Script Runner panel
+==========================================
+
+``scriptInput(name, default, description)`` declares a value that can be
+set without editing the script, and returns it:
+
+.. code-block:: python
+
+    exposure = scriptInput('exposure_ms', 10.0, 'Exposure per frame, in ms')
+    frames = scriptInput('frames', 100)
+
+Run from the editor it returns the default. The **Script Runner** panel in
+Hardware Control (``ScriptRunner`` in ``availableWidgets``; it needs the
+Scripting module) shows the chosen script's name, a **Choose script…**
+button, one text field per ``scriptInput`` call, and **Run** / **Stop**.
+The panel reads the calls from the file without running it, so the name
+and the default must be plain values; a default that is computed
+(``2 * np.pi``) still gets a field, filled with nothing, and an empty field
+always means the script's own default. The default's type decides what may
+be typed -- ``10.0`` a number, ``100`` a whole number, ``True`` a yes/no,
+``'x'`` any text -- and a value that does not fit is marked before anything
+runs. The form follows the file as it is saved; values you typed are kept
+per script, also across restarts. The run is an ordinary script run: its
+output is in the Scripting tab, and the panel refuses to start while
+another script runs rather than stopping it. ``tutorial/basic/12`` is an
+example.
+
 Reserving devices and instruments
 =================================
 
@@ -331,7 +458,8 @@ what it will do, and only then press **Run all**.
     button, and sharing code between scripts with ``importScript()``. Then
     two cameras, stages, rotation mounts, frames into memory, and working
     interactively with cells, the console and ``show()``
-    (``example_no_hardware.json``, steps 07-11).
+    (``example_no_hardware.json``, steps 07-11), and inputs for the Script
+    Runner panel with ``scriptInput()`` (step 12, ``example_mock.json``).
 
 ``tutorial/scanning``
     Scans that trigger a camera, one frame per scan position, and scan

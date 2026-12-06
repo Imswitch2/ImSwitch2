@@ -161,3 +161,108 @@ def test_selecting_another_plot_recreates_measurement_for_its_x_range():
     assert not widget.measureButton.isChecked()
     assert widget._measurementRegion is None
     assert not widget.pushMeasurementButton.isEnabled()
+
+
+def test_the_plot_is_exported_as_png_and_svg(qapp, tmp_path):
+    from qtpy import QtGui
+
+    from imswitch.improcess.view.GraphWidget import PNG_EXPORT_SCALE, GraphWidget
+
+    widget = GraphWidget()
+    assert not widget.exportImageButton.isEnabled()
+    widget.resize(600, 400)
+    widget.setPlotPayloads([_payload()])
+    widget.show()
+    qapp.processEvents()
+    assert widget.exportImageButton.isEnabled()
+
+    png = widget.exportImage(tmp_path / "curve.png")
+    image = QtGui.QImage(png)
+    assert not image.isNull()
+    assert image.width() == int(widget.plot.plotItem.width() * PNG_EXPORT_SCALE)
+
+    svg = widget.exportImage(tmp_path / "curve.svg")
+    text = open(svg, encoding="utf-8").read()
+    assert "<svg" in text and "<path" in text
+
+    # A name without an ending is a PNG.
+    assert widget.exportImage(tmp_path / "bare").endswith("bare.png")
+    widget.close()
+
+
+#: A Graph panel docked at its narrowest must not ask for more than this.
+GRAPH_MAX_MINIMUM_WIDTH = 340
+
+
+def test_the_graph_panel_fits_a_narrow_dock(qapp):
+    from imswitch.improcess.view.GraphWidget import GraphWidget
+
+    widget = GraphWidget()
+    widget.setPlotPayloads([_payload()])
+    assert widget.minimumSizeHint().width() <= GRAPH_MAX_MINIMUM_WIDTH
+    for button in (
+        widget.overlayButton,
+        widget.unpinButton,
+        widget.measureButton,
+        widget.pushMeasurementButton,
+        widget.exportImageButton,
+        widget.exportWhiteButton,
+        widget.logYButton,
+    ):
+        assert button.toolTip() and button.accessibleName()
+
+
+def test_the_vertical_axis_can_be_logarithmic(qapp):
+    from imswitch.improcess.view.GraphWidget import GraphWidget
+
+    widget = GraphWidget()
+    assert not widget.logYButton.isEnabled()
+    widget.setPlotPayloads([_payload()])
+    assert widget.logYButton.isEnabled() and not widget.isLogY()
+    widget.logYButton.setChecked(True)
+    assert widget.isLogY()
+    assert widget.plot.plotItem.ctrl.logYCheck.isChecked()
+    assert not widget.plot.plotItem.ctrl.logXCheck.isChecked()
+    # It stays on when another plot is drawn.
+    widget.setPlotPayloads([_payload("Other")])
+    assert widget.plot.plotItem.ctrl.logYCheck.isChecked()
+    widget.logYButton.setChecked(False)
+    assert not widget.plot.plotItem.ctrl.logYCheck.isChecked()
+
+
+def _corner_pixel(path):
+    from qtpy import QtGui
+
+    image = QtGui.QImage(str(path))
+    return QtGui.QColor(image.pixel(1, 1))
+
+
+def test_export_on_white_restores_the_screen_look(qapp, tmp_path):
+    from imswitch.improcess.view.GraphWidget import GraphWidget
+
+    widget = GraphWidget()
+    widget.resize(600, 400)
+    widget.setPlotPayloads([_payload()])
+    widget.show()
+    qapp.processEvents()
+    brush_before = widget.plot.backgroundBrush().color().name()
+    axis_pen_before = widget.plot.plotItem.getAxis("left").pen().color().name()
+
+    default = widget.exportImage(tmp_path / "default.png")
+    white = widget.exportImage(tmp_path / "white.png", white_background=True)
+    assert _corner_pixel(white).name() == "#ffffff"
+    # The default export is unchanged: it keeps the on-screen background.
+    assert _corner_pixel(default).name() == brush_before
+
+    assert widget.plot.backgroundBrush().color().name() == brush_before
+    assert widget.plot.plotItem.getAxis("left").pen().color().name() == axis_pen_before
+
+    # The button turns it on for the plain call too.
+    widget.exportWhiteButton.setChecked(True)
+    again = widget.exportImage(tmp_path / "again.png")
+    assert _corner_pixel(again).name() == "#ffffff"
+    assert widget.plot.backgroundBrush().color().name() == brush_before
+
+    svg = widget.exportImage(tmp_path / "white.svg", white_background=True)
+    assert "<svg" in open(svg, encoding="utf-8").read()
+    widget.close()

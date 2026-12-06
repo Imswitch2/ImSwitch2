@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools, pyqtgraphtools
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -15,7 +16,7 @@ class AlignXYWidget(Widget):
         super().__init__(*args, **kwargs)
 
         # Graphical elements
-        self.roiButton = guitools.BetterPushButton('Show ROI')
+        self.roiButton = guitools.BetterPushButton('Show ROI', icon=instrumentIcon('roi'))
         self.roiButton.setCheckable(True)
         self.XButton = QtWidgets.QRadioButton('X dimension')
         self.YButton = QtWidgets.QRadioButton('Y dimension')

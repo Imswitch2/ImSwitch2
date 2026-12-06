@@ -23,6 +23,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.workfloweditor import DocumentError, WorkflowDocument, build_catalog
 from imswitch.improcess.model.workfloweditor.folders import workflows_directory
 from imswitch.improcess.model.workfloweditor.graph import ancestors
@@ -58,6 +59,7 @@ _SHORTCUTS = (
     ("Ctrl+Z, Ctrl+Shift+Z", "Undo, redo"),
     ("F5 / F6 / Esc", "Run / Run to selected / Stop"),
     ("F / H", "Fit everything / tidy up"),
+    ("B", "Bypass the selected steps (or stop bypassing): kept in the file, left out of the run"),
     ("Wheel, middle button, Space+drag", "Zoom, pan"),
     ("Ctrl+1 / Ctrl+2", "Graph / List"),
 )
@@ -68,15 +70,53 @@ _SUFFIXES = (".yaml", ".yml", ".json")
 _STYLE = """
 QToolBar#wfToolbar { spacing: 4px; padding: 4px 8px; }
 QToolBar#wfToolbar QToolButton { padding: 4px 9px; border-radius: 5px; }
-QToolBar#wfToolbar QToolButton#runButton { background: #2f7d55; border: 1px solid #3c9a6e; color: white;
+QToolBar#wfToolbar QToolButton#runButton { background: #8ADBB7; border: 1px solid #75BDA0; color: #0B1929;
   font-weight: bold; padding: 4px 14px; }
+QToolBar#wfToolbar QToolButton#stopButton:enabled { background: #742D43; color: #EEECE5; }
 QToolBar#wfToolbar QToolButton#runButton:disabled { background: #2b3f35; color: #9fb3a8; }
-QToolBar#wfToolbar QToolButton:checked { background: #34407a; border: 1px solid #6666cc; color: white; }
+QToolBar#wfToolbar QToolButton:checked { background: #375B79; border: 1px solid #7698B2; color: #EEECE5; }
 QToolButton#chipOk { background: #1d3a2c; color: #8fe0b2; border: 1px solid #2f6a4b; border-radius: 10px; padding: 3px 10px; }
 QToolButton#chipWarn { background: #3d2c17; color: #f5c48a; border: 1px solid #7a5420; border-radius: 10px; padding: 3px 10px; }
 QToolButton#chipBusy { background: #16283a; color: #9fd0f5; border: 1px solid #2a5a85; border-radius: 10px; padding: 3px 10px; }
 QLabel#wfTitle { font-weight: bold; font-size: 11pt; padding: 0 8px; }
 """
+
+
+_ACTION_ICONS = {
+    "new": "document",
+    "bypass": "hide",
+    "open": "open-folder",
+    "save": "save",
+    "save_as": "save",
+    "close": "cancel",
+    "undo": "undo",
+    "redo": "redo",
+    "delete": "trash",
+    "duplicate": "duplicate",
+    "copy": "duplicate",
+    "cut": "cut",
+    "paste": "paste",
+    "select_all": "roi",
+    "fit": "reset-view",
+    "tidy": "align",
+    "zoom_in": "zoom-in",
+    "zoom_out": "zoom-out",
+    "quick_add": "add",
+    "frame": "roi",
+    "shortcuts": "keyboard",
+    "graph": "workflow",
+    "list": "list",
+    "validate": "checklist",
+    "run": "run",
+    "run_to": "step",
+    "rerun": "refresh",
+    "cancel": "stop",
+    "write_files": "export",
+    "auto_run": "refresh",
+    "run_publish": "export",
+    "run_on_results": "play",
+    "reload": "plugin-reload",
+}
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -203,6 +243,7 @@ class MainWindow(QtWidgets.QMainWindow):
         page.sigOpenDialog.connect(lambda: self.open_file())
         self.inspector.sigMessage.connect(self.show_status)
         self.inspector.sigRenamed.connect(self._on_renamed)
+        self.inspector.sigSelectStep.connect(lambda step_id: self.document.has(step_id) and self.select_step(step_id))
         output = self.inspector.output
         output.sigRunToHere.connect(self.run_to_selected)
         output.sigShowInViewer.connect(lambda port: self.show_in_viewer(port=port))
@@ -211,7 +252,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.set_running(False)
 
     def _action(self, name, text, slot, shortcut=None, tip="", *, checkable=False, context=None) -> QtWidgets.QAction:
-        act = QtWidgets.QAction(text, self)
+        # An action without an entry (one added after the symbols were drawn)
+        # gets no icon rather than stopping the window from opening.
+        symbol = _ACTION_ICONS.get(name)
+        act = (QtWidgets.QAction(instrumentIcon(symbol), text, self) if symbol
+               else QtWidgets.QAction(text, self))
         act.setCheckable(checkable)
         if checkable:
             act.toggled.connect(lambda checked: slot(checked))
@@ -254,6 +299,8 @@ class MainWindow(QtWidgets.QMainWindow):
         a("select_all", "Select all", self.select_all, QtGui.QKeySequence.SelectAll, context=canvas)
         a("fit", "Fit to window", self.view.fit, "F", "Show the whole workflow", context=canvas)
         a("tidy", "Tidy up", self.tidy_up, "H", "Lay the steps out left to right", context=canvas)
+        a("bypass", "Bypass", self.toggle_bypass, "B",
+          "Keep the selected steps in the file but leave them out of the run (B again: run them)", context=canvas)
         a("zoom_in", "Zoom in", lambda: self.view.zoom_by(1.2), QtGui.QKeySequence.ZoomIn, context=canvas)
         a("zoom_out", "Zoom out", lambda: self.view.zoom_by(1 / 1.2), QtGui.QKeySequence.ZoomOut, context=canvas)
         a("quick_add", "Add a step…", lambda: self._on_quick_add(None, self._canvas_point()), None,
@@ -269,16 +316,16 @@ class MainWindow(QtWidgets.QMainWindow):
         group.addAction(self._actions["graph"])
         group.addAction(self._actions["list"])
         a("validate", "Check", self.validate_now, "F7", "List everything that would stop the run")
-        a("run", "▶  Run", self.run, "F5",
+        a("run", "Run", self.run, "F5",
           "Run every step that is not up to date; results stay in the editor (Pin adds one to the list)")
-        a("run_to", "▶|  Run to selected", self.run_to_selected, "F6",
+        a("run_to", "Run to selected", self.run_to_selected, "F6",
           "Run the selected step and what it needs; what is up to date comes from the cache")
-        a("rerun", "↻  Re-run from selected", self.rerun_from_selected, None,
+        a("rerun", "Re-run from selected", self.rerun_from_selected, None,
           "Forget the selected step's results and everything after it, and run to it again")
-        a("cancel", "■  Stop", self.cancel_run, "Esc", "Stop the running workflow")
-        a("write_files", "⤓  Write files", self.set_write_files, None,
+        a("cancel", "Stop", self.cancel_run, "Esc", "Stop the running workflow")
+        a("write_files", "Write files", self.set_write_files, None,
           "Off: runs keep results in memory and Save steps only say what they would write", checkable=True)
-        a("auto_run", "⟳  Auto-run", self.set_auto_run, None,
+        a("auto_run", "Auto-run", self.set_auto_run, None,
           f"Re-run outdated steps a moment after each edit, when they took less than {AUTO_RUN_BUDGET_S:g} s last "
           "time", checkable=True)
         a("run_publish", "Run and add every result to the list…", self.run_and_publish, None,
@@ -300,7 +347,7 @@ class MainWindow(QtWidgets.QMainWindow):
         file_menu.addAction(self._actions["close"])
         edit_menu = menus.addMenu("&Edit")
         for name in ("undo", "redo", None, "cut", "copy", "paste", "duplicate", "delete", None, "select_all",
-                     "quick_add", "frame"):
+                     "quick_add", "frame", "bypass"):
             edit_menu.addSeparator() if name is None else edit_menu.addAction(self._actions[name])
         view_menu = menus.addMenu("&View")
         for name in ("graph", "list", None, "fit", "tidy", "zoom_in", "zoom_out"):
@@ -319,6 +366,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bar = self.addToolBar("Workflow")
         bar.setObjectName("wfToolbar")
         bar.setMovable(False)
+        bar.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.toolbar = bar
         self._title = QtWidgets.QLabel("workflow")
         self._title.setObjectName("wfTitle")
@@ -338,6 +386,7 @@ class MainWindow(QtWidgets.QMainWindow):
         bar.widgetForAction(self._actions["run"]).setObjectName("runButton")
         bar.addAction(self._actions["run_to"])
         bar.addAction(self._actions["cancel"])
+        bar.widgetForAction(self._actions["cancel"]).setObjectName("stopButton")
         bar.addAction(self._actions["auto_run"])
         bar.addAction(self._actions["write_files"])
         self._toolbar_run_slot = bar.addSeparator()
@@ -525,7 +574,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
         self.preferences.add_recent_file(written)
         self._update_title()
-        self.show_status(f"Saved {written.name}.")
+        if self.document.schema_raised:
+            self.show_status(f"Saved {written.name}. It uses controls or bypass (workflow schema 2), so it now "
+                             "opens only in this version of ImSwitch or later.", 15000)
+        else:
+            self.show_status(f"Saved {written.name}.")
         return True
 
     def save_as(self) -> bool:
@@ -733,6 +786,49 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.edit("Tidy up", action, inspector=False):
             self.view.fit()
 
+    def _bypassable(self) -> tuple[list[str], str]:
+        """The selected steps a Bypass would act on, and why it cannot ("")."""
+        steps = [sid for sid in self.selected_step_ids() if self.document.has(sid)]
+        if not steps:
+            return [], "Select a processing or save step to bypass"
+        if all(getattr(self.document.step(sid), "bypass", False) for sid in steps):
+            return steps, ""
+        for sid in steps:
+            if getattr(self.document.step(sid), "bypass", False):
+                continue
+            problem = self.document.bypass_problem(sid)
+            if problem:
+                return steps, f"Cannot bypass {sid!r}: {problem}"
+        return steps, ""
+
+    def _update_bypass_action(self) -> None:
+        action = self._actions.get("bypass")
+        if action is None:
+            return
+        steps, problem = self._bypassable()
+        on = bool(steps) and all(getattr(self.document.step(sid), "bypass", False) for sid in steps)
+        action.setText("Stop bypassing" if on else "Bypass")
+        action.setEnabled(bool(steps) and not problem)
+        action.setToolTip(problem or ("Run the selected steps again" if on else
+                                      "Keep the selected steps in the file but leave them out of the run"))
+
+    def toggle_bypass(self) -> bool:
+        """Bypass the selected steps, or, when all of them are bypassed, stop."""
+        steps, problem = self._bypassable()
+        if problem:
+            self.show_status(problem)
+            return False
+        on = not all(getattr(self.document.step(sid), "bypass", False) for sid in steps)
+
+        def action():
+            for sid in steps:
+                self.document.set_bypass(sid, on)
+
+        label = ("Bypass " if on else "Stop bypassing ") + ", ".join(steps)
+        done = self.edit(label, action, select=steps)
+        self._update_bypass_action()
+        return done
+
     def undo(self) -> None:
         history = self.document.history
         if not history.can_undo:
@@ -907,9 +1003,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._step_menu(menu, node.step_id)
 
     def _step_menu(self, menu: QtWidgets.QMenu, step_id: str) -> None:
-        for text, slot in (("▶|  Run to here", lambda: self.run_to(step_id)),
-                           ("↻  Re-run from here", lambda: self.rerun_from(step_id))):
-            menu.addAction(text).triggered.connect(lambda _c=False, s=slot: s())
+        for text, symbol, slot in (("Run to here", "step", lambda: self.run_to(step_id)),
+                                   ("Re-run from here", "refresh", lambda: self.rerun_from(step_id))):
+            menu.addAction(instrumentIcon(symbol), text).triggered.connect(lambda _c=False, s=slot: s())
         held = self.session.result(self.document, step_id, source_root=self._source_root()) is not None
         view = menu.addAction("Show output in viewer")
         view.setEnabled(held)
@@ -918,6 +1014,8 @@ class MainWindow(QtWidgets.QMainWindow):
         pin.setEnabled(held)
         pin.triggered.connect(lambda: self.pin(step_id))
         menu.addSeparator()
+        self._update_bypass_action()
+        menu.addAction(self._actions["bypass"])
         menu.addAction(self._actions["duplicate"])
         menu.addAction(self._actions["copy"])
         menu.addAction(self._actions["delete"])
@@ -968,6 +1066,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._show_selected()
 
     def _show_selected(self) -> None:
+        self._update_bypass_action()
         current = self.selected_step_id()
         if current != self.inspector.step_id:
             # Typing into another step's fields is another undo entry.
@@ -1087,9 +1186,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return True
         if self._issues_for(targets):
             return False
-        plan = self.session.plan(self.document, targets, write_saves=False, out_dir=self._out_dir,
-                                 source_root=self._source_root())
-        if plan.empty:
+        plan = self._plan(targets, write_saves=False, out_dir=self._out_dir, source_root=self._source_root())
+        if plan is None or plan.empty:
             return False
         steps = [self.document.step(sid) for sid in plan.to_run if self.document.has(sid)]
         if not self._python_trusted and any(getattr(step, "processor", "") == "python" for step in steps):
@@ -1136,12 +1234,23 @@ class MainWindow(QtWidgets.QMainWindow):
             self._queued = (list(dict.fromkeys(list(queued) + list(targets))),)
 
     def _issues_for(self, targets) -> list:
+        """What stops a run to ``targets``: issues of the steps it needs, and
+        those of no step (a control's), which every run is prepared through."""
         if not targets:
             return list(self._issues)
         needed = set(targets)
         for target in targets:
             needed |= ancestors(self.document.steps, target)
-        return [issue for issue in self._issues if issue.step in needed]
+        return [issue for issue in self._issues if issue.step in needed or not self.document.has(issue.step)]
+
+    def _plan(self, targets, **kwargs):
+        """The session's plan, or None (and why, in the status bar) when the
+        workflow cannot be prepared for this run."""
+        try:
+            return self.session.plan(self.document, targets, **kwargs)
+        except WorkflowError as exc:
+            self.show_status(f"Cannot run: {str(exc).replace(chr(10), ' ')}")
+            return None
 
     def _start_run(self, targets, *, explicit: bool = False) -> bool:
         if self.host is None or not callable(getattr(self.host, "runInteractive", None)):
@@ -1157,11 +1266,14 @@ class MainWindow(QtWidgets.QMainWindow):
         issues = self._issues_for(targets)
         if issues:
             self.show_status(f"Cannot run: {issues[0]}")
-            self.select_step(issues[0].step)
+            if self.document.has(issues[0].step):
+                self.select_step(issues[0].step)
             return False
         root = self._source_root()
-        plan = self.session.plan(self.document, targets, write_saves=self._write_files, out_dir=self._out_dir,
-                                 overwrite=self._overwrite, source_root=root)
+        plan = self._plan(targets, write_saves=self._write_files, out_dir=self._out_dir,
+                          overwrite=self._overwrite, source_root=root)
+        if plan is None:
+            return False
         if plan.empty:
             self.show_status("Everything you asked for is up to date.")
             return False
@@ -1251,6 +1363,9 @@ class MainWindow(QtWidgets.QMainWindow):
             entry = state.entry
             if not state.status and not state.bound and entry is None:
                 continue
+            if state.status == "bypassed":
+                views[step_id] = self._bypassed_view(state)
+                continue
             thumbnail = self._thumbnail(entry) if entry is not None and state.status != "running" else None
             footer = ""
             if entry is not None and state.status in ("done", "outdated"):
@@ -1285,6 +1400,22 @@ class MainWindow(QtWidgets.QMainWindow):
                                      summary=summary, kinds=kinds, tips=tips,
                                      line=state.error.get("line") if state.error else None)
         return views
+
+    def _bypassed_view(self, state) -> RunView:
+        """A bypassed box: the output of what it passes through, dimmed, and
+        a footer that says so."""
+        entry = state.entry
+        port = state.passes.split(".", 1)[1] if "." in state.passes else ""
+        thumbnail = None
+        if entry is not None and entry.previews:
+            preview = entry.previews.get(port) if port else None
+            previews = {port: preview} if preview is not None else entry.previews
+            key = (entry.key, entry.run_id, "bypassed", port)
+            if key not in self._pixmaps:
+                self._pixmaps[key] = box_pixmap(previews)
+            thumbnail = self._pixmaps[key]
+        footer = f"bypassed · passes {state.passes} on" if state.passes else "bypassed · writes nothing"
+        return RunView(status="bypassed", thumbnail=thumbnail, footer=footer)
 
     def _thumbnail(self, entry):
         key = (entry.key, entry.run_id)
@@ -1381,18 +1512,18 @@ class MainWindow(QtWidgets.QMainWindow):
             layout.addWidget(label)
             row = QtWidgets.QHBoxLayout()
             layout.addLayout(row)
-            choose = QtWidgets.QPushButton("Run on a file…")
+            choose = QtWidgets.QPushButton("Run on a file…", icon=instrumentIcon('play'))
             choose.setToolTip("Choose a recording to run this workflow on, in this session")
             choose.clicked.connect(lambda: self._choose_binding(step_id))
             row.addWidget(choose)
             recording = host.currentRecording() if callable(getattr(host, "currentRecording", None)) else None
-            open_button = QtWidgets.QPushButton("Use the open recording")
+            open_button = QtWidgets.QPushButton("Use the open recording", icon=instrumentIcon('import'))
             open_button.setEnabled(recording is not None)
             open_button.setToolTip(f"Run on {recording[0]}" if recording else "No recording with a file is open in ImProcess")
             open_button.clicked.connect(lambda: recording and self.bind_source(step_id, recording[0], recording[1]))
             row.addWidget(open_button)
             if bound:
-                unbind = QtWidgets.QPushButton("Unbind")
+                unbind = QtWidgets.QPushButton("Unbind", icon=instrumentIcon('disconnect'))
                 unbind.clicked.connect(lambda: self.bind_source(step_id, None))
                 row.addWidget(unbind)
             consumers = [s.id for s in self.document.steps if isinstance(s, Reconstruct)
@@ -1409,7 +1540,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                      f"<b>{getattr(result, 'name', 'result')}</b> and is not run.")
             label.setWordWrap(True)
             layout.addWidget(label)
-            unbind = QtWidgets.QPushButton("Reconstruct again")
+            unbind = QtWidgets.QPushButton("Reconstruct again", icon=instrumentIcon('refresh'))
             unbind.clicked.connect(lambda: self.bind_result(step_id, None))
             layout.addWidget(unbind)
         content.show()          # with everything in it: shown now, not by a queued event
@@ -1452,7 +1583,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if result is None or not callable(show):
             self.show_status("Run the step first: nothing to show yet.")
             return False
-        show(result, f"{step_id}{'.' + port if port else ''} (workflow preview)")
+        show(result, f"{self._published_ref(step_id, port)} (workflow preview)")
         self.show_status(f"Showing '{step_id}' in the viewer until the next preview; it is not in the results list.")
         return True
 
@@ -1465,9 +1596,17 @@ class MainWindow(QtWidgets.QMainWindow):
         if result is None or not callable(publish):
             self.show_status("Run the step first: nothing to pin yet.")
             return False
-        publish(result, f"{self.document.name}:{step_id}{'.' + port if port else ''}")
+        publish(result, f"{self.document.name}:{self._published_ref(step_id, port)}")
         self.show_status(f"Pinned '{step_id}' to the results list.")
         return True
+
+    def _published_ref(self, step_id: str, port: str = "") -> str:
+        """``step.port`` as a published name; a bypassed step's output is
+        the result it passes on, named after the step that made it."""
+        through = self.session.passes_through(self.document, step_id)
+        if through is not None and not isinstance(self.document.step(step_id), Save):
+            return str(through)
+        return f"{step_id}{'.' + port if port else ''}"
 
     def set_write_files(self, on: bool, *, folder=None, overwrite=None) -> bool:
         """Turn *Write files* on (asking once for the folder) or off."""

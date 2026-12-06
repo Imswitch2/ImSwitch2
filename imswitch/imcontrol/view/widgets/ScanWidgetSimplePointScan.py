@@ -18,6 +18,7 @@ import json
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcommon.view.guitools.naparitools import worldEdgeWidth
 from imswitch.imcontrol.model.simple_scan import (
@@ -350,7 +351,7 @@ class PointScanView(ScanCloakView):
 
     def _buildUi(self):
         # --- mode, in front of the base's Live / Start / Stop ---
-        self.overviewButton = QtWidgets.QPushButton('Overview')
+        self.overviewButton = QtWidgets.QPushButton('Overview', icon=instrumentIcon('grid'))
         self.acquisitionButton = QtWidgets.QPushButton('Acquisition')
         for button in (self.overviewButton, self.acquisitionButton):
             button.setCheckable(True)
@@ -402,11 +403,11 @@ class PointScanView(ScanCloakView):
         # --- region and dimensions ---
         box, outer = self._group('Region')
         self.regionBox = box
-        self.drawButton = QtWidgets.QPushButton('Draw in viewer')
+        self.drawButton = QtWidgets.QPushButton('Draw in viewer', icon=instrumentIcon('brush'))
         self.drawButton.setToolTip('Draw the acquisition region on the live image.')
         self.drawButton.setEnabled(False)
         self.drawButton.clicked.connect(self._startDrawing)
-        self.acceptRegionButton = QtWidgets.QPushButton('Accept as ROI')
+        self.acceptRegionButton = QtWidgets.QPushButton('Accept as ROI', icon=instrumentIcon('roi'))
         self.acceptRegionButton.setToolTip(
             'Keep this rectangle as the acquisition region and remove it from the viewer.')
         self.acceptRegionButton.setVisible(False)
@@ -491,8 +492,8 @@ class PointScanView(ScanCloakView):
         layout.addWidget(self.paletteZone, 0, 0, 1, 3)
         self.lanesLayout = QtWidgets.QVBoxLayout()
         layout.addLayout(self.lanesLayout, 1, 0, 1, 3)
-        self.togetherButton = QtWidgets.QPushButton('All together')
-        self.separateButton = QtWidgets.QPushButton('One per laser')
+        self.togetherButton = QtWidgets.QPushButton('All together', icon=instrumentIcon('stack'))
+        self.separateButton = QtWidgets.QPushButton('One per laser', icon=instrumentIcon('laser'))
         self.togetherButton.setToolTip('Every laser in one line pass (fired together).')
         self.separateButton.setToolTip('Each laser in its own line pass (recorded separately).')
         self.togetherButton.clicked.connect(self._allTogether)

@@ -25,6 +25,7 @@ from matplotlib.figure import Figure
 
 import matplotlib.pyplot as plt
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .imagetools import minmaxLevels
 
 
@@ -82,7 +83,23 @@ def worldEdgeWidth(viewer, screenPixels: float) -> float:
     return max(floor, width)
 
 
+def _addNapariCustomColormaps():
+    """Register the maps defined in ``imcommon.model.colormaps`` with napari."""
+    from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_table
+    for name in CUSTOM_COLORMAP_POINTS:
+        if name in napari.utils.colormaps.AVAILABLE_COLORMAPS:
+            continue
+        try:
+            napari.utils.colormaps.AVAILABLE_COLORMAPS[name] = napari.utils.Colormap(
+                name=name, colors=[list(rgb) for rgb in colormap_table(name)]
+            )
+        except (AttributeError, TypeError, KeyError):
+            pass  # same reasons as for grayclip below
+
+
 def addNapariGrayclipColormap():
+    """Register ``grayclip`` and ImSwitch's other colormaps with napari."""
+    _addNapariCustomColormaps()
     if 'grayclip' in napari.utils.colormaps.AVAILABLE_COLORMAPS:
         return
     try:
@@ -126,8 +143,20 @@ class EmbeddedNapari(napari.Viewer):
     feature to protect certain layers from being removed when added using
     the add_image method. """
 
-    def __init__(self, *args, show=False, **kwargs):
+    @staticmethod
+    def _keepApplicationIcon():
+        """Put the ImSwitch icon back: napari's window made its own logo the
+        application icon while it was built (see applyApplicationIcon)."""
+        from .stylesheet import applyApplicationIcon
+        applyApplicationIcon()
+
+    def __init__(self, *args, show=False, setupSummary=None, **kwargs):
         super().__init__(*args, show=show, **kwargs)
+
+        from .viewer_theme import midnightViewerTheme, styleViewerWelcome
+        self.theme = midnightViewerTheme()
+        styleViewerWelcome(self.window, setupSummary)
+        self._keepApplicationIcon()
 
         # Monkeypatch layer removal methods
         oldDelitemIndices = self.layers._delitem_indices
@@ -251,7 +280,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         super().__init__(napariViewer)
 
         # Auto levels button
-        self.updateLevelsButton = QtWidgets.QPushButton('Auto levels')
+        self.updateLevelsButton = QtWidgets.QPushButton('Auto levels', icon=instrumentIcon('contrast-range'))
         self.updateLevelsButton.clicked.connect(self._on_update_levels)
 
         # Manual min/max inputs
@@ -261,7 +290,7 @@ class NapariUpdateLevelsWidget(NapariBaseWidget):
         self._maxInput.setPlaceholderText('Max')
         self._minInput.setFixedWidth(80)
         self._maxInput.setFixedWidth(80)
-        self._applyButton = QtWidgets.QPushButton('Set range')
+        self._applyButton = QtWidgets.QPushButton('Set range', icon=instrumentIcon('contrast-range'))
         self._applyButton.clicked.connect(self._on_apply_range)
 
         minMaxRow = QtWidgets.QHBoxLayout()
@@ -340,11 +369,11 @@ class NapariResetViewWidget(NapariBaseWidget):
         super().__init__(napariViewer)
 
         # Reset buttons and line edit
-        self.resetViewButton = QtWidgets.QPushButton('Reset view')
+        self.resetViewButton = QtWidgets.QPushButton('Reset view', icon=instrumentIcon('reset-view'))
         self.resetViewButton.clicked.connect(self._on_reset_view)
-        self.resetOrderButton = QtWidgets.QPushButton('Reset axis order')
+        self.resetOrderButton = QtWidgets.QPushButton('Reset axis order', icon=instrumentIcon('reset'))
         self.resetOrderButton.clicked.connect(self._on_reset_axis_order)
-        self.setOrderButton = QtWidgets.QPushButton('Set axis order')
+        self.setOrderButton = QtWidgets.QPushButton('Set axis order', icon=instrumentIcon('workflow'))
         self.setOrderButton.clicked.connect(self._on_set_axis_order)
         self.setOrderLineEdit = QtWidgets.QLineEdit('0,1')
 
@@ -532,8 +561,8 @@ class NapariSumImageWidget(NapariBaseWidget):
         # Add buttons and edit fields
         self.detector = QtWidgets.QLineEdit('Live: APDred')
         self.step_deg = QtWidgets.QLineEdit('10')
-        self.resetPlotButton = QtWidgets.QPushButton('Reset plot')
-        self.updatePlotButton = QtWidgets.QPushButton('Update plot')
+        self.resetPlotButton = QtWidgets.QPushButton('Reset plot', icon=instrumentIcon('reset'))
+        self.updatePlotButton = QtWidgets.QPushButton('Update plot', icon=instrumentIcon('graph'))
         self.updatePlotButton.clicked.connect(self._plot_sum)
         self.resetPlotButton.clicked.connect(self._reset_plot)
 

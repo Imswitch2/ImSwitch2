@@ -252,6 +252,11 @@ def _ttl_level(device, on):
     return bool(on)
 
 
+#: DAQmx status: the property is not supported by the device or is not
+#: applicable to the task (DAQmxErrorAttrNotSupported).
+_DAQMX_PROPERTY_NOT_APPLICABLE = -200452
+
+
 class NidaqManager(SignalInterface):
     """ For interaction with NI-DAQ hardware interfaces. """
 
@@ -934,12 +939,23 @@ class NidaqManager(SignalInterface):
         A check the driver does not answer is a failure, never a pass: a
         ``mandatory`` one refuses the scan; a non-mandatory one (a counter
         input, whose clock -- the detectors' timer -- is verified where it is
-        made) is logged as not verified."""
+        made) is logged as not verified.
+
+        One answer is not a missing one: status -200452, "property not
+        supported by the device or not applicable to the task", for a task
+        that takes its sample clock from elsewhere (``generated`` False). A
+        digital output that follows the analog output's clock has no sample
+        clock of its own on boards without a digital timing engine (M series),
+        so there is no maximum to report; the clock it follows was verified
+        where it is made. Refusing on it refused every scan with a digital
+        line on such a board (seen at a rig, 2026-11-30)."""
         rate = float(rate_hz)
         try:
             limit = float(task.timing.samp_clk_max_rate)
         except Exception as error:
-            if mandatory:
+            notApplicable = (getattr(error, 'error_code', None) == _DAQMX_PROPERTY_NOT_APPLICABLE
+                             and not generated)
+            if mandatory and not notApplicable:
                 raise NidaqManagerError(
                     f'Cannot verify the {what} task: the driver did not report its maximum '
                     f'sample clock rate ({error}).') from error
@@ -951,11 +967,16 @@ class NidaqManager(SignalInterface):
             if what not in noted:
                 noted.add(what)
                 code = getattr(error, 'error_code', None)
+                if what.startswith('counter input'):
+                    explanation = ('normal for a counter input on an X-series board); its '
+                                   'clock, the detectors\' timer, is verified instead.')
+                else:
+                    explanation = ('it has no sample clock of its own on this board); the '
+                                   'clock it follows is verified where it is made.')
                 self.__logger.info(
                     f'The {what} task has no maximum sample rate from the driver '
                     f'({"status " + str(code) if code is not None else type(error).__name__}, '
-                    'normal for a counter input on an X-series board); its clock, the '
-                    'detectors\' timer, is verified instead.')
+                    + explanation)
             limit = None
         if limit is not None and rate > limit * (1 + GRID_RELATIVE_ERROR):
             raise NidaqManagerError(
@@ -1915,6 +1936,9 @@ class NidaqManager(SignalInterface):
         self.aoTaskWaiter = None
         self.doTaskWaiter = None
         self.timerTaskWaiter = None
+        # Set once this run's output plan is recorded: only then can a failed
+        # arm have driven an output, and only then is the plan this run's.
+        outputsPlanned = False
         try:
             if self.tasks:
                 raise NidaqManagerError(
@@ -1995,6 +2019,7 @@ class NidaqManager(SignalInterface):
             self._lastAnalogWrite = (list(AOdevices), [np.asarray(s) for s in AOsignals],
                                      lagShift)
             self._lastAnalogChannels = list(AOchannels)
+            outputsPlanned = True
 
             hasOutputSignals = len(AOsignals) > 0 or len(DOsignals) > 0
             if not hasOutputSignals and not self.__simulating:
@@ -2144,10 +2169,12 @@ class NidaqManager(SignalInterface):
                     self._registerScanTask(
                         'do', self.doTask, self.doTaskWaiter, scanGeneration
                     )
-                    # its own clock without analog output, else the analog
-                    # output's: the limit applies either way
+                    # It makes its own clock only without analog output and on
+                    # the onboard clock; else it follows the analog output's
+                    # clock or the board's fixed timebase, and a board without
+                    # a digital timing engine has no maximum to report for it.
                     self._verifyTaskClock(self.doTask, 'digital output', self._scanRateHz,
-                                          generated=not AOsignals)
+                                          generated=(not AOsignals and clockDO == ''))
 
                     # Important to squeeze the array, otherwise we might get
                     # an "invalid number of channels" error
@@ -2196,6 +2223,7 @@ class NidaqManager(SignalInterface):
             self.__logger.error(traceback.format_exc())
             with self._scanStateLock:
                 self._scanTransactionActive = False
+                snapshot = self._outputSnapshot()
             cleanupSucceeded = self._cleanupScanResources()
             with self._scanStateLock:
                 # A driver that refused to stop/close remains registered and
@@ -2205,6 +2233,8 @@ class NidaqManager(SignalInterface):
                 self.busy = not cleanupSucceeded
                 emitFailure = not self._scanBuildFailureEmitted
                 self._scanBuildFailureEmitted = True
+            if outputsPlanned:
+                self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
             if emitFailure:
                 self.sigScanBuildFailed.emit()
             # runScan is a synchronous arm API.  Its caller must not report
@@ -2428,6 +2458,7 @@ class NidaqManager(SignalInterface):
             self._scanTransactionActive = False
             emitFailure = not self._scanBuildFailureEmitted
             self._scanBuildFailureEmitted = True
+            snapshot = self._outputSnapshot()
 
         self.__logger.error(
             'NI-DAQ task "%s" failed while waiting for completion: %s',
@@ -2443,9 +2474,45 @@ class NidaqManager(SignalInterface):
             # have returned. Unresolved tasks, waiters, or simulator workers
             # keep it asserted permanently.
             self.busy = not cleanupSucceeded
+        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True
+
+    def _outputSnapshot(self):
+        """The last run's output plan, for its rest writes (lock held)."""
+        return {
+            'digital': self.__dict__.get('_lastDigitalWrite') or ((), (), 0),
+            'lines': list(self.__dict__.get('_lastDigitalLines') or ()),
+            'analog': self.__dict__.get('_lastAnalogWrite') or ((), (), 0),
+            'channels': list(self.__dict__.get('_lastAnalogChannels') or ()),
+        }
+
+    def _restOutputsAfterFailedRun(self, snapshot, cleanupSucceeded):
+        """A failed run's outputs to rest, by the rule a Stop follows: once
+        its tasks are closed, every digital line to its off level and each
+        laser's analog power to its off; scanners stay where they are (their
+        position is not known). NI-DAQ outputs hold their last value after
+        their task is closed, so without this a laser gate the waveform had
+        high stays high. If the tasks did not all close, nothing is
+        written."""
+        if self.__dict__.get('_shutdownRequested', False):
+            return  # no new task may be created; shutdown owns the outputs
+        if not cleanupSucceeded:
+            self.__logger.error(
+                'The failed scan\'s tasks did not all close; its outputs were not '
+                'put to rest: a laser may still be on (use Reset NI-DAQ in the '
+                'Hardware status window).')
+            return
+        stop = {'found': {}, 'left': {}, 'held': {}, 'errors': []}
+        try:
+            self._writeStoppedOutputs(
+                snapshot['digital'], snapshot['lines'], snapshot['analog'],
+                snapshot['channels'], {}, stop)
+        except Exception:
+            self.__logger.error(
+                'The failed scan\'s outputs could not be put to rest: a laser may '
+                'still be on.', exc_info=True)
 
     def _terminalScanFailure(self, error, *, skipWaiter=None):
         """Fail an active scan after a runtime resource error."""
@@ -2456,6 +2523,7 @@ class NidaqManager(SignalInterface):
             self._scanTransactionActive = False
             emitFailure = not self._scanBuildFailureEmitted
             self._scanBuildFailureEmitted = True
+            snapshot = self._outputSnapshot()
 
         self.__logger.error(
             'NI-DAQ scan failed during resource teardown: %s',
@@ -2467,6 +2535,7 @@ class NidaqManager(SignalInterface):
         )
         with self._scanStateLock:
             self.busy = not cleanupSucceeded
+        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True

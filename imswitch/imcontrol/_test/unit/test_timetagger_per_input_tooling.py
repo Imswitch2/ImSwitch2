@@ -141,7 +141,7 @@ def test_keep_writes_a_second_inputs_level_into_its_entry(rig, qtbot, monkeypatc
     monkeypatch.setattr(configfiletools, "loadOptions",
                         lambda: (SimpleNamespace(setupFileName="x.json"), False))
     monkeypatch.setattr(configfiletools, "saveSetupInfo",
-                        lambda options, setup: saved.append(setup.timeTagger))
+                        lambda options, setup, *, sections=None: saved.append(setup.timeTagger))
     r = rig()
     r.controller._levelResult = None
     r.widget.ratesTable.cellWidget(r.widget._roleRows["apd_red"], 3).click()

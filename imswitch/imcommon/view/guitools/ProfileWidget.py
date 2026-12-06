@@ -26,6 +26,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.algorithms.layer_selection import (
     active_image_layer,
     is_image_layer,
@@ -48,7 +49,11 @@ from imswitch.imcommon.model.result_records import (
     records_to_csv,
     series_to_csv,
 )
-from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
+from imswitch.imcommon.view.guitools.viewer_tools import (
+    WINDOW_MODE_UNSUPPORTED_TOOLTIP,
+    ViewerToolService,
+    is_window_viewer,
+)
 
 #: Layer-chooser entries that are not a layer name.
 _ACTIVE = "__active__"
@@ -376,7 +381,7 @@ class ProfileWidget(QtWidgets.QWidget):
         self.rectangleButton = self._modeButtons.get("rectangle")
         self.zProfileButton = self._modeButtons.get("zprofile")
         self.timeTraceButton = self._modeButtons.get("timetrace")
-        self.clearButton = QtWidgets.QPushButton("Clear")
+        self.clearButton = QtWidgets.QPushButton("Clear", icon=instrumentIcon('clear'))
         self.clearButton.setToolTip("Remove the shape drawn for this panel")
 
         # -- Intensity vs T --------------------------------------------------
@@ -387,12 +392,12 @@ class ProfileWidget(QtWidgets.QWidget):
         self.traceIntervalSpin.setValue(1.0)
         self.traceIntervalSpin.setSuffix(" s")
         self.traceIntervalSpin.setToolTip("Time between two samples of the trace")
-        self.tracePauseButton = QtWidgets.QPushButton("Pause")
+        self.tracePauseButton = QtWidgets.QPushButton("Pause", icon=instrumentIcon('pause'))
         self.tracePauseButton.setCheckable(True)
         self.tracePauseButton.setToolTip(
             "Stop sampling; the trace resumes on the same time axis"
         )
-        self.traceRestartButton = QtWidgets.QPushButton("Restart")
+        self.traceRestartButton = QtWidgets.QPushButton("Restart", icon=instrumentIcon('refresh'))
         self.traceRestartButton.setToolTip("Discard the trace and start again from t = 0")
         self._traceIntervalBox = self._group(
             QtWidgets.QLabel("Every"), self.traceIntervalSpin
@@ -404,7 +409,7 @@ class ProfileWidget(QtWidgets.QWidget):
         )
 
         # -- profile options and output --------------------------------------
-        self.measureButton = QtWidgets.QPushButton("Measure Δx")
+        self.measureButton = QtWidgets.QPushButton("Measure Δx", icon=instrumentIcon('measure'))
         self.measureButton.setCheckable(True)
         self.measureButton.setToolTip(
             "Show two draggable vertical markers and measure their horizontal distance"
@@ -426,18 +431,18 @@ class ProfileWidget(QtWidgets.QWidget):
         for fit in self._fitters.values():
             self.fitCombo.addItem(fit.label, fit.id)
 
-        self.pushButton = QtWidgets.QPushButton("Push to table")
-        self.pushGraphButton = QtWidgets.QPushButton("Push to graph")
+        self.pushButton = QtWidgets.QPushButton("Push to table", icon=instrumentIcon('export'))
+        self.pushGraphButton = QtWidgets.QPushButton("Push to graph", icon=instrumentIcon('export'))
         self.pushGraphButton.setToolTip(
             "Send this profile (and its fit) to the Graph panel, where it "
             "stays put — push a second one to compare two reconstructions"
         )
         self.pushGraphButton.setEnabled(False)
-        self.saveButton = QtWidgets.QPushButton("Save summary…")
+        self.saveButton = QtWidgets.QPushButton("Save summary…", icon=instrumentIcon('save'))
         self.saveButton.setToolTip(
             "Save one row per curve — length, min, max, mean and the fit — as CSV"
         )
-        self.saveDataButton = QtWidgets.QPushButton("Save data…")
+        self.saveDataButton = QtWidgets.QPushButton("Save data…", icon=instrumentIcon('save'))
         self.saveDataButton.setToolTip(
             "Save the plotted curves themselves (an x and a y column each) as CSV"
         )
@@ -535,6 +540,12 @@ class ProfileWidget(QtWidgets.QWidget):
             except Exception:
                 pass
 
+        if is_window_viewer(napariViewer):
+            # One window, one layer: there is nothing to choose between, and
+            # "All visible layers" needs several napari layers.
+            self.layerCombo.setEnabled(False)
+            self.layerCombo.setToolTip(WINDOW_MODE_UNSUPPORTED_TOOLTIP)
+
         self.refreshLayerChoices()
         self._drawEmpty()
 
@@ -611,7 +622,9 @@ class ProfileWidget(QtWidgets.QWidget):
         self.plot.setLabel("left", y_label)
 
     def _makeModeButton(self, text: str, mode: str, checked: bool = False, tooltip: str = ""):
-        button = QtWidgets.QPushButton(text)
+        symbols = {"pan": "pan", "line": "line", "rectangle": "roi",
+                   "zprofile": "stack", "timetrace": "graph"}
+        button = QtWidgets.QPushButton(text, icon=instrumentIcon(symbols[mode]))
         button.setCheckable(True)
         button.setProperty("profileMode", mode)
         button.setChecked(checked)

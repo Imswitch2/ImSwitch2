@@ -56,3 +56,22 @@ def test_scan_owner_lock_keeps_timepoint_file_grouping_editable(widget):
     assert not widget.recScanOnceBtn.isEnabled()
     assert not widget.recScanLapseBtn.isEnabled()
     assert widget.singleFileLapseBox.isEnabled()
+
+
+def test_detector_label_refresh_preserves_recording_selection(widget):
+    widget.setDetectorList({'A': 'MOCK', 'B': 'C15440'})
+    widget.setDetectorMode(-3)
+    widget.setSelectedSpecificDetectors(['B'])
+    changes = []
+    widget.sigDetectorSpecificChanged.connect(lambda *args: changes.append(args))
+    widget.updateDetectorLabel('A', 'C13440')
+    widget.updateDetectorLabel('B', 'MOCK (real camera not connected)')
+    widget.updateDetectorLabel('Unknown', 'ignored')
+
+    combo = widget.detectorList
+    assert combo.count() == 2
+    assert combo.itemText(combo.findData('A')) == 'C13440 (A)'
+    assert combo.itemText(combo.findData('B')) == 'MOCK (real camera not connected) (B)'
+    assert combo.getCheckedItems() == ['B']
+    assert widget.detectorModeList.currentData() == -3
+    assert changes == []

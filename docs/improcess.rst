@@ -25,6 +25,7 @@ layer controls in the middle.
 
     improcess-workflows
     improcess-napari-plugins
+    improcess-fiji
 
 Launching ImProcess
 ===================
@@ -95,8 +96,9 @@ Plugin architecture
 ImProcess defines two plugin shapes:
 
 * ``Reconstructor`` (``imswitch.improcess.reconstructors.base``)
-  Turns a raw ``DataObj`` into a ``ProcessingResult``.  One per
-  dataset.  Examples: ``monalisa``, ``view-only`` (the no-op
+  Turns a ``DataObj`` into a ``ProcessingResult``: a recording, or any image
+  result of another step handed over as one (a reshape, a crop, another
+  reconstruction -- see :ref:`improcess-input-contract`).  Examples: ``monalisa``, ``view-only`` (the no-op
   pass-through), ``widefield-starss`` and the SNOUTY reconstructors.
 * ``Processor`` (``imswitch.improcess.processors.base``)
   Operates on a ``ProcessingResult`` and returns one or more new results.
@@ -123,14 +125,22 @@ five always-visible toolbars — *File tools*, *Image*, *Image operations*,
 *Tools* and *Plugins* — for operations that should be available regardless
 of the active reconstructor.
 
+.. figure:: images/improcess-controls.png
+   :alt: ImProcess controls for files, reconstruction, display, image operations and measurement
+
+   The split and merge arrows show the direction channels travel. Separate
+   colored layers represent an editable composite, while a single frame
+   with three bands represents an RGB image.
+
 The **File** menu loads data (*Quick load data…*, *Virtual load data…*),
-saves results (see :ref:`improcess-saving`), and exports and runs workflows
+saves results (see :ref:`improcess-saving`), exports the displayed image as a
+figure (*Export figure…*, see :ref:`improcess-figures`), and exports and runs workflows
 (*Export workflow of current result…*, *Run workflow…*, *Run workflow on
 selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load and *Save reconstruction…*.
+toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
@@ -180,16 +190,44 @@ new results:
   channels of one multi-layer result can be merged among themselves; the
   planes of a plain stack are not listed individually — split it first with
   *Split stack*, which the dialog says when a single stack is checked.
-* *Stack/Combine...* — stack same-shaped selected results along a new axis, or
-  concatenate compatible results along an existing axis. Axis labels, pixel
-  scales and scale units must agree. Two differences are forgiven because
-  they are not differences in the pixels: singleton axes one input has and
-  another lacks (a ``(1, 1, 1, 1, Y, X)`` MoNaLISA result combines with a
-  ``(Y, X)`` image; the combined result keeps only the axes they share, the
-  join axis included), and a length unit stated differently (``nm`` against
-  ``um``, converted before the scales are compared; the output takes the
-  first input's unit). The same applies to *Merge channels* and to the
+* *Stack/Combine...* — combine the selected results into one: stack them
+  along a new axis, concatenate them along an existing axis, or (the dialog's
+  default, *Automatic*) do whichever fits. Axis labels, pixel scales and scale
+  units must agree, so physically different arrays never silently become one
+  calibrated stack. Two differences are forgiven because they are not
+  differences in the pixels: singleton axes one input has and another lacks
+  (a ``(1, 1, 1, 1, Y, X)`` MoNaLISA result combines with a ``(Y, X)`` image;
+  the combined result keeps only the axes they share, the join axis
+  included), and a length unit stated differently (``nm`` against ``um``,
+  converted before the scales are compared; the output takes the first
+  input's unit). The same applies to *Merge channels* and to the
   compatibility check of the *Image calculator*.
+
+  The dialog offers, rather than only refuses. It says in words what the
+  current settings will do and the shape and axes of the result, and it
+  updates as the options change. *Automatic* stacks equal-rank inputs on a new
+  axis and appends lower-rank data to the axis it lacks: a ``Y, X`` plane to
+  a ``Z, Y, X`` stack, a stack to a ``T, Z, Y, X`` series, several planes and
+  a stack in any order. The planes come in the order listed and the result's
+  axis labels and scales are the higher-rank input's. When the labels do not
+  say which axis is missing, an *Append along* chooser appears, filled in with
+  the likeliest axis. *Pad to a common size* handles inputs that agree in
+  everything but the size of the Y/X plane: each is padded to the largest
+  size, centred or at the origin (top-left corner), with zeros, NaN (float
+  data) or the edge pixels. Only the plane is padded, never the number of Z,
+  T or C planes, and never to more than 2 times an input's size along an axis
+  unless *Allow padding beyond 2x* is ticked, so a 64 px image is not buried
+  in a 4096 px one by mistake; the share of padding is shown, with a warning
+  from a quarter of the result. What was padded, per input and axis, is kept
+  in the result's ``metadata["padding"]``. Padding is not resampling: inputs
+  whose pixel scales differ are still refused, with a pointer to
+  *Scale/Resize*, and mismatched axis labels or order point to *Swap /
+  Relabel Axes*. When the inputs differ only by size, rank, or both, the
+  dialog shows the one-click option (*Pad to common size*, *Append to axis
+  Z*, or both) together with the resulting shape. The result always has a
+  pixel grid of its own, as before. Workflows and scripts that give
+  ``mode: stack`` or ``concatenate`` and no padding parameters behave exactly
+  as they always did.
 * *Image calculator...* — combine exactly two loaded results with pixel-wise
   add, subtract, multiply, divide, minimum, maximum, average or absolute
   difference operations.  A label mask published by the ROI manager's
@@ -211,21 +249,44 @@ make the final split result current.
 
 The *Tools* toolbar and **Tools** menu hold Fiji-like panel buttons for
 Graph, Profile, ROI manager, ROI stats, Projection, Segmentation, Metadata
-and Results.  The toolbar's *Load tool* list offers every built-in analysis
-tool that is not open yet — FRC, PSF resolution, Colocalization,
-Multicolor, Drift correction, Denoise and a generic parameter panel for each
-remaining processor — and *Loaded processors* shows what is registered.
-Opening a panel registers its processor when needed, raises the dock when it
-already exists and keeps the panel in the saved dock layout.  **Every
-analysis panel described on this page can be opened this way at any time**
-(the SMLM render controls excepted); the ``…Panel`` keys of the setup file
-(see `Config schema`_) only decide which ones are open at startup.
+and Results.  The toolbar's **Tools ▾** button (also **Tools → Analysis
+tools**) lists every built-in analysis tool the way Fiji's menus do: clicking
+it shows the categories, hovering a category shows its tools — FRC, PSF
+resolution, Colocalization, Multicolor, Drift correction, Denoise and a
+generic parameter panel for each remaining processor.  A tool whose panel is
+open is ticked.  Picking a tool registers its processor when needed, opens its
+panel — or raises it when it is already open — and keeps the panel in the
+saved dock layout; hovering one shows what it does.  **Every analysis panel
+described on this page can be opened this way at any time** (the SMLM render
+controls excepted); the ``…Panel`` keys of the setup file (see `Config
+schema`_) only decide which ones are open at startup.
 
-Each *Load tool* entry runs one processor at a time and publishes its output
+The categories, in menu order, are *Dimensions and channels*, *Transform*,
+*Filters*, *Math*, *Restoration*, *Registration*, *Segmentation*,
+*Measurement*, *Resolution and PSF*, *Spots and points*, *SMLM*,
+*Visualization*, *ROI*, *Exploration* and *Scripting*
+(``imswitch/improcess/processors/categories.py``); the workflow editor's
+palette uses the same order.  A built-in processor must name one of them in
+its ``category`` attribute (a test checks it).  A drop-in plugin may name its
+own category: it is shown after the listed ones, and *Other* always comes
+last.
+
+Each analysis tool runs one processor at a time and publishes its output
 back to the reconstruction list.  To keep a sequence of steps and run it
 again — on the same data or on other files — export it with *File → Export
 workflow of current result…* and run it from the File menu or with
 ``python -m imswitch.improcess.workflows`` (see :doc:`improcess-workflows`).
+
+A reconstructor's parameter panel follows one rule for every value the
+selected input determines (MoNaLISA's pixel size; SNOUTY's camera pixel,
+scan step, cycles and planes per cycle; SMLM's pixel size): **the panel shows
+what the selected file says; what you edit stays and wins; the hint says
+which** (from the file and the key it came from, the plugin default because
+the file gives none, or set by you with what the file says).  An unedited value
+follows each newly selected file and goes back to the default when the next
+file gives none, never keeping the previous file's value.  A headless run of
+the same input without that parameter written takes the same value, because
+panel and run call one lookup.  A written parameter always wins in both.
 
 Reconstructors have the same runtime path.  The reconstructor picker at the
 top of the Parameters dock offers only the reconstructors that are registered,
@@ -239,8 +300,10 @@ the picker and makes it active.  Nothing is written to the setup file: to
 keep a reconstructor across sessions, add it to ``processing.reconstructors``
 (the config editor offers every known id, drop-ins included).
 
-The *Plugins* toolbar's *Load plugin* list does for drop-in processors what
-*Load tool* does for built-ins (see `Drop-in analysis plugins`_).  The
+The *Plugins* toolbar's **Plugins ▾** button (also **Plugins → Analysis
+plugins**) does for drop-in processors what **Tools ▾** does for built-ins,
+grouped by the categories the plugins declare, with *Browse online
+plugins...* at the bottom (see `Drop-in analysis plugins`_).  The
 **Plugins** menu has *Browse online plugins...*, *Open plugins folder...*,
 *Add plugin file...*, *Reload plugins* and a *napari plugins* submenu, which
 sends the current result to installed napari plugins and takes their layers
@@ -248,7 +311,13 @@ back (see :doc:`improcess-napari-plugins`).
 
 The **View** menu shows or hides each dock, shows or hides the
 *Reconstructions list* pane, and *Reset layout* restores the default dock
-arrangement.
+arrangement: *Parameters*, *Actions* and the *Current data* / *Multidata
+management* / *Directory watcher* tabs in a column left of the viewer, and
+the *Results* table in a strip under it.  A tool opened from **Tools ▾** or
+**Plugins ▾** becomes a tab of a column right of the viewer (about 380 px
+wide at 1920 × 1080); *Graph* and *Profile* become tabs next to *Results*.
+A layout you arranged is saved and restored as it was; a tool it does not
+mention is placed by the same rule.
 
 The **Shortcuts** menu lists the current key bindings and opens the editor
 (*Configure shortcuts…*).  The defaults follow Fiji: ``Ctrl+O`` quick load,
@@ -331,7 +400,198 @@ in the attributes of an HDF5 file or Zarr group, and in a
 as CSV.  The Metadata panel shows it for the selected result, including the
 step list recorded as ``processing_history``, and ``python -m
 imswitch.improcess.workflows replay`` turns a saved file's record back into
-a workflow (see :doc:`improcess-workflows`).
+a workflow (see :doc:`improcess-workflows`).  A step that ran once per
+timepoint is still one step in the record, with ``iterated_over`` saying
+over what (:ref:`improcess-provenance-loops`).
+
+.. _improcess-saved-result-contents:
+
+What a saved result contains
+----------------------------
+
+A saved result holds:
+
+* its **pixels**;
+* its **axes, scales and units** (OME metadata, ``element_size_um``, NGFF
+  ``multiscales``);
+* the **provenance of every step** that made it, as above;
+* the **complete metadata of each original recording** it was made from.
+
+The last one means a result keeps its recording's settings — the
+``ScanStage:*`` step sizes and lengths, ``Laser:*``, ``Detector:*``, the
+acquisition layout, every attribute ImControl wrote (see
+:doc:`Hdf5datafile`) — even when the recording itself is moved or deleted.
+They sit in the provenance's *source* record, one per recording, so a
+result made from two recordings carries both, separately, and a chain of
+steps on one recording carries it once:
+
+* ``attrs`` — the attributes as ImProcess reads them (for HDF5 and Zarr the
+  file's root attributes overlaid by the dataset's, with a detector group's
+  ``metadata/`` flattened in; for a TIFF its OME pixel and annotation
+  attributes), complete and with their types: arrays keep their dtype and
+  shape, bytes stay bytes, numpy scalars stay numpy scalars. Their digest is
+  the fingerprint's ``attrs_digest``, so the stored copy can be checked
+  against it;
+* ``file_attrs`` — HDF5/Zarr root attributes that a dataset attribute of
+  the same name hides in ``attrs``; for a TIFF the first page's text tags
+  (``ImageDescription`` holds the OME-XML or ImageJ header);
+* ``group_attrs`` — the attributes of the groups above the array (a
+  detector group's ``ome_xml``/``ome``, a ``scanN`` group);
+* ``lapse`` — a time lapse opened as one source: the opened point's
+  metadata and every point the run read, each as what differs from it;
+* ``manifest_document`` — a tiling run: its ``tiles.json`` manifest (the
+  tiles' own files are named there, their attributes are not copied).
+
+They travel wherever the provenance does: the OME-XML description of an
+OME-TIFF, the ``provenance`` attribute of an HDF5 file or Zarr group, the
+``<name>.provenance.json`` companion for CSV and other formats without a
+metadata slot. Nothing is truncated or summarised; a recording with an
+attribute of 10\ :sup:`5` values adds a few megabytes to each file, an
+ordinary ImControl recording some 10 KB. When a saved result is loaded
+back into ImProcess, processed and saved again, the first file's record
+(with the recording's metadata in it) is part of the new source's
+attributes, so nothing is lost across save and reload either.  It is kept
+as structure, not as text inside text: an attribute holding JSON (the
+``provenance`` and ``processing_history`` of a saved result) is stored as
+the JSON it holds whenever that writes back to exactly the same text, and
+an OME-XML description as the XML around it plus the JSON inside it.  The
+recording's metadata is therefore stored once, unescaped, however many
+times a result is saved and reloaded, and each cycle adds only its own
+steps and the saved file's own small record (about 4 KB).  Decoding gives
+back the exact original text: ``attrs`` is checked against the
+fingerprint's digest, and an OME-XML description, which no digest covers,
+against the length and SHA-256 recorded with it (``attrs_verified``,
+``file_attrs_verified``).  A Zarr result stores its provenance as JSON
+text, like HDF5; files that stored it as an object read as before.
+
+To read it, select the result and open the Metadata panel: **Provenance →
+Recording metadata** lists each recording with its attributes (it says
+when a file was written before ImSwitch kept them). From Python:
+
+.. code-block:: python
+
+   from imswitch.improcess.model.provenance import source_metadata
+   from imswitch.improcess.model.provenance_io import read_provenance
+
+   for node_id, recording in source_metadata(read_provenance("cell_3_blur.ome.tif")).items():
+       print(recording["path"], recording["attrs"]["ScanStage:axis_step_size"])
+
+``source_metadata`` takes a result, a graph or a document and returns the
+original values (arrays as arrays, bytes as bytes); a recording reached
+through a saved file that was loaded back says so in ``via``.
+
+These keys are deliberately **not** copied onto the result's own
+attributes or metadata. They describe the recording; after a crop, a
+projection, a deskew or a merge they no longer describe the result, and a
+reader that found ``ScanStage:axis_length`` on a cropped image would take
+it at its word.
+
+.. _improcess-image-windows:
+
+Separate image windows (Fiji-style)
+===================================
+
+By default a result is shown in the napari viewer inside the main window.
+**Preferences → Image display → Separate windows (Fiji-style)** shows each
+result in a window of its own instead, like ImageJ, so several images can sit
+side by side.  The choice is kept per computer in ``improcess_options.json``
+(key ``imageDisplay``: ``"napari"``, the default, or ``"windows"``) and is
+read when ImProcess starts: after changing it, restart ImProcess.  There is no
+live switch.
+
+In window mode:
+
+* Selecting a result in the reconstruction list opens its window (created the
+  first time) and brings it forward; double-clicking a row reopens a window
+  you closed.  Closing a window only hides it, the result stays in the list.
+  Removing a result from the list closes its window.  The list pane stays in
+  the main window; only the napari canvas next to it is hidden (the viewer
+  itself still exists for napari plugins).
+* A window is minimal: the image, one slider per axis that is not on screen
+  (T, Z, Dataset, Base, ...), and a status line giving the calibrated cursor
+  position, the value under the cursor (per visible channel for a composite)
+  and the slider indices.  A scale bar appears when the pixel size is
+  calibrated.  A result with several view modes gets a mode selector.  The
+  **Home** button at the right of the status line (or the Home key with the
+  image selected) shows the whole image again after zooming and panning.
+* A window has **no contrast controls of its own**.  The image toolbar
+  (*Auto contrast*, *Brightness/Contrast…*, *Reset contrast*, the LUT
+  selector, *Channels…* and *Reset view*) acts on the **active window**, the
+  one you clicked last.  Clicking another window makes its result the current
+  one in the list.  Levels, LUT and channel visibility are stored on the result,
+  so it keeps its look in either display and when its window is reopened.
+* A composite (made by *Make composite*) is drawn as channels added together,
+  each with its own LUT; any other result with a channel axis gets a slider
+  for it.  Only the plane on screen is read, so large HDF5 and Zarr results
+  open without being loaded.
+* The **Window** menu (shown only in window mode) lists the open windows
+  (choosing one brings it forward) and offers **Tile** and **Cascade**, which
+  arrange them within the screen.
+* The windows are *tool windows* owned by the main ImSwitch window, which is
+  what keeps a click on the image toolbar from burying the image it acts on.
+  They therefore stay above **every** ImSwitch tab (ImControl as well as
+  ImProcess), cannot be minimized on their own, and do not appear in the Dock's
+  window list or the Windows taskbar.  They stay visible while you work in
+  another application such as Fiji.  This on-screen behaviour on macOS and
+  Windows has not been confirmed on a rig yet.
+
+Other layers
+------------
+
+A result's other display layers are drawn read-only over its image, on the same
+sliders: **labels** (a segmentation mask) as a semi-transparent layer with a
+distinct colour per label id, **points** as a scatter of the points that lie on
+the plane on screen, and **shapes** as outlines.  Layers that ask for the 3D
+canvas (the Poincaré sphere of a polarisation map) need the embedded viewer;
+the status line says so.
+
+Drawing ROIs in a window
+------------------------
+
+The **ROI manager**, **ROI stats** and **Profile** panels work on the active
+window: they measure its image, at the plane its sliders show, and follow you
+when you click another window.
+
+* **ROI manager.** Choose a shape and press **Draw**: *Rectangle*, *Ellipse*
+  and *Line* are drawn by dragging on the image, *Polygon* by clicking each
+  vertex and double-clicking to close it, *Points* by clicking.  The shape stays
+  editable (drag it, or its handles, to move or resize it) until you press
+  **Add Shape**.  The list, rename, delete, **Measure** (on the plane on
+  screen), the measurements, the sets and saving or loading ROIs (``.json``,
+  and ImageJ ``.roi`` with the optional ``imagej`` extra) behave as in the
+  embedded viewer.  The ROIs are outlined on the window they are measured on;
+  selecting a row turns its outline white, and clicking an outline (in a mode
+  that is not drawing) selects its row.
+* **ROI stats.** *Full image* or the *Rectangle ROI* you draw, on the plane on
+  screen.
+* **Profile.** *Line* (the intensity along a drawn line), *Rectangle* and
+  *Z profile*, on the plane on screen.
+* **Crop/Substack**, from the Image toolbar or from Tools.  The range table and
+  the *Crop from* ROI chooser work as with napari; only the yellow outline that
+  previews the crop on the image is not drawn.
+
+Inside these panels the controls that need the napari viewer stay visible but
+disabled, with the tooltip *Not yet supported with separate windows*: the ROI
+manager's **Freehand** shape, and Profile's layer chooser (a window has one
+image, so there is nothing to choose between).  While a drawing mode is on the
+left button draws; the middle button still pans, the right button and the wheel
+still zoom, and **Pan** in Profile (or *Full image* in ROI stats) hands the left
+button back to panning.
+
+Not yet supported
+-----------------
+
+These draw on or read the napari viewer's layers and are disabled in window
+mode, with the tooltip *Not yet supported with separate windows (Preferences →
+Image display)* on the panel, its dock title, its View-menu entry and its Tools
+action.  They work as before with the embedded viewer.
+
+* The panels **Segmentation** (preview), **PSF resolution**,
+  **Colocalization** and **Multicolor** (previews).
+* **Plugins → napari plugins** (sending a result to a napari plugin and
+  importing a napari layer).
+* RGB images and 3D layers cannot be measured or drawn with the ROI tools in a
+  window.  Localization (point cloud) results have no image window.
 
 Results list vs. napari layers
 ===============================
@@ -397,8 +657,7 @@ selection.
 * *Interacting/measuring tools* (ROI Manager, ROI stats, Profile) operate on
   the *active napari layer* and display their measurements in place; they do
   not create results.  All of them resolve their source layer through the
-  shared ``imswitch.imcommon.algorithms.layer_selection`` helper (also
-  importable as ``imswitch.improcess.layer_selection``), so what counts as an
+  shared ``imswitch.imcommon.algorithms.layer_selection`` helper, so what counts as an
   image source cannot drift between tools.  They also re-measure when the
   selected result changes: the ROI stays where it is and the numbers follow
   the result now under it, rather than lingering from the previous one.
@@ -476,9 +735,11 @@ smlm-localizer          Reconstructor  SMLM localization table from camera frame
 beadrec                 Reconstructor  Raster bead reconstruction from a camera frame stream
 tiling-mosaic           Reconstructor  Offline assembly and refinement of saved tiling datasets
 time-lapse              Reconstructor  A saved camera or scan time lapse as one lazy T-stack
+linestep-sum            Reconstructor  Advanced Scan line steps summed per laser combination (e.g. two-colour STED)
 drift-correct           Processor      FFT cross-correlation drift correction with drift trace plots
 projection              Processor      Generic max/mean/sum/median/std axis projections
 stack-subset            Processor      Crop/substack by labeled axis ranges
+axis-swap               Processor      Swap or reorder axes, and rename them
 stack-split             Processor      Split a stack axis into one result per plane
 stack-combine           Processor      Stack results on a new axis or concatenate an existing axis
 channel-split           Processor      Split a channel-like C/Channel/Base axis into one result per channel
@@ -494,8 +755,14 @@ math                    Processor      Constant arithmetic and unary transforms 
 image-calculator        Processor      Pixel-wise arithmetic between two compatible results
 segmentation            Processor      Threshold + connected-component labels and ROI export
 label-morphology        Processor      Fill, erode, dilate, open, close or watershed 2D label masks
+threshold               Processor      Otsu or absolute threshold to connected-component labels, per plane
+regionprops             Processor      Centroid, area and intensity of every labelled region as ``points``
+pick                    Processor      One point out of many: largest, brightest, first or nearest
+spot-count              Processor      Diffraction-limited spots per frame (SMLM net-gradient detection): ``points`` with an image overlay and a count graph
+tile-spots              Processor      Spots per tile of a tiling run; tiles ranked by count with their stage targets
 psf-resolution          Processor      Bead PSF FWHM statistics (2D/3D), averaged PSF, optional Zernike aberrations
 psf-bead-select         Processor      Re-select the beads of a psf-resolution measurement (FWHM range, ellipticity, R²)
+bead-fwhm               Processor      Threshold-found beads fitted with 2D Gaussians; FWHM and SNR per stack plane
 colocalization          Processor      Pearson, Manders and overlap channel colocalization metrics
 frc                     Processor      Fourier ring correlation and single-image FRC resolution estimates
 multicolor-registration Processor      Three-color X-strip bead calibration and alignment HDF5 export
@@ -518,7 +785,8 @@ instead.
 Processor categories and compatibility
 ======================================
 
-Built-in processors carry a category label used by the runtime tool loader,
+Built-in processors carry a category label that places them in the **Tools ▾**
+menu (see above for the list and its order),
 and compatibility is decided by ``Processor.accepts(result)``, which checks
 two things in order:
 
@@ -547,7 +815,9 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
 ``label-morphology`` accepts only ``labels``, ``image-calculator`` accepts
 ``image`` and ``labels``, ``python`` (the :ref:`Python step
 <improcess-python-step>`) accepts ``image``, ``labels`` and ``composite``, and
-``table-to-localizations`` accepts only ``table``.
+``table-to-localizations`` accepts only ``table``. ``threshold`` accepts
+``image``, ``regionprops`` accepts ``labels`` (and an optional ``image`` as
+its second input), and ``pick`` accepts only ``points``.
 
 .. list-table::
    :header-rows: 1
@@ -562,6 +832,20 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
      - Any rank >= 2 result; ranges are addressed by axis label or index.
      - ``ArrayProcessingResult`` with the same rank and sliced data.  Lazy
        sources stay lazy when possible; stepped axes get scaled axis spacing.
+   * - ``axis-swap``
+     - Dimensions and channels
+     - Any rank >= 2 image.
+     - *Order* moves the array's axes, by label or 0-based index: two axes
+       to swap (``Z,T``) or every axis in its new order (``Z,X,Y``); each
+       axis keeps its label and scale. *Keep labels in place* leaves the
+       labels and scales where they are instead, so the data changes meaning
+       (``X,Y`` then transposes the image). *Labels* renames axes without
+       touching the array: all of them (``X,Y,T``) or pairs (``Z=T``).
+       *Scales* sets axis spacing (pixel size) in the metadata only, after
+       the reordering and relabelling, so axes are named as they are then:
+       pairs (``Z=0.25, T=2``) or one value per axis; values must be finite
+       and greater than zero. An
+       in-memory array is reordered as a view; a lazy source is read.
    * - ``projection``
      - Dimensions and channels
      - A stack: rank >= 3, as ImageJ's *Z Project* requires.  Auto prefers
@@ -589,11 +873,17 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
        label ``C``.
    * - ``stack-combine``
      - Dimensions and channels
-     - Two or more rank >= 2 results. Stacking requires identical shape;
-       concatenation permits different lengths only on the chosen join axis.
-       Axis labels, pixel scales and scale units must agree.
+     - Two or more rank >= 2 results. By default stacking requires identical
+       shape; concatenation permits different lengths only on the chosen join
+       axis. ``mode: auto`` also appends lower-rank data to the one axis it
+       lacks, and ``pad: pad`` (with ``pad_anchor`` ``centre``/``origin``,
+       ``pad_value`` ``0``/``nan``/``edge``, ``pad_max_ratio`` default 2, 0 =
+       no limit) pads the Y/X plane to the largest size; ``append_axis``
+       settles an ambiguous append. Axis labels, pixel scales and scale units
+       must always agree.
      - ``ArrayProcessingResult`` with either a new leading axis or an enlarged
        existing axis. A new axis label may not duplicate an existing label.
+       What was padded is recorded in ``metadata["padding"]``.
    * - ``make-composite``
      - Visualization
      - Rank >= 3 result with a multi-plane ``C``, ``Channel``, ``Channels``
@@ -629,7 +919,7 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
      - ``ArrayProcessingResult`` after Gaussian, median, mean or unsharp
        filtering in each Y/X plane; leading stack axes are not blurred.
    * - ``subtract-background``
-     - Restoration
+     - Filters
      - Any rank >= 2 image-like result.
      - One background-subtracted ``ArrayProcessingResult`` and, optionally, a
        second result containing the rolling-ball background estimate.
@@ -653,7 +943,7 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
      - One result per output port the step declares (``out`` by default),
        named in ``ports``; see :ref:`improcess-python-step`.
    * - ``drift-correct``
-     - Restoration
+     - Registration
      - Any result whose ``axis_labels`` contain ``T``.
      - ``DriftCorrectedResult`` with the same shape and axes plus drift trace
        plots.  Shift estimation uses a 2D ``Y, X`` plane and first index of
@@ -685,8 +975,30 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
      - A 2D ``labels``-kind result.
      - Relabelled ``LabelsResult`` after fill holes, erosion, dilation,
        opening, closing or watershed splitting.
-   * - ``psf-resolution``
+   * - ``threshold``
+     - Segmentation
+     - A ``Y, X`` or ``T, Y, X`` image-like result; each plane is thresholded
+       on its own (Otsu or ``value``), 8-connected components below
+       ``min_area`` are dropped.
+     - ``LabelsResult`` with labels ``1..N`` per plane; the input's
+       ``frame_index`` metadata is carried.
+   * - ``regionprops``
      - Measurement
+     - A ``labels`` result (2D or ``T, Y, X``), optionally the intensity image
+       of the same shape as a second input.
+     - ``PointsResult`` (kind ``points``): the ``(y, x)`` centroid of every
+       region with ``label``, ``area`` and, with an image, ``mean_intensity``
+       / ``max_intensity`` columns (``t`` on a stack); tagged with the
+       ``frame`` parameter, e.g. ``detector:Camera``, and the source frame
+       index.
+   * - ``pick``
+     - Measurement
+     - A ``points`` result.
+     - The same kind of result with at most one row: the ``largest`` (area),
+       ``brightest`` (mean then max intensity), ``first`` or ``nearest`` to
+       ``x, y``; zero rows in when nothing was found, zero out.
+   * - ``psf-resolution``
+     - Resolution and PSF
      - Any rank >= 2 image-like result.  A ``Z`` axis with more than one
        plane makes it a 3-D analysis; every other extra axis collapses to
        index ``0``.
@@ -696,11 +1008,18 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
        the averaged bead as an ordinary image, when averaging is on and a
        bead qualifies.
    * - ``psf-bead-select``
-     - Measurement
+     - Resolution and PSF
      - A measurement from ``psf-resolution``.
      - Ports ``psf`` and ``average_psf`` with the new selection; no refitting
        (the average and the aberrations are recomputed).  A preset that lists
        ``psf-resolution`` gets this one with it.
+   * - ``bead-fwhm``
+     - Resolution and PSF
+     - Any rank >= 2 image-like result.  Every leading axis is analysed plane
+       by plane.
+     - ``BeadFwhmResult`` points table, one row per kept bead (FWHM x/y/mean,
+       SNR, fit R²), the image with kept and rejected beads marked, and for a
+       stack two graphs: mean FWHM and mean SNR per plane.
    * - ``colocalization``
      - Measurement
      - Rank >= 3 image-like result with a compare axis containing at least two
@@ -708,7 +1027,7 @@ intensity stack), and the SMLM processors (``smlm-render``, ``smlm-filter``,
      - ``ColocalizationResult`` table with axes ``ROI, Metric`` and intensity
        scatter plot payload.
    * - ``frc``
-     - Measurement
+     - Resolution and PSF
      - Rank >= 2 image-like result for single-image FRC; two-image mode also
        needs a compare axis with at least two planes.
      - ``FRCResult`` curve data with axes ``C, Frequency`` and graph payload.
@@ -808,6 +1127,21 @@ plot of fitted data reports the fit.  The Profile panel offers the same
 the manual distance together with the profile statistics and optional fit
 results.
 
+The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
+hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
+*Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
+or below zero are not drawn), *Export image…* and *Export on white*.  With
+*Export on white* on, *Export image…* writes a white background with dark axes,
+text and legend; the panel on screen is not changed.
+
+The Results table has the same compact toolbar: the filter, then *Copy*, *Save
+CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
+or the whole table with its header when none are selected, on the clipboard as
+tab-separated text, ready to paste into a spreadsheet; rows hidden by the
+filter are left out.  A click on a column header sorts by it (numbers by value).
+The plot row (type, columns and the plot button) appears once the table has
+columns.
+
 .. _improcess-result-parameters:
 
 Curves and their parameters
@@ -855,16 +1189,127 @@ Metadata panel
 
 Set ``"metadataPanel": true`` in the ``processing`` block to show the
 metadata panel, or open it at any time from the **Tools** toolbar / menu
-(``panel.metadata``, unbound by default).  It shows the complete metadata
-hierarchy of a measurement file — or of the result selected in the
-reconstruction list, provenance included — as a collapsible tree with
-*Name*, *Value* and *Type* columns.
+(``panel.metadata``, unbound by default).  It follows the current data item
+and the selection in the reconstruction list, and has two tabs: **Summary**,
+which answers questions about a measurement, and **All metadata**, the complete
+raw hierarchy.  *Open file...* reads the metadata of any supported file without
+loading its pixels, and *Reload* re-reads the current one (useful while a
+recording is still being written) or rebuilds a result's view after further
+processing.
 
-The reader is deliberately **layout-agnostic**: it walks whatever hierarchy the
-container actually has and reports every attribute it finds on the way down.
-Nothing in it encodes the ImSwitch2 recording layout, so files written by a
-future storer — or by another program entirely — display without any code
-change:
+Summary
+-------
+
+.. image:: ./images/improcess-metadata-summary.png
+   :alt: The Summary tab of a point-scan recording: Acquisition, Image, Lasers,
+         Scan, Detectors, Stage and Recording cards in two columns
+
+For a file ImSwitch wrote, and for a result ImProcess made, the panel opens on
+the Summary: the file's name and what it is (*ImSwitch recording*, *ImProcess
+result*), then cards.  A card with nothing to show is left out, so an older
+file simply has fewer cards.
+
+**Acquisition**
+    What kind of measurement it was, said only from what the file records
+    (the scan panel that ran it, a time lapse and its timepoint, a snapshot, a
+    plain recording), when it was recorded (compact; the full recorded value is
+    in the tooltip), the ImSwitch version, the detector, the shape and dtype,
+    the outcome -- *complete (20 of 20 frames)* in green, *stopped early after
+    12 of 20 frames* in amber -- and the session notes.
+**Image**
+    The data itself: one row per axis with its pixels, pixel size and extent,
+    and the field of view.  A pixel size the camera only assumed is marked
+    *assumed* in amber.
+**Scan**
+    One row per scanned axis (fast or slow, device, length, step, centre,
+    pixels; an axis scanned in the negative direction is marked *reversed*),
+    the scan panel, the dwell (the one that played, and the one asked for
+    when they differ), the phase delay and other timing, and the TTL lines the
+    scan switched.  A small drawing shows the scanned field to scale, drawn
+    from the recorded lengths and pixel counts.
+**Lasers**
+    One row per laser: on or off, its Live power and, when the file records
+    it, its Scan power (*follows Live* when the scan used the Live power), how
+    the scan controlled it (``direct`` or ``ao``) and its modulation.  A colour
+    dot shows the wavelength when it is recorded or plainly in the laser's name
+    (``488``, ``640nm``, ``Cobolt 561 nm``; not ``Laser 2`` or ``405on``); the
+    tooltip says which.
+**Detectors**, **Stage and positioners**
+    Model, pixel size (``y × x`` in µm), binning, region of interest
+    (``x0, y0 · width × height``) and the detector's own parameters; the stage
+    positions at the start of the recording.
+**Recording**
+    Recording mode, planned and written frames, time-lapse timepoint and
+    interval, file format and the rest of the ``Rec:*`` and ``recording:*``
+    keys.
+**Processing** (a result)
+    The steps in order with their key parameters and plugin version, and the
+    recording it was made from, with *metadata verified* (the recorded
+    attributes match their digest), *not verified* or *not recorded*.
+**Other**
+    Every key no card used, with its value, folded to a count until opened, so
+    nothing is hidden.
+
+Values say *not recorded* when the file does not have them, never a blank or
+a guess.  A unit is shown when the file records it or when ImSwitch always
+writes that key in one (pixel sizes in µm, scan times in seconds and the phase
+delay in µs, which the Summary shows as ``20 µs`` or ``1 ms``); otherwise the
+bare number is shown and its tooltip says that no unit is recorded.  Numbers
+line up down their column with the unit in a lighter tone, and colour only
+ever means something: green for complete or verified, amber for stopped early,
+assumed or not verified, grey for *not recorded*, always beside a symbol or a
+word.  The cards use two columns in a wide panel and one in a narrow one;
+a table too wide for its card folds its last columns under each row instead of
+scrolling sideways.
+
+.. image:: ./images/improcess-metadata-narrow.png
+   :alt: The Summary of a camera time lapse in a narrow panel
+
+**From a value to its key.**  Every value's tooltip names the raw key(s) it was
+read from.  Right-click a value for *Copy value*, *Copy key* and **Show in All
+metadata**, which switches to the raw tree with that attribute expanded and
+selected.  The filter box filters both tabs at once and matches the Summary's
+labels and values as well as the raw key names behind them.  *Copy summary*
+(the copy button while the Summary is shown) puts the Summary on the
+clipboard as aligned plain text for a lab notebook, and *Export...* adds it to
+the JSON export (as a ``summary`` section beside the tree) or writes it as
+text.
+
+**A processed result.**  The Image and Processing cards describe the result.
+Below them, under the heading **Original recording: <name>**, the Acquisition,
+Scan, Lasers, Detectors, Stage and Recording cards describe the recording it
+was made from, from the metadata its provenance kept -- because a filtered or
+cropped result has no laser powers or scan of its own, and those are what you
+want to know about it.  There is no Image card there: the result's array is
+what the Image card above describes, and the original's size and pixel size
+may no longer apply.  When a result was made from a saved result, the
+original recording (the one reached through the most saved files) is shown,
+and when it was made from several recordings a *Recording* selector switches
+between them; in a file holding several detectors a *Detector* selector does
+the same, opening on the detector being shown.  *Show in All metadata* on one
+of these values selects it under **Provenance → Recording metadata**.  A saved
+result (HDF5, Zarr, OME-TIFF with embedded provenance, or a CSV table with its
+companion ``.provenance.json``) gets the same Summary.
+
+.. image:: ./images/improcess-metadata-result.png
+   :alt: The Summary of a filtered result: its Image and Processing, then the
+         original recording's cards
+
+A file the Summary does not recognise -- written by another program, or with no
+ImSwitch keys -- gets the raw tree only, exactly as before, without tabs.  The
+Summary is read from the tree the panel already holds (no file is opened
+twice); a value it cannot parse is shown as raw text, and a card that fails says
+so and leaves its keys to *Other*.
+
+All metadata
+------------
+
+The raw tree shows the complete metadata hierarchy as a collapsible tree with
+*Name*, *Value* and *Type* columns.  Its reader is deliberately
+**layout-agnostic**: it walks whatever hierarchy the container actually has and
+reports every attribute it finds on the way down.  Nothing in it encodes the
+ImSwitch2 recording layout, so files written by a future storer -- or by
+another program entirely -- display without any code change:
 
 * **HDF5** — every group and dataset is descended recursively; group and
   dataset attributes appear as leaves, arrays additionally show shape and
@@ -879,21 +1324,16 @@ change:
 Structured values are opened up rather than shown as one unreadable line:
 nested dicts and lists become subtrees, and string attributes that actually
 carry a JSON document or an XML document (OME-XML, for example) are parsed and
-expanded, with the raw string kept on the parent node.
-
-The panel follows the current data item, so loading a file shows its metadata,
-and it follows the selection in the reconstruction list: a result made in the
+expanded, with the raw string kept on the parent node.  A result made in the
 session (a duplicate, a crop, a processor's output) shows its identity, its
 metadata and its provenance -- every step done to it so far, and the source
-file it came from -- in the same tree.  *Reload* rebuilds that view after
-further processing.
-*Open file...* reads the metadata of any supported file without loading its
-pixels, and *Reload* re-reads the current one — useful while a recording is
-still being written.  The filter box matches names, values and types, keeping
-the ancestors of each match visible so a hit deep in the hierarchy stays
-readable in context.  *Copy* and the right-click menu copy a row, a value, a
-path or a whole subtree as JSON; *Export...* writes the tree as JSON or as a
-flat ``path``/``value``/``type`` CSV; *To Results* sends the currently visible
+file it came from -- in the same tree.
+
+The filter box matches names, values and types, keeping the ancestors of each
+match visible so a hit deep in the hierarchy stays readable in context.
+*Copy* and the right-click menu copy a row, a value, a path or a whole subtree
+as JSON; *Export...* writes the tree as JSON or as a flat
+``path``/``value``/``type`` CSV; *To Results* sends the currently visible
 entries to the shared Results dock, where they can be accumulated across files.
 
 Pathological containers cannot freeze the GUI: depth, per-node child count and
@@ -953,7 +1393,10 @@ ROI statistics panel at startup, or open it with **Tools → ROI stats**
 standard deviation, min, max and sum for either the full active image layer or
 a rectangle ROI drawn in the reconstruction viewer.  The standard deviation
 here and in the ROI manager is the sample standard deviation (``n - 1``), as
-in ImageJ, so a single-pixel ROI reports ``NaN``.
+in ImageJ, so a single-pixel ROI reports ``NaN``.  The toolbar is the mode
+choice and three icon buttons (hover for names): *Update* measures again,
+*Clear ROI* removes the rectangle drawn for this panel, and *Push to table*
+appends the numbers as one row to the Results table.
 
 ROI manager panel
 =================
@@ -968,6 +1411,15 @@ Captured ROIs are drawn in a read-only overlay, and clicking one there
 selects its row.  Actions apply to the selected ROIs; with nothing selected,
 *Measure* and *Create Mask* use every visible ROI.
 
+The toolbar above the table wraps onto a second or third line in a narrow
+dock instead of making the panel wider.  The everyday actions are icon
+buttons (hover one for its name): **Draw**, **Add Shape**, **Update**,
+**Delete**, **Undo**, **Redo**, **Measure**, **Show All** and **Labels**
+(the last two are toggles), plus **Cancel** while a measurement runs.  The
+rest are in four menus: **Edit**, **Measure**, **File** and **Sets**.
+Right-click the table header to hide or show columns; hover a narrow
+column's header for its full name.
+
 **Drawing and editing**
 
 * Pick a shape — Rectangle, Ellipse, Polygon, Freehand, Line or Points — and
@@ -977,34 +1429,37 @@ selects its row.  Actions apply to the selected ROIs; with nothing selected,
   keeping its identity; **Specify…** creates an ROI at exact coordinates,
   optionally centred; **Properties…** sets name, group and style for one ROI
   or a whole selection, and has no geometry fields.
-* **Rename** (``F2``), **Duplicate**, **Delete** (``Del``), **Clear**,
-  **Sort** (by name), **Deselect** (``Ctrl+D``) and the name filter work as in
-  ImageJ.  The right-click menu offers Rename…, Properties…, Duplicate,
-  Delete, Measure and Deselect.
+* **Delete** (``Del``) and the name filter work as in ImageJ, and so do
+  **Rename…** (``F2``), **Duplicate**, **Clear**, **Sort** (by name) and
+  **Deselect** (``Ctrl+D``) in the Edit menu, where **Specify…** and
+  **Properties…** are too.  The right-click menu offers Rename…,
+  Properties…, Duplicate, Delete, Measure and Deselect.
 * **Undo** and **Redo** (``Ctrl+Z``, ``Ctrl+Y``) cover every edit; an import
   counts as one step.  Switching to another set clears the history.
-* **Show All** draws every visible ROI, **Labels** names them.  **Associate
-  with slices** records the slice each new ROI is drawn on (off by default,
-  so an ROI applies to every slice, as in ImageJ); **Remove Slice Info**
-  detaches them again.
+* **Show All** draws every visible ROI, **Labels** names them.  **Edit →
+  Associate with slices** records the slice each new ROI is drawn on (off by
+  default, so an ROI applies to every slice, as in ImageJ); **Edit → Remove
+  Slice Info** detaches them again.
 
 **Measuring**
 
-* The table shows the measurements chosen in **Measurements…** (ImageJ's *Set
-  Measurements*) for each ROI on the plane on screen, and follows slice and
-  result changes; **Refresh Stats** recomputes it.  Point ROIs report count,
-  coordinates and nearest-neighbour distances; the intensity at a point is
-  the pixel it lands in, and area-like values are left blank.
-* **Measure** pushes rows to the Results dock.  **Multi Measure** measures
-  every ROI on every slice of a stack axis, and **Multi Plot** draws that run
-  as one curve per ROI in the Graph panel.
-* **Across Results** measures the set on every loaded result.  An ROI is
-  measured on another result only when that result's pixel grid matches the
-  one it was drawn on; an ROI that would be clipped is measured only after
-  you confirm it, and everything else is refused.  **More → Rescale to this
-  result…** maps ROIs into the result on screen first.  Long runs show
-  progress and can be cancelled.
-* **Export CSV** and **Export JSON** write the ROI and statistics table.
+* The table shows the measurements chosen in **Measure → Measurements…**
+  (ImageJ's *Set Measurements*) for each ROI on the plane on screen, and
+  follows slice and result changes; **Measure → Refresh Stats** recomputes
+  it.  Point ROIs report count, coordinates and nearest-neighbour distances;
+  the intensity at a point is the pixel it lands in, and area-like values are
+  left blank.
+* The **Measure** button pushes rows to the Results dock.  **Measure →
+  Multi Measure** measures every ROI on every slice of a stack axis, and
+  **Multi Plot** draws that run as one curve per ROI in the Graph panel.
+* **Measure → Across Results** measures the set on every loaded result.  An
+  ROI is measured on another result only when that result's pixel grid
+  matches the one it was drawn on; an ROI that would be clipped is measured
+  only after you confirm it, and everything else is refused.  **Edit → Shape
+  operations → Rescale to this result…** maps ROIs into the result on screen
+  first.  Long runs show progress and can be cancelled.
+* **File → Export CSV…** and **File → Export JSON…** write the ROI and
+  statistics table.
 
 **Sets** (the set chooser and the **Sets** menu)
 
@@ -1015,7 +1470,7 @@ two can be compared), **Rename set…**, **Delete set**, **Merge from…** (asks
 for a policy only when the same ROI was edited two ways), **Compare with…**
 and **Default appearance…**, the style for ROIs that have none of their own.
 
-**Shape operations** (the **More** menu)
+**Shape operations** (**Edit → Shape operations**)
 
 AND (intersection), OR (union), XOR, Subtract, Split, Enlarge…, Make Band…,
 To Bounding Box, Convex Hull, Make Inverse, Translate… and Rescale to this
@@ -1055,6 +1510,45 @@ output stays pixel-aligned with the input, and sets the pixels outside to
 revision, it was restricted to.  PSF resolution and Colocalization take ROIs
 their own way (below).
 
+.. _improcess-processor-preview:
+
+Previewing a processor on one plane
+===================================
+
+The Filter, Threshold, Subtract background and Deconvolve (Richardson-Lucy)
+panels have a **Preview** / **Clear** / *Live* row under their settings, the
+same row as the Segmentation panel's.  **Preview** runs the processor on the
+plane the viewer shows now -- the current slider positions, so for a stack
+the slice on screen and for multi-channel data the channel on screen -- and
+draws the output over the image as a temporary layer named ``Preview:
+<processor>`` (``Preview: Filter``).  An image output is drawn opaque on top,
+so hiding the layer (its eye in the layer list) compares it with the
+original; a mask or labels output (Threshold) is drawn as a half-transparent
+overlay.  The status line says which plane was previewed.
+
+The preview is computed in the background: the window stays responsive, the
+status line says *Computing preview…*, and only the newest request is drawn.
+Nothing recomputes until **Preview** is pressed again, unless *Live* (off to
+start) is ticked: the preview then follows each change of a setting, the
+input or the plane, once you have stopped typing for a moment.  The preview
+layer is removed by **Clear** (which also turns *Live* off), when the
+selected result or the plane on screen changes, and when you run the
+processor for real.
+
+A preview is never a result: it is not added to the results list, cannot be
+saved, records no provenance and leaves the panel's settings as they were.
+It covers the whole plane (the *Region* chooser applies to runs only) and
+works on the Y-X view; for another view the status line says so.
+
+Which processors offer it: those whose output sits on the input's pixel grid
+and that work plane by plane, so the preview of a plane has the numbers a full
+run gives for that plane, and that are quick on one plane.  Denoise does not
+(it loads a neural network for every run, which is anything but quick), nor
+do the processors that change the grid (crop, resize, projection, channel
+operations) or combine several inputs.  A processor plugin opts in with one
+class attribute (see `What a plugin gets for free, and what it must
+declare`_).
+
 Segmentation panel
 ==================
 
@@ -1062,28 +1556,55 @@ Set ``"segmentationPanel": true`` in the ``processing`` block to show a
 threshold and connected-component segmentation panel at startup, or open it
 from **Tools → Segmentation**.  It operates on the currently selected
 reconstruction result and produces a new ``SegmentationResult`` in the
-reconstruction list when you click **Segment**.  The *Method* list offers
-``otsu``, ``manual``, ``triangle``, ``yen``, ``local`` and ``watershed``,
-with minimum-area filtering, optional Gaussian smoothing, a top-hat
-background radius, morphological opening/closing, hole filling and border
-clearing.  Region tables can be exported as CSV/JSON, and **Add ROIs** pushes
-the exact segmented component masks into the ROI manager.
+reconstruction list when you click **Segment**.
 
-*Region* restricts the run to an ROI from the ROI manager (see
-:ref:`improcess-region`); the threshold is then computed from that region's
-pixels alone, so a bright structure elsewhere cannot set the level.
+The panel is laid out for a narrow dock and reads top to bottom:
+
+* *Method*: ``Otsu``, ``Triangle``, ``Yen``, ``Manual``, ``Local
+  (adaptive)`` or ``Watershed`` (an Otsu threshold whose touching objects
+  are split).  Only the selected method's own settings are shown: *Threshold*
+  for Manual, *Block* and *Offset* for Local, *Seed gap* (the smallest
+  distance between two object centres) for Watershed.
+* *Min area* drops objects smaller than that many pixels.
+* *Region* restricts the run to an ROI from the ROI manager (see
+  :ref:`improcess-region`); the threshold is then computed from that region's
+  pixels alone, so a bright structure elsewhere cannot set the level.
+  *Outside* (mask or crop) appears once a region is chosen.
+* *Clean-up* (collapsed; its header says how many steps are on): Gaussian
+  *Smooth*, top-hat *Background* subtraction, morphological *Open/close*,
+  *Fill holes* and *Clear border*.
+
+Sizes and radii are in pixels, shown in the spin boxes; each label's tooltip
+says what it does.
 
 **Preview** segments the active layer with the current settings and shows
-the result as an ephemeral layer, either as *Segmentation labels* (at 50 %
-opacity) or as a green *Binarization mask* (*Preview mode*), next to an
-intensity histogram of the pixels it considered with a marker at the
-threshold found.  Nothing recomputes until **Preview** is pressed again;
-changing the slice or the active layer removes the preview with a note
-instead of leaving it over the wrong image, and **Hide preview** removes it
-by hand.  Clicking **Segment** commits the final segmentation as a
-reconstruction-list result (not a floating napari layer), allowing you to
-save, reload, and reprocess segmentations alongside other processing
-results.
+the result as an ephemeral layer, either as *Labels* or as a green *Mask* of
+the thresholded pixels (*Show*), at the *Opacity* chosen next to it (50 % to
+start; changing it restyles the overlay on screen).  An intensity histogram of
+the pixels it considered appears under the buttons with a marker at the
+threshold found, and the line under it gives the number of regions, the
+threshold and, for a mask, the foreground share.  Nothing recomputes until
+**Preview** is pressed again, unless *Live* is ticked: the preview then
+follows each change of a setting, the slice or the layer, once you have
+stopped typing for a moment.  Without *Live*, changing the slice or the
+active layer removes the preview with a note instead of leaving it over the
+wrong image; **Clear** removes it (and turns *Live* off).
+
+The preview is computed in the background, on the plane shown when
+**Preview** was pressed (or *Live* asked again): the window stays responsive,
+the status line says *Computing preview…* until it is ready, and only the
+newest request is drawn. A preview for settings or a plane you have already
+moved on from is dropped rather than drawn; an error is shown in the status
+line.  The same row and the same background computation serve the processor
+panels' preview (:ref:`improcess-processor-preview`).
+
+Clicking **Segment** commits the final segmentation as a reconstruction-list
+result (not a floating napari layer), allowing you to save, reload, and
+reprocess segmentations alongside other processing results.  The last
+committed segmentation feeds the bottom row: **Add N ROIs** pushes the exact
+segmented component masks into the ROI manager, named with the *Name* prefix,
+and **Export** saves the region table as CSV, or the labels and table as
+JSON.  Both are greyed until a segmentation is selected.
 
 PSF resolution panel
 ====================
@@ -1093,7 +1614,9 @@ bead/PSF resolution panel.  With an image selected it runs ``psf-resolution``.
 The panel shows what it will analyse (``3-D stack 114 × 408 × 776 (Z, Y, X);
 voxel 200 × 200 × 200 nm (from metadata)``); only *Beads*, *Optics* and
 *Outputs* are open, while *Calibration override* and *Advanced* are
-collapsed.  The panel reads top to bottom in the order of the work: setup,
+collapsed.  The data line is one line (a warning about missing calibration
+is orange): the full text is its tooltip, and a click shows all of it.  The panel
+reads top to bottom in the order of the work: setup,
 **Preview beads**, the bead selection, **Fit**.
 
 **Preview beads** runs the detection, the fits and the selection without
@@ -1219,7 +1742,13 @@ reconstruction list.  Selecting the result shows Pearson correlation, Manders
 M1/M2, overlap coefficient and mean intensities in the results table (with
 CSV export) and the intensity scatter in the graph panel.  The panel's ROI
 Manager sourcing is forwarded to the ``colocalization`` processor via the
-``rois`` parameter.
+``rois`` parameter.  The panel is laid out like the other processor panels:
+the inputs on top (greyed out until a compatible result is selected), the
+status line, and **Run colocalization** across the full width at the bottom.
+With *Compare axis* on *Auto* a line under it says which axis is used and how
+many planes it has; *Index A* and *Index B* pick the two planes along it
+(counting from 0), and *Threshold A* and *Threshold B* are intensities in the
+image's own units, below or at which a pixel does not count as signal.
 
 Multicolor panel
 ================
@@ -1236,7 +1765,11 @@ calibration preview and **Apply** publishes the aligned sample stack as
 results in the reconstruction list (the same result types the
 ``multicolor-registration`` / ``multicolor-apply`` processors return).  The
 split-boundary rectangles and detected-bead markers are ephemeral
-tuning/diagnostic overlays, like the segmentation preview.
+tuning/diagnostic overlays, like the segmentation preview.  The panel fits a
+narrow dock: the bead sigma, minimum distance, threshold, match distance and
+RANSAC settings are in an *Advanced* section that starts closed (their values
+are used whether or not it is open), and the action buttons wrap onto a second
+row.
 
 The usual workflow is:
 
@@ -1249,6 +1782,126 @@ The usual workflow is:
 The same functionality is available as registered processors:
 ``multicolor-registration`` extracts and optionally saves the transform, while
 ``multicolor-apply`` applies a saved HDF5 transform to later data.
+
+.. _improcess-figures:
+
+Annotations and figure export
+=============================
+
+Two tools turn the displayed result into a figure: the **Annotations**
+panel adds text, arrows, shapes and scale bars, and the **Export figure**
+dialog writes what the viewer shows — with its overlays and annotations — as
+SVG, PDF, PNG or TIFF.
+
+Exporting a figure
+------------------
+
+*File → Export figure…* (also on the *File tools* toolbar, and as the last
+button of the Annotations panel) opens a small dialog with a live preview:
+
+- **Format** — *SVG* and *PDF* are vector figures: the image is embedded as a
+  bitmap with one bitmap pixel per image pixel (no resampling), and text,
+  shapes, the scale bar, channel names and the colour bar are vector
+  elements; text stays text, with its size in points. *PNG* and *TIFF* are
+  images at the chosen resolution.
+- **Size** — *Width* is the printed width of the image in mm (85 mm, a
+  journal column, by default) at the given **Resolution** (DPI); *Pixel
+  scale* makes each image pixel N output pixels at that DPI. Font sizes and
+  line widths are in points, so they keep their printed size whatever the
+  image size.
+- **Area** — the whole image or only the part visible in the viewer.
+- **Background** — black, white or transparent, behind the colour bar and
+  its labels (the image itself is drawn on black, as in the viewer).
+- **Include** — overlays (visible label masks, ROI outlines, points layers),
+  annotations, a scale bar, the channel names in their colours, and a colour
+  bar (for a single-channel image).
+- **Scale bar** — automatic (the largest 1-2-5 length up to a fifth of the
+  image width) or a given length, its corner, colour, thickness and font
+  size, with or without its label.
+
+The figure's scale bar is its own; napari's scale bar toggle in the viewer is
+not changed by it.
+
+What the figure shows is read from the viewer: for every visible image layer
+the plane on screen (the current slider positions), its colormap, contrast
+limits, gamma, opacity and blending. The colours are those of the viewer —
+napari's colormaps are copied exactly and channels blended with *additive*
+blending are summed and clipped as on screen. The first visible image is the
+reference grid; a layer on another grid is resampled onto it (nearest
+pixel), and rotated or sheared layers are not supported. The dialog works on
+a 2-D view; switch a 3-D view back to 2-D to export.
+
+Annotating
+----------
+
+*Tools → Visualization → Annotations* opens the panel for the selected
+result. Its toolbar holds the tools: **Select** (move, resize and select with
+napari's own tools), **Text** (adds a label in the middle of the view;
+type its text in the *Text* box below the list), **Arrow** (drag from the
+tail to the tip), **Line**, **Rectangle**, **Ellipse**, **Freehand** (hold
+the mouse button and drag) and **Scale bar** (places a bar of a round length
+at the bottom right of the view; type another length in the box below the
+list, or drag its end), then **Undo** and **Redo**.
+
+The style bar sets the colour, line width and font size (both in points of
+the exported figure), the thickness of scale bars (*Bar*, also in points: it
+changes the selected scale bar and is the thickness of the next one), fill and
+fill opacity, and whether new items are shown
+on **all planes** of a stack (the default, so nothing disappears when a
+slider moves) or on **this plane** only. A change applies to the next item
+and to the items selected in the list.
+
+The list shows every item, the one drawn on top first, with its colour and
+the planes it is shown on (*All planes* or e.g. *Z=3*). Tick or untick an item
+to show or hide it; selecting rows selects the shapes in the viewer and the
+other way round. Below the list are *Duplicate*, *Move up* / *Move down*
+(drawing order), *Plane* (switch between this plane and all planes),
+*Delete*, *Clear all* (Undo brings the items back), *Save annotations…* and
+*Load annotations…* (a JSON file, to reuse a set on another image) and
+*Export figure…*.
+
+Annotations are positioned in the **physical units** of the result (its
+``scale_unit``, e.g. µm), or in pixels when the result has no calibration;
+the status line says which. A set loaded onto another image is converted:
+exactly between metric units (nm, µm, mm), and through the pixel size when
+one side is in pixels. Annotations belong to the two axes they were drawn on
+(normally Y and X); in a side view they are hidden until the view is back.
+
+Annotations are not ROIs. They live on their own *Annotations* layer (and a
+locked *Annotation details* layer for arrowheads and scale-bar labels), never
+on the ROI tool layer; the ROI manager does not list them and no measurement
+sees them.
+
+Where annotations are kept
+--------------------------
+
+Annotations belong to a result. Saving the result writes them beside the
+pixels (an ``improcess_annotations`` attribute of HDF5 and Zarr files, and
+in the description of a TIFF), and opening the file again brings them back.
+A TIFF from another program has none, and a TIFF whose annotation block is
+damaged opens without them (the log says so once); the image always loads.
+They are not recorded
+in the result's provenance, since they do not change the data. A result made
+by a processor does not inherit them; when another loaded result on the same
+pixel grid has annotations and the selected one has none, the panel offers to
+copy them.
+
+Exact in the export, approximate on screen
+------------------------------------------
+
+The export is exact: positions, lengths (the scale bar is drawn at exactly
+its length), line widths and font sizes in points, arrowheads, fills and
+colours are computed from the annotation model. The on-screen view is an
+editing aid and approximates some of it, because napari's Shapes layer cannot
+draw it exactly:
+
+- line widths, scale-bar thickness and font sizes are shown as if the image were printed 85 mm
+  wide, so they look thinner or thicker than in a figure of another size;
+- napari draws all text of a layer at one size (the largest text
+  annotation's), centred on a faint box that is what you drag;
+- arrowheads and scale-bar labels are drawn on the locked *Annotation
+  details* layer and scale with the zoom;
+- napari's own scale bar and the placed or exported scale bars are separate.
 
 .. _improcess-python-step:
 
@@ -1381,7 +2034,8 @@ numeric array (boolean, integer or float) or the result of ``make_result`` /
   ``out = data[::2]``), is copied, so a new result never shares its pixels
   with an existing one.
 
-A single number is not an array: ``print()`` it, or output ``np.array([value])``.
+A NumPy scalar or 0-d array is refused as "a single number": output it with
+``make_value`` (below), or as a plain Python ``int``/``float``.
 An empty array is refused too, naming the port and its shape: it nearly always
 means a selection picked nothing, such as the wrong axis or a stack shorter than
 the code assumed.
@@ -1394,8 +2048,9 @@ Things to know
   100 into 65436, with no error.  Convert first (``data.astype(np.float32)``);
   every shipped recipe does.
 * **Every run starts fresh.**  Names one run sets are not there in the next, and
-  the code is the whole record of what was done.  (The console is the
-  opposite: its namespace persists.)
+  the code is the whole record of what was done; only ``state`` (below) can
+  carry something over.  (The console is the opposite: its namespace
+  persists.)
 * **Axis names.**  ``axes`` lists them in the order of ``data``.  A recording
   that does not name its axes reads as ``Frame, Y, X``, so ``axis("Z")`` on it
   raises an error that lists the names; ``print(axes)`` once, or use the index.
@@ -1443,6 +2098,32 @@ the kind FRC makes:
 The sampling is even, by construction: ``x`` is the index times one scale.  A
 measurement against an irregular axis (stage positions, say) is a table, not a
 curve.
+
+Numbers, points and events out; state between runs
+---------------------------------------------------
+
+A smart pipeline is made of small things a script computes -- a focus score,
+"was something detected", where -- and the step can output them as results of
+the kinds ``points``, ``value`` and ``event``:
+
+* ``make_points(coordinates, frame="unknown", frame_index=None, **properties)``
+  makes a points result, ``make_value(x, unit="")`` a value and
+  ``make_event(fired, **payload)`` an event.  A port set to one of them is
+  passed on as it is, named after the port (``"<input> (<port>)"``) unless the
+  code gave ``name=``.  A plain Python ``int``/``float`` on a port is a value
+  result, a ``bool`` an event; an unwrapped one-dimensional array is still a
+  curve.  A result of any other kind set on a port (``out = results[0]``) is
+  refused: the code outputs arrays or what ``make_*`` made, never an input.
+* The ports line (and the step's *Output ports* field, the same text) may
+  declare a kind per port: ``# ports: spots:points, score:value``.  The run
+  checks each port's result against its declared kind; the step promises a
+  kind to the workflow editor only when every port declares the same one.
+* ``state`` is a dict the code sees, the same object across runs of the same
+  step in one editor session.  It is dropped when the step's own parameters or
+  what feeds it change, when the step leaves the document and when the session
+  closes; it follows a rename and survives *Re-run from here*.  A headless or
+  batch run starts from ``{}``.  ``state`` is not a parameter and is not
+  recorded in the provenance.
 
 Errors and printed output
 -------------------------
@@ -1753,17 +2434,27 @@ at startup; if you list ``["view-only", "widefield-starss"]`` under
 Drop-in reconstructors from the plugins folder are always registered, and
 *Tools → Load reconstructor* adds any other built-in for the session.
 
+.. _improcess-beadrec:
+
 Bead-scan reconstruction
 ========================
 
-The ``beadrec`` reconstructor turns a recorded camera frame stream into a 2D
-raster image. Each input frame represents one scan position; the reconstructed
-pixel value is the mean intensity inside the selected camera ROI. It accepts
-HDF5, TIFF/OME-TIFF and Zarr input.
+The ``beadrec`` reconstructor turns a recorded camera frame stream into a
+raster image or volume. Each input frame represents one scan position; the
+reconstructed pixel value is the mean intensity inside the selected camera
+ROI. It accepts HDF5, TIFF/OME-TIFF and Zarr input.
 
 A recording that carries its acquisition layout (see `Data ingest`_)
 defines the raster: its scan size and step sizes are used, and a scan with
 condition loops (line steps, for example) gives one image per condition.
+Any two scan axes give an image -- ``Y, X`` for an XY scan, ``Z, X`` for XZ,
+``Z, Y`` for YZ, with the higher axis down the rows -- and all three a
+``Z, Y, X`` volume. Frames are placed by their recorded coordinates, so the
+order the axes were stepped in does not matter. A scan axis with a single
+step (one Z plane in an XY scan) is dropped rather than kept as a third
+dimension. The Z loop, like X and Y, must record its step: it is the axial
+pixel size, and a coarser Z step is resampled to the lateral pixel size as
+an anisotropic XY scan is.
 Leave **Scan X pixels (0=auto)** and **Scan Y pixels (0=auto)** at ``0`` for
 such a file; a manual size that disagrees with the recorded one is refused
 rather than applied.  For a source without a recorded layout, enter the
@@ -1779,7 +2470,12 @@ the reconstructed image to equal pixel spacing.
 decay), ``sine1d`` (a one-dimensional sine with fitted wavelength, phase and
 angle) and ``sine2d``. A successful fit is stored in the result metadata with
 the model, centre, fitted parameters and :math:`R^2`; a fit failure is
-reported in the metadata without discarding the reconstructed image.
+reported in the metadata without discarding the reconstructed image. The
+fit's ``axes`` name the image's rows and columns: ``x0`` and ``sigma_x``
+follow the columns, ``y0`` and ``sigma_y`` the rows, so an XZ image reports
+its axial width as ``sigma_y``. The models are 2D, so a volume is fitted as
+its XY, XZ and YZ sections through the bead's intensity centroid, stored
+under ``fit_sections`` with the plane each was cut at.
 
 For saved tiling folders, use the separate ``tiling-mosaic`` reconstructor
 described in :doc:`tiling`.
@@ -1977,14 +2673,19 @@ The SMLM parameter widget exposes:
   (Poisson Gaussian maximum-likelihood).
 * **Calibration → Pixel size**, which converts pixel coordinates to
   nanometres.  The default, *From the recording*, uses the recording's own
-  calibration; *Enter below* with **Pixel size (nm)** supplies a value.  An
-  offline run uses the recording's calibration whenever it has one, even over
-  an entered value (which is then only noted in the result's metadata); the
-  entered value applies when the recording has no calibration (with neither,
-  1 nm pixels are assumed), and is required when it is calibrated
-  differently along Y and X.
+  calibration; *Enter below* with **Pixel size (nm)** supplies a value, which
+  is used as entered (a pixel size written in a workflow step is too), the
+  recording's own being noted in the result's metadata
+  (``pixel_size_nm_file``).  Under the choice, **Pixel size used** shows the
+  value a run on the selected recording will localize with and where it comes
+  from (the recording's calibration, set by you, or assumed: a recording with
+  neither gets 1 nm pixels and ``pixel_size_assumed`` in the result's
+  metadata).  The panel and the run ask the same function
+  (``resolve_pixel_size_nm``).  A recording calibrated differently along Y
+  and X is refused unless a pixel size is entered.
 * **Rendering → Preview pixel size (nm)**, the bin size of the histogram the
-  localizations are first shown as (10 nm by default).  The result's own
+  localizations are first shown as (10 nm by default; your setting, not the
+  recording's).  The result's own
   payload is the table; this only sets how finely that first rendering bins
   it, and it holds one float per bin over the whole field.  The size you
   chose is kept through the filter, drift-correction and group processors, so
@@ -2222,12 +2923,13 @@ only useful together with ``napariStormViewer``.
 
 * **Gaussian** — *Width mode* chooses between the precision of each
   localization (variable, available only when the table has one) and a fixed
-  sigma; the fixed XY and Z sigmas are entered in nanometres with the
-  corresponding FWHM shown alongside, since papers quote FWHM while the
-  renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
+  sigma; the fixed XY and Z sigmas (shown only in fixed mode) are entered in
+  nanometres with the corresponding FWHM shown alongside, since papers quote
+  FWHM while the renderer takes sigma.  *Colour by depth* encodes Z on a hue-sweeping
   colormap and is available for 3D results in fixed-width mode.
-* **Render range** — per-axis lower and upper bounds, as fractions of the
-  dataset extent, restricting the drawn sub-volume without copying the data.
+* **Crop range** — one row per axis (X, Y, Z) with a lower and an upper bound,
+  as percentages of the dataset extent, restricting the drawn sub-volume
+  without copying the data; *Show all* clears it.
 * **Appearance** — colormap and opacity, which recolour the cloud without
   rebuilding any geometry.
 
@@ -2373,7 +3075,8 @@ How much RAM ImSwitch2 may spend on buffering and on automatic work is a
 property of the computer, so it lives in the per-machine options file
 ``imcontrol_options.json`` (under the user config directory) rather than in
 the setup file, which travels between machines. The ``memory`` group holds
-four limits in MiB, each named for the one thing it bounds; the values
+four limits in MiB, each named for the one thing it bounds (a fifth,
+``memoryRecordingMB``, is set in the file only; see below); the values
 shown are the defaults. Edit them in ImControl under **Preferences → Memory
 limits…**, which saves this file and applies the new limits at once, or edit
 the file by hand and restart::
@@ -2417,6 +3120,21 @@ the file by hand and restart::
     request. Opening a dataset whose decoded size exceeds it is announced in
     the status bar before decoding starts, naming the size and whether
     *Open virtual* offers a lazy path for that source. Nothing is refused.
+
+``memoryRecordingMB`` (not set by default, not in the dialog)
+    How much recordings kept only in memory (*Save in memory for
+    reconstruction*) may hold, the ones still listed in ImProcess included
+    (removing one from the list frees it). Unset, a recording may fill half
+    of the memory available when it starts, at least 512 MiB (or 90 % of
+    what is available, if that is less), and 2 GiB when the available memory
+    cannot be read. Unlike the other limits this one is hard: a recording
+    whose planned size (frames x frame size x detectors, for a lapse its
+    remaining timepoints) does not fit is refused before it starts, saying
+    the size and the limit; one of unknown length (*Run until STOP*, a time)
+    stops when it reaches the limit and keeps its frames, marked
+    ``stopped_early`` with the reason. Both show in the Recording panel's
+    status line. *Save on disk and keep in memory* is not limited: its
+    frames are in the file, and memory gets a handle onto it.
 
 ``workflowCacheMB``
     The results the workflow editor keeps between interactive runs, so that
@@ -2582,7 +3300,7 @@ Ready-to-use minimal configs ship under
    * - ``widefieldstarss_processor.json``
      - WidefieldSTARSS H/V-pair analysis
    * - ``general_image_processing.json``
-     - View-only display, drift correction, projections, segmentation, PSF, colocalization, FRC and ROI tools, with the multicolor processors registered (the Multicolor panel opens from *Load tool*)
+     - View-only display, drift correction, projections, segmentation, PSF, colocalization, FRC and ROI tools, with the multicolor processors registered (the Multicolor panel opens from **Tools ▾ → Registration**)
 
 The Fiji preset is intentionally sparse: it starts with ``view-only`` and no
 registered processors, then lets the *Image operations* and *Tools* toolbars register
@@ -2838,6 +3556,16 @@ Beyond parameters, the checklist an author should walk through:
   ``preserves_grid = True`` says the output is
   pixel-aligned with its input, which is what lets ROIs and imported napari
   layers share its coordinate space.
+* **Preview is opt-in**: ``supports_preview = True`` (together with
+  ``preserves_grid = True``) gives the processor's panel the **Preview** /
+  **Clear** / *Live* row (:ref:`improcess-processor-preview`).  ``apply`` is
+  then also called with a 2-D result holding just the plane on screen (its
+  ``axis_labels`` are the plane's, usually ``["Y", "X"]``, with the scales
+  and unit of the input), on a worker thread, on a fresh instance of the
+  class, with a copy of the parameters; the first result it returns is
+  drawn over the image, and nothing is recorded.  Opt in only when one plane
+  gives the numbers a full run gives for that plane (the processor works
+  plane by plane, not over the stack) and is quick to compute.
 * **Custom result types**: never override ``save()`` — that is the protocol
   itself, and overriding it skips staging, the provenance companion and the
   receipt.  Set ``kind``, ``supported_formats``, and implement ``plan_save``
@@ -2888,6 +3616,221 @@ To publish plots in the graph panel, implement ``plot_payloads()`` on the
 returned ``ProcessingResult`` and return ``PlotPayload`` objects from
 ``imswitch.improcess.model``.
 
+.. _improcess-input-contract:
+
+The input contract: what one call consumes
+------------------------------------------
+
+Every reconstructor states how it takes its input, and **every reconstructor
+is treated the same way** on that basis -- in the GUI, a workflow, a map, a
+replay.  Two class attributes say it; ``test_reconstructor_contract`` runs
+over the whole registry, so a reconstructor added later is held to the same
+rules without a test of its own.
+
+``core_dims_in`` (required for new reconstructors)
+    What one call of ``process`` consumes, as one of:
+
+    * **a tuple of axes** -- the trailing axes of the input, in order.  An
+      entry is a label (``"Y"``), alternatives (``"Z|Frame|Plane"``: the
+      plane axis has several names) or ``"*"`` (any axis).  Given an input
+      with *more* axes than these, ``process`` is called once per index of
+      the extra leading axes -- T, C, a position -- and the outputs are
+      stacked with those axes in front: **auto-indexing**.  An input of
+      exactly this rank is passed as it is.
+    * ``WHOLE_INPUT`` (from ``imswitch.improcess.model.core_dims``) -- one
+      call with the whole input, never looped.  For a plugin whose leading
+      axes are not independent repeats (BeadRec folds scan axes into a frame
+      list), or whose output cannot be stacked (the SMLM localizer makes one
+      table), or that reads a file.
+    * ``None`` -- not declared.  Only third-party plugins written before
+      this contract should still have it; they are treated as
+      ``WHOLE_INPUT`` and keep working.
+
+``reads_recording_file`` (default ``False``)
+    ``True`` when ``process`` needs the recording *file* itself -- a path,
+    sibling files, a manifest, a measurement-run file -- rather than the
+    pixels (``data``, ``data_handle``), ``axis_labels`` and ``attrs``.  Such
+    a reconstructor takes only a source.  Handed a result, it is refused
+    with one message, in the same words everywhere: ``check_input`` before a
+    run, workflow validation (a map's ``$item`` included), the editor's
+    cables and its quick-add list.  Leave it ``False`` and the plugin takes a
+    recording and any image result alike.
+
+The built-ins:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 30 44
+
+   * - Reconstructor
+     - ``core_dims_in``
+     - Takes a result of another step?
+   * - ``snouty``
+     - ``(Z|Frame|Plane, Y, X)``
+     - yes; loops over T, C, …
+   * - ``snouty-projections``
+     - ``(Z|Frame|Plane, Y, X)``
+     - yes; loops over T, C, …
+   * - ``monalisa``
+     - ``(*, Y, X)``
+     - yes; loops over T, C, …
+   * - ``monalisa-lattice``
+     - ``(*, Y, X)``
+     - yes; loops over T, C, …
+   * - ``monalisa-legacy``
+     - ``(*, Y, X)``
+     - yes; loops over T, C, …
+   * - ``beadrec``
+     - ``WHOLE_INPUT``
+     - yes; never loops
+   * - ``view-only``
+     - ``WHOLE_INPUT``
+     - yes; never loops
+   * - ``smlm-localizer``
+     - ``WHOLE_INPUT``
+     - yes; never loops
+   * - ``tiling-mosaic``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``time-lapse``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``polarisation-map``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+   * - ``widefield-starss``
+     - ``WHOLE_INPUT``
+     - no -- reads its file
+
+Rules that hold for all of them:
+
+* **Only declared axes are looped.**  A raw file that names no axes gets
+  labels from its rank alone (``T, Z, C, Y, X`` from the right); such a guess
+  never decides which axis is time and which a scan axis, so that input is
+  handed over whole, exactly as before auto-indexing existed.  Results, and
+  files that name their axes (an ``axes`` attribute, OME metadata), are
+  looped.
+* **The axes a plugin needs must be last.**  Otherwise the input is refused
+  before any pixel is processed, with the axes it has and the ones it
+  needs; reorder or relabel them in a Python step.
+* ``_iterate: false`` in a step's parameters hands the plugin the whole
+  stack instead (recorded as ``iterate: false``, replayed the same way).
+* **Parameters are prepared once.**  ``prepare_params`` sees the whole
+  input; every index runs with the same parameters, and those are the ones
+  recorded.  (A ``map`` prepares them per index -- see
+  :doc:`improcess-workflows`.)
+* **One run path.**  Every reconstruction, looped or not, goes through
+  ``run_reconstruction`` (``imswitch.improcess.reconstructors.run``), which
+  checks the input, loops, and records one provenance node.  Nothing in the
+  source calls ``process`` around it; a test fails if something does.
+
+Optional, for what the declaration cannot say:
+
+``check_input(data_obj, params) -> list[str]``
+    Every reason the input cannot be reconstructed, as messages, before any
+    pixel is processed.  The default checks ``core_dims_in``,
+    ``required_attrs`` and ``reads_recording_file``; extend it with
+    ``super().check_input(...) + [...]``.  SNOUTY adds that ``n_timepoints``
+    must be 1 when the runner already loops over time.
+``required_attrs``
+    Attribute keys the input must carry unless a parameter of that name
+    gives the value.
+``params_from_attrs(self, data_obj, params, keys)`` (``reconstructors.base``)
+    For ``prepare_params``: fills each of ``keys`` from the input's
+    attributes when the user did not write it (MoNaLISA and the lattice
+    reconstructor take ``pixel_size_nm`` from a deskewed input this way). The
+    workflow runner hands ``prepare_params`` an ``ExplicitParams`` (a ``dict``
+    that also carries ``.explicit``, the keys the step wrote, including
+    controls and ``--set``): a written key always wins, even when it equals
+    the default. Without that information (a plain ``dict``, or a call that copied
+    the params first) the rule is the older one: a value equal to the
+    default counts as left out. The GUI never calls ``prepare_params``: its
+    parameter panel returns every value and the value on screen is used, so a
+    panel that has a parameter its input determines should show it itself in
+    ``load_from_attrs(attrs, data_obj)`` (shared lookup:
+    ``reconstructors.input_metadata.pixel_size_from_attrs``): follow each
+    selected input until the user types a value, keep the typed value, and say
+    which of the two is shown (``reconstructors.follow_input.FollowsInput`` holds
+    that state and the hint text). The MoNaLISA panels do this for the pixel
+    size, the SNOUTY panel for ``c_px``, ``dy``, ``cycles`` and
+    ``planes_in_cycle``, the SMLM panel shows its resolved pixel size, and
+    each plugin's ``prepare_params`` uses the same lookup
+    (``params_from_attrs(..., lookup=...)``), so a panel and a headless run agree. The ``prepare_params(data_obj, params)``
+    signature is unchanged.
+``stack_results(results, match, *, loop_scales=None)``
+    Builds the stacked result of a loop.  The default makes a generic image
+    (or labels) result; override it to keep your own result class (SNOUTY
+    returns a 4D ``SnoutyResult``).  Keep only attributes every index agrees
+    on (``iteration.common_attrs``) -- one that differs describes one index,
+    not the stack.
+``core_dims_out``
+    The axes one call produces, for documentation; the stacked result takes
+    its axes from what the calls returned.
+
+A minimal looping reconstructor::
+
+    from imswitch.improcess.reconstructors.base import Reconstructor
+
+    class MyDeconvolution(Reconstructor):
+        name = "My deconvolution"
+        id = "my-deconv"
+        core_dims_in = ("Z", "Y", "X")        # one volume per call
+        core_dims_out = ("Z", "Y", "X")
+        ...
+
+        def process(self, data_obj, params, context=None):
+            volume = data_obj.data              # always (Z, Y, X) here
+            ...
+
+Handed ``(T, Z, Y, X)``, it is called once per timepoint and the result is
+``(T, Z, Y, X)``; the provenance has one node with ``iterated_over: {T: n}``.
+
+Processors may declare ``core_dims_in``/``core_dims_out`` the same way and
+are auto-indexed by the same code (``processors/run.run_batch``); for them
+it stays optional, since most processors already work on any rank.
+
+.. _improcess-provenance-loops:
+
+Loops and maps in the provenance
+--------------------------------
+
+A looped step is **one node**, never one per index:
+
+``iterated_over: {"T": 120}``
+    On a reconstruct or process node that was auto-indexed: the loop axes and
+    their lengths.  Replay does not copy it; it loops again from the data's
+    axes, and in replay mode the source fingerprint (shape included) is
+    checked first, so the same loop is found.
+``iterate: false``
+    The step was asked for the whole stack (``_iterate: false``); replay asks
+    the same.
+A reconstruct node whose input is a result
+    Its input reference points at that result's output node, and the
+    result's whole graph is carried along: the chain from the recording
+    through every step is unbroken (the bridge is
+    ``model/result_source.data_obj_from_result``).
+``op: map``
+    One node for a whole map: ``body`` (the steps as written, ``$item``
+    included), ``body_steps`` (each body step's own node as it would be
+    recorded standalone -- plugin, plugin version, parameter version, its
+    parameters encoded by the plugin's own codec, ``replayable``),
+    ``iterated_over``, ``broadcast`` (where the body's reads of outer steps
+    sit in the node's inputs), and ``body_params_by_index`` when a body step's
+    parameters differed between indices.  If any body step is not
+    replayable, the map is not either, with that step's reason.
+``op: fold``
+    The same record for a fold (:ref:`workflows-fold`), with two outputs,
+    ``out`` and ``carry``, and ``carry: {init, next}`` as written; an
+    ``init`` read from an earlier step is also the node's last input, at
+    ``carry.init_input``.  Replay rebuilds the fold and reproduces it bit for
+    bit.
+
+A stacked result is named after its input (not the first slice's
+``[T=1/n]``), and keeps only the attributes every index agrees on.
+``test_provenance_chaining_integrity`` checks all of this end to end,
+including that the graph read back from an OME-TIFF or HDF5 file equals the
+one in memory and that a replay reproduces the pixels bit for bit.
+
 Drop-in analysis plugins
 ========================
 
@@ -2924,8 +3867,9 @@ Using a plugin
    `LISAI restoration`_).
 #. If you copied the file by hand, choose **Plugins → Reload plugins** (or
    restart ImProcess).
-#. A processor appears in the **Load plugin** dropdown in the Plugins toolbar;
-   load it, select a compatible result and run it.  A reconstructor appears in
+#. A processor appears under the Plugins toolbar's **Plugins ▾** button, in
+   the submenu of its ``category``; open it, select a compatible result and
+   run it.  A reconstructor appears in
    the reconstructor picker at the top of the Parameters dock; pick it and use
    *Reconstruct current* (or the multidata actions) as with any built-in.
 
@@ -3080,6 +4024,7 @@ See also
 
 * :doc:`improcess-napari-plugins` — sending results to installed napari
   plugins (dock widgets and readers), and taking layers back
+* :doc:`improcess-fiji` — sending results to Fiji and importing its images
 * :doc:`improcess-workflows` — reconstructing and processing without the
   GUI: batch workflows, ports, saves, binding, replay
 * :doc:`imcontrol` — the ImControl module (hardware control)

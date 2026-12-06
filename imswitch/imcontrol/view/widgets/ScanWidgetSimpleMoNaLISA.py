@@ -6,6 +6,7 @@ from typing import Optional
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 
 from imswitch.imcontrol.model.monalisa_profiles import (
@@ -334,7 +335,8 @@ class MoNaLISAView(ScanCloakView):
         self.stopButton.setToolTip(
             'During Live screening: switch off its lasers and prepare the acquisition '
             'camera for external frame trigger (camera live view keeps running). '
-            'During Acquire: stop the acquisition now; its unfinished frame is dropped.'
+            'During Acquire: stop after the current frame or timepoint; click again to '
+            'stop now (the unfinished frame is dropped).'
         )
 
         self.liveSourcesButton = QtWidgets.QToolButton()
@@ -361,9 +363,11 @@ class MoNaLISAView(ScanCloakView):
         self.runRow.addStretch(1)
 
         self.scanStopButton = QtWidgets.QPushButton('STOP')
+        self.scanStopButton.setProperty('scanAction', 'stop')
+        self.scanStopButton.setIcon(instrumentIcon('stop'))
         self.scanStopButton.setToolTip(
-            'Stop the timelapse after the current scan finishes. If waiting '
-            'between timepoints, stop immediately.'
+            'Stop the timelapse after the current timepoint (waiting between '
+            'timepoints: at once). Click again to stop now.'
         )
         self.scanStopButton.clicked.connect(self.sigScanStopClicked.emit)
         self.scanStopButton.hide()
@@ -538,7 +542,7 @@ class MoNaLISAView(ScanCloakView):
         )
         self.profileDefaultsButton.clicked.connect(self._requestUpdateProfileDefaults)
 
-        self.setupButton = QtWidgets.QPushButton('Setup…')
+        self.setupButton = QtWidgets.QPushButton('Setup…', icon=instrumentIcon('settings'))
         self.setupButton.setToolTip('Edit and persist all SimpleMoNaLISA setup parameters.')
         self.setupButton.clicked.connect(self.sigSetupEditRequested.emit)
 
@@ -657,7 +661,7 @@ class MoNaLISAView(ScanCloakView):
         self.cameraReadoutInfo.setFont(info_font)
         self.cameraReadoutStatus = QtWidgets.QLabel('')
         self.cameraReadoutStatus.setFont(info_font)
-        self.cameraReadoutAutoButton = QtWidgets.QPushButton('Auto')
+        self.cameraReadoutAutoButton = QtWidgets.QPushButton('Auto', icon=instrumentIcon('settings'))
         self.cameraReadoutAutoButton.setMaximumWidth(58)
         self.cameraReadoutAutoButton.setToolTip(
             'Set this profile camera readout automatically from the current detector '
@@ -837,6 +841,10 @@ class MoNaLISAView(ScanCloakView):
                 self.seriesEnabledCheck.setChecked(False)
         finally:
             self._updating = False
+        self._updateControlState()
+
+    def setStopState(self, state, message=''):
+        self._stopState = (state, message)
         self._updateControlState()
 
     def setAcquisitionSeriesActive(self, active: bool):
@@ -1329,14 +1337,27 @@ class MoNaLISAView(ScanCloakView):
         self.seriesSingleFileCheck.setEnabled(
             seriesEditable and seriesEnabled and timepoints > 1
         )
-        # Stop means now, also for Acquire (plan scan-stop-now): the top-row
-        # Stop ends screening, or the acquisition that is running. A recorded
-        # multi-timepoint acquisition also has its graceful STOP in the RUN
-        # SCAN row, which ends it after the current timepoint.
+        # The top-row Stop ends screening, or is the common Stop of the
+        # acquisition that is running (docs/gui.rst, "Stop"). A recorded
+        # multi-timepoint acquisition also has a STOP in the RUN SCAN row:
+        # the same common Stop, after the current timepoint, then now.
         self.stopButton.setEnabled(screening or running)
         scanStoppable = seriesActive and self._seriesStopAvailable
         self.scanStopButton.setVisible(scanStoppable)
         self.scanStopButton.setEnabled(scanStoppable)
+        # The common Stop (docs/gui.rst, "Stop"): both STOPs say what it is
+        # doing; while it waits for the current timepoint either takes the
+        # second click that stops now.
+        stopState = getattr(self, '_stopState', ('idle', ''))[0]
+        if stopState != 'idle' and (running or seriesActive):
+            self._applyStopState(self.stopButton)
+            if scanStoppable:
+                self._applyStopState(self.scanStopButton)
+        else:
+            if stopState != 'idle':
+                self._stopState = ('idle', '')
+            self._applyStopState(self.stopButton)
+            self._applyStopState(self.scanStopButton)
         self.screeningButton.setEnabled(
             bound and self._liveAvailable and not busy and not screening
         )

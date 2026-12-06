@@ -7,7 +7,7 @@ signal designers, and other unit-tested components do not use them at runtime.
 
 It also puts the repository root on ``sys.path`` so tests can import top-level
 modules that ship in the repo but are not part of the installed distribution --
-``utility_scripts`` above all. ``python -m pytest`` adds the working directory
+``scripts/utilities`` (via ``sys.path``) above all. ``python -m pytest`` adds the working directory
 implicitly, which is why this is invisible locally, but the ``pytest`` console
 script used in CI does not. Without it, a test importing one of those modules
 fails to collect at all, taking its whole lane down with it.
@@ -47,6 +47,12 @@ _give_this_process_its_own_home()
 _REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
+
+# Operator scripts under scripts/utilities are not a package; tests import them
+# by module name (aa_aotf_calibration).
+_UTILITIES = os.path.join(_REPO_ROOT, "scripts", "utilities")
+if _UTILITIES not in sys.path:
+    sys.path.insert(0, _UTILITIES)
 
 
 def _stub_if_missing(pkg_root, submodules=()):
@@ -171,3 +177,47 @@ def _collect_what_a_gui_test_leaves_behind():
     import gc
     gc.collect()
     app.processEvents()
+
+
+# ---------------------------------------------------------------------------
+# The acquisition gate must be empty when a test ends
+# ---------------------------------------------------------------------------
+#
+# ``get_acquisition_gate()`` is one object per process, and every scan run,
+# run-less scan iteration and recording holds a ticket in it until it has
+# ended. A test that arms a scan or starts a recording and never ends it leaves
+# the ticket behind for every later test in the same worker, and the one that
+# then asks for maintenance (a device reconnect) fails with
+# ``MaintenanceBlockedError: ... blocked while acquisitions run`` -- in a
+# parallel run, depending on which tests share a worker. So the leaking test is
+# the one that fails, naming what it left, and the gate is cleared so nobody
+# else is blamed. A recording releases its ticket from its worker thread a
+# moment after the signal a test waits for, hence the short grace period.
+
+_GATE_DRAIN_GRACE_S = 3.0
+
+
+@pytest.fixture(autouse=True)
+def _a_test_leaves_no_acquisition_ticket_behind():
+    yield
+    try:
+        from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
+    except Exception:  # imcontrol not importable here: nothing can hold a ticket
+        return
+    import time
+    gate = get_acquisition_gate()
+    deadline = time.monotonic() + _GATE_DRAIN_GRACE_S
+    while gate.active() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    left = gate.active()
+    if not left:
+        return
+    with gate._lock:
+        gate._tickets.clear()
+    pytest.fail(
+        "this test left acquisition tickets in the process-wide gate: "
+        + ", ".join(left)
+        + " (end the scan it armed / stop the recording it started, or release "
+        "the tickets in its teardown)",
+        pytrace=False,
+    )

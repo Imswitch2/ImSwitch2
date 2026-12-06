@@ -91,3 +91,33 @@ def test_nothing_happens_while_beadrec_is_not_running():
 ])
 def test_only_a_matching_count_is_called_complete(filled, expected, surplus, late, text):
     assert BeadRecController._completionText(filled, expected, surplus, late) == text
+
+
+class _Log:
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, message):
+        self.warnings.append(message)
+
+
+@pytest.mark.parametrize('running', [False, True])
+def test_a_scan_over_one_axis_is_not_an_error(running):
+    """Seen on a rig (Expert scan on a TriggerScope, BeadRec off, no ROI): the
+    parameter update at scan start indexed a second axis that was not there."""
+    ctrl = BeadRecController.__new__(BeadRecController)
+    ctrl._logger = _Log()
+    ctrl._warnedNoScanWidget = False
+    ctrl.running = running
+    ctrl.dims, ctrl.stepSizes, ctrl.framesPerPixel = (4, 3), (0.1, 0.1), 1
+    ctrl.parametersChanged = True
+    ctrl._commChannel = SimpleNamespace(getDimsScan=lambda: [7],
+                                        getScanStepSizes=lambda: [0.05],
+                                        getFramesPerScanPixel=lambda: 1)
+
+    ctrl.updateParameters()
+
+    assert (ctrl.dims, ctrl.stepSizes) == ((4, 3), (0.1, 0.1))     # kept
+    assert ctrl.parametersChanged is False
+    assert len(ctrl._logger.warnings) == (1 if running else 0)     # quiet when off
+

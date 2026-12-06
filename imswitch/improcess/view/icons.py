@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from qtpy import QtGui, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 
 
@@ -11,6 +12,8 @@ IMPROCESS_ICON_NAMES = {
     "quick-load-data": "fa5s.file-upload",
     "quick-load-virtual-data": "mdi6.file-eye",
     "save-reconstruction": "fa5s.file-download",
+    "export-figure": "mdi6.file-image-outline",
+    "annotations": "mdi6.draw-pen",
     "auto-contrast": "mdi.contrast-circle",
     "brightness-contrast": "mdi.contrast",
     "reset-contrast": "mdi.contrast-box",
@@ -38,12 +41,25 @@ IMPROCESS_ICON_NAMES = {
     "plugin-folder": "mdi6.folder-open-outline",
     "plugin-reload": "mdi6.reload",
     "plugin-add": "mdi6.file-plus-outline",
+    # ROI manager toolbar
+    "roi-draw": "mdi6.draw",
+    "roi-add": "mdi6.shape-square-plus",
+    "roi-update": "mdi6.vector-square-edit",
+    "roi-delete": "mdi6.delete-outline",
+    "undo": "mdi6.undo",
+    "redo": "mdi6.redo",
+    "roi-measure": "mdi6.table-arrow-right",
+    "cancel": "mdi6.stop-circle-outline",
+    "roi-show-all": "mdi6.eye-outline",
+    "roi-labels": "mdi6.tag-text-outline",
 }
 
 _FALLBACK_STANDARDS = {
     "quick-load-data": QtWidgets.QStyle.SP_ArrowUp,
     "quick-load-virtual-data": QtWidgets.QStyle.SP_FileDialogInfoView,
     "save-reconstruction": QtWidgets.QStyle.SP_ArrowDown,
+    "export-figure": QtWidgets.QStyle.SP_DialogSaveButton,
+    "annotations": QtWidgets.QStyle.SP_FileDialogContentsView,
     "auto-contrast": QtWidgets.QStyle.SP_DialogApplyButton,
     "brightness-contrast": QtWidgets.QStyle.SP_FileDialogDetailedView,
     "reset-contrast": QtWidgets.QStyle.SP_BrowserReload,
@@ -71,6 +87,23 @@ _FALLBACK_STANDARDS = {
     "plugin-folder": QtWidgets.QStyle.SP_DirOpenIcon,
     "plugin-reload": QtWidgets.QStyle.SP_BrowserReload,
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
+    "roi-draw": QtWidgets.QStyle.SP_FileDialogContentsView,
+    "roi-add": QtWidgets.QStyle.SP_FileDialogNewFolder,
+    "roi-update": QtWidgets.QStyle.SP_BrowserReload,
+    "roi-delete": QtWidgets.QStyle.SP_TrashIcon,
+    "undo": QtWidgets.QStyle.SP_ArrowBack,
+    "redo": QtWidgets.QStyle.SP_ArrowForward,
+    "roi-measure": QtWidgets.QStyle.SP_FileDialogDetailedView,
+    "cancel": QtWidgets.QStyle.SP_BrowserStop,
+    "roi-show-all": QtWidgets.QStyle.SP_DesktopIcon,
+    "roi-labels": QtWidgets.QStyle.SP_FileDialogInfoView,
+}
+
+# Panel commands that have their own artwork in addition to the toolbar actions.
+_PANEL_SYMBOLS = {
+    "add-to-data-list", "append-table", "detach-slice", "measure-dx", "measure-results", "measure-roi",
+    "measure-stack", "overlay-curves", "reconstruct", "reconstruct-batch", "register",
+    "update-placement",
 }
 
 _QTAWESOME_MISSING_WARNED = False
@@ -79,18 +112,48 @@ _QTAWESOME_ICON_WARNED: set[str] = set()
 
 def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
     """Return a semantic toolbar icon, falling back to Qt built-ins."""
-    icon_name = IMPROCESS_ICON_NAMES.get(str(action_id))
+    icon_name = IMPROCESS_ICON_NAMES.get(action_id)
+    if icon_name or action_id in _PANEL_SYMBOLS:
+        symbol = instrumentIcon(f"improcess/{action_id}")
+        if not symbol.isNull():
+            return symbol
     if icon_name:
+        symbol = instrumentIcon(str(action_id))
+        if not symbol.isNull():
+            return symbol
         icon = _qtawesomeIcon(icon_name, owner)
         if icon is not None:
             return icon
     return _fallbackIcon(str(action_id), owner)
 
 
+_CONTENT_SYMBOLS = {
+    "mdi6.image-outline": "image", "mdi6.image-multiple-outline": "stack",
+    "mdi6.filmstrip": "film", "mdi6.layers-triple-outline": "channels",
+    "mdi6.shape-outline": "roi", "mdi6.table": "results-table",
+    "mdi6.chart-line": "graph", "mdi6.scatter-plot": "points",
+    "mdi6.palette-outline": "make-rgb", "mdi6.numeric": "number",
+    "mdi6.file-image-outline": "image", "mdi6.folder-multiple-image": "open-folder",
+    "mdi6.file-outline": "document", "mdi6.chart-bell-curve": "fit",
+}
+
+
 def namedIcon(icon_name: str, color: str | None = None, owner=None) -> QtGui.QIcon:
-    """The qtawesome icon ``icon_name`` (``"mdi6.image-outline"``) in
-    ``color`` (default: the palette's button text), or Qt's generic file icon
-    when qtawesome or the name is missing."""
+    """Draw built-in content types in the row's ink and support plugin icon names."""
+    if icon_name in _CONTENT_SYMBOLS:
+        symbol = instrumentIcon(_CONTENT_SYMBOLS[icon_name])
+        if not color:
+            return symbol
+        # The list delegate caches by ink, including the selected row's alpha.
+        tinted = QtGui.QIcon()
+        for size in (16, 32, 64):
+            pixmap = symbol.pixmap(size, size)
+            painter = QtGui.QPainter(pixmap)
+            painter.setCompositionMode(QtGui.QPainter.CompositionMode_SourceIn)
+            painter.fillRect(QtCore.QRect(0, 0, size, size), QtGui.QColor(color))
+            painter.end()
+            tinted.addPixmap(pixmap)
+        return tinted
     icon = _qtawesomeIcon(icon_name, owner, color=color)
     return icon if icon is not None else _style(owner).standardIcon(QtWidgets.QStyle.SP_FileIcon)
 

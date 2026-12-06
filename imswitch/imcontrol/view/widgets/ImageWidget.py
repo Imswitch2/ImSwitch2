@@ -1,7 +1,8 @@
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.model import shortcut
+from imswitch.imcommon.model import initLogger, shortcut
+from imswitch.imcommon.model.colormaps import DEFAULT_LIVE_COLORMAP
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.model.scan_frame import (
     SCAN_GEOMETRY_METADATA_KEY,
@@ -13,11 +14,12 @@ from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 class ImageWidget(QtWidgets.QWidget):
     """ Widget containing viewbox that displays the new detector frames. """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, setupSummary=None, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self._logger = initLogger(self)
         naparitools.addNapariGrayclipColormap()
-        self.napariViewer = naparitools.EmbeddedNapari()
+        self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
         self.updateLevelsWidget = naparitools.NapariUpdateLevelsWidget.addToViewer(
             self.napariViewer
         )
@@ -97,7 +99,16 @@ class ImageWidget(QtWidgets.QWidget):
             # Already gone from the layer list — fine.
             pass
 
-    def setLiveViewLayers(self, names):
+    def setLiveViewLayers(self, names, colormaps=None):
+        """Make one live layer per detector in ``names``.
+
+        ``colormaps`` maps a detector name to the colormap its layer starts
+        with (``colormap`` in the setup file); a detector without one, or with
+        a name napari does not know, starts in ``grayclip``. The colormap is
+        only the initial one: a layer that already exists is left alone, and
+        recreating it keeps whatever colormap the layer has then.
+        """
+        colormaps = colormaps or {}
         for name, img in self.imgLayers.items():
             if name not in names:
                 self._removeProtectedLayer(img)
@@ -111,10 +122,20 @@ class ImageWidget(QtWidgets.QWidget):
         for name in names:
             if (name not in self.imgLayers
                     or self.imgLayers[name] not in self.napariViewer.layers):
+                wanted = colormaps.get(name)
+                wanted = wanted.strip() if isinstance(wanted, str) else ''
+                if not wanted or wanted == DEFAULT_LIVE_COLORMAP:
+                    addImage(name, DEFAULT_LIVE_COLORMAP)
+                    continue
                 try:
-                    addImage(name, name.lower())
-                except KeyError:
-                    addImage(name, 'grayclip')
+                    addImage(name, wanted)
+                except (KeyError, ValueError):
+                    # A typo in the setup file must not stop the viewer.
+                    self._logger.warning(
+                        f'Detector "{name}": unknown colormap "{wanted}" in the setup'
+                        f' file; using "{DEFAULT_LIVE_COLORMAP}".'
+                    )
+                    addImage(name, DEFAULT_LIVE_COLORMAP)
 
     def _on_ndisplay_changed(self, event=None):
         """Pad all live-view layers to ndisplay dims when the viewer enters 3D mode."""

@@ -382,6 +382,9 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.__forAcquisition = detectorInfo.forAcquisition
         self.__forFocusLock = detectorInfo.forFocusLock
+        # getattr: a detector description from a plugin or an older caller may
+        # not carry the field.
+        self.__colormap = getattr(detectorInfo, 'colormap', None)
         if not detectorInfo.forAcquisition and not detectorInfo.forFocusLock:
             raise ValueError('At least one of forAcquisition and forFocusLock must be set in'
                              ' DetectorInfo.')
@@ -468,6 +471,13 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
             return f'MOCK (real camera not connected) - {self.__model}'
         return self.__model
 
+    @property
+    def recordingAttributes(self) -> Dict[str, Any]:
+        """ Extra per-detector facts for the recording metadata, published as
+        ``Detector:<name>:<key>``. A manager lists here what its hardware
+        actually is, when the setup alone does not say. """
+        return {}
+
     def _setModel(self, model: str) -> None:
         """Update cached model identity after an in-place backend replacement."""
         self.__model = model
@@ -547,6 +557,11 @@ class DetectorManager(DeviceManagerStatusMixin, SignalInterface):
     def forFocusLock(self) -> bool:
         """ Whether the detector is used for focus lock. """
         return self.__forFocusLock
+
+    @property
+    def colormap(self) -> Optional[str]:
+        """ Colormap the live image starts with; ``None`` means ``grayclip``. """
+        return self.__colormap
 
     @property
     def isScanDriven(self) -> bool:

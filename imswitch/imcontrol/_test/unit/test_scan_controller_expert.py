@@ -62,8 +62,9 @@ CAMERA = {'managerName': 'HamamatsuManager',
 
 def _setup_dict(**scan):
     setup = json.load(open(SETUP))
+    # The base setup's SimplePointScan cloak cannot cloak Expert.
     setup['scan'].update({'scanWidgetType': 'Expert', 'scanDesigner': None,
-                          'TTLCycleDesigner': None, **scan})
+                          'TTLCycleDesigner': None, 'cloak': None, **scan})
     setup['detectors']['Camera'] = copy.deepcopy(CAMERA)
     return setup
 
@@ -361,6 +362,7 @@ def _advanced_state():
 def test_an_advanced_file_opens_as_a_program_that_plays_the_same(qtbot):
     setup, state, advancedSignals = _advanced_state()
     setup['scan']['scanWidgetType'] = 'Expert'
+    setup['scan']['cloak'] = None
     rig = ExpertRig(setup)
     try:
         warnings = rig.scan.applyComponentState(
@@ -965,7 +967,9 @@ def test_the_panel_stops_a_run_from_its_own_stop_button(rig, qtbot):
     rig.scan.runScanAdvanced()
     qtbot.waitUntil(lambda: rig.scan.isRunning, timeout=10_000)
     assert rig.widget.stopButton.isEnabled() and not rig.widget.scanButton.isEnabled()
-    rig.widget.stopButton.click()                             # the controller's own wiring
+    rig.widget.stopButton.click()                             # the controller's own wiring:
+    assert not rig.scan._scanStopRequested                    # after this run ...
+    rig.widget.stopButton.click()                             # ... or now
     assert rig.scan._scanStopRequested
     qtbot.waitUntil(lambda: bool(rig.ended), timeout=30_000)  # and no repeat after it
     assert not rig.widget.stopButton.isEnabled() and rig.widget.scanButton.isEnabled()

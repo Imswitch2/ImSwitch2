@@ -27,14 +27,32 @@ from imswitch.imcontrol.model.managers._scan_execution import (
 from imswitch.imcontrol.controller.WorkflowServices import (
     ScanRequestCompletion,
 )
-from imswitch.imcontrol.model.state_contracts import ComponentStateApplyMode
+from imswitch.imcommon.model.state_contracts import (
+    ComponentStateApplyMode, RestoreWarning, isCriticalRestoreWarning,
+)
+from imswitch.imcontrol.model.stop_coordinator import (
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
+    request_common_stop, start_refusal, stop_coordinator_of,
+)
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcontrol.model.setup_patch import writeTextAtomically
 from imswitch.imcommon.model.gui_diagnostics import timedStep
 
-# ``ComponentStateApplyMode`` is re-exported above (defined in model.state_contracts)
-# so existing ``from ..basecontrollers import ComponentStateApplyMode`` imports keep
-# working while the canonical definition lives in the model layer.
+# ``ComponentStateApplyMode`` is re-exported above (defined in
+# imcommon.model.state_contracts) so ``from ..basecontrollers import
+# ComponentStateApplyMode`` imports keep working.
 
+
+
+def _plainNumber(value):
+    """``json.dumps`` default: numpy numbers and arrays in a scan's state
+    are written as plain numbers and lists."""
+    import numpy as np
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
 
 
 def scan_engine_of(master):
@@ -448,8 +466,8 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         # See _armRepeatScan for why the re-arm is deferred.
         self._repeatPending = False
         # Run-level ownership deliberately outlives each NI-DAQ iteration. It
-        # spans repeat gaps, non-final sequence parts and MoNaLISA axial
-        # follow-ups, and is released exactly once with sigScanEnded.
+        # spans repeat gaps and non-final sequence parts
+        # and is released exactly once with sigScanEnded.
         self._scanRunToken = None
         self._scanRunStartingPublished = False
         self._scanStopRequested = False
@@ -513,7 +531,6 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         self._commChannel.sigAbortScan.connect(self.abortScan)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
         self._commChannel.sigToggleBlockScanWidget.connect(lambda block: self.toggleBlockWidget(block))
-        self._commChannel.sigRequestScanParameters.connect(self.sendScanParameters)
         self._commChannel.sigSetAxisCenters.connect(lambda devices, centers: self.setCenterParameters(devices, centers))
 
         # Connect ScanWidget signals
@@ -523,6 +540,9 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         stopClicked = getattr(self._widget, 'sigStopClicked', None)
         if stopClicked is not None:
             stopClicked.connect(self._onPanelStopClicked)
+        stopStateChanged = getattr(self._commChannel, 'sigStopStateChanged', None)
+        if stopStateChanged is not None:
+            stopStateChanged.connect(self._onCommonStopStateChanged)
         self._widget.sigSeqTimeParChanged.connect(self.updateScanTTLAttrs)
         self._widget.sigStageParChanged.connect(self.updatePixels)
         self._widget.sigStageParChanged.connect(self.updateScanStageAttrs)
@@ -987,27 +1007,35 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
 
     @APIExport(runOnUIThread=True)
     def saveScanParamsToFile(self, filePath: str) -> None:
-        """ Saves the set scanning parameters to the specified file. """
+        """ Saves the set scanning parameters to the specified file. Raises
+        OSError when the file cannot be written and TypeError when the
+        parameters cannot be; an existing file is then left as it was. """
         if not filePath.endswith('.json'):
             filePath += '.json'
         state = self.getComponentState()
-        try:
-            with open(filePath, 'w') as f:
-                json.dump(state, f, indent=2)
-            self._logger.info(f'Scan parameters saved to {filePath}')
-        except Exception:
-            self._logger.error(f'Failed to save scan parameters:\n{traceback.format_exc()}')
+        # The text first, then one replace: a failure must not leave the
+        # file (a script's backup of the scan, say) emptied.
+        text = json.dumps(state, indent=2, default=_plainNumber)
+        writeTextAtomically(filePath, text)
+        self._logger.info(f'Scan parameters saved to {filePath}')
 
     @APIExport(runOnUIThread=True)
     def loadScanParamsFromFile(self, filePath: str) -> None:
-        """ Loads scanning parameters from the specified file. """
+        """ Loads scanning parameters from the specified file. Raises
+        OSError when the file cannot be read, and ValueError when it is not
+        a scan file or does not fit the setup (a device the setup lacks,
+        say), naming what could not be applied. Notes on a scan that was
+        applied (shown on another page, say) are only logged. """
         payload = self._read_scan_file(filePath)
         if payload is None:
             return
         warnings = self.applyComponentState(payload, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
-        if warnings:
-            for warning in warnings:
+        for warning in warnings:
+            if not isCriticalRestoreWarning(warning):
                 self._logger.warning(warning)
+        problems = [str(w) for w in warnings if isCriticalRestoreWarning(w)]
+        if problems:
+            raise ValueError(f'Scan file {filePath}: ' + '; '.join(problems))
 
     @APIExport(runOnUIThread=True)
     def getScanParameters(self) -> dict:
@@ -1033,19 +1061,14 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             raise ValueError('; '.join(str(w) for w in warnings))
 
     def _read_scan_file(self, filePath: str):
-        """Read a scan file, returning a component state dict.
-        
-        Returns None on error.
-        """
+        """Read a scan file, returning a component state dict. Raises
+        OSError when it cannot be read, ValueError when it is not JSON."""
+        with open(filePath, 'r', encoding='utf-8') as f:
+            text = f.read()
         try:
-            with open(filePath, 'r') as f:
-                return json.load(f)
-        except Exception:
-            self._logger.error(f'Could not open or parse scan file {filePath!r}:\n{traceback.format_exc()}')
-            return None
-
-    def getNextAxial(self):
-        return None
+            return json.loads(text)
+        except ValueError as e:
+            raise ValueError(f'Scan file {filePath} is not a scan parameter file: {e}') from e
 
     @staticmethod
     def _countRisingEdges(ttl):
@@ -1102,7 +1125,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         )
         if not fileName:
             return
-        self.saveScanParamsToFile(fileName)
+        try:
+            self.saveScanParamsToFile(fileName)
+        except (OSError, TypeError, ValueError) as e:
+            self._logger.error(f'Scan parameters not saved: {e}')
+            guitools.showWarning(self._widget, 'Scan not saved', str(e))
 
     def loadScan(self):
         """ Load scan parameters template. """
@@ -1114,16 +1141,21 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         )
         if not fileName:
             return
-        self.loadScanParamsFromFile(fileName)
+        try:
+            self.loadScanParamsFromFile(fileName)
+        except (OSError, ValueError) as e:
+            self._logger.error(f'Scan parameters not loaded: {e}')
+            guitools.showWarning(self._widget, 'Scan not loaded', str(e))
 
-    def finishScanRunAfterCurrent(self):
+    def finishScanRunAfterCurrent(self, untickRepeat=True):
         """Gracefully make the current scan part the final part of its run.
 
         This is deliberately different from :meth:`abortScan`: an active
         NI-DAQ iteration is not marked aborted and completes normally. If the
         run is retained between sequence parts, its run-level reservation is
         released immediately without publishing a synthetic extra scan-done
-        iteration.
+        iteration. ``untickRepeat=False`` (the common Stop) leaves the panel's
+        Repeat box as the user set it; the graceful-stop flag ends the repeat.
         """
         runToken = getattr(self, '_scanRunToken', None)
         if runToken is None:
@@ -1136,7 +1168,8 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
 
         self._repeatPending = False
         self.doingNonFinalPartOfSequence = False
-        setRepeatEnabled = getattr(self._widget, 'setRepeatEnabled', None)
+        setRepeatEnabled = (getattr(self._widget, 'setRepeatEnabled', None)
+                            if untickRepeat else None)
         if callable(setRepeatEnabled):
             try:
                 setRepeatEnabled(False)
@@ -1200,12 +1233,28 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
                 )
             return
         # A run retained between iterations -- repeat gap, non-final sequence
-        # part, MoNaLISA axial follow-up -- or a request still arming has no
+        # part -- or a request still arming has no
         # NI-DAQ completion left to end it, so terminalize it here.
         self.scanFailed()
 
     def _onPanelStopClicked(self):
-        """The panel's Stop: the scan ends now (plan scan-stop-now).
+        """The panel's Stop is the common Stop of ImControl (docs/gui.rst,
+        "Stop"): the first click lets the scan finish its frame and start no
+        further one, a second click stops it now. Without a registered run
+        (nothing the common Stop knows of) it is this panel's own stop now."""
+        try:
+            request_common_stop(self._commChannel,
+                                fallback=self._requestScanStopNow)
+        except Exception as error:
+            # A Qt slot must not let an exception escape.
+            self._logger.error('Stop failed', exc_info=True)
+            self._showStopState('failed', str(error) or type(error).__name__)
+
+    def _requestScanStopNow(self) -> bool:
+        """The scan's immediate stop -- the panel's Stop as it always was
+        (plan scan-stop-now): the iteration in progress ends now and its
+        unfinished frame is dropped. False when it failed (the panel says
+        "Stop failed"; the user can try again).
 
         Between two repeat frames nothing runs: the pending re-arm sees the
         stop and ends the run as done, stopped. Aborting there failed the run
@@ -1216,22 +1265,130 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             # A stop is already taking the devices down; a second click (or a
             # click queued behind a slow one) has nothing to add.
             self._logger.info('Stop ignored: the scan is already stopping.')
-            return
+            return True
+        self.__dict__['_stopFailed'] = False
         try:
             if getattr(self, '_repeatPending', False):
                 self._scanStopRequested = True
-                return
+                return True
             self.abortScan()
         except Exception as error:
-            # A Qt slot must not let an exception escape: say it in the log
-            # and on the panel, and let the user try again.
+            # Say it in the log and on the panel, and let the user try again.
             self._stopInFlight = False
             self._logger.error('Stop failed', exc_info=True)
             self._showStopState('failed', str(error) or type(error).__name__)
+            return False
+        return not self.__dict__.get('_stopFailed', False)
+
+    def _requestScanGracefulStop(self) -> bool:
+        """The scan's graceful stop: the iteration in flight (the frame)
+        completes normally and nothing further starts -- no repeat frame, no
+        further sequence part. A MoNaLISA axial follow-up of the frame just
+        taken still runs: the volume is the unit there. Between two repeat
+        frames the pending re-arm ends the run as done."""
+        self.__dict__['_gracefulStopRequested'] = True
+        if (getattr(self, '_repeatPending', False)
+                or self.__dict__.get('awaitingPipeline', False)):
+            return True
+        if getattr(self, '_scanRunToken', None) is None:
+            # Arming, or already ended: nothing retained to close.
+            return True
+        self.finishScanRunAfterCurrent(untickRepeat=False)
+        return True
+
+    #: How the common Stop names this activity and the unit it finishes.
+    stopActivityName = 'Scan'
+    stopUnit = 'frame'
+
+    def _registerStopParticipant(self, *, external):
+        """Take part in the common Stop for the run just granted."""
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        if coordinator is None:
+            return
+        previous = self.__dict__.get('_stopParticipant')
+        if previous is not None:
+            previous.end()
+        self.__dict__['_stopParticipant'] = coordinator.register(
+            self.stopActivityName,
+            unit=self.stopUnit,
+            requestGraceful=lambda: self._onControllerThreadForStop(
+                self._requestScanGracefulStop),
+            requestNow=lambda: self._onControllerThreadForStop(
+                self._requestScanStopNow),
+            parent=STOP_PARENT_AUTO if external else None,
+            alive=self._scanRunIsAliveForStop,
+        )
+
+    def _onControllerThreadForStop(self, stop):
+        """Run a stop on this controller's thread: synchronously when the
+        request came from it (the usual case: a panel's click, the API), else
+        queued (a stop that fails there reports itself)."""
+        try:
+            onThread = QtCore.QThread.currentThread() is self.thread()
+        except Exception:
+            onThread = True
+        if onThread:
+            return stop()
+        participant = self.__dict__.get('_stopParticipant')
+
+        def run():
+            ok = stop()
+            if ok is False and participant is not None:
+                participant.reportFailure(
+                    'graceful' if stop == self._requestScanGracefulStop else 'now')
+        self._invokeOnControllerThread(run)
+        return True
+
+    def _scanRunIsAliveForStop(self) -> bool:
+        """Whether the run the common Stop knows of still holds anything:
+        the controller's run, an iteration, or the global reservation."""
+        if getattr(self, '_scanRunToken', None) is not None or self.isRunning:
+            return True
+        try:
+            return self._scanCoordinator.runForOwner(self) is not None
+        except Exception:
+            return True
+
+    def _endStopParticipant(self):
+        participant = self.__dict__.pop('_stopParticipant', None)
+        if participant is not None:
+            participant.end()
+
+    def _onCommonStopStateChanged(self):
+        """Show the common Stop on this panel's Stop button while it stops
+        this panel's run: "Stopping after this frame... (click again to stop
+        now)" -- clickable -- while graceful, today's "Stopping..." while now."""
+        participant = self.__dict__.get('_stopParticipant')
+        coordinator = stop_coordinator_of(self.__dict__.get('_commChannel'))
+        shown = self.__dict__.get('_commonStopShown')
+        if participant is not None and coordinator is not None and participant.stopping:
+            state = coordinator.state()
+            if state.stage == STOP_GRACEFUL:
+                self.__dict__['_commonStopShown'] = 'graceful'
+                self._showStopState('graceful', state.buttonText())
+                return
+            if participant.nowFailed:
+                self.__dict__['_commonStopShown'] = 'failed'
+                self._showStopState('failed', participant.failureMessage
+                                    or self.__dict__.get('_stopFailedMessage', ''))
+                return
+            if self.__dict__.get('_stopInFlight', False):
+                self.__dict__['_commonStopShown'] = 'stopping'
+                self._showStopState('stopping')
+                return
+        if shown == 'graceful':
+            self.__dict__['_commonStopShown'] = None
+            self._showStopState('idle')
 
     def _showStopState(self, state, message=''):
-        """Tell the panel its Stop is ``'stopping'``, ``'failed'`` or
-        ``'idle'`` again; a widget without the display is left alone."""
+        """Tell the panel its Stop is ``'graceful'`` (a stop after this
+        frame is pending: ``message`` is the button text), ``'stopping'``,
+        ``'failed'`` or ``'idle'`` again; a widget without the display is
+        left alone."""
+        if state == 'failed':
+            self.__dict__['_stopFailed'] = True
+            if message:
+                self.__dict__['_stopFailedMessage'] = message
         show = getattr(self._widget, 'setStopState', None)
         if not callable(show):
             return
@@ -1349,6 +1506,14 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             self._scanRunStartingPublished = False
 
         isNewRun = activeRun is None
+        if isNewRun:
+            # Nothing starts while the common Stop is stopping something.
+            refusal = start_refusal(self.__dict__.get('_commChannel'), 'The scan')
+            if refusal:
+                self._logger.warning(refusal)
+                self.isRunning = activeIteration is not None
+                ScanLifecycleMixin._recordScanStartRejection(self, refusal)
+                return None
         try:
             token = self._scanCoordinator.reserveRun(self)
         except ScanBusyError as error:
@@ -1393,7 +1558,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         if isNewRun:
             self._scanStopRequested = False
             self._scanRunFailed = False
+            self.__dict__['_gracefulStopRequested'] = False
         self._scanRunToken = token
+        if isNewRun:
+            SuperScanController._registerStopParticipant(
+                self, external=bool(sigScanStartingEmitted))
         # Announce the active source only after the global coordinator has
         # granted this exact run. A losing controller must never replace the
         # source of the scan that actually owns the hardware.
@@ -1415,6 +1584,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         No iteration was armed and no request was bound to it, so the release
         is immediate and there is no end to publish.
         """
+        SuperScanController._endStopParticipant(self)
         try:
             self._scanCoordinator.releaseRun(token)
         except Exception:
@@ -1697,6 +1867,9 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
                     ):
                         if getattr(self, '_scanRunToken', None) is None:
                             self._scanRunToken = token
+            # The run has ended physically and publicly: the common Stop is
+            # done with it (it resets once everything it stopped has ended).
+            SuperScanController._endStopParticipant(self)
             if onReleased is not None:
                 onReleased(endError or finalizeError)
 
@@ -2086,7 +2259,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         if self.isRunning:
             return  # A scan is already running; don't stack another
         try:
-            shouldContinue = self._shouldContinueRepeat()
+            # A graceful common Stop: the frame just taken was the last.
+            shouldContinue = (
+                not self.__dict__.get('_gracefulStopRequested', False)
+                and self._shouldContinueRepeat()
+            )
         except Exception:
             self._logger.error(
                 'Failed to determine whether the repeat scan should continue',
@@ -2269,9 +2446,10 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             return
         self.runScanAdvanced(sigScanStartingEmitted=False)
         
-    def sendScanParameters(self):
+    def getScanParametersSnapshot(self):
+        """The loaded ``(analogParams, digitalParams, positionersScan)``."""
         self.getParameters()
-        self._commChannel.sigSendScanParameters.emit(self._analogParameterDict, self._digitalParameterDict, self._positionersScan)
+        return self._analogParameterDict, self._digitalParameterDict, self._positionersScan
 
     def _getPositionerManagerProperties(self, positionerName):
         positionerInfo = self._setupInfo.positioners.get(positionerName)
@@ -2445,10 +2623,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
         if savedWidgetType and currentWidgetType and savedWidgetType != currentWidgetType:
-            warnings.append(
+            # A note: the scan is applied all the same.
+            warnings.append(RestoreWarning(
                 f'Saved scan widget type "{savedWidgetType}" differs from current '
-                f'"{currentWidgetType}".'
-            )
+                f'"{currentWidgetType}".', critical=False
+            ))
 
         analogParameterDict = copy.deepcopy(state.get('analogParameterDict', {}))
         digitalParameterDict = copy.deepcopy(state.get('digitalParameterDict', {}))

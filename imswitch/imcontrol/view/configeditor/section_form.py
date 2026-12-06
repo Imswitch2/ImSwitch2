@@ -32,6 +32,9 @@ except Exception:  # noqa: BLE001 -- the editor degrades the same way
 SECTION_TEMPLATE_DIR = Path(__file__).resolve().parent / "builtin_templates" / "sections"
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 def load_section_schemas(resolve_options=None) -> dict:
     """Load singleton-section schemas from builtin_templates/sections/.
 
@@ -125,6 +128,12 @@ def _build_default_section(schema: dict) -> dict:
                 # A default stated as a value keeps its kind -- None included.
                 out[f["key"]] = v
         elif v == "null":
+            out[f["key"]] = None
+        elif v is None or v == "null":
+            # A null default means "not set" whatever the field's kind. Passed
+            # through str() it became the text "None", which a numeric field
+            # then wrote into the setup file and the loader could not read
+            # (a new Timelapse section's illuminationSettleMs, 2026-11-18).
             out[f["key"]] = None
         elif v == "" and tp in ("ref", "text", "path", "select"):
             out[f["key"]] = ""
@@ -242,6 +251,7 @@ class FieldWidget(QWidget):
         # -- and none of that is an edit anyone made.
         self._original = current_value
         self._touched = False
+        self._imported_text = False
         self._init_widget(current_value)
         self._watch_for_edits()
 
@@ -424,6 +434,15 @@ class FieldWidget(QWidget):
         """Whether the operator interacted with this field since it was built."""
         return self._touched
 
+    def set_imported_text(self, value: str):
+        """Explicitly edit a string field, even if its old JSON kind was wrong."""
+        if self._def['type'] != 'text' or not isinstance(value, str):
+            raise TypeError('Identity import requires a text field and string value')
+        self._w.setText(value)
+        self._imported_text = True
+        self._touched = True
+        self.sig_edited.emit()
+
     def _pick_path(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select file")
         if path:
@@ -435,6 +454,8 @@ class FieldWidget(QWidget):
         if not self._touched:
             return self._original
         tp = self._def["type"]
+        if self._imported_text:
+            return self._w.text().strip()
         if tp == "bool":
             return self._w.isChecked()
         if tp == "bool_auto":
@@ -668,7 +689,7 @@ class SectionEditorDialog(QDialog):
             self._tabs = tabs
 
             add_row = QHBoxLayout()
-            add_prop_btn = QPushButton("⊕ Add property")
+            add_prop_btn = QPushButton("⊕ Add property", icon=instrumentIcon('add'))
             add_prop_btn.setFixedHeight(22)
             add_prop_btn.setStyleSheet("font-size:8pt; padding:0 6px;")
             add_prop_btn.setToolTip("Add an arbitrary key to these settings")
@@ -686,9 +707,9 @@ class SectionEditorDialog(QDialog):
         # ── Buttons ──
         btns = QHBoxLayout()
         btns.addStretch()
-        cancel_btn = QPushButton("Cancel")
+        cancel_btn = QPushButton("Cancel", icon=instrumentIcon('cancel'))
         cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton("Apply")
+        ok_btn = QPushButton("Apply", icon=instrumentIcon('apply'))
         ok_btn.setDefault(True)
         ok_btn.setStyleSheet(
             "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"

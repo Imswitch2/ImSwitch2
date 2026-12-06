@@ -84,6 +84,13 @@ class DeviceManagerStatusMixin:
     def connectionFailureKind(self) -> DeviceFailureKind | None:
         return self._statusValue("_deviceFailureKind", None)
 
+    @property
+    def connectionStatusWarning(self) -> str | None:
+        """A fact the user must see about a device that is running: not an
+        error, not a mock (``device_usable`` stays True). Reset by every
+        status change; ``_setConnected(warning=...)`` sets it."""
+        return self._statusValue("_deviceStatusWarning", None)
+
     def _setConnectionState(
         self,
         state: DeviceConnectionState,
@@ -96,6 +103,7 @@ class DeviceManagerStatusMixin:
         self._deviceStatusSummary = summary
         self._deviceStatusDetails = details
         self._deviceFailureKind = failure_kind
+        self._deviceStatusWarning = None
         # Published last, in one assignment, for readers on other threads.
         # Read from the instance dict: Qt managers may not have run
         # QObject.__init__ yet, and attribute lookup then raises.
@@ -241,11 +249,13 @@ class DeviceManagerStatusMixin:
         return (self.connectionState, self.runtimeMode, self.connectionStatusSummary,
                 self.connectionStatusDetails, self.connectionFailureKind)
 
-    def _setConnected(self, summary: str | None = None) -> None:
+    def _setConnected(self, summary: str | None = None, *, details: str | None = None,
+                      warning: str | None = None) -> None:
         self._deviceRuntimeMode = DeviceRuntimeMode.REAL
         self._setConnectionState(
-            DeviceConnectionState.CONNECTED, summary=summary
+            DeviceConnectionState.CONNECTED, summary=summary, details=details
         )
+        self._deviceStatusWarning = warning or None
 
     def _setDisconnected(self, summary: str | None = None) -> None:
         self._setConnectionState(
@@ -516,6 +526,9 @@ class DeviceStatus:
     summary: str | None = None
     details: str | None = None
     failure_kind: DeviceFailureKind | None = None
+    #: Connected and usable, but something the user must know (see
+    #: ``DeviceManagerStatusMixin.connectionStatusWarning``).
+    warning: str | None = None
 
     @property
     def name(self) -> str:

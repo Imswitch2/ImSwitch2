@@ -76,6 +76,13 @@ class DetectorInfo(DeviceInfo):
     forFocusLock: bool = False
     """ Whether the detector is used for focus lock. """
 
+    colormap: Optional[str] = None
+    """ Colormap its live image starts with in the viewer: ``"grayclip"`` (gray
+    with saturated pixels red; the default when ``null``), or a napari colormap
+    name such as ``"red"``, ``"magenta"``, ``"hot"``, ``"hotcyan"``, ``"bipolarblack"`` or ``"viridis"``. An
+    unknown name is logged and ``"grayclip"`` used. Only the initial colormap:
+    changing it in the viewer is kept. """
+
 
 @dataclass(frozen=True, kw_only=True)
 class LaserInfo(DeviceInfo):
@@ -177,36 +184,6 @@ class RS232Info:
 
     managerProperties: Dict[str, Any]
     """ Properties to be read by the RS232 manager. """
-
-
-@dataclass(frozen=True)
-class SLMInfo:
-    monitorIdx: int
-    """ Index of the monitor in the system list of monitors (indexing starts at
-    0). """
-
-    width: int
-    """ Width of SLM, in pixels. """
-
-    height: int
-    """ Height of SLM, in pixels. """
-
-    wavelength: int
-    """ Wavelength of the laser line used with the SLM. """
-
-    pixelSize: float
-    """ Pixel size or pixel pitch of the SLM, in millimetres. """
-
-    correctionPatternsDir: str
-    """ Directory of .bmp images provided by Hamamatsu for flatness correction
-    at various wavelengths. A combination will be chosen based on the
-    wavelength. """
-
-    serial_number: Optional[str] = None
-    """ Unique n° of the SLM head you use. ``null``/omitted if not needed
-    (e.g. simulated SLMs). """
-
-
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -488,12 +465,85 @@ class TilingInfo:
     The detector tiling aligns on needs no entry -- it is the reference. """
 
 
+def retiredScanWidgetTypeError(scanWidgetType):
+    """ The error to raise for a retired scan.scanWidgetType, or None.
+
+    "PointScan" was removed in favour of the Advanced panel. A setup that
+    still names it cannot be mapped silently: its TTL designer
+    (PointScanTTLCycleDesigner) is gone too and the Advanced panel needs
+    AdvancedScanTTLCycleDesigner, so the setup file has to be edited.
+
+    "MoNaLISA" was removed too. It was the Base panel plus automatic axial
+    (XZ/YZ) follow-up scans; the follow-ups are dropped, so "Base" (same
+    designers, same ms TTL timing, same Cont. Laser Pulses mode) is the
+    drop-in replacement. """
+    if scanWidgetType == "PointScan":
+        return ValueError(
+            'scan.scanWidgetType "PointScan" has been removed. Use "Advanced" '
+            'instead and set scan.TTLCycleDesigner to "AdvancedScanTTLCycleDesigner" '
+            '(keep "GalvoScanDesigner" as scan.scanDesigner for galvo scans). '
+            'The PointScan-only TTL_sequence feature has no replacement in the '
+            'Advanced panel. For a simpler panel over Advanced, also set '
+            'scan.cloak to "SimplePointScan". See "Retired point-scan variant" '
+            'in docs/gui.rst.'
+        )
+    if scanWidgetType == "MoNaLISA":
+        return ValueError(
+            'scan.scanWidgetType "MoNaLISA" has been removed. Use "Base" '
+            '(keeps BetaScanDesigner + BetaTTLCycleDesigner, the TTL start/end '
+            'in ms and the Cont. Laser Pulses mode) or "Advanced" (with '
+            '"AdvancedScanTTLCycleDesigner"). The automatic axial XZ/YZ '
+            'follow-up scans with bead-centre search have no replacement; '
+            'record the axial scan as a separate scan. For the profile-driven '
+            'MoNaLISA panel, use "Advanced" with scan.cloak "SimpleMoNaLISA". '
+            'See "Retired MoNaLISA variant" in docs/gui.rst.'
+        )
+    return None
+
+
+@dataclass(frozen=True)
+class TimelapseInfo:
+    """ Timelapse widget defaults. These are UI starting values only: every run
+    uses what the operator entered, never these. """
+
+    defaultKind: str = 'camera'
+    """ Initial run kind: ``"camera"``, ``"scan"`` or ``"tiling"``. Only the
+    widget's initial value; every run uses what the operator entered. """
+
+    defaultTimepoints: int = 10
+    """ Initial number of timepoints. Only the widget's initial value; every run
+    uses what the operator entered. """
+
+    defaultIntervalS: float = 60.0
+    """ Initial interval between timepoints, in seconds. Only the widget's
+    initial value; every run uses what the operator entered. """
+
+    defaultIntervalMode: str = 'start_to_start'
+    """ Initial interval meaning: ``"start_to_start"`` or ``"end_to_start"``.
+    Only the widget's initial value; every run uses what the operator entered. """
+
+    defaultFramesPerPoint: int = 1
+    """ Initial frames recorded per timepoint (camera kind). Only the widget's
+    initial value; every run uses what the operator entered. """
+
+    defaultSingleFile: bool = True
+    """ Initial "all timepoints in one file" choice. Only the widget's initial
+    value; every run uses what the operator entered. """
+
+    illuminationSettleMs: Optional[float] = None
+    """ Extra wait, in ms, after switching the lasers on and before the frame
+    boundary handshake, for sources slower than one camera frame (shutters,
+    AOTF rise time). ``null`` means none declared and is recorded as such in
+    the metadata -- it is never guessed. """
+
+
 @dataclass(frozen=True)
 class ScanInfo:
     scanWidgetType: str
-    """ Type of scan widget to generate: Base, PointScan, MoNaLISA, Advanced,
-    SimplePointScan, Expert or TriggerScope. Expert uses no signal designers:
-    scanDesigner and TTLCycleDesigner may be null for it. """
+    """ Type of scan widget to generate: Base, Advanced, SimplePointScan,
+    Expert or TriggerScope. Expert uses no signal designers: scanDesigner and
+    TTLCycleDesigner may be null for it. (The retired "PointScan" and
+    "MoNaLISA" are refused with a pointer to the replacement.) """
 
     scanDesigner: str
     """ Name of the scan designer class to use. """
@@ -519,8 +569,9 @@ class ScanInfo:
     """ Optional simplified frontend over ``scanWidgetType``. The cloak must
     declare that it supports the selected scan widget type. """
 
-    maxScanTimeMin: Optional[int] = None
-    """ Max scan time allowed, in min. ``null``/omitted = no limit. """
+    maxScanTimeMin: Optional[float] = None
+    """ Max scan time allowed, in min (``0.5`` = 30 s). ``null``/omitted = no
+    limit. """
 
     lineClockLine: Optional[Union[str, int]] = None
     """ Line for line clock output. ``null`` if not wanted or NI-DAQ is not used.
@@ -1158,9 +1209,6 @@ class SetupInfo:
     their properties.
     """
 
-    slm: Optional[SLMInfo] = field(default_factory=lambda: None)
-    """ SLM settings. Required to be defined to use SLM functionality. """
-
     slms: Dict[str, SLMsInfo] = field(default_factory=dict)
     """ SLM settings. Required to be defined to use SLM functionality. """
 
@@ -1174,6 +1222,9 @@ class SetupInfo:
 
     tiling: Optional[TilingInfo] = field(default_factory=lambda: None)
     """ Tiling scan settings. None = tiling disabled. """
+
+    timelapse: Optional[TimelapseInfo] = field(default_factory=lambda: None)
+    """ Timelapse widget defaults. None = built-in defaults; the widget works without it. """
 
     scan: Optional[ScanInfo] = field(default_factory=lambda: None)
     """ Scan settings. Required to be defined to use scan functionality. """

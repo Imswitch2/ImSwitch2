@@ -63,6 +63,7 @@ There are two ways of registering parameters:
 
 
 from qtpy import QtCore, QtWidgets, QtGui
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view.guitools import CollapsibleSection, BetterPushButton
 from imswitch.imcommon.view.guitools.dialogtools import askForTextInput,askYesNoQuestion,askForTwoTextInputs
 import pyqtgraph as pg
@@ -78,7 +79,7 @@ import os
 import datetime
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
-    from imswitch.imcontrol.model.SetupInfo import SLMInfo
+    from imswitch.imcontrol.model.SetupInfo import SLMsInfo
 
 _collaps_section_format = {
     "button_height": 20,
@@ -168,7 +169,7 @@ class SLMsWidget(Widget):
         self._slmUpdateTimers = {}      # { slmKey: QTimer }
 
 
-    def add_slm(self,slmName: str,slmInfo: "SLMInfo", full_registry: dict,
+    def add_slm(self,slmName: str,slmInfo: "SLMsInfo", full_registry: dict,
                 device_connection: bool = False,*args,**kwargs):
         
         # NOTE: slmKey is the cleaned slmName used for referencing 
@@ -312,7 +313,7 @@ class SLMsWidget(Widget):
 
         # Connect button
         if add_connect_btn:
-            connectBtn = BetterPushButton("Connect to SLM")
+            connectBtn = BetterPushButton("Connect to SLM", icon=instrumentIcon('connect'))
             connectBtn.setCheckable(True)
             connectBtn.setFixedHeight(20)
             setattr(self, f"{slmKey}_connectBtn", connectBtn)
@@ -338,9 +339,7 @@ class SLMsWidget(Widget):
 
         # Info button
         infoBtn = QtWidgets.QToolButton()
-        infoBtn.setIcon(
-            self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxInformation)
-        )
+        infoBtn.setIcon(instrumentIcon('info'))
         infoBtn.setAutoRaise(True)
         infoBtn.setFixedSize(18, 18)
         infoBtn.setToolTip("Open config inspector")
@@ -349,11 +348,7 @@ class SLMsWidget(Widget):
         layout.addWidget(infoBtn)
 
         reloadBtn = QtWidgets.QToolButton()
-        reloadBtn.setIcon(
-            self.style().standardIcon(
-                getattr(QtWidgets.QStyle, "SP_BrowserReload", QtWidgets.QStyle.SP_ArrowRight)
-            )
-        )
+        reloadBtn.setIcon(instrumentIcon('refresh'))
         reloadBtn.setAutoRaise(True)
         reloadBtn.setFixedSize(22, 22)
         reloadBtn.setToolTip("Reload selected config")
@@ -361,7 +356,7 @@ class SLMsWidget(Widget):
         setattr(self, f"{slmKey}_reloadBtn", reloadBtn)
         layout.addWidget(reloadBtn)
 
-        updateBtn = BetterPushButton("Update Config")
+        updateBtn = BetterPushButton("Update Config", icon=instrumentIcon('edit'))
         updateBtn.setFixedHeight(20)
         setattr(self, f"{slmKey}_updateConfigBtn", updateBtn)
         layout.addWidget(updateBtn)
@@ -444,7 +439,7 @@ class SLMsWidget(Widget):
         setattr(self, f"{slmKey}_pixelLabel", pixelLabel)
 
         # reset button
-        homeBtn = BetterPushButton("Reset View")
+        homeBtn = BetterPushButton("Reset View", icon=instrumentIcon('reset-view'))
         homeBtn.clicked.connect(lambda: self.reset_view(slmKey))
         setattr(self, f"{slmKey}_homeBtn", homeBtn)
         homeBtn.setFixedHeight(16)
@@ -548,8 +543,8 @@ class SLMsWidget(Widget):
         )
 
         # Save/Load buttons
-        loadAberrBtn = BetterPushButton("Load")
-        saveAberrBtn = BetterPushButton("Save")
+        loadAberrBtn = BetterPushButton("Load", icon=instrumentIcon('open-folder'))
+        saveAberrBtn = BetterPushButton("Save", icon=instrumentIcon('save'))
         loadedLabel = QtWidgets.QLabel("Loaded: None")
         loadedLabel.setStyleSheet("color: #888;")
 
@@ -624,8 +619,8 @@ class SLMsWidget(Widget):
         setattr(self, f"{slmKey}_{secKey}_cgh_in_use_label", inUseLabel)
         
         # save and load btn (inside collapsible section)
-        loadPatternBtn = BetterPushButton("Load Pattern")
-        saveCghBtn = BetterPushButton("Save CGH")
+        loadPatternBtn = BetterPushButton("Load Pattern", icon=instrumentIcon('open-folder'))
+        saveCghBtn = BetterPushButton("Save CGH", icon=instrumentIcon('save'))
 
         setattr(self, f"{slmKey}_{secKey}_save_cgh_btn", saveCghBtn)
         setattr(self, f"{slmKey}_{secKey}_cgh_load_btn", loadPatternBtn)
@@ -656,7 +651,7 @@ class SLMsWidget(Widget):
             ("combo","target_type"),
         )
 
-        visualizeTargetBtn = BetterPushButton("Visualize Target")
+        visualizeTargetBtn = BetterPushButton("Visualize Target", icon=instrumentIcon('preview'))
         setattr(self, f"{slmKey}_{secKey}_cgh_visualize_target_btn", visualizeTargetBtn)
         typeLayout.addWidget(visualizeTargetBtn)
         typeLayout.addStretch()
@@ -750,9 +745,9 @@ class SLMsWidget(Widget):
 
         # --- 4. Compute + Save Row ---
         bottomBtnLayout = QtWidgets.QHBoxLayout()
-        computeCghBtn = BetterPushButton("Compute CGH")
-        plotCghPerfBtn = BetterPushButton("Plot Perf")
-        showResultBtn = BetterPushButton("Show Result (FFT)")
+        computeCghBtn = BetterPushButton("Compute CGH", icon=instrumentIcon('fit'))
+        plotCghPerfBtn = BetterPushButton("Plot Perf", icon=instrumentIcon('graph'))
+        showResultBtn = BetterPushButton("Show Result (FFT)", icon=instrumentIcon('preview'))
         padSizeLabel = QtWidgets.QLabel("Result Pad Size:")
         padSizeValue = QtWidgets.QLineEdit("1024")
 
@@ -797,7 +792,7 @@ class SLMsWidget(Widget):
         counter = QtWidgets.QLabel("Feedback Rounds: 0")
         counter.setStyleSheet("color: #888;")
         setattr(self, f"{slmKey}_{secKey}_cgh_feedback_counter", counter)
-        resetbtn = BetterPushButton("Reset")
+        resetbtn = BetterPushButton("Reset", icon=instrumentIcon('reset'))
         setattr(self, f"{slmKey}_{secKey}_cgh_reset", resetbtn)
         section.addHeaderWidget(counter)
         section.addHeaderWidget(resetbtn)
@@ -817,6 +812,9 @@ class SLMsWidget(Widget):
                 ("Update","update_target_btn", self.sigUpdateTarget)]
             ]
 
+        symbols = {"snap_btn": "camera", "load_btn": "open-folder",
+                   "analyze_btn": "graph", "analysis_prm": "settings",
+                   "update_target_btn": "refresh"}
         for r, row_buttons in enumerate(rows):
             col = 1  # buttons start at column 1
             for label, attr_suffix, signal in row_buttons:
@@ -825,7 +823,7 @@ class SLMsWidget(Widget):
                     widget.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
                     grid.addWidget(widget, r, 0)  # all labels in column 0
                 else:
-                    widget = BetterPushButton(label)
+                    widget = BetterPushButton(label, icon=instrumentIcon(symbols[attr_suffix]))
                     widget.setFixedWidth(120)
                     if signal is not None:
                         widget.clicked.connect(lambda _, s=signal, k=slmKey, c=secKey: s.emit(k, c))

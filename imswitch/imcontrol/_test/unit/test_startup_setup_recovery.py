@@ -77,3 +77,72 @@ def test_imcontrol_load_error_view_exposes_hardware_recovery(qtbot):
     assert view.configEditorButton.text() == 'Edit hardware configuration…'
     assert 'Startup error details' in view.errorHeaderLabel.text()
     assert 'RuntimeError: camera failed' in view.errorMessage.toPlainText()
+
+
+class _StopStartup(Exception):
+    pass
+
+
+@pytest.mark.parametrize('confirmed', [True, False])
+def test_a_missing_setup_opens_the_picker_with_the_same_named_file_suggested(
+        qtbot, tmp_path, monkeypatch, confirmed):
+    """A setup the options name that is gone is not silently replaced by a
+    same-named file in a subfolder: the picker says why it opened, suggests
+    that file by its name in the list, and the options name it only once the
+    user confirms."""
+    import json
+
+    from qtpy import QtWidgets
+
+    import imswitch.imcontrol as imcontrol
+    from imswitch.imcontrol.view.PickSetupDialog import PickSetupDialog
+
+    folder = tmp_path / 'setups'
+    (folder / 'archive_2024').mkdir(parents=True)
+    (folder / 'archive_2024' / 'rig.json').write_text('{}')
+    (folder / 'other.json').write_text('{}')
+    optionsPath = tmp_path / 'options.json'
+    optionsPath.write_text(Options(setupFileName='rig.json', setupFolder=str(folder)).to_json())
+    monkeypatch.setattr(configfiletools, '_optionsFilePath', str(optionsPath))
+    monkeypatch.setattr(configfiletools, '_options', None)
+    monkeypatch.setattr(configfiletools, '_setupForThisRun', None)
+
+    shown = {}
+
+    def exec_(dialog):
+        qtbot.addWidget(dialog)
+        shown['information'] = dialog.informationLabel.text()
+        shown['setups'] = [dialog.setupPicker.itemText(i)
+                           for i in range(dialog.setupPicker.count())]
+        shown['selected'] = dialog.getSelectedSetup()
+        shown['optionsWhileOpen'] = json.loads(optionsPath.read_text())['setupFileName']
+        return QtWidgets.QDialog.Accepted if confirmed else QtWidgets.QDialog.Rejected
+
+    monkeypatch.setattr(PickSetupDialog, "exec_", exec_)
+    loadSetupInfo = configfiletools.loadSetupInfo
+    loads = []
+
+    def loadOnce(options, setupInfoType):
+        loads.append(options.setupFileName)
+        if len(loads) > 1:
+            raise _StopStartup  # the picked setup is about to load: enough
+        return loadSetupInfo(options, setupInfoType)
+
+    monkeypatch.setattr(configfiletools, 'loadSetupInfo', loadOnce)
+
+    with pytest.raises(_StopStartup if confirmed else SystemExit):
+        imcontrol.getMainViewAndController(None)
+
+    assert shown['information'].startswith(
+        'The setup "rig.json" was not found; a file of the same name was found at '
+        '"archive_2024/rig.json".')
+    # The list names setups relative to the setup folder, posix style.
+    assert shown['setups'] == ['other.json', 'archive_2024/rig.json']
+    assert shown['selected'] == 'archive_2024/rig.json'
+    assert shown['optionsWhileOpen'] == 'rig.json'
+    saved = json.loads(optionsPath.read_text())['setupFileName']
+    if confirmed:
+        assert loads == ['rig.json', 'archive_2024/rig.json']
+        assert saved == 'archive_2024/rig.json'
+    else:
+        assert saved == 'rig.json'

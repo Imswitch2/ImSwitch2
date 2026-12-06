@@ -31,12 +31,13 @@ def getMainViewAndController(moduleCommChannel, *_args, **_kwargs):
         is_roi_stats_panel_enabled,
         is_segmentation_panel_enabled,
         is_smlm_render_panel_enabled,
-        load_processing_config,
+        load_processing_setup,
     )
     from .view import ImProcessMainView
 
-    processing_config = load_processing_config()
+    processing_config, setupSummary = load_processing_setup()
     view = ImProcessMainView(
+        setupSummary=setupSummary,
         showParameterPanel=is_parameter_panel_enabled(processing_config),
         showNapariLayerControls=are_napari_layer_controls_enabled(processing_config),
         showReconstructionPanel=is_reconstruction_panel_enabled(processing_config),

@@ -1098,7 +1098,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         block -- into the input's entry of the ``inputs`` map, or its role
         field -- with the mechanism the laser presets and the shortcut
         editor use (``configfiletools.saveSetupInfo`` of the in-memory
-        setup)."""
+        setup, restricted to the ``timeTagger`` section it owns)."""
         from imswitch.imcontrol.model import configfiletools
         from imswitch.imcontrol.model.managers.TimeTaggerManager import ROLE_FIELDS
         info = getattr(self._setupInfo, 'timeTagger', None)
@@ -1117,7 +1117,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         try:
             # The block is a frozen dataclass: the setup gets an updated copy.
             self._setupInfo.timeTagger = updated
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=['timeTagger'])
         except Exception as error:
             self._logger.warning(f'Could not keep {name} in the setup file: {error}')
             return f'; NOT kept in the setup file ({error}): copy the setup line instead'

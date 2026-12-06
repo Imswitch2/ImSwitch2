@@ -75,7 +75,7 @@ class TestConfigEditorSchemaDefaults:
         
         # Check props fields
         props = result["managerProperties"]
-        assert props["cameraListIndex"] == 0
+        assert props["cameraListIndex"] == ""  # no implicit fallback for identity-only selection
         # A default the template states as a value keeps its kind. These used
         # to come out as the strings "0" and "False"; display_transform.py had
         # grown parsers to absorb exactly that, which is how the quirk survived
@@ -692,11 +692,9 @@ class TestBoolAutoTriState:
         """Regression against the real template file: applying the shipped
         NidaqPositionerManager defaults must not add smoothScan."""
         template_path = (
-            Path(__file__).parents[4] / "utility_scripts" / "builtin_templates"
-            / "positioners" / "NidaqPositionerManager.json"
+            Path(__file__).parents[2] / "view" / "configeditor"
+            / "builtin_templates" / "positioners" / "NidaqPositionerManager.json"
         )
-        if not template_path.exists():
-            pytest.skip("NidaqPositionerManager.json template not found")
         with open(template_path, encoding="utf-8") as f:
             template = json.load(f)
 

@@ -1,20 +1,20 @@
 {
   "coverage": {
     "alias_spellings": 10,
-    "constrained": 54,
-    "docs_agree": 205,
-    "docs_documented": 205,
-    "keys": 286,
+    "constrained": 55,
+    "docs_agree": 209,
+    "docs_documented": 209,
+    "keys": 290,
     "managers": 72,
-    "none_default_only": 56,
+    "none_default_only": 58,
     "none_only": 16,
-    "optional": 222,
+    "optional": 227,
     "reads_any": 68,
     "refs": 15,
-    "required": 64,
-    "typed_by_code": 137,
-    "typed_with_docs": 230,
-    "typed_with_examples": 178,
+    "required": 63,
+    "typed_by_code": 140,
+    "typed_with_docs": 234,
+    "typed_with_examples": 180,
     "uncertain": 0,
     "unresolved_reads": 0,
     "with_keys": 68,
@@ -25,7 +25,7 @@
   "kinds": {
     "detector": {
       "class": "DetectorInfo",
-      "fields": 10,
+      "fields": 11,
       "required": 1
     },
     "flip_mirror": {
@@ -267,8 +267,8 @@
         "DetectorManager"
       ],
       "overridden": true,
-      "properties": 4,
-      "required": 2
+      "properties": 7,
+      "required": 1
     },
     "HamamatsuSLMdviManager": {
       "category": "slms",
@@ -500,7 +500,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 13,
+      "properties": 14,
       "required": 0
     },
     "PhotometricsManager": {
