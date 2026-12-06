@@ -226,3 +226,74 @@ def test_a_simulated_run_stops_and_finds_its_outputs_by_its_progress(qtbot):
     qtbot.waitUntil(lambda: not simulator.isActive, timeout=2000)   # its thread's end is queued
     found = manager.lastStop()['found']['GalvoX']
     assert found is not None and found != GALVO_WAVE[-1]
+
+
+def _assert_lines_and_lasers_at_rest(made):
+    lines = made['stopLinesTask']
+    assert lines.writes[-1][:, 0].tolist() == [False, True, False]   # AOM775 active-low
+    analog = made['stopAnalogTask']
+    assert analog.channels == ['Dev1/ao2']          # the laser power only: scanners held
+    assert np.all(analog.writes[-1] == 0.0)
+
+
+def test_a_run_whose_output_task_fails_puts_lines_and_lasers_to_rest(qtbot):
+    # An NI-DAQ output holds its last value after its task is closed: a run
+    # that fails mid-scan with the laser gates high must not leave them high.
+    manager, made, _ = _manager()
+    failed = []
+    manager.sigScanBuildFailed.connect(lambda: failed.append(True))
+    _run(manager)
+    waiter = manager._taskWaiters['ao']
+    waiter.failure = RuntimeError('DAQmx error -200018')
+    manager._taskWaiterDone('ao', waiter, manager._taskGenerations['ao'])
+    qtbot.waitUntil(lambda: bool(failed), timeout=5000)
+
+    assert not manager.busy
+    _assert_lines_and_lasers_at_rest(made)
+
+
+def test_a_run_ended_by_a_teardown_failure_puts_lines_and_lasers_to_rest():
+    manager, made, _ = _manager()
+    _run(manager)
+    manager._terminalScanFailure(RuntimeError('APD input task close failed'))
+
+    assert not manager.busy
+    _assert_lines_and_lasers_at_rest(made)
+
+
+def test_a_failed_run_whose_tasks_do_not_close_writes_nothing():
+    manager, made, _ = _manager()
+    _run(manager)
+
+    def refuse():
+        raise RuntimeError('close refused')
+    made['ScanAOTask'].close = refuse
+    manager._terminalScanFailure(RuntimeError('APD input task close failed'))
+
+    assert manager.busy
+    assert 'stopLinesTask' not in made and 'stopAnalogTask' not in made
+
+
+def test_an_arm_that_fails_after_starting_its_outputs_puts_them_to_rest():
+    manager, made, _ = _manager()
+
+    def fail_after_start():
+        # e.g. a detector reports its arm failed once the outputs play
+        if made['ScanDOTask'].started:
+            raise RuntimeError('detector refused to arm')
+    manager._raiseIfScanBuildFailed = fail_after_start
+    with pytest.raises(RuntimeError, match='refused to arm'):
+        _run(manager)
+
+    assert not manager.busy
+    _assert_lines_and_lasers_at_rest(made)
+
+
+def test_an_arm_that_fails_before_planning_outputs_writes_nothing():
+    manager, made, _ = _manager()
+    manager._lastDigitalWrite = (['L488'], [GATE], 0)       # a previous run's plan
+    manager._lastDigitalLines = ['Dev1/port0/line0']
+    manager.tasks['stale'] = object()
+    with pytest.raises(Exception, match='stale'):
+        _run(manager)
+    assert 'stopLinesTask' not in made

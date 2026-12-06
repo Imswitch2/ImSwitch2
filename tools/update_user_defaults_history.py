@@ -71,6 +71,20 @@ def _blobContents(blobIds):
     return contents
 
 
+def _rewrittenByImSwitch(relativePath, content):
+    """The bytes ImSwitch itself wrote over a shipped default without a
+    change by the user, so that such a copy is still recognised as
+    shipped. Before 0.5.0, modulesconfigtools rewrote modules.json as
+    ``json.dumps(..., indent=4)`` without the final newline at every start."""
+    if relativePath != 'config/modules.json':
+        return []
+    try:
+        enabled = json.loads(content)['enabled']
+    except (ValueError, KeyError, TypeError):
+        return []
+    return [json.dumps({'enabled': enabled}, indent=4).encode()]
+
+
 def main():
     dirtools = _dirtools()
     hashes = defaultdict(set)
@@ -80,6 +94,8 @@ def main():
     for relativePath, blobId in blobs:
         if dirtools.isShippedDefault(relativePath):
             hashes[relativePath].add(dirtools.defaultContentHash(contents[blobId]))
+            for rewritten in _rewrittenByImSwitch(relativePath, contents[blobId]):
+                hashes[relativePath].add(dirtools.defaultContentHash(rewritten))
 
     root = REPO / DEFAULTS
     for path in root.rglob('*'):
