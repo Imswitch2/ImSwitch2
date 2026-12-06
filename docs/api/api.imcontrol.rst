@@ -877,11 +877,7 @@ api.imcontrol
       setpoint, reference and calibration) by a bounded relock from the
       current Z. Never happens by itself. Returns the state afterwards
       (``'relocking'`` when started). Raises RuntimeError when nothing
-      usable is stored or the focus camera is off. The saved calibration must
-      have a valid measurement timestamp and match the current focus camera,
-      ROI, binning, image-axis orientation, spot mode and actuator axis.
-      The calibration maximum age preference applies when loading. Legacy
-      snapshots without this metadata need a fresh calibration and lock.
+      usable is stored or the focus camera is off.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -951,7 +947,8 @@ api.imcontrol
       seconds, then steps Z back toward the kept setpoint in bounded steps
       (see the relock limits) and re-engages the loop. Blocks until done,
       at most about ``settleS + timeoutS`` seconds. Returns ``'locked'``,
-      ``'failed'`` (Z back at the last good position, state ``'lost'``),
+      ``'failed'`` (state ``'lost'``; ordinary failure restores the last good Z,
+      directed recovery failure restores its starting Z when possible),
       ``'unlocked'`` (no lock was wanted) or ``'cancelled'``
       (cancelFocusLockResume). Call it from a script or worker thread, not
       from the GUI thread.
@@ -1132,23 +1129,14 @@ api.imcontrol
       relock timeout (s), and the optional bounded Z search when the spot
       is not on the camera (off by default). Minimum relock correlation
       is 0..1; 0 uses the normal focus signal without correlation checks
-      during relock. Planned recovery optionally moves a visible clipped or
-      poorly correlated spot toward the saved setpoint using bounded planned
-      corrections. Each correction is divided into equal increments and
-      rejected before moving if it exceeds the step budget or excursion limit.
-      Intermediate frames do not affect movement. At the settled endpoint,
-      the allowed residual error is the larger of tolerancePx and
-      recoveryTolerancePercent (default 10%, range 0..100) of the initial
-      series error. A usable endpoint within this threshold hands over to fine
-      relock; otherwise an improving visible endpoint can start another
-      correction, up to recoveryMaxAttempts (default 3, including the first).
-      Max steps applies per correction; excursion and timeout are shared
-      across the series. Failed recovery restores the initial Z of the series,
-      subject to existing safety limits. recoveryAutoAfterHold (default False)
-      optionally starts one recovery relock after a hold timeout, only with
-      recoveryEnabled, valid calibration and a usable visible spot; it never
-      starts a blind Z search. Recovery options apply to the next relock;
-      None keeps existing optional values. Refuses invalid values.
+      during relock. Directed recovery optionally moves a visible clipped or
+      poorly correlated spot toward the saved setpoint in fixed planned
+      corrections, repeating on endpoint improvement up to recoveryMaxAttempts.
+      recoveryTolerancePercent is the allowed residual error as a percentage
+      of the initial series error (floored by tolerancePx). recoveryAutoAfterHold
+      optionally starts recovery after hold timeout, with a visible spot and
+      valid calibration. Recovery settings apply to the next relock; None keeps the existing
+      optional values. Refuses invalid values.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -1165,7 +1153,8 @@ api.imcontrol
       Live remains hardware-backed. Scan remains software-only until a
       separated acquisition applies it; in coupled mode it can therefore be
       configured as dormant future separated-mode state without affecting
-      current hardware.
+      current hardware. A value that is not a number or lies outside the
+      laser's range raises ValueError and changes nothing.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -1178,7 +1167,9 @@ api.imcontrol
    .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> bool
 
       Set the live value of a laser (legacy API). Returns False when the
-      laser refused the value (it then keeps its previous value).
+      laser refused the value (it then keeps its previous value). A value
+      that is not a number or lies outside the laser's range
+      (``getLaserInfo``) raises ValueError and is not sent.
 
       Needs *Laser* in ``availableWidgets``.
 
