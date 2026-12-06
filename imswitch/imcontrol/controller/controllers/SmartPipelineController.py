@@ -551,7 +551,9 @@ class SmartPipelineController(ImConWidgetController):
         if workflow is not None:
             recorder = self._makeRecorder(document)
             scan = {'controllers': self._commChannel.controllerRegistry, 'workflow': workflow,
-                    'capture': source.capture_latest, 'recorder': recorder}
+                    'capture': source.capture_latest, 'recorder': recorder,
+                    # A scan-driven source has no frames but the captured ones.
+                    'capture_required': lambda: source.scan_driven}
         saveProblems = self._saveProblems(document, recorder)
         saving = recorder is not None and mode == RunMode.EXPERIMENT and self._savesScans(document) \
             and not saveProblems

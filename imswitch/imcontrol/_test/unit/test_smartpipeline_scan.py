@@ -391,3 +391,31 @@ def test_a_stop_during_scan_admission_aborts_the_admitted_scan_before_it_says_en
     workflow.completion.finish(False, "aborted")
     _join_scan_worker()
     assert workflow.calls == ["Scan"]
+
+
+def test_a_scan_whose_required_frame_is_not_captured_fails_after_a_bounded_retry():
+    panel, workflow = _ScanPanel(), _Workflow()
+    attempts = []
+    adapter = RunScanAdapter(lambda: {"Scan": panel}, workflow, capture=lambda metadata=None: attempts.append(1) and False,
+                             capture_required=True)
+    completion = adapter.start(_request({"mode": "overview"}), None)
+    workflow.next_scan().finish()
+    assert completion.wait(5) and completion.outcome == "failed"
+    assert "frame" in completion.error and "not captured" in completion.error
+    assert len(attempts) == 3                                    # retried, then given up
+
+    late = iter([False, True])
+    adapter = RunScanAdapter(lambda: {"Scan": panel}, workflow, capture=lambda metadata=None: next(late),
+                             capture_required=lambda: True)
+    completion = adapter.start(_request({"mode": "overview"}), None)
+    workflow.next_scan().finish()
+    assert completion.wait(5) and completion.outcome == "ok" and completion.result["frame"] is True
+
+
+def test_an_optional_frame_capture_may_miss_without_failing_the_scan():
+    panel, workflow = _ScanPanel(), _Workflow()
+    adapter = RunScanAdapter(lambda: {"Scan": panel}, workflow, capture=lambda metadata=None: False)
+    completion = adapter.start(_request({"mode": "overview"}), None)
+    workflow.next_scan().finish()
+    assert completion.wait(2) and completion.outcome == "ok"
+    assert completion.result["scanned"] and completion.result["frame"] is False

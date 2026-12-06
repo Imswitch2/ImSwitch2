@@ -2666,7 +2666,12 @@ panel: an ``overview`` of ``field_um`` (the panel's overview page), or an
 given, with ``lasers`` as the channel that fires; it completes when the scan
 has. A ``live`` source on a scan-driven detector (an APD) gives one tick per
 completed scan, carrying that scan's geometry, and the ``scan-geometry``
-transform turns pixels of such a frame into scanner micrometres. An action
+transform turns pixels of such a frame into scanner micrometres. Such a
+pipeline has no frame but the scan's: a scan whose frame cannot be taken
+(tried three times, 0.2 s apart) fails the action and stops the run with
+that reason, rather than leaving it waiting. With a camera source the
+camera's own frames drive the run, and a scan frame that is not taken is
+only noted in the action's result. An action
 with *Run on arm* set runs once before any frame -- the first overview. The
 shipped ``apd_scan_cells_demo.json`` does overview → segment → fine scan at
 the largest cell → overview on ``galvo_apd_simple_mock_scan_setup.json``.

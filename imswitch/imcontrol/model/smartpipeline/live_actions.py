@@ -207,15 +207,24 @@ class RunScanAdapter:
     GUI thread (the plan setters are widget code); ``capture()`` is the
     live source's :meth:`~.live_source.LiveFrameSource.capture_latest`,
     called when a scan completed so its frame becomes the next tick.
+    ``capture_required`` (a bool, or a callable read at each scan) says the
+    pipeline's next tick needs that frame -- a scan-driven source has no
+    other frames: a frame not captured is then retried briefly
+    (:data:`CAPTURE_ATTEMPTS`) and else fails the action, instead of a scan
+    that succeeds while the run waits for a frame that never comes. When it
+    is not required (a camera source delivers frames of its own), a missed
+    capture is reported in the result (``frame``) only.
     """
 
     spec = RUN_SCAN
 
-    def __init__(self, controllers, scan_workflow, *, marshal=None, capture=None, logger=None, recorder=None):
+    def __init__(self, controllers, scan_workflow, *, marshal=None, capture=None, logger=None, recorder=None,
+                 capture_required=False):
         self._controllers = controllers
         self._workflow = scan_workflow
         self._marshal = marshal if marshal is not None else (lambda fn: fn())
         self._capture = capture
+        self._capture_required = capture_required
         self._logger = logger
         #: A :class:`~.event_recording.TriggeredScanRecorder`: in Experiment,
         #: with ``save`` on, each scan is started as a scan-once recording of
@@ -639,6 +648,11 @@ class RunScanAdapter:
                         if archive is not None else None)
         axes = [str(a) for a in (request.params.get("axes") or RUN_SCAN.params["axes"])]
 
+        required = self._requires_capture()
+        if required and capture is None:
+            completion.fail("run-scan: the pipeline needs the scan's frame, but there is no way to capture it")
+            return completion
+
         def run_all():
             scans, skipped = [], []
             snapshot = None
@@ -692,12 +706,12 @@ class RunScanAdapter:
                         summary["saved"] = list(recording.paths)
                         if warnings:
                             summary["save_warnings"] = warnings
-                    captured = False
-                    if capture is not None:
-                        try:
-                            captured = bool(capture(metadata={"scan": summary}))
-                        except Exception as exc:  # noqa: BLE001 - reported in the result
-                            captured = f"not captured: {exc}"
+                    captured = self._capture_frame(capture, summary, required)
+                    if required and captured is not True:
+                        why = captured if isinstance(captured, str) else "no frame"
+                        completion.fail(f"run-scan: the scan's frame was not captured after {CAPTURE_ATTEMPTS} "
+                                        f"attempts ({why}); the pipeline's next decision needs it")
+                        return
                     scans.append({**summary, "frame": captured, **({"latency_s": state["latency"]} if job["plan"] else {})})
                 if archive is not None:
                     for skip in skipped:
@@ -732,6 +746,31 @@ class RunScanAdapter:
         completion.abort_hook = abort
         threading.Thread(target=run_all, name="run-scan", daemon=True).start()
         return completion
+
+    def _requires_capture(self) -> bool:
+        required = self._capture_required
+        try:
+            return bool(required() if callable(required) else required)
+        except Exception:  # noqa: BLE001 - unknown: the safe side is to need the frame
+            return True
+
+    @staticmethod
+    def _capture_frame(capture, summary: dict, required: bool):
+        """True when the scan's frame became a tick; else False or why not. A required frame is tried
+        :data:`CAPTURE_ATTEMPTS` times (the detector may publish it a moment after the completion)."""
+        if capture is None:
+            return False
+        captured = False
+        for attempt in range(CAPTURE_ATTEMPTS if required else 1):
+            if attempt:
+                time.sleep(CAPTURE_RETRY_S)
+            try:
+                captured = bool(capture(metadata={"scan": summary}))
+            except Exception as exc:  # noqa: BLE001 - reported in the result
+                captured = f"not captured: {exc}"
+            if captured is True:
+                break
+        return captured
 
     def _abort(self, owner, run_token) -> bool:
         try:
@@ -1057,6 +1096,9 @@ class SetupModeAdapter:
 
 #: How long a trigger waits for a busy scan panel to let go before it is skipped, s.
 BUSY_WAIT_S = 1.0
+#: How often a scan's required frame is tried, and the pause between tries, s.
+CAPTURE_ATTEMPTS = 3
+CAPTURE_RETRY_S = 0.2
 
 
 def scan_panel_busy(controller) -> str:
@@ -1201,7 +1243,8 @@ def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, 
     if scan is not None:
         adapters.append(RunScanAdapter(scan.get("controllers"), scan.get("workflow"), marshal=marshal,
                                        capture=scan.get("capture"), logger=logger,
-                                       recorder=scan.get("recorder")))
+                                       recorder=scan.get("recorder"),
+                                       capture_required=scan.get("capture_required", False)))
     if devices is not None:
         if devices.rotators and rotators is not None:
             adapters.append(RotateAdapter(rotators, devices.rotators, executor=executor, notify=notify_rotator))
@@ -1218,7 +1261,7 @@ def live_backend(positionersManager, *, snap=None, marshal=None, executor=None, 
                                                              if spec.id in have or spec.id == RUN_SCAN.id))
 
 
-__all__ = ["BUSY_WAIT_S", "ActionAdapter", "FlipMirrorAdapter", "LaserAdapter", "LiveActionBackend", "LogAdapter",
+__all__ = ["BUSY_WAIT_S", "CAPTURE_ATTEMPTS", "ActionAdapter", "FlipMirrorAdapter", "LaserAdapter", "LiveActionBackend", "LogAdapter",
            "MoveToAdapter", "RotateAdapter", "RunScanAdapter", "SetupModeAdapter", "SnapAdapter", "WaitAdapter", "live_backend",
            "scan_panel_busy"]
 
