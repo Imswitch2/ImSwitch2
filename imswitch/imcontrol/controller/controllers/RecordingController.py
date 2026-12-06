@@ -652,6 +652,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 # Refused before anything is armed; keep the button honest
                 # without re-entering the stop path.
                 self.__logger.warning(problem)
+                self._lastRecordingFailure = problem
                 self._finalizingRecCycle = True
                 try:
                     self._widget.setRecButtonChecked(False)
@@ -4167,6 +4168,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         widget = self._widget
         previous = {
             'saveMode': widget.getRecSaveMode(),
+            'saveFormat': widget.getSaveFormat(),
             'recMode': self.recMode,
             'numFrames': widget.getNumExpositions(),
             'detectorMode': widget.getDetectorMode(),
@@ -4181,6 +4183,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             if not names:
                 raise RuntimeError('No detector is selected to record')
             widget.setRecSaveMode(SaveMode.RAM.value)
+            # The recording is read back from HDF5, the one format a
+            # recording to memory can use, whatever the widget shows.
+            widget.setSaveFormatByName(SaveFormat.HDF5.name)
             setRecMode()
             widget.clearCustomFilename()      # named by the time, as any RAM recording
             widget.setRecButtonChecked(True)  # toggleREC: self.recording on success
@@ -4203,6 +4208,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
          }[previous['recMode']]()
         widget.setNumExpositions(previous['numFrames'])
         widget.setRecSaveMode(previous['saveMode'])
+        widget.setSaveFormatByName(SaveFormat(previous['saveFormat']).name)
         widget.setDetectorMode(previous['detectorMode'])
         widget.setSelectedSpecificDetectors(previous['detectors'])
         widget.setMultiDetectorSingleFile(previous['singleFile'])

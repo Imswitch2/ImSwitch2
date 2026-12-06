@@ -17,7 +17,7 @@ import pytest
 from imswitch.imcontrol.controller.controllers.RecordingController import (
     RecordingController,
 )
-from imswitch.imcontrol.model import RecMode, SaveMode
+from imswitch.imcontrol.model import RecMode, SaveFormat, SaveMode
 
 
 class _Signal:
@@ -59,6 +59,7 @@ def _hdf5(frames):
 class _Widget:
     def __init__(self):
         self.saveMode = SaveMode.Disk.value
+        self.saveFormat = SaveFormat.TIFF.value
         self.detectorMode = -1
         self.specific = []
         self.singleFile = False
@@ -73,6 +74,16 @@ class _Widget:
 
     def setRecSaveMode(self, value):
         self.saveMode = value
+
+    def getSaveFormat(self):
+        return self.saveFormat
+
+    def setSaveFormatByName(self, name):
+        self.saveFormat = SaveFormat[str(name).upper()].value
+        return True
+
+    def showRecordingRefused(self, message):
+        self.refused = message
 
     def getDetectorMode(self):
         return self.detectorMode
@@ -123,7 +134,7 @@ class _Widget:
 
     def state(self):
         return (self.saveMode, self.detectorMode, self.specific, self.singleFile,
-                self.filename, self.numFrames)
+                self.filename, self.numFrames, self.saveFormat)
 
 
 def _controller():
@@ -147,6 +158,8 @@ def _plays(ctrl, frames, *, fail=None, end=True, recMode=RecMode.ScanOnce):
     """REC on: the recording runs and announces its files, then its end."""
     def onRec():
         assert ctrl._widget.saveMode == SaveMode.RAM.value
+        assert ctrl._widget.saveFormat == SaveFormat.HDF5.value, (
+            'a recording to memory is HDF5 whatever the widget had selected')
         assert ctrl.recMode == recMode
         assert ctrl._widget.filename is None, 'named by the time, like any RAM recording'
         ctrl.recording = True
@@ -342,3 +355,52 @@ def test_every_widget_access_happens_on_the_controller_thread(method, args, recM
     else:
         with pytest.raises(TimeoutError):
             getattr(ctrl, method)(*args, timeout=0.2)
+
+
+@pytest.mark.parametrize('saveMode, saveFormat, refused', [
+    (SaveMode.Disk, SaveFormat.TIFF, False),
+    (SaveMode.Disk, SaveFormat.ZARR, False),
+    (SaveMode.RAM, SaveFormat.HDF5, False),
+    (SaveMode.DiskAndRAM, SaveFormat.HDF5, False),
+    (SaveMode.DiskAndRAM, SaveFormat.ZARR, False),     # handed over as a group
+    (SaveMode.RAM, SaveFormat.TIFF, True),             # fails when finalised
+    (SaveMode.RAM, SaveFormat.ZARR, True),             # no memory store
+    (SaveMode.DiskAndRAM, SaveFormat.TIFF, True),      # never handed over
+])
+def test_only_save_modes_a_recording_can_honour_are_accepted(saveMode, saveFormat,
+                                                             refused):
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        unsupported_memory_save_mode,
+    )
+    problem = unsupported_memory_save_mode(saveMode, saveFormat)
+    assert (problem is not None) == refused, problem
+    if refused:
+        assert saveFormat.name in problem
+
+
+@pytest.mark.parametrize('saveMode, saveFormat', [
+    (SaveMode.RAM, SaveFormat.TIFF),
+    (SaveMode.RAM, SaveFormat.ZARR),
+    (SaveMode.DiskAndRAM, SaveFormat.TIFF),
+])
+def test_rec_refuses_a_memory_save_mode_its_format_cannot_honour(saveMode, saveFormat):
+    ctrl = RecordingController.__new__(RecordingController)
+    ctrl._RecordingController__logger = SimpleNamespace(
+        warning=lambda *_a, **_k: None, info=lambda *_a, **_k: None)
+    ctrl._widget = _Widget()
+    ctrl._widget.saveMode = saveMode.value
+    ctrl._widget.saveFormat = saveFormat.value
+    ctrl._widget.recChecked = True                  # the operator pressed REC
+    ctrl.recording = False
+    ctrl._finalizingRecCycle = False
+    ctrl._commChannel = SimpleNamespace()
+    ctrl._recordingAcquisitionStartAllowed = lambda: True
+    ctrl._master = SimpleNamespace(recordingManager=SimpleNamespace(
+        startRecording=lambda **_k: pytest.fail('a refused recording was started')))
+
+    ctrl.toggleREC(True)
+
+    assert ctrl.recording is False
+    assert ctrl._widget.recChecked is False
+    assert saveFormat.name in ctrl._lastRecordingFailure
+    assert ctrl._widget.refused == ctrl._lastRecordingFailure  # said in the panel too
