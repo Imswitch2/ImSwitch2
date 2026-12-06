@@ -947,3 +947,26 @@ def test_grouped_cross_mode_scan_does_not_reenable_affected_lasers():
     assert controller._testCalls == [('active', '405', False), ('value', '405', 90),
                                      ('active', '488', False), ('value', '488', 100)]
     assert controller._widget.active == {'405': False, '488': False}
+
+
+@pytest.mark.parametrize('mode', [LaserPowerMode.COUPLED, LaserPowerMode.SEPARATED])
+@pytest.mark.parametrize('failure_latch', ['_failedLasers', '_laserStateUnknown'])
+def test_grouped_startup_failure_latch_is_not_hidden_by_usable_manager(mode, failure_latch):
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+    controller = _controller(mode)
+    raw = _full_state()
+    saved = controller.prepareSetupModeState(raw)
+    controller._master.lasersManager['405'].isUsable = True
+    setattr(controller, failure_latch, {'405': 'Startup failure'} if failure_latch == '_failedLasers' else {'405'})
+    backend = SetupModeController.__new__(SetupModeController)
+    comparisons = backend._bindingControlComparisons(controller, saved, raw,
+        {'kind': 'all'}, controller.getSetupModeBindingItems(saved))
+    assert comparisons['laser/enabled'].status.value == 'unverified'
+    power_item = 'laser/scan' if mode is LaserPowerMode.COUPLED else 'laser/live'
+    assert comparisons[power_item].status.value == 'unverified'
+    if mode is LaserPowerMode.SEPARATED:
+        assert comparisons['laser/scan'].status.value == 'match'
+    warnings = controller.applyComponentState(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any('405' in warning and 'unavailable' in warning for warning in warnings)
+    assert all(call[1] != '405' or call[0] == 'scan' for call in controller._testCalls)
+    assert any(call[1] == '488' for call in controller._testCalls)

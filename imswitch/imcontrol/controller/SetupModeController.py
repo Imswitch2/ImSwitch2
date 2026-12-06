@@ -1586,11 +1586,16 @@ class SetupModeController:
         expected = getattr(type(controller), 'getSetupModeExpectedItemValues', None)
         plain = (controller.getSetupModeExpectedItemValues(state) if callable(expected)
                  else controller.getSetupModeStateItemValues(state)) or {}
-        keys = (set(plain) | set(bindingItems) if scope.get('kind') == 'all'
+        unavailableHook = getattr(type(controller), 'getSetupModeUnavailableExpectedItems', None)
+        unavailable = (controller.getSetupModeUnavailableExpectedItems(state)
+                       if callable(unavailableHook) else {}) or {}
+        keys = (set(plain) | set(bindingItems) | set(unavailable) if scope.get('kind') == 'all'
                 else set(scope.get('items') or []))
         values = {}
         for item in keys:
-            if item in bindingItems:
+            if item in unavailable:
+                values[item] = (EffectiveValue(available=False, reason=unavailable[item]), None)
+            elif item in bindingItems:
                 entry = bindingItems[item]
                 values[item] = (resolveBinding(entry.binding, entry.spec), entry.spec)
             elif item in plain:

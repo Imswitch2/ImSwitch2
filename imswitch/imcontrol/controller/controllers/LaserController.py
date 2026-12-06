@@ -2257,6 +2257,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         values = self._setupModeCapturedItemValues(rawState)
         unavailable = {name for name, laser in self._master.lasersManager
                        if not device_usable(laser)}
+        # Main's startup failure latch can outlive a manager's availability
+        # report. The widget and cached values are not reliable in this case.
+        unavailable.update(self.__dict__.get('_failedLasers', {}))
+        unavailable.update(self.__dict__.get('_laserStateUnknown', ()))
         powerItem = (self._SCAN_ITEM if self._setupModePowerMode() is LaserPowerMode.COUPLED
                      else self._LIVE_ITEM)
         for item in (powerItem, self._ENABLE_ITEM):
@@ -2560,9 +2564,12 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 warnings.append(f'Laser {name!r} unavailable; skipped.')
                 continue
             laser = known[name]
-            if not device_usable(laser):
+            startupFailure = self.__dict__.get('_failedLasers', {}).get(name)
+            if (startupFailure is not None or name in self.__dict__.get('_laserStateUnknown', ())
+                    or not device_usable(laser)):
                 failed.add(name)
-                warnings.append(f'Laser {name!r} is unavailable; skipped.')
+                detail = f': {startupFailure}' if startupFailure else ''
+                warnings.append(f'Laser {name!r} is unavailable{detail}; skipped.')
                 continue
             incompatible = (name in grouped['binaryCapabilities'] and
                             grouped['binaryCapabilities'][name] != laser.isBinary)
