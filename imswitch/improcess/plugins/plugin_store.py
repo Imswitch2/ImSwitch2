@@ -119,7 +119,33 @@ def fetch_manifest() -> list[dict]:
     """
     data = json.loads(_get(MANIFEST_URL).decode("utf-8"))
     plugins = data.get("plugins", []) if isinstance(data, dict) else []
-    return [p for p in plugins if isinstance(p, dict) and p.get("id")]
+    return [p for p in plugins if isinstance(p, dict) and _is_safe_id(p.get("id"))]
+
+
+# A plugin id becomes a file name, so it must be a plain token: no path
+# separators, no leading dot or underscore (discovery skips those files).
+_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
+
+
+def _is_safe_id(plugin_id) -> bool:
+    return isinstance(plugin_id, str) and _ID_PATTERN.fullmatch(plugin_id) is not None
+
+
+def _is_safe_remote_path(path) -> bool:
+    """A repo-relative path: no scheme, no absolute path, no ``..`` segment."""
+    if not isinstance(path, str) or not path or "\\" in path or ":" in path:
+        return False
+    return not path.startswith("/") and ".." not in path.split("/")
+
+
+def _target_in_plugins_dir(filename: str) -> str:
+    """The path of ``filename`` in the plugins folder; ValueError if it would
+    not be directly inside it."""
+    directory = os.path.realpath(user_plugins_directory())
+    target = os.path.realpath(os.path.join(directory, filename))
+    if os.path.dirname(target) != directory:
+        raise ValueError(f"Refusing to use {filename!r}: not inside the plugins folder")
+    return target
 
 
 def _local_filename(entry: dict) -> str:
@@ -129,10 +155,26 @@ def _local_filename(entry: dict) -> str:
 
 def install(entry: dict, state: dict) -> None:
     """Download ``entry``'s ``.py`` into the plugins folder and record it."""
+    if not _is_safe_id(entry.get("id")):
+        raise ValueError(f"Invalid plugin id {entry.get('id')!r}")
+    if not _is_safe_remote_path(entry.get("file")):
+        raise ValueError(f"Invalid plugin file {entry.get('file')!r}")
+    target = _target_in_plugins_dir(_local_filename(entry))
+    record = state["plugins"].get(entry["id"])
+    if os.path.lexists(target) and not (
+        record and record.get("file") == _local_filename(entry)
+    ):
+        # Not installed by the store: it is the user's own file.
+        raise FileExistsError(
+            f"{_local_filename(entry)} already exists in the plugins folder and "
+            "was not installed from the store; rename or remove it first."
+        )
     content = _get(f"{RAW_BASE}/{entry['file']}")
-    target = os.path.join(user_plugins_directory(), _local_filename(entry))
-    with open(target, "wb") as handle:
+    # Temp name without ".py" (discovery would pick it up), then an atomic swap.
+    temporary = os.path.join(os.path.dirname(target), f".{entry['id']}.download")
+    with open(temporary, "wb") as handle:
         handle.write(content)
+    os.replace(temporary, target)
     state["plugins"][entry["id"]] = {
         "file": _local_filename(entry),
         "version": entry.get("version"),
@@ -143,12 +185,14 @@ def install(entry: dict, state: dict) -> None:
 
 def uninstall(plugin_id: str, state: dict) -> None:
     """Delete the installed ``.py`` for ``plugin_id`` and forget it."""
-    record = state["plugins"].get(plugin_id, {})
-    filename = record.get("file", f"{plugin_id}.py")
-    try:
-        os.remove(os.path.join(user_plugins_directory(), filename))
-    except OSError:
-        pass
+    record = state["plugins"].get(plugin_id)
+    # Only a file the store recorded is removed; without a record the file, if
+    # any, is the user's own.
+    if record and record.get("file"):
+        try:
+            os.remove(_target_in_plugins_dir(record["file"]))
+        except (OSError, ValueError):
+            pass
     state["plugins"].pop(plugin_id, None)
     save_state(state)
 

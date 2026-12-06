@@ -12,8 +12,8 @@ def openFolderInOS(folderPath):
             subprocess.check_call(['xdg-open', folderPath])
         elif sys.platform == 'win32':
             os.startfile(folderPath)
-    except FileNotFoundError or subprocess.CalledProcessError as err:
-        raise OSToolsError(err)
+    except (FileNotFoundError, subprocess.CalledProcessError) as err:
+        raise OSToolsError(err) from err
 
 
 def restartSoftware(module='imswitch'):
