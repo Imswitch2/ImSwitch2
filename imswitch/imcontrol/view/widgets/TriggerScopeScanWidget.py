@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 from .LightSheetMulticolorWidget import LightSheetMulticolorWidget
@@ -60,9 +61,10 @@ class TriggerScopeScanWidget(Widget):
         for mode in self._MODE_ORDER:
             self.modeCombo.addItem(self._MODE_LABELS[mode])
 
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
 
         autoStartRecLabel = QtWidgets.QLabel('Auto-start REC')
         autoStartRecLabel.setAlignment(QtCore.Qt.AlignRight)

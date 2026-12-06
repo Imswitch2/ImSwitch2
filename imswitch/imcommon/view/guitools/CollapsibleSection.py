@@ -1,4 +1,21 @@
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
+
+class _SectionRule(QtWidgets.QWidget):
+    """A flexible separator with a subtle shadow beneath its illuminated edge."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(3)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+
+    def paintEvent(self, event):
+        painter = QtGui.QPainter(self)
+        gradient = QtGui.QLinearGradient(0, 0, self.width(), 0)
+        gradient.setColorAt(0, QtGui.QColor('#49647A'))
+        gradient.setColorAt(1, QtGui.QColor(73, 100, 122, 0))
+        painter.fillRect(0, 0, self.width(), 1, gradient)
+        painter.fillRect(0, 1, self.width(), 1, QtGui.QColor(4, 12, 21, 110))
+
 
 class CollapsibleSection(QtWidgets.QWidget):
     def __init__(self, title="", parent=None,target_height=None,frame=True,
@@ -43,7 +60,7 @@ class CollapsibleSection(QtWidgets.QWidget):
         self.headerLayout.setContentsMargins(0, 0, 0, 0)
         self.headerLayout.setSpacing(2)
         self.headerLayout.addWidget(self.toggleButton)
-        self.headerLayout.addStretch()  # push extra widgets to the right
+        self.headerLayout.addWidget(_SectionRule(self), 1)
 
         mainLayout.addLayout(self.headerLayout)
         mainLayout.addWidget(self.contentArea)

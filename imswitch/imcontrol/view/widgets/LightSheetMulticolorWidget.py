@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
 
@@ -25,8 +26,8 @@ class LightSheetMulticolorWidget(Widget):
         self.scannerLabel = QtWidgets.QLabel('pLS-multicolor')
         self.scannerLabel.setStyleSheet('font-size: 14pt; font-weight: bold')
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
 
         self.autoStartRecLabel = QtWidgets.QLabel('Auto-start REC')
         self.autoStartRecLabel.setAlignment(QtCore.Qt.AlignRight)
@@ -36,7 +37,8 @@ class LightSheetMulticolorWidget(Widget):
         self.autoStopRecLabel.setAlignment(QtCore.Qt.AlignRight)
         autoStopRecLabel = self.autoStopRecLabel
         self.autoStopRec = QtWidgets.QCheckBox()
-        self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
 
         self.scrollContainer = QtWidgets.QGridLayout()
         self.scrollContainer.setContentsMargins(0, 0, 0, 0)

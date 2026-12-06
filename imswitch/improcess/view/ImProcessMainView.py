@@ -3,6 +3,9 @@ import os
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.dockarea import Dock, DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools import docks as docktools
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.parametertree import Parameter, ParameterTree
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -19,6 +22,8 @@ from imswitch.improcess.model.display_preferences import (
     load_display_preferences,
 )
 from imswitch.improcess.model.luts import IMAGE_LUTS
+from imswitch.improcess.model import panel_placement
+from imswitch.imcommon.model.dock_placement import DockZone, SizeClass
 from .DataFrame import DataFrame
 from .ColocalizationWidget import ColocalizationWidget
 from .MultiDataFrame import MultiDataFrame
@@ -47,6 +52,31 @@ from .icons import improcessIcon
 # The largest fraction of the screen this window may insist on. Anything above
 # 1.0 puts the bottom edge off-screen with no way back.
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
+
+
+# Opening sizes of the docks, as pyqtgraph stretch factors (it divides a
+# column or row in proportion to them), in pixels of a 1920x1080 window:
+# side columns of about this width ...
+_SIDE_COLUMN_WIDTH = 380
+# ... the viewer the rest of the width with two such columns open (with only
+# the left one it is wider still) ...
+_VIEWER_WIDTH = 1920 - 2 * _SIDE_COLUMN_WIDTH
+# ... and three quarters of the height, over the strip of tables under it.
+_VIEWER_HEIGHT = 720
+_STRIP_HEIGHT = 240
+# Heights of the stacks of a side column, by what their panels hold.
+_STACK_HEIGHT = {SizeClass.COMPACT: 100, SizeClass.FORM: 450, SizeClass.PLOT: 600}
+
+
+def _dockSize(title: str) -> tuple:
+    """The (width, height) stretch a dock titled ``title`` opens with."""
+    zone = panel_placement.placementFor(title).zone
+    if zone is DockZone.CENTRE:
+        return (_VIEWER_WIDTH, _VIEWER_HEIGHT)
+    if zone is DockZone.BOTTOM:
+        return (_VIEWER_WIDTH, _STRIP_HEIGHT)
+    return (_SIDE_COLUMN_WIDTH,
+            _STACK_HEIGHT.get(panel_placement.sizeClassOf(title), _STACK_HEIGHT[SizeClass.FORM]))
 
 
 def _restrict_if_window_mode(view, spec) -> None:
@@ -177,6 +207,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         showLogPanel: bool = False,
         imageDisplay: str | None = None,
         *args,
+        setupSummary=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -347,6 +378,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         btnFrame.sigUpdate.connect(self.sigUpdate)
 
         self.reconstructionWidget = ReconstructionView(
+            setupSummary=setupSummary,
             showLayerControls=showNapariLayerControls,
             useNapariStormViewer=useNapariStormViewer,
         )
@@ -492,58 +524,63 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.dockArea = DockArea()
         self.setCentralWidget(self.dockArea)
         self.docks: dict[str, Dock] = {}
-        self._runtimeAnalysisDockAnchor = None
         # IDs of analysis tools whose docks were created via the runtime
         # 'Load processor' path (not the startup config block).  Persistence
         # only snapshots this set so config-driven panels can't drag stale
         # state into a session whose setup JSON no longer asks for them.
         self._runtimeAnalysisToolIds: set[str] = set()
 
+        # Every dock is built first and placed afterwards, all together, by
+        # its default placement (model/panel_placement.py): the data a
+        # reconstruction starts from in the column left of the viewer, the
+        # tools that work on a result as tabs in the column right of it, and
+        # the Results table, Graph and Profile as tabs of a strip under it.
+
+        # The docks the config switches off: hidden once they are placed, as
+        # pyqtgraph shows every dock it inserts.
+        startHidden = set()
         # --- Left column: parameters + buttons + data tabs ---
-        parametersDock = Dock('Parameters', size=(2, 5))
+        parametersDock = titledDock('Parameters', size=_dockSize('Parameters'))
         parametersDock.addWidget(parameterFrame)
-        self.dockArea.addDock(parametersDock, 'left')
         self.docks['Parameters'] = parametersDock
         self.parameterDock = parametersDock
         if not showParameterPanel:
-            parametersDock.hide()
+            startHidden.add('Parameters')
 
-        actionsDock = Dock('Actions', size=(2, 1))
+        actionsDock = titledDock('Actions', size=_dockSize('Actions'))
         actionsDock.addWidget(btnFrame)
-        self.dockArea.addDock(actionsDock, 'bottom', parametersDock)
         self.docks['Actions'] = actionsDock
         if not showActionsPanel:
-            actionsDock.hide()
+            startHidden.add('Actions')
 
         # Kept, not just consumed: setDirectoryWatcherAvailable() has to be
         # able to tell "hidden because this plugin cannot stream" from
         # "hidden because the config switched the panel off".
         self._showFileWatcherPanel = bool(showFileWatcherPanel)
-        self.directoryWatcherDock = Dock('Directory watcher', size=(2, 3))
+        self.directoryWatcherDock = titledDock(
+            'Directory watcher', size=_dockSize('Directory watcher'))
         self.directoryWatcherDock.addWidget(self.directoryWatcherFrame)
-        self.dockArea.addDock(self.directoryWatcherDock, 'bottom', actionsDock)
         self.docks['Directory watcher'] = self.directoryWatcherDock
         if not showFileWatcherPanel:
-            self.directoryWatcherDock.hide()
+            startHidden.add('Directory watcher')
 
-        self.multiDataDock = Dock('Multidata management', size=(2, 3))
+        self.multiDataDock = titledDock(
+            'Multidata management', size=_dockSize('Multidata management'))
         self.multiDataDock.addWidget(self.multiDataFrame)
-        self.dockArea.addDock(self.multiDataDock, 'above', self.directoryWatcherDock)
         self.docks['Multidata management'] = self.multiDataDock
         if not showMultiDataPanel:
-            self.multiDataDock.hide()
+            startHidden.add('Multidata management')
 
-        self.currentDataDock = Dock('Current data', size=(2, 3))
+        self.currentDataDock = titledDock('Current data', size=_dockSize('Current data'))
         self.currentDataDock.addWidget(self.dataFrame)
-        self.dockArea.addDock(self.currentDataDock, 'above', self.multiDataDock)
         self.docks['Current data'] = self.currentDataDock
         if not showCurrentDataPanel:
-            self.currentDataDock.hide()
+            startHidden.add('Current data')
 
         # --- Center: reconstruction view ---
-        reconstructionDock = Dock('Reconstruction', size=(6, 9))
+        reconstructionDock = titledDock('Reconstruction', size=_dockSize('Reconstruction'))
         reconstructionDock.addWidget(self.reconstructionWidget)
-        self.dockArea.addDock(reconstructionDock, 'right')
+        self.dockArea.addDock(reconstructionDock)
         self.docks['Reconstruction'] = reconstructionDock
         self._reconstructionDock = reconstructionDock
         self._autoRevealReconstructionDock = not showReconstructionPanel
@@ -553,7 +590,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             self._maybeAutoRevealReconstructionDock
         )
 
-        # --- Right column: optional analysis panels ---
+        # --- Optional analysis panels: tools right, tables under the viewer ---
         analysisPanels = [
             ('Graph', self.graphWidget),
             ('Profile', self.profileWidget),
@@ -569,23 +606,16 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             ('ROI manager', self.roiManagerWidget),
             ('ROI stats', self.roiStatsWidget),
         ]
-        prevAnalysisDock = None
         for title, widget in analysisPanels:
             if widget is None:
                 continue
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=_dockSize(title))
             dock.addWidget(widget)
-            if prevAnalysisDock is None:
-                self.dockArea.addDock(dock, 'right', reconstructionDock)
-            else:
-                self.dockArea.addDock(dock, 'bottom', prevAnalysisDock)
             self.docks[title] = dock
             if title == 'Results':
                 self.resultsDock = dock
                 if not showResultsPanel:
-                    dock.hide()
-            prevAnalysisDock = dock
-            self._runtimeAnalysisDockAnchor = dock
+                    startHidden.add(title)
 
         # --- Log panel: built always, hidden until asked for ---
         # Registered here, before the View menu is populated, so it picks up a
@@ -593,13 +623,23 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # when hidden: it costs an empty text view, and a standalone bundle has
         # no console behind it -- on macOS the log would otherwise be
         # unreachable.  The records it shows were buffered long before this.
-        logDock = Dock('Log', size=(6, 3))
+        logDock = titledDock('Log', size=_dockSize('Log'))
         self.logWidget = LogWidget()
         logDock.addWidget(self.logWidget)
-        self.dockArea.addDock(logDock, 'bottom')
         self.docks['Log'] = logDock
         if not showLogPanel:
-            logDock.hide()
+            startHidden.add('Log')
+
+        docktools.placeDocks(self.dockArea, self.docks,
+                             [title for title in self.docks if title != 'Reconstruction'],
+                             panel_placement.placementFor, 'Reconstruction')
+        docktools.raiseFirstTabs(self.dockArea, self.docks, panel_placement.placementFor)
+        for title in startHidden:
+            self.docks[title].hide()
+        # Until the window is shown the dock area has a made-up size: the
+        # default layout is divided by the docks' stretch once it has the
+        # real one -- unless a saved layout, with its own sizes, comes first.
+        self._divideDefaultLayoutOnShow = True
 
         # Snapshot the default layout for the View > Reset layout action and
         # for callers that drop a corrupt persisted state.
@@ -1173,15 +1213,13 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             return None
 
         try:
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=_dockSize(title))
             dock.addWidget(widget)
-            anchor = self._runtimeAnalysisDockAnchor
-            if anchor is None:
-                self.dockArea.addDock(dock, 'right', self._reconstructionDock)
-            else:
-                self.dockArea.addDock(dock, 'bottom', anchor)
+            # A tab of its stack: the tools column, or the strip under the
+            # viewer for a table or a curve (model/panel_placement.py).
+            docktools.placeDock(self.dockArea, self.docks, title, dock,
+                                panel_placement.placementFor, 'Reconstruction')
             self.docks[title] = dock
-            self._runtimeAnalysisDockAnchor = dock
             # Mark only user-loaded tools for layout persistence. Config-driven
             # startup panels use this same construction path after plugin
             # registration, but must still stay out of the persisted runtime set.
@@ -2057,9 +2095,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             self._syncDockVisibilityActions()
             return
         try:
-            self.dockArea.restoreState(
-                dockAreaState, missing='ignore', extra='bottom'
-            )
+            # Docks the saved layout does not mention (a tool opened from the
+            # setup since) go where a fresh layout puts them.
+            docktools.restoreLayout(self.dockArea, self.docks, dockAreaState,
+                                    panel_placement.placementFor, 'Reconstruction')
+            self._divideDefaultLayoutOnShow = False
         except Exception:
             # A corrupt or incompatible saved state should never block startup;
             # fall back to the default placement silently.
@@ -2092,11 +2132,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         if default_state is None:
             return
         try:
-            self.dockArea.restoreState(
-                default_state, missing='ignore', extra='bottom'
-            )
+            docktools.restoreLayout(self.dockArea, self.docks, default_state,
+                                    panel_placement.placementFor, 'Reconstruction')
         except Exception:
             return
+        self._divideDefaultLayout()
         default_visibility = getattr(self, '_defaultDockVisibility', {})
         for title, dock in self.docks.items():
             if default_visibility.get(title, True):
@@ -2316,7 +2356,20 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if getattr(self, '_divideDefaultLayoutOnShow', False):
+            # Once the window has its size (after this event is handled).
+            QtCore.QTimer.singleShot(0, self._divideDefaultLayout)
         self.sigModuleVisibilityChanged.emit(True)
+
+    def _divideDefaultLayout(self) -> None:
+        """Size the default layout's columns and rows by their docks' stretch
+        (``_dockSize``) for the size the window has now; on the next show
+        when it is not shown yet."""
+        if not self.isVisible():
+            self._divideDefaultLayoutOnShow = True
+            return
+        self._divideDefaultLayoutOnShow = False
+        docktools.divideByStretch(self.dockArea)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -2445,14 +2498,15 @@ class BtnFrame(QtWidgets.QFrame):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.reconCurrBtn = BetterPushButton('Reconstruct current')
+        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=improcessIcon('reconstruct'))
         self.reconCurrBtn.clicked.connect(self.sigReconstuctCurrent)
-        self.quickLoadDataBtn = BetterPushButton('Quick load data')
+        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=improcessIcon('quick-load-data'))
         self.quickLoadDataBtn.clicked.connect(self.sigQuickLoadData)
-        self.updateBtn = BetterPushButton('Update reconstruction')
+        self.updateBtn = BetterPushButton('Update reconstruction', icon=improcessIcon('update-placement'))
+        self.updateBtn.setToolTip("Update the active result using retained extraction data")
         self.updateBtn.clicked.connect(self.sigUpdate)
 
-        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction')
+        self.cancelReconstructionBtn = BetterPushButton('Cancel reconstruction', icon=instrumentIcon('cancel'))
         self.cancelReconstructionBtn.clicked.connect(
             self.sigCancelReconstruction
         )
@@ -2467,6 +2521,7 @@ class BtnFrame(QtWidgets.QFrame):
         # A push button like the ones around it (same height, centred label);
         # with its menu set, a click opens the menu.
         self.reconMultiBtn = BetterPushButton('Reconstruct multidata')
+        self.reconMultiBtn.setIcon(improcessIcon('reconstruct-batch'))
         # Explicit menu (rather than actions added to the button) so a disabled
         # 'Consolidate' entry can explain itself through its tooltip.
         self.reconMultiMenu = QtWidgets.QMenu(self.reconMultiBtn)
