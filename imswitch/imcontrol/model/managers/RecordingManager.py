@@ -1815,9 +1815,17 @@ class HDF5Storer(Storer):
 
         A single-lapse file is shared with the timepoints already recorded into
         it, which are complete and are not this session's to discard. Aborting
-        one timepoint of a lapse therefore leaves the file alone; only a file
-        this session created is removed.
+        one timepoint of a lapse therefore keeps the file and removes only the
+        ``scanN`` group this session added to it; a file this session created
+        is removed.
         """
+        # The lapse group this session opened, per file (openStream picked a
+        # scanN that did not exist yet, so all of it is this session's).
+        sessionGroups = {}
+        for detectorName, groupPath in getattr(self, '_groupPaths', {}).items():
+            path = filePaths.get(detectorName)
+            if groupPath and path:
+                sessionGroups.setdefault(path, set()).add(groupPath)
         processed = set()
         for file in getattr(self, '_files', {}).values():
             if id(file) in processed:
@@ -1835,12 +1843,35 @@ class HDF5Storer(Storer):
                         f'HDF5 abort: keeping {path}; it holds timepoints '
                         f'recorded before this one.'
                     )
+                    # Left in place, the partial group reads as one more
+                    # timepoint still being written (writing=True,
+                    # stream_complete=0).
+                    self._removeSessionGroups(path, sessionGroups.get(path, ()))
                     continue
                 try:
                     if os.path.exists(path):
                         os.remove(path)
                 except Exception as e:
                     logger.warning(f'HDF5 abort: failed to remove {path}: {e}')
+
+    @staticmethod
+    def _removeSessionGroups(path, groupPaths) -> None:
+        if not groupPaths:
+            return
+        try:
+            with h5py.File(path, 'r+', libver=HDF5_STREAM_LIBVER) as file:
+                for groupPath in sorted(groupPaths):
+                    if groupPath in file:
+                        del file[groupPath]
+                        logger.info(
+                            f'HDF5 abort: removed the aborted timepoint '
+                            f'{groupPath!r} from {path}.'
+                        )
+        except Exception as e:
+            logger.warning(
+                f'HDF5 abort: could not remove the aborted timepoint '
+                f'{sorted(groupPaths)} from {path}: {e}'
+            )
 
     def streamPayloadInfo(self, detectorName, currentFrames):
         dataset = getattr(self, '_datasets', {}).get(detectorName)
