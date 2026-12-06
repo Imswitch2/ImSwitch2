@@ -2936,6 +2936,9 @@ class TilingController(ImConWidgetController):
         )
         self._logger.info(f'Tiling: {report.globalSolve}')
 
+    # Flip once tiling owns a recording session (deferred until after 0.5.0).
+    _payloadSessionsSupported = False
+
     def _startPayloadSession(self, saveSet, nTiles, tileSource, folder):
         """Open one recording session for the run and hand it scan dispatch.
 
@@ -2945,7 +2948,20 @@ class TilingController(ImConWidgetController):
         controller cannot host one -- in which case tiling keeps dispatching
         its own scans and saves snapshots, exactly as before.
         """
-        controllers = getattr(self._commChannel.__dict__.get('_main', None),
+        # Per-tile recording sessions are not supported yet: nothing starts the
+        # recording lapse a session would wait for, so the first tile would
+        # hang. Tiles are saved as snapshots (the supported format). The
+        # session code below is dormant, kept as the starting point of the
+        # later fix; it is deliberately unreachable.
+        if not self._payloadSessionsSupported:
+            # Called once per run, so this is one line per run.
+            self._logger.info(
+                'Tiling: per-tile recording sessions are not supported '
+                'yet; tiles are saved as snapshots.'
+            )
+            return None
+
+        controllers = getattr(getattr(self._commChannel, '_main', None),
                               'controllers', None) or {}
         recording = controllers.get('Recording')
         if recording is None or not hasattr(recording, 'setPositioningProvider'):
