@@ -54,7 +54,8 @@ def loadSetupInfo(options, setupInfoType):
     with its JSON path and the field's default is used instead (see
     :mod:`setup_file_values`). The file on disk is left as written.
     """
-    with open(getSetupFilePath(options.setupFileName, options)) as setupFile:
+    # UTF-8 whatever the locale: the Config Studio writes setups as UTF-8.
+    with open(getSetupFilePath(options.setupFileName, options), encoding='utf-8') as setupFile:
         data = json.loads(setupFile.read())
     fixes = []
     data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName, fixes)
@@ -121,7 +122,8 @@ def pruneDefaultSetupInfoFields(setupInfo) -> dict:
 
 
 def saveSetupInfo(options, setupInfo):
-    with open(getSetupFilePath(options.setupFileName, options), 'w') as setupFile:
+    with open(getSetupFilePath(options.setupFileName, options), 'w',
+              encoding='utf-8') as setupFile:
         json.dump(pruneDefaultSetupInfoFields(setupInfo), setupFile, indent=4)
 
 
@@ -140,7 +142,7 @@ def loadOptions():
             )
             optionsDidNotExist = True
         else:
-            with open(_optionsFilePath, 'r') as optionsFile:
+            with open(_optionsFilePath, 'r', encoding='utf-8') as optionsFile:
                 _options = Options.from_json(optionsFile.read(), infer_missing=True)
             _options = _followMovedSetup(_options)
 
@@ -165,7 +167,7 @@ def _followMovedSetup(options):
     logger = initLogger('setup files')
     logger.info(f'Setup "{name}" is now "{found}" in the setup folder; using it')
     try:
-        with open(_optionsFilePath, 'w') as optionsFile:
+        with open(_optionsFilePath, 'w', encoding='utf-8') as optionsFile:
             optionsFile.write(moved.to_json(indent=4))
     except OSError as error:
         logger.warning(f'Could not record the new place of the setup in the options: {error}')
@@ -194,7 +196,7 @@ def _writeOptions(options):
     global _options
 
     _options = options
-    with open(_optionsFilePath, 'w') as optionsFile:
+    with open(_optionsFilePath, 'w', encoding='utf-8') as optionsFile:
         optionsFile.write(_options.to_json(indent=4))
 
 
