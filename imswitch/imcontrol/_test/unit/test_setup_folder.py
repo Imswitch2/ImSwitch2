@@ -123,19 +123,76 @@ def test_options_without_a_setup_folder_use_the_default(options_file):
     assert configfiletools.getSetupFilesDir(options) == setupfolder.defaultSetupFolder()
 
 
-def test_options_follow_a_setup_sorted_into_a_subfolder(tmp_path, options_file):
-    # An update sorted the shipped examples into subfolders, or the user did:
-    # options naming the old top-level file follow it, and say so on disk.
-    lab = tmp_path / 'lab'
-    _touch(lab / 'mock' / 'point_scanning' / 'simple_mock_setup.json')
-    options_file.write_text(json.dumps(
-        {'setupFileName': 'simple_mock_setup.json', 'setupFolder': str(lab)}
-    ))
+def _shipped_examples(tmp_path, monkeypatch, *, shipped, history):
+    """A default setup folder and the shipped examples, ``history`` naming
+    paths ImSwitch once shipped (relative to the user folder)."""
+    from imswitch.imcommon.model import dirtools
+    default = tmp_path / 'default'
+    shippedFolder = tmp_path / 'shipped'
+    for name in shipped:
+        _touch(shippedFolder / name)
+    monkeypatch.setattr(setupfolder, 'defaultSetupFolder', lambda: str(default))
+    monkeypatch.setattr(setupfolder, 'shippedSetupFolder', lambda: str(shippedFolder))
+    monkeypatch.setattr(dirtools, 'loadDefaultsHistory',
+                        lambda path=None: {name: {'hash'} for name in history})
+    return default
+
+
+def test_options_follow_a_shipped_example_the_update_sorted_into_a_subfolder(
+        tmp_path, options_file, monkeypatch):
+    # An update sorted the shipped examples into subfolders and removed the
+    # untouched copy at the old place: options naming it follow it, and say
+    # so on disk.
+    default = _shipped_examples(
+        tmp_path, monkeypatch,
+        shipped=['mock/point_scanning/simple_mock_setup.json'],
+        history=['imcontrol_setups/simple_mock_setup.json',
+                 'imcontrol_setups/mock/point_scanning/simple_mock_setup.json'])
+    _touch(default / 'mock' / 'point_scanning' / 'simple_mock_setup.json')
+    options_file.write_text(json.dumps({'setupFileName': 'simple_mock_setup.json'}))
 
     options, _ = configfiletools.loadOptions()
 
     assert options.setupFileName == 'mock/point_scanning/simple_mock_setup.json'
     assert json.loads(options_file.read_text())['setupFileName'] == options.setupFileName
+
+
+def test_a_missing_setup_is_not_replaced_by_a_same_named_file_in_a_subfolder(
+        tmp_path, options_file, monkeypatch):
+    # rig.json was renamed, or its share is being re-synced; the subfolder
+    # holds an archived older copy. That is only a suggestion for the picker.
+    _shipped_examples(tmp_path, monkeypatch, shipped=[], history=[])
+    lab = tmp_path / 'lab'
+    _touch(lab / 'archive_2024' / 'rig.json')
+    options_file.write_text(json.dumps({'setupFileName': 'rig.json', 'setupFolder': str(lab)}))
+
+    options, _ = configfiletools.loadOptions()
+
+    assert options.setupFileName == 'rig.json'
+    assert json.loads(options_file.read_text())['setupFileName'] == 'rig.json'
+    assert configfiletools.movedSetupCandidate(options) == 'archive_2024/rig.json'
+
+
+def test_a_user_setup_in_the_default_folder_is_not_followed_either(
+        tmp_path, options_file, monkeypatch):
+    # Only a setup ImSwitch once shipped under that name, found where it
+    # ships it now, is followed.
+    default = _shipped_examples(
+        tmp_path, monkeypatch, shipped=['mock/scan/example.json'],
+        history=['imcontrol_setups/example.json', 'imcontrol_setups/mock/scan/example.json'])
+    # example.json was shipped at the top once, but this copy is not where
+    # ImSwitch ships it now: someone put it there.
+    _touch(default / 'backup' / 'rig.json')
+    _touch(default / 'old' / 'example.json')
+    for name, candidate in (('rig.json', 'backup/rig.json'),
+                            ('example.json', 'old/example.json')):
+        configfiletools._options = None
+        options_file.write_text(json.dumps({'setupFileName': name}))
+
+        options, _ = configfiletools.loadOptions()
+
+        assert options.setupFileName == name
+        assert configfiletools.movedSetupCandidate(options) == candidate
 
 
 def test_options_naming_an_ambiguous_or_missing_setup_are_left_alone(tmp_path, options_file):

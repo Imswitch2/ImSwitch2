@@ -82,11 +82,18 @@ def applyPanelPatch(data: dict, *, addWidgets: Iterable[str] = (),
 
 def _writeAtomically(path: str, data: dict, *, indent, trailingNewline: bool,
                      overwrite: bool) -> None:
-    folder = os.path.dirname(os.path.abspath(path))
-    os.makedirs(folder, exist_ok=True)
     text = json.dumps(data, indent=indent, ensure_ascii=False)
     if trailingNewline:
         text += '\n'
+    writeTextAtomically(path, text, overwrite=overwrite)
+
+
+def writeTextAtomically(path: str, text: str, *, overwrite: bool = True) -> None:
+    """Write ``text`` (UTF-8) to ``path`` through a temporary file beside it
+    and ``os.replace``: a reader, a crash or a full disk never leaves the
+    file empty or half-written."""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
     handle, temporary = tempfile.mkstemp(prefix='.' + os.path.basename(path) + '.',
                                          suffix='.tmp', dir=folder)
     try:

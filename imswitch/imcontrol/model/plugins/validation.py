@@ -190,6 +190,46 @@ class ValidationContext:
     known_processor_ids: tuple | None = None
 
 
+def default_validation_context() -> ValidationContext:
+    """The context the Config Studio validates with, built without Qt.
+
+    The widget-to-section requirements come from the section templates'
+    ``requires_widget`` field and the ImProcess ids from the plugin
+    registries, so ``validate-setup`` reports what the editor reports.
+    """
+    section_dir = (
+        Path(__file__).resolve().parents[2]
+        / "view" / "configeditor" / "builtin_templates" / "sections"
+    )
+    widget_requires_section: dict = {}
+    if section_dir.is_dir():
+        for file in sorted(section_dir.glob("*.json")):
+            try:
+                with open(file, encoding="utf-8") as fh:
+                    schema = json.load(fh)
+            except Exception:
+                continue
+            widget = schema.get("requires_widget")
+            if widget:
+                widget_requires_section[widget] = schema.get("key") or file.stem
+
+    reconstructor_ids = processor_ids = None
+    try:
+        from imswitch.improcess.processors import available_processor_ids
+        from imswitch.improcess.reconstructors import available_reconstructor_ids
+
+        reconstructor_ids = tuple(available_reconstructor_ids())
+        processor_ids = tuple(available_processor_ids())
+    except Exception:
+        # Skip the id checks rather than judge against a partial list.
+        pass
+    return ValidationContext(
+        widget_requires_section=widget_requires_section,
+        known_reconstructor_ids=reconstructor_ids,
+        known_processor_ids=processor_ids,
+    )
+
+
 @dataclass
 class ValidationReport:
     """Validation report for an entire setup file."""
@@ -851,7 +891,7 @@ def _validate_cross_references(data: dict, context: ValidationContext | None) ->
         diagnostics.append(SetupDiagnostic(
             severity="note",
             code="legacy.slm-singular",
-            message="slm (singular) is deprecated — prefer slms (plural) for new setups.",
+            message="slm (singular) is no longer read: the single-SLM panel was removed. Configure the SLM in the slms section and use the SLMs panel.",
             path=("slm",),
         ))
     

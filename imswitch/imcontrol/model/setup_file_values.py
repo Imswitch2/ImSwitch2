@@ -17,7 +17,7 @@ What is touched, by declared type (``Optional[...]`` of each included):
 
 * ``int`` / ``float`` (and a ``Union`` of only ``int`` and ``float``): a
   blank or unparseable string, a non-finite number, or a list/object is
-  dropped. A numeric string such as ``"0.3"`` still reads as the number, as
+  dropped; so is a fractional number in an ``int`` field. A numeric string such as ``"0.3"`` still reads as the number, as
   it did before.
 * ``bool``: the strings ``true/false/yes/no/on/off/1/0`` (any case) and the
   numbers ``1``/``0`` become real booleans; anything else is dropped.
@@ -256,6 +256,10 @@ def _cleanNumber(value, kind: str, path: str, fixes: List[SetupValueFix], instea
     if isinstance(value, (int, float)):
         if isinstance(value, float) and not math.isfinite(value):
             fixes.append(SetupValueFix(path, f'{path} = {value!r} is not a finite {kind}; {instead()}.'))
+            return _DROP
+        if kind == 'whole number' and isinstance(value, float) and not value.is_integer():
+            # The decoder would truncate it (int(0.5) == 0) without a word.
+            fixes.append(SetupValueFix(path, f'{path} = {value!r} is not a {kind}; {instead()}.'))
             return _DROP
         return value
     if isinstance(value, str):

@@ -4,7 +4,11 @@ import argparse
 import sys
 
 from .registry import build_default_registry
-from .validation import validate_setup_file, load_jsonschema_validator
+from .validation import (
+    default_validation_context,
+    load_jsonschema_validator,
+    validate_setup_file,
+)
 
 
 def main(argv=None) -> int:
@@ -147,7 +151,9 @@ def cmd_validate_setup(registry, path) -> int:
         print()
     
     try:
-        report = validate_setup_file(path, registry)
+        report = validate_setup_file(
+            path, registry, context=default_validation_context()
+        )
     except FileNotFoundError:
         print(f"Error: File not found: {path}", file=sys.stderr)
         return 1

@@ -201,7 +201,7 @@ def _load_module_from_path(path: str):
     sys.modules[module_name] = module
     try:
         spec.loader.exec_module(module)
-    except Exception:
+    except (Exception, SystemExit):
         sys.modules.pop(module_name, None)
         raise
     return module
@@ -317,7 +317,7 @@ def discover_plugins(directory: str | None = None) -> DiscoveredPlugins:
     for path in _plugin_files(directory):
         try:
             module = _load_module_from_path(path)
-        except Exception:
+        except (Exception, SystemExit):  # a script-like file may sys.exit()
             message = traceback.format_exc()
             logger.warning(f"Failed to load ImProcess plugin {path!r}:\n{message}")
             errors.append(PluginLoadError(path=path, message=message))
