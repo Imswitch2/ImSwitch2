@@ -20,7 +20,7 @@ _PANEL_SYMBOLS = {
     'Console': 'code', 'Axial Alignment Tool': 'align', 'Rotational Alignment Tool': 'rotate',
     'Alignment Tool': 'crosshair', 'uLenses Tool': 'microlenses', 'FFT Tool': 'panels/fft',
     'Lifetime (FLIM / STED)': 'panels/lifetime', 'Bead Rec': 'beads', 'BFTimelapse': 'timer',
-    'File Watcher': 'open-folder', 'Tiling': 'tiles', 'SLMs': 'split-pattern',
+    'File Watcher': 'open-folder', 'Tiling': 'tiles', 'Timelapse': 'timer', 'Script Runner': 'code', 'SLMs': 'split-pattern',
     'EtSTED': 'donut', 'EtMonalisa': 'hex-pattern', 'Autofocus': 'focus', 'Stand': 'panels/stand',
     'RotationScan': 'panels/rotation-scan', 'Motorized Correction Collar': 'panels/collar',
     'Setup Modes': 'panels/setup-modes', 'BSC203 Stage': 'stage', 'Flip Mirrors': 'panels/flip-mirror',
