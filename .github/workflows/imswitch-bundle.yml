@@ -81,15 +81,22 @@ jobs:
       # in.  --bundle-selftest checks those and exits non-zero.  The runners
       # have no display, so the one check that needs a GL context reports itself
       # as skipped rather than running.
+      #
+      # Windows has one executable per application (ImSwitch2, -ImProcess,
+      # -ConfigStudio), the same program picking its application by its file
+      # name; each is tested, and --expect-mode fails it if the name does not
+      # pick its application.
       - name: Self-test the bundle
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           if [ "$RUNNER_OS" == "Windows" ]; then
-            ./dist/ImSwitch2/ImSwitch2.exe --bundle-selftest
+            ./dist/ImSwitch2/ImSwitch2.exe --bundle-selftest --expect-mode imswitch
+            ./dist/ImSwitch2/ImSwitch2-ImProcess.exe --bundle-selftest --expect-mode improcess
+            ./dist/ImSwitch2/ImSwitch2-ConfigStudio.exe --bundle-selftest --expect-mode config-studio
           else
-            ./dist/ImSwitch2/ImSwitch2 --bundle-selftest
+            ./dist/ImSwitch2/ImSwitch2 --bundle-selftest --expect-mode imswitch
           fi
 
       # Inno Setup shipped with the windows-2022 image but is not on
@@ -109,12 +116,33 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           VERSION=$(python -c "import imswitch; print(imswitch.__version__)")
-          codesign --force --deep --sign - dist/ImSwitch2.app
+          # The two other applications are small launcher apps that start
+          # ImSwitch2.app in their mode (see release/macos/make_launcher_app.sh).
+          bash release/macos/make_launcher_app.sh dist "ImSwitch2 ImProcess" \
+            ImSwitch2-ImProcess io.github.imswitch2.improcess \
+            release/macos/ImSwitch2-ImProcess.icns "$VERSION" -- --modules improcess
+          bash release/macos/make_launcher_app.sh dist "ImSwitch2 Config Studio" \
+            ImSwitch2-ConfigStudio io.github.imswitch2.configstudio \
+            release/macos/ImSwitch2-ConfigStudio.icns "$VERSION" -- --config-studio
+          for app in dist/ImSwitch2.app "dist/ImSwitch2 ImProcess.app" "dist/ImSwitch2 Config Studio.app"; do
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict --verbose=2 "$app"
+            plutil -lint "$app/Contents/Info.plist"
+          done
+          # The launchers find ImSwitch2.app beside them (dry run: prints the
+          # command instead of starting anything).
+          IMSWITCH_LAUNCHER_DRY_RUN=1 "dist/ImSwitch2 ImProcess.app/Contents/MacOS/ImSwitch2-ImProcess" | tee launcher.txt
+          IMSWITCH_LAUNCHER_DRY_RUN=1 "dist/ImSwitch2 Config Studio.app/Contents/MacOS/ImSwitch2-ConfigStudio" | tee -a launcher.txt
+          test "$(grep -c -- 'open -n -a .*ImSwitch2.app --args' launcher.txt)" = 2
+          # What the Config Studio launcher passes, through the real binary.
+          QT_QPA_PLATFORM=offscreen dist/ImSwitch2.app/Contents/MacOS/ImSwitch2 \
+            --config-studio --bundle-selftest --expect-mode config-studio
           # hdiutil is part of macOS, so this needs no `brew install`; the local
           # script prefers create-dmg when it is there, purely for the window
           # layout.  create-dmg also images a *directory*, never the app itself.
           mkdir -p dist/dmg-staging
-          cp -R dist/ImSwitch2.app dist/dmg-staging/
+          cp -R dist/ImSwitch2.app "dist/ImSwitch2 ImProcess.app" \
+            "dist/ImSwitch2 Config Studio.app" dist/dmg-staging/
           ln -s /Applications dist/dmg-staging/Applications
           hdiutil create \
             -volname "ImSwitch2 $VERSION" \

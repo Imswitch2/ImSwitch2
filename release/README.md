@@ -11,11 +11,15 @@ branch.
 
 | Path | What it is |
 |---|---|
-| `pyinstaller/imswitch_bundle_entry.py` | Bundle-only entry point. Sets `IMSWITCH_IS_BUNDLE` and adds `--bundle-selftest`. |
-| `windows/create_installer_windows.bat` | Windows: clean venv → wheel → PyInstaller → self-test → Inno Setup `.exe`. |
-| `windows/imswitch_innoinstaller.iss` | Inno Setup script. Driven by the `.bat`, not run directly. |
-| `macos/create_macos_dmg.sh` | macOS: clean venv → wheel → PyInstaller → ad-hoc sign → self-test → `.dmg`. |
+| `pyinstaller/imswitch_bundle_entry.py` | Bundle-only entry point. Sets `IMSWITCH_IS_BUNDLE`, adds `--bundle-selftest`, and starts the application its executable's name (or `--config-studio`) asks for. |
+| `windows/create_installer_windows.bat` | Windows: clean venv → wheel → PyInstaller (three executables, one `_internal`) → self-test of each → Inno Setup `.exe`. |
+| `windows/imswitch_innoinstaller.iss` | Inno Setup script: Start Menu entries for ImSwitch2, ImSwitch2 ImProcess and ImSwitch2 Config Studio, optional desktop shortcuts. Driven by the `.bat`, not run directly. |
+| `macos/create_macos_dmg.sh` | macOS: clean venv → wheel → PyInstaller → launcher apps → ad-hoc sign → self-test → `.dmg` with all three apps. |
+| `macos/make_launcher_app.sh` | Makes the small `ImSwitch2 ImProcess.app` / `ImSwitch2 Config Studio.app` that start `ImSwitch2.app` in their mode. |
 | `macos/ImSwitch2.icns` | App icon, generated from `imswitch/_data/icon.png`. |
+| `macos/ImSwitch2-ImProcess.icns`, `macos/ImSwitch2-ConfigStudio.icns` | Launcher icons, from `imswitch/_data/improcess_icon.png` and `config_editor_icon.png`. |
+
+All three build with **Python 3.12** (see *Python version* in the docs).
 
 The PyInstaller spec itself is [`imswitch.spec`](../imswitch.spec) at the repo
 root, shared by both platforms.
