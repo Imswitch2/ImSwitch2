@@ -477,6 +477,11 @@ def _with_written_singleton_axes(series: Any, attrs: dict[str, Any]) -> Any:
         expanded.__dict__.pop(cached, None)
     expanded._shape = shape
     expanded._axes = axes
+    # tifffile before 2026 keeps the squeezed shape and axes beside the full
+    # ones and reports those.
+    if "_shape_squeezed" in expanded.__dict__:
+        expanded._shape_squeezed = shape
+        expanded._axes_squeezed = axes
     expanded._coords = {}
     expanded.levels = [expanded]
     return expanded
