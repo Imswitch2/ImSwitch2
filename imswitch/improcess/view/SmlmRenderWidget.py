@@ -31,6 +31,9 @@ _DEPTH_COLORMAP = "hsv"
 _HUE_COLORMAPS = frozenset({"hsv", "twilight", "turbo", "viridis", "inferno", "magma"})
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class SmlmRenderWidget(QtWidgets.QWidget):
     """Panel driving the napari-storm point-cloud renderer."""
 
@@ -143,7 +146,7 @@ class SmlmRenderWidget(QtWidgets.QWidget):
             form.addRow(f"{axis.upper()}:", row)
             self._range[axis] = (low, high)
 
-        reset = QtWidgets.QPushButton("Show all")
+        reset = QtWidgets.QPushButton("Show all", icon=instrumentIcon('preview'))
         reset.clicked.connect(self.resetRange)
         form.addRow("", reset)
         return group

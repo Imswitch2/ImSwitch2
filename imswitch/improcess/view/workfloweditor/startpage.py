@@ -24,6 +24,9 @@ QLabel#cardTitle { font-size: 12pt; font-weight: bold; }
 """
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class _Card(QtWidgets.QFrame):
     clicked = QtCore.Signal()
 
@@ -123,7 +126,7 @@ class StartPage(QtWidgets.QScrollArea):
         files.addLayout(recent_box)
         files.addLayout(folder_box)
         outer.addLayout(files)
-        open_button = QtWidgets.QPushButton("Open a workflow file…")
+        open_button = QtWidgets.QPushButton("Open a workflow file…", icon=instrumentIcon('open-folder'))
         open_button.clicked.connect(self.sigOpenDialog.emit)
         outer.addWidget(open_button, 0, QtCore.Qt.AlignLeft)
         outer.addStretch(1)

@@ -1,18 +1,22 @@
 <div align="center">
 
-<!-- TODO: replace with a project logo (e.g. docs/images/logo.svg).  Suggested width: 320 px. -->
 <!-- Absolute URL: this README is also the PyPI project page, where a relative path is a broken image. -->
-<a href="#"><img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="Imswitch2 logo" width="320"/></a>
+<picture>
+  <source srcset="docs/images/imswitch2_logo.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="ImSwitch²" width="320"/>
+</picture>
 
-<!-- 80-second tour.  Leave the bare URL below exactly as it is: an uploaded attachment URL is
-     the only form GitHub expands into a player.  Wrapping it in a markdown link leaves a link,
-     and a <video> tag is stripped by the README sanitizer.  The same film is committed at
-     docs/images/imswitch2-demo.mp4; its 1080p master is in docs/promo/20s-demo/video-v6/
-     (that tree is not tracked). -->
-
-https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
-
-<sub>An 80-second tour — widefield, confocal/STED, and a custom super-resolution setup, all from one configuration.</sub>
+<!-- 80-second tour: temporarily taken out because the film shows the previous interface
+     (before the Midnight Porcelain look).  Put it back once it is re-recorded with the new UI.
+     To restore, paste this attachment URL back here on a line of its own, with a blank line
+     above and below:
+         https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
+     followed by the caption
+         <sub>An 80-second tour — widefield, confocal/STED, and a custom super-resolution setup, all from one configuration.</sub>
+     Leave the URL bare: an uploaded attachment URL is the only form GitHub expands into a
+     player.  Wrapping it in a markdown link leaves a link, and a <video> tag is stripped by the
+     README sanitizer.  The same (old) film is committed at docs/images/imswitch2-demo.mp4; its
+     1080p master is in docs/promo/20s-demo/video-v6/ (that tree is not tracked). -->
 
 **Modular, configuration-driven microscope control — built for safety, testability, and AI-assisted development.**
 
@@ -24,7 +28,12 @@ https://github.com/user-attachments/assets/5744edc2-409e-4802-b06e-1972b8335a37
 [![codecov](https://codecov.io/gh/<org>/<repo>/branch/main/graph/badge.svg)](https://codecov.io/gh/<org>/<repo>)
 -->
 
-<!-- TODO: hero screenshot of the GUI in action.  Suggested: 1200×680 px, docs/images/hero.png. -->
+<picture>
+  <source srcset="docs/images/midnight-microscope.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/midnight-microscope.png" alt="ImControl with the Midnight Porcelain napari viewer displaying a quantitative phase image" width="960"/>
+</picture>
+
+<sub>ImControl with a simulated microscope and the public-domain cell-in-saline image from scikit-image.</sub>
 
 </div>
 

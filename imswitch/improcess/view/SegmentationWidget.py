@@ -10,6 +10,8 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.analysis.segmentation import SegmentationAnalysis, segment_image
 from imswitch.improcess.layer_selection import active_image_layer
@@ -76,12 +78,12 @@ class SegmentationWidget(QtWidgets.QWidget):
         # cheap, and a checkbox meant every spinbox nudge queued another run --
         # so a value was hard to type without the panel recomputing under it.
         # A click is the whole trigger now.
-        self.previewButton = QtWidgets.QPushButton("Preview")
+        self.previewButton = QtWidgets.QPushButton("Preview", icon=instrumentIcon('preview'))
         self.previewButton.setToolTip(
             "Segment the active layer with these settings and show the result. "
             "Nothing recomputes until this is pressed again."
         )
-        self.previewClearButton = QtWidgets.QPushButton("Hide preview")
+        self.previewClearButton = QtWidgets.QPushButton("Hide preview", icon=instrumentIcon('hide'))
         self.previewModeCombo = QtWidgets.QComboBox()
         self.previewModeCombo.addItems(["Segmentation labels", "Binarization mask"])
 
@@ -118,12 +120,12 @@ class SegmentationWidget(QtWidgets.QWidget):
 
         self.prefixEdit = QtWidgets.QLineEdit("Seg")
 
-        self.runButton = QtWidgets.QPushButton("Segment")
-        self.addRoisButton = QtWidgets.QPushButton("Add ROIs")
+        self.runButton = QtWidgets.QPushButton("Segment", icon=improcessIcon('segmentation'))
+        self.addRoisButton = QtWidgets.QPushButton("Add ROIs", icon=improcessIcon('roi-manager'))
         self.addRoisButton.setToolTip("Add segmented component masks to ROI Manager")
-        self.exportCsvButton = QtWidgets.QPushButton("Export CSV")
+        self.exportCsvButton = QtWidgets.QPushButton("Export CSV", icon=instrumentIcon('export'))
         self.exportCsvButton.setToolTip("Export the last segmentation region table as CSV")
-        self.exportJsonButton = QtWidgets.QPushButton("Export JSON")
+        self.exportJsonButton = QtWidgets.QPushButton("Export JSON", icon=instrumentIcon('export'))
         self.exportJsonButton.setToolTip("Export the last segmentation labels and region table as JSON")
         # What the threshold actually did to the data. A number in a label
         # says where the level landed; the histogram says whether it landed

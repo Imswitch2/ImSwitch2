@@ -25,6 +25,18 @@ Kinds:
     Only built at startup; ``reason`` says why, in words the Add panel dialog
     shows.
 
+Default placement
+    Every panel also says where it goes when nothing else decides it -- a
+    fresh profile without ``widgetLayout``, a panel the setup's
+    ``widgetLayout`` or the user's saved layout does not mention, a panel
+    added with *View > Add panel...*: its ``stack`` (``STACKS``), a named
+    tab group in one ``DockZone`` (the column left or right of the viewer,
+    or the strip under it), and its ``size`` (``SizeClass``). Panels of one
+    stack are tabs of one dock, in ``tabRank`` order; the first tab is the
+    one used most. The rule that turns this into docks is
+    ``imswitch.imcommon.model.dock_placement``; ``view/panel_docks.py``
+    applies it.
+
 Adding a panel the registry does not know yet (for example ``Timelapse`` or
 ``ScriptRunner`` once they land) takes one ``PanelSpec`` entry here, beside
 its lazy widget/controller and dock-table entries.
@@ -37,12 +49,37 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable, Dict, Iterable, Optional, Tuple
 
+from imswitch.imcommon.model.dock_placement import (
+    DEFAULT_TAB_RANK, DockStack, DockZone, Placement, SizeClass,
+)
+
 
 class PanelKind(str, Enum):
     CORE = 'core'
     LOADABLE = 'loadable'
     CONFIGURED = 'configured'
     STARTUP = 'startup'
+
+
+#: The tab groups of the default layout, top to bottom in each zone.
+STACKS: Dict[str, DockStack] = {stack.name: stack for stack in (
+    DockStack('detector', DockZone.LEFT, 0, 'Detector settings'),
+    DockStack('live', DockZone.LEFT, 1, 'Live view and what it acquires with'),
+    DockStack('light', DockZone.LEFT, 2, 'Lasers and what shapes or measures the light'),
+    DockStack('stage', DockZone.LEFT, 3, 'Stages, stand and anything else that moves'),
+    DockStack('focus', DockZone.LEFT, 4, 'Holding and finding focus'),
+    DockStack('acquisition', DockZone.RIGHT, 0, 'Recording and the workflows that drive it'),
+    DockStack('monitor', DockZone.RIGHT, 1, 'Live measurements shown as plots'),
+    DockStack('viewer', DockZone.RIGHT, 2, 'Drawing on and measuring the image'),
+    DockStack('tools', DockZone.RIGHT, 3, 'Alignment, calibration and event-triggered tools'),
+    DockStack('text', DockZone.BOTTOM, 0, 'Console'),
+    DockStack('log', DockZone.BOTTOM, 1, 'Log'),
+    DockStack('image', DockZone.CENTRE, 0, 'The image viewer'),
+)}
+
+#: Where a panel the registry does not know goes (a plugin's, a key from a
+#: newer setup file): a tab in a side column, never a row under everything.
+FALLBACK_STACK = 'tools'
 
 
 @dataclass(frozen=True)
@@ -74,6 +111,23 @@ class PanelSpec:
     """ Its controller does nothing at all without ``section``; ImControl
     shows a message in its dock instead of an empty panel. """
 
+    stack: str = ''
+    """ The tab group of the default layout (``STACKS``) it is a tab of. """
+
+    size: SizeClass = SizeClass.FORM
+    """ The shape its content asks for. """
+
+    tabRank: int = DEFAULT_TAB_RANK
+    """ Its place among the tabs of its stack, lowest first: the first tab
+    is the one used most. Ties keep the order of this table. """
+
+    layoutOnly: bool = False
+    """ Built only where the setup's ``widgetLayout`` places it. """
+
+    @property
+    def zone(self) -> DockZone:
+        return STACKS[self.stack].zone
+
     @property
     def runtimeLoadable(self) -> bool:
         return self.kind in (PanelKind.LOADABLE, PanelKind.CONFIGURED)
@@ -93,75 +147,121 @@ def _spec(key, displayName, group, kind, reason='', **kwargs):
 
 
 _C, _L, _F, _S = PanelKind.CORE, PanelKind.LOADABLE, PanelKind.CONFIGURED, PanelKind.STARTUP
+_SC, _P, _W, _V = SizeClass.COMPACT, SizeClass.PLOT, SizeClass.WIDE, SizeClass.VIEWER
 
 PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # -- Core ---------------------------------------------------------------
-    _spec('Image', 'Image Display', 'Core', _C, _CORE),
-    _spec('Settings', 'Detector Settings', 'Core', _C, _CORE),
-    _spec('View', 'Image Controls', 'Core', _C, _CORE),
-    _spec('Recording', 'Recording', 'Core', _C, _CORE),
-    _spec('Log', 'Log', 'Core', _C, 'Always there: shown and hidden with View > Log.'),
-    _spec('Console', 'Console', 'Core', _L),
-    _spec('LineProfile', 'Line Profile', 'Core', _L),
+    _spec('Image', 'Image Display', 'Core', _C, _CORE,
+          stack='image', size=_V),
+    _spec('Settings', 'Detector Settings', 'Core', _C, _CORE,
+          stack='detector', tabRank=0),
+    _spec('View', 'Image Controls', 'Core', _C, _CORE,
+          stack='live', size=_SC, tabRank=0),
+    _spec('Recording', 'Recording', 'Core', _C, _CORE,
+          stack='acquisition', tabRank=0),
+    _spec('Log', 'Log', 'Core', _C, 'Always there: shown and hidden with View > Log.',
+          stack='log', size=_W),
+    _spec('Console', 'Console', 'Core', _L,
+          stack='text', size=_W, tabRank=0),
+    _spec('LineProfile', 'Line Profile', 'Core', _L,
+          stack='viewer', size=_P, tabRank=1),
     # Its drawing buttons select the Line Profile panel's modes when there is
     # one, so that one is built first.
     _spec('ViewerTools', 'Viewer Tools', 'Core', _L,
-          requiresPanels=('Image',), wiredPeers=('LineProfile',)),
+          requiresPanels=('Image',), wiredPeers=('LineProfile',),
+          stack='viewer', tabRank=0),
     # -- Analysis -------------------------------------------------------------
     # The alignment tools and uLenses draw overlays on the viewer.
-    _spec('AlignAverage', 'Axial Alignment Tool', 'Analysis', _L, requiresPanels=('Image',)),
-    _spec('AlignXY', 'Rotational Alignment Tool', 'Analysis', _L, requiresPanels=('Image',)),
-    _spec('AlignmentLine', 'Alignment Tool', 'Analysis', _L, requiresPanels=('Image',)),
-    _spec('ULenses', 'uLenses Tool', 'Analysis', _L, requiresPanels=('Image',)),
-    _spec('FFT', 'FFT Tool', 'Analysis', _L),
+    _spec('AlignAverage', 'Axial Alignment Tool', 'Analysis', _L, requiresPanels=('Image',),
+          stack='tools'),
+    _spec('AlignXY', 'Rotational Alignment Tool', 'Analysis', _L, requiresPanels=('Image',),
+          stack='tools'),
+    _spec('AlignmentLine', 'Alignment Tool', 'Analysis', _L, requiresPanels=('Image',),
+          stack='tools'),
+    _spec('ULenses', 'uLenses Tool', 'Analysis', _L, requiresPanels=('Image',),
+          stack='tools'),
+    _spec('FFT', 'FFT Tool', 'Analysis', _L,
+          stack='tools'),
     # Lifetime 2.0: the FLIM histogram became the Lifetime widget (a
     # widgetLayout naming FLIMHist builds it). It is built on the setup's one
     # Time Tagger card and the scan coordinator at startup.
-    _spec('Lifetime', 'Lifetime (FLIM / STED)', 'Analysis', _S, _HARDWARE),
-    _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED),
-    _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE),
+    _spec('Lifetime', 'Lifetime (FLIM / STED)', 'Analysis', _S, _HARDWARE,
+          stack='monitor', size=_P, tabRank=0),
+    _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED,
+          stack='tools'),
+    _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE,
+          stack='acquisition', layoutOnly=True),
     # -- Advanced -------------------------------------------------------------
-    _spec('Watcher', 'File Watcher', 'Advanced', _L),
+    _spec('Watcher', 'File Watcher', 'Advanced', _L,
+          stack='acquisition', tabRank=6),
     _spec('Tiling', 'Tiling', 'Advanced', _F,
-          section='tiling', silentWithoutSection=True),
-    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE),
-    _spec('SLM', 'SLM', 'Advanced', _S, _HARDWARE),
-    _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED'),
-    _spec('EtMonalisa', 'EtMonalisa', 'Advanced', _S, _HARDWARE),
+          section='tiling', silentWithoutSection=True,
+          stack='acquisition', tabRank=4),
+    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE,
+          stack='light'),
+    _spec('SLM', 'SLM', 'Advanced', _S, _HARDWARE,
+          stack='light', layoutOnly=True),
+    _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED',
+          stack='tools', tabRank=0),
+    _spec('EtMonalisa', 'EtMonalisa', 'Advanced', _S, _HARDWARE,
+          stack='tools', tabRank=0),
     # -- Microscope -----------------------------------------------------------
     _spec('Autofocus', 'Autofocus', 'Microscope', _F,
-          section='autofocus', silentWithoutSection=True),
+          section='autofocus', silentWithoutSection=True,
+          stack='focus', size=_P, tabRank=1),
     _spec('FocusLock', 'Focus Lock', 'Microscope', _S, _HARDWARE,
-          section='focusLock', silentWithoutSection=True),
-    _spec('LeicaStand', 'Stand', 'Microscope', _S, _HARDWARE),
+          section='focusLock', silentWithoutSection=True,
+          stack='focus', size=_P, tabRank=0),
+    _spec('LeicaStand', 'Stand', 'Microscope', _S, _HARDWARE,
+          stack='stage'),
     # -- Control --------------------------------------------------------------
-    _spec('Laser', 'Laser Control', 'Control', _S, _HARDWARE),
-    _spec('Positioner', 'Positioner', 'Control', _S, _HARDWARE),
-    _spec('Rotator', 'Rotator', 'Control', _S, _HARDWARE),
-    _spec('RotationScan', 'RotationScan', 'Control', _S, _HARDWARE),
+    _spec('Laser', 'Laser Control', 'Control', _S, _HARDWARE,
+          stack='light', tabRank=0),
+    _spec('Positioner', 'Positioner', 'Control', _S, _HARDWARE,
+          stack='stage', tabRank=0),
+    _spec('Rotator', 'Rotator', 'Control', _S, _HARDWARE,
+          stack='stage', size=_SC),
+    _spec('RotationScan', 'RotationScan', 'Control', _S, _HARDWARE,
+          stack='acquisition'),
     _spec('MotCorr', 'Motorized Correction Collar', 'Control', _S, _HARDWARE,
-          section='microscopeStand'),
-    _spec('Scan', 'Scan', 'Control', _S, _SCAN, section='scan'),
+          section='microscopeStand',
+          stack='stage', size=_SC),
+    _spec('Scan', 'Scan', 'Control', _S, _SCAN, section='scan',
+          stack='acquisition', tabRank=1),
     # -- Other ----------------------------------------------------------------
-    _spec('SetupModes', 'Setup Modes', 'Other', _L),
-    _spec('BSC203', 'BSC203 Stage', 'Other', _S, _HARDWARE),
-    _spec('FlipMirror', 'Flip Mirrors', 'Other', _S, _HARDWARE),
+    _spec('SetupModes', 'Setup Modes', 'Other', _L,
+          stack='tools', size=_SC),
+    _spec('BSC203', 'BSC203 Stage', 'Other', _S, _HARDWARE,
+          stack='stage', size=_SC),
+    _spec('FlipMirror', 'Flip Mirrors', 'Other', _S, _HARDWARE,
+          stack='light', size=_SC),
     _spec('Instruments', 'Instruments', 'Other', _S,
-          'Shown whenever the setup file has instruments.'),
-    _spec('LightSheetMulticolor', 'Light-Sheet Multicolor', 'Other', _S, _HARDWARE),
-    _spec('EtSnouty', 'EtSnouty', 'Other', _S, _HARDWARE),
+          'Shown whenever the setup file has instruments.',
+          stack='light'),
+    _spec('LightSheetMulticolor', 'Light-Sheet Multicolor', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('EtSnouty', 'EtSnouty', 'Other', _S, _HARDWARE,
+          stack='tools'),
     _spec('SetupStatus', 'Setup Status', 'Other', _S,
           'Opens its flip mirrors on serial ports when it is built. '
-          'Add it to the setup file and restart.'),
+          'Add it to the setup file and restart.',
+          stack='tools', size=_SC),
     _spec('WellPlate', 'Well Plate', 'Other', _S,
           'Moves every stage to 0 when it closes. '
-          'Add it to the setup file and restart.'),
-    _spec('TriggerScopeRaster', 'TriggerScope Raster Scan', 'Other', _S, _HARDWARE),
-    _spec('TriggerScopePLSR', 'TriggerScope pLS-RESOLFT', 'Other', _S, _HARDWARE),
-    _spec('TriggerScopeGalvoDetection', 'TriggerScope Galvo Detection', 'Other', _S, _HARDWARE),
-    _spec('TriggerScopePLSRMulticolor', 'TriggerScope pLS-RESOLFT Multicolor', 'Other', _S, _HARDWARE),
-    _spec('TriggerScopeScan', 'TriggerScope Scan', 'Other', _S, _HARDWARE),
-    _spec('TriggerScopeLSXYR', 'TriggerScope LS-XY-RESOLFT', 'Other', _S, _HARDWARE),
+          'Add it to the setup file and restart.',
+          stack='stage'),
+    _spec('TriggerScopeRaster', 'TriggerScope Raster Scan', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('TriggerScopePLSR', 'TriggerScope pLS-RESOLFT', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('TriggerScopeGalvoDetection', 'TriggerScope Galvo Detection', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('TriggerScopePLSRMulticolor', 'TriggerScope pLS-RESOLFT Multicolor', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('TriggerScopeScan', 'TriggerScope Scan', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
+    _spec('TriggerScopeLSXYR', 'TriggerScope LS-XY-RESOLFT', 'Other', _S, _HARDWARE,
+          stack='acquisition'),
 )}
 
 #: Panels whose failure to build at startup stops ImControl, as it always
@@ -175,6 +275,19 @@ GROUP_ORDER = ('Core', 'Control', 'Microscope', 'Analysis', 'Advanced', 'Other')
 
 def panelSpec(key: str) -> Optional[PanelSpec]:
     return PANELS.get(key)
+
+
+_TABLE_ORDER = {key: index for index, key in enumerate(PANELS)}
+
+
+def defaultPlacement(key: str) -> Placement:
+    """Where ``key`` goes by default; a key the registry does not know goes
+    to ``FALLBACK_STACK``, as a tab."""
+    spec = PANELS.get(key)
+    stack = STACKS[spec.stack if spec is not None else FALLBACK_STACK]
+    return Placement(zone=stack.zone, stack=stack.name, position=stack.position,
+                     tabRank=spec.tabRank if spec is not None else DEFAULT_TAB_RANK,
+                     order=_TABLE_ORDER.get(key, len(_TABLE_ORDER)), related=stack.name)
 
 
 def isFatalAtStartup(key: str) -> bool:

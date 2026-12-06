@@ -24,6 +24,9 @@ import numpy as np
 from qtpy import QtCore, QtWidgets, QtGui
 
 
+from imswitch.imcommon.view.brand import instrumentIcon
+
+
 class SegmentationParamsWidget(QtWidgets.QDialog):
     """Dialog for interactive segmentation parameter tuning.
     
@@ -193,7 +196,7 @@ class SegmentationParamsWidget(QtWidgets.QDialog):
         # Status + buttons
         bottom = QtWidgets.QHBoxLayout()
         self._lbl_count = QtWidgets.QLabel("Computing…")
-        btn_accept = QtWidgets.QPushButton("Accept && Save Parameters")
+        btn_accept = QtWidgets.QPushButton("Accept && Save Parameters", icon=instrumentIcon('save'))
         btn_accept.setDefault(True)
         bottom.addWidget(self._lbl_count)
         bottom.addStretch()
