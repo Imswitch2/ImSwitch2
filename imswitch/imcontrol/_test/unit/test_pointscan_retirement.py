@@ -35,7 +35,7 @@ def test_main_view_refuses_a_pointscan_setup_before_building_widgets():
     view.viewSetupInfo = SimpleNamespace(scan=SimpleNamespace(scanWidgetType='PointScan'))
     view.widgets = {}
     with pytest.raises(ValueError, match='Advanced'):
-        view._addDocks({'Scan': SimpleNamespace(name='Scan', yPosition=0)}, None, 'left')
+        view._buildPanelDocks({'Scan': SimpleNamespace(name='Scan')})
     assert view.widgets == {}
 
 
@@ -49,8 +49,8 @@ def test_main_view_skips_a_layout_key_that_names_no_widget():
     view.docks = {}
     view._ImConMainView__logger = SimpleNamespace(warning=warnings.append)
 
-    docks = view._addDocks({'SLM': SimpleNamespace(name='SLM', yPosition=0)}, None, 'left')
+    built = view._buildPanelDocks({'SLM': SimpleNamespace(name='SLM')})
 
-    assert docks == []
+    assert built == []
     assert view.widgets == {}
     assert len(warnings) == 1 and '"SLM"' in warnings[0]

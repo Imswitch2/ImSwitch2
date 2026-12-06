@@ -28,11 +28,12 @@ def test_main_view_refuses_a_monalisa_setup_before_building_widgets():
     view.viewSetupInfo = SimpleNamespace(scan=SimpleNamespace(scanWidgetType='MoNaLISA'))
     view.widgets = {}
     with pytest.raises(ValueError, match='Base'):
-        view._addDocks({'Scan': SimpleNamespace(name='Scan', yPosition=0)}, None, 'left')
+        view._buildPanelDocks({'Scan': SimpleNamespace(name='Scan')})
     assert view.widgets == {}
 
 
-@pytest.mark.parametrize('name', ['mock_scan_setup.json', 'mock_scan_monalisa_live.json'])
+@pytest.mark.parametrize('name', ['mock/monalisa/mock_scan_setup.json',
+                                  'mock/monalisa/mock_scan_monalisa_live.json'])
 def test_shipped_mock_scan_setups_use_the_base_panel(name):
     scan = json.loads((SETUPS / name).read_text())['scan']
     assert scan['scanWidgetType'] == 'Base'
@@ -40,7 +41,9 @@ def test_shipped_mock_scan_setups_use_the_base_panel(name):
     assert scan['TTLCycleDesigner'] == 'BetaTTLCycleDesigner'
 
 
-@pytest.mark.parametrize('name', sorted(p.name for p in SETUPS.glob('*.json')))
+# The shipped setups sit in mock/, real/ and processing/ subfolders.
+@pytest.mark.parametrize('name', sorted(p.relative_to(SETUPS).as_posix()
+                                         for p in SETUPS.rglob('*.json')))
 def test_no_shipped_setup_names_a_retired_scan_panel(name):
     setup = json.loads((SETUPS / name).read_text())
     scanType = (setup.get('scan') or {}).get('scanWidgetType')
