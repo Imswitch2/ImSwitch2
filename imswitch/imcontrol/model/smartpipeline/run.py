@@ -312,7 +312,7 @@ class PipelineRun:
             "dropped_busy": summary.dropped_busy, "dropped_stale": summary.dropped_stale,
             "actions_started": summary.actions_started, "actions_completed": summary.actions_completed,
             "busy": self.engine.busy, "error": self.error, "unfinished_action": summary.unfinished_action,
-            "reserved": sorted(self.reserved),
+            "reserved": sorted(self.reserved), "terminated": summary.terminated,
         }
         if stats is not None:
             status["inbox"] = {"pushed": stats.pushed, "taken": stats.taken, "replaced": stats.replaced,

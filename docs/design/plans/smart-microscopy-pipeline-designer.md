@@ -223,6 +223,12 @@ sequential action chain, sinks anywhere.**
   the chain; a replay source stamps `t = index × interval`, so a replay is
   deterministic and the ImProcess editor's cached partial runs are not what a
   pipeline replay is. An empty set of points is a normal tick.
+- **Run-wide limits** (review of 2026-12-06, feature request): the pipeline
+  settings' `max_run_s` and `max_actions`, off at 0, end a run gracefully
+  (the action in flight completes, nothing further starts — the common
+  Stop's first stage) with a `limit-reached` event and
+  `RunSummary.terminated`; the time limit has its own timer, so it does not
+  wait for a frame.
 
 ### 3.3 Offline first
 
@@ -429,4 +435,20 @@ reviewer's priority order), and what Phase 1 did about each:
 | 7 | Editor reuse needs step descriptors; replay needs a clock and a reset policy; empty point sets were refused | Step kinds declare `ports` and `declared_kind(kinds)` and the schema's `declared_kinds` asks them (the inspector's class dispatch is Phase 3's descriptor work); the engine clock is injectable, arm resets, the replay source stamps simulated time; `PointsResult` accepts an empty set and `regionprops`/`pick` return one. |
 
 The reviewer's preferences on the open decisions are in §9 (6 and 7).
+
+Second external review, 2026-12-06 (against `smart-pipeline` @ dfe20a25;
+all seven re-verified on `dev` and fixed there):
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Stop could be acknowledged before a scan was submitted | `run-scan` decides a stop and a scan's admission under one lock: a stop before admission submits nothing; a stop during the submission is "not ended" until the admitted scan is aborted by its token. |
+| 2 | A snap wired to a gate's `fired` port triggered on `False` | An action whose input is an event that did not fire is suppressed (every action); the live backend refuses such a request. |
+| 3 | Live action deadlines could expire silently | A timer wakes the engine at `timeout_s`; a completion after the deadline is a timeout and starts nothing. |
+| 4 | A camera ROI change could bypass the grid guard | The camera grid is read at each delivery (and at a post-scan capture), so the first changed frame stops the run before any action. |
+| 5 | The duplicate filter could discard a real event | A detector frame id decides where the array carries one (`frame_id`); else a full pixel comparison (1-4 ms on 2048 x 2048). |
+| 6 | A scan could succeed without its feedback frame | The capture is required for a scan-driven source: three tries, then the action fails; optional for a camera source. |
+| 7 | Snap could record a different detector than the log named | The Recording controller's snap takes the pipeline's detector; the result names what was recorded; absent or frameless fails. |
+
+The review's feature request is in 3.2a (*run-wide limits*); a per-channel
+illumination budget is not implemented.
 

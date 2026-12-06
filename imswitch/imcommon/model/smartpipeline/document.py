@@ -28,6 +28,7 @@ The settings (roles, replay interval) ride in ``workflow.metadata`` under
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -75,11 +76,16 @@ class PipelineSettings:
     microscope stays as the user set it); without a ``scouting``/``idle``
     pair the engine arms only in Visualize. ``replay_interval_s`` is the simulated time between
     two frames of a replayed recording (0: the recording's own timestamps,
-    else one frame per index).
+    else one frame per index). ``max_run_s`` and ``max_actions`` are the
+    run-wide limits, off at 0: a run ends (gracefully: the action in flight
+    completes, nothing further starts) once it has run that long, or once it
+    has started that many actions, and the event log says which limit ended it.
     """
 
     roles: dict[str, str] = field(default_factory=dict)
     replay_interval_s: float = 0.0
+    max_run_s: float = 0.0
+    max_actions: int = 0
 
     def __post_init__(self):
         roles = {}
@@ -93,6 +99,16 @@ class PipelineSettings:
         self.replay_interval_s = float(self.replay_interval_s or 0.0)
         if self.replay_interval_s < 0:
             raise WorkflowError("replay_interval_s must not be negative")
+        try:
+            self.max_run_s = float(self.max_run_s or 0.0)
+            actions = float(self.max_actions or 0)
+        except (TypeError, ValueError) as exc:
+            raise WorkflowError(f"max_run_s and max_actions must be numbers: {exc}") from exc
+        if not math.isfinite(self.max_run_s) or self.max_run_s < 0:
+            raise WorkflowError("max_run_s must be a finite number of seconds, 0 or more")
+        if actions < 0 or actions != int(actions):
+            raise WorkflowError("max_actions must be a whole number, 0 or more")
+        self.max_actions = int(actions)
 
     @property
     def arms_live(self) -> bool:
@@ -105,6 +121,10 @@ class PipelineSettings:
             payload["roles"] = dict(self.roles)
         if self.replay_interval_s:
             payload["replay_interval_s"] = self.replay_interval_s
+        if self.max_run_s:
+            payload["max_run_s"] = self.max_run_s
+        if self.max_actions:
+            payload["max_actions"] = self.max_actions
         return payload
 
     @classmethod
@@ -113,11 +133,12 @@ class PipelineSettings:
             return cls()
         if not isinstance(payload, dict):
             raise WorkflowError(f"metadata.{PIPELINE_METADATA_KEY} must be an object")
-        unknown = sorted(set(payload) - {"roles", "replay_interval_s"})
+        unknown = sorted(set(payload) - {"roles", "replay_interval_s", "max_run_s", "max_actions"})
         if unknown:
             raise WorkflowError(f"metadata.{PIPELINE_METADATA_KEY}: unknown key(s) {unknown}")
         return cls(roles=dict(payload.get("roles") or {}),
-                   replay_interval_s=payload.get("replay_interval_s", 0.0))
+                   replay_interval_s=payload.get("replay_interval_s", 0.0),
+                   max_run_s=payload.get("max_run_s", 0.0), max_actions=payload.get("max_actions", 0))
 
 
 def pipeline_settings(workflow: Workflow) -> PipelineSettings:

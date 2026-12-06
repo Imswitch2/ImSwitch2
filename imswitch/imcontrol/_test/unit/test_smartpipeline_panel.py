@@ -114,7 +114,7 @@ def folders(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _pipeline_file(tmp_path, *, roles=False, detector='Camera'):
+def _pipeline_file(tmp_path, *, roles=False, detector='Camera', **limits):
     workflow = Workflow('panel test', [
         Live('cam', detector=detector),
         Process('thr', 'threshold', {'method': 'otsu', 'min_area': 5}, inputs=['cam']),
@@ -127,8 +127,8 @@ def _pipeline_file(tmp_path, *, roles=False, detector='Camera'):
         Sink('log', 'event-log', inputs=['pk']),
     ])
     document = SmartPipelineDocument(workflow)
-    if roles:
-        document.settings = PipelineSettings(roles={'scouting': 'scout', 'idle': 'rest'})
+    if roles or limits:
+        document.settings = PipelineSettings(roles={'scouting': 'scout', 'idle': 'rest'} if roles else {}, **limits)
     return str(document.save(tmp_path / 'pipeline.json'))
 
 
@@ -304,3 +304,18 @@ def test_a_calibration_stored_the_other_way_round_behaves_the_same(panel, folder
     assert (frames.detail['from'], frames.detail['to']) == (CAMERA, STAGE)
     controller.stop()
     _waitFor(lambda: run.state == STOPPED)
+
+
+def test_a_run_ended_by_its_action_limit_says_so_in_the_run_state(panel, folders):
+    controller, widget = panel.controller, panel.widget
+    controller.setPipelinePath(_pipeline_file(folders, max_actions=1))
+    widget.setMode('validate')
+    controller.arm()
+    run = controller._run
+    assert run is not None and run.state == RUNNING, widget.issuesLabel.text()
+    panel.commChannel.sigUpdateImage.emit('Camera', _frame(20, 20), False, [0.1, 0.1], True)
+    _waitFor(lambda: run.state == STOPPED)
+    controller._refreshStatus()
+    state, _counters = widget.getRunState()
+    assert state.startswith('Stopped: action limit reached: 1 action(s)'), state
+    assert run.status()['terminated'] and run.log.events('limit-reached')

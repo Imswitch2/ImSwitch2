@@ -2637,6 +2637,21 @@ its scans fire becomes absent or unusable; a change of the camera's frame grid
 (frame size, binning or ROI origin, read from the camera with every frame)
 stops it too, at the first frame on the new grid and before any action for it.
 
+**Run-wide limits.** An overview/revisit loop can keep meeting the per-gate
+limits (``min-interval``, ``count-limit``) for as long as it runs; two
+optional limits, off by default, bound the whole run. They are set in the
+pipeline file, next to the roles: ``"metadata": {"smart_pipeline": {"roles":
+{...}, "max_run_s": 3600, "max_actions": 50}}`` -- ``max_run_s`` ends the run
+after that many seconds from its start, even when no frame comes;
+``max_actions`` after that many actions were started (every action of a
+chain counts; in Validate and Visualize the would-be and skipped ones count
+too). A limit ends the run gracefully: the action in flight completes
+(within its own ``timeout_s``), nothing further starts, then the run stops
+as with **Stop**. The event log records the limits at arm (``limits``) and
+the one that ended the run (``limit-reached``, with the reason, also in the
+log's footer as ``terminated``), and the run state says it: *Stopped: action
+limit reached: 50 action(s) started (max_actions)*.
+
 **Arm** reserves the devices (while the pipeline holds a stage, the
 Positioner panel and scripts are refused for it), applies the ``scouting``
 mode in Experiment, takes an event-stream lease on the detector -- no live

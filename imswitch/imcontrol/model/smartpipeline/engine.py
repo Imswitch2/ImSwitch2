@@ -15,6 +15,10 @@ started, and so on until the chain is done. While busy, a tick runs its
 processing and sinks as usual (overlays keep drawing), a ``busy`` gate
 closes, and an action that would start is counted as dropped. A failed,
 cancelled or timed-out action stops the pipeline: failure enters cleanup.
+The run-wide limits of the pipeline's settings (``max_run_s``,
+``max_actions``; off by default) end a run gracefully -- the action in
+flight completes, nothing further starts -- with a ``limit-reached`` event
+and :attr:`RunSummary.terminated` saying which.
 An action's ``timeout_s`` is watched by a timer, so it expires even when no
 frame comes; a completion that settles after it is a timeout, not a success.
 
@@ -303,6 +307,8 @@ class RunSummary:
     error: str | None = None
     unfinished_action: str | None = None
     mode: str = ""
+    #: Which run-wide limit ended the run (``max_run_s``, ``max_actions``), as a sentence; None otherwise.
+    terminated: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -416,6 +422,8 @@ class Engine:
         #: its points (oriented(): the same decision validation makes).
         self._orientations: dict = {}
         self._consumers: dict | None = None
+        self._run_started: float | None = None
+        self._run_timer = None
 
     def _key(self, ref: Ref, values: dict) -> str:
         return _key(ref, values, self._default_ports)
@@ -483,8 +491,12 @@ class Engine:
             self.armed = True
             self._orientations = {}
             self._consumers = None
+            self._run_started = self.clock()
         self.log.append(0, self.clock(), "pipeline", "armed", mode=self.mode.value, epoch=self._epoch,
                         steps=[s.id for s in self.workflow.steps])
+        if self.settings.max_run_s or self.settings.max_actions:
+            self.log.append(0, self.clock(), "pipeline", "limits", max_run_s=self.settings.max_run_s or None,
+                            max_actions=self.settings.max_actions or None)
         from imswitch.imcommon.model.smartpipeline.document import step_orientation
 
         catalog = getattr(self.actions, "catalog", None)
@@ -507,6 +519,12 @@ class Engine:
             self.arm()
         try:
             with self._lock:
+                self._run_started = self.clock()
+                if self.settings.max_run_s:
+                    # Watched by a timer too: the run's time is up even when no frame comes.
+                    self._run_timer = threading.Timer(self.settings.max_run_s + 0.005, self._on_run_time)
+                    self._run_timer.daemon = True
+                    self._run_timer.start()
                 self._kickoff()
             if self.wait_actions and self._pending is not None:
                 self._wait_chain()
@@ -584,6 +602,9 @@ class Engine:
     def _drain(self) -> None:
         """After the loop: wait, bounded, for a pending action to end, write
         the footer, close the source, disarm."""
+        if self._run_timer is not None:
+            self._run_timer.cancel()
+            self._run_timer = None
         with self._lock:
             pending, self._pending = self._pending, None
         if pending is not None:
@@ -651,6 +672,32 @@ class Engine:
         finally:
             self._lock.release()
 
+    # -- run-wide limits ------------------------------------------------------
+
+    def _on_run_time(self) -> None:
+        with self._lock:
+            if self.armed and not self._stop.is_set():
+                self._check_run_time(self.clock())
+
+    def _check_run_time(self, now: float) -> None:
+        limit = self.settings.max_run_s
+        if limit and self._run_started is not None and now - self._run_started >= limit:
+            self._terminate(f"time limit reached: the run has run {limit:g} s (max_run_s)", limit="max_run_s",
+                            value=limit, elapsed_s=round(now - self._run_started, 3))
+
+    def _terminate(self, why: str, **detail) -> None:
+        """A run-wide limit is reached: logged once with the reason, then the
+        graceful stop -- the action in flight completes, nothing further
+        starts (the common Stop's first stage)."""
+        if self.summary.terminated is not None:
+            return
+        self.summary.terminated = why
+        self.log.append(self._tick, self.clock(), "pipeline", "limit-reached", why=why, **detail)
+        if self._after_chain is None:
+            self._after_chain = self.stop
+        if self._pending is None:
+            self.stop()
+
     def _fail(self, step_id: str, message: str) -> None:
         if self.summary.error is None:
             self.summary.error = f"{step_id}: {message}"
@@ -675,6 +722,7 @@ class Engine:
             self._poll_completion()
             if self.summary.error:
                 return TickResult(tick, frame.sequence, TICK_FAILED, error=self.summary.error)
+            self._check_run_time(now)
             # the grid this detector's points are measured on
             scan_driven = bool((frame.metadata or {}).get("scan_driven"))
             if scan_driven:
@@ -954,6 +1002,11 @@ class Engine:
         opened = list(self._tick_opened) if from_tick else []
         pending = _Pending(step, completion, now, tick, values, chain_index, opened)
         self._pending = pending
+        limit = self.settings.max_actions
+        if limit and self.summary.actions_started >= limit:
+            # This one is the last: it completes, nothing further starts.
+            self._terminate(f"action limit reached: {limit} action(s) started (max_actions)", limit="max_actions",
+                            value=limit)
         # Wake on the completion itself: between ticks nothing else polls
         # (a scan-driven source ticks only when a scan ran), and a wait or a
         # scan settles on its own thread.

@@ -593,3 +593,89 @@ def test_a_completion_settled_after_its_deadline_is_a_timeout_not_a_success():
     actions.pending[0].complete({"moved": True})
     assert not eng.summary.ok and "timeout" in eng.summary.error
     assert eng.summary.actions_completed == 0 and [r.action for r in actions.requests] == ["move-to"]
+
+
+# -- run-wide limits ------------------------------------------------------------------
+
+def _limited(**limits):
+    document = pipeline(chain=("move",))
+    document.settings = PipelineSettings(roles={"scouting": "widefield", "idle": "off"}, **limits)
+    return document
+
+
+def test_without_limits_a_run_has_no_termination_reason():
+    eng = engine(_limited(), mode="experiment")
+    summary = eng.run()
+    assert summary.ok and summary.terminated is None and not eng.log.events("limit-reached")
+    assert not eng.log.events("limits")
+
+
+def test_an_action_limit_ends_the_run_after_that_many_actions_with_the_reason():
+    frames = [_frame_with_disc(20, 20), _frame_with_disc(40, 10), _frame_with_disc(20, 40)]
+    eng = engine(_limited(max_actions=2), frames=frames, mode="experiment")
+    summary = eng.run()
+    assert summary.ok and summary.actions_started == 2 and summary.actions_completed == 2
+    assert len(eng.actions.requests) == 2 and summary.stopped
+    assert "action limit reached: 2 action(s)" in summary.terminated
+    reached = eng.log.events("limit-reached")
+    assert len(reached) == 1 and reached[0].detail["limit"] == "max_actions"
+    assert eng.log.footer["terminated"] == summary.terminated
+    assert eng.log.events("limits")[0].detail == {"max_run_s": None, "max_actions": 2}
+
+
+def test_an_action_limit_counts_every_action_of_a_chain_and_cuts_the_chain_there():
+    document = pipeline(chain=("move", "snap"))
+    document.settings = PipelineSettings(roles={"scouting": "widefield", "idle": "off"}, max_actions=1)
+    eng = engine(document, mode="validate")
+    summary = eng.run()
+    assert summary.actions_started == 1 and [e.step for e in eng.log.events("would")] == ["mv"]
+    assert "action limit" in summary.terminated
+
+
+def test_a_time_limit_ends_the_run_at_the_next_frame_on_the_engine_clock():
+    clock = sleep_clock()
+
+    class Ticking(ArrayFrameSource):
+        def frames(self):
+            for frame in super().frames():
+                clock.advance(1.0)
+                yield frame
+
+    frames = [_frame_with_disc(None, None)] * 5
+    eng = Engine(_limited(max_run_s=2.5), source=Ticking(frames), steps=FunctionStepRunner(FUNCTIONS),
+                 actions=MockActions(), transforms=transforms(), mode="experiment", clock=clock)
+    summary = eng.run()
+    assert summary.ok and summary.ticks == 3 and summary.stopped
+    assert summary.terminated.startswith("time limit reached") and "2.5 s" in summary.terminated
+    assert eng.log.events("limit-reached")[0].detail["limit"] == "max_run_s"
+
+
+def test_a_time_limit_ends_a_live_run_without_another_frame_and_lets_the_action_in_flight_finish():
+    inbox = CoalescingInbox()
+    actions = MockActions(auto_complete=False)
+    eng = Engine(_limited(max_run_s=0.1), source=inbox, steps=FunctionStepRunner(FUNCTIONS), actions=actions,
+                 transforms=transforms(), mode="experiment", wait_actions=False, cleanup_budget_s=0.5)
+    eng.arm()
+    done = threading.Event()
+    threading.Thread(target=lambda: (eng.run(), done.set()), daemon=True).start()
+    inbox.push(Frame(FRAMES[0], "Camera", 0, 0.0))
+    deadline = time.monotonic() + 2
+    while not actions.pending and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert actions.pending
+    time.sleep(0.25)
+    # The time is up, but the move in flight is not cut: the run waits for it, starting nothing new.
+    assert not done.is_set() and eng.log.events("limit-reached")
+    actions.pending[0].complete({"moved": True})
+    assert done.wait(2), "the run did not end once the action in flight completed"
+    assert eng.summary.ok and eng.summary.actions_completed == 1 and "time limit" in eng.summary.terminated
+
+
+def test_limits_are_saved_with_the_pipeline_and_checked_on_load():
+    from imswitch.imcommon.model.workflow.steps import WorkflowError
+
+    loaded = SmartPipelineDocument.from_dict(_limited(max_run_s=600, max_actions=20).to_dict())
+    assert loaded.settings.max_run_s == 600.0 and loaded.settings.max_actions == 20
+    for bad in ({"max_run_s": -1}, {"max_actions": 1.5}, {"max_run_s": float("inf")}):
+        with pytest.raises(WorkflowError):
+            PipelineSettings(**bad)

@@ -1478,7 +1478,7 @@ class SmartPipelineController(ImConWidgetController):
         if run is None:
             return 'idle', 'Idle'
         if run.state in (STOPPED, FAILED):
-            reason = self._stopReason or run.error or 'by the user'
+            reason = self._stopReason or run.error or run.engine.summary.terminated or 'by the user'
             return ('failed' if (run.error or self._stopReason) else 'stopped'), f'Stopped: {reason}'
         if run.state == STOPPING:
             return 'stopped', 'Stopping…'
