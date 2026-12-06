@@ -3,7 +3,7 @@ Validating a FLIM setup on the rig
 **********************************
 
 The Lifetime 2.0 work was built and tested against the simulated card.
-Before the FLIM row of the etSTED validation (ROADMAP 13.A) is closed, the
+Before the FLIM row of the etSTED rig validation is closed, the
 numbers below are measured on the real card and written into the sign-off
 log, ``docs/setup-validation/etsted.md``. Every step is a shipped tutorial
 or a widget action; nothing here needs code.

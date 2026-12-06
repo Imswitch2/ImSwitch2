@@ -33,6 +33,14 @@ def bestLevels(arr):
             break
     hmax = i
 
+    if hmin >= hmax:
+        # A flat image has no bin above the threshold: the scans then cross
+        # over and return min > max. Fall back to the data range (one unit wide for a constant image).
+        values = np.asarray(arr, dtype=float)
+        values = values[np.isfinite(values)]
+        if values.size:
+            low, high = float(values.min()), float(values.max())
+            return low, (high if high > low else low + 1)
     return bin_edges[hmin], bin_edges[hmax]
 
 
@@ -42,7 +50,8 @@ def minmaxLevels(arr):
     minlevel = 0
     arr = np.asarray(arr)
     finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
-    maxlevel = (finite.max() if finite.size else 0) + 2
+    # A Python number: adding 2 to a uint16 255 scalar wraps around on NumPy 2.
+    maxlevel = (finite.max().item() if finite.size else 0) + 2
 
     return minlevel, maxlevel
 

@@ -339,7 +339,7 @@ def test_memory_confirmation_happens_before_worker_launch():
     assert "declined" in states[-1][1]["status"]
 
 
-def test_worker_policy_runs_off_gui_thread_and_publishes_on_gui(qapp):
+def test_worker_policy_runs_off_gui_thread_and_publishes_on_gui(qapp, qtbot):
     gui_thread = QtCore.QThread.currentThread()
     process_threads = []
     published = []
@@ -391,21 +391,18 @@ def test_worker_policy_runs_off_gui_thread_and_publishes_on_gui(qapp):
     controller._reconstructionWorkerReconstructor = None
     controller._default_memory_budget_bytes = lambda: 1024 ** 3
 
-    loop = QtCore.QEventLoop()
-    original_state = controller._widget.setReconstructionJobState
-
-    def state(running, **kwargs):
-        original_state(running, **kwargs)
-        if not running and kwargs.get("status") == "Reconstruction complete.":
-            QtCore.QTimer.singleShot(0, loop.quit)
-
-    controller._widget.setReconstructionJobState = state
     controller._reconstruct_with_plugin(
         [SimpleNamespace(name="input")], consolidate=False
     )
-    QtCore.QTimer.singleShot(3000, loop.quit)
-    loop.exec_()
-    qapp.processEvents()
+    qtbot.waitUntil(
+        lambda: bool(states) and states[-1][0] is False
+        and states[-1][1].get("status") == "Reconstruction complete.",
+        timeout=60000,
+    )
+    # The result is published before the QThread has finished. Let it finish
+    # (the controller drops its reference then): destroying a QThread that is
+    # still running aborts the interpreter.
+    qtbot.waitUntil(lambda: controller._reconstructionThread is None, timeout=60000)
 
     assert process_threads and process_threads[0] is not gui_thread
     assert published and published[0][1] == "worker-result"

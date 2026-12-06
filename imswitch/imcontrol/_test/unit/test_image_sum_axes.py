@@ -12,7 +12,7 @@ from qtpy import QtWidgets
 from imswitch.imcommon.view.guitools.naparitools import NapariSumAxesWidget
 from imswitch.imcontrol.controller.controllers.ImageController import ImageController
 from imswitch.imcontrol.controller.display_transform import sum_axes_for_display
-from imswitch.imcontrol.model.state_contracts import ComponentStateApplyMode
+from imswitch.imcommon.model.state_contracts import ComponentStateApplyMode
 
 
 # --- the reduction ----------------------------------------------------------------------------

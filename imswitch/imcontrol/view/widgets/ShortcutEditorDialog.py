@@ -35,7 +35,7 @@ class ShortcutEditorDialog(_SharedShortcutEditorDialog):
             self._setupInfo = setupInfo
 
         setupInfo.shortcuts = shortcutsMap
-        configfiletools.saveSetupInfo(options, setupInfo)
+        configfiletools.saveSetupInfo(options, setupInfo, sections=['shortcuts'])
 
 
 __all__ = ["ShortcutEditorDialog"]

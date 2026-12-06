@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from qtpy import QtCore, QtWidgets, QtGui
 
-from imswitch.imcontrol.controller.ShortcutManager import ShortcutManager
+from imswitch.imcommon.controller.ShortcutManager import ShortcutManager
 from imswitch.imcontrol.view.widgets.ShortcutEditorDialog import ShortcutEditorDialog
 from imswitch.imcommon.model import ShortcutAction, ShortcutScope
 
@@ -352,7 +352,7 @@ def test_dialog_ok_persists_active_setup_info(qapp, qtbot, mock_main_view, short
     loadOptions.assert_called_once_with()
     loadSetupInfo.assert_not_called()
     assert setupInfo.shortcuts['app.test1'] == 'Ctrl+Z'
-    saveSetupInfo.assert_called_once_with(options, setupInfo)
+    saveSetupInfo.assert_called_once_with(options, setupInfo, sections=['shortcuts'])
 
 
 def test_dialog_cancel_restores_bindings(qapp, qtbot, mock_main_view, shortcut_manager):
