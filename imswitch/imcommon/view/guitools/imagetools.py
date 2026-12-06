@@ -53,7 +53,8 @@ def minmaxLevels(arr):
     minlevel = 0
     arr = np.asarray(arr)
     finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
-    maxlevel = (finite.max() if finite.size else 0) + 2
+    # A Python number: adding 2 to a uint16 255 scalar wraps around on NumPy 2.
+    maxlevel = (finite.max().item() if finite.size else 0) + 2
 
     return minlevel, maxlevel
 
