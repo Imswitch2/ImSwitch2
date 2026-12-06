@@ -54,3 +54,25 @@ def test_main_view_skips_a_layout_key_that_names_no_widget():
     assert built == []
     assert view.widgets == {}
     assert len(warnings) == 1 and '"SLM"' in warnings[0]
+
+
+def test_the_removed_d3_script_call_says_where_the_slice_pause_comes_from_now():
+    """Old scripts call api.imcontrol.changed3StepDelayPar: it stops them with
+    what replaced the D3 field instead of an unknown name, and sets nothing."""
+    from imswitch.imcontrol.controller.controllers.ScanControllerAdvanced import (
+        ScanControllerAdvanced,
+    )
+
+    method = ScanControllerAdvanced.__dict__['changed3StepDelayPar']
+    # Exported as before, and run on the script's own thread so that the
+    # error reaches the script.
+    assert method._APIExport is True and method._APIRunOnUIThread is False
+    controller = SimpleNamespace(_widget=SimpleNamespace())  # nothing to set
+
+    with pytest.raises(RuntimeError) as raised:
+        method(controller, 25)
+
+    message = str(raised.value)
+    assert 'changed3StepDelayPar was removed' in message
+    assert 'settleTimeS' in message
+    assert 'd3step_delay' in message

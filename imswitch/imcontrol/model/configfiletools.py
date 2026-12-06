@@ -234,15 +234,15 @@ def _readOptionsFile():
 
 
 def _followMovedSetup(options):
-    """ Options naming a setup that is no longer where they say, while
-    exactly one setup of that file name is in a subfolder of the setup
-    folder, name that one instead -- the setup was sorted into a subfolder,
-    by the user or by an update that sorted the shipped examples. Written
-    back, so that the Config Studio and the next start agree; a name that
-    matches nothing, or several setups, is left for the setup picker. """
+    """ Options naming a shipped example setup that the defaults sync has
+    since sorted into a subfolder of the default setup folder name its new
+    place instead, written back so that the Config Studio and the next start
+    agree. Any other setup that is not where the options say is left as it
+    is: a same-named file elsewhere (a backup, an archived version) is only
+    a suggestion, offered in the setup picker (movedSetupCandidate). """
     name = options.setupFileName
-    found = setupfolder.findSetupFile(getSetupFilesDir(options), name)
-    if found is None or found == name:
+    found = movedSetupCandidate(options)
+    if found is None or not _isMovedShippedSetup(options, name, found):
         return options
     moved = dataclasses.replace(options, setupFileName=found)
     from imswitch.imcommon.model import initLogger
@@ -253,6 +253,30 @@ def _followMovedSetup(options):
     except OSError as error:
         logger.warning(f'Could not record the new place of the setup in the options: {error}')
     return moved
+
+
+def movedSetupCandidate(options):
+    """ When the setup ``options`` name is not in the setup folder: the one
+    setup of that file name in a subfolder, named relative to the folder
+    ('subfolder/name.json'), as the setup list names it. None otherwise. """
+    name = options.setupFileName
+    found = setupfolder.findSetupFile(getSetupFilesDir(options), name)
+    return None if found is None or found == name else found
+
+
+def _isMovedShippedSetup(options, name, found):
+    """ Whether ``name`` is a setup ImSwitch once shipped at the top of the
+    default setup folder, and ``found`` is where it ships it now -- the
+    move the defaults sync makes (dirtools.syncUserDefaults). """
+    if setupfolder.setupFolderSetting(getSetupFilesDir(options)) != '':
+        return False  # the sync only ever touches the default folder
+    root = setupfolder.DEFAULT_FOLDER_NAME
+    oldPath = f'{root}/{name}'
+    if oldPath not in dirtools.loadDefaultsHistory():
+        return False
+    shipped = [f'{root}/{setup}'
+               for setup in setupfolder.listSetupFiles(setupfolder.shippedSetupFolder())]
+    return dirtools.movedDefaultPath(oldPath, shipped) == f'{root}/{found}'
 
 
 def saveOptions(options):

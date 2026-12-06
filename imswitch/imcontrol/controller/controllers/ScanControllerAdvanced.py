@@ -78,6 +78,17 @@ def _format_seconds(seconds):
     return f"{hours}:{minutes:02d}:{seconds:02d}"
 
 
+#: What the removed ``changed3StepDelayPar`` script call says.
+D3_REMOVED_MESSAGE = (
+    'changed3StepDelayPar was removed with the D3 field of the Advanced scan '
+    'panel. The pause before each slice of a 3-D galvo scan now comes from the '
+    'slice positioner\'s settleTimeS (seconds) in its managerProperties in the '
+    'setup. A setup\'s scan.scanDesignerParams.d3step_delay and a per-scan '
+    'd3step_delay scan parameter (microseconds) are still honoured by the galvo '
+    'scan designer; the longest pause wins.'
+)
+
+
 def scan_progress(elapsed_s, duration_s, frame, show_frame):
     """``(fraction, text)`` for the progress bar; fraction None = unknown."""
     prefix = f"Frame {frame} · " if show_frame else ""
@@ -1353,6 +1364,14 @@ class ScanControllerAdvanced(SuperScanController):
         """ Sets the size of the scan along a positioner, in µm (the Scan
         widget's *Size*). """
         self._widget.setScanSize(positioner, size)
+
+    @APIExport()
+    def changed3StepDelayPar(self, d3StepDelay):
+        """ Removed: raises RuntimeError. The D3 (slice step delay) field is
+        gone; the pause before each slice is the slice positioner's
+        ``settleTimeS`` in the setup. Kept so that an old script stops with
+        that message instead of an unknown name. """
+        raise RuntimeError(D3_REMOVED_MESSAGE)
 
     # ------------------------------------------------------------------
     # Widget State Persistence Interface

@@ -56,8 +56,13 @@ The choice is stored as ``setupFileName`` in
 ``ImSwitchConfig/config/imcontrol_options.json``, relative to the setup
 folder (``/`` separators) or, for a file outside it, as its full path; the
 prompt appears when that file does not exist yet, or when the setup it names
-is missing.  A name whose file has moved into a subfolder is followed there
-when exactly one setup of that file name is in the folder.  The same file
+is missing.  A shipped example setup that an ImSwitch update sorted into a
+subfolder of the default folder is followed there.  Any other missing setup
+brings up the setup picker; when exactly one setup of that file name is in a
+subfolder (a backup, an archived copy), the picker says so and preselects it,
+e.g. ``archive_2024/rig.json``, and the options name it once you confirm.
+With ``--setup`` naming a setup that does not exist, ImSwitch stops with an
+error instead.  The same file
 holds the per-computer settings that are not part of any setup:
 
 * ``setupFolder``: the setup folder, empty for the default one, editable
