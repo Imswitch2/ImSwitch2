@@ -50,6 +50,7 @@ def test_options_configure_the_limits_in_mib():
         'perDetectorQueueBytes': 64 * MIB,
         'processingWorkingSetBytes': 32 * MIB,
         'workflowCacheBytes': 4096 * MIB,
+        'keptHistogramsBytes': 2048 * MIB,
     }
     assert memory_limits.effectiveBytes('perDetectorQueueBytes', 256 * MIB) == 64 * MIB
     assert len(log.infos) == 1 and 'perDetectorQueueMB = 64 MiB' in log.infos[0]

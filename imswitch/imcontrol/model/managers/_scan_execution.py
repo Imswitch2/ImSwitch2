@@ -236,6 +236,7 @@ class ScanExecutionCoordinator:
         self._scheduleTimeout = scheduleTimeout
         self._activeToken = None
         self._activeRunToken = None
+        self._armListeners = []
         self._stateLock = threading.RLock()
         self._generation = 0
         self._runGeneration = 0
@@ -253,6 +254,31 @@ class ScanExecutionCoordinator:
             if scheduleTimeout is not None:
                 self._scheduleTimeout = scheduleTimeout
         return self
+
+    def addArmListener(self, callback):
+        """Call ``callback(participants)`` each time an iteration is armed:
+        after its participants hold their lease and before its backend
+        starts, on the arming thread. For observers only (the image viewer
+        shapes its layers): a listener that raises is logged and ignored,
+        and the scan goes on."""
+        with self._stateLock:
+            if callback not in self._armListeners:
+                self._armListeners.append(callback)
+
+    def removeArmListener(self, callback):
+        with self._stateLock:
+            if callback in self._armListeners:
+                self._armListeners.remove(callback)
+
+    def _notifyArmed(self, participants):
+        with self._stateLock:
+            listeners = list(self.__dict__.get('_armListeners', ()))
+        for callback in listeners:
+            try:
+                callback(tuple(participants))
+            except Exception:
+                if self._logger is not None:
+                    self._logger.warning('A scan-arm observer failed', exc_info=True)
 
     @property
     def activeToken(self):
@@ -559,6 +585,7 @@ class ScanExecutionCoordinator:
                     name for name in self.scanDrivenDetectors()
                     if name not in participantSet
                 ]
+            self._notifyArmed(participants)
             starter()
         except BaseException:
             # Nothing ran, so no participant has async work outstanding: no

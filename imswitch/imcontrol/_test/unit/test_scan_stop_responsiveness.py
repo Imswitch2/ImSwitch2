@@ -139,6 +139,50 @@ def test_a_short_scan_stopped_mid_line(rig):
     assert probe.maxGap < GUI_BOUND_S, probe.top()
 
 
+def test_beadrec_releases_its_camera_off_the_gui_thread(qtbot):
+    """BeadRec holds the camera and, at the scan's end, released it (the
+    camera's stop) from its sigScanEnded slot."""
+    from imswitch.imcontrol._test.unit.test_beadrec_frame_alignment import BeadRig
+    import copy
+    rig = BeadRig('advanced')
+    try:
+        rig.scan.getParameters()
+        analog = copy.deepcopy(rig.scan._analogParameterDict)
+        digital = copy.deepcopy(rig.scan._digitalParameterDict)
+        analog.update(axis_length=[20.0, 20.0, 0.0], axis_step_size=[0.5, 0.5, 1.0],
+                      axis_centerpos=[0.0, 0.0, 0.0])
+        digital.update(sequence_time=1e-2, advanced_mode=True)
+        digital['pulse_starts_s'] = {**digital['pulse_starts_s'], 'Camera': [[0.0]]}
+        digital['pulse_ends_s'] = {**digital['pulse_ends_s'], 'Camera': [[0.005]]}
+        rig.scan._scanParams.apply(rig.panel, analog, digital, rig.scan.positioners,
+                                   rig.scan.TTLDevices)
+        rig.scan.getParameters()
+        camera = rig.master.detectorsManager['Camera']
+        stopped = []
+        original = camera.stopAcquisition
+
+        def slowStop():
+            time.sleep(1.2)
+            stopped.append(time.monotonic())
+            return original()
+        camera.stopAcquisition = slowStop
+
+        rig.ended.clear()
+        rig.scan.runScanAdvanced()
+        simulator = rig.master.nidaqManager._NidaqManager__scanSimulator
+        assert wait_until(lambda: simulator.progress > 0.0, 5.0)
+        QtTest.QTest.qWait(200)
+        probe = GapProbe(depth=6).start()
+        rig.panel.stopButton.click()
+        assert wait_until(lambda: bool(rig.ended), 30.0)
+        assert wait_until(lambda: bool(stopped), 10.0)   # the camera really was stopped
+        QtTest.QTest.qWait(600)
+        probe.stop()
+        assert probe.maxGap < GUI_BOUND_S, probe.top()
+    finally:
+        rig.close()
+
+
 def test_a_time_tagger_scan_stops_without_a_gap(qtbot, monkeypatch):
     monkeypatch.setattr(
         _ao, 'SETUP',

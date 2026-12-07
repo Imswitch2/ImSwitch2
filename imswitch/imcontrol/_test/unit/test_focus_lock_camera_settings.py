@@ -302,7 +302,10 @@ def test_focus_lock_widget_uses_two_tabs_and_exposes_safe_roi_controls(qtbot):
     assert widget.tabs.tabText(0) == 'Focus lock'
     assert widget.tabs.tabText(1) == 'Camera'
     assert not hasattr(widget, 'camDialogButton')
-    assert widget.webcamGraph.parentWidget() is widget
+    # The image stays outside the tabs (visible on the Camera tab, where the ROI
+    # is drawn), below them in the panel's vertical splitter.
+    assert widget.webcamGraph.parentWidget() is widget.plotSplitter
+    assert widget.tabs.parentWidget() is widget.plotSplitter
     assert tree.p.param('Model').value() == 'Focus model'
 
     frame = tree.p.param('Image frame')

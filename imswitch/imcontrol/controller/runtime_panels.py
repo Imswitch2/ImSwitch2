@@ -43,12 +43,10 @@ from . import controllers
 def controllerClassFor(key: str, setupInfo):
     name = (f'ScanController{resolve_scan_info(setupInfo.scan).frontend_type}'
             if key == 'Scan' else f'{key}Controller')
-    found = getattr(controllers, name)
-    if isinstance(found, ModuleType):
-        # Importing the submodule directly binds it onto the lazy package
-        # under the class's name; the class is in the module.
-        found = getattr(found, name)
-    return found
+    # The class, whatever the lazy package attribute holds (dev's
+    # controllers.resolve_controller: importing a controller module binds the
+    # module under the class's name).
+    return controllers.resolve_controller(name)
 
 
 def extraKwargsFor(key: str, viewWidgets: Dict[str, object]) -> dict:
@@ -59,6 +57,16 @@ def extraKwargsFor(key: str, viewWidgets: Dict[str, object]) -> dict:
         return {
             'imageWidget': viewWidgets.get('Image'),
             'lineProfileWidget': viewWidgets.get('LineProfile'),
+        }
+    if key == 'ULenses':
+        return {'imageWidget': viewWidgets.get('Image')}
+    if key == 'TransformCalibration':
+        # Its uLens-grid strategy takes its guesses from the uLenses panel;
+        # its file dialogs start in the Recording panel's folder.
+        return {
+            'imageWidget': viewWidgets.get('Image'),
+            'ulensesWidget': viewWidgets.get('ULenses'),
+            'recordingWidget': viewWidgets.get('Recording'),
         }
     return {}
 

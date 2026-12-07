@@ -49,6 +49,8 @@ def startupIssues(statuses) -> tuple[StartupIssue, ...]:
         failed = connection in (
             DeviceConnectionState.ERROR, DeviceConnectionState.DISCONNECTED)
         warning = getattr(status, "warning", None)
+        if not (isinstance(warning, str) and warning.strip()):
+            warning = None   # absent, empty or blank: no warning
         if mode is DeviceRuntimeMode.ABSENT or (not failed and not warning):
             continue
         if not failed:

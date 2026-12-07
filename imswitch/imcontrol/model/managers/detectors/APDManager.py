@@ -20,12 +20,18 @@ from .DetectorManager import (
     _queueBudgetBytes,
     ChunkPayload, DetectorManager, _EMPTY_CHUNK, scanPixelSizesToZYX,
 )
-from ._live_display import LiveDisplayThrottle
-from ._read_ahead import ReadAhead, raster_samples_consumed, read_ahead_samples
+from ._live_display import LiveDisplayThrottle, display_from_raw
+from imswitch.imcontrol.model.scan_frame import with_live_plane
+from ._read_ahead import (
+    ReadAhead, SimulatedPace, raster_samples_consumed, read_ahead_samples,
+    simulated_finish_timeout_s,
+)
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
 from ._mock_optics import (
-    Bleaching, LaserStates, PointScanOptics, PointScanSignal, unlit_message,
+    LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
+from imswitch.imcontrol.model.virtual_microscope.detection import dead_time
+from ._card_sample import CardSampleSignal, card_sample_preset
 from ._mock_sample import MockSample
 from ._visit_order import VisitOrder
 from ._trajectory_measure import (
@@ -33,6 +39,12 @@ from ._trajectory_measure import (
 )
 
 UpdateRateInPixels = 0.05 # update image every Xth pixel, depends on how efficient the data transfer code is.
+#: The dwell ``mockPhotonCountMean`` and ``mockPhotonCountMax`` are given at:
+#: they are a count rate (800 at 10 µs is 80 counts per µs), so a pixel
+#: dwelt on twice as long counts twice as much. They were counts per pixel
+#: whatever the dwell, so a longer dwell did not raise the signal (reported
+#: 2026-12-02).
+MOCK_REFERENCE_DWELL_S = 10e-6
 _SCAN_THREAD_JOIN_TIMEOUT_MS = 2000
 
 
@@ -151,7 +163,9 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         )
         self._warned_mock_count_clip = False
         # A synthetic sample imaged from the scan waveforms (simulation only).
-        self._mock_sample = MockSample.from_property(manager_props.get("mockSample"))
+        self._mock_block = manager_props.get("mockSample")
+        self._mock_sample = (None if card_sample_preset(self._mock_block)
+                             else MockSample.from_property(self._mock_block))
         self._mock_optics = PointScanOptics.from_property(manager_props.get("mockSample"))
         # The lasers' set power and on/off state (read-only); unknown, so
         # lit, until the master controller attaches the lasers' published
@@ -159,10 +173,7 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         self._mock_laser_states = LaserStates()
         # Bleaching lasts as long as the detector: a region scanned again
         # comes back dimmer.
-        self._mock_bleaching = (
-            Bleaching(self._mock_optics.bleach_half_life_s)
-            if self._mock_optics.bleach_half_life_s else None
-        )
+        self._mock_bleaching = self._mock_optics.make_bleaching(self._mock_sample)
 
         self._frameCount = 0
         self._scanWorker = None
@@ -318,6 +329,13 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
             plt.figure(1)
         self._linestep = getattr(self._scanWorker, "_linestep", 1)
         self._preparedScanGeneration = generation
+        # The new scan's frame, empty, before its first pixel: the viewer
+        # shapes the layer for it now (a dimension change rebuilds the layer
+        # here, not at the first plane's end) and follows plane 0.
+        if not self._trajectoryMode:
+            self._publishLivePreview(
+                (0,) * max(0, np.ndim(self._image) - 2), force=True
+            )
 
     def _onScanBuilt(self, scanInfoDict, signalDict, _devices):
         try:
@@ -691,6 +709,17 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         if acknowledgeImmediately:
             acknowledge()
 
+    def finishTimeoutS(self):
+        """The end-of-scan deadline. A simulated APD computes its samples (a
+        virtual sample, ``mockSample``), at about the scan's pace or slower
+        for a large one: its last frame lands as long after scan-done as the
+        rest takes, and the deadline waits for it. None (the default) for
+        the hardware."""
+        if not self._simulation_mode:
+            return None
+        from .._scan_execution import DEFAULT_FINISH_TIMEOUT_S
+        return simulated_finish_timeout_s(self._scanWorker, DEFAULT_FINISH_TIMEOUT_S)
+
     def cancelFinishScan(self, acknowledge):
         self._ensureScanLifecycleState()
         removed = False
@@ -842,6 +871,7 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
             converted = self._convertPixelsForImage(pixels[:n])
             self._image[idx] = converted
             self.__currSlice = outer + (y,)
+            self._publishLivePreview(((s,) if s is not None else ()) + outer)
             return
 
     def initiateImage(self, img_dims):
@@ -1011,6 +1041,37 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
     def flushBuffers(self):
         self.__newFrameReady = False
 
+    def _publishLivePreview(self, writeIndex=None, *, force=False):
+        """Publish the scan's display frame while its planes fill.
+
+        A scan whose buffer has dimensions beyond the image (a z stack, a time
+        series, line steps) used to be published only at the end of each
+        plane -- a 2-D scan with line steps only once, at its end. The frame is
+        now published as lines arrive, at the rate the plain 2-D path uses
+        (``liveUpdateIntervalMs``, 50 ms by default). The frame carries the
+        index of the plane being written (``scan_frame.with_live_plane``).
+        ``force`` publishes regardless of the rate (the empty frame at
+        build). Runs on this manager's thread and
+        only emits: the viewer is touched by its own slot.
+        """
+        if not force and not self._liveThrottle.due():
+            return
+        if np.size(self._image) == 0:
+            return
+        im, plane = display_from_raw(
+            self._image,
+            int(getattr(self, "_linestep", 1)),
+            getattr(self, "_linestep_view_mode", None),
+            getattr(self, "_linestep_view_index", 0),
+            self._image_display.ndim,
+            writeIndex,
+        )
+        self.sigImageUpdated.emit(
+            with_live_plane(display_frame(self, im, current_frame_geometry(self)), plane),
+            True,
+            self.scale,
+        )
+
     def _acceptScanWorkerGeneration(self, generation):
         """Whether a queued worker callback still belongs to local state."""
         if generation is None:
@@ -1061,27 +1122,13 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
                 generation,
                 np.shape(self._image),
             )
-        if S > 1:
-            raw = np.squeeze(self._image)  # (S,..,Ny,Nx)
-            mode = getattr(self, "_linestep_view_mode", None)
-            if mode == "max":
-                im = np.nanmax(raw, axis=0)
-            elif mode == "slice":
-                idx = int(getattr(self, "_linestep_view_index", 0)) % raw.shape[0]
-                im = raw[idx]
-            elif mode == "sum":
-                im = np.nansum(raw, axis=0)
-            else:
-                im = raw
-        else:
-            im = np.squeeze(self._image)
-
-        while im.ndim > self._image_display.ndim:
-            im = np.squeeze(im[0])
-        # a single-line scan squeezes to rank 1; the display contract is a
-        # 2-D (1, N) image
-        if im.ndim < 2:
-            im = im.reshape(1, -1)
+        im, _plane = display_from_raw(
+            self._image,
+            S,
+            getattr(self, "_linestep_view_mode", None),
+            getattr(self, "_linestep_view_index", 0),
+            self._image_display.ndim,
+        )
 
         self._image_display = im
         # Publish the boundary before asking the shared latest-frame broker to
@@ -1205,6 +1252,16 @@ class ScanWorker(Worker):
         # detector images one; None for plain noise.
         self._mock_signal = None
         sample = self._manager._mock_sample
+        block = self._manager._mock_block
+        if self._manager._simulation_mode and card_sample_preset(block):
+            # The simulated Time Tagger card's own sample: the same structure
+            # as its FLIM image of this scan.
+            cardSignal = CardSampleSignal(block, signalDict, scanInfoDict,
+                                          self._frac_scan_det_rate,
+                                          self._manager._mock_laser_states)
+            if cardSignal.usable:
+                self._mock_signal = cardSignal
+            sample = None
         if self._manager._simulation_mode and sample is not None:
             mockSignal = PointScanSignal(
                 sample, self._manager._mock_optics, signalDict,
@@ -1223,6 +1280,11 @@ class ScanWorker(Worker):
                     self.__logger.debug('Could not prebuild the mock sample', exc_info=True)
             if mockSignal.unlit:
                 self.__logger.warning(unlit_message(self._manager._mock_optics.excitation))
+            elif mockSignal.usable:
+                # A STED mock says what power and resolution its settings mean.
+                description = mockSignal.describe()
+                if description:
+                    self.__logger.info(description)
 
         # extract APD signals from signalDict
         self._seq_signal = None  # set only if ttlmultiplying AND this device found in signalDict
@@ -1426,8 +1488,12 @@ class ScanWorker(Worker):
         if self._manager._simulation_mode:
             # the simulated counter continues where the last fetch ended,
             # not where the worker has consumed to
-            data = self._simulatedInput(count, reader.fetched,
-                                        self.__dict__.get('_fetchedLast', 0))
+            pace = self.__dict__.setdefault('_simulatedPace', SimulatedPace())
+            data = pace.make(lambda: self._simulatedInput(
+                count, reader.fetched, self.__dict__.get('_fetchedLast', 0)), count)
+            # Handed out as the scan clock makes them, not as fast as made.
+            pace.hold(reader.fetched + int(count), self._manager._detection_samplerate,
+                      lambda: not getattr(self, 'scanning', True))
         else:
             data = self._manager._nidaqManager.readInputTask(
                 self._name, count,
@@ -1512,7 +1578,10 @@ class ScanWorker(Worker):
             # and adjustable only through a key named for the mock. A real
             # APD's only ceiling is the frame's dtype, applied where the frame
             # is assembled.
-            pixels = np.clip(pixels, 0, self._manager._mock_photon_count_max)
+            # A rate as well: the reference dwell's ceiling, for this dwell.
+            dwell_ratio = frac / max(1e-12, MOCK_REFERENCE_DWELL_S
+                                     * self._manager._detection_samplerate)
+            pixels = np.clip(pixels, 0, self._manager._mock_photon_count_max * max(1.0, dwell_ratio))
         return pixels
 
     def __plot_curves(self, plot, xvals, signal, style='k-'):
@@ -1694,19 +1763,25 @@ class ScanWorker(Worker):
         if datalen <= 0:
             return np.empty((0,), dtype=np.int64)
 
-        frac = max(1, int(self._frac_det_dwell))
-        mean_per_sample = max(0.0, self._manager._mock_photon_count_mean / frac)
-        max_per_sample = max(1, int(np.ceil(self._manager._mock_photon_count_max / frac)))
+        # A count rate: per detector sample, what the reference dwell's
+        # count spreads over its samples, whatever this scan's dwell.
+        reference = max(1e-12, MOCK_REFERENCE_DWELL_S * self._manager._detection_samplerate)
+        mean_per_sample = max(0.0, self._manager._mock_photon_count_mean / reference)
+        max_per_sample = max(1, int(np.ceil(self._manager._mock_photon_count_max / reference)))
         if self._mock_signal is not None:
             # Dark counts do not depend on the light. ``start``: the sample
             # this read begins at (the read-ahead fetches ahead of what the
             # worker has consumed), so the beam position matches the samples.
+            optics = self._manager._mock_optics
+            rate = self._manager._detection_samplerate
             mean_per_sample = (
                 mean_per_sample * self._mock_signal(
                     int(self._samples_read if start is None else start), datalen)
-                + self._manager._mock_optics.dark_count_rate
-                / self._manager._detection_samplerate
+                + optics.dark_count_rate / rate
             )
+            if optics.dead_time_s:
+                # A single-photon detector misses what arrives while it is dead.
+                mean_per_sample = dead_time(mean_per_sample * rate, optics.dead_time_s) / rate
         increments = self._rng.poisson(mean_per_sample, size=datalen).astype(np.int64)
         increments = np.clip(increments, 0, max_per_sample)
         base = self._last_value if base is None else base

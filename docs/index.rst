@@ -171,6 +171,7 @@ start-up, managers, signal buses, the recording path — see
     devices/rotators
     devices/stands
     devices/instruments
+    devices/micromanager
     devices/pulse_generators
     devices/scan_engines
     devices/step-engine-protocol
@@ -189,6 +190,7 @@ start-up, managers, signal buses, the recording path — see
     scan-lifecycle
     adding-device-support
     mock-infrastructure
+    virtual-microscope
     no-hardware-validation
     packaging
     agent-task-templates

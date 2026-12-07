@@ -108,23 +108,31 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 7, PM100 4, PAX1000 7), MockPAX plate1Rotator / plate2Rotator,
     # useMockOnFailure on Kinesis stage / rotator, Standa, ThorCam TSI,
     # Photometrics, Allied Vision and PiCam (reconnect 2.0 R-3), and the
+    # Hamamatsu's mockSample (the APD's was here already). 269: the Swabian
+    # detector's seven card properties (click/start/line_channel, *_trigger,
+    # trigger_levels) are retired -- the timeTagger block describes the card.
+    # 282 with the device-failure policy (fix/startup-device-failures), +13:
+    # the useMockOnFailure opt-ins of the rs232 stages and of the lasers and
+    # stages that are now absent rather than silently mocked on failure.
+    # 283 with feat/timetagger-usability: the Swabian detector's measurement
+    # (flim / counting); its photon_input takes over click_role's key,
+    # click_role becoming photon_input's older spelling (alias 10).
+    # 285 with feat/virtual-sample: the PMT's mockSample and the Hamamatsu's
+    # mockRandomSeed.
+    # 287 with feat/replay-settings: calibrationId on the NI-DAQ and AA AOTF
+    # lasers (the calibration store). 289: the Marzhauser stage's velocity
+    # and acceleration.
     # Hamamatsu's mockSample (the APD's was here already).
     # MoNaLISA reconstruction defaults belong to processing, not detector
-    # hardware schemas (main's PR #69 adds none here). 277: the Swabian
-    # detector's measurement (flim / counting); its photon_input takes over
-    # click_role's key, click_role becoming photon_input's older spelling.
-    # 270: the Swabian detector's seven card properties (click/start/line_channel,
-    # *_trigger, trigger_levels) are retired -- the timeTagger block describes
-    # the card.
     # hardware schemas (main's PR #69 adds none here).
     # 289 with main's device-failure policy (#96): its 13 new properties,
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
-    # 293 with the virtual sample: the PMT's mockSample and the Hamamatsu's
-    # mockRandomSeed. 287 on the Time Tagger usability branch (#100): the
-    # Swabian detector reads six fewer properties (the card's are retired).
-    assert report.keys == 287
+    # On dev, with main's Hamamatsu camera identity (#107): cameraModel and cameraSerialNumber.
+    # 293 with the virtual microscope: the AVManager's mockSample and
+    # mockRandomSeed (a mock camera images it).
+    assert report.keys == 293
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -144,14 +152,16 @@ def test_the_coverage_the_plan_is_built_on(report):
     # +9 Lifetime 2.0: the three Swabian role properties, background_rate_hz,
     # frame_role, live_fit_period_s, and the three channels, now optional;
     # 212 with main: the instrument managers' optional keys, the seven
-    # useMockOnFailure flags and the Hamamatsu's mockSample. 213: the Swabian
-    # detector's optional measurement.
-    # 206: the seven retired Swabian card properties.
+    # useMockOnFailure flags and the Hamamatsu's mockSample. 205: the seven
+    # retired Swabian card properties. 218: the device-failure policy's 13
+    # useMockOnFailure flags (all optional; required unchanged).
+    # 219: the Swabian detector's optional measurement.
+    # 221: the PMT's mockSample and the Hamamatsu's mockRandomSeed.
+    # 223: the two calibrationId. 225: Marzhauser velocity/acceleration.
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    # 230 with the virtual sample: the PMT's mockSample, the Hamamatsu's
-    # mockRandomSeed.
-    assert report.optional == 224
+    # 230: the AVManager's mockSample and mockRandomSeed.
+    assert report.optional == 230
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -167,10 +177,17 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 53: the three Swabian legacy channels are read with a None default.
     # 58 with main: PM100 and PAX1000 read wavelengthNm with .get() (None =
     # keep the instrument's own), MockPAX plate1Rotator / plate2Rotator, and
-    # the Hamamatsu's mockSample block (None = no synthetic sample).
-    # 60 with the virtual sample: the PMT's mockSample and the Hamamatsu's
+    # the Hamamatsu's mockSample block (None = no synthetic sample). 55: the
+    # three Swabian legacy channels are retired.
+    # 57 with feat/virtual-sample: the PMT's mockSample and the Hamamatsu's
     # mockRandomSeed.
-    assert report.none_default_only == 57
+    # 62 with feat/replay-settings: the two calibrationId, the NI-DAQ and AA
+    # AOTF lasers' calibCsvPath now read with .get(), and the step-board
+    # laser's calibCsvPath, read with .get() since it resolves through the
+    # shared calibration table on dev.
+    # 64: Marzhauser velocity/acceleration (absent = controller untouched).
+    # 66: the AVManager's mockSample and mockRandomSeed.
+    assert report.none_default_only == 66
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -191,13 +208,15 @@ def test_the_coverage_the_plan_is_built_on(report):
     # frame_role and live_fit_period_s have their own rows. 196 with main:
     # docs/devices/instruments.rst's 18 instrument keys, MockPAX's plate
     # rotators, the seven useMockOnFailure rows and the Hamamatsu's mockSample.
-    # 197: the Swabian detector's measurement row (photon_input has
+    # 189: the seven retired Swabian card-property rows are gone. 201 with the
+    # device-failure policy: its 12 useMockOnFailure rows in docs/devices.
+    # 202: the Swabian detector's measurement row (photon_input has
     # click_role's row, click_role being its older spelling).
-    # 190: the seven retired Swabian card-property rows are gone.
+    # 204: the PMT's mockSample row and the Hamamatsu's mockRandomSeed.
+    # 206: the two calibrationId rows. 208: Marzhauser velocity/acceleration.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
-    # 212 with the virtual sample: the PMT's mockSample row and the
-    # Hamamatsu's mockRandomSeed.
-    assert (report.docs_agree, report.docs_documented) == (206, 206)
+    # 212: the AVManager's mockSample and mockRandomSeed rows.
+    assert (report.docs_agree, report.docs_documented) == (212, 212)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -210,9 +229,10 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # device-reconnection rebase: Elliptec's address (int()) and port (str())
     # are coerced in code. 103 with Lifetime 2.0's typed Swabian reads. 126
     # with main: the 16 instrument keys read through float()/int()/str() and
-    # the seven useMockOnFailure reads through bool(). 127: the Swabian
-    # detector's measurement, read through str().
-    # 123: the retired Swabian card properties' float() and mapping reads.
+    # the seven useMockOnFailure reads through bool(). 122: the retired
+    # Swabian card properties' float() and mapping reads. 135 with the
+    # device-failure policy: its 13 useMockOnFailure reads through bool().
+    # 136: the Swabian detector's measurement, read through str().
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
     assert report.typed_by_code == 139
@@ -254,8 +274,12 @@ def test_aaaotf_guarded_reads_are_optional_and_nothing_is_constrained(extraction
     for key in ("calibCsvPath", "ttlToggling", "toggleTrueExternal"):
         assert props[key].required == ex.OPTIONAL, key
     # Base-class reads come first: LaserManager.hasProperty("calibCsvPath") is
-    # an inherited membership check; the manager's own read is the guarded one.
-    assert any(read.guard and read.guard.startswith("try/except") for read in props["calibCsvPath"].reads)
+    # an inherited membership check; the manager's own read is a .get() (it
+    # was a subscript inside try/except KeyError before the shared
+    # calibration loader).
+    assert any(read.guard == "in" for read in props["calibCsvPath"].reads)
+    assert any(read.guard == "get" for read in props["calibCsvPath"].reads)
+    assert props["calibrationId"].required == ex.OPTIONAL
     assert any(read.guard == "in" for read in props["ttlToggling"].reads)
     assert {k for k, p in props.items() if p.required == ex.REQUIRED} == {"channel", "rs232device"}
     assert props["rs232device"].ref_category == "rs232devices"

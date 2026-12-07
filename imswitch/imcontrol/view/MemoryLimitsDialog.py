@@ -1,6 +1,6 @@
 """Preferences > Memory limits…: the per-machine memory settings, edited in place.
 
-The four limits live in ``imcontrol_options.json`` (``Options.memory``)
+The limits live in ``imcontrol_options.json`` (``Options.memory``)
 because they describe the computer, not the microscope; see
 :mod:`imswitch.imcommon.model.memory_limits`. This dialog shows what is in
 force, lets it be changed, and hands the values to the controller, which
@@ -29,6 +29,10 @@ FIELDS = (
      'Results the workflow editor keeps between runs, so changing one step '
      're-runs only what follows it. Above it the least recently used results '
      'are dropped and recomputed when needed.'),
+    ('keptHistogramsMB', 'Kept FLIM histograms',
+     'The per-pixel TCSPC histograms the Lifetime panel keeps from its last '
+     'run when "Keep histograms" is ticked, all detectors together. A run '
+     'whose histograms would not fit is refused before it starts.'),
 )
 
 #: Largest value offered, in MiB (1 TiB).

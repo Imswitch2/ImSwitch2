@@ -77,6 +77,7 @@ from .time_resolved import (
     TimeResolvedScanWorkflow,
     TimeResolvedWorkflowParams,
     TimeResolvedWorkflowResult,
+    save_run_products,
 )
 from .tiling import TilingParams, TilingWorkflow
 from .z_stack import ZStackParams, ZStackWorkflow
@@ -141,6 +142,7 @@ __all__ = [
     "TimeResolvedScanProducts",
     "TimeResolvedWorkflowParams",
     "TimeResolvedWorkflowResult",
+    "save_run_products",
     "TilingParams",
     "TilingWorkflow",
     "TrigFacade",

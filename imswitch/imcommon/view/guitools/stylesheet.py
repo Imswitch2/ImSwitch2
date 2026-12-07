@@ -136,6 +136,10 @@ def getBaseStyleSheet():
     '''
     skin = Path(dirtools.DataFileDirs.Root) / 'midnight.qss'
     symbols = (skin.parent / 'icons').as_posix()
+    # Diagnostics: IMSWITCH_PLAIN_STYLE=1 leaves the skin out (the look of
+    # before it), to tell a slow or stuck restyle apart from other causes.
+    if os.environ.get('IMSWITCH_PLAIN_STYLE', '').strip() not in ('', '0'):
+        return baseStyleSheet
     return baseStyleSheet + skin.read_text(encoding='utf-8').replace('@symbols', symbols)
 
 

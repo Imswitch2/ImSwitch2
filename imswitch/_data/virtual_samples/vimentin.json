@@ -1,0 +1,48 @@
+{
+  "title": "Vimentin, antibody-labelled (STED)",
+  "description": "A polarized interphase fibroblast: long wavy vimentin filaments and loose bundles around the nucleus and at the rear, short squiggles in the leading lamella. One 2-D section through the nucleus.",
+  "source": "Procedural phantom, qualitatively guided by Terriac et al., Cells 6, 2 (2017), doi:10.3390/cells6010002 (three-colour STED of vimentin); Helfand et al., Mol. Biol. Cell 22, 1274 (2011), doi:10.1091/mbc.E10-08-0699; Goerlitz et al. (2014), a STED microscope for routine biomedical applications. No experimental pixels or traces were used.",
+  "fieldUm": [
+    44.4,
+    35.2
+  ],
+  "pixelSizeUm": 0.02,
+  "channels": [
+    {
+      "name": "vimentin",
+      "fluorophore": "ATTO647N",
+      "geometry": {
+        "file": "vimentin/centerlines.npz",
+        "kind": "filaments",
+        "shellRadiusUm": 0.015,
+        "labelsPerUm": 206.25,
+        "jitterUm": 0.003,
+        "brightnessShape": 2.0,
+        "seed": 66241
+      }
+    }
+  ],
+  "labels": {
+    "file": "vimentin/compartments.png",
+    "pixelSizeUm": 0.02,
+    "names": [
+      "none",
+      "cytoplasm",
+      "nucleus"
+    ]
+  },
+  "reference": {
+    "modality": "sted",
+    "psfFwhmNm": 82,
+    "pixelSizeUm": 0.02,
+    "apparentWidthNmQuartiles": [
+      84.7,
+      87.3,
+      91.0
+    ],
+    "lengthDensityPerUm": {
+      "within2umOfNucleus": 11.55,
+      "elsewhere": 6.98
+    }
+  }
+}

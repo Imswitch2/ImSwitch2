@@ -41,7 +41,7 @@ def test_only_the_viewer_is_in_the_centre():
 
 
 def test_workflow_panels_are_tabs_of_one_side_stack_with_recording_first():
-    workflow = ('Recording', 'Scan', 'Tiling', 'Watcher')
+    workflow = ('Recording', 'Scan', 'SmartPipeline', 'Tiling', 'Timelapse', 'Watcher')
     assert {PANELS[k].stack for k in workflow} == {'acquisition'}
     assert STACKS['acquisition'].zone in SIDE_COLUMNS
     ranks = [PANELS[k].tabRank for k in workflow]

@@ -1,7 +1,7 @@
 # Smart Microscopy Pipeline Designer
 
-Status: **Accepted 2026-11-02** — all five open decisions in §9 taken as proposed; Phase 0 in progress on `feat/workflow-model-open`.
-Branch: none yet. Related: `improcess-workflow-editor-2.md`,
+Status: **Accepted 2026-11-02; revised 2026-11-03 after an external review** (§11: execution and action contracts tightened, the coordinate contract pulled into the offline phase, v1 control flow made explicit). Phases 0 to 4 and the triggered-scan half of Phase 5 implemented on `smart-pipeline` (one branch, which also carries workflow schema 2); open: EtSTED parity on the engine behind its flag.
+Branch: `smart-pipeline`. Related: `improcess-workflow-editor-2.md`,
 `smart-microscopy-mode-switching.md`, `tiled-target-timelapse-smart-events.md`,
 `etsted-2-0.md`, `etmonalisa-2-0.md`, `scanner-calibration-widget.md`.
 
@@ -169,6 +169,67 @@ a `frame` tag and the source frame index), `value` (scalar with unit),
 - **Never per frame:** mode roles, laser power, reservations. Those are arm /
   action / stop events — the smart-mode plan's rule, kept.
 
+### 3.2a v1 control flow, as implemented in Phase 1
+
+The review (§11, finding 4) asked for the graph's semantics to be written
+down before anything moved. v1 is: **one source, a processing DAG, one
+sequential action chain, sinks anywhere.**
+
+- A tick runs the steps in file order. A step whose input is missing — a
+  gate upstream did not open, or the step that made it failed — is
+  *suppressed* for the tick; a processing failure is logged and the tick
+  goes on (overlays keep drawing). A gate always emits its `fired` event,
+  so a sink on it logs the "no" ticks too; an action wired to it is
+  suppressed on those ticks (an event that did not fire never starts an
+  action, whichever action it is).
+- The **action chain** is the action steps in file order. The first one whose
+  inputs are there starts and the tick ends; the pipeline is *busy* until its
+  completion settles, then the next action starts with the values the tick
+  had when the chain started (an action may read the `done` event of the
+  one before it), and so on. While busy, ticks still run their processing and
+  sinks, a `busy` gate closes, and an action that would start is counted as
+  *dropped-busy*. A failed, cancelled, timed-out or refused action **stops the
+  pipeline**: failure enters cleanup, never the next tick.
+- **Completion contract** (finding 2): a started action returns a completion
+  with `done` (outcome final: ok / failed / cancelled / timeout), `ended`
+  (nothing still executing on the hardware), `wait`, `abort()` (asks, and
+  says whether it can) and the run *epoch* it was started in. Stop aborts the
+  pending completion and drains, bounded by a cleanup budget; an action that
+  did not end is reported in the summary as `unfinished_action` (Phase 2
+  keeps its devices reserved, the control executor's quarantine). A completion
+  from an earlier arm is ignored. Per-step `timeout_s` is a timeout: a timer
+  wakes the run at the deadline (it does not wait for the next frame), aborts
+  the action once and stops the run; a completion that settles after the
+  deadline is a timeout too, and starts nothing after it.
+- **Freshness** (finding 6): a `Frame` envelope carries the detector, a
+  sequence number, a timestamp, the exposure and the pixel grid
+  (`FrameIdentity`: shape, binning, ROI offset, axis order). Ingress is a
+  one-slot *coalescing inbox* — latest wins, duplicates and late sequences
+  refused, a maximum age, drops counted — that the producer never blocks on
+  and never runs a step in. After a chain completes, frames with a sequence
+  not above the last one seen are stale and dropped. A frame whose grid
+  differs from the one the pipeline was armed on stops the pipeline.
+- **Run modes** (finding 5), one effects table (`MODE_EFFECTS`): *Visualize*
+  never dispatches (actions logged as skipped, the chain continues at once),
+  applies no roles, reserves nothing; *Validate* checks every action — its
+  catalogue entry, parameters, the coordinate contract — and logs it as
+  "would …", dispatching nothing; *Experiment* dispatches. In Experiment a pipeline
+  with hardware actions must name its `scouting` and `idle` roles or it
+  does not arm (Validate applies no role, so it needs none). The generic `call-api` action is **dropped from
+  v1**; `run-script` needs an explicit resource and lifecycle contract before
+  it exists.
+- **Clock and state** (finding 7): gates keep their clocks on the engine's
+  injectable clock; arming resets every step's state, the gate counters and
+  the chain; a replay source stamps `t = index × interval`, so a replay is
+  deterministic and the ImProcess editor's cached partial runs are not what a
+  pipeline replay is. An empty set of points is a normal tick.
+- **Run-wide limits** (review of 2026-12-06, feature request): the pipeline
+  settings' `max_run_s` and `max_actions`, off at 0, end a run gracefully
+  (the action in flight completes, nothing further starts — the common
+  Stop's first stage) with a `limit-reached` event and
+  `RunSummary.terminated`; the time limit has its own timer, so it does not
+  wait for a frame.
+
 ### 3.3 Offline first
 
 Because `source: replay` is an ImProcess `Source`, a pipeline opens in the
@@ -204,7 +265,18 @@ inputs. Everything in this list exists today; nothing new on the hardware side.
 
 ## 5. The transform slot
 
-Defined here, implemented by you. A protocol in `imcommon`:
+Defined here, implemented by you. **The coordinate contract landed in Phase 1
+(finding 3)**, not Phase 4: `imcommon.model.smartpipeline.frames` has the
+frame tags (`detector:Camera`, `stage:XYStage`, `scanner:galvo`), the
+`FrameIdentity` that makes a detector tag a coordinate system (shape,
+binning, offset, axis order), and `check_points` — the check every action
+runs at dispatch, on Python-produced values too: coordinates present, 2 or 3
+columns, finite, the frame tag *exactly* the one the action takes, bounds
+when known, the grid the one armed on. `transforms.py` has the protocol,
+`identity` and `scale-flip` (pixel size, origin, swap, invert, offset, and a
+`relative` flag that makes the result a displacement rather than a
+position); the EtSTED polynomial wrapper and calibration files remain Phase
+4. The protocol as planned:
 
 ```python
 class CoordinateTransform(Protocol):
@@ -295,13 +367,13 @@ without a `scouting`/`idle` pair it arms only in Visualize.
 
 | Phase | Deliverable | Where | Done when |
 |---|---|---|---|
-| **0 — Open the workflow model** | step-type registry instead of `_STEP_TYPES`; kinds `points` / `value` / `event`; Python step emits them + `state`; `threshold`, `regionprops`, `pick` processors | ImProcess | an ImProcess workflow thresholds a recording and shows a points table; existing workflow files load unchanged |
-| **1 — Document + engine, offline** | `SmartPipelineDocument`, `Engine` with mock ports, replay source, gates, event log, run modes; tests on a mock recording | imcommon / imcontrol model | a pipeline replays a recording and logs "would move to (x, y)" per detected event |
-| **2 — Live run in ImControl** | live source (lease + bounded queue + worker), `ActionCatalog` over the API, reservation/preflight/roles, `SmartPipeline` panel (Choose / Arm / Stop / mode / status / log) | imcontrol | on `example_mock.json`: threshold → centroid → `setPositioner` moves the mock stage; Stop and app close leave hardware idle |
-| **E — Editor to imcommon** | the split in §6; ImProcess re-exports; no behaviour change | imcommon / ImProcess | every ImProcess workflow-editor test passes unchanged against the new paths; `imswitch.improcess` is not imported by `imcommon` |
-| **3 — Designer** | editor opened from the panel with the pipeline catalog and host; overlay sink on the live view; recipes "threshold → move", "Et-style triggered scan" | shared / imcontrol | design, dry-run on a recording, arm live, without leaving the GUI |
-| **4 — Transform slot** | protocol, `identity`, `scale-flip`, Et polynomial wrapper, frame-tag validation, calibration files | imcommon / imcontrol | a pipeline with a camera→stage transform arms; one without is refused with the reason |
-| **5 — Et on the engine** | EtSTED recipe = source → Et-function adapter → polynomial → busy gate → `run-scan` with roles; behind a rollout flag like `smartMicroscopyModeSwitchingEnabled` | imcontrol | EtSTED's Validate mode produces the same event log as the legacy controller on the same recording; rig validation pending |
+| **0 — Open the workflow model** (implemented 2026-11-02, `feat/workflow-model-open` 067889bc) | step-type registry instead of `_STEP_TYPES`; kinds `points` / `value` / `event`; Python step emits them + `state`; `threshold`, `regionprops`, `pick` processors | ImProcess | an ImProcess workflow thresholds a recording and shows a points table; existing workflow files load unchanged |
+| **1 — Document + engine, offline** (implemented 2026-11-03, `feat/smart-pipeline-phase1`) | `imcommon.model.smartpipeline` (step kinds `live`/`transform`/`gate`/`action`/`sink` in the registry, `SmartPipelineDocument`, `validate_pipeline`, frames and the coordinate contract, `identity`/`scale-flip`, `ActionSpec`/`ActionCatalog`); `imcontrol.model.smartpipeline` (`Engine`, ports, `CoalescingInbox`, `SimpleCompletion`, `EventLog`, mocks); `improcess.workflows.smartpipeline` (`ProcessorStepRunner`, `RecordingFrameSource`) | imcommon / imcontrol model / improcess | `test_smartpipeline_replay.py`: a recording replays through threshold → regionprops → pick → gate → scale-flip → `move-to` and logs "would move-to XYStage to (y, x)" per detected cell; Experiment mode moves the mock stage |
+| **2 — Live run in ImControl** (implemented 2026-11-03, `smart-pipeline`) | `model/smartpipeline/live_source.py` (`LiveFrameSource`: the `EVENT_STREAM` lease, the envelope with the detector's grid -- read at each delivery -- and exposure, duplicate frames recognised -- by the detector's frame id where the delivered array carries one (`frame_id`), else by a full pixel comparison with the last delivered frame --, `CoalescingInbox` to the worker), `live_actions.py` (**owner-aware adapters**, finding 1: `move-to` drives one positioner axis per coordinate column with the pipeline's reservation token on `setPosition(..., owner=)`, through the control executor with a deadline — a stage that does not return is quarantined and stays reserved; `snap` through the Recording panel, marshalled, of exactly the detector the step names (not the panel's selection; refused at arm without one, failed when it gave no frame); `log`), `catalog.py` (the v1 specs, shared with the mock), `run.py` (`PipelineRun`: arm = check, reserve, `scouting`, lease; one worker; stop = idle, release all but quarantined, lease), the `SmartPipeline` panel (Choose / Reload / mode / Arm / Stop / status with ticks and drops / event log / Save log). Processing steps reach ImProcess's processors by a lazy import when that module is loaded. Shipped: `smart_pipelines/threshold_move_demo.json` and `calibrations/camera_to_mock_xy.json` for `example_no_hardware.json` (its `example_mock.json` stage cannot move: an `MHXYStageManager` without a port) | imcontrol | `test_smartpipeline_live.py`: a frame through the lease → threshold-like detection → `move-to` moves the mock stages with the token; a device another owner holds refuses the arm; a missing setup mode releases what was reserved; a quarantined stage stays reserved until it returns; stop is idempotent from any thread. **Deferred to Phase 3+:** the mode service's hazard `preflight` for the pipeline's roles (the service maps `(workflow, role)` through `setupInfo`, the pipeline maps roles itself; the run applies the mode by name and refuses a missing one), a time-based fresh-exposure boundary after a move (the detector poll carries no sequence or timestamp; v1 is sequence-based), forms generated from the catalogue, actions for scans, recording and autofocus (each needs its own completion adapter: `ScanRunHandle` cannot cancel, `autoFocus` returns `None`). |
+| **E — Editor to imcommon** (implemented 2026-11-02, `feat/workflow-editor-imcommon`, stacked on Phase 0) | the split in §6; ImProcess re-exports; no behaviour change | imcommon / ImProcess | every ImProcess workflow-editor test passes unchanged against the new paths; `imswitch.improcess` is not imported by `imcommon` |
+| **3 — Designer** (implemented 2026-11-03, `smart-pipeline`) | **Step descriptors** (finding 7): `Catalog.steps` holds a `StepDescriptor` per registered kind (name, the step's own fields as `ParamField`s, its params — static or `fields_for(step)` —, arity, accepted kinds, ports, `make`), and the editor's document, nodes, session, palette, inspector, quick-add and connect rules consult it wherever they dispatched on the five classes; `document.set_attribute` edits a step's own fields with the step's own checks (a gate's params follow its rule). `imcommon.model.smartpipeline.descriptors.pipeline_descriptors(detectors, transforms, actions)` describes the five pipeline kinds with the setup's choices in the forms; `recipes.threshold_move_recipe`. `imcontrol.model.smartpipeline.designer.pipeline_catalog` = ImProcess's processor catalogue (lazy, when loaded) + the descriptors + the recipes; the panel's **Design…** opens the editor on the chosen file with it and follows the file the designer saves. The static checks gained the frame-tag rule: the points' declared frame (a `frame` parameter) must name the source detector and be what the transform reads. The ImProcess editor is unchanged (its catalogue has no descriptors). **Not in this phase:** the overlay sink on the live view (Phase 4, with the detector's real `FrameIdentity`), the "Et-style triggered scan" recipe (needs the scan action adapter), and running a pipeline from the designer (Run says to arm from the panel; an offline replay inside the designer is a later refinement). | shared / imcontrol | `test_smartpipeline_designer.py` (the document on descriptor kinds) and the panel test: Design… opens the editor on the pipeline with the setup's detectors, calibrations and actions in its forms, the recipe builds for them, a save under a new name is picked up by the panel; every ImProcess editor test unchanged |
+| **4 — Transform slot** (implemented 2026-11-03, `smart-pipeline`) | `Polynomial3` in `imcommon.model.smartpipeline.transforms`: EtSTED's third-order polynomial with the setup's swap/invert flags, checked against `EtSTEDTransformService` in a test; every transform may carry `calibrated_on` (the `FrameIdentity` it was calibrated on). `imcontrol.model.smartpipeline.calibrations`: the folder `<ImSwitchConfig>/calibrations/*.json` as a registry (`load_calibrations`), `save_calibration`, `et_polynomial` (an Et coefficient file + the flags → a `polynomial3`), `identity_problems`. The Et calibration procedure saves its result as a pipeline calibration too (`etsted_<timestamp>.json`, `detector:<fast detector>` → `scanner:etSTED`). `PipelineRun.arm` compares the grid the live source delivers (shape, binning, ROI offset from the detector manager) with every used transform's `calibrated_on` and refuses the arm naming the difference. The **overlay sink** draws points in the detector's frame on the live view (a scatter visual the panel adds while a pipeline runs). | imcommon / imcontrol | `test_smartpipeline_calibrations.py`: a calibration made on another binning refuses the arm and releases what was reserved; an Et coefficient file transforms like the service; the panel test sees the overlay added and removed. **Still open:** a transform's `calibrated_on` is only recorded when the calibration procedure knows the grid (the Et hook does not yet; `scale-flip` files are written by hand); "save as calibration" for the click-calibration of other modalities. |
+| **5 — Et on the engine** (triggered scans implemented 2026-11-03, `smart-pipeline`; parity open) | **Done:** the `run-scan` action (`RunScanAdapter`: the Scan panel's SimplePointScan plan set from code — `applyOverviewPlan` / `applyAcquisitionPlan` — then `scanWorkflow.run_scan_prepared` with its exact completion; abort through `abort_scan_from`; no reservation, since scans admit the waveform output themselves), a **scan-driven live source** (an APD: no lease, the partial frames of a scan in progress are not ticks, the frame is captured after the scan completed with the scan's geometry), the `scan-geometry` transform (pixels → scanner µm from the frame's own geometry, no calibration numbers), `on_arm` actions (an overview scan before any frame), the chain starting at whichever action the tick has inputs for, and inverted condition gates — enough for *overview → segment → fine scan at the cell → overview* (`smart_pipelines/apd_scan_cells_demo.json` on `galvo_apd_simple_mock_scan_setup.json`). Laser powers per scan: only which lasers fire (the mock lasers are binary and the mock APD ignores them; per-channel AO power is a plan field the action does not expose yet). **Open:** the Et-function adapter and EtSTED's event-log parity behind `smartMicroscopyModeSwitchingEnabled`; rig validation. | imcontrol | `test_smartpipeline_scan.py`: the chain order overview → fine → overview on a mock recording with scan geometry; the adapter against fakes of the panel and the service |
 
 Phases 0, 1 and E are independent of each other; 3 needs all three.
 EtSnouty's duplicated loop and the positioner-moved signal are noted, not in
@@ -321,7 +393,18 @@ scope.
    target frames match (convenient)? Proposed: strict, with `identity` one
    click away.
 5. **Decided: run EtSTED on the engine behind the flag.** Scope of Phase 5: recipe only, or actually run EtSTED on the engine behind
-   the flag.
+   the flag. The review suggests keeping the recipe/parity work apart from
+   enabling the engine on a rig: two steps inside Phase 5.
+6. **Decided (review): hand-written action adapters, generated forms.** The
+   catalogue's *forms* come from the `@APIExport` signatures; the *execution*
+   of each action is a curated adapter with an explicit resource and
+   lifecycle contract (3.2a). No generic `call-api` in v1.
+7. **Kept strict after the review.** The reviewer favours an implicit
+   identity when the complete coordinate frames match; the frames now *are*
+   complete (tag plus `FrameIdentity`), so the engine could allow it. Kept
+   strict for v1: a `transform` step is the one place a reader of a pipeline
+   sees that a coordinate changes hands. Revisit when the designer (Phase 3)
+   can add the identity step itself.
 
 ## 10. Main risks
 
@@ -335,3 +418,37 @@ scope.
   that drifts. Hence Phase 0 opens the *existing* model instead of copying it.
 - **Safety of generated actions.** Allow-list plus hardware-critical flags plus
   Validate mode; still, the first rig run of any new pipeline is Validate.
+
+## 11. Review record
+
+External review of the accepted plan, 2026-11-03 (seven findings, in the
+reviewer's priority order), and what Phase 1 did about each:
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Reservations would block the pipeline's own actions: `setPositioner` reaches the manager without a token, `reserve()` takes waveform outputs by default, scan admission carries no token | Phase 2's scope is now *owner-aware action adapters* (phase table), designed before the catalogue is generated; each adapter carries the reservation and declares what it reserves. Nothing in Phase 1 calls hardware. |
+| 2 | Completion, cancellation and hardware stopping are different contracts; `autoFocus` returns `None`, `ScanRunHandle` cannot cancel | The completion contract in 3.2a: `done`, `ended`, `abort()`, timeout, epoch; stop drains bounded and reports an action that did not end. Tested with a completion that is cancelled but not ended. |
+| 3 | Coordinate validation must precede the first live movement; `detector:Camera` is not a coordinate identity; displacement vs. position | Frames and `check_points` in Phase 1 (§5); `FrameIdentity` on every frame, refused at tick when it changes; `scale-flip` has `relative`; every dispatch checks Python-produced values too. Phase 2 moves nothing that did not pass through this. |
+| 4 | Control-flow semantics undefined | 3.2a: one source, a DAG, one sequential action chain; suppression; failure enters cleanup; the engine owns the loop. |
+| 5 | Validate mode and unrestricted actions weaken the guarantees; `applyRole` changes hardware; `call-api` and `run-script` have unknown resource use | `MODE_EFFECTS` table; Validate applies no roles and dispatches nothing; `call-api` dropped from v1; `run-script` deferred until it has a contract (decision 6). |
+| 6 | The frame queue needs a freshness contract; `sigUpdateImage` has no sequence or exposure; `grab_fresh_frame` is not unconditional | `Frame` envelope and `CoalescingInbox` in Phase 1 (duplicates, late sequences, max age, replaced frames all counted); stale-after-chain rule. Phase 2 stamps sequence and exposure at the lease and refines the boundary with the completion time. |
+| 7 | Editor reuse needs step descriptors; replay needs a clock and a reset policy; empty point sets were refused | Step kinds declare `ports` and `declared_kind(kinds)` and the schema's `declared_kinds` asks them (the inspector's class dispatch is Phase 3's descriptor work); the engine clock is injectable, arm resets, the replay source stamps simulated time; `PointsResult` accepts an empty set and `regionprops`/`pick` return one. |
+
+The reviewer's preferences on the open decisions are in §9 (6 and 7).
+
+Second external review, 2026-12-06 (against `smart-pipeline` @ dfe20a25;
+all seven re-verified on `dev` and fixed there):
+
+| # | Finding | Resolution |
+| --- | --- | --- |
+| 1 | Stop could be acknowledged before a scan was submitted | `run-scan` decides a stop and a scan's admission under one lock: a stop before admission submits nothing; a stop during the submission is "not ended" until the admitted scan is aborted by its token. |
+| 2 | A snap wired to a gate's `fired` port triggered on `False` | An action whose input is an event that did not fire is suppressed (every action); the live backend refuses such a request. |
+| 3 | Live action deadlines could expire silently | A timer wakes the engine at `timeout_s`; a completion after the deadline is a timeout and starts nothing. |
+| 4 | A camera ROI change could bypass the grid guard | The camera grid is read at each delivery (and at a post-scan capture), so the first changed frame stops the run before any action. |
+| 5 | The duplicate filter could discard a real event | A detector frame id decides where the array carries one (`frame_id`); else a full pixel comparison (1-4 ms on 2048 x 2048). |
+| 6 | A scan could succeed without its feedback frame | The capture is required for a scan-driven source: three tries, then the action fails; optional for a camera source. |
+| 7 | Snap could record a different detector than the log named | The Recording controller's snap takes the pipeline's detector; the result names what was recorded; absent or frameless fails. |
+
+The review's feature request is in 3.2a (*run-wide limits*); a per-channel
+illumination budget is not implemented.
+

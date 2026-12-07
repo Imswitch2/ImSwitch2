@@ -286,11 +286,22 @@ Examples and template
   separately). It is a rewrite rather than an extraction and declares no
   aliases, so a setup naming ``TISManager`` keeps loading the in-tree manager,
   which uses the older IC Imaging Control 3 library (see :doc:`detectors`).
+* **Micro-Manager bridge** — ``examples/plugins/imswitch-device-micromanager/``
+  makes any Micro-Manager device adapter usable through one shared MMCore hub
+  (``micromanager.core``): a camera, stage, light and flip mirror
+  (``micromanager.camera``, ``.stage``, ``.light``, ``.flip-mirror``; the flip
+  mirror is an N-position switch, so filter wheels, turrets and light paths are
+  covered), plus a converter from a Micro-Manager ``.cfg`` to a setup file. It
+  needs Python 3.11 or newer and runs on the real MMCore with the
+  pip-installable demo adapters; it has not run on a rig yet. See
+  :doc:`micromanager`.
+
+  A camera that cannot be opened at start-up (unplugged, held by another program, IC4 or its GenTL producer missing) does not stop ImSwitch2: the detector starts on a mock camera and says so. The start-up report, the hardware notice and Hardware status list it as failed, with the driver's message and the serial that was asked for. Once the camera is available, press **Reconnect** for it in Hardware status; ImSwitch2 stops its acquisition, reopens the camera in place and restores its exposure, gain, trigger mode and region, leaving acquisition stopped. A camera that disappears while running (USB unplugged) is reported as lost in the same way and is not replaced by the mock until Reconnect is pressed. A setup that names a ``MOCK_`` serial uses the mock on purpose and reports no error.
 
   A camera that cannot be opened at start-up (unplugged, held by another program, IC4 or its GenTL producer missing) does not stop ImSwitch2: the detector starts on a mock camera and says so. The start-up report, the hardware notice and Hardware status list it as failed, with the driver's message and the serial that was asked for. Once the camera is available, press **Reconnect** for it in Hardware status; ImSwitch2 stops its acquisition, reopens the camera in place and restores its exposure, gain, trigger mode and region, leaving acquisition stopped. A camera that disappears while running (USB unplugged) is reported as lost in the same way and is not replaced by the mock until Reconnect is pressed. A setup that names a ``MOCK_`` serial uses the mock on purpose and reports no error.
 
 These are verified to be discovered and loaded by the registry with no changes
-to the ImSwitch2 core.  None of the three is published on PyPI: install one
+to the ImSwitch2 core.  None of the four is published on PyPI: install one
 from a source checkout, for example
 ``pip install "./examples/plugins/imswitch-device-tis[hardware]"``.  The error
 for a setup that names one of their managers says so and gives that command.

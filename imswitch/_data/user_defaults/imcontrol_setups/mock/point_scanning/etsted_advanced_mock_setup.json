@@ -1,0 +1,218 @@
+{
+ "__comment__": "Hardware-free etSTED: a widefield arm and a STED arm on ONE virtual specimen, on a SIMULATED NI-DAQ with the ADVANCED scan panel (galvo scan designer). The specimen (virtual_samples/vimentin_beads.json) is the ATTO 647N vimentin cell with 100 nm multicolour beads around it. Widefield arm: the Camera (mock Hamamatsu, 512x512 px of 0.05 um, free-running) images it lit by 488 (EXC): only the beads show (ATTO 647N barely absorbs at 488 nm) -- plus a transient Gaussian spot about every 50th frame, somewhere in the field (mockSample.events), the activity to trigger on. The camera is mounted slightly rotated (1.5 deg) and shifted (0.6, -0.4 um) against the scan, as a real one is. STED arm: the APD scans the same specimen with 640 (EXC) and the 775 (STED) donut (virtual STED, pySTED's physics; simulated power calibrations sim-640exc/775sted, 20 uW and 350 mW at full range): vimentin and the beads. Workflow: image the beads on both (Camera at 488, a confocal scan at 640), register them in the Transform Calibration panel (Beads) to get cam_to_scan; then trigger on the camera's spots (EtSTED panel, or the Smart Pipeline etsted_cell_events.json) and STED a close-up where a spot falls on the cell the confocal segmented. Galvo range +-25 um (+-10 V at 2.5 um/V): the Scan panel opens with a 40 x 40 um overview of the whole cell (scan.defaultScan), and covers the camera's 25.6 um field.",
+ "detectors": {
+  "Camera": {
+   "analogChannel": null,
+   "digitalLine": null,
+   "managerName": "HamamatsuManager",
+   "managerProperties": {
+    "cameraListIndex": "mock-512",
+    "cameraPixelSizeUm": 0.05,
+    "hamamatsu": {
+     "exposure_time": 0.02,
+     "trigger_source": 1,
+     "subarray_hpos": 0,
+     "subarray_vpos": 0,
+     "subarray_hsize": 512,
+     "subarray_vsize": 512,
+     "image_width": 512,
+     "image_height": 512
+    },
+    "mockSample": {
+     "image": "vimentin_beads",
+     "modality": "widefield",
+     "excitation": [
+      "488 (EXC)"
+     ],
+     "detectionBandNm": [
+      500,
+      550
+     ],
+     "peakCounts": 3000,
+     "fieldRotationDeg": 1.5,
+     "fieldOffsetUm": [
+      0.6,
+      -0.4
+     ],
+     "events": {
+      "everyFrames": 50,
+      "sigmaUm": 0.4,
+      "brightness": 1.5,
+      "durationFrames": 6,
+      "seed": 3
+     }
+    },
+    "mockRandomSeed": 1
+   },
+   "forAcquisition": true,
+   "forFocusLock": false
+  },
+  "APD": {
+   "managerName": "APDManager",
+   "managerProperties": {
+    "ctrInputLine": "Dev1/ctr0",
+    "terminal": "PFI0",
+    "displayRotation": "0",
+    "displayFlipX": "False",
+    "displayFlipY": "False",
+    "mockSample": {
+     "axes": {
+      "X": 2.5,
+      "Y": 2.5
+     },
+     "image": "vimentin_beads",
+     "modality": "sted",
+     "excitation": [
+      "640 (EXC)"
+     ],
+     "depletion": [
+      "775 (STED)"
+     ],
+     "darkCountRate": 250
+    }
+   },
+   "analogChannel": null,
+   "digitalLine": null,
+   "forAcquisition": true,
+   "forFocusLock": false
+  }
+ },
+ "lasers": {
+  "488 (EXC)": {
+   "analogChannel": "Dev1/ao3",
+   "digitalLine": "Dev1/port0/line1",
+   "managerName": "NidaqLaserManager",
+   "managerProperties": {},
+   "wavelength": 488,
+   "valueRangeMin": 0,
+   "valueRangeMax": 10
+  },
+  "640 (EXC)": {
+   "analogChannel": "Dev1/ao4",
+   "digitalLine": "Dev1/port0/line2",
+   "managerName": "NidaqLaserManager",
+   "managerProperties": {
+    "calibrationId": "sim-640exc-sted-demo"
+   },
+   "wavelength": 640,
+   "valueRangeMin": 0,
+   "valueRangeMax": 5
+  },
+  "775 (STED)": {
+   "analogChannel": "Dev1/ao5",
+   "digitalLine": "Dev1/port0/line3",
+   "managerName": "NidaqLaserManager",
+   "managerProperties": {
+    "calibrationId": "sim-775sted-sted-demo"
+   },
+   "wavelength": 775,
+   "valueRangeMin": 0,
+   "valueRangeMax": 5
+  }
+ },
+ "positioners": {
+  "X": {
+   "analogChannel": "Dev1/ao0",
+   "digitalLine": null,
+   "managerName": "NidaqPositionerManager",
+   "managerProperties": {
+    "conversionFactor": 2.5,
+    "minVolt": -10,
+    "maxVolt": 10,
+    "vel_max": 0.1,
+    "acc_max": 0.0001
+   },
+   "axes": [
+    "X"
+   ],
+   "forScanning": true,
+   "forPositioning": true
+  },
+  "Y": {
+   "analogChannel": "Dev1/ao1",
+   "digitalLine": null,
+   "managerName": "NidaqPositionerManager",
+   "managerProperties": {
+    "conversionFactor": 2.5,
+    "minVolt": -10,
+    "maxVolt": 10,
+    "vel_max": 0.1,
+    "acc_max": 0.0001
+   },
+   "axes": [
+    "Y"
+   ],
+   "forScanning": true,
+   "forPositioning": true
+  },
+  "Z": {
+   "analogChannel": "Dev1/ao2",
+   "digitalLine": null,
+   "managerName": "NidaqPositionerManager",
+   "managerProperties": {
+    "conversionFactor": 1.0,
+    "minVolt": 0,
+    "maxVolt": 10,
+    "vel_max": 1000.0,
+    "acc_max": 1000.0,
+    "smoothScan": false
+   },
+   "axes": [
+    "Z"
+   ],
+   "forScanning": true,
+   "forPositioning": true
+  }
+ },
+ "scan": {
+  "scanWidgetType": "Advanced",
+  "scanDesigner": "GalvoScanDesigner",
+  "scanDesignerParams": {},
+  "TTLCycleDesigner": "AdvancedScanTTLCycleDesigner",
+  "TTLCycleDesignerParams": {},
+  "sampleRate": 100000,
+  "maxScanTimeMin": 0,
+  "lineClockLine": null,
+  "frameStartClockLine": null,
+  "frameEndClockLine": null,
+  "defaultScan": "etsted_demo_overview.json"
+ },
+ "nidaq": {
+  "timerCounterChannel": null,
+  "startTrigger": false,
+  "simulation": true
+ },
+ "etSTED": {
+  "swapXY": false,
+  "invertX": false,
+  "invertY": false
+ },
+ "availableWidgets": [
+  "Settings",
+  "View",
+  "Recording",
+  "Image",
+  "Laser",
+  "Scan",
+  "EtSTED",
+  "TransformCalibration",
+  "SmartPipeline"
+ ],
+ "processing": {
+  "graphPanel": false,
+  "profilePanel": false,
+  "frcPanel": false,
+  "projectionPanel": false,
+  "roiStatsPanel": false,
+  "roiManagerPanel": false,
+  "segmentationPanel": false,
+  "psfResolutionPanel": false,
+  "colocalizationPanel": false,
+  "multicolorPanel": false,
+  "reconstructors": [
+   "monalisa",
+   "view-only"
+  ],
+  "processors": []
+ }
+}

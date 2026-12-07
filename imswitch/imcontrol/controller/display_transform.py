@@ -162,3 +162,62 @@ def display_to_raw_point(
     for h, w in reversed(shapes):
         r, c = c, w - 1 - r
     return r, c
+
+
+class TransformedVolume:
+    """A detector's N-D frame with its display transform applied, updated
+    plane by plane while a scan fills it.
+
+    :func:`apply_display_transform` copies the whole frame (the rotated or
+    flipped view made contiguous). A point-scan stack is published every
+    line, so for a detector with a display rotation or flip that was a copy
+    of the whole volume per line. Here the transformed volume is kept, and a
+    frame of the same buffer, shape, dtype and transform only transforms the
+    planes the scan wrote since the previous frame: from the plane of the
+    previous frame (it may have been finished since) to the frame's
+    ``plane``. Anything else -- another buffer, a new shape, the scan going
+    back to an earlier plane, no plane -- transforms the whole frame once
+    and starts over. 2-D frames and the identity transform pass straight to
+    :func:`apply_display_transform`, as before.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._key = None
+        self._buffer = None
+        self._scale = None
+        self._lastFlat = None
+
+    @staticmethod
+    def _keyOf(image, transform):
+        interface = image.__array_interface__
+        return (interface['data'][0], image.shape, image.strides,
+                image.dtype.str, transform)
+
+    def apply(self, image, scale, transform, plane):
+        image = np.asarray(image)
+        if transform.is_identity or image.ndim <= 2:
+            self.reset()
+            return apply_display_transform(image, scale, transform)
+        lead = image.shape[:-2]
+        key = self._keyOf(image, transform)
+        flat = None
+        if plane is not None and len(plane) == len(lead):
+            try:
+                flat = int(np.ravel_multi_index(tuple(int(v) for v in plane), lead))
+            except ValueError:
+                flat = None
+        if (key != self._key or self._buffer is None or flat is None
+                or self._lastFlat is None or flat < self._lastFlat):
+            self._buffer, self._scale = apply_display_transform(image, scale, transform)
+            self._key = key if flat is not None else None
+            self._lastFlat = flat
+            return self._buffer, self._scale
+        for index in range(self._lastFlat, flat + 1):
+            planeIndex = np.unravel_index(index, lead)
+            self._buffer[planeIndex] = apply_display_transform(
+                image[planeIndex], None, transform)[0]
+        self._lastFlat = flat
+        return self._buffer, self._scale

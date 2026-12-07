@@ -1,20 +1,20 @@
 {
   "coverage": {
     "alias_spellings": 10,
-    "constrained": 55,
-    "docs_agree": 209,
-    "docs_documented": 209,
-    "keys": 290,
+    "constrained": 56,
+    "docs_agree": 215,
+    "docs_documented": 215,
+    "keys": 296,
     "managers": 72,
-    "none_default_only": 58,
+    "none_default_only": 67,
     "none_only": 16,
-    "optional": 227,
+    "optional": 233,
     "reads_any": 68,
     "refs": 15,
     "required": 63,
     "typed_by_code": 140,
-    "typed_with_docs": 234,
-    "typed_with_examples": 180,
+    "typed_with_docs": 240,
+    "typed_with_examples": 183,
     "uncertain": 0,
     "unresolved_reads": 0,
     "with_keys": 68,
@@ -87,7 +87,7 @@
         "LaserManager"
       ],
       "overridden": true,
-      "properties": 8,
+      "properties": 9,
       "required": 2
     },
     "APDManager": {
@@ -107,7 +107,7 @@
         "DetectorManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 6,
       "required": 2
     },
     "BSC203StageManager": {
@@ -391,7 +391,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 2,
+      "properties": 4,
       "required": 0
     },
     "MPBLaserManager": {
@@ -441,7 +441,7 @@
         "LaserManager"
       ],
       "overridden": false,
-      "properties": 1,
+      "properties": 2,
       "required": 0
     },
     "NidaqPositionerManager": {
