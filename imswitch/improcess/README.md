@@ -11,9 +11,7 @@ Controllers never import a plugin directly — they look it up by id. This
 document describes the contracts you implement to add a plugin and the data
 flow that connects them.
 
-> For a critical review of the module (debt, duplication, roadmap), see
-> [`IMPROCESS_REVIEW.md`](IMPROCESS_REVIEW.md). This README is the
-> "how it works / how to extend it" companion to that review.
+> This README is the "how it works / how to extend it" guide for the module.
 
 ---
 
@@ -249,7 +247,7 @@ now; entry-point discovery is a future item):
 - Processors — [`processors/__init__.py`](processors/__init__.py)
   `_AVAILABLE_PROCESSOR_CLASSES`:
   `colocalization`, `drift-correct`, `frc`, `multicolor-apply`,
-  `multicolor-registration`, `denoise`, `projection`, `psf-resolution`,
+  `multicolor-registration`, `denoise`, `projection`, `psf-resolution`, `psf-bead-select`,
   `segmentation`.
 
 `register_default_reconstructors(registry, filter_ids)` and

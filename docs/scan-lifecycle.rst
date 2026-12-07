@@ -14,8 +14,8 @@ Two layers are described here, and they answer different questions:
   *may this scan start*, *which detectors belong to it*, and *when may it be
   released* — the detector-acquisition-lease model.
 
-Design records for the lease work live in
-``docs/design/plans/detector-acquisition-selection.md``.
+The lease design record (review rounds, acceptance gate) is retired; see git
+history for ``detector-acquisition-selection.md``.
 
 
 Why this exists
@@ -118,16 +118,14 @@ attribute read).
 Metadata resolution order
 -------------------------
 
-``getDimsScan()``, ``getScanStepSizes()``, ``getNumLineSteps()``,
-``getFramesPerScanPixel()`` and ``getBeadRecScanSource()`` resolve in this
-order:
+``getDimsScan()``, ``getScanStepSizes()``, ``getFramesPerScanPixel()`` and
+``getBeadRecScanSource()`` resolve in this order:
 
 1. **Active scan source** — if it satisfies the ``BeadRecScanSource`` protocol
    (see ``controllers/_beadrec_scan_source.py``) and reports
    ``isBeadRecCompatible() == True``.
 2. **The** ``'Scan'`` **widget key** — legacy path; covers
-   ``ScanControllerAdvanced`` / ``ScanControllerMoNaLISA`` /
-   ``ScanControllerPointScan``, which expose the legacy accessors but not the
+   ``ScanControllerAdvanced``, which exposes the legacy accessors but not the
    protocol.
 3. **First-compatible iteration** (``getBeadRecScanSource``) — idle fallback
    only, e.g. when the user presses BeadRec *Run* before starting a scan.
@@ -142,8 +140,7 @@ only ever serves idle reads.
 scan source first, then the ``'Scan'`` controller, then — while idle on a
 setup without a ``'Scan'`` widget — the one registered controller that exposes
 the accessor.  If several expose it, the lookup logs a warning and resolves
-nothing rather than guess.  Only ``getNextAxial()`` (the MoNaLISA axial
-workflow) stays on the ``'Scan'`` key.
+nothing rather than guess.
 
 
 The scan-execution coordinator
@@ -175,7 +172,7 @@ Two deliberately distinct levels:
      - Spans
    * - **Scan run**
      - ``ScanRunToken`` (``reserveRun`` / ``releaseRun``)
-     - One user-initiated scan *including* every repeat iteration, MoNaLISA ``autoAxial`` follow-up and ``isNonFinalPartOfSequence`` part.
+     - One user-initiated scan *including* every repeat iteration and ``isNonFinalPartOfSequence`` part.
    * - **Scan iteration**
      - ``ScanIterationToken`` (``arm`` / ``resolve``)
      - One ``runScan`` → ``scanDone`` cycle, i.e. one frame.
@@ -399,9 +396,6 @@ bases), registered under widget key ``'Scan'`` as
    * - ``ScanControllerBase``
      - ``Base``
      - protocol (``BeadRecScanSourceMixin``)
-   * - ``ScanControllerPointScan``
-     - ``PointScan``
-     - legacy accessors via ``'Scan'`` key
    * - ``ScanControllerAdvanced``
      - ``Advanced``
      - legacy accessors via ``'Scan'`` key
@@ -410,9 +404,6 @@ bases), registered under widget key ``'Scan'`` as
      - ``SimplePointScan``
      - as Advanced; from the simple page, Live drives Advanced's Repeat box
        and an external start (recording, script) always runs one iteration
-   * - ``ScanControllerMoNaLISA``
-     - ``MoNaLISA``
-     - legacy accessors + axial workflow
 
 **TriggerScope family and standalone** — inherit
 ``TriggerScopeScanLifecycleMixin`` alongside ``ImConWidgetController``,
@@ -452,6 +443,36 @@ received re-entrantly while ``sigScanDone`` is being published is retained
 and terminalizes the run before a non-final ScanLapse part can re-arm.
 Auto-stop recording is likewise a run-terminal action, never a per-part
 sequence action.
+
+The common Stop
+---------------
+
+Every panel's Stop and ``api.imcontrol.stopAcquisition()`` go through one
+``StopCoordinator`` (``imswitch/imcontrol/model/stop_coordinator.py``, held by
+the ``CommunicationChannel``; user-facing behaviour in :ref:`common-stop`).
+Each activity registers a participant while it runs and ends it when it ends
+(with an ``alive()`` backstop): a scan run from ``_beginScanRun`` (or
+``_startTriggerScopeScan``) to its run-level end, a recording operation, a
+tiling run. A participant started through ``sigRunScan`` while a recording or
+tiling run is active is nested under it, and outer participants are asked
+first. The stages map onto the existing mechanisms only:
+
+* scan run, graceful: ``finishScanRunAfterCurrent`` (the iteration in flight
+  completes with ``FINISH_GRACEFUL``, the run ends after it) and a flag that
+  ends a pending repeat; now: the panel's Stop as it was (``abortScan``,
+  ``FINISH_ABORT``, the off-thread NI-DAQ stop);
+* scan timelapse, graceful: the series stop (``stopRequested``, the cadence
+  timer cancelled, ``finish_scan_run_after_current_from``); now: REC off;
+* TriggerScope, graceful: ``abortScan`` (stop after the firmware iteration);
+  now: the raster's ``forceStopScan``, elsewhere the same as graceful;
+* tiling: ``stopTiling`` (after the current tile); now also stops the nested
+  tile scan.
+
+``sigAbortScan`` and ``sigStopRecording`` remain the immediate stops of a scan
+and a recording for the code that emits them (a recording ending its own scan,
+Lifetime, workflow services, TriggerScope auto-stop): they are not routed
+through the coordinator, which would widen them to every running activity.
+New starts check ``StopCoordinator.refusal()`` before reserving anything.
 
 Binding a recording to the right scanner
 ----------------------------------------
@@ -511,7 +532,7 @@ watchdog fired.
 **Not scan sources** — they orchestrate around scans but never own the
 lifecycle, and are deliberately excluded: ``EtSnoutyController`` (an
 event-triggered workflow that *requests* scans via
-``sigRunScanTriggerScopePLSRMulticolor``) and ``RotationScanController``
+``ScanWorkflowService.run_plsr_multicolor_scan()``) and ``RotationScanController``
 (steps rotators between scans run by others).
 
 
@@ -638,8 +659,9 @@ Active-scan-source layer:
   guard / last-wins), the adoption audit, and channel contract assertions.
 * ``test_beadrec_scan_source.py`` — BeadRec protocol/mixin defaults and the
   active-source-first resolution contract.
-* ``test_communication_channel_contract.py`` — signal inventory unchanged (the
-  active-source API is methods, not signals).
+* ``test_communication_channel_second_pass.py`` — the scripting ``signals()``
+  names stay what scripts wait on (the active-source API is methods, not
+  signals).
 
 Coordinator and lease layer:
 

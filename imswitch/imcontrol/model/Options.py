@@ -61,12 +61,24 @@ class MemoryOptions:
     #: so a re-run starts from them. MiB, a positive whole number. Least
     #: recently used results go first; evicting one only costs a re-run.
     workflowCacheMB: Any = 4096
+    #: What recordings kept only in memory ("Save in memory") may hold in
+    #: all, the ones still held included. MiB, a positive whole number;
+    #: unset (None), a recording may fill half of the memory available when
+    #: it starts. A recording that would not fit is refused; one that reaches
+    #: it stops and keeps its frames.
+    memoryRecordingMB: Any = None
 
 
 @dataclass_json(undefined=Undefined.INCLUDE)
 @dataclass(frozen=True)
 class Options:
-    setupFileName: str  # JSON file that contains setup info
+    #: The setup file in use, named relative to the setup folder with '/'
+    #: separators (``mock/point_scanning/simple_mock_setup.json``), or by
+    #: its absolute path when it lives elsewhere. See ``setupfolder``.
+    setupFileName: str
+    #: Where this computer keeps its setup files (Preferences > Setup
+    #: folder…); empty for the default ``<ImSwitchConfig>/imcontrol_setups``.
+    setupFolder: str = ''
     recording: RecordingOptions = field(default_factory=RecordingOptions)
     watcher: WatcherOptions = field(default_factory=WatcherOptions)
     memory: MemoryOptions = field(default_factory=MemoryOptions)

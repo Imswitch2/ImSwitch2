@@ -203,6 +203,24 @@ def test_controller_streaming_path():
     assert controller._raw_buffer is None
 
 
+def test_a_worker_signal_delivered_after_the_run_was_torn_down_is_ignored():
+    """The stream worker's signals reach the controller through the event queue,
+    so one posted just before Live was switched off is delivered after the run's
+    workers were dropped. It must find nothing to do (it used to dereference the
+    dropped stream worker, in a Qt slot, when the stop came straight after the
+    start)."""
+    _ = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    controller = LiveReconstructionController(CommunicationChannel())
+    assert controller._stream_worker is None and controller._process_worker is None
+
+    controller._on_opened(SimpleNamespace(frame_shape=(4, 4), dtype=np.float32))
+    controller._on_init_stack_ready(np.zeros((2, 4, 4), np.float32))
+    controller._on_session_begun(SimpleNamespace())
+
+    assert controller._raw_buffer is None and controller._frames_per_stack is None
+    assert controller._process_worker is None and controller._running is False
+
+
 def test_controller_batch_fallback_path():
     """LiveReconstructionController sets up batch fallback for regular Reconstructor."""
     stack = np.arange(4 * 3 * 3, dtype=np.float32).reshape(4, 3, 3)

@@ -38,6 +38,35 @@ def _flexible_adapter():
     return _FlexibleMonalisaResultAdapter
 
 
+def stack_indexed_images(results, match, *, loop_scales=None):
+    """Use main's generic primary-image stacking for genuinely indexed runs.
+
+    Direct/Session reconstruction still returns a canonical result. An array
+    stack is not one coefficient or lattice model. Keep per-index calibration
+    rather than misrepresenting the first index as a shared scientific model.
+    """
+    from imswitch.improcess.model.iteration import IterationError, iterated_over, stack_results
+
+    if results:
+        first = results[0]
+        for part in results[1:]:
+            if (list(part.axis_labels) != list(first.axis_labels)
+                    or part.scale_unit != first.scale_unit
+                    or not np.allclose(part.axis_scales, first.axis_scales, rtol=1e-6, atol=1e-9)):
+                raise IterationError("Indexed MoNaLISA outputs have incompatible axes or physical calibration")
+    stacked = stack_results(results, match, loop_scales=loop_scales)
+    metadata = dict(stacked.metadata)
+    metadata["auto_indexed_reconstruction"] = iterated_over(match)
+    metadata["monalisa_index_calibrations"] = [
+        dict((getattr(item, "metadata", None) or {}).get("monalisa_calibration") or {})
+        for item in results
+    ]
+    for key in ("monalisa_calibration", "monalisa_result", "monalisa_output_signal"):
+        metadata.pop(key, None)
+    stacked.metadata = metadata
+    return stacked
+
+
 class MonalisaResult(ProcessingResult):
     """One new result class for all MoNaLISA reconstruction engines.
 

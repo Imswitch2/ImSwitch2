@@ -37,3 +37,28 @@ def test_cooperative_cancellation_discards_all_outputs(monkeypatch):
     )
     assert outcome.cancelled and not outcome.results
     assert events == ['first-step']
+
+
+
+def test_preview_and_structured_progress_coexist(monkeypatch):
+    from types import SimpleNamespace
+    events = []
+    params = {"gain": 1}
+
+    def apply(source, copied):
+        copied["gain"] = 2
+        execution.report_progress("preview-only")
+        return source
+
+    source = object()
+    preview = execution.execute_preview(SimpleNamespace(apply=apply), [source], params, None)
+    assert preview.results == [source] and params == {"gain": 1}
+    assert not events
+
+    def run(*args, **kwargs):
+        execution.report_progress("run")
+        return [source], []
+
+    monkeypatch.setattr(execution, "run_processor", run)
+    outcome = execution.execute_run(object(), [source], {}, None, on_progress=events.append)
+    assert outcome.results == [source] and events == ["run"]

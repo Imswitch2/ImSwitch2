@@ -1,7 +1,9 @@
 """Controller for generic result-based processor panels."""
 
 from .basecontrollers import ImProcessWidgetController
+from .preview_runner import PreviewRunner
 from .processor_runner import ProcessorRunner
+from imswitch.improcess.processors.execution import RunOutcome, execute_preview
 from imswitch.improcess.processors.run import (
     restriction_for,
     run_batch,
@@ -143,6 +145,12 @@ class ResultProcessorController(ImProcessWidgetController):
         super().__init__(*args, **kwargs)
         self._runner = ProcessorRunner()
         self._runInputs = None
+        self._runProcessor = None
+        #: Previews (``sigPreviewRequested``) run on a runner of their own, the
+        #: newest request first, so a preview never holds up a run and a run
+        #: never waits for a preview.
+        self._previewRunner = PreviewRunner()
+        self._previewRunner.sigFinished.connect(self._previewFinished)
         self._runner.sigOutput.connect(self._runOutput)
         self._runner.sigProgress.connect(self._runProgress)
         self._runner.sigFinished.connect(self._runFinished)
@@ -152,6 +160,22 @@ class ResultProcessorController(ImProcessWidgetController):
         cancelRequested = getattr(self._widget, "sigCancelRequested", None)
         if cancelRequested is not None:
             cancelRequested.connect(self.cancelRun)
+        previewRequested = getattr(self._widget, "sigPreviewRequested", None)
+        if previewRequested is not None:
+            previewRequested.connect(self.previewProcessor)
+            # Tell the panel its previews are computed here, in the background;
+            # without a controller a panel computes them inline.
+            inBackground = getattr(self._widget, "setPreviewInBackground", None)
+            if callable(inBackground):
+                inBackground(True)
+        previewCancelRequested = getattr(self._widget, "sigPreviewCancelRequested", None)
+        if previewCancelRequested is not None:
+            previewCancelRequested.connect(self.cancelPreview)
+        destroyed = getattr(self._widget, "destroyed", None)
+        if destroyed is not None:
+            # A closed panel must not leave a preview computing for nobody.
+            # A plain method of a runner, not a lambda over the controller.
+            destroyed.connect(self._previewRunner.cancel)
         self.resultsChanged()
 
     def resultsChanged(self) -> None:
@@ -191,25 +215,100 @@ class ResultProcessorController(ImProcessWidgetController):
         if runner.isRunning():
             self._widget.setStatusText(f"{processor.name} is already running.")
             return
+        # A real run makes a preview of the same settings pointless; the panel
+        # removes its preview layer itself when it asks for the run.
+        previewRunner = self.__dict__.get("_previewRunner")
+        if previewRunner is not None:
+            previewRunner.cancel()
         stream = callable(getattr(getattr(self._widget, "paramWidget", None), "output_appended", None))
         call_param_hook(self._widget, "before_run", logger=self._logger)
         if not runner.start(processor, inputs, params, self._logger, stream_output=stream):
             self._widget.setStatusText(f"{processor.name} is already running.")
             return
         self._runInputs = inputs
+        # Remembered here: a panel whose ``processor`` follows the selection (PSF
+        # resolution's fit / re-select) may change it while the run goes.
+        self._runProcessor = processor
         setRunning = getattr(self._widget, "setRunning", None)
         if callable(setRunning):
             setRunning(True)
         self._widget.setStatusText(f"Running {processor.name}…")
 
+    def previewProcessor(self, processor, inputs, params: dict) -> None:
+        """Compute what ``processor`` would make of ``inputs``, off the GUI thread,
+        and hand the outcome to the panel's ``previewFinished(outcome)``.
+
+        Nothing reaches the results list and no provenance is written
+        (:func:`execute_preview`). Only the newest request is answered: a
+        request made while an earlier one computes supersedes it
+        (:class:`PreviewRunner`). A panel whose preview is the slow first half
+        of a run (the PSF panel's bead preview) declares
+        ``previewUsesRunState = True`` and gets the Run/Cancel state of a run
+        while it computes, with Cancel stopping it.
+        """
+        inputs = list(inputs) if isinstance(inputs, (list, tuple)) else [inputs]
+        previewRunner = self.__dict__.get("_previewRunner")
+        if previewRunner is None:
+            # A controller built without its __init__ (tests do): inline.
+            self._widget.previewFinished(execute_preview(processor, inputs, params, self._logger))
+            return
+        usesRunState = bool(getattr(self._widget, "previewUsesRunState", False))
+        if usesRunState:
+            runner = self.__dict__.get("_runner")
+            if runner is not None and runner.isRunning():
+                self._widget.setStatusText(f"{self._widget.processor.name} is already running.")
+                return
+        previewRunner.request(processor, inputs, params, self._logger)
+        if usesRunState:
+            setRunning = getattr(self._widget, "setRunning", None)
+            if callable(setRunning):
+                setRunning(True)
+            self._widget.setStatusText(f"Running {processor.name}…")
+
+    def cancelPreview(self) -> None:
+        """Drop the outstanding preview; the panel hears nothing more about it."""
+        previewRunner = self.__dict__.get("_previewRunner")
+        if previewRunner is not None:
+            previewRunner.cancel()
+        if getattr(self._widget, "previewUsesRunState", False):
+            setRunning = getattr(self._widget, "setRunning", None)
+            if callable(setRunning) and not self._runner.isRunning():
+                setRunning(False)
+
+    def _previewFinished(self, _requestId: int, outcome) -> None:
+        if getattr(self._widget, "previewUsesRunState", False):
+            setRunning = getattr(self._widget, "setRunning", None)
+            if callable(setRunning):
+                setRunning(False)
+        self._widget.previewFinished(outcome)
+
     def cancelRun(self) -> None:
-        """Stop the running processor; what it had made is discarded."""
+        """Stop the running processor; what it had made is discarded.
+
+        A preview shown with the run's state (``previewUsesRunState``) is
+        stopped by the same Cancel and reported to the panel as cancelled.
+        """
         if self._runner.cancel():
             self._widget.setStatusText("Cancelling…")
+            return
+        previewRunner = self.__dict__.get("_previewRunner")
+        if (
+            previewRunner is not None
+            and getattr(self._widget, "previewUsesRunState", False)
+            and previewRunner.isBusy()
+        ):
+            previewRunner.cancel()
+            setRunning = getattr(self._widget, "setRunning", None)
+            if callable(setRunning):
+                setRunning(False)
+            self._widget.previewFinished(RunOutcome(cancelled=True))
 
     def shutdown(self, wait_ms: int = 3000) -> bool:
-        """Stop a running processor and wait for its thread (application exit)."""
-        return self._runner.shutdown(wait_ms)
+        """Stop a running processor and a preview and wait for their threads
+        (application exit)."""
+        previewRunner = self.__dict__.get("_previewRunner")
+        previewStopped = previewRunner.shutdown(wait_ms) if previewRunner is not None else True
+        return self._runner.shutdown(wait_ms) and previewStopped
 
     def _runOutput(self, text: str) -> None:
         call_param_hook(self._widget, "output_appended", text, logger=self._logger)
@@ -223,6 +322,9 @@ class ResultProcessorController(ImProcessWidgetController):
 
     def _runFinished(self, outcome) -> None:
         inputs, self._runInputs = self._runInputs, None
+        processor, self._runProcessor = self._runProcessor, None
+        if processor is None:
+            processor = self._widget.processor
         setRunning = getattr(self._widget, "setRunning", None)
         if callable(setRunning):
             setRunning(False)
@@ -231,7 +333,7 @@ class ResultProcessorController(ImProcessWidgetController):
             self._widget.setStatusText("Cancelled: nothing was published.")
             return
         finish_run(
-            self._widget, self._commChannel, self._widget.processor, inputs or [],
+            self._widget, self._commChannel, processor, inputs or [],
             outcome.results, outcome.failures, self._logger,
         )
 

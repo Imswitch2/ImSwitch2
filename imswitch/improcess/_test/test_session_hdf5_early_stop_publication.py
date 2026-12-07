@@ -255,6 +255,8 @@ def test_graceful_stop_counts_successfully_finalized_current_timepoint():
     fake = SimpleNamespace(
         recMode=RecMode.ScanLapse, lapseCurrent=2,
         _hdf5LapseSealedIndices={0, 1},
+        _master=SimpleNamespace(recordingManager=SimpleNamespace(
+            stoppedEarlyReason=lambda generation: None)),
         _recordingSignalMatches=lambda generation: generation == 23,
         recordingEnded=lambda: observed.append('ended'),
     )
@@ -263,3 +265,21 @@ def test_graceful_stop_counts_successfully_finalized_current_timepoint():
     assert observed == ['ended']
     RecordingController._recordingEndedDetailed(fake, 22)
     assert fake._hdf5LapseSealedIndices == {0, 1, 2}
+
+
+def test_interrupted_point_is_not_counted_as_sealed():
+    from imswitch.imcontrol.controller.controllers.RecordingController import RecordingController
+    from imswitch.imcontrol.model import RecMode
+
+    observed = []
+    fake = SimpleNamespace(
+        recMode=RecMode.ScanLapse, lapseCurrent=2, stopRequested=False,
+        _hdf5LapseSealedIndices={0, 1},
+        _master=SimpleNamespace(recordingManager=SimpleNamespace(
+            stoppedEarlyReason=lambda generation: 'Interrupted')),
+        _recordingSignalMatches=lambda generation: generation == 23,
+        recordingEnded=lambda: observed.append('ended'),
+    )
+    RecordingController._recordingEndedDetailed(fake, 23)
+    assert fake._hdf5LapseSealedIndices == {0, 1}
+    assert fake.stopRequested and observed == ['ended']

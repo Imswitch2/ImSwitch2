@@ -28,6 +28,7 @@ from imswitch.improcess.model.result import ViewMode
 from imswitch.improcess.reconstructors.base import (
     Incompatible, StreamPlan, StreamingSession,
 )
+from .scan_overrides import apply_scan_step_overrides
 from .params import (
     LOCALIZATION_AUTO, LOCALIZATION_LOCKED, LOCALIZATION_MANUAL,
     ORIENTATION_AUTO, ORIENTATION_LOCKED, ORIENTATION_MANUAL, PRESET_FAST,
@@ -37,7 +38,7 @@ from .incremental_fast import (
     IncrementalFastMultiAccumulator,
 )
 from imswitch.improcess.reconstructors.monalisa_lattice.scan import (
-    layout_scan, validated_timepoint_groups,
+    live_timepoint_scan,
 )
 
 
@@ -94,10 +95,7 @@ def timepoint_stream_contract(info, params):
     per_timepoint = int(info.frames_per_timepoint)
     resolved = timepoint_layout(info.acquisition_layout)
     try:
-        scan = layout_scan(resolved, per_timepoint)
-        if scan is None:
-            raise ValueError("Live Fast needs an explicit recorded scan layout")
-        validated_timepoint_groups(scan, per_timepoint)
+        live_timepoint_scan(resolved, getattr(info, "attrs", {}), per_timepoint, params)
     except ValueError as exc:
         raise Incompatible(str(exc)) from exc
     # Explicit calibration and orientation can begin at the first committed
@@ -177,14 +175,14 @@ class UnifiedFastStreamingSession(StreamingSession):
         self._planned = int(planned)
         self._frame_shape = tuple(frames.shape[1:])
         self._layout = timepoint_layout(stack_info.acquisition_layout)
-        self._scan = layout_scan(self._layout, per_timepoint)
-        if self._scan is None:
-            raise Incompatible("Live Fast needs a recorded scan layout")
+        self._attrs = dict(init_obj.attrs or {})
         try:
-            validated_timepoint_groups(self._scan, per_timepoint)
+            self._scan = apply_scan_step_overrides(
+                live_timepoint_scan(self._layout, self._attrs, per_timepoint, self._effective_params),
+                self._effective_params,
+            )
         except ValueError as exc:
             raise Incompatible(str(exc)) from exc
-        self._attrs = dict(init_obj.attrs or {})
         self._attrs.update({
             "recording:num_timepoints": 1,
             "recording:expected_frames": per_timepoint,
@@ -270,12 +268,12 @@ class UnifiedFastStreamingSession(StreamingSession):
         if self._completed:
             calibrated = IncrementalFastGeometry.from_calibrated(
                 self._reconstructor, self._effective_params, self._layout,
-                self._per_timepoint, first_frame, self._calibration,
+                self._per_timepoint, first_frame, self._calibration, attrs=self._attrs,
             )
         else:
             calibrated = IncrementalFastGeometry.from_locked(
                 self._reconstructor, self._effective_params, self._layout,
-                first_frame, self._per_timepoint,
+                first_frame, self._per_timepoint, attrs=self._attrs,
             )
         self._incremental = (
             IncrementalFastMultiAccumulator(calibrated)

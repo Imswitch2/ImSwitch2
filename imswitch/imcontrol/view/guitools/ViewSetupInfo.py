@@ -108,9 +108,11 @@ class ViewSetupInfo(SetupInfo):
     - ``AlignmentLine`` (line alignment tool widget)
     - ``ULenses`` (uLenses tool widget; requires ``Image`` widget)
     - ``FFT`` (FFT tool widget)
-    - ``FLIMHist`` (FLIM per-pixel lifetime histogram widget; requires a
-      detector that emits fluorescence-lifetime images, e.g. the
+    - ``Lifetime`` (the Lifetime widget: FLIM, tau-STED and the Time
+      Tagger's signals; requires a time-resolved detector such as the
       Swabian TimeTagger detector)
+      (``FLIMHist``, the panel's old key, is renamed to ``Lifetime`` when
+      the setup loads, with a log line)
     - ``Console`` (Python console widget)
     - ``EtSTED`` (etSTED widget)
     - ``Rotator`` (Rotator widget; requires "Rotator" field to be defined)
@@ -119,7 +121,11 @@ class ViewSetupInfo(SetupInfo):
     - ``MotCorr`` (Leica motorized correction collar widget; requires rs232 stand device to be defined)
     - ``BFTimelapse`` (BFTimelapse widget)
     - ``Tiling`` (spiral tiling scan widget; requires ``tiling`` field to be defined)
+    - ``Timelapse`` (timelapse of camera frames, scans or tilings, with lasers on
+      only for each timepoint; optional ``timelapse`` field for its defaults)
     - ``SetupModes`` (general setup modes widget)
+    - ``ScriptRunner`` (runs one script with a field for each of its
+      ``scriptInput`` values; requires the Scripting module)
 
     You can also set this to ``true`` to enable all widgets, or ``false`` to
     disable all widgets.

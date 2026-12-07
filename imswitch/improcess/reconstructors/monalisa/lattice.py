@@ -427,16 +427,39 @@ def _radial_median(
 
 
 def _reciprocal_basis(
-    candidates: list[tuple[np.ndarray, float]], tolerance: float = 0.1
+    candidates: list[tuple[np.ndarray, float]],
+    tolerance: float = 0.1,
+    *,
+    bin_size: float | None = None,
+    supported=None,
+    completeness=None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """The pair of peaks that generates the others.
 
     Every pair of non-collinear peaks is a candidate basis of the reciprocal
     lattice. The right one explains the other peaks as integer combinations
-    of itself; among the pairs that do, the one with the smallest cell is the
-    fundamental pair, and the others are made of harmonics. A peak that
+    of itself; among the pairs that do, the one of the strongest peaks is
+    the fundamental pair, and the others are made of harmonics or of the
+    specimen. A peak that
     belongs to the specimen or to the sensor's fixed pattern, and not to the
     lattice, is explained by no such pair and explains little itself.
+
+    Two guards keep the specimen out of the basis. A peak only counts as
+    explained when it lies within two spectral bins (``bin_size``) of its
+    lattice point, besides the fractional ``tolerance``: a pair with a short
+    specimen frequency spans a fine grid that would otherwise catch peaks by
+    chance. And ``supported(freq)``, when given, has to confirm a spectral
+    peak at the sum or the difference of the pair, which every lattice of
+    foci has and a pair made of specimen structure has not. Pairs without
+    that support are only taken when no pair has it.
+
+    ``completeness(pair, radius)``, when given, is the fraction of the
+    pair's reciprocal lattice points within ``radius`` that show a peak; it
+    weighs the explained fraction. Every point of the reciprocal lattice of
+    a lattice of foci is a peak, up to the harmonics the spot width leaves;
+    a grid spanned by a specimen frequency that happens to be nearly
+    commensurate with the pattern explains its peaks as well, but predicts
+    many more that are not there.
     """
     freqs = np.array([freq for freq, _ in candidates])
     strengths = np.array([strength for _, strength in candidates])
@@ -448,17 +471,44 @@ def _reciprocal_basis(
             if abs(pair[0] @ pair[1]) >= 0.95 * norms[0] * norms[1]:
                 continue
             coords = np.linalg.solve(pair.T, freqs.T).T
-            on_lattice = np.all(np.abs(coords - np.rint(coords)) <= tolerance, axis=1)
-            explained = float(strengths[on_lattice].sum() / strengths.sum())
-            pairs.append((explained, abs(float(np.linalg.det(pair))), i, j))
+            nearest = np.rint(coords)
+            on_lattice = np.all(np.abs(coords - nearest) <= tolerance, axis=1)
+            if bin_size is not None:
+                distance = np.linalg.norm(freqs - nearest @ pair, axis=1)
+                on_lattice &= distance <= 2.0 * float(bin_size)
+            # No lattice peak is shorter than the shortest basis vector. A
+            # peak at less than half of it is specimen structure, coarser
+            # than the pattern, and neither for nor against a pair; one
+            # between is a fundamental that a pair of harmonics leaves out.
+            considered = np.linalg.norm(freqs, axis=1) >= 0.5 * norms.min()
+            explained = float(
+                strengths[on_lattice & considered].sum() / strengths[considered].sum()
+            )
+            if completeness is not None:
+                reach = float(np.max(np.linalg.norm(freqs[on_lattice], axis=1),
+                                     initial=norms.max()))
+                explained *= float(completeness(pair, reach))
+            support = (
+                True if supported is None
+                else bool(supported(pair[0] + pair[1]) or supported(pair[0] - pair[1]))
+            )
+            weaker = float(min(strengths[i], strengths[j]))
+            pairs.append((explained, -weaker, abs(float(np.linalg.det(pair))), i, j, support))
     if not pairs:
         raise ValueError(
             "Only collinear spectral peaks found — the pattern is 1D-periodic "
             "or too weak along the second lattice direction"
         )
-    most = max(explained for explained, *_ in pairs)
-    _, _, i, j = min(
-        (pair for pair in pairs if pair[0] >= most - 0.05), key=lambda pair: pair[1:]
+    if any(pair[5] for pair in pairs):
+        pairs = [pair for pair in pairs if pair[5]]
+    # Among the pairs that explain about as much, the spectrum of a lattice
+    # of spots falls with the frequency: its fundamental pair is the one
+    # whose weaker peak is strongest. A specimen frequency that happens to
+    # be nearly commensurate with the pattern spans a fine grid that
+    # explains as much, of weaker peaks. The smallest cell decides last.
+    most = max(pair[0] for pair in pairs)
+    *_, i, j, _ = min(
+        (pair for pair in pairs if pair[0] >= most - 0.05), key=lambda pair: pair[1:5]
     )
     return freqs[i], freqs[j]
 
@@ -475,6 +525,12 @@ def _coarsen(q1, q2, peak_at, lowest: float, significance: float):
     long as there is such a peak that is stronger than its own: the spectrum
     of a lattice of spots falls with the frequency, so a fundamental is
     stronger than its harmonics, and what a specimen has there is not.
+
+    A coarser lattice has more peaks than that one: the sum or the
+    difference of its new basis is a peak too (a half of ``q1 + q2`` comes
+    with a half of ``q1 - q2``). Structure of the specimen along one
+    direction, which can be as strong there as the pattern, has no such
+    partner and is not taken for a coarser lattice.
     """
     for _ in range(6):
         first, second = peak_at(q1)[0], peak_at(q2)[0]
@@ -495,9 +551,17 @@ def _coarsen(q1, q2, peak_at, lowest: float, significance: float):
             if np.linalg.norm(part) < lowest:
                 continue
             strength, standing = peak_at(part)
-            if strength >= needed and standing >= significance:
-                if found is None or strength > found[0]:
-                    found = (strength, part, replaced)
+            if not (strength >= needed and standing >= significance):
+                continue
+            b1, b2 = (part, q2) if replaced == 0 else (q1, part)
+            partners = [b1 + b2, b1 - b2]
+            if not any(
+                np.linalg.norm(partner) < lowest or peak_at(partner)[1] >= significance
+                for partner in partners
+            ):
+                continue
+            if found is None or strength > found[0]:
+                found = (strength, part, replaced)
         if found is None:
             return q1, q2
         _, part, replaced = found
@@ -594,13 +658,17 @@ def detect_lattice(
             )
         freq = np.array([fx[ix] + dx / cols, fy[iy] + dy / rows])
         # The spectrum of a real image is Hermitian: fold q and -q together.
-        if freq[0] < 0 or (freq[0] == 0 and freq[1] < 0):
+        # Decided on the bin, not on the refined frequency: on the fx = 0
+        # column the sub-bin offset is noise, and would fold a peak and its
+        # mirror image both the same way.
+        if fx[ix] < 0 or (fx[ix] == 0 and fy[iy] < 0):
             freq = -freq
         # A specimen modulates the foci, which surrounds every lattice peak
         # with satellites; lattice peaks themselves are a whole reciprocal
-        # vector apart.
+        # vector apart. Near the fx = 0 axis a satellite folds to the other
+        # side of the peak it belongs to, so it is compared with both.
         if any(
-            np.linalg.norm(freq - other)
+            min(np.linalg.norm(freq - other), np.linalg.norm(freq + other))
             < 0.25 * min(np.linalg.norm(freq), np.linalg.norm(other))
             for other, _ in candidates
         ):
@@ -611,7 +679,6 @@ def detect_lattice(
 
     if not candidates:
         raise ValueError("No usable spectral peaks after folding")
-    q1, q2 = _reciprocal_basis(candidates)
 
     def peak_at(freq: np.ndarray) -> tuple[float, float]:
         """Magnitude and contrast of the spectrum at ``freq``, to a bin."""
@@ -624,6 +691,46 @@ def detect_lattice(
         best = np.unravel_index(np.argmax(window_mag), window_mag.shape)
         return float(window_mag[best]), float(window_con[best])
 
+    def supported(freq: np.ndarray) -> bool:
+        """Whether the spectrum shows a lattice peak at ``freq``.
+
+        Outside the period band nothing can be told, and the pair is not
+        held to it.
+        """
+        radius = float(np.linalg.norm(freq))
+        if radius > 1.0 / min_period or radius < 1.0 / max_period:
+            return True
+        return peak_at(freq)[1] >= 0.5 * float(min_peak_significance)
+
+    def completeness(pair: np.ndarray, reach: float) -> float:
+        """Fraction of the pair's lattice points out to ``reach`` that are peaks."""
+        index = np.arange(-12, 13)
+        mm, nn = np.meshgrid(index, index)
+        points = mm.reshape(-1, 1) * pair[0] + nn.reshape(-1, 1) * pair[1]
+        radius = np.linalg.norm(points, axis=1)
+        keep = (
+            (radius <= reach * (1 + 1e-6))
+            & (radius >= 1.0 / max_period) & (radius <= 1.0 / min_period)
+            & ((points[:, 0] > 0) | ((points[:, 0] == 0) & (points[:, 1] > 0)))
+        )
+        points = points[keep]
+        if points.size == 0:
+            return 1.0
+        col = np.rint(points[:, 0] * cols).astype(int) + cols // 2
+        row = np.rint(points[:, 1] * rows).astype(int) + rows // 2
+        inside = (row >= 1) & (row < rows - 1) & (col >= 1) & (col < cols - 1)
+        best = np.zeros(points.shape[0])
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                best[inside] = np.maximum(
+                    best[inside], contrast[row[inside] + dr, col[inside] + dc]
+                )
+        return float(np.mean(best >= 0.5 * float(min_peak_significance)))
+
+    q1, q2 = _reciprocal_basis(
+        candidates, bin_size=1.0 / min(rows, cols), supported=supported,
+        completeness=completeness,
+    )
     q1, q2 = _coarsen(
         q1, q2, peak_at, 1.0 / max_period, 0.5 * float(min_peak_significance)
     )

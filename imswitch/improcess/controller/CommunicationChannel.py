@@ -88,9 +88,11 @@ class CommunicationChannel(SignalInterface):
     Used for notices the operator should see where they are looking -- e.g.
     how much a load is about to materialise -- rather than in the log.
     ``ImProcessMainController`` forwards it to
-    ``ImProcessMainView.showStatusMessage``.
+    ``ImProcessMainView.showStatusMessage``. The result-window manager's
+    notices (a result with no image to show) arrive through it too, wired up
+    by ``ImProcessMainController``.
 
-    Emitters: DataFrameController, FileIOController
+    Emitters: DataFrameController, FileIOController, ImProcessMainController
     Listeners: ImProcessMainController
     """
 
@@ -179,7 +181,7 @@ class CommunicationChannel(SignalInterface):
     which ``ImProcessMainController._wire_producing_panel`` bridges onto this
     one. That is why ``ImProcessMainController`` appears on both lists below.
 
-    Emitters: ImProcessMainController, ImageToolbarController,
+    Emitters: FijiController, ImProcessMainController, ImageToolbarController,
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
         NapariEndpointController, ProcessingSessionController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
@@ -315,6 +317,19 @@ class CommunicationChannel(SignalInterface):
     Emitters: ReconstructionViewController
     Listeners: ImProcessMainController, ProcessingSessionController,
         PythonConsoleController, ResultProcessorController, WorkflowController
+    """
+
+    sigUseResultsAsData = Signal(object)
+    """Offer results as reconstruction inputs. Payload: a list of results.
+
+    A reconstructor reads the current *data*, and the data list used to hold
+    only recordings, so a result (a view-only stack, a Python step's reshape,
+    a deskew) could never be reconstructed again. Each image result is
+    bridged into a data-list row (``model.result_source``) that keeps its
+    axes, attributes and provenance; the first becomes the current data.
+
+    Emitters: ImageToolbarController
+    Listeners: MultiDataFrameController
     """
 
     sigWorkflowPreview = Signal(object, str)

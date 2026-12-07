@@ -52,7 +52,7 @@ REGENERATE_COMMAND = "python tools/extract_manager_schemas.py --write"
 
 #: Keys an override file may carry at its top level. Anything else is a typo
 #: and is refused, because a silently ignored override is worse than none.
-_OVERRIDE_TOP_KEYS = {"description", "properties", "required", "optional"}
+_OVERRIDE_TOP_KEYS = {"description", "properties", "required", "optional", "anyOf"}
 
 #: A value of each kind that a fixture can carry.
 _EXAMPLES = {
@@ -231,10 +231,10 @@ def _finalize_required(schema: dict) -> dict:
         schema["required"] = sorted(plain)
     else:
         schema.pop("required", None)
-    if len(alternatives) == 1:
+    if len(alternatives) == 1 and "anyOf" not in schema:
         schema["anyOf"] = alternatives[0]["anyOf"]
     elif alternatives:
-        schema["allOf"] = alternatives
+        schema.setdefault("allOf", []).extend(alternatives)
     return schema
 
 
@@ -272,6 +272,8 @@ def apply_override(schema: dict, override: dict) -> dict:
         result.pop("required", None)
     if "description" in override:
         result["description"] = override["description"]
+    if "anyOf" in override:
+        result["anyOf"] = copy.deepcopy(override["anyOf"])
     return result
 
 

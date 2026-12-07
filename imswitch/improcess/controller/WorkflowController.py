@@ -55,6 +55,9 @@ class _RunWorker(QtCore.QObject):
         #: an attribute rather than a required argument so a subclass that
         #: pins the constructor keeps working.
         self.source_root = source_root
+        #: Control values for every run (schema 2), from the run dialog; an
+        #: attribute for the same reason.
+        self.controls = None
         self._cancelled = False
         self._token = CancelToken(cleanupBudgetS=_CANCEL_CLEANUP_BUDGET_S)
         self._ident = None
@@ -122,7 +125,7 @@ class _RunWorker(QtCore.QObject):
                 report = run(
                     self._workflow, registry=self._registry, out_dir=self._out_dir,
                     bindings=bindings, overwrite=self._overwrite, cancel=self._should_stop,
-                    source_root=self.source_root, progress=self._progress,
+                    source_root=self.source_root, progress=self._progress, controls=self.controls,
                 )
             except RunError as exc:
                 failed += 1
@@ -228,7 +231,10 @@ class WorkflowController(QtCore.QObject):
         """Write the current result's provenance as a workflow file."""
         from imswitch.improcess.model.provenance import graph_of
         from imswitch.improcess.model.save_protocol import ProvenanceDocument
-        from imswitch.improcess.workflows.replay import ReplayError, workflow_from_provenance
+        from imswitch.improcess.workflows.replay import (
+            ReplayError,
+            workflow_from_provenance_around_interactive_steps,
+        )
 
         result = self._reconstructionController.getActiveResult()
         if result is None:
@@ -239,7 +245,7 @@ class WorkflowController(QtCore.QObject):
             self._status(f"'{getattr(result, 'name', 'result')}' carries no provenance to export.")
             return None
         try:
-            replay = workflow_from_provenance(
+            replay = workflow_from_provenance_around_interactive_steps(
                 ProvenanceDocument(graph=graph), registry=self._registry(),
                 name=f"workflow-{_slug(getattr(result, 'name', 'result'))}",
             )
@@ -257,8 +263,29 @@ class WorkflowController(QtCore.QObject):
         written = replay.workflow.save(Path(path))
         for warning in replay.warnings:
             self._logger.warning("Workflow export: %s", warning)
-        self._status(f"Wrote workflow {written.name} ({len(replay.workflow.steps)} steps).")
+        steps = f"{len(replay.workflow.steps)} steps"
+        if replay.inputs:
+            names = ", ".join(sid for sid, _ in replay.inputs)
+            steps += f"; {len(replay.inputs)} input{'' if len(replay.inputs) == 1 else 's'} to bind: {names}"
+        self._status(f"Wrote workflow {written.name} ({steps}).")
+        self._explainInteractiveSteps(replay.interactive, replay.inputs, "Export workflow")
         return written
+
+    def _explainInteractiveSteps(self, warnings, inputs, title: str) -> None:
+        """Tell the user what was left out of a workflow and what to bind.
+
+        A workflow made around a Fiji or napari step is not the whole story of
+        the result, and a log line or a status message is too easy to miss.
+        """
+        if not warnings:
+            return
+        text = "Part of this result was made interactively and cannot be part of a workflow:\n\n"
+        text += "\n".join(f"- {line}" for line in warnings)
+        if inputs:
+            text += "\n\nBind these when you run it:\n" + "\n".join(f"- {sid}: {how}" for sid, how in inputs)
+        QtWidgets.QMessageBox.information(
+            self._mainView if isinstance(self._mainView, QtWidgets.QWidget) else None, title, text,
+        )
 
     # -- editor -----------------------------------------------------------------
 
@@ -313,6 +340,7 @@ class WorkflowController(QtCore.QObject):
             return None
         for note in document.notes:
             self._logger.warning("Workflow import: %s", note)
+        self._explainInteractiveSteps(document.interactive, document.inputs, "Edit workflow")
         return self.openEditor(document)
 
     def _catalog(self):
@@ -538,6 +566,43 @@ class WorkflowController(QtCore.QObject):
         self._status(f"Not run: {name} contains Python code (in {listed}) and was not confirmed.")
         return False
 
+    def _askControlValues(self, workflow, registry, bindings_list):
+        """The values a file's controls take in this run (schema 2): ``{}``
+        for a file without controls or without a window to ask in (the file's
+        values apply), ``None`` when the dialog was cancelled.
+
+        Which controls can take a value is worked out for this run: on
+        selected results the reconstruction they replace (and what only fed
+        it) is not run, so a control on it is shown disabled, with the reason.
+        """
+        if not getattr(workflow, "controls", None) or not isinstance(self._mainView, QtWidgets.QWidget):
+            return {}
+        from imswitch.improcess.view.WorkflowControlsDialog import WorkflowControlsDialog
+        from imswitch.improcess.workflows.prepare import describe_controls, prepare_run
+        from imswitch.improcess.workflows.runner import is_result_binding
+        from imswitch.improcess.workflows.steps import WorkflowError
+
+        first = next((b for b in bindings_list if b), None) or {}
+        bound = {sid for sid, value in first.items() if is_result_binding(value)}
+        described = describe_controls(workflow, registry, bound=bound)
+
+        def validate(values):
+            try:
+                prepare_run(workflow, registry=registry, values=values, bound=bound)
+            except WorkflowError as exc:
+                return str(exc)
+            return None
+
+        dialog = WorkflowControlsDialog(workflow.name, described, validate=validate, runs=len(bindings_list),
+                                        parent=self._mainView)
+        if self._execDialog(dialog) != QtWidgets.QDialog.Accepted:
+            return None
+        return dialog.values()
+
+    def _execDialog(self, dialog) -> int:
+        """Show a modal dialog (a seam for tests, which answer it themselves)."""
+        return dialog.exec_()
+
     def runWorkflow(self, path=None, out_dir=None, overwrite=None):
         """Run a workflow file on a worker thread; results are published."""
         return self._runBatch(path, [None], out_dir=out_dir, overwrite=overwrite)
@@ -573,7 +638,32 @@ class WorkflowController(QtCore.QObject):
         return results
 
     def _runOnResults(self, path, workflow, results, *, out_dir=None, overwrite=None):
-        entry = self._entryStep(workflow)
+        from imswitch.improcess.workflows.steps import WorkflowError, part_from_input, unbound_inputs
+
+        inputs = unbound_inputs(workflow)
+        if len(inputs) == 1:
+            # Exported around a Fiji or napari step: the selected result is
+            # what came back from it, so it fills that input, and only the
+            # part that continues from there runs.
+            entry = inputs[0]
+            try:
+                workflow = part_from_input(workflow, entry)
+            except WorkflowError:
+                # E.g. the Save after the input was deleted in the editor. This
+                # runs from a Qt signal: raising here would show the user nothing.
+                self._status(
+                    f"Cannot run this workflow on results: the input {entry!r} reaches no Save step; "
+                    "add a Save after it in the editor."
+                )
+                return False
+        elif len(inputs) > 1:
+            self._status(
+                f"This workflow has {len(inputs)} inputs to bind ({', '.join(inputs)}); "
+                "applying it to results needs exactly one."
+            )
+            return False
+        else:
+            entry = self._entryStep(workflow)
         if entry is None:
             return False
         return self._runBatch(
@@ -624,14 +714,22 @@ class WorkflowController(QtCore.QObject):
             return None
 
     def _entryStep(self, workflow):
-        """The step id an in-memory result stands in for: the one reconstruction."""
-        from imswitch.improcess.workflows.steps import Reconstruct
+        """The step id an in-memory result stands in for: the one
+        reconstruction, or, in a workflow of processors only, its one source."""
+        from imswitch.improcess.workflows.steps import Reconstruct, Source
 
         candidates = [step.id for step in workflow.steps if isinstance(step, Reconstruct)]
         if len(candidates) == 1:
             return candidates[0]
         if not candidates:
-            self._status("This workflow has no reconstruction step to replace with a result.")
+            sources = [step.id for step in workflow.steps if isinstance(step, Source)]
+            if len(sources) == 1:
+                return sources[0]
+            self._status(
+                "This workflow has no reconstruction step to replace with a result, and "
+                + (f"{len(sources)} sources ({', '.join(sources)})" if sources else "no source")
+                + "; applying it to results needs one reconstruction step or exactly one source."
+            )
         else:
             self._status(
                 f"This workflow has {len(candidates)} reconstruction steps ({', '.join(candidates)}); "
@@ -663,6 +761,13 @@ class WorkflowController(QtCore.QObject):
             return False
         if not self._confirmPythonSteps(workflow, path):
             return False
+        # A file's controls are asked for after the file is accepted; runs
+        # from the editor (no path) take no values: there the value is in
+        # the steps.
+        controls = self._askControlValues(workflow, registry, bindings_list) if path else {}
+        if controls is None:
+            self._status(f"Not run: {workflow.name} was cancelled.")
+            return False
         if out_dir is None:
             out_dir = QtWidgets.QFileDialog.getExistingDirectory(self._mainView, "Output directory for saves")
             if not out_dir:
@@ -678,6 +783,7 @@ class WorkflowController(QtCore.QObject):
             workflow, registry, Path(out_dir), overwrite=overwrite, bindings_list=bindings_list,
         )
         self._worker.source_root = source_root
+        self._worker.controls = dict(controls) or None
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.sigProgress.connect(self._onProgress)
@@ -687,7 +793,12 @@ class WorkflowController(QtCore.QObject):
         self._worker.sigDone.connect(self._thread.quit)
         self._thread.finished.connect(self._clear)
         count = len(bindings_list)
-        self._status(f"Running workflow {workflow.name}" + (f" ({count} runs)…" if count > 1 else "…"))
+        given = ""
+        if controls:
+            from imswitch.improcess.workflows.prepare import format_value
+
+            given = " with " + ", ".join(f"{name} = {format_value(value)}" for name, value in controls.items())
+        self._status(f"Running workflow {workflow.name}{given}" + (f" ({count} runs)…" if count > 1 else "…"))
         self._thread.start()
         if self._editor is not None:
             self._editor.set_running(True)
@@ -717,9 +828,11 @@ class WorkflowController(QtCore.QObject):
             return
         published = self._publish(report)
         files = [str(f) for receipt in report.receipts for f in receipt.files]
+        bypassed = list(getattr(report, "bypassed", []) or [])
         self._status(
             f"Workflow {report.workflow} done: {published} result(s) added"
             + (f", wrote {len(files)} file(s)" if files else "")
+            + (f"; bypassed: {', '.join(bypassed)}" if bypassed else "")
         )
         self._retain(report)
 

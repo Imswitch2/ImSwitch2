@@ -7,7 +7,9 @@ import traceback
 from qtpy import QtCore, QtGui, QtWidgets, sip
 
 from .model import dirtools, ostools, pythontools, initLogger, shutdownState
-from .view.guitools import getBaseStyleSheet
+from .view.guitools.stylesheet import (
+    applyApplicationIcon, applyApplicationIdentity, applyApplicationStyle,
+)
 
 
 def prepareApp(scale=None):
@@ -50,8 +52,9 @@ def prepareApp(scale=None):
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_DisableHighDpiScaling, True) # proper scaling on Mac?
     #QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication([])
-    app.setWindowIcon(QtGui.QIcon(os.path.join(dirtools.DataFileDirs.Root, 'icon.png')))
-    app.setStyleSheet(getBaseStyleSheet())
+    applyApplicationIdentity()
+    applyApplicationIcon(app)
+    applyApplicationStyle(app)
     return app
 
 

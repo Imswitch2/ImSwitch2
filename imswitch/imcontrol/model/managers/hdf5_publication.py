@@ -84,6 +84,13 @@ class Hdf5PublicationRegistry:
                     if deferred:
                         self._deferred.add(public_path)
 
+    def withhold(self, public_paths) -> None:
+        """Keep stages for recovery if an append cannot be safely finalized."""
+        with self._lock:
+            for path in map(str, public_paths):
+                self._finalized.discard(path)
+                self._deferred.discard(path)
+
     @staticmethod
     def _publish_one(working: str, public: str) -> None:
         if os.path.lexists(public):

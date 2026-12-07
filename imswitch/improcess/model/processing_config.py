@@ -27,7 +27,9 @@ def selected_setup_path() -> Path | None:
 
         options, _ = configfiletools.loadOptions()
         name = str(getattr(options, "setupFileName", "") or "")
-        if not name or Path(name).name != name:
+        # Relative to the setup folder, subfolders allowed ('mock/x.json'),
+        # or absolute; never climbing out of the setup folder with '..'.
+        if not name or ".." in Path(name.replace("\\", "/")).parts:
             return None
         return Path(configfiletools.getSetupFilePath(name))
     except (ImportError, OSError, AttributeError):
@@ -36,6 +38,13 @@ def selected_setup_path() -> Path | None:
 
 def load_processing_config(logger: Any = None) -> dict[str, Any]:
     """Return the optional ``processing`` block from the selected setup JSON."""
+    return load_processing_setup(logger)[0]
+
+
+def load_processing_setup(logger: Any = None):
+    """Read the processing configuration and viewer summary from the same setup."""
+    from imswitch.imcommon.model.setup_summary import viewerSetupSummary
+
     try:
         from imswitch.imcontrol.model import configfiletools
         from imswitch.imcontrol.model.SetupInfo import SetupInfo
@@ -48,14 +57,14 @@ def load_processing_config(logger: Any = None) -> dict[str, Any]:
         setup_info = configfiletools.loadSetupInfo(options, SetupInfo)
         catch_all = getattr(setup_info, "_catchAll", None) or {}
         processing_config = catch_all.get("processing", {}) or {}
-        if isinstance(processing_config, dict):
-            return processing_config
+        summary = viewerSetupSummary(options.setupFileName, setup_info)
+        return processing_config if isinstance(processing_config, dict) else {}, summary
     except Exception as exc:
         if logger is not None:
             logger.info(
                 f"No setup configuration available ({exc!r}); using standalone defaults"
             )
-    return {}
+    return {}, None
 
 
 def is_graph_panel_enabled(processing_config: dict[str, Any]) -> bool:

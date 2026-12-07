@@ -9,15 +9,17 @@ the microscope, and the one driven by a hardware setup file — see
 configuration behind it.
 
 .. image:: ./images/imcontrol-window.png
-   :alt: The ImControl module of ImSwitch2 on a point-scanning microscope,
-         showing an image recorded on it
+   :alt: The ImControl module of ImSwitch2 during a two-colour confocal scan
+         of the simulated tubulin and vimentin sample
    :align: center
 
-ImControl on a point-scanning microscope, showing an image recorded on it:
-detector settings, the detectors to acquire with and recording on the left,
-the napari image display in the middle, and the lasers, the positioners and
-the scan widget on the right.  Which panels appear, and where, follows the
-hardware setup file.
+ImControl during a two-colour confocal scan of ImSwitch's simulated sample --
+tubulin (green) and vimentin (magenta) phantoms imaged by the virtual
+microscope on a setup with no real hardware.  Detector settings, the
+detectors to acquire with, the lasers and the positioners are on the left,
+the napari image display is in the middle, and recording and the scan panel
+are on the right.  Which panels appear follows the hardware setup file; where
+they open is described under :ref:`default-panel-placement`.
 
 The pages below cover that interface panel by panel, and the scanning,
 tiling and z-stack acquisitions ImControl can run.  Driving the same
@@ -28,5 +30,7 @@ hardware from a script is covered under :doc:`scripting`.
 
     gui
     advanced-scanning
+    expert-scanning
     tiling
+    timelapse
     zstack-workflow

@@ -933,3 +933,91 @@ def test_patch_b_worker_publishes_provisional_xyz_without_scientific_claim():
     assert delta[2].shape == (1, *published.shape[1:])
     np.testing.assert_array_equal(published, session.result().data)
     session.close()
+
+
+@pytest.mark.parametrize('auto', [False, True])
+def test_merge_xyz_overrides_are_shared_by_finite_and_live(auto):
+    frames, layout, per_t = _multi_plane_fixture(('x', 'y', 'z'))
+    params = {**_params(), 'scan_steps_x': 5, 'scan_steps_y': 4,
+              'scan_steps_z': 3, 'scan_step_x_nm': 154.,
+              'scan_step_y_nm': 192.5, 'scan_step_z_nm': 180.}
+    if auto:
+        params.update(localization_mode='Auto', auto_localization=None,
+                      localization_settings={'detection': 'axis_aligned'})
+    plugin = MonalisaReconstructor()
+    info = RawInfo(T=1, S=(per_t,), frame_shape=frames.shape[1:],
+                   dtype=frames.dtype, mode='ScanOnce', acquisition_layout=layout)
+    contract = plugin.contract(info, params)
+    assert contract.begin_frames == (per_t if auto else 1)
+    finite = plugin.process(_source(frames, layout), params)
+    session, plan = _start(plugin, frames[:contract.begin_frames], params, layout,
+                           frames_per_timepoint=per_t)
+    if contract.begin_frames < per_t:
+        session.push(frames[contract.begin_frames:], contract.begin_frames, per_t)
+    streamed = session.finish()
+    np.testing.assert_allclose(streamed.data[0], finite.data, rtol=1e-5,
+                               atol=1e-4 * float(np.max(np.abs(finite.data))))
+    assert streamed.axis_scales == [1., *finite.axis_scales]
+    assert streamed.axis_scales == plan.axis_scales
+    assert finite.axis_scales[finite.axis_labels.index('Z')] == 180.
+    session.close()
+
+
+def test_merge_xyz_override_cannot_change_reader_timepoint_boundary():
+    plugin = MonalisaReconstructor()
+    info = RawInfo(T=2, S=(20,), frame_shape=(64, 64), dtype=np.dtype('float32'),
+                   mode='ScanLapse', acquisition_layout=_resolved(nt=2))
+    with pytest.raises(Incompatible, match='frame count'):
+        plugin.contract(info, {**_params(), 'scan_steps_x': 5, 'scan_steps_y': 5})
+
+
+def test_merge_logical_timepoint_bypasses_axis_iteration_and_preserves_canonical_result():
+    from imswitch.improcess.model.timepoint_scope import TimepointScope
+    from imswitch.improcess.model.provenance import output_node
+    from imswitch.improcess.reconstructors.run import run_reconstruction
+    from imswitch.improcess.reconstructors.monalisa.canonical_result import MonalisaResult
+
+    frames, layout = _scan(), _resolved()
+    source = _source(frames, layout)
+    source.data_handle = frames
+    source.axis_labels = ['Frame', 'Y', 'X']
+    source.axis_labels_declared = True
+    source._improcess_timepoint_scope = TimepointScope.single(3)
+    result = run_reconstruction(MonalisaReconstructor(), source, _params()).result
+    assert isinstance(result, MonalisaResult)
+    assert 'iterated_over' not in output_node(result)
+
+
+def test_merge_indexed_monalisa_uses_per_slice_recorded_geometry():
+    from imswitch.imcommon.model.acquisition_layout import encode_acquisition_layout
+    from imswitch.improcess.model.timepoint_scope import TimepointScope
+    from imswitch.improcess.model.provenance import output_node
+    from imswitch.improcess.reconstructors.run import InputContractError, run_reconstruction
+    from imswitch.improcess.model.array_result import ArrayProcessingResult
+
+    frames, layout = _scan(), _resolved()
+    data = np.stack([frames, frames * 1.2])
+    source = _source(data, layout)
+    source.data_handle = data
+    source.axis_labels = ['C', 'Frame', 'Y', 'X']
+    source.axis_labels_declared = True
+    source.axis_scales = [1.] * 4
+    source.scale_unit = 'px'
+    source.attrs.update({'AcquisitionLayout:schema': layout.layout.schema,
+                         'AcquisitionLayout:json': encode_acquisition_layout(layout.layout)})
+    source._improcess_timepoint_scope = TimepointScope.single(3)
+    params = _params()
+    plugin = MonalisaReconstructor()
+    expected = [plugin.process(_source(part, layout), params) for part in data]
+    actual = run_reconstruction(plugin, source, params).result
+    assert isinstance(actual, ArrayProcessingResult)
+    assert actual.axis_labels == ['C', *expected[0].axis_labels]
+    np.testing.assert_allclose(actual.data, np.stack([part.data for part in expected]),
+                               rtol=1e-5, atol=1e-4 * float(np.max(np.abs(actual.data))))
+    assert output_node(actual)['iterated_over'] == {'C': 2}
+    assert 'monalisa_calibration' not in actual.metadata
+    assert len(actual.metadata['monalisa_index_calibrations']) == 2
+    assert plugin.finite_timepoint_reuse_overrides(actual, {'localization_mode': 'Auto'}) == {}
+    source.axis_labels = ['T', 'Frame', 'Y', 'X']
+    with pytest.raises(InputContractError, match='logical timepoint'):
+        run_reconstruction(plugin, source, params)

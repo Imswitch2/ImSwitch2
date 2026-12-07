@@ -4,8 +4,10 @@ from typing import Any, List, Tuple, Dict
 
 import numpy as np
 
+from imswitch.imcommon.framework import Timer
 from imswitch.imcommon.model import APIExport, RestoreWarning
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
+from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.view import guitools as guitools
 from ..basecontrollers import (
     ComponentStateApplyMode,
@@ -116,6 +118,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             self._deviceLifecycleListener = self._deviceLifecycleChanged
             lifecycleService.addListener(self._deviceLifecycleListener)
 
+        # A recording holds its detectors' frame shape: lock their ROI and
+        # binning controls while it runs (see _refreshRecordingLock).
+        self._recordingLockTimer = None
+        self._commChannel.sigRecordingStarted.connect(self._refreshRecordingLock)
+
         # Connect SettingsWidget signals
         self._widget.sigROIChanged.connect(self.ROIchanged)
         self._widget.sigDetectorChanged.connect(self.detectorSwitchClicked)
@@ -123,6 +130,45 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         
         # Register for unified state persistence (canonical name)
         getWidgetStatePersistence().register('Settings', self)
+
+    def _recordingDetectors(self):
+        """ Detectors a running recording holds (its RECORDING lease). """
+        leased = getattr(self._master.detectorsManager, 'leasedDetectorNames', None)
+        if not callable(leased):
+            return set()
+        try:
+            return set(leased({LeasePurpose.RECORDING}))
+        except Exception:
+            return set()
+
+    def _frameChangeRefusal(self, detectorName):
+        """ Why the ROI/binning of ``detectorName`` cannot change now, or None.
+
+        A recording file holds one frame shape per detector: a new ROI or
+        binning under a running recording cannot be written into it. """
+        if detectorName in self._recordingDetectors():
+            return (f'{detectorName} is being recorded; its ROI and binning '
+                    f'cannot change until the recording ends.')
+        return None
+
+    def _refreshRecordingLock(self, *_):
+        """ Disable the frame controls of the detectors a recording holds, and
+        enable them again once it has let go. Polled while anything is locked:
+        the lease is released after the recording's end is announced. """
+        held = self._recordingDetectors()
+        for detectorName, params in self.allParams.items():
+            enabled = detectorName not in held
+            for param in (params.binning, params.frameMode, params.x0, params.y0,
+                          params.width, params.height, params.applyROI,
+                          params.newROI, params.abortROI):
+                param.setOpts(enabled=enabled)
+        if held:
+            timer = self.__dict__.get('_recordingLockTimer')
+            if timer is None:
+                timer = Timer(singleShot=True)
+                timer.timeout.connect(self._refreshRecordingLock)
+                self._recordingLockTimer = timer
+            timer.start(500)
 
     def addROI(self):
         """ Adds the ROI to ImageWidget viewbox through the CommunicationChannel. """
@@ -241,15 +287,21 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         hsize = int(hmodulus * np.ceil(hsize / hmodulus))
 
         failures = []
-        try:
-            detector.crop(hpos, vpos, hsize, vsize)
-        except Exception as e:
-            # The detector refused the ROI outright (as opposed to snapping it
-            # to a hardware step, which crop() reports by returning normally).
-            # Fall through: the refresh below then shows the geometry the
-            # detector really has instead of the ROI that was never applied.
-            self._logger.error(f'Could not apply ROI to {detector.name}: {e}')
-            failures.append((detector.name, str(e)))
+        refusal = self._frameChangeRefusal(detector.name)
+        if refusal is not None:
+            self._logger.warning(refusal)
+            failures.append((detector.name, refusal))
+        else:
+            try:
+                detector.crop(hpos, vpos, hsize, vsize)
+            except Exception as e:
+                # The detector refused the ROI outright (as opposed to snapping
+                # it to a hardware step, which crop() reports by returning
+                # normally). Fall through: the refresh below then shows the
+                # geometry the detector really has instead of the ROI that was
+                # never applied.
+                self._logger.error(f'Could not apply ROI to {detector.name}: {e}')
+                failures.append((detector.name, str(e)))
 
         # Final shape values might differ from the user-specified one because of detector limitation
         # x128
@@ -375,7 +427,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
             # Set in setup info
             self._setupInfo.setROI(name, x0, y0, width, height)
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=['rois'])
 
             # Update selected ROI in GUI
             for params in self.allParams.values():
@@ -403,15 +456,24 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
             # Remove from setup info
             self._setupInfo.removeROI(modeToDelete)
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=['rois'])
 
     def updateBinning(self):
         """ Update a new binning to the detector. """
         if self._suppressWriteback:
             return
-        self.getDetectorManagerFrameExecFunc()(
-            lambda c: c.setBinning(int(self.allParams[c.name].binning.value()))
-        )
+        def setBinning(detector):
+            refusal = self._frameChangeRefusal(detector.name)
+            if refusal is None:
+                detector.setBinning(int(self.allParams[detector.name].binning.value()))
+                return
+            self._logger.warning(refusal)
+            # Show the binning the detector really has.
+            with self._writebackSuppressed():
+                self.allParams[detector.name].binning.setValue(detector.binning)
+
+        self.getDetectorManagerFrameExecFunc()(setBinning)
         self.updateSharedAttrs()
 
     @contextlib.contextmanager
@@ -465,6 +527,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             if name not in self.allParams:
                 continue
             detector = self._master.detectorsManager[name]
+            self._widget.updateDetectorLabel(name, detector.model)
             # Pure readback: nothing travels back to the new backend.
             self.updateParamsFromDetector(detector=detector, blockSignals=True)
             if name == current:
@@ -637,6 +700,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             return
 
         detectorName = key[1]
+        if len(key) == 3 and key[2] in (_binningAttr, _ROIAttr):
+            refusal = self._frameChangeRefusal(detectorName)
+            if refusal is not None:
+                self._logger.warning(f'{key[2]} not applied: {refusal}')
+                return
         if len(key) == 3:
             if key[2] == _binningAttr:
                 self.setDetectorBinning(detectorName, value)
@@ -663,6 +731,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             self.setSharedAttr(dName, _pixelSizeAttr, dManager.pixelSizeUm)
             self.setSharedAttr(dName, _binningAttr, dManager.binning)
             self.setSharedAttr(dName, _ROIAttr, [*dManager.frameStart, *dManager.shape])
+            for attr, value in (getattr(dManager, 'recordingAttributes', None) or {}).items():
+                self.setSharedAttr(dName, attr, value)
 
             for parameterName, parameter in dManager.parameters.items():
                 self.setSharedAttr(dName, parameterName, parameter.value, isDetectorParameter=True)
@@ -681,6 +751,15 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         getDetectorParameters lists them. Raises AttributeError for a name
         the detector does not have. """
         return self._getDetectorParameterObj(detectorName, parameterName).value
+
+    @APIExport()
+    def getDetectorLatestFrame(self, detectorName: str) -> np.ndarray:
+        """ Returns a copy of the latest image the specified detector
+        produced -- after a point scan, the scan image (what the live view
+        shows for it). A script compares two detectors' images with it
+        (tutorial timetagger/09). """
+        detector = self._master.detectorsManager[detectorName]
+        return np.array(detector.getLatestFrameShared(), copy=True)
 
     @APIExport(runOnUIThread=True)
     def getDetectorParameters(self, detectorName: str) -> Dict[str, Dict[str, Any]]:
@@ -724,7 +803,11 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
     @APIExport(runOnUIThread=True)
     def setDetectorBinning(self, detectorName: str, binning: int) -> None:
-        """ Sets binning value for the specified detector. """
+        """ Sets binning value for the specified detector. Raises
+        RuntimeError while a recording of that detector is running. """
+        refusal = self._frameChangeRefusal(detectorName)
+        if refusal is not None:
+            raise RuntimeError(refusal)
         self.allParams[detectorName].binning.setValue(binning)
         self._master.detectorsManager[detectorName].setBinning(binning)
 
@@ -732,8 +815,12 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
     def setDetectorROI(self, detectorName: str, frameStart: Tuple[int, int],
                        shape: Tuple[int, int]) -> None:
         """ Sets the ROI for the specified detector. frameStart is a tuple
-        (x0, y0) and shape is a tuple (width, height). """
+        (x0, y0) and shape is a tuple (width, height). Raises RuntimeError
+        while a recording of that detector is running. """
 
+        refusal = self._frameChangeRefusal(detectorName)
+        if refusal is not None:
+            raise RuntimeError(refusal)
         detector = self._master.detectorsManager[detectorName]
         params = self.allParams[detectorName]
 
@@ -1114,10 +1201,14 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                         f'Detector "{detectorName}" has no widget params; skipped.'))
                     continue
 
+                frameRefusal = self._frameChangeRefusal(detectorName)
+                if frameRefusal is not None:
+                    warnings.append(f'Binning and ROI not restored: {frameRefusal}')
+
                 try:
                     # 1. Binning, on this detector (crop sizes are relative to it)
                     binning = detector_state.get('binning')
-                    if binning is not None:
+                    if binning is not None and frameRefusal is None:
                         try:
                             detector.setBinning(int(binning))
                         except Exception as e:
@@ -1125,7 +1216,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
                     # 2. ROI, on this detector
                     roi = tuple(detector_state.get(key) for key in ('x0', 'y0', 'width', 'height'))
-                    if all(value is not None for value in roi):
+                    if all(value is not None for value in roi) and frameRefusal is None:
                         if detector.croppable:
                             try:
                                 detector.crop(*(int(value) for value in roi))

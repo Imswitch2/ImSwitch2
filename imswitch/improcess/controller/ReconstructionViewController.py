@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 import weakref
 
@@ -6,20 +5,34 @@ import numpy as np
 from qtpy import QtCore
 
 from imswitch.imcommon.model import initLogger
-from imswitch.improcess.model.contrast import auto_levels, finite_range
+from imswitch.improcess.model.contrast import AUTO_SATURATED_PERCENT, auto_levels, finite_range
 from imswitch.improcess.model.lazy_array import display_array
-from imswitch.improcess.model.result import ViewMode, result_kind
+from imswitch.improcess.model.result import result_kind
+from imswitch.improcess.model.view_geometry import transpose_display_layers, view_modes_for_result
 from .basecontrollers import ImProcessWidgetController
 
 
-#: Total percentage of pixels allowed to saturate when a result is scaled
-#: automatically -- 2% is 1% off each tail, which is the rule a result's own
-#: display layers already use for their per-component levels. The two have to
-#: agree: a MoNaLISA reconstruction renders through the display-layer path and
-#: a duplicate of it through the plain-image path, and clipping the outliers in
-#: one while spanning the full range in the other made the same picture look
-#: like two different pictures depending on which was clicked.
-AUTO_SATURATED_PERCENT = 2.0
+
+
+def _window_manager(controller):
+    """The window manager in window mode, else None.
+
+    A module function reading ``__dict__`` defensively, not a method: the
+    controller's own methods are also driven on lightweight stand-ins (tests
+    call ``ReconstructionViewController.updateRecon(stub, ...)``), which have
+    neither the method nor the attribute, and must keep taking the napari path.
+    """
+    return getattr(controller, "__dict__", {}).get("_windows")
+
+
+def _retain_windows(controller) -> None:
+    """Dispose of the windows of results that have left the list."""
+    manager = _window_manager(controller)
+    if manager is None:
+        return
+    manager.retainOnly([data for _name, data in controller._widget.getAllItemDatas()])
+
+
 _PRESERVE_DIMENSION_ORDER = object()
 
 
@@ -167,6 +180,97 @@ class ReconstructionViewController(ImProcessWidgetController):
         (napari endpoint sessions). ``None`` when the view has no viewer."""
         return getattr(self._widget, "napariViewer", None)
 
+    # --- window mode -----------------------------------------------------
+    #
+    # With separate image windows (Preferences > Image display) the napari
+    # canvas is not the display: each result has a window of its own, and the
+    # image toolbar acts on the active one. Every method below that used to
+    # talk to ``self._widget`` about pixels or contrast first asks
+    # ``_windowManager()``; None (the default) leaves the napari path exactly
+    # as it was.
+
+    def setWindowManager(self, manager) -> None:
+        """Switch to window mode, with ``manager`` owning the windows."""
+        self.__dict__["_windows"] = manager
+        manager.sigWindowActivated.connect(self._windowActivated)
+        manager.sigWindowViewChanged.connect(self._windowViewChanged)
+        manager.sigWindowAxisChanged.connect(self._windowAxisChanged)
+        reconList = getattr(self._widget, "reconList", None)
+        if reconList is not None:
+            reconList.itemDoubleClicked.connect(self._listItemDoubleClicked)
+
+    def _windowManager(self):
+        return _window_manager(self)
+
+    def _activeWindow(self):
+        manager = _window_manager(self)
+        return manager.activeWindow() if manager is not None else None
+
+    def _windowActivated(self, result) -> None:
+        """A window was activated by the user: make its result the current one.
+
+        Selecting the list row re-enters :meth:`listItemChanged` and so the
+        render path, which would raise the window again. The flag tells that
+        path the window is already in front, which ends the loop after this
+        one step.
+        """
+        reconList = self._widget.reconList
+        for row in range(reconList.count()):
+            item = reconList.item(row)
+            if item.data(1) is result:
+                if reconList.currentItem() is not item:
+                    self.__dict__["_followingWindow"] = True
+                    try:
+                        reconList.setCurrentItem(item)
+                    finally:
+                        self.__dict__["_followingWindow"] = False
+                return
+
+    def _listItemDoubleClicked(self, item) -> None:
+        """Reopen the window of a double-clicked row (closing only hides it)."""
+        manager = _window_manager(self)
+        if manager is not None and item is not None:
+            manager.show(item.data(1))
+
+    def _showInWindow(self, result) -> None:
+        manager = _window_manager(self)
+        window = manager.show(result, activate=not self.__dict__.get("_followingWindow", False))
+        if window is not None:
+            mode = self._viewerState(result).get("view_mode")
+            if mode:
+                window.setNamedView(mode)
+
+    def _windowViewChanged(self, window) -> None:
+        result = window.result
+        if result is None:
+            return
+        self._viewerState(result)["view_mode"] = window.getViewName()
+        if self.getActiveResult() is result:
+            self._syncViewModes(result)
+
+    def _windowAxisChanged(self, window, axis: int, step: int) -> None:
+        # Only actual changes to the time slider of the live job pin T.
+        if (self.__dict__.get("_liveProgrammaticStep", False)
+                or self.__dict__.get("_liveItem") is None
+                or not self._liveItemIsAlive() or window.result is not self._liveItem.data(1)):
+            return
+        labels = window.axis_labels
+        if 0 <= axis < len(labels) and labels[axis] in ("T", "Timepoints", "Time"):
+            self._liveFollowLatest = False
+            self._livePinnedTimepoint = int(step)
+
+    def _retainWindows(self) -> None:
+        _retain_windows(self)
+
+    def resetView(self) -> None:
+        """Fit the active image into its view (the toolbar's *Reset view*)."""
+        window = self._activeWindow()
+        if _window_manager(self) is not None:
+            if window is not None:
+                window.resetView()
+            return
+        self._widget.resetView()
+
     @staticmethod
     def _releaseResultResources(result) -> None:
         """Release file-backed resources owned by a result leaving the list."""
@@ -184,7 +288,8 @@ class ReconstructionViewController(ImProcessWidgetController):
                 pass
 
     def _resultsChanged(self) -> None:
-        """Announce selection/membership changes and release removed resources."""
+        """Dispose removed windows before releasing their file-backed resources."""
+        _retain_windows(self)
         getter = getattr(self, "getAllResults", None)
         try:
             rows = getter() if callable(getter) else []
@@ -261,6 +366,14 @@ class ReconstructionViewController(ImProcessWidgetController):
         """
         if result is None:
             return
+        manager = _window_manager(self)
+        if manager is not None:
+            old = self.__dict__.get("_previewing")
+            if old is not None:
+                manager.retainOnly([data for _, data in self.getAllResults()])
+            self.__dict__["_previewing"] = result
+            manager.show(result)
+            return
         displayed = self.__dict__.get("_displayedResult")
         if displayed is not None and displayed is not result:
             self._persistActiveViewerSettings(displayed)
@@ -274,12 +387,16 @@ class ReconstructionViewController(ImProcessWidgetController):
             self.__dict__["_previewing"] = None
 
     def listItemChanged(self):
+        if self.__dict__.get("_previewing") is not None and _window_manager(self) is not None:
+            _retain_windows(self)
         self.__dict__["_previewing"] = None
         currItem = self._widget.getCurrentItemData()
         # Read through __dict__: on a controller whose base __init__ has not
         # run, plain getattr raises rather than falling back to the default.
         displayed = self.__dict__.get("_displayedResult")
-        if displayed is not None and displayed is not currItem:
+        if (displayed is not None and displayed is not currItem
+                and _window_manager(self) is None):
+            # (A window persists its result's look the moment it changes.)
             self._persistActiveViewerSettings(displayed)
             self._rememberViewerState(displayed)
         self._syncViewModes(currItem)
@@ -372,6 +489,15 @@ class ReconstructionViewController(ImProcessWidgetController):
     ):
         self.__dict__["_previewing"] = None
         reconObj = self._widget.getCurrentItemData()
+        if _window_manager(self) is not None:
+            # The single place a result becomes the displayed one, in window
+            # mode: its window is shown (created on first use) and raised.
+            # Levels are the window's business -- it reads what the result
+            # remembers, or scales to the data.
+            if reconObj is not None:
+                self._showInWindow(reconObj)
+            self._prevViewId = self.getViewId()
+            return
         if reconObj is not None:
             # Capture viewer state *before* replacing the layer data. A camera
             # is reusable across another XY result, but the same zoom/centre has
@@ -496,7 +622,9 @@ class ReconstructionViewController(ImProcessWidgetController):
             )
             return
 
-        if result_kind(result) in ("curve", "table"):
+        # A points, value or event result without display layers is a table:
+        # its array is rows x columns, and with nothing found it has zero rows.
+        if result_kind(result) in ("curve", "table", "points", "value", "event"):
             self._transposeOrder = []
             self._displayedAxisLabels = []
             self._widget.clearImage()
@@ -509,7 +637,7 @@ class ReconstructionViewController(ImProcessWidgetController):
         # -- reaches napari as a dask array instead, which transposes without
         # reading and is read a plane at a time as the sliders move.
         data = display_array(result.data)
-        if getattr(data, "ndim", 0) < 2:
+        if getattr(data, "ndim", 0) < 2 or 0 in tuple(getattr(data, "shape", ()) or ()):
             # napari's image layer holds planes. A 1D result pushed into it
             # leaves the layer's transform and units disagreeing about the
             # rank, and every later cursor move or redraw raises from inside
@@ -627,88 +755,8 @@ class ReconstructionViewController(ImProcessWidgetController):
             "mutation_token": self._mutationToken(result),
         }
 
-    @staticmethod
-    def _transposeDisplayLayers(result, layers, mode):
-        """Apply a result view-mode permutation to image display layers.
-
-        Display layers may omit semantic axes from ``result.data`` (MoNaLISA
-        removes ``Base``).  Derive the layer permutation by axis label rather
-        than assuming the layer rank matches the parent result rank.
-        """
-        result_labels = list(getattr(result, "axis_labels", ()))
-        try:
-            ordered_labels = [result_labels[i] for i in mode.transpose]
-        except (IndexError, TypeError):
-            ordered_labels = result_labels
-
-        first_order = None
-        transposed = []
-        for spec in layers:
-            labels = list(getattr(spec, "axis_labels", ()))
-            kind = str(getattr(spec, "kind", "image") or "image")
-            order = tuple(range(len(labels)))
-            if kind in ("image", "labels") and len(labels) >= 2:
-                desired = [label for label in ordered_labels if label in labels]
-                extra = [label for label in labels if label not in desired]
-                # A display layer may introduce a slider-only axis absent from
-                # the canonical result (e.g. the lattice pinhole stack). Keep
-                # such axes in front of the final two displayed spatial axes.
-                if extra and len(desired) >= 2:
-                    desired = [*desired[:-2], *extra, *desired[-2:]]
-                else:
-                    desired.extend(extra)
-                if (
-                    len(desired) == len(labels)
-                    and len(set(labels)) == len(labels)
-                    and set(desired) == set(labels)
-                ):
-                    order = tuple(labels.index(label) for label in desired)
-
-            if first_order is None:
-                first_order = order
-            if order == tuple(range(len(labels))):
-                transposed.append(spec)
-                continue
-
-            data = spec.data.transpose(*order)
-            scales = (
-                [spec.axis_scales[i] for i in order]
-                if spec.axis_scales is not None else None
-            )
-            transposed.append(replace(
-                spec,
-                data=data,
-                axis_labels=[labels[i] for i in order],
-                axis_scales=scales,
-            ))
-
-        return transposed, (first_order or ())
-
-    @staticmethod
-    def _viewModesForResult(result):
-        """Declared view modes, with orthogonal XYZ views for semantic volumes.
-
-        A few image results (notably the lattice reconstructor and files opened
-        through View only) expose only the default identity mode even though
-        their axes are explicitly labelled Z/Y/X.  Hiding Bottom/Left for those
-        volumes is an implementation accident, not a meaningful limitation.
-        Strictly 2-D Y/X results still expose Standard only.
-        """
-        modes = list(getattr(result, "view_modes", ()) or ())
-        labels = list(getattr(result, "axis_labels", ()) or ())
-        if (
-            len(modes) == 1
-            and str(modes[0].name).lower() == "standard"
-            and all(axis in labels for axis in ("X", "Y", "Z"))
-        ):
-            leading = [i for i, label in enumerate(labels) if label not in ("X", "Y", "Z")]
-            x, y, z = (labels.index(axis) for axis in ("X", "Y", "Z"))
-            return [
-                ViewMode("Standard", tuple([*leading, z, y, x])),
-                ViewMode("Bottom", tuple([*leading, y, z, x])),
-                ViewMode("Left", tuple([*leading, x, z, y])),
-            ]
-        return modes
+    _transposeDisplayLayers = staticmethod(transpose_display_layers)
+    _viewModesForResult = staticmethod(view_modes_for_result)
 
     @staticmethod
     def _modePlaneKey(result, mode):
@@ -1079,6 +1127,11 @@ class ReconstructionViewController(ImProcessWidgetController):
                 redraw_current = True
             state["view_mode"] = mode.name
             state.pop("dimension_order", None)
+            manager = _window_manager(self)
+            if manager is not None:
+                window = manager.windowFor(result)
+                if window is not None:
+                    window.setNamedView(mode.name)
             applied += 1
 
         if redraw_current:
@@ -1101,6 +1154,12 @@ class ReconstructionViewController(ImProcessWidgetController):
         """
         result = self._widget.getCurrentItemData()
         if result is not None:
+            if _window_manager(self) is not None:
+                self._viewerState(result)["view_mode"] = self._widget.getViewName()
+                window = _window_manager(self).windowFor(result)
+                if window is not None:
+                    window.setNamedView(self._widget.getViewName())
+                return
             self._rememberSliceState(result)
             state = self._viewerState(result)
             old_plane = self._currentDisplayedPlaneAxes()
@@ -1256,14 +1315,23 @@ class ReconstructionViewController(ImProcessWidgetController):
             self.updateRecon()
 
     def getImage(self):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            return window.getImage() if window is not None else None
         return self._widget.getImage()
 
     def getActiveImage(self):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            return window.getActiveImage() if window is not None else None
         if hasattr(self._widget, "getActiveImage"):
             return self._widget.getActiveImage()
         return self._widget.getImage()
 
     def getActiveImageCurrentView(self):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            return window.currentPlane() if window is not None else None
         image = self.getActiveImage()
         if getattr(image, "ndim", 0) <= 2:
             return image
@@ -1275,11 +1343,20 @@ class ReconstructionViewController(ImProcessWidgetController):
         return image[tuple(index)]
 
     def getActiveImageDisplayLevels(self):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            return window.getActiveImageDisplayLevels() if window is not None else None
         if hasattr(self._widget, "getActiveImageDisplayLevels"):
             return self._widget.getActiveImageDisplayLevels()
         return self._widget.getImageDisplayLevels()
 
     def setActiveImageDisplayLevels(self, minimum, maximum):
+        if _window_manager(self) is not None:
+            # The window files the levels on its result itself.
+            window = self._activeWindow()
+            if window is not None:
+                window.setActiveImageDisplayLevels(minimum, maximum)
+            return
         if hasattr(self._widget, "setActiveImageDisplayLevels"):
             self._widget.setActiveImageDisplayLevels(minimum, maximum)
         else:
@@ -1291,6 +1368,12 @@ class ReconstructionViewController(ImProcessWidgetController):
         self._storeActiveDisplayLevels(result, (minimum, maximum))
 
     def getActiveImageColormap(self) -> str:
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            if window is not None:
+                return window.getActiveImageColormap()
+            result = self.getActiveResult()
+            return result.getDisplayColormap() if hasattr(result, "getDisplayColormap") else "grayclip"
         if hasattr(self._widget, "getActiveImageColormap"):
             return self._widget.getActiveImageColormap()
         result = self.getActiveResult()
@@ -1299,6 +1382,11 @@ class ReconstructionViewController(ImProcessWidgetController):
         return "grayclip"
 
     def setActiveImageColormap(self, colormap: str):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            if window is not None:
+                window.setActiveImageColormap(colormap)
+            return
         if hasattr(self._widget, "setActiveImageColormap"):
             self._widget.setActiveImageColormap(colormap)
 
@@ -1308,11 +1396,19 @@ class ReconstructionViewController(ImProcessWidgetController):
         self._storeActiveColormap(result, colormap)
 
     def getDisplayLayerStates(self) -> list[dict]:
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            return window.getImageLayerStates() if window is not None else []
         if hasattr(self._widget, "getImageLayerStates"):
             return self._widget.getImageLayerStates()
         return []
 
     def setDisplayLayerVisible(self, layer_id: str, visible: bool) -> None:
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            if window is not None:
+                window.setImageLayerVisible(layer_id, visible)
+            return
         if hasattr(self._widget, "setImageLayerVisible"):
             self._widget.setImageLayerVisible(layer_id, visible)
         if self.__dict__.get("_previewing") is not None:
@@ -1322,6 +1418,11 @@ class ReconstructionViewController(ImProcessWidgetController):
             result.setDisplayLayerVisible(layer_id, visible)
 
     def setDisplayLayerColormap(self, layer_id: str, colormap: str) -> None:
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            if window is not None:
+                window.setImageLayerColormap(layer_id, colormap)
+            return
         if hasattr(self._widget, "setImageLayerColormap"):
             self._widget.setImageLayerColormap(layer_id, colormap)
         if self.__dict__.get("_previewing") is not None:
@@ -1331,6 +1432,11 @@ class ReconstructionViewController(ImProcessWidgetController):
             result.setDisplayLayerColormap(layer_id, colormap)
 
     def setActiveImageDisplayLevelsRange(self, minimum, maximum):
+        if _window_manager(self) is not None:
+            window = self._activeWindow()
+            if window is not None:
+                window.setActiveImageDisplayLevelsRange(minimum, maximum)
+            return
         if hasattr(self._widget, "setActiveImageDisplayLevelsRange"):
             self._widget.setActiveImageDisplayLevelsRange(minimum, maximum)
         else:
@@ -1464,6 +1570,9 @@ class ReconstructionViewController(ImProcessWidgetController):
         if not callable(replacer) or not replacer(old, new, name):
             self.resultProduced(new, name)
             return
+        manager = _window_manager(self)
+        if manager is not None:
+            manager.replace(old, new)
         if self._widget.getCurrentItemData() is new:
             # The entry on screen now holds other data: render it, and tell
             # everyone following the current result that it changed.
@@ -1694,6 +1803,16 @@ class ReconstructionViewController(ImProcessWidgetController):
         """
         self._liveProgrammaticStep = True
         try:
+            manager = _window_manager(self)
+            if manager is not None:
+                if self._liveItemIsAlive():
+                    window = manager.windowFor(self._liveItem.data(1))
+                    if window is not None:
+                        # Display-only overlays must not replace the scientific
+                        # result identity held by the manager and its list row.
+                        window.tryFastLiveUpdate(display_result, None, display_only=True)
+                        self._advanceLiveTimeSlider()
+                return
             rendered = (
                 self._liveEstablished
                 and self._widget.tryFastLiveUpdate(display_result, self._transposeOrder)
@@ -1725,7 +1844,8 @@ class ReconstructionViewController(ImProcessWidgetController):
             # no Session result replacement, list selection or zoom reset.
             overlay = self._liveOverlayResult
             if (overlay is not None and self._liveItemIsAlive()
-                    and self._widget.reconList.currentItem() is self._liveItem):
+                    and (_window_manager(self) is not None
+                         or self._widget.reconList.currentItem() is self._liveItem)):
                 self._displayLiveUpdate(overlay)
             return
 
@@ -1742,11 +1862,31 @@ class ReconstructionViewController(ImProcessWidgetController):
             self._liveFollowLatest = True
             self._livePinnedTimepoint = None
             self._liveUserGesturePending = False
+            if _window_manager(self) is not None:
+                self._displayLiveUpdate(self._liveOverlayResult or result)
             return
 
         # Update this job's own entry, not whatever is selected -- otherwise a
         # click elsewhere mid-run would overwrite that other entry's data.
+        previous = self._liveItem.data(1)
         self._liveItem.setData(1, result)
+        manager = _window_manager(self)
+        if manager is not None:
+            # Window mode: the window follows the entry's new data object
+            # (a pixel swap when the layers still match, else a reload).
+            manager.replace(previous, result)
+            if previous is not result:
+                # Preserve the selected view and release backing resources only
+                # after the window no longer points at the previous snapshot.
+                state = self._viewerState(previous)
+                if state:
+                    self._viewerState(result).update(state)
+                known = self.__dict__.get("_knownResultObjects", {})
+                known.pop(id(previous), None)
+                known[id(result)] = result
+                self._releaseResultResources(previous)
+            self._displayLiveUpdate(self._liveOverlayResult or result)
+            return
         if self._widget.reconList.currentItem() is not self._liveItem:
             # The user is inspecting a different entry; leave their view alone.
             # Re-selecting the live entry redraws it via sigItemSelected.
@@ -1770,6 +1910,23 @@ class ReconstructionViewController(ImProcessWidgetController):
         t = (self._liveLatestTimepoint if follow
              else self.__dict__.get("_livePinnedTimepoint"))
         if t is None:
+            return
+        if _window_manager(self) is not None:
+            # The live run's own window, not whichever one is active.
+            window = (
+                _window_manager(self).windowFor(self._liveItem.data(1))
+                if self._liveItemIsAlive() else None
+            )
+            labels = window.axis_labels if window is not None else []
+            for name in ("T", "Timepoints", "Time"):
+                if name in labels:
+                    previous_guard = self._liveProgrammaticStep
+                    self._liveProgrammaticStep = True
+                    try:
+                        window.moveDimStep(labels.index(name), t)
+                    finally:
+                        self._liveProgrammaticStep = previous_guard
+                    return
             return
         labels = self._displayedAxisLabels
         for name in ("T", "Timepoints", "Time"):

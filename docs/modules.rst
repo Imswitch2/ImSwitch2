@@ -22,5 +22,7 @@ from an older version keeps the modules it names until you change them here.
 Modules that are not enabled do not show up in the program.  Scripting is
 always loaded last, so that its scripts can reach every other module.
 
-.. image:: ./images/module-selection.png
+.. image:: ./images/auto/module-selection.png
+    :alt: The dialog that picks the modules to load
     :align: center
+    :width: 278px

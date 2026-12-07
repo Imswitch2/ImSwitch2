@@ -179,26 +179,40 @@ def test_cancel_interrupts_a_processor_that_never_checks(qtbot, runner):
     assert time.monotonic() - started >= 0.15               # not before the grace period
 
 
-def test_a_processor_that_catches_the_interruption_is_interrupted_again(qtbot, runner):
+def test_a_processor_that_keeps_running_is_interrupted_again_until_it_ends(qtbot, runner, monkeypatch):
+    """The watchdog re-injects every ``reinjectAfterMs`` while the run goes on.
+
+    The interruption itself is replaced by a recorder, so the test counts what
+    the runner does instead of relying on where CPython happens to deliver an
+    asynchronous exception: a processor written to swallow it (``except
+    BaseException`` around a spin loop) is only reliably re-interrupted if the
+    exception lands inside its ``try``, and on Python 3.13 it can land outside
+    (in the loop condition) and end the processor, so a swallow-and-continue
+    processor cannot be built reliably. The real injection is covered by the
+    spin/cancel and shutdown tests in this file.
+    """
     at_loop, let_go = threading.Event(), threading.Event()
-    caught = []
+    injected = []
+    thread_of_run = []
+
+    def record(ident, exception=None):
+        injected.append(ident)
+        return True
+
+    monkeypatch.setattr(processor_runner, "interruptThread", record)
 
     def stubborn(result, params):
+        thread_of_run.append(threading.get_ident())
         at_loop.set()
-        while not let_go.is_set():
-            try:
-                while not let_go.is_set():
-                    pass
-            except BaseException as exc:  # noqa: BLE001 - the point of the test
-                caught.append(type(exc).__name__)
+        let_go.wait(30)                                          # ignores every "interruption": there is none
         return _made(result)
 
     before = len(processor_runner._ORPHANED)
     _start(runner, stubborn)
     assert at_loop.wait(5)
     runner.cancel()
-    qtbot.waitUntil(lambda: len(caught) >= 2, timeout=5000)      # interrupted, caught, interrupted again
-    assert set(caught) == {"OperationCancelled"}
+    qtbot.waitUntil(lambda: len(injected) >= 3, timeout=10000)   # injected, and injected again, and again
+    assert set(injected) == set(thread_of_run)                   # always into the run's own thread
     # it will not stop, so exit gives up on it: parked, and no longer held against the next run
     assert runner.shutdown(200) is False
     assert runner.isRunning() is False

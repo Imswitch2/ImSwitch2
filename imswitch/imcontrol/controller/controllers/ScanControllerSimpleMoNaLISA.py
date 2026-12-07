@@ -6,13 +6,18 @@ import copy
 import dataclasses
 import math
 
+from imswitch.imcontrol.controller.basecontrollers import SuperScanController
 from imswitch.imcontrol.model import (
     LaserPowerMode,
     configfiletools,
     laserPowerModeFromSetup,
 )
 from imswitch.imcontrol.model.managers import LeasePurpose
+from imswitch.imcommon.model.state_contracts import RestoreWarning
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable
+from imswitch.imcontrol.model.stop_coordinator import (
+    request_common_stop, stop_coordinator_of,
+)
 from imswitch.imcontrol.model.monalisa_profiles import (
     MoNaLISAProfileBinding,
     MoNaLISAProfileDefinition,
@@ -34,6 +39,7 @@ from imswitch.imcontrol.model.simple_monalisa_scan import (
     select_mode,
     select_profile,
 )
+from imswitch.imcontrol.model.beta_scan_timing import beta_scan_timing_ui_warning
 from imswitch.imcontrol.model.signaldesigners.BetaScanDesigner import (
     DEFAULT_MOVE_TIME_S,
     DEFAULT_SETTLE_TIME_S,
@@ -531,14 +537,6 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         # separate camera-trigger + Live-illumination workflow below.
         return False
 
-    def cloakFrameEstimateS(self):
-        if not self.cloakOwnsBackend():
-            return None
-        try:
-            return self.acquisitionPlan().estimate_s(self.cloakLimits())
-        except Exception:
-            return None
-
     def _setUnboundProfileState(self):
         state = self._monalisa()
         state['plan'] = None
@@ -706,7 +704,8 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         new_scan = dataclasses.replace(previous_scan, simpleMoNaLISA=raw)
         self._setupInfo.scan = new_scan
         try:
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=[('scan', 'simpleMoNaLISA')])
         except Exception:
             self._setupInfo.scan = previous_scan
             raise
@@ -1603,13 +1602,20 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
 
     def _runSimpleAcquisition(
         self, start, *, requireLiveView, keepPreparedIfIdle=False,
-        refreshSetup=True,
+        refreshSetup=True, external=False,
     ):
-        # Refused before the camera is touched: a second start while an
-        # acquisition runs used to rewrite the running camera's trigger
-        # before the base refused it.
-        if self._isBusy():
-            self._recordScanStartRejection('An acquisition is already running.')
+        # Preflight before touching the camera trigger. A direct UI start
+        # cannot use a retained ScanLapse run, but an externally dispatched
+        # continuation may reuse its *own* idle run token. The base preflight
+        # distinguishes that case from an active iteration or foreign owner.
+        refusal = (
+            SuperScanController._externalScanStartRefusal(self)
+            if external else (
+                'An acquisition is already running.' if self._isBusy() else ''
+            )
+        )
+        if refusal:
+            self._recordScanStartRejection(refusal)
             return None
         # The first point captures ROI/readout-speed changes immediately before
         # compilation. Continuations of one retained ScanLapse deliberately do
@@ -1678,11 +1684,21 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
             requireLiveView=False,
             keepPreparedIfIdle=bool(isNonFinalPartOfSequence),
             refreshSetup=bool(recalculateSignals),
+            external=True,
         )
 
     def _onStopClicked(self):
-        # The top-row Stop belongs only to Live screening. It deliberately
-        # keeps the useful Live -> Stop -> Scan camera-trigger preparation.
+        # In Simple, Stop ends screening and leaves the acquisition camera ready
+        # for a frame-triggered scan. This supports the direct workflow
+        # Live -> Stop -> Recording/Scan timelapse without another camera click.
+        # While an acquisition owns the hardware -- or a recorded timelapse
+        # waits for its next timepoint -- Stop is the common Stop of every
+        # panel (docs/gui.rst, "Stop"): first click after the current
+        # timepoint/frame, second click now.
+        if self._onSimplePage() and (
+                self._isBusy() or self.__dict__.get('_recordedSeriesActive', False)):
+            self._onPanelStopClicked()
+            return
         if self._onSimplePage():
             if not self._stopScreening():
                 return
@@ -1705,22 +1721,38 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         return super()._onStopClicked()
 
     def _onScanStopClicked(self):
-        """Gracefully stop a recorded timelapse after the current point."""
+        """The ACQUIRE row's STOP: the common Stop (docs/gui.rst, "Stop").
+        The first click ends a recorded timelapse after the current
+        timepoint (that timepoint's last frame is recorded and the file
+        closed); a second click stops it now. Without anything registered
+        with the common Stop it is the timelapse's own graceful stop."""
         if not self._onSimplePage():
             return
         if not self.__dict__.get('_recordedSeriesActive', False):
             return
-        workflow = getattr(self._commChannel, 'recordingWorkflow', None)
-        stop = getattr(workflow, 'stop_scan_series', None)
-        if callable(stop) and stop(self):
+
+        def seriesStop():
+            workflow = getattr(self._commChannel, 'recordingWorkflow', None)
+            stop = getattr(workflow, 'stop_scan_series', None)
+            if callable(stop) and stop(self):
+                self._view.showMessage(
+                    'Stopping timelapse; the current scan will finish if one is running.'
+                )
+                return
             self._view.showMessage(
-                'Stopping timelapse; the current scan will finish if one is running.'
+                'Could not stop the active recorded acquisition series.',
+                error=True,
             )
+
+        stage = request_common_stop(self._commChannel, fallback=seriesStop)
+        coordinator = stop_coordinator_of(self._commChannel)
+        if coordinator is None or stage == 'idle':
             return
-        self._view.showMessage(
-            'Could not stop the active recorded acquisition series.',
-            error=True,
-        )
+        state = coordinator.state()
+        if state.stage == 'graceful':
+            self._view.showMessage(f'{state.message}\u2026 Click STOP again to stop now.')
+        elif state.stage == 'now':
+            self._view.showMessage(state.message + '.', error=state.failed)
 
     def _onScanRejected(self, reason):
         super()._onScanRejected(reason)
@@ -2395,7 +2427,9 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
             self._panel.showPage('advanced')
             self._panel.showNote(f'{result.message} It is shown on the Advanced page.')
             self._setPendingLoadResolution(metadata, state, result)
-            warning = f'Loaded scan kept unchanged in Advanced. {result.message}'
+            # The scan was taken as it is, on the Advanced page: a note.
+            warning = RestoreWarning(
+                f'Loaded scan kept unchanged in Advanced. {result.message}', critical=False)
             warnings.append(warning)
             return warnings
 
@@ -2430,6 +2464,7 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
             else:
                 refusal = 'Select/reapply a profile to return to a Simple acquisition.'
             self._view.setEstimate(0.0, refusal=refusal)
+            self._view.setStageTimingWarning()
             self._notifyRecordingFilenameSuffixChanged()
             return
         refusal = self._setupRefusal()
@@ -2453,6 +2488,13 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
                 f'{plan.dwell_s(limits) * 1e3:g} ms/pixel · stage returns included.'
             )
         self._view.setEstimate(plan.estimate_s(limits), note=note, refusal=refusal)
+        if self._setupInfo.scan.scanDesigner == 'BetaScanDesigner':
+            timing_message, timing_details = beta_scan_timing_ui_warning(
+                self._setupInfo.scan.scanDesignerParams, plan.dwell_s(limits)
+            )
+            self._view.setStageTimingWarning(timing_message, timing_details)
+        else:
+            self._view.setStageTimingWarning()
         self._notifyRecordingFilenameSuffixChanged()
 
 

@@ -3,6 +3,7 @@
 import configparser
 import enum
 import importlib
+import json
 import os
 import sys
 import time
@@ -20,6 +21,7 @@ from qtpy.QtCore import QObject, QTimer
 from qtpy.QtWidgets import QMessageBox
 
 from ..basecontrollers import ImConWidgetController
+from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.EtSnoutyPaths import getEtSnoutyPath
 from imswitch.imcontrol.model.managers import LeasePurpose
@@ -27,6 +29,13 @@ from imswitch.imcontrol.view import guitools
 
 from .SmartModeRoleMixin import SmartModeRoleMixin
 
+
+#: The slow scan that is not a scan panel: the TriggerScope pLSR routine,
+#: started by its own signal (the default, as before).
+SLOW_SCAN_ROUTINE = 'TriggerScope pLSR routine'
+#: The shared attribute a run started by an event carries (a JSON object),
+#: blank between such runs (SharedAttributes has no removal; blank = none).
+SCAN_EVENT_KEY = ('ScanEvent', 'triggeredBy')
 
 _logsDir = getEtSnoutyPath('recordings', 'logs_et')
 _paramsDir = getEtSnoutyPath('pipelinesParams')
@@ -55,8 +64,36 @@ class PeriodicSignalEmitter(QObject):
         self.signal_to_emit.emit()
 
 
+class _WidefieldClock(SignalInterface):
+    """EtSnouty's private widefield clock tick (driven by PeriodicSignalEmitter).
+
+    Deliberately not on the shared CommunicationChannel: only this controller
+    emits and consumes it.
+    """
+
+    sigTick = Signal()
+
+
+def _plain_json(value):
+    """A numpy scalar or array as the plain number or list json writes."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f'{type(value).__name__} is not JSON serializable')
+
+
 class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
     """Linked to EtSnoutyWidget."""
+
+    @property
+    def _clockSignal(self):
+        """The widefield clock tick signal (created on first use)."""
+        clock = self.__dict__.get('_widefieldClock')
+        if clock is None:
+            clock = _WidefieldClock()
+            self._widefieldClock = clock
+        return clock.sigTick
 
     SMART_MODE_WORKFLOW = 'EtSnouty'
     SMART_MODE_REQUIRED_ROLES = ('scouting', 'event')
@@ -85,6 +122,10 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self._widget.setFastLaserList(
             self._master.lasersManager.execOnAll(lambda c: c.name)
         )
+        self._refreshSlowScanSources()
+        # The scan panels may be created after this one: list them again once
+        # every controller exists.
+        QTimer.singleShot(0, self._refreshSlowScanSources)
 
         sys.path.append(self._widget.analysisDir)
         sys.path.append(self._widget.transformDir)
@@ -199,7 +240,6 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
             self.resetParamVals()
             self.resetRunParams()
 
-            self._commChannel.sigInitiateEtSnouty.emit(True)
 
             detectorFastIdx = self._widget.fastImgDetectorsPar.currentIndex()
             self.detectorFast = self._widget.fastImgDetectors[detectorFastIdx]
@@ -221,12 +261,10 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
                 self.__runMode = RunMode.Experiment
 
             if not self._preflightSmartModeRolesForStart():
-                self._commChannel.sigInitiateEtSnouty.emit(False)
                 self.resetRunParams()
                 return
 
             if not self.setConfig(widefield=True):
-                self._commChannel.sigInitiateEtSnouty.emit(False)
                 self.resetRunParams()
                 return
 
@@ -248,7 +286,6 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
                     f'Could not arm EtSnouty detector "{self.detectorFast}": {e}',
                     exc_info=True,
                 )
-                self._commChannel.sigInitiateEtSnouty.emit(False)
                 self._recoverSmartModeFailure()
                 self.resetRunParams()
                 return
@@ -257,7 +294,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
                 self.launchHelpWidget()
 
             if self.ClockWidefield:
-                self._commChannel.sigClockWidefield.connect(self.clockWidefield_fct)
+                self._clockSignal.connect(self.clockWidefield_fct)
             else:
                 self._commChannel.sigUpdateImage.connect(self.runPipeline)
 
@@ -278,11 +315,10 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         else:
             self._stopRequested = True
             self._experimentActive = False
-            self._commChannel.sigInitiateEtSnouty.emit(False)
 
             if self.ClockWidefield:
                 self._safeDisconnect(
-                    self._commChannel.sigClockWidefield, self.clockWidefield_fct
+                    self._clockSignal, self.clockWidefield_fct
                 )
             else:
                 self._safeDisconnect(self._commChannel.sigUpdateImage, self.runPipeline)
@@ -356,10 +392,9 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
     def _stopAfterSmartModeFailure(self):
         self._stopRequested = True
         self._experimentActive = False
-        self._commChannel.sigInitiateEtSnouty.emit(False)
         if self.ClockWidefield:
             self._safeDisconnect(
-                self._commChannel.sigClockWidefield, self.clockWidefield_fct
+                self._clockSignal, self.clockWidefield_fct
             )
         else:
             self._safeDisconnect(self._commChannel.sigUpdateImage, self.runPipeline)
@@ -452,8 +487,12 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self._triggeredScanInFlight = True
         self._triggeredScanSource = None
         self._triggeredScanSourceObservedRunning = False
+        sourceKey = self._slowScanSourceKey()
         try:
-            self._commChannel.sigRunScanTriggerScopePLSRMulticolor.emit()
+            if sourceKey is None:
+                self._commChannel.scanWorkflow.run_plsr_multicolor_scan()
+            else:
+                self._runScanPanelForEvent(sourceKey)
         except Exception:
             self._resetTriggeredScanIdentity()
             self.__logger.error(
@@ -488,6 +527,64 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
                 )
                 return False
         return True
+
+    # -- a scan panel's program as the slow scan (plan §1.6, M6) ---------------
+
+    def _refreshSlowScanSources(self):
+        if self.__dict__.get('_closed', False):
+            return
+        setSources = getattr(self.__dict__.get('_widget'), 'setSlowScanSources', None)
+        if not callable(setSources):
+            return
+        names = []
+        getNames = getattr(self.__dict__.get('_commChannel'), 'getScanSourceNames', None)
+        if callable(getNames):
+            try:
+                names = [str(name) for name in getNames()]
+            except Exception:
+                self.__logger.error('Could not list the scan panels.', exc_info=True)
+        setSources([SLOW_SCAN_ROUTINE] + names)
+
+    def _slowScanSourceKey(self):
+        """The scan panel a detected event runs, or ``None`` for the
+        TriggerScope routine."""
+        getSource = getattr(self.__dict__.get('_widget'), 'getSlowScanSource', None)
+        key = getSource() if callable(getSource) else ''
+        return None if key in ('', None, SLOW_SCAN_ROUTINE) else str(key)
+
+    def _runScanPanelForEvent(self, key):
+        """One run of panel ``key``'s scan, started by the event just
+        detected, which the run carries as ``ScanEvent:triggeredBy``."""
+        source = self._commChannel.getScanSource(key)
+        # numpy scalars from the pipeline (peak_local_max gives int64) as
+        # plain numbers: json refused them, so the event never ran its
+        # scan (review 2026-10-16)
+        self._setScanEvent(json.dumps(self._scanEvent(key), default=_plain_json))
+        source.runScanExternal(True, False)
+
+    def _scanEvent(self, key):
+        detLog = self.__dict__.get('_EtSnoutyController__detLog') or {}
+        return {
+            'workflow': 'EtSnouty',
+            'scan_source': key,
+            'pipeline': self.__dict__.get('_EtSnoutyController__pipelinename', ''),
+            'detector': self.__dict__.get('detectorFast', ''),
+            'position_px': [detLog.get('fastscan_x_center'),
+                            detLog.get('fastscan_y_center')],
+            'detected': detLog.get('coord_transf_start', ''),
+            'started': detLog.get('scan_start', ''),
+            'started_utc': datetime.utcnow().isoformat(timespec='microseconds') + 'Z',
+        }
+
+    def _setScanEvent(self, value):
+        # Through __dict__: teardown paths run on half-built controllers too.
+        attrs = getattr(self.__dict__.get('_commChannel'), 'sharedAttrs', None)
+        if attrs is None:
+            return
+        try:
+            attrs[SCAN_EVENT_KEY] = value
+        except Exception:
+            self.__logger.error('Could not publish the scan event.', exc_info=True)
 
     def _onTriggeredScanStarting(self):
         """Pin the source that accepted this controller's exact trigger."""
@@ -559,6 +656,9 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self._triggeredScanInFlight = False
         self._triggeredScanSource = None
         self._triggeredScanSourceObservedRunning = False
+        # The run the event started is over (or never started): later runs
+        # are not this event's.
+        self._setScanEvent('')
 
     def endRecording(self):
         self.setDetLogLine('pipeline', self.getPipelineName())
@@ -593,9 +693,6 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self.__pipeline_params = signature(self.pipeline).parameters
         self._widget.initParamFields(self.__pipeline_params)
 
-    def getScanParameters(self):
-        self._commChannel.sigRequestScanParameters.emit()
-
     def continueFastModality(self):
         if (
             self.__dict__.get('_closed', False)
@@ -614,7 +711,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
             self.updateScatter([], clear=True)
 
             if self.ClockWidefield:
-                self._commChannel.sigClockWidefield.connect(self.clockWidefield_fct)
+                self._clockSignal.connect(self.clockWidefield_fct)
             else:
                 self._commChannel.sigUpdateImage.connect(self.runPipeline)
 
@@ -907,7 +1004,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         self.ClockWidefield = True
         self.__updatePeriod = int(self._widget.update_period_edit.text())
         self.emitter = PeriodicSignalEmitter(
-            self._commChannel.sigClockWidefield, self.__updatePeriod
+            self._clockSignal, self.__updatePeriod
         )
         self.emitter.start()
 
@@ -946,7 +1043,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         if commChannel is not None:
             if self.__dict__.get('ClockWidefield', False):
                 self._safeDisconnect(
-                    commChannel.sigClockWidefield, self.clockWidefield_fct
+                    self._clockSignal, self.clockWidefield_fct
                 )
             else:
                 self._safeDisconnect(commChannel.sigUpdateImage, self.runPipeline)
@@ -1033,7 +1130,7 @@ class EtSnoutyController(SmartModeRoleMixin, ImConWidgetController):
         if self.__running:
             if self.ClockWidefield:
                 self._safeDisconnect(
-                    self._commChannel.sigClockWidefield, self.clockWidefield_fct
+                    self._clockSignal, self.clockWidefield_fct
                 )
             else:
                 self._safeDisconnect(self._commChannel.sigUpdateImage, self.runPipeline)

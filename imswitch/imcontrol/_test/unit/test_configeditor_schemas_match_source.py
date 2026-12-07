@@ -2,8 +2,7 @@
 
 Regenerates every schema, fixture and the index in memory exactly as
 ``tools/extract_manager_schemas.py --write`` would, and compares with what is
-checked in -- the pattern ``test_communication_channel_contract.py`` uses for
-its signal inventory. Also: every schema is a valid Draft 2020-12 schema,
+checked in. Also: every schema is a valid Draft 2020-12 schema,
 every fixture satisfies its schema, and the two seed overrides do what the
 plan says they are for.
 
@@ -83,9 +82,10 @@ def test_the_generation_set_is_the_catalog_plus_template_backed_managers(inputs)
     assert set(inputs.unresolved) == {"PyCoboltManager"}
     # 61 in the catalog, minus that one, plus PiezoconceptZManager2, which only
     # a template names. (65 until the four camera managers whose drivers were never in the tree (Basler, ESP32Cam, GXPIPY, JetsonCam) were removed by the magic-number audit.)
-    # 64: the mock power meter and mock PAX instrument managers.
-    # 66: the Thorlabs PM100 and PAX1000 instrument managers.
-    assert len(names) == 66
+    # 68: + the four scan engines, + the two step-board managers.
+    # 72 with main: + the mock power meter, the mock PAX, the Thorlabs PM100
+    # and PAX1000 instrument managers.
+    assert len(names) == 72
 
 
 def test_index_names_every_manager_and_its_override_status(generated):
@@ -140,11 +140,19 @@ def test_hamamatsu_camera_list_index_narrowing_comes_from_the_override(generated
     override is what makes an object invalid -- and "x" stays valid."""
     schema = json.loads(generated["managers/HamamatsuManager.json"])
     prop = schema["properties"]["cameraListIndex"]
-    assert prop["type"] == ["integer", "string"]
+    assert prop["type"] == ["integer", "string", "null"]
     assert prop["x-imswitch-kind"] == ["integer", "string"]
     validator = jsonschema.Draft202012Validator(schema)
     assert not validator.is_valid({"cameraListIndex": {"a": 1}, "hamamatsu": {}})
     assert validator.is_valid({"cameraListIndex": "x", "hamamatsu": {}})
+    for selectors in ({"cameraListIndex": 0}, {"cameraModel": "A"},
+                      {"cameraSerialNumber": "001"},
+                      {"cameraListIndex": "", "cameraSerialNumber": "001"},
+                      {"cameraListIndex": None, "cameraModel": "A"}):
+        assert validator.is_valid({"hamamatsu": {}, **selectors})
+    for selectors in ({}, {"cameraListIndex": None},
+                      {"cameraListIndex": " ", "cameraModel": "", "cameraSerialNumber": "  "}):
+        assert not validator.is_valid({"hamamatsu": {}, **selectors})
 
 
 def test_generated_schemas_never_narrow_without_an_override(generated):

@@ -561,6 +561,10 @@ class LapseItemHeader:
     started_at: datetime | None
     planned_start: datetime | None
     lifecycle: RecordingLifecycle | None
+    #: Everything the item records (root attributes overlaid by the image's),
+    #: already read for the fields above; kept so a result's provenance can
+    #: carry each timepoint's own metadata.
+    attrs: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -661,6 +665,7 @@ def _read_header(container, ref: LapseItemRef) -> LapseItemHeader:
         started_at=_as_datetime(attrs.get("acquisition:start_time")),
         planned_start=_as_datetime(attrs.get("recording:planned_start_time")),
         lifecycle=image.recording_lifecycle,
+        attrs=attrs,
     )
 
 

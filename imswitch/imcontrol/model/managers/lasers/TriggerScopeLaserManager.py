@@ -36,8 +36,9 @@ class TriggerScopeLaserManager(LaserManager):
         if self.isBinary:
             return
         try:
-            self._triggerScopeManager.setAnalog(target=self.name, voltage=voltage)
-            return True
+            # The board refuses (False) a voltage outside its DAC range.
+            return self._triggerScopeManager.setAnalog(
+                target=self.name, voltage=voltage) is not False
         except Exception as e:
             self.__logger.error(f'Error setting voltage for laser "{self.name}": {e}')
             return False

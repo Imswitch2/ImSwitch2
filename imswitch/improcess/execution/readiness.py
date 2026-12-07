@@ -265,6 +265,11 @@ def evaluate_evidence(evidence: PhysicalEvidence | None, *, is_lapse: bool = Fal
         if expected_total is None or declared != expected_total or actual_t != logical_index:
             return Readiness(ReadinessState.UNKNOWN, "Ambiguous lapse membership or total")
     if lifecycle.completion_outcome == "stopped_early":
+        # A finalized interrupted scan cannot acquire more frames. A lapse
+        # still needs the operation-level terminal marker to settle its
+        # completed prefix; keep that separate from this partition check.
+        if not is_lapse:
+            return Readiness(ReadinessState.INVALID, "Recording stopped early; reconstruct manually")
         return Readiness(ReadinessState.UNKNOWN, "Recording stopped early; select finalized T manually")
     if lifecycle.writer_state == WRITER_STATE_FINALIZED:
         if evidence.format_id == "hdf5" and markers.stream_complete is not True:

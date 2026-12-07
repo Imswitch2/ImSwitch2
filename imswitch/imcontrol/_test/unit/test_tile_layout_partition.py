@@ -176,49 +176,32 @@ class _Signal:
         pass
 
 
-def _start_session(recording_host):
+def _start_session(logged, recording_host=None):
+    """Run ``_startPayloadSession`` on the real class, as the application does.
+
+    The application's communication channel keeps its main controller private,
+    so tiling cannot find a Recording controller; ``recording_host`` is only
+    there to prove tiling does not go looking for one.
+    """
     tiling = importlib.import_module(
         'imswitch.imcontrol.controller.controllers.TilingController'
     )
-    main = SimpleNamespace(controllers={'Recording': recording_host})
     stub = SimpleNamespace(
-        _commChannel=SimpleNamespace(_main=main),
-        _master=SimpleNamespace(recordingManager=SimpleNamespace(
-            sigRecordingEndedDetailed=_Signal(), sigRecordingFailedTyped=_Signal())),
-        _logger=SimpleNamespace(info=lambda *_: None, error=lambda *_a, **_k: None),
+        _commChannel=SimpleNamespace(),
+        _master=SimpleNamespace(recordingManager=SimpleNamespace()),
+        _logger=SimpleNamespace(info=logged.append, error=lambda *_a, **_k: None),
         _scanTimeoutS=lambda: 5.0,
+        _payloadSessionsSupported=tiling.TilingController._payloadSessionsSupported,
     )
-    stub._endPayloadSession = tiling.TilingController._endPayloadSession.__get__(stub)
-    source = SimpleNamespace(useDispatcher=lambda dispatcher: None)
+    source = SimpleNamespace(useDispatcher=lambda dispatcher: logged.append('used'))
     return tiling.TilingController._startPayloadSession(stub, ['APD'], 4, source, None)
 
 
-def test_tiling_declares_its_points_as_tiles():
-    seen = {}
-
-    class Host:
-        def setPositioningProvider(self, provider, *, partitionKind='position'):
-            seen['kind'] = partitionKind
-
-        def setCycleTerminalCallback(self, callback):
-            pass
-
-    assert _start_session(Host()) is not None
-    assert seen == {'kind': 'tile'}
-
-
-def test_an_older_recording_host_still_runs_the_session():
-    seen = {}
-
-    class OlderHost:
-        def setPositioningProvider(self, provider):
-            seen['provider'] = provider
-
-        def setCycleTerminalCallback(self, callback):
-            pass
-
-    assert _start_session(OlderHost()) is not None
-    assert 'provider' in seen
+def test_tiles_are_saved_as_snapshots_and_the_run_says_so_once():
+    logged = []
+    assert _start_session(logged) is None
+    assert len(logged) == 1
+    assert 'not supported' in logged[0] and 'snapshots' in logged[0]
 
 
 # ----------------------------------------------------------------------

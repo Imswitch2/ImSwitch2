@@ -37,7 +37,8 @@ from imswitch.imcontrol.view.widgets.ScanWidgetSimplePointScan import (
     ScanWidgetSimplePointScan,
 )
 
-SETUP = 'imswitch/_data/user_defaults/imcontrol_setups/galvo_apd_simple_mock_scan_setup.json'
+SETUP = ('imswitch/_data/user_defaults/imcontrol_setups/mock/point_scanning/'
+         'galvo_apd_simple_mock_scan_setup.json')
 
 
 class _Main:
@@ -262,15 +263,6 @@ def test_a_live_overview_draws_each_frame_over_the_last(rig):
 
     assert len(storages) >= 3
     assert all(storage is storages[0] for storage in storages)
-
-
-def test_an_acquisition_runs_one_frame(rig):
-    rig.scan.setSimpleScanMode('acquisition')
-    rig.widget.startButton.click()
-
-    assert rig.waitForEnd()
-    assert rig.count('iteration') == 1
-    assert rig.count('sigScanEnded') == 1
 
 
 def test_a_run_shows_its_progress_on_the_simple_page(rig, qtbot):

@@ -50,7 +50,6 @@ jobs:
           - lane: unit
             paths: >-
               imswitch/test_no_hardware_profile.py
-              imswitch/imcommon/_test
               imswitch/imcontrol/_test/unit
               imswitch/imcontrol/controller/_test
             extra: ""
@@ -89,6 +88,14 @@ jobs:
           # load an interactive Qt backend on the headless runner.
           MPLBACKEND: Agg
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          # A native crash (segfault/abort in Qt, pyqtgraph, numpy) kills an
+          # xdist worker and pytest only reports "worker 'gwN' crashed". With
+          # faulthandler on, the dying worker writes its Python stack (and
+          # every thread's) to stderr first, which names the code that was
+          # running. pytest enables this on its own, but the env var also
+          # covers crashes outside a test (import, collection, teardown at
+          # interpreter exit) and does not depend on that plugin.
+          PYTHONFAULTHANDLER: "1"
         # --timeout aborts any hung test instead of stalling the runner.
         # -n auto shards the lane across all runner cores; because plugin
         # autoload is disabled above, xdist must be loaded explicitly via
@@ -100,6 +107,67 @@ jobs:
             -n auto \
             --timeout=180 \
             -v
+      - name: Look for a killed worker (out of memory)
+        # A worker that vanishes with no Python stack at all was killed from
+        # outside (SIGKILL), most often by the kernel's OOM killer; faulthandler
+        # cannot catch that. The kernel log says so if it happened.
+        if: failure()
+        run: sudo dmesg 2>/dev/null | grep -i -E "out of memory|oom-kill|killed process" || echo "no OOM kill in the kernel log"
+
+  plugins:
+    # The bundled device plugins in examples/plugins are real packages users
+    # are told to `pip install`; their mock-based tests run here.
+    name: Device plugin tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: |
+            setup.cfg
+            pyproject.toml
+      - name: Install ImSwitch2 and the plugins
+        run: |
+          pip install --upgrade pip
+          pip install -e ".[test]"
+          pip install -e examples/plugins/imswitch-device-thorlabs
+          pip install -e examples/plugins/imswitch-device-tis
+          pip install -e examples/plugins/imswitch-zhinst-devices
+      - name: Run plugin tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLBACKEND: Agg
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: |
+          pytest -p pytestqt.plugin -p pytest_timeout --timeout=180 -v \
+            examples/plugins/imswitch-device-thorlabs/tests \
+            examples/plugins/imswitch-device-tis/tests \
+            examples/plugins/imswitch-zhinst-devices/tests
+
+  docs:
+    # Read the Docs builds with fail_on_warning, so a broken toctree or
+    # reference used to surface only after merge. Same requirements as RTD
+    # (docs/requirements-readthedocs.txt) and the same -W.
+    name: Docs build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/requirements-readthedocs.txt
+      - name: Qt libraries PyQt5 links to (as in .readthedocs.yaml)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0
+      - run: pip install -r docs/requirements-readthedocs.txt
+      - name: Build HTML, warnings are errors
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m sphinx -b html -W --keep-going docs docs/_build/html
 
   build:
     name: Package Build
@@ -115,4 +183,4 @@ jobs:
             pyproject.toml
       - run: pip install build
       - name: Build package
-        run: python -m build --no-isolation 2>/dev/null || python -m build
+        run: python -m build

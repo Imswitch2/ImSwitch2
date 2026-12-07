@@ -3,6 +3,9 @@ import os
 import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.dockarea import Dock, DockArea
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools import docks as docktools
+from imswitch.imcommon.view.guitools.docks import titledDock
 from pyqtgraph.parametertree import Parameter, ParameterTree
 from qtpy import QtCore, QtGui, QtWidgets
 
@@ -13,8 +16,15 @@ from imswitch.improcess.model.runtime_tools import (
     RuntimeAnalysisToolSpec,
     runtime_analysis_panel_shortcuts,
 )
+from imswitch.improcess.model.display_preferences import (
+    IMAGE_DISPLAY_NAPARI,
+    IMAGE_DISPLAY_WINDOWS,
+    load_display_preferences,
+)
 from imswitch.improcess.model.luts import IMAGE_LUTS
 from imswitch.improcess.model.timepoint_scope import TimepointScope
+from imswitch.improcess.model import panel_placement
+from imswitch.imcommon.model.dock_placement import DockZone, SizeClass
 from .DataFrame import DataFrame
 from .DataWorkspaceFrame import DataWorkspaceFrame
 from .LoadedDataFrame import LoadedDataFrame
@@ -25,6 +35,7 @@ from .MulticolorWidget import MulticolorWidget
 from .DirectoryWatcherFrame import DirectoryWatcherFrame
 from .ProcessingSessionFrame import ProcessingSessionFrame
 from .FolderPreferencesDialog import FolderPreferencesDialog
+from .window_mode import UNSUPPORTED_TOOLTIP, panel_tool, restrict_panel, unsupported_tools
 from .ReconstructionView import ReconstructionView
 from .GraphWidget import GraphWidget
 from .MetadataWidget import MetadataWidget
@@ -38,6 +49,7 @@ from .ResultProcessorWidget import ResultProcessorWidget
 from .ResultsTableWidget import ResultsTableWidget
 from .ScanParamsDialog import ScanParamsDialog
 from .SegmentationWidget import SegmentationWidget
+from .tool_menu import make_menu_button, populate_category_menu
 from .guitools import BetterPushButton
 from .icons import improcessIcon
 
@@ -47,12 +59,77 @@ from .icons import improcessIcon
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
 
 
+def _annotationWidget(viewer):
+    """The Annotations panel, imported when first opened."""
+    from .AnnotationWidget import AnnotationWidget
+
+    return AnnotationWidget(viewer)
+
+
+# Opening sizes of the docks, as pyqtgraph stretch factors (it divides a
+# column or row in proportion to them), in pixels of a 1920x1080 window:
+# side columns of about this width ...
+_SIDE_COLUMN_WIDTH = 380
+# ... the viewer the rest of the width with two such columns open (with only
+# the left one it is wider still) ...
+_VIEWER_WIDTH = 1920 - 2 * _SIDE_COLUMN_WIDTH
+# ... and three quarters of the height, over the strip of tables under it.
+_VIEWER_HEIGHT = 720
+_STRIP_HEIGHT = 240
+# Heights of the stacks of a side column, by what their panels hold.
+_STACK_HEIGHT = {SizeClass.COMPACT: 100, SizeClass.FORM: 450, SizeClass.PLOT: 600}
+
+
+def _dockSize(title: str) -> tuple:
+    """The (width, height) stretch a dock titled ``title`` opens with."""
+    zone = panel_placement.placementFor(title).zone
+    if zone is DockZone.CENTRE:
+        return (_VIEWER_WIDTH, _VIEWER_HEIGHT)
+    if zone is DockZone.BOTTOM:
+        return (_VIEWER_WIDTH, _STRIP_HEIGHT)
+    return (_SIDE_COLUMN_WIDTH,
+            _STACK_HEIGHT.get(panel_placement.sizeClassOf(title), _STACK_HEIGHT[SizeClass.FORM]))
+
+
+def _restrict_if_window_mode(view, spec) -> None:
+    """A panel opened (or reopened) after startup is restricted like the rest.
+
+    A module function reading the mode defensively: the dock-building methods
+    are also driven on lightweight stand-in views in tests, which have no
+    display mode and must behave as the napari default.
+    """
+    if getattr(view, "_imageDisplayMode", None) != IMAGE_DISPLAY_WINDOWS:
+        return
+    tool = panel_tool(spec.widget_kind, spec.processor_id)
+    if tool is not None:
+        _restrict_panel_for_window_mode(view, tool)
+
+
+def _restrict_panel_for_window_mode(view, tool) -> None:
+    """Disable a napari-only panel and put the reason where the pointer will be:
+    on the panel, its dock title, its View entry and its Tools action.
+
+    A function on the view's attributes rather than a method, so it applies to
+    any object that has them.
+    """
+    restrict_panel(
+        getattr(view, tool.attribute, None), getattr(view, '_dockVisibilityActions', None)
+    )
+    action = getattr(view, '_analysisToolActions', {}).get(tool.id)
+    if action is not None:
+        action.setToolTip(UNSUPPORTED_TOOLTIP)
+        action.setStatusTip(UNSUPPORTED_TOOLTIP)
+
+
 class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveReconstruction = QtCore.Signal()
     sigSaveReconstructionAll = QtCore.Signal()
     sigSaveCoeffs = QtCore.Signal()
     sigSaveCoeffsAll = QtCore.Signal()
     sigOpenFolderPreferences = QtCore.Signal()
+    #: The user picked an image display in Preferences > Image display
+    #: (``"napari"`` or ``"windows"``); it applies at the next start.
+    sigImageDisplayChosen = QtCore.Signal(str)
 
     sigReconstuctCurrent = QtCore.Signal()
     sigCancelReconstruction = QtCore.Signal()
@@ -98,6 +175,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     sigImageLutChanged = QtCore.Signal(str)
     sigImageResetViewRequested = QtCore.Signal()
     sigImageDuplicateRequested = QtCore.Signal()
+    sigImageUseAsDataRequested = QtCore.Signal()
     sigImageCropSubstackRequested = QtCore.Signal()
     sigImageMaxProjectionRequested = QtCore.Signal()
     sigImageSplitStackRequested = QtCore.Signal()
@@ -140,7 +218,9 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         showColocalizationPanel: bool = False,
         showMulticolorPanel: bool = False,
         showLogPanel: bool = False,
+        imageDisplay: str | None = None,
         *args,
+        setupSummary=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -220,6 +300,20 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         saveCoeffsAllAction.triggered.connect(self.sigSaveCoeffsAll)
         file.addAction(saveCoeffsAllAction)
         self._shortcutActions['file.save-coeffs-all'] = saveCoeffsAllAction
+        file.addSeparator()
+        exportFigureAction = QtWidgets.QAction(
+            improcessIcon('export-figure', self), 'Export figure…', self
+        )
+        exportFigureAction.setToolTip(
+            'Export the displayed image with its overlays and annotations '
+            '(SVG, PDF, PNG or TIFF)'
+        )
+        exportFigureAction.setStatusTip(exportFigureAction.toolTip())
+        exportFigureAction.triggered.connect(
+            lambda _checked=False: self.openFigureExportDialog()
+        )
+        file.addAction(exportFigureAction)
+        self._addFileToolAction('export-figure', exportFigureAction)
 
 
         # Toolbars split along the result-unification invariant: Image holds
@@ -227,6 +321,10 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # holds result-producing ones; Tools carries the built-in panels and
         # Plugins the drop-in analysis plugins.
         self._imageActions: dict[str, QtWidgets.QAction] = {}
+        # Image actions window mode cannot serve yet (see window_mode.py): they
+        # stay disabled whatever the active result would otherwise allow.
+        self._blockedImageActions: set[str] = set()
+        self._imageDisplayMode = IMAGE_DISPLAY_NAPARI
         self._imageLutActions: dict[str, QtWidgets.QAction] = {}
         self._imageMenu = menuBar.addMenu('&Image')
         self._imageOpsMenu = menuBar.addMenu('&Operations')
@@ -248,20 +346,19 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._processorToolbar = self.addToolBar('Tools')
         self._processorToolbar.setObjectName('ImProcessToolsToolbar')
         self._processorToolbar.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
-        self._loadProcessorCombo = QtWidgets.QComboBox()
-        self._loadProcessorCombo.setMinimumContentsLength(18)
-        self._loadProcessorCombo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
-        self._loadProcessorCombo.setToolTip('Load an available built-in analysis tool at runtime')
-        self._processorToolbar.addWidget(QtWidgets.QLabel('Load tool: '))
-        self._processorToolbar.addWidget(self._loadProcessorCombo)
-        self._loadProcessorCombo.activated.connect(self._on_load_processor_combo_activated)
-        self._loadedProcessorCombo = QtWidgets.QComboBox()
-        self._loadedProcessorCombo.setMinimumContentsLength(18)
-        self._loadedProcessorCombo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
-        self._loadedProcessorCombo.setToolTip('Processors currently registered in ImProcess')
-        self._processorToolbar.addSeparator()
-        self._processorToolbar.addWidget(QtWidgets.QLabel('Loaded processors: '))
-        self._processorToolbar.addWidget(self._loadedProcessorCombo)
+        # Analysis tools, one submenu per category (Fiji style). The same menu
+        # hangs off the toolbar button and Tools > Analysis tools.
+        self._toolsMenu = QtWidgets.QMenu('Analysis tools', self)
+        self._toolsMenu.setObjectName('ImProcessAnalysisToolsMenu')
+        self._toolMenuActions: dict[str, QtWidgets.QAction] = {}
+        self._toolsButton = make_menu_button(
+            self._toolsMenu,
+            'Tools',
+            'Built-in analysis tools by category; a ticked tool is open',
+        )
+        self._processorToolbar.addWidget(self._toolsButton)
+        self._analysisMenu.addMenu(self._toolsMenu)
+        self._analysisMenu.addSeparator()
         self._processorToolbar.addSeparator()
         self._processorToolbar.addWidget(QtWidgets.QLabel('Panels: '))
         self._buildAnalysisToolShortcuts()
@@ -270,14 +367,21 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._pluginsToolbar = self.addToolBar('Plugins')
         self._pluginsToolbar.setObjectName('ImProcessPluginsToolbar')
         self._pluginsToolbar.setToolButtonStyle(QtCore.Qt.ToolButtonIconOnly)
-        self._loadPluginCombo = QtWidgets.QComboBox()
-        self._loadPluginCombo.setMinimumContentsLength(18)
-        self._loadPluginCombo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
-        self._loadPluginCombo.setToolTip('Load an installed drop-in analysis plugin at runtime')
-        self._pluginsToolbar.addWidget(QtWidgets.QLabel('Load plugin: '))
-        self._pluginsToolbar.addWidget(self._loadPluginCombo)
-        self._loadPluginCombo.activated.connect(self._on_load_plugin_combo_activated)
+        self._pluginToolsMenu = QtWidgets.QMenu('Analysis plugins', self)
+        self._pluginToolsMenu.setObjectName('ImProcessAnalysisPluginsMenu')
+        self._pluginToolMenuActions: dict[str, QtWidgets.QAction] = {}
+        self._pluginsButton = make_menu_button(
+            self._pluginToolsMenu,
+            'Plugins',
+            'Installed drop-in analysis plugins by category',
+        )
+        self._pluginsToolbar.addWidget(self._pluginsButton)
+        self._pluginsMenu.addMenu(self._pluginToolsMenu)
+        self._pluginsMenu.addSeparator()
         self._buildPluginsMenu()
+        # Placeholders until the controller's first refresh fills both menus.
+        self.setAvailableRuntimeProcessors([])
+        self.setAvailablePluginTools([])
 
         # Shortcuts menu: the configure entry opens the shared editor; the
         # ShortcutManager fills the rest with the effective bindings.
@@ -325,12 +429,23 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         btnFrame.sigUpdate.connect(self.sigUpdate)
 
         self.reconstructionWidget = ReconstructionView(
+            setupSummary=setupSummary,
             showLayerControls=showNapariLayerControls,
             useNapariStormViewer=useNapariStormViewer,
         )
+        # With separate image windows the ROI Manager, ROI stats and Profile are
+        # given a stand-in viewer backed by the active window instead of the
+        # napari viewer (the controller binds the window manager to it).
+        if imageDisplay is None:
+            imageDisplay = load_display_preferences().imageDisplay
+        self._windowViewer = None
+        if imageDisplay == IMAGE_DISPLAY_WINDOWS:
+            from .window_tools import ActiveWindowViewer
+
+            self._windowViewer = ActiveWindowViewer()
         self.graphWidget = GraphWidget() if showGraphPanel else None
         self.profileWidget = (
-            ProfileWidget(self.reconstructionWidget.napariViewer)
+            ProfileWidget(self.roiToolViewer())
             if showProfilePanel
             else None
         )
@@ -342,12 +457,12 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._startupRuntimeAnalysisToolIds = []
         self.frcWidget = None
         self.roiStatsWidget = (
-            ROIStatsWidget(self.reconstructionWidget.napariViewer)
+            ROIStatsWidget(self.roiToolViewer())
             if showROIStatsPanel
             else None
         )
         self.roiManagerWidget = (
-            ROIManagerWidget(self.reconstructionWidget.napariViewer)
+            ROIManagerWidget(self.roiToolViewer())
             if showROIManagerPanel
             else None
         )
@@ -460,62 +575,66 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.dockArea = DockArea()
         self.setCentralWidget(self.dockArea)
         self.docks: dict[str, Dock] = {}
-        self._runtimeAnalysisDockAnchor = None
         # IDs of analysis tools whose docks were created via the runtime
         # 'Load processor' path (not the startup config block).  Persistence
         # only snapshots this set so config-driven panels can't drag stale
         # state into a session whose setup JSON no longer asks for them.
         self._runtimeAnalysisToolIds: set[str] = set()
 
-        # --- Left column: reconstructor -> data workspace -> actions -> current data ---
-        parametersDock = Dock('Parameters', size=(2, 5))
+        # Every dock is built first and placed afterwards, all together, by
+        # its default placement (model/panel_placement.py): the data a
+        # reconstruction starts from in the column left of the viewer, the
+        # tools that work on a result as tabs in the column right of it, and
+        # the Results table, Graph and Profile as tabs of a strip under it.
+
+        # The docks the config switches off: hidden once they are placed, as
+        # pyqtgraph shows every dock it inserts.
+        startHidden = set()
+        # --- Left column: parameters + buttons + data tabs ---
+        parametersDock = titledDock('Parameters', size=_dockSize('Parameters'))
         parametersDock.addWidget(parameterFrame)
-        self.dockArea.addDock(parametersDock, 'left')
         self.docks['Parameters'] = parametersDock
         self.parameterDock = parametersDock
         if getattr(parametersDock, 'label', None) is not None:
             parametersDock.label.setText('Reconstructor')
         if not showParameterPanel:
-            parametersDock.hide()
+            startHidden.add('Parameters')
 
-        self.dataWorkspaceDock = Dock('Data', size=(2, 5))
+        self.dataWorkspaceDock = titledDock('Data', size=_dockSize('Data'))
         self.dataWorkspaceDock.addWidget(self.dataWorkspaceFrame)
-        self.dockArea.addDock(self.dataWorkspaceDock, 'bottom', parametersDock)
         self.docks['Data'] = self.dataWorkspaceDock
         # Compatibility aliases: controller code historically raises these
         # panels as separate docks. They now select a tab in the shared DATA dock.
         self.processingSessionDock = self.dataWorkspaceDock
         self.multiDataDock = self.dataWorkspaceDock
 
-        self.currentDataDock = Dock('Current data', size=(2, 4))
+        self.currentDataDock = titledDock('Current data', size=_dockSize('Current data'))
         self.currentDataDock.addWidget(self.dataFrame)
-        self.dockArea.addDock(self.currentDataDock, 'bottom', self.dataWorkspaceDock)
         self.docks['Current data'] = self.currentDataDock
         if not showCurrentDataPanel:
-            self.currentDataDock.hide()
+            startHidden.add('Current data')
 
         self._showFileWatcherPanel = bool(showFileWatcherPanel)
-        self.directoryWatcherDock = Dock('Directory watcher', size=(2, 3))
+        self.directoryWatcherDock = titledDock('Directory watcher', size=_dockSize('Directory watcher'))
         self.directoryWatcherDock.addWidget(self.directoryWatcherFrame)
-        self.dockArea.addDock(self.directoryWatcherDock, 'bottom', self.currentDataDock)
         self.docks['Directory watcher'] = self.directoryWatcherDock
         if not showFileWatcherPanel:
-            self.directoryWatcherDock.hide()
+            startHidden.add('Directory watcher')
 
         # --- Center: reconstruction view ---
-        reconstructionDock = Dock('Reconstruction', size=(6, 9))
+        reconstructionDock = titledDock('Reconstruction', size=_dockSize('Reconstruction'))
         reconstructionDock.addWidget(self.reconstructionWidget)
-        self.dockArea.addDock(reconstructionDock, 'right')
+        self.dockArea.addDock(reconstructionDock)
         self.docks['Reconstruction'] = reconstructionDock
         self._reconstructionDock = reconstructionDock
         self._autoRevealReconstructionDock = not showReconstructionPanel
         if not showReconstructionPanel:
-            reconstructionDock.hide()
+            startHidden.add('Reconstruction')
         self.reconstructionWidget.sigItemSelected.connect(
             self._maybeAutoRevealReconstructionDock
         )
 
-        # --- Right column: optional analysis panels ---
+        # --- Optional analysis panels: tools right, tables under the viewer ---
         analysisPanels = [
             ('Graph', self.graphWidget),
             ('Profile', self.profileWidget),
@@ -531,23 +650,16 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             ('ROI manager', self.roiManagerWidget),
             ('ROI stats', self.roiStatsWidget),
         ]
-        prevAnalysisDock = None
         for title, widget in analysisPanels:
             if widget is None:
                 continue
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=_dockSize(title))
             dock.addWidget(widget)
-            if prevAnalysisDock is None:
-                self.dockArea.addDock(dock, 'right', reconstructionDock)
-            else:
-                self.dockArea.addDock(dock, 'bottom', prevAnalysisDock)
             self.docks[title] = dock
             if title == 'Results':
                 self.resultsDock = dock
                 if not showResultsPanel:
-                    dock.hide()
-            prevAnalysisDock = dock
-            self._runtimeAnalysisDockAnchor = dock
+                    startHidden.add(title)
 
         # --- Log panel: built always, hidden until asked for ---
         # Registered here, before the View menu is populated, so it picks up a
@@ -555,13 +667,23 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # when hidden: it costs an empty text view, and a standalone bundle has
         # no console behind it -- on macOS the log would otherwise be
         # unreachable.  The records it shows were buffered long before this.
-        logDock = Dock('Log', size=(6, 3))
+        logDock = titledDock('Log', size=_dockSize('Log'))
         self.logWidget = LogWidget()
         logDock.addWidget(self.logWidget)
-        self.dockArea.addDock(logDock, 'bottom')
         self.docks['Log'] = logDock
         if not showLogPanel:
-            logDock.hide()
+            startHidden.add('Log')
+
+        docktools.placeDocks(self.dockArea, self.docks,
+                             [title for title in self.docks if title != 'Reconstruction'],
+                             panel_placement.placementFor, 'Reconstruction')
+        docktools.raiseFirstTabs(self.dockArea, self.docks, panel_placement.placementFor)
+        for title in startHidden:
+            self.docks[title].hide()
+        # Until the window is shown the dock area has a made-up size: the
+        # default layout is divided by the docks' stretch once it has the
+        # real one -- unless a saved layout, with its own sizes, comes first.
+        self._divideDefaultLayoutOnShow = True
 
         # Snapshot the default layout for the View > Reset layout action and
         # for callers that drop a corrupt persisted state.
@@ -594,6 +716,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         resetLayoutAction = QtWidgets.QAction('Reset layout', self)
         resetLayoutAction.triggered.connect(self.resetLayout)
         viewMenu.addAction(resetLayoutAction)
+
+        # Window menu: the open image windows plus Tile and Cascade. Built
+        # always, shown only in window mode (setImageDisplayMode).
+        self.windowMenu = menuBar.addMenu('&Window')
+        self.windowMenu.menuAction().setVisible(False)
 
         self._buildPreferencesMenu(menuBar)
 
@@ -678,6 +805,80 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.folderPreferencesAction.triggered.connect(self.sigOpenFolderPreferences)
         self._preferencesMenu.addAction(self.folderPreferencesAction)
 
+        # Image display: where results are shown. Read at startup, so a choice
+        # here applies the next time ImProcess starts.
+        self._imageDisplayMenu = self._preferencesMenu.addMenu('Image display')
+        self._imageDisplayMenu.setToolTipsVisible(True)
+        self._imageDisplayActions: dict[str, QtWidgets.QAction] = {}
+        displayGroup = QtWidgets.QActionGroup(self)
+        displayGroup.setExclusive(True)
+        for choice, text, tip in (
+            (IMAGE_DISPLAY_NAPARI, 'Embedded viewer (napari)',
+             'Show results in the napari viewer inside the main window (default).'),
+            (IMAGE_DISPLAY_WINDOWS, 'Separate windows (Fiji-style)',
+             'Show each result in a window of its own, like ImageJ. The image toolbar '
+             'acts on the active window.'),
+        ):
+            action = QtWidgets.QAction(text, self, checkable=True)
+            action.setToolTip(tip)
+            displayGroup.addAction(action)
+            action.triggered.connect(
+                lambda _checked=False, value=choice: self.sigImageDisplayChosen.emit(value)
+            )
+            self._imageDisplayMenu.addAction(action)
+            self._imageDisplayActions[choice] = action
+        self._imageDisplayActions[IMAGE_DISPLAY_NAPARI].setChecked(True)
+
+    def setImageDisplayChoiceChecked(self, choice: str) -> None:
+        """Tick the saved choice in Preferences > Image display."""
+        action = self._imageDisplayActions.get(choice)
+        if action is not None:
+            action.setChecked(True)
+
+    def roiToolViewer(self):
+        """What the ROI Manager, ROI stats and Profile draw on and read: the napari
+        viewer, or with separate windows the stand-in backed by the active window."""
+        if self._windowViewer is not None:
+            return self._windowViewer
+        return self.reconstructionWidget.napariViewer
+
+    def bindWindowManager(self, manager) -> None:
+        """Point the window-mode ROI tools at ``manager``'s active window."""
+        if self._windowViewer is not None:
+            self._windowViewer.bind(manager)
+
+    def imageDisplayMode(self) -> str:
+        """The display this session runs with (fixed at startup)."""
+        return self._imageDisplayMode
+
+    def setImageDisplayMode(self, mode: str) -> None:
+        """Run in ``mode``: ``"windows"`` hides the napari canvas (the results list
+        stays), shows the Window menu and disables the napari-only tools."""
+        self._imageDisplayMode = mode
+        windows = mode == IMAGE_DISPLAY_WINDOWS
+        self.windowMenu.menuAction().setVisible(windows)
+        self.reconstructionWidget.setCanvasVisible(not windows)
+        self.setImageDisplayChoiceChecked(mode)
+        if not windows:
+            return
+        for tool in unsupported_tools():
+            if tool.kind == 'panel':
+                _restrict_panel_for_window_mode(self, tool)
+            elif tool.kind == 'image-action':
+                self._blockedImageActions.add(tool.id)
+                action = self._imageActions.get(tool.id)
+                if action is not None:
+                    action.setEnabled(False)
+                    action.setToolTip(UNSUPPORTED_TOOLTIP)
+            elif tool.kind == 'menu':
+                menu = getattr(self, tool.attribute, None)
+                if menu is not None:
+                    menu.menuAction().setEnabled(False)
+                    menu.menuAction().setToolTip(UNSUPPORTED_TOOLTIP)
+
+    def _restrictIfWindowMode(self, spec) -> None:
+        _restrict_if_window_mode(self, spec)
+
     def requestFilePathFromUser(self, caption=None, defaultFolder=None, nameFilter=None,
                                 isSaving=False):
         func = (QtWidgets.QFileDialog().getOpenFileName if not isSaving
@@ -690,33 +891,42 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def setAvailableRuntimeProcessors(
         self,
-        choices: list[tuple[str, str]],
-        placeholder: str = 'All tools loaded',
+        entries: list,
+        placeholder: str = 'No analysis tools',
     ) -> None:
-        combo = self._loadProcessorCombo
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(placeholder, userData=None)
-        for processor_id, processor_name in choices:
-            combo.addItem(str(processor_name or processor_id), userData=processor_id)
-        combo.setEnabled(bool(choices))
-        combo.setCurrentIndex(0)
-        combo.blockSignals(False)
+        """Fill the built-in analysis-tool menu.
+
+        ``entries`` are :class:`~imswitch.improcess.view.tool_menu.ToolMenuEntry`
+        or ``(id, title[, category[, description[, open]]])`` tuples; every
+        tool is listed, open ones ticked.
+        """
+        self._toolMenuActions = populate_category_menu(
+            self._toolsMenu, entries, self._onAnalysisToolPicked, placeholder=placeholder,
+        )
 
     def setAvailablePluginTools(
         self,
-        choices: list[tuple[str, str]],
-        placeholder: str = 'All plugins loaded',
+        entries: list,
+        placeholder: str = 'No plugins installed',
     ) -> None:
-        combo = self._loadPluginCombo
-        combo.blockSignals(True)
-        combo.clear()
-        combo.addItem(placeholder, userData=None)
-        for plugin_id, plugin_name in choices:
-            combo.addItem(str(plugin_name or plugin_id), userData=plugin_id)
-        combo.setEnabled(bool(choices))
-        combo.setCurrentIndex(0)
-        combo.blockSignals(False)
+        """Fill the drop-in plugin menu, grouped by the plugins' own categories."""
+        footer = []
+        store_action = getattr(self, '_pluginMenuActions', {}).get('browse-online')
+        if store_action is not None:
+            footer.append(store_action)
+        self._pluginToolMenuActions = populate_category_menu(
+            self._pluginToolsMenu,
+            entries,
+            self._onAnalysisToolPicked,
+            placeholder=placeholder,
+            footer_actions=footer,
+        )
+
+    def _onAnalysisToolPicked(self, tool_id: str) -> None:
+        # Built-in tools and drop-in plugins load through the same runtime
+        # path; picking an open one raises its panel.
+        if tool_id:
+            self.sigLoadProcessorRequested.emit(str(tool_id))
 
     def _buildLoadReconstructorMenu(self) -> None:
         """Add Tools -> Load reconstructor, filled by the controller.
@@ -760,17 +970,15 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             menu.addAction(action)
             self._loadReconstructorActions[str(plugin_id)] = action
 
-    def setLoadedRuntimeProcessors(self, choices: list[tuple[str, str]]) -> None:
-        combo = self._loadedProcessorCombo
-        combo.blockSignals(True)
-        combo.clear()
-        if not choices:
-            combo.addItem('No processors loaded', userData=None)
-        else:
-            for processor_id, processor_name in choices:
-                combo.addItem(str(processor_name or processor_id), userData=processor_id)
-        combo.setCurrentIndex(0)
-        combo.blockSignals(False)
+    def openFigureExportDialog(self):
+        """Open the Export figure dialog for what the viewer shows."""
+        from .FigureExportDialog import showFigureExportDialog
+
+        return showFigureExportDialog(
+            self.reconstructionWidget.napariViewer,
+            resultProvider=self.reconstructionWidget.getCurrentItemData,
+            parent=self,
+        )
 
     def _addFileToolAction(
         self,
@@ -864,7 +1072,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         Mirrors Picasso: a folder-opener so users can find where to drop their
         ``.py`` files, and a reload action so newly-added plugins appear without
         restarting ImProcess. The store and reload actions are also placed on
-        the Plugins toolbar next to the plugin-loader combo.
+        the Plugins toolbar next to the plugin menu button, and the store
+        action closes the plugin menu itself.
         """
         self._pluginMenuActions: dict[str, QtWidgets.QAction] = {}
 
@@ -932,10 +1141,16 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._pluginsMenu.addSeparator()
         self._napariPluginsMenu = self._pluginsMenu.addMenu('napari plugins')
         self._napariPluginsMenu.setToolTipsVisible(True)
+        self._fijiMenu = self._pluginsMenu.addMenu('Fiji')
+        self._fijiMenu.setToolTipsVisible(True)
 
     def napariPluginsMenu(self) -> QtWidgets.QMenu:
         """The submenu the napari endpoint controller fills in."""
         return self._napariPluginsMenu
+
+    def fijiMenu(self) -> QtWidgets.QMenu:
+        """The submenu the Fiji controller fills in."""
+        return self._fijiMenu
 
     def _openUserPluginsFolder(self) -> None:
         """Open the drop-in plugins directory in the system file browser."""
@@ -996,22 +1211,6 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         )
         dialog.exec_()
 
-    def _on_load_processor_combo_activated(self, index: int) -> None:
-        combo = self._loadProcessorCombo
-        processor_id = combo.itemData(index) if 0 <= index < combo.count() else None
-        combo.setCurrentIndex(0)
-        if processor_id:
-            self.sigLoadProcessorRequested.emit(str(processor_id))
-
-    def _on_load_plugin_combo_activated(self, index: int) -> None:
-        combo = self._loadPluginCombo
-        plugin_id = combo.itemData(index) if 0 <= index < combo.count() else None
-        combo.setCurrentIndex(0)
-        if plugin_id:
-            # Plugin panels load through the same runtime-tool path as
-            # built-ins; only the combo they are listed in differs.
-            self.sigLoadProcessorRequested.emit(str(plugin_id))
-
     def startupRuntimeAnalysisToolIds(self) -> list[str]:
         """Return registry-backed analysis panels requested at startup."""
         return list(getattr(self, '_startupRuntimeAnalysisToolIds', ()))
@@ -1057,6 +1256,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             if spec.widget_kind in ('roi-manager', 'segmentation'):
                 self._wireROIManagerToDependentWidgets()
             self._syncDockVisibilityActions()
+            _restrict_if_window_mode(self, spec)
             return title
 
         try:
@@ -1072,15 +1272,13 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             return None
 
         try:
-            dock = Dock(title, size=(3, 3))
+            dock = titledDock(title, size=_dockSize(title))
             dock.addWidget(widget)
-            anchor = self._runtimeAnalysisDockAnchor
-            if anchor is None:
-                self.dockArea.addDock(dock, 'right', self._reconstructionDock)
-            else:
-                self.dockArea.addDock(dock, 'bottom', anchor)
+            # A tab of its stack: the tools column, or the strip under the
+            # viewer for a table or a curve (model/panel_placement.py).
+            docktools.placeDock(self.dockArea, self.docks, title, dock,
+                                panel_placement.placementFor, 'Reconstruction')
             self.docks[title] = dock
-            self._runtimeAnalysisDockAnchor = dock
             # Mark only user-loaded tools for layout persistence. Config-driven
             # startup panels use this same construction path after plugin
             # registration, but must still stay out of the persisted runtime set.
@@ -1102,6 +1300,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             dock.show()
             self._safeRaiseDock(dock)
             self._syncDockVisibilityActions()
+            _restrict_if_window_mode(self, spec)
         except Exception:
             # Roll back partial dock state so subsequent attempts can retry
             # without colliding with an orphaned dock entry.
@@ -1186,6 +1385,15 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'Duplicate the selected results',
             improcessIcon('duplicate', self),
             self.sigImageDuplicateRequested,
+            toolbar=self._imageOpsToolbar,
+            menu=self._imageOpsMenu,
+        )
+        self._addImageAction(
+            'use-as-data',
+            'Use as reconstruction input',
+            'Add the selected results to the data list, so a reconstructor can run on them',
+            improcessIcon('duplicate', self),
+            self.sigImageUseAsDataRequested,
             toolbar=self._imageOpsToolbar,
             menu=self._imageOpsMenu,
         )
@@ -1339,14 +1547,14 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self._showStatusMessage(message, timeout_ms)
 
     def setImageActionsEnabled(self, enabled: bool) -> None:
-        for action in self._imageActions.values():
-            action.setEnabled(bool(enabled))
+        for action_id, action in self._imageActions.items():
+            action.setEnabled(bool(enabled) and action_id not in self._blockedImageActions)
         self.setImageLutEnabled(enabled)
 
     def setImageActionEnabled(self, action_id: str, enabled: bool) -> None:
         action = self._imageActions.get(action_id)
         if action is not None:
-            action.setEnabled(bool(enabled))
+            action.setEnabled(bool(enabled) and action_id not in self._blockedImageActions)
 
     def imageAction(self, action_id: str) -> QtWidgets.QAction | None:
         return self._imageActions.get(action_id)
@@ -1510,7 +1718,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'analysis-tool': lambda: self._makeUserAnalysisToolWidget(spec.id),
             'graph': lambda: GraphWidget(),
             'console': lambda: PythonConsoleWidget(),
-            'profile': lambda: ProfileWidget(viewer),
+            'profile': lambda: ProfileWidget(self.roiToolViewer()),
             'metadata': lambda: MetadataWidget(),
             'segmentation': lambda: SegmentationWidget(
                 viewer,
@@ -1525,8 +1733,9 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 roiManagerWidget=self.roiManagerWidget,
             ),
             'multicolor': lambda: MulticolorWidget(viewer),
-            'roi-manager': lambda: ROIManagerWidget(viewer),
-            'roi-stats': lambda: ROIStatsWidget(viewer),
+            'roi-manager': lambda: ROIManagerWidget(self.roiToolViewer()),
+            'roi-stats': lambda: ROIStatsWidget(self.roiToolViewer()),
+            'annotations': lambda: _annotationWidget(viewer),
         }
         try:
             return factories[spec.widget_kind]
@@ -1551,7 +1760,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
         # get_processor now raises KeyError with helpful diagnostic if not found
         processor = get_registry().get_processor(processor_id)
-        return ResultProcessorWidget(processor)
+        # The viewer is what a Preview computes on and draws in; panels of
+        # processors that do not offer one ignore it.
+        return ResultProcessorWidget(
+            processor, napariViewer=self.reconstructionWidget.napariViewer
+        )
 
     def getRuntimeAnalysisWidget(self, tool_id: str):
         attr_name = self._runtimeAnalysisToolAttributes().get(tool_id)
@@ -1719,7 +1932,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         tooltip = (
             'Enable Auto for the displayed Session folder only. Navigation does not '
             'move Auto; use Auto here in the navigation row. Existing recordings '
-            'are never backfilled. Nested-folder Auto is not yet available.'
+            'are never backfilled.'
             if available else 'Enable Monitor to use Auto-reconstruction.'
         )
         self.processingSessionFrame.setAutoProcessingAvailable(available, tooltip)
@@ -1817,6 +2030,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 )
                 consolidated.setToolTip(tooltip)
                 consolidated.setStatusTip(tooltip)
+        btnFrame.setSingleMultiAction(multidata_consolidate == 'hidden')
         if hasattr(self, 'multiDataFrame'):
             # Multi-data owns collection management only; processing is exposed
             # by the shared DATA footer.
@@ -2019,9 +2233,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             self._syncDockVisibilityActions()
             return
         try:
-            self.dockArea.restoreState(
-                dockAreaState, missing='ignore', extra='bottom'
-            )
+            # Docks the saved layout does not mention (a tool opened from the
+            # setup since) go where a fresh layout puts them.
+            docktools.restoreLayout(self.dockArea, self.docks, dockAreaState,
+                                    panel_placement.placementFor, 'Reconstruction')
+            self._divideDefaultLayoutOnShow = False
         except Exception:
             # A corrupt or incompatible saved state should never block startup;
             # fall back to the default placement silently.
@@ -2054,11 +2270,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         if default_state is None:
             return
         try:
-            self.dockArea.restoreState(
-                default_state, missing='ignore', extra='bottom'
-            )
+            docktools.restoreLayout(self.dockArea, self.docks, default_state,
+                                    panel_placement.placementFor, 'Reconstruction')
         except Exception:
             return
+        self._divideDefaultLayout()
         default_visibility = getattr(self, '_defaultDockVisibility', {})
         for title, dock in self.docks.items():
             if default_visibility.get(title, True):
@@ -2280,7 +2496,20 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if getattr(self, '_divideDefaultLayoutOnShow', False):
+            # Once the window has its size (after this event is handled).
+            QtCore.QTimer.singleShot(0, self._divideDefaultLayout)
         self.sigModuleVisibilityChanged.emit(True)
+
+    def _divideDefaultLayout(self) -> None:
+        """Size the default layout's columns and rows by their docks' stretch
+        (``_dockSize``) for the size the window has now; on the next show
+        when it is not shown yet."""
+        if not self.isVisible():
+            self._divideDefaultLayoutOnShow = True
+            return
+        self._divideDefaultLayoutOnShow = False
+        docktools.divideByStretch(self.dockArea)
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -2489,9 +2718,9 @@ class BtnFrame(QtWidgets.QFrame):
         # Selection in Loaded/Session is the reconstruction scope. Keep the
         # historical direct-current signal for compatibility, but do not expose
         # a competing Current-vs-selected action in the DATA footer.
-        self.reconCurrBtn = BetterPushButton('Reconstruct current')
+        self.reconCurrBtn = BetterPushButton('Reconstruct current', icon=improcessIcon('reconstruct'))
         self.reconCurrBtn.clicked.connect(self.sigReconstuctCurrent)
-        self.quickLoadDataBtn = BetterPushButton('Quick load data')
+        self.quickLoadDataBtn = BetterPushButton('Quick load data', icon=improcessIcon('quick-load-data'))
         self.quickLoadDataBtn.clicked.connect(self.sigQuickLoadData)
         self.quickLoadDataBtn.hide()
 
@@ -2507,7 +2736,7 @@ class BtnFrame(QtWidgets.QFrame):
         # A normal push button avoids the split QToolButton's taller size hint
         # and keeps the primary action row visually consistent. "Process next"
         # remains available from the Session dataset context menu.
-        self.processSelectedBtn = BetterPushButton('Reconstruct')
+        self.processSelectedBtn = BetterPushButton('Reconstruct', icon=improcessIcon('reconstruct'))
         self.processSelectedBtn.clicked.connect(
             lambda: self.sigProcessSelectedRequested.emit(self._context, 'end')
         )
@@ -2529,12 +2758,12 @@ class BtnFrame(QtWidgets.QFrame):
             self.sigProcessWhileAcquiringChanged
         )
 
-        self.reconMultiBtn = QtWidgets.QToolButton()
-        self.reconMultiBtn.setSizePolicy(
-            QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Preferred)
-        )
-        self.reconMultiBtn.setText('Reconstruct Multi-data')
-        self.reconMultiBtn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        # A push button like the ones around it (same height, centred label);
+        # with its menu set, a click opens the menu.
+        self.reconMultiBtn = BetterPushButton('Reconstruct multidata')
+        self.reconMultiBtn.setIcon(improcessIcon('reconstruct-batch'))
+        # Explicit menu (rather than actions added to the button) so a disabled
+        # 'Consolidate' entry can explain itself through its tooltip.
         self.reconMultiMenu = QtWidgets.QMenu(self.reconMultiBtn)
         self.reconMultiMenu.setToolTipsVisible(True)
         self.reconMultiConsolidated = self.reconMultiMenu.addAction(
@@ -2546,6 +2775,8 @@ class BtnFrame(QtWidgets.QFrame):
         )
         self.reconMultiIndividual.triggered.connect(self.sigReconstructMultiIndividual)
         self.reconMultiBtn.setMenu(self.reconMultiMenu)
+        # With its menu taken away (one entry left) the button does that entry.
+        self.reconMultiBtn.clicked.connect(self._onMultiClicked)
 
         self.queuePauseResumeBtn = BetterPushButton('Pause')
         self.queuePauseResumeBtn.clicked.connect(self.sigQueuePauseResumeRequested)
@@ -2565,7 +2796,7 @@ class BtnFrame(QtWidgets.QFrame):
             lambda: self.sigQueueMoveSelectedRequested.emit(1)
         )
 
-        self.cancelReconstructionBtn = BetterPushButton('Cancel')
+        self.cancelReconstructionBtn = BetterPushButton('Cancel', icon=instrumentIcon('cancel'))
         self.cancelReconstructionBtn.clicked.connect(self._cancelCurrentWork)
 
         self.progressPrefix = QtWidgets.QLabel()
@@ -3041,6 +3272,19 @@ class BtnFrame(QtWidgets.QFrame):
                 self._showProgressLine(prefix='Queue paused')
             else:
                 self.progressRow.hide()
+
+    def _onMultiClicked(self) -> None:
+        if self.reconMultiBtn.menu() is None:
+            self.sigReconstructMultiIndividual.emit()
+
+    def setSingleMultiAction(self, single_action: bool) -> None:
+        """Use a direct action when consolidation is unavailable by design."""
+        if single_action:
+            self.reconMultiBtn.setMenu(None)
+            self.reconMultiBtn.setToolTip(self.reconMultiIndividual.text())
+        else:
+            self.reconMultiBtn.setMenu(self.reconMultiMenu)
+            self.reconMultiBtn.setToolTip('')
 
     def setReconstructionJobState(
         self, running: bool, *, progress=None, status: str = '', item_index=None,

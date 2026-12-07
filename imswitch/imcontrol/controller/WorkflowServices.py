@@ -50,6 +50,7 @@ class ScanRequestCompletion:
         self._runToken = None
         self._successful = None
         self._message = ''
+        self._stopped = False
         self._callbacks = []
         self._event = threading.Event()
         self._lock = threading.Lock()
@@ -65,7 +66,11 @@ class ScanRequestCompletion:
                     'A scan request completion cannot change run identity'
                 )
 
-    def resolve(self, runToken, successful: bool, message: str = '') -> bool:
+    def resolve(self, runToken, successful: bool, message: str = '',
+                stopped: bool = False) -> bool:
+        """``stopped``: the run was stopped on request (Stop, a recording's
+        stop, an API abort) -- not successful, but not failed either: what it
+        completed is good (plan scan-stop-now)."""
         callbacks = ()
         with self._lock:
             if (
@@ -76,6 +81,7 @@ class ScanRequestCompletion:
                 return False
             self._successful = bool(successful)
             self._message = str(message or '')
+            self._stopped = bool(stopped)
             self._event.set()
             callbacks = tuple(self._callbacks)
             self._callbacks.clear()
@@ -117,6 +123,12 @@ class ScanRequestCompletion:
     def successful(self):
         with self._lock:
             return self._successful
+
+    @property
+    def stopped(self) -> bool:
+        """The run was stopped on request; ``successful`` is False."""
+        with self._lock:
+            return self._stopped
 
     @property
     def message(self) -> str:
@@ -424,8 +436,53 @@ class ScanWorkflowService(SignalInterface):
         self._laserScanPreparationError = None
         self.sigDispatchScanRequest.connect(self._execute_scan_dispatch)
 
-    def request_scan_parameters(self) -> None:
-        self._comm_channel.sigRequestScanParameters.emit()
+    def request_scan_parameters(self):
+        """Return the loaded scan parameters as ``(analog, digital, positioners)``.
+
+        Answered synchronously by one resolved scan controller (the active scan
+        source, else the canonical ``Scan`` controller, else a lone controller
+        exposing ``getScanParametersSnapshot``). Returns None when no
+        controller can answer, so callers decide what "nothing loaded" means.
+        """
+        controller = self._scan_parameter_source()
+        if controller is None:
+            return None
+        return controller.getScanParametersSnapshot()
+
+    def _scan_parameter_source(self):
+        def answers(controller):
+            return callable(getattr(controller, 'getScanParametersSnapshot', None))
+
+        active = self._comm_channel.getActiveScanSource()
+        if active is not None and answers(active):
+            return active
+        controllers = self._comm_channel.controllerRegistry()
+        canonical = controllers.get('Scan')
+        if canonical is not None and answers(canonical):
+            return canonical
+        capable = [c for c in controllers.values() if c is not None and answers(c)]
+        return capable[0] if len(capable) == 1 else None
+
+    def run_plsr_multicolor_scan(self) -> None:
+        """Start the pLS-RESOLFT multicolor scan on the TriggerScope controllers.
+
+        Targeted replacement for the former ``sigRunScanTriggerScopePLSRMulticolor``
+        broadcast: calls the same entry point on every registered controller
+        that exposes ``runScanPLSRMulticolorExternal``. Raises when there is
+        none, instead of silently starting nothing.
+        """
+        targets = [
+            controller
+            for controller in self._comm_channel.controllerRegistry().values()
+            if controller is not None
+            and callable(getattr(controller, 'runScanPLSRMulticolorExternal', None))
+        ]
+        if not targets:
+            raise RuntimeError(
+                'No pLS-RESOLFT multicolor scan controller is registered.'
+            )
+        for controller in targets:
+            controller.runScanPLSRMulticolorExternal()
 
     def publish_laser_scan_state(self, state_by_laser) -> None:
         """Publish semantic participation/power-ownership state per laser.
@@ -928,8 +985,14 @@ class ScanWorkflowService(SignalInterface):
         )
         return True
 
-    def request_scan_frequency(self) -> None:
-        self._comm_channel.sigRequestScanFreq.emit()
+    def request_scan_frequency(self):
+        """Return the Recording widget's timelapse frequency, or None.
+
+        None means there is no Recording controller to ask.
+        """
+        recording = self._comm_channel.controllerRegistry().get('Recording')
+        getter = getattr(recording, 'getTimelapseFreq', None)
+        return getter() if callable(getter) else None
 
     def set_axis_centers(self, devices, centers) -> None:
         self._comm_channel.sigSetAxisCenters.emit(devices, centers)
@@ -1003,7 +1066,6 @@ class ScanWorkflowService(SignalInterface):
         # abortScan/scanFailed never touch QWidget state from that worker.
         self._dispatch_scan_request(abortIfCurrent)
 
-
     def finish_scan_run_after_current_from(self, source, runToken=None) -> None:
         """Gracefully end a source's exact run after its current iteration."""
         finish = getattr(source, 'finishScanRunAfterCurrent', None)
@@ -1054,46 +1116,3 @@ class ScanWorkflowService(SignalInterface):
         # Keep all controller/widget touches on the scan service's UI thread,
         # just like targeted start and abort operations.
         self._dispatch_scan_request(finishIfCurrent)
-
-
-class BeadRecWorkflowService:
-    """Wrapper for bead-recognition and MoNaLISA center-query signals."""
-
-    def __init__(self, comm_channel) -> None:
-        self._comm_channel = comm_channel
-
-    def query_center_coord(self, search_mode: str) -> None:
-        self._comm_channel.sigQueryCenterCoord.emit(search_mode)
-
-    def finish_center_coord_pipeline(self, coord) -> None:
-        self._comm_channel.sigCenterCoordPipelineFinished.emit(coord)
-
-    def update_bead_rec_center(self, y: int, x: int) -> None:
-        self._comm_channel.sigUpdateBeadRecCenter.emit(y, x)
-
-    def show_bead_rec_center_cross(self, state: bool) -> None:
-        self._comm_channel.sigShowBeadRecCenterCross.emit(state)
-
-    def set_auto_axial(self, state: bool) -> None:
-        self._comm_channel.sigAutoAxialToggled.emit(state)
-
-    def set_axial_list_buffer(self, axial_list_buffer: list) -> None:
-        self._comm_channel.sigNewAxialListBuffer.emit(axial_list_buffer)
-
-    def on_query_center_coord(self, slot) -> None:
-        self._comm_channel.sigQueryCenterCoord.connect(slot)
-
-    def on_center_coord_pipeline_finished(self, slot) -> None:
-        self._comm_channel.sigCenterCoordPipelineFinished.connect(slot)
-
-    def on_update_bead_rec_center(self, slot) -> None:
-        self._comm_channel.sigUpdateBeadRecCenter.connect(slot)
-
-    def on_show_bead_rec_center_cross(self, slot) -> None:
-        self._comm_channel.sigShowBeadRecCenterCross.connect(slot)
-
-    def on_auto_axial_toggled(self, slot) -> None:
-        self._comm_channel.sigAutoAxialToggled.connect(slot)
-
-    def on_new_axial_list_buffer(self, slot) -> None:
-        self._comm_channel.sigNewAxialListBuffer.connect(slot)

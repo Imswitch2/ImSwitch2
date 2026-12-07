@@ -195,8 +195,7 @@ class ProcessingQueueController(ImProcessWidgetController):
                 ready = probe(job, source)
             if ready is not None and ready.state == ReadinessState.READY:
                 continue
-            if (getattr(source, "kind", "") == "tiling" and ready is not None
-                    and ready.state == ReadinessState.INVALID):
+            if ready is not None and ready.state == ReadinessState.INVALID:
                 continue  # terminal manual-only run
             return True
         return False
@@ -872,10 +871,9 @@ class ProcessingQueueController(ImProcessWidgetController):
                             self._emit_changed()
                         continue
                 readiness = self._probe_auto_readiness(candidate, source)
-                if (self._source_kind(source) == "tiling"
-                        and readiness.state == ReadinessState.INVALID):
-                    # A published but unsuccessful/unverified tiling is
-                    # manual-only. Retire this job with a clear terminal reason.
+                if readiness.state == ReadinessState.INVALID:
+                    # A terminal manual-only source cannot become runnable.
+                    # Retire it without blocking unrelated Auto acquisitions.
                     selected = position
                     selected_failure = readiness.reason
                     break

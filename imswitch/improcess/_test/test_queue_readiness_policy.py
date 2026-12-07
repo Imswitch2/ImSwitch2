@@ -81,7 +81,7 @@ def test_zarr_missing_marker_never_inferred_from_size():
     assert evaluate_evidence(_evidence(writing=False, committed=5)).state == ReadinessState.UNKNOWN
     assert evaluate_evidence(_evidence(writing=False, committed=9)).state == ReadinessState.UNKNOWN
     assert evaluate_evidence(_evidence(writing=False, committed=8, attrs={
-        "recording:completion_outcome": "stopped_early"})).state == ReadinessState.UNKNOWN
+        "recording:completion_outcome": "stopped_early"})).state == ReadinessState.INVALID
 
 
 def test_hdf5_requires_stream_complete_even_with_writing_false():

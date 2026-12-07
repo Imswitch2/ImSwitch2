@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+import weakref
 from typing import Any, Dict
 
 import numpy as np
@@ -8,6 +9,12 @@ from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.processing_config import (
     load_processing_config,
     plugin_ids_from_config,
+)
+from imswitch.improcess.model.display_preferences import (
+    IMAGE_DISPLAY_WINDOWS,
+    DisplayPreferences,
+    load_display_preferences,
+    save_display_preferences,
 )
 from .CommunicationChannel import CommunicationChannel
 from .GraphController import GraphController
@@ -47,6 +54,15 @@ class ImProcessMainController(MainController):
         if hasattr(self.__mainView, 'sigReloadPluginsRequested'):
             self.__mainView.sigReloadPluginsRequested.connect(self._reload_user_plugins)
 
+        # The image display is fixed for the session (the embedded viewer is
+        # built into the main window), so it is read once, before any panel
+        # that depends on the napari canvas is created.
+        self.__imageDisplay = load_display_preferences().imageDisplay
+        if hasattr(self.__mainView, 'setImageDisplayMode'):
+            self.__mainView.setImageDisplayMode(self.__imageDisplay)
+        if hasattr(self.__mainView, 'sigImageDisplayChosen'):
+            self.__mainView.sigImageDisplayChosen.connect(self._imageDisplayChosen)
+
         # Initialize plugin registry
         self._initialize_plugins()
         self._register_startup_runtime_processors()
@@ -75,6 +91,9 @@ class ImProcessMainController(MainController):
         self.mainViewController = self.__factory.createController(
             ImProcessMainViewController, self.__mainView
         )
+        self.resultWindowManager = None
+        if self.__imageDisplay == IMAGE_DISPLAY_WINDOWS:
+            self._startWindowMode()
         self.imageToolbarController = ImageToolbarController(
             self.__commChannel,
             self.__mainView,
@@ -94,6 +113,19 @@ class ImProcessMainController(MainController):
             # Endpoints are an extra on top of the viewer; a broken npe2
             # environment must not keep ImProcess from starting.
             self.__logger.exception("Could not set up napari endpoints")
+        self.fijiController = None
+        try:
+            from .FijiController import FijiController
+
+            self.fijiController = FijiController(
+                self.__commChannel,
+                self.__mainView,
+                self.mainViewController.reconstructionController,
+            )
+        except Exception:
+            # Fiji is an optional extra; a broken setup there must not keep
+            # ImProcess from starting.
+            self.__logger.exception("Could not set up the Fiji link")
         self.workflowController = None
         try:
             from .WorkflowController import WorkflowController
@@ -124,6 +156,7 @@ class ImProcessMainController(MainController):
         self._resultFollowers = set()
         # ROI manager panels already given their shortcuts and autosave hook.
         self._roiManagerPanels = set()
+        self._roiManagerWidgets = []
 
         # Configurable keyboard shortcuts (shared imcommon ShortcutManager,
         # Fiji-parity defaults, per-user JSON overrides). Never let shortcut
@@ -320,24 +353,19 @@ class ImProcessMainController(MainController):
         self.__mainView.updateActionShortcutDisplays(
             self._shortcutManager.getEffectiveBindings()
         )
+        self._showROIShortcutKeys()
 
     def _refresh_runtime_processor_choices(self):
-        from imswitch.improcess.reconstructors.registry import get_registry
         from imswitch.improcess.model.runtime_tools import (
             runtime_analysis_tool_specs,
+            sorted_tool_specs,
         )
+        from imswitch.improcess.view.tool_menu import ToolMenuEntry
 
-        registry = get_registry()
-        loaded_processors = registry.processors()
-        loaded = {processor.id for processor in loaded_processors}
-
-        def loadable_choices(tool_specs):
-            choices = []
+        def menu_entries(tool_specs):
+            entries = []
             seen_widgets = set()
-            for tool_id, spec in sorted(
-                tool_specs.items(),
-                key=lambda item: (item[1].category, item[1].title, item[0]),
-            ):
+            for spec in sorted_tool_specs(tool_specs.values()):
                 # Collapse tools that share one widget into a single entry: the
                 # multicolor registration + apply processors both open the
                 # Multicolor panel, so without this they show up twice. First
@@ -345,46 +373,30 @@ class ImProcessMainController(MainController):
                 if spec.attribute in seen_widgets:
                     continue
                 seen_widgets.add(spec.attribute)
-                processor_loaded = (
-                    spec.processor_id is None
-                    or spec.processor_id in loaded
-                )
-                widget_loaded = self.__mainView.isRuntimeAnalysisToolLoaded(tool_id)
-                if processor_loaded and widget_loaded:
-                    continue
-                choices.append((tool_id, _runtime_tool_display_title(spec)))
-            return choices
+                # Every tool is listed; an open one is ticked, and picking it
+                # raises its panel (ensureRuntimeAnalysisWidget shows an
+                # existing dock instead of building another).
+                entries.append(ToolMenuEntry(
+                    id=spec.id,
+                    title=spec.title,
+                    category=spec.category,
+                    description=spec.description,
+                    open=bool(self.__mainView.isRuntimeAnalysisToolLoaded(spec.id)),
+                ))
+            return entries
 
-        # Origin-split combos: built-in tools stay in the Tools toolbar, drop-in
-        # plugins get the Plugins toolbar. This method is the single refresh
-        # path for both (startup wiring and the plugin-reload handler call it).
+        # Origin-split menus: built-in tools behind the Tools toolbar button,
+        # drop-in plugins behind the Plugins one. This method is the single
+        # refresh path for both (startup wiring and the plugin-reload handler
+        # call it).
         self.__mainView.setAvailableRuntimeProcessors(
-            loadable_choices(runtime_analysis_tool_specs(origin="builtin"))
+            menu_entries(runtime_analysis_tool_specs(origin="builtin"))
         )
         if hasattr(self.__mainView, 'setAvailablePluginTools'):
-            user_specs = runtime_analysis_tool_specs(origin="user")
             self.__mainView.setAvailablePluginTools(
-                loadable_choices(user_specs),
-                placeholder=(
-                    'All plugins loaded' if user_specs else 'No plugins installed'
-                ),
+                menu_entries(runtime_analysis_tool_specs(origin="user")),
+                placeholder='No plugins installed',
             )
-        self.__mainView.setLoadedRuntimeProcessors(
-            [
-                (
-                    processor.id,
-                    f"{getattr(processor, 'category', 'Other')}: {processor.name}",
-                )
-                for processor in sorted(
-                    loaded_processors,
-                    key=lambda item: (
-                        getattr(item, 'category', 'Other'),
-                        item.name,
-                        item.id,
-                    ),
-                )
-            ]
-        )
 
     def _restore_runtime_processor(self, processor_id: str) -> None:
         """Re-register a processor that was runtime-loaded last session.
@@ -772,6 +784,8 @@ class ImProcessMainController(MainController):
                 register_roi_manager_shortcuts(
                     self._shortcutManager, widget, owner=self.__mainView
                 )
+                self._roiManagerWidgets.append(weakref.ref(widget))
+                self._showROIShortcutKeys()
             except Exception:
                 self.__logger.debug(
                     "Could not register ROI manager shortcuts", exc_info=True
@@ -780,6 +794,22 @@ class ImProcessMainController(MainController):
         signal = getattr(widget, "sigStateChanged", None)
         if signal is not None:
             signal.connect(self._autosaveROIState)
+
+    def _showROIShortcutKeys(self) -> None:
+        """Put the current ROI keys into the open ROI panels' tooltips."""
+        if self._shortcutManager is None:
+            return
+        # Actions registered after the first computation have no effective
+        # binding until it is run again.
+        self._shortcutManager.computeEffectiveBindings()
+        bindings = self._shortcutManager.getEffectiveBindings()
+        alive = []
+        for reference in self._roiManagerWidgets:
+            panel = reference()
+            if panel is not None:
+                panel.setShortcutKeys(bindings)
+                alive.append(reference)
+        self._roiManagerWidgets = alive
 
     def _autosaveROIState(self) -> None:
         """Persist the ROI sets between shutdowns, so a crash costs seconds.
@@ -1056,7 +1086,57 @@ class ImProcessMainController(MainController):
                 indices.append(data.shape[axis] // 2)
         return data[tuple(indices)]
 
+    def _startWindowMode(self) -> None:
+        """Show results in one window each; the image toolbar acts on the active one."""
+        from imswitch.improcess.view.result_windows import ResultWindowManager
+
+        manager = ResultWindowManager(
+            self.__mainView, statusMessage=self.__commChannel.sigStatusMessage.emit
+        )
+        self.resultWindowManager = manager
+        self.mainViewController.reconstructionController.setWindowManager(manager)
+        manager.setWindowMenu(self.__mainView.windowMenu)
+        # The ROI Manager, ROI stats and Profile follow the active window.
+        if hasattr(self.__mainView, 'bindWindowManager'):
+            self.__mainView.bindWindowManager(manager)
+        # ImProcessMainView is a tab page, so Qt never delivers it a closeEvent
+        # and sigClosing is not emitted on the real shutdown path; closeEvent()
+        # below (called directly by the module shutdown) closes the windows.
+        # The connection stays for a view that is closed as a window.
+        self.__mainView.sigClosing.connect(manager.closeAll)
+
+    def _imageDisplayChosen(self, choice: str) -> None:
+        """Remember the image display for the next start (no live switch)."""
+        try:
+            save_display_preferences(DisplayPreferences(imageDisplay=choice))
+        except OSError as error:
+            self.__logger.warning(f'Could not save the image display preference: {error}')
+            self.__commChannel.sigStatusMessage.emit(
+                f'Could not save the image display preference ({error}).'
+            )
+            return
+        if choice == self.__imageDisplay:
+            self.__commChannel.sigStatusMessage.emit('Image display unchanged.')
+        else:
+            self.__commChannel.sigStatusMessage.emit(
+                'Image display saved. It takes effect the next time ImProcess starts.'
+            )
+
+    def _closeImageWindows(self):
+        """Dispose of the separate image windows (window mode), if there are any."""
+        # getattr: this runs on a controller whose construction may have raised.
+        manager = getattr(self, 'resultWindowManager', None)
+        if manager is None:
+            return
+        try:
+            manager.closeAll()
+        except Exception as e:
+            self.__logger.warning(f'Failed to close the image windows: {e}')
+
     def closeEvent(self):
+        # The windows go first: they reference the results and the viewer facade
+        # that the controllers torn down below own.
+        self._closeImageWindows()
         # Persist the current dock layout before tearing the controllers down,
         # so the next launch can restore it.
         if self.__guiLayoutStateAdapter is not None:
@@ -1071,12 +1151,6 @@ class ImProcessMainController(MainController):
                     f'Failed to save ImProcess dock layout: {e}'
                 )
         self.__factory.closeAllCreatedControllers(waitTimeoutS=5)
-
-
-def _runtime_tool_display_title(spec) -> str:
-    category = str(getattr(spec, "category", "") or "").strip()
-    title = str(getattr(spec, "title", "") or getattr(spec, "id", ""))
-    return f"{category}: {title}" if category else title
 
 
 class _ROIManagerStateAdapter:

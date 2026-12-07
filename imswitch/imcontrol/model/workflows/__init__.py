@@ -1,5 +1,5 @@
 """Headless workflow primitives — ports of WFS workflows for use from the
-ImSwitch scripting module. See docs/design/plans/wfs-workflows-port.md.
+ImSwitch scripting module. See docs/design/plans/wfs-workflows-port.md (retired; see git history).
 """
 
 from .calibration import CalibrationParams, CalibrationWorkflow
@@ -32,6 +32,16 @@ from imswitch.imcontrol.model.timeresolved import (
     TimeResolvedScanProducts,
 )
 from .mock_facade import MockMicroscopeFacade, build_mock_facade
+from .time_tagger_facade import (
+    HistogramResult,
+    PeriodResult,
+    SkewResult,
+    RatesResult,
+    RepRateResult,
+    LevelResult,
+    SweepResult,
+    TimeTaggerFacade,
+)
 from .multi_well_tiling import MultiWellTilingParams, MultiWellTilingWorkflow
 from .widefield_starss import WidefieldStarssParams, WidefieldStarssWorkflow
 from .serial_cwstarss import SerialCWSTARSSParams, SerialCWSTARSSWorkflow

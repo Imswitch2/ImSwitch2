@@ -10,7 +10,9 @@ Shows three things beyond the minimal example:
   * a ``param_spec()`` describing the parameter the way the widget shows it
     (bounds, step, unit), which is what the workflow editor builds its form
     from; without it the editor still works, with a plain number field,
-  * a lazily-imported optional dependency (scipy), reported cleanly if absent.
+  * a lazily-imported optional dependency (scipy), reported cleanly if absent,
+  * ``supports_preview = True`` (with ``preserves_grid = True``): the panel's
+    Preview / Clear / Live row, computed on the plane on screen.
 
 Copy into ~/.imswitch/improcess_plugins/ and Reload plugins.
 """
@@ -25,6 +27,12 @@ class GaussianBlurProcessor(Processor):
     id = "example.gaussian-blur"
     category = "User"
     kinds = ("image",)
+    # The output sits on the input's pixel grid, and each Y/X plane is
+    # blurred on its own, so the panel can offer Preview: it runs apply() on
+    # the plane on screen and draws the output over it. A preview is never
+    # saved and records nothing.
+    preserves_grid = True
+    supports_preview = True
 
     @classmethod
     def default_params(cls) -> dict:

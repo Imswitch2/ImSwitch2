@@ -18,6 +18,7 @@ import json
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import colorutils
 from imswitch.imcommon.view.guitools.naparitools import worldEdgeWidth
 from imswitch.imcontrol.model.simple_scan import (
@@ -350,7 +351,7 @@ class PointScanView(ScanCloakView):
 
     def _buildUi(self):
         # --- mode, in front of the base's Live / Start / Stop ---
-        self.overviewButton = QtWidgets.QPushButton('Overview')
+        self.overviewButton = QtWidgets.QPushButton('Overview', icon=instrumentIcon('grid'))
         self.acquisitionButton = QtWidgets.QPushButton('Acquisition')
         for button in (self.overviewButton, self.acquisitionButton):
             button.setCheckable(True)
@@ -402,11 +403,11 @@ class PointScanView(ScanCloakView):
         # --- region and dimensions ---
         box, outer = self._group('Region')
         self.regionBox = box
-        self.drawButton = QtWidgets.QPushButton('Draw in viewer')
+        self.drawButton = QtWidgets.QPushButton('Draw in viewer', icon=instrumentIcon('brush'))
         self.drawButton.setToolTip('Draw the acquisition region on the live image.')
         self.drawButton.setEnabled(False)
         self.drawButton.clicked.connect(self._startDrawing)
-        self.acceptRegionButton = QtWidgets.QPushButton('Accept as ROI')
+        self.acceptRegionButton = QtWidgets.QPushButton('Accept as ROI', icon=instrumentIcon('roi'))
         self.acceptRegionButton.setToolTip(
             'Keep this rectangle as the acquisition region and remove it from the viewer.')
         self.acceptRegionButton.setVisible(False)
@@ -491,8 +492,8 @@ class PointScanView(ScanCloakView):
         layout.addWidget(self.paletteZone, 0, 0, 1, 3)
         self.lanesLayout = QtWidgets.QVBoxLayout()
         layout.addLayout(self.lanesLayout, 1, 0, 1, 3)
-        self.togetherButton = QtWidgets.QPushButton('All together')
-        self.separateButton = QtWidgets.QPushButton('One per laser')
+        self.togetherButton = QtWidgets.QPushButton('All together', icon=instrumentIcon('stack'))
+        self.separateButton = QtWidgets.QPushButton('One per laser', icon=instrumentIcon('laser'))
         self.togetherButton.setToolTip('Every laser in one line pass (fired together).')
         self.separateButton.setToolTip('Each laser in its own line pass (recorded separately).')
         self.togetherButton.clicked.connect(self._allTogether)
@@ -502,6 +503,11 @@ class PointScanView(ScanCloakView):
             buttons.addWidget(button)
         buttons.addStretch(1)
         layout.addLayout(buttons, 2, 0, 1, 3)
+        # Why there are no lasers to place, on a scanner without digital lines.
+        self.laserNote = QtWidgets.QLabel('')
+        self.laserNote.setWordWrap(True)
+        self.laserNote.setVisible(False)
+        layout.addWidget(self.laserNote, 4, 0, 1, 3)
         self.detectorNote = QtWidgets.QLabel('')
         self.detectorNote.setWordWrap(True)
         layout.addWidget(self.detectorNote, 3, 0, 1, 3)
@@ -518,7 +524,7 @@ class PointScanView(ScanCloakView):
     # ------------------------------------------------------------------
 
     def configureSimpleScan(self, *, axes, gates, overviewAxes, detectorNote,
-                            detectors=()):
+                            detectors=(), laserNote=''):
         self._axes = list(axes)
         self._gates = list(gates)
         self._overviewAxes = tuple(overviewAxes)
@@ -538,6 +544,12 @@ class PointScanView(ScanCloakView):
         self.referenceLabel.setVisible(len(detectors) > 1)
         self.referenceCombo.setVisible(len(detectors) > 1)
         self.detectorNote.setText(detectorNote)
+        # No laser the scan can switch: no palette and no channels to build.
+        for widget in (self.paletteZone, self.togetherButton, self.separateButton):
+            widget.setVisible(bool(self._gates))
+        self._lanesShown = bool(self._gates)
+        self.laserNote.setText(laserNote)
+        self.laserNote.setVisible(bool(laserNote))
 
     # ------------------------------------------------------------------
     # The rectangle in the viewer
@@ -768,6 +780,9 @@ class PointScanView(ScanCloakView):
         hint.setStyleSheet('color: #808080;')
         layout.addWidget(hint)
         self.lanesLayout.addWidget(self.newChannelZone)
+        if not getattr(self, '_lanesShown', True):
+            for zone in self.laneZones + [self.newChannelZone]:
+                zone.setVisible(False)
 
     def _setDragging(self, dragging):
         # A drop rebuilds the channels, and the chip being dragged is one of

@@ -162,3 +162,25 @@ def test_shutdown_returns_true_for_a_cooperative_script(qtbot, executor, marks):
 def test_cancel_without_a_running_script_is_a_noop(executor):
     assert executor.cancel() is False
     assert not executor.isStopping()
+
+
+def test_stop_while_a_deferred_run_waits_cancels_the_deferred_run(qtbot, executor, marks):
+    executor.execute(
+        None,
+        "try:\n"
+        "    marks.append('A')\n"
+        "    cancellableSleep(30)\n"
+        "finally:\n"
+        "    cancellableSleep(1.0)\n",
+    )
+    _wait_until(qtbot, lambda: 'A' in marks)
+    deferred = executor.execute(None, "marks.append('B')")
+    assert executor.isStopping()
+    assert executor.hasPendingRun()
+
+    executor.cancel()  # Stop pressed again while A still cleans up
+
+    assert not executor.hasPendingRun()
+    assert deferred.status == ScriptRunStatus.CANCELLED
+    _wait_until(qtbot, lambda: not executor.isBusy(), timeout=10000)
+    assert 'B' not in marks

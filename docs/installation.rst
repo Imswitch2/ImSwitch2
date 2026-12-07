@@ -77,6 +77,7 @@ Option B: Install from source (recommended for developers)
    pip install -e ".[full]"       # OpenCV, plus what [imagej] installs
    pip install -e ".[storm]"      # napari-storm GPU point-cloud viewer for SMLM results
    pip install -e ".[comet]"      # COMET all-pairs drift correction for SMLM localization results
+   pip install -e ".[fiji]"       # the Fiji link in ImProcess (also needs Fiji Latest; see improcess-fiji)
 
    # Developer toolchain: the test suite as CI runs it, the linter, the docs build
    pip install -e ".[test]" ruff
@@ -91,6 +92,34 @@ Launch:
 ``--debug`` turns on DEBUG-level logging from every manager, and
 ``--scale 0.8`` draws the whole interface at 80 % (the
 ``IMSWITCH_UI_SCALE`` environment variable does the same; the flag wins).
+``--setup simple_mock_setup.json`` starts with that hardware setup for this run
+only: the setup ImSwitch normally starts with stays as it is. The setup is a
+file in the setup folder (``ImSwitchConfig/imcontrol_setups`` unless
+*Preferences > Setup folder...* points elsewhere); ``.json`` may be left off.
+A setup in a subfolder is ``sub/name``, and a bare ``name`` finds the setup of
+that name in the one subfolder that holds it; if several do, ImSwitch refuses
+and lists them (``x/dup``, ``y/dup``). A path to a file inside the setup folder
+works too, but one that leads outside it (``../x``, or a file elsewhere) is
+refused: copy the setup into the folder first. ``--setup choose`` asks for it in
+the setup dialog instead.
+
+Try it without a microscope
+---------------------------
+
+ImSwitch2 ships simulated microscopes. ``python -m imswitch.demo`` lists them:
+
+.. code-block:: bash
+
+   python -m imswitch.demo             # the list
+   python -m imswitch.demo monalisa    # start one (--monalisa works too)
+   python -m imswitch.demo sted --debug
+
+A demo is ``python -m imswitch --demo <name>``, which is ``--setup`` with the
+shipped mock setup of that microscope: nothing is connected, it holds for this
+run only, and the setup ImSwitch normally starts with stays as it is. The
+installed command is ``imswitch-demo``. The demo uses the setup file in your
+setup folder (``mock/...``), including changes you made to it; a setup folder
+that does not hold the file gets a copy of the shipped one.
 
 On first launch ImSwitch2 creates ``~/ImSwitchConfig/`` (or
 ``%USERPROFILE%\Documents\ImSwitchConfig\`` on Windows) and opens a

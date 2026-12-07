@@ -20,7 +20,7 @@ try:
 finally:
     sys.path.pop(0)
 
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 
 @pytest.fixture(scope="module")
@@ -245,3 +245,61 @@ def test_incremental_append_after_manual_sort_keeps_order_and_filter(qapp):
         ]
     finally:
         w.close()
+#: A Results table docked at its narrowest must not ask for more than this.
+TABLE_MAX_MINIMUM_WIDTH = 340
+
+
+def test_table_fits_a_narrow_dock(widget):
+    # The widest plot row: a scatter needs both column choices.
+    _select_kind(widget, "scatter")
+    assert widget.minimumSizeHint().width() <= TABLE_MAX_MINIMUM_WIDTH
+    for button in (widget.copyButton, widget.csvButton, widget.loadCsvButton, widget.plotButton):
+        assert button.toolTip() and button.accessibleName()
+
+
+def test_plot_controls_wait_for_a_table(qapp):
+    w = ResultsTableWidget(show_plot=True)
+    w.show()
+    qapp.processEvents()
+    assert not w.plotRow.isVisible()
+    w.set_records(["area"], [{"area": 1.0}])
+    qapp.processEvents()
+    assert w.plotRow.isVisible()
+    w.clear_records()
+    qapp.processEvents()
+    assert not w.plotRow.isVisible()
+    w.close()
+
+
+def test_copy_whole_table_is_tab_separated_with_header(widget):
+    text = widget.copy_text()
+    lines = text.split("\n")
+    assert lines[0] == "area\tecc\tlabel"
+    assert lines[1].split("\t")[2] == "a" and len(lines) == 4
+    widget.copyButton.click()
+    assert QtWidgets.QApplication.clipboard().text() == text
+
+
+def test_copy_selection_gives_only_those_cells(widget):
+    widget.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectItems)
+    widget.table.clearSelection()
+    widget.table.item(1, 0).setSelected(True)
+    widget.table.item(1, 1).setSelected(True)
+    widget.table.item(2, 0).setSelected(True)
+    assert widget.copy_text() == f"{widget.table.item(1, 0).text()}\t{widget.table.item(1, 1).text()}\n{widget.table.item(2, 0).text()}\t"
+
+
+def test_copy_leaves_out_filtered_rows(widget):
+    widget.apply_filter("b")
+    assert widget.copy_text().split("\n")[1:] == ["2\t0.2\tb"]
+
+
+def test_header_click_sorts_numbers_by_value(qapp):
+    w = ResultsTableWidget()
+    w.set_records(["n"], [{"n": 10}, {"n": 2}, {"n": 33}, {"n": 4}])
+    w.table.horizontalHeader().sectionClicked.emit(0)
+    assert [w.table.item(r, 0).text() for r in range(4)] == ["2", "4", "10", "33"]
+    w.table.horizontalHeader().sectionClicked.emit(0)
+    assert [w.table.item(r, 0).text() for r in range(4)] == ["33", "10", "4", "2"]
+    assert w.table.horizontalHeader().sectionsClickable()
+    assert not w.table.isSortingEnabled()

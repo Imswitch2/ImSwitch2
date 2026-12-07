@@ -130,7 +130,8 @@ class TestKindReader:
         for kind in kinds.KIND_INFO_CLASSES:
             schema = resources.kind_schema_for(kind)
             assert schema is not None and schema["x-imswitch-info-class"] == kinds.KIND_INFO_CLASSES[kind], kind
-        assert resources.kind_schema_for("pulse_generator") is None, "a bespoke loader, no dataclass"
+        assert resources.kind_schema_for("pulse_generator")["x-imswitch-info-class"] == \
+            "PulseGeneratorInfo"
         assert resources.kind_schema_for("../index") is None
 
     def test_kinds_are_generated_and_roles_are_not(self, tmp_path):
@@ -309,8 +310,9 @@ class TestRoleDiagnostics:
                 if device.get("managerName") == "MockPositionerManager" and device.get("forScanning"):
                     mocks += 1
             assert _codes(validate_setup_data(setup, registry), "role.") == [], name
-        # 13, plus mock_scan_monalisa_live.json's three.
-        assert mocks == 16
+        # 13, plus mock_scan_monalisa_live.json's three, minus the default
+        # setup's Mock X and Mock Y: it scans with its simulated galvos now.
+        assert mocks == 14
 
 
 class TestKindDiagnostics:

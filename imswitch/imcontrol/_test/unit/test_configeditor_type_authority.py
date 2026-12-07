@@ -6,7 +6,7 @@ Three consumers must agree -- ``normalized_fields`` (what a field is),
 honour the invariant the plan states: untouched stays identical, omitted
 stays omitted, spelling is preserved, nothing a widget cannot hold is lost,
 unknown stays verbatim. The last test runs the whole corpus (15 shipped
-setups, 65 generated fixtures, the value-shape fixtures) through the form and
+setups, 66 generated fixtures, the value-shape fixtures) through the form and
 compares type-strictly.
 """
 
@@ -27,6 +27,7 @@ from imswitch.imcontrol.model.configeditor.schemas import (
 
 pytest.importorskip("PyQt5")
 
+from PyQt5.QtCore import Qt  # noqa: E402
 from PyQt5.QtTest import QTest  # noqa: E402
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLineEdit  # noqa: E402
 
@@ -228,7 +229,8 @@ class TestMaterialize:
         assert props["cameraSerial"]["nullable"] is True
         assert props["cameraSerial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
-            "analogChannel", "digitalLine", "forAcquisition", "forFocusLock",
+            "analogChannel", "colormap", "digitalLine", "forAcquisition", "forFocusLock",
+            "preparation", "ttlActiveLevel",
             # Every device can be declared transient (device-reconnect-2.0 P-2).
             "transient", "connectOnStartup",
         }
@@ -492,13 +494,20 @@ def test_the_corpus_is_what_the_plan_says():
     assert sources == {"shipped", "generated", "value-shape"}
     # 16: galvo_apd_mock_scan_setup.json joined the shipped setups with the
     # single-axis scan work; 17: mock_scan_monalisa_live.json with the live
-    # reconstruction work. 62 fixtures: the four camera managers whose drivers were never in the tree (Basler, ESP32Cam, GXPIPY, JetsonCam) were removed by the magic-number audit.
-    # 18: galvo_apd_simple_mock_scan_setup.json with the SimplePointScan panel;
-    # 19: simple_mock_setup.json, the default setup; 20: simple_monalisa_mock_scan_setup.json.
-    assert len(shipped_setups()) == 20
-    # 64: plus the mock power meter and mock PAX instruments.
-    # 66: plus the Thorlabs PM100 and PAX1000.
-    assert len(generated_fixtures()) == 66
+    # reconstruction work; 18: galvo_apd_simple_mock_scan_setup.json with
+    # the SimplePointScan panel; 19: simple_mock_setup.json, the default
+    # setup. 62 fixtures: the four camera managers whose drivers were never in the tree (Basler, ESP32Cam, GXPIPY, JetsonCam) were removed by the magic-number audit.
+    # 20: expert_mock_scan_setup.json, the Expert panel's mock setup. 21:
+    # expert_step_boards_mock_setup.json, the Expert panel on step boards.
+    # 22: galvo_flim_mock_scan_setup.json, the Lifetime 2.0 FLIM mock. 23:
+    # simple_monalisa_mock_scan_setup.json, the SimpleMoNaLISA cloak's mock
+    # (main has it too). 24, 25: galvo_two_apd_counting_mock_setup.json and
+    # galvo_two_colour_flim_mock_setup.json, several detectors on one Time
+    # Tagger card.
+    assert len(shipped_setups()) == 25
+    # + the four scan engines, + the step-board positioner and laser managers;
+    # + main's mock power meter, mock PAX, Thorlabs PM100 and PAX1000.
+    assert len(generated_fixtures()) == 72
     assert len(value_shape_fixtures()) == 13
     assert sum(1 for item in _CORPUS if item[0].startswith("shipped")) >= 78
 
@@ -704,3 +713,57 @@ class TestTemplateNestedContainers:
         applied = _round_trip(property_editor, "detectors", "cam",
                               {"managerName": "TISManager", "managerProperties": {"cameraListIndex": 0}})
         assert applied["managerProperties"] == {"cameraListIndex": 0, "tis": {}}
+
+
+def test_hamamatsu_identity_fields_round_trip_as_strings(property_editor):
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': {
+        'cameraListIndex': 0, 'hamamatsu': {},
+        'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123',
+    }}
+    assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
+    for key in ('cameraModel', 'cameraSerialNumber'):
+        assert ('props', key) in property_editor._field_widgets
+        assert ('raw_prop', key) not in property_editor._field_widgets
+    _type(property_editor._field_widgets[('props', 'cameraSerialNumber')], '00042')
+    assert _apply(property_editor)['managerProperties']['cameraSerialNumber'] == '00042'
+
+
+@pytest.mark.parametrize('selectors, valid', [
+    ({'cameraListIndex': 0}, True),
+    ({'cameraListIndex': 'mock'}, True),
+    ({'cameraModel': 'C13440-20CU'}, True),
+    ({'cameraSerialNumber': '00123'}, True),
+    ({'cameraListIndex': '', 'cameraSerialNumber': '00123'}, True),
+    ({'cameraListIndex': None, 'cameraModel': 'C13440-20CU'}, True),
+    ({'cameraModel': 'C13440-20CU', 'cameraSerialNumber': '00123'}, True),
+    ({}, False),
+    ({'cameraListIndex': '', 'cameraModel': '  ', 'cameraSerialNumber': ''}, False),
+])
+def test_hamamatsu_requires_one_selector(property_editor, selectors, valid):
+    from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
+    schema = editor._plugin_schema_for_manager('HamamatsuManager')
+    props = {'hamamatsu': {}, **selectors}
+    assert (not validate_manager_properties(schema, props)) == valid
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': props}
+    assert_json_identical(_round_trip(property_editor, 'detectors', 'cam', device), device)
+    warning = property_editor._val_lbl.text()
+    assert ('at least one of Camera List Index' not in warning) == valid
+    assert 'Required: Camera List Index' not in warning
+    field = property_editor._field_defs[('props', 'cameraListIndex')]
+    assert not field['req']
+    if 'cameraListIndex' not in selectors:
+        assert not property_editor._field_widgets[('props', 'cameraListIndex')]._w.text()
+
+
+def test_hamamatsu_clear_index_in_editor(property_editor):
+    from imswitch.imcontrol.model.plugins.validation import validate_manager_properties
+    device = {'managerName': 'HamamatsuManager', 'managerProperties': {
+        'cameraListIndex': 0, 'cameraSerialNumber': '00123', 'hamamatsu': {},
+    }}
+    _round_trip(property_editor, 'detectors', 'cam', device)
+    fw = property_editor._field_widgets[('props', 'cameraListIndex')]
+    fw._w.selectAll()
+    QTest.keyClick(fw._w, Qt.Key_Backspace)
+    props = _apply(property_editor)['managerProperties']
+    assert props.get('cameraListIndex') in (None, '')
+    assert not validate_manager_properties(editor._plugin_schema_for_manager('HamamatsuManager'), props)

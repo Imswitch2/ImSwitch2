@@ -1,5 +1,10 @@
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.model.content_summary import describe_data_obj
+
+from .ContentDelegate import ContentDelegate
+from .icons import improcessIcon
 from .guitools import BetterPushButton
 
 
@@ -25,6 +30,10 @@ class MultiDataFrame(QtWidgets.QFrame):
         super().__init__(*args, **kwargs)
 
         self.dataList = QtWidgets.QListWidget()
+        # Name over an icon and a line: what the file holds, and whether it is
+        # open / in memory.
+        self.dataList.setItemDelegate(ContentDelegate(describe_data_obj, self.dataList))
+        self.dataList.setUniformItemSizes(True)
         self.dataList.currentItemChanged.connect(self.sigSelectedItemChanged)
         self.dataList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
 
@@ -41,9 +50,9 @@ class MultiDataFrame(QtWidgets.QFrame):
         self.relocalizeEachDataItemCheck.setVisible(False)
 
         # Standalone actions (no Selected/All twin)
-        self.addDataBtn = BetterPushButton('Add data')
+        self.addDataBtn = BetterPushButton('Add data', icon=improcessIcon('add-to-data-list'))
         self.addDataBtn.clicked.connect(self.sigAddDataClicked)
-        self.setDataBtn = BetterPushButton('Set as current data')
+        self.setDataBtn = BetterPushButton('Set as current data', icon=instrumentIcon('apply'))
         self.setDataBtn.clicked.connect(self.sigSetAsCurrentDataClicked)
 
         self.processBtn = QtWidgets.QToolButton()

@@ -2,17 +2,15 @@ import os
 
 import pytest
 
-from imswitch.imcommon.model.dirtools import DataFileDirs
 from imswitch.imcontrol.view.guitools.ViewSetupInfo import ViewSetupInfo
 
 
 def _example_setup_files():
-    setup_dir = os.path.join(DataFileDirs.UserDefaults, 'imcontrol_setups')
-    return [
-        os.path.join(setup_dir, file_name)
-        for file_name in sorted(os.listdir(setup_dir))
-        if file_name.endswith('.json')
-    ]
+    from imswitch.imcontrol.model import setupfolder
+
+    setup_dir = setupfolder.shippedSetupFolder()
+    return [setupfolder.setupFilePath(setup_dir, name)
+            for name in setupfolder.listSetupFiles(setup_dir)]
 
 
 @pytest.mark.parametrize('setup_path', _example_setup_files(), ids=os.path.basename)
@@ -27,7 +25,7 @@ def _get_registered_widgets():
     """Return the set of registered widget keys from the lazy export map."""
     from imswitch.imcontrol.view import widgets
     # Widget keys in the export map have 'Widget' suffix; strip it for comparison
-    # Special case: ScanWidget variants (ScanWidgetPointScan, etc.) all map to key 'Scan'
+    # Special case: ScanWidget variants (ScanWidgetAdvanced, etc.) all map to key 'Scan'
     keys = set()
     for key in widgets._WIDGET_MODULES.keys():
         if key == 'WidgetFactory':
@@ -43,7 +41,7 @@ def _get_registered_controllers():
     """Return the set of registered controller keys from the lazy export map."""
     from imswitch.imcontrol.controller import controllers
     # Controller keys in the export map have 'Controller' suffix; strip it for comparison
-    # Special case: ScanController variants (ScanControllerPointScan, etc.) all map to key 'Scan'
+    # Special case: ScanController variants (ScanControllerAdvanced, etc.) all map to key 'Scan'
     keys = set()
     for key in controllers._CONTROLLER_MODULES.keys():
         if key.startswith('ScanController'):

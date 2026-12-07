@@ -1066,7 +1066,7 @@ def test_monitor_catchup_preserves_existing_dataset_on_transient_metadata_failur
     dataset = session.datasets[0]
     session.set_favorite([dataset.id], True)
     with h5py.File(path, 'a') as handle:
-        handle['data'].attrs['probe'] = 'changed'
+        handle['Camera'].attrs['probe'] = 'changed'
 
     def inaccessible(*args, **kwargs):
         raise OSError('temporary access conflict')

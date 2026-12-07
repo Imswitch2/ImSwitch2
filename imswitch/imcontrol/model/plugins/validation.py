@@ -190,6 +190,46 @@ class ValidationContext:
     known_processor_ids: tuple | None = None
 
 
+def default_validation_context() -> ValidationContext:
+    """The context the Config Studio validates with, built without Qt.
+
+    The widget-to-section requirements come from the section templates'
+    ``requires_widget`` field and the ImProcess ids from the plugin
+    registries, so ``validate-setup`` reports what the editor reports.
+    """
+    section_dir = (
+        Path(__file__).resolve().parents[2]
+        / "view" / "configeditor" / "builtin_templates" / "sections"
+    )
+    widget_requires_section: dict = {}
+    if section_dir.is_dir():
+        for file in sorted(section_dir.glob("*.json")):
+            try:
+                with open(file, encoding="utf-8") as fh:
+                    schema = json.load(fh)
+            except Exception:
+                continue
+            widget = schema.get("requires_widget")
+            if widget:
+                widget_requires_section[widget] = schema.get("key") or file.stem
+
+    reconstructor_ids = processor_ids = None
+    try:
+        from imswitch.improcess.processors import available_processor_ids
+        from imswitch.improcess.reconstructors import available_reconstructor_ids
+
+        reconstructor_ids = tuple(available_reconstructor_ids())
+        processor_ids = tuple(available_processor_ids())
+    except Exception:
+        # Skip the id checks rather than judge against a partial list.
+        pass
+    return ValidationContext(
+        widget_requires_section=widget_requires_section,
+        known_reconstructor_ids=reconstructor_ids,
+        known_processor_ids=processor_ids,
+    )
+
+
 @dataclass
 class ValidationReport:
     """Validation report for an entire setup file."""
@@ -284,6 +324,9 @@ def validate_setup_data(
     # 3. Cross-reference checks, including role rules
     diagnostics.extend(_validate_cross_references(data, context))
     diagnostics.extend(_validate_roles(data))
+
+    # 4. Values ImControl's loader cannot read as their field's type
+    diagnostics.extend(_validate_setup_values(data))
     
     return ValidationReport(
         path=source_path,
@@ -482,6 +525,45 @@ def _validate_kind_fields(data: dict, jsonschema) -> list[SetupDiagnostic]:
                     message=error_msg,
                     path=path,
                 ))
+    return diagnostics
+
+
+def _validate_setup_values(data: dict) -> list[SetupDiagnostic]:
+    """Every value the loader would drop or read differently, before ImControl does.
+
+    The loader (``configfiletools.loadSetupInfo``) leaves out a value its
+    field's type cannot read -- a blank or a word in a number field, a null
+    written as the text ``"None"`` -- warns, and uses the default; it reads
+    the string ``"false"`` as false. Both are found here with the loader's own
+    rules (:func:`~imswitch.imcontrol.model.setup_file_values.findUnreadableSetupValues`),
+    so the editor reports exactly what ImControl will do and the two cannot
+    drift apart. A dropped value is an error: the file says something that
+    will not happen. A quoted boolean is a warning: it is read as meant.
+    """
+    try:
+        from imswitch.imcontrol.model.SetupInfo import SetupInfo
+        from imswitch.imcontrol.model.setup_file_values import findUnreadableSetupValues
+    except Exception:
+        return []
+    diagnostics: list[SetupDiagnostic] = []
+    for fix in findUnreadableSetupValues(data, SetupInfo):
+        if fix.dropped:
+            diagnostics.append(SetupDiagnostic(
+                severity="error",
+                code="value.unreadable",
+                message=(
+                    f"Unreadable value: {fix.message} Correct it, or remove "
+                    "the key to use the default on purpose."
+                ),
+                path=tuple(fix.path.split(".")),
+            ))
+        else:
+            diagnostics.append(SetupDiagnostic(
+                severity="warning",
+                code="value.quoted_bool",
+                message=f"{fix.message} Write it as true or false, without quotes.",
+                path=tuple(fix.path.split(".")),
+            ))
     return diagnostics
 
 
@@ -809,7 +891,7 @@ def _validate_cross_references(data: dict, context: ValidationContext | None) ->
         diagnostics.append(SetupDiagnostic(
             severity="note",
             code="legacy.slm-singular",
-            message="slm (singular) is deprecated — prefer slms (plural) for new setups.",
+            message="slm (singular) is no longer read: the single-SLM panel was removed. Configure the SLM in the slms section and use the SLMs panel.",
             path=("slm",),
         ))
     

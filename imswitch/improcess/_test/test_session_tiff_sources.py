@@ -88,7 +88,7 @@ def test_completed_tiff_is_ready_but_plain_and_stopped_early_are_manual_only(tmp
     for path, expected in (
         (completed, ReadinessState.READY),
         (plain, ReadinessState.UNKNOWN),
-        (stopped, ReadinessState.UNKNOWN),
+        (stopped, ReadinessState.INVALID),
     ):
         source = SimpleNamespace(primary_path=str(path), primary_dataset=None)
         status = probe_scope(source, _job(), is_lapse=False)

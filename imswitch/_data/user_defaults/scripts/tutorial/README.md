@@ -34,10 +34,13 @@ The tutorials are ordered so you only switch when a new block begins:
 |---|---|---|
 | basic 01-06 | `example_mock.json` | one camera |
 | basic 07-11 | `example_no_hardware.json` | two cameras, three stages and three rotation mounts |
+| basic 12 | `example_mock.json` | one camera |
 | scanning 01-03 | `hamamatsu_mock_scan_setup.json` | a camera triggered by a scan |
 | scanning 04 | `mixed_hamamatsu_apd_mock_scan_setup.json` | the same, plus a point detector (APD) |
 | scanning 05 | `galvo_apd_mock_scan_setup.json` | a point-scanning microscope with two lasers |
 | scanning 06-08 | `hamamatsu_mock_scan_setup.json` | a camera triggered by a scan |
+| timetagger 01-13 | `galvo_flim_mock_scan_setup.json` | the same as scanning 05, plus a simulated Swabian Time Tagger with a FLIM detector |
+| timetagger 14 | `galvo_two_apd_counting_mock_setup.json` | the same, with two counting detectors on one simulated Time Tagger and no laser sync |
 | measurement 01 | `example_no_hardware.json` | two waveplates in front of a polarimeter |
 
 ## Running a tutorial
@@ -75,6 +78,7 @@ back, delete your copy and restart ImSwitch.
 | 09 | `09_rotators.py` | `example_no_hardware.json` | turn rotation mounts; an image per angle |
 | 10 | `10_frames_into_memory.py` | `example_no_hardware.json` | frames as an array, nothing written; the live frame |
 | 11 | `11_work_interactively.py` | `example_no_hardware.json` | cells, the console and `show()`: acquire once, analyse again and again |
+| 12 | `12_inputs_for_the_script_runner.py` | `example_mock.json` | `scriptInput()`; run a script from the Script Runner widget |
 
 ## scanning
 
@@ -88,6 +92,36 @@ back, delete your copy and restart ImSwitch.
 | 06 | `06_scan_into_memory.py` | `hamamatsu_mock_scan_setup.json` | a scan's frames as an array, nothing written |
 | 07 | `07_scan_parameters_in_code.py` | `hamamatsu_mock_scan_setup.json` | scan settings as a dict, changed in the script |
 | 08 | `08_structured_results.py` | `hamamatsu_mock_scan_setup.json` | what each frame was; settings for one block, put back |
+
+## timetagger
+
+| Step | Script | Setup file | You learn |
+|---|---|---|---|
+| 01 | `01_meet_the_card.py` | `galvo_flim_mock_scan_setup.json` | the card's roles and channels; `count_rates()`; the built-in test signal |
+| 02 | `02_trigger_levels_and_dead_time.py` | `galvo_flim_mock_scan_setup.json` | `trigger_sweep()` and the plateau; 50 Ω inputs; dead time; the APPLY pattern |
+| 03 | `03_dark_counts_and_afterpulsing.py` | `galvo_flim_mock_scan_setup.json` | `dark_rates()` with the excitation blocked; the detector's `background_rate_hz` |
+| 04 | `04_laser_sync.py` | `galvo_flim_mock_scan_setup.json` | `rep_rate()`: the sync rate measured safely, period jitter and the card's floor |
+| 05 | `05_bandwidth_and_the_filter.py` | `galvo_flim_mock_scan_setup.json` | the tag budget, `overflows()`, the conditional filter and the TCSPC direction |
+| 06 | `06_irf_and_t0.py` | `galvo_flim_mock_scan_setup.json` | `histogram()`: the IRF, its peak and width; the detector's `t0_ps` |
+| 07 | `07_line_clock_during_a_scan.py` | `galvo_flim_mock_scan_setup.json` | the line clock while a scan runs: `count_edges()` against Ny, `period()`, a trigger sweep between runs; a bouncing falling edge and the dead time against it |
+| 08 | `08_frame_clock_and_pixel_markers.py` | `galvo_flim_mock_scan_setup.json` | the frame clock, the signed frame-to-line `skew()`, `scope()` of one line, the last-frame check |
+| 09 | `09_line_delay_alignment.py` | `galvo_flim_mock_scan_setup.json` | the FLIM image against the APD (or the mock truth): pixels to `lineClockDelayPs`, re-run to 0 |
+| 10 | `10_flim_preflight.py` | `galvo_flim_mock_scan_setup.json` | `preflight()`: the green/red checklist before a FLIM session |
+| 11 | `11_binned_photon_arrivals.py` | `galvo_flim_mock_scan_setup.json` | `BinnedPhotonArrivalWorkflow`: the cube and gates saved to HDF5 (format 2), read back with `load_products()` |
+| 12 | `12_gated_sted.py` | `galvo_flim_mock_scan_setup.json` | `GatedSTEDWorkflow` with a peak-relative preset from `gate_presets/`; the late/early ratio; `sted_pulse_delay()` |
+| 13 | `13_tau_sted.py` | `galvo_flim_mock_scan_setup.json` | `TauSTEDWorkflow`: the per-pixel lifetime image and what the products carry |
+| 14 | `14_several_detectors_on_one_card.py` | `galvo_two_apd_counting_mock_setup.json` | the `inputs` block; a level per detector input; two counting detectors, one scan, one card: is each image from its own input? |
+
+`timetagger/gate_presets/*.json` are the gate presets tutorial 12 and the
+Lifetime widget share (peak-relative gates and a ratio).
+`timetagger/timetagger_helpers.py` finds the card and the FLIM detector,
+prints tables, and (for 07 to 13) loads `timetagger/scan_params/flim_scan_64px.json`
+into the Scan widget, switches the FLIM detector's `enabled` parameter so
+the APD can image while the card stays free, and starts a scan without
+waiting so a measurement can run during it. Every measurement that could
+change a setting prints a suggestion and writes it only when the script's
+`APPLY` is True; a written value holds until restart, the printed JSON line
+goes into the `timeTagger` block of the setup file to keep it.
 
 The scanning tutorials load their scan settings from `scanning/scan_params/`
 (double-click one in the Files panel to read it). The camera and stage names

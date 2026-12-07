@@ -178,3 +178,18 @@ def test_aborted_active_point_preserves_earlier_finalized_shared_data(tmp_path):
         assert 'scan0/Camera/data' in handle
         assert 'scan1' in handle
         assert handle['scan0/Camera/data'].shape == (2, 4, 5)
+
+
+def test_failed_append_withholds_previously_finalized_stage(tmp_path):
+    registry = Hdf5PublicationRegistry()
+    public = str(tmp_path / 'lapse.hdf5')
+    working = registry.reserve(public)
+    _stage_group(working, 0)
+    registry.mark_finalized([public], deferred=True)
+    # A later append could not be finalized. Keep the whole file recoverable,
+    # but do not publish it using the previous timepoint's authorization.
+    registry.withhold([public])
+    assert registry.publish_pending_finalized([public]) == ()
+    assert not os.path.exists(public)
+    with h5py.File(working, 'r') as handle:
+        assert handle['scan0/Camera/data'].shape == (2, 4, 5)

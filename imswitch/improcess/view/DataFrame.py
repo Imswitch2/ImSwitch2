@@ -1,6 +1,7 @@
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .DataEditDialog import DataEditDialog
 from .guitools import BetterPushButton
 
@@ -95,16 +96,13 @@ class DataFrame(QtWidgets.QFrame):
         self.openDataBtn.hide()
         self.processCurrentBtn.hide()
 
-        self.showMeanBtn = BetterPushButton()
-        self.showMeanBtn.setText('Show mean image')
+        self.showMeanBtn = BetterPushButton('Show mean image', icon=instrumentIcon('image'))
         self.showMeanBtn.clicked.connect(self.sigShowMeanClicked)
 
-        self.adjustDataBtn = BetterPushButton()
-        self.adjustDataBtn.setText('Adjust/compl. data')
+        self.adjustDataBtn = BetterPushButton('Adjust/compl. data', icon=instrumentIcon('edit'))
         self.adjustDataBtn.clicked.connect(self.sigAdjustDataClicked)
 
-        self.unloadDataBtn = BetterPushButton()
-        self.unloadDataBtn.setText('Unload data')
+        self.unloadDataBtn = BetterPushButton('Unload data', icon=instrumentIcon('remove'))
         self.unloadDataBtn.clicked.connect(self.sigUnloadDataClicked)
 
         self.timepointLabel = QtWidgets.QLabel('T:')

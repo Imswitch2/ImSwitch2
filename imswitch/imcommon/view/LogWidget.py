@@ -4,6 +4,7 @@ import os
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import ostools
 from imswitch.imcommon.model.logging import logBuffer, logFilePath
 
@@ -98,17 +99,17 @@ class LogWidget(QtWidgets.QWidget):
         self.autoScrollCheck.setToolTip('Scroll to the newest record as it arrives')
         controls.addWidget(self.autoScrollCheck)
 
-        self.copyButton = QtWidgets.QPushButton('Copy')
+        self.copyButton = QtWidgets.QPushButton('Copy', icon=instrumentIcon('duplicate'))
         self.copyButton.setToolTip('Copy everything shown to the clipboard')
         self.copyButton.clicked.connect(self.copyToClipboard)
         controls.addWidget(self.copyButton)
 
-        self.saveButton = QtWidgets.QPushButton('Save…')
+        self.saveButton = QtWidgets.QPushButton('Save…', icon=instrumentIcon('save'))
         self.saveButton.setToolTip('Write everything shown to a text file')
         self.saveButton.clicked.connect(self.saveToFile)
         controls.addWidget(self.saveButton)
 
-        self.openFolderButton = QtWidgets.QPushButton('Log folder')
+        self.openFolderButton = QtWidgets.QPushButton('Log folder', icon=instrumentIcon('open-folder'))
         self.openFolderButton.setToolTip('Open the folder holding the rotating log file')
         self.openFolderButton.clicked.connect(self.openLogFolder)
         controls.addWidget(self.openFolderButton)

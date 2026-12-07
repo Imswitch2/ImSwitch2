@@ -169,7 +169,8 @@ def _monitor_harness(tmp_path, plugin, monkeypatch):
     queue.captureAutoRecipe = lambda: {'reconstructor_id': plugin.id, 'params': {'frozen': 1},
                                        'execution_requirement': 'follow'}
     _bind(queue, QC, 'enqueueAutoArrivals', '_probe_auto_readiness', '_resolve_job_source',
-          'hasAutoWorkAwaitingInput', '_inspection_lapse_readiness_source')
+          'hasAutoWorkAwaitingInput')
+    queue._inspection_lapse_readiness_source = QC._inspection_lapse_readiness_source
     fake._queue_controller = lambda: queue
     module = importlib.import_module('imswitch.improcess.controller.ProcessingQueueController')
     monkeypatch.setattr(module, 'get_registry', lambda: SimpleNamespace(
@@ -458,3 +459,38 @@ def test_pending_arrival_queue_row_is_removable_not_reorderable(qtbot):
     with qtbot.waitSignal(frame.sigRemoveWaitingRequested) as signal:
         frame.requestRemoveSelected()
     assert signal.args == [(row['id'],)]
+
+
+def test_interrupted_published_scan_does_not_block_auto(tmp_path, monkeypatch):
+    import h5py
+    import numpy as np
+    from imswitch.improcess.execution.readiness import inspect_physical_reference, PhysicalReference
+
+    plugin = SimpleNamespace(id='monalisa', accepted_source_kinds=('image',), result_role='derived')
+    raw, session, ctl, queue, notices, poll = _monitor_harness(tmp_path, plugin, monkeypatch)
+    ctl.setAutoProcessingEnabled(True)
+    path = raw / 'A' / 'interrupted.hdf5'
+    with h5py.File(path, 'w') as f:
+        group = f.create_group('CAM')
+        data = group.create_dataset('data', data=np.ones((2, 4, 5), np.uint16))
+        data.attrs.update({'recording:planned_frames': 5, 'recording:actual_frames': 2,
+                           'recording:completion_outcome': 'stopped_early',
+                           'recording:stop_reason': 'Interrupted', 'writing': False})
+        group.create_dataset('frames_committed', data=[2])
+        group.create_dataset('stream_complete', data=[1])
+    poll()
+    (dataset,) = session.datasets
+    (job,) = queue.queue.waiting
+    assert inspect_physical_reference(PhysicalReference(str(path), 'CAM', 0)) is not None
+    assert queue._probe_auto_readiness(job, dataset).state == ReadinessState.INVALID
+    assert not queue.hasAutoWorkAwaitingInput({dataset.id})
+    queue._closing = False
+    queue._offlineThread = None
+    queue._clear_readiness = lambda _: None
+    queue._emit_progress_changed = lambda: None
+    queue._display_error_for_source_failure = QC._display_error_for_source_failure
+    queue._finish_current = lambda error, **kw: queue.queue.fail_current(error)
+    QC._process_next(queue)
+    assert not queue.queue.waiting
+    assert 'stopped early' in queue.queue.history[-1].error.lower()
+    assert path.is_file() and session.dataset_by_id(dataset.id) is not None

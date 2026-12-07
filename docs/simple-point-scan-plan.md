@@ -3,6 +3,11 @@
 *Work-in-progress plan. The user documentation will be a Sphinx `.rst` page
 written in P4.*
 
+> **Superseded 2026-10-18 (Lenny):** "no mid-iteration Stop" no longer holds.
+> Stop ends a scan at once on every panel and the unfinished frame is dropped;
+> unticking Live still lets the frame finish. See
+> `docs/design/plans/scan-stop-now.md`.
+
 - **Status:** planned 2026-09-25; P0 done 2026-09-25 (speed rule, estimator,
   tests). Review 1 (2026-09-25) found that the plan overstated what Advanced
   gives for free; its six findings are verified and answered in §6, a design
@@ -526,8 +531,7 @@ Verified:
   `apply_display_transform` → `ImageWidget.setImage`.
 - `sigUpdateImage` has eight subscribers: Image, BeadRec, FLIMHist,
   AlignAverage, AlignXY, FFT, EventTriggered and EtSnouty (plus one-shot
-  lambdas in SLMs and the binary-mask lease). Its argument list is pinned by
-  `communication_channel_signal_inventory.json`. Two relays take a defaulted
+  lambdas in SLMs and the binary-mask lease). Two relays take a defaulted
   trailing parameter (`detectorName=` in `DetectorsManager.py:78`,
   `captureGeneration=` in `EventTriggeredBaseController.py:759`), so adding an
   argument would silently fill those instead of failing. Changing the

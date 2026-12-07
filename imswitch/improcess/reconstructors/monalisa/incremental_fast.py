@@ -28,7 +28,7 @@ from imswitch.improcess.reconstructors.monalisa_lattice.reconstructor import (
     _recorded_output_scale, pipeline_params, recorded_geometry_inputs,
 )
 from imswitch.improcess.reconstructors.monalisa_lattice.scan import (
-    layout_scan, timepoint_group_view, validated_timepoint_groups,
+    live_timepoint_scan, timepoint_group_view, validated_timepoint_groups,
 )
 from .calibration import PatternLocalization
 
@@ -45,7 +45,7 @@ class IncrementalFastGeometry:
     source_scan: object = None
 
     @classmethod
-    def from_locked(cls, reconstructor, params, resolved_layout, first_frame, frames_per_timepoint):
+    def from_locked(cls, reconstructor, params, resolved_layout, first_frame, frames_per_timepoint, *, attrs=None):
         """Initialize from an explicit localization and orientation, not a partial fit."""
         local_params = reconstructor.unified_lattice_params(params)
         localization = PatternLocalization.from_dict(local_params["_pattern_localization"])
@@ -56,11 +56,11 @@ class IncrementalFastGeometry:
             raise Incompatible("Immediate Fast Live initialization requires a manual/default spot width")
         return cls._make(local_params, resolved_layout, frames_per_timepoint,
                          orientation, first_frame=np.asarray(first_frame),
-                         localization=localization)
+                         localization=localization, attrs=attrs)
 
     @classmethod
     def from_calibrated(cls, reconstructor, params, resolved_layout, frames_per_timepoint,
-                        first_frame, calibration):
+                        first_frame, calibration, *, attrs=None):
         """Reuse T0's measured values; never redetect from incomplete T1."""
         resolved = (calibration or {}).get("resolved_localization")
         orientation = str((calibration or {}).get("resolved_orientation") or "")
@@ -74,16 +74,13 @@ class IncrementalFastGeometry:
         # checkpoint only enables Fast with a fixed sigma (see capability gate).
         return cls._make(local_params, resolved_layout, frames_per_timepoint,
                          orientation, first_frame=np.asarray(first_frame),
-                         localization=localization)
+                         localization=localization, attrs=attrs)
 
     @classmethod
     def _make(cls, local_params, resolved_layout, frames_per_timepoint,
-              orientation, *, first_frame, localization):
-        source_scan = layout_scan(resolved_layout, int(frames_per_timepoint))
-        if source_scan is None:
-            raise Incompatible("Live Fast needs a recorded acquisition layout")
+              orientation, *, first_frame, localization, attrs=None):
         try:
-            validated_timepoint_groups(source_scan, int(frames_per_timepoint))
+            source_scan = live_timepoint_scan(resolved_layout, attrs, int(frames_per_timepoint), local_params)
         except ValueError as exc:
             raise Incompatible(str(exc)) from exc
         source_scan, step, step_aspect, pixel_nm = recorded_geometry_inputs(source_scan, local_params)

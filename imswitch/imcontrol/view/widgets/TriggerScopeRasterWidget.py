@@ -1,6 +1,7 @@
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .basewidgets import Widget
 
@@ -31,8 +32,8 @@ class TriggerScopeRasterWidget(Widget):
         self.scannerLabel = QtWidgets.QLabel('Raster scanner')
         self.scannerLabel.setStyleSheet('font-size: 14pt; font-weight: bold')
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('import'))
 
         self.seqTimePar = QtWidgets.QLineEdit('10')  # ms
 
@@ -41,8 +42,9 @@ class TriggerScopeRasterWidget(Widget):
         self.pxParameters = {}
         self.pxParValues = {}
 
-        self.scanButton = guitools.BetterPushButton('Run Scan')
-        self.abortScanBtn = guitools.BetterPushButton('Stop after scan')
+        self.scanButton = guitools.BetterPushButton('Run Scan', icon=instrumentIcon('run'))
+        self.scanButton.setProperty('scanAction', 'run')
+        self.abortScanBtn = guitools.BetterPushButton('Stop after scan', icon=instrumentIcon('halt'))
         self.abortScanBtn.setEnabled(False)
         self.abortScanBtn.setToolTip(
             'Stop repeating after the TriggerScope finishes the current scan.'
@@ -231,6 +233,18 @@ class TriggerScopeRasterWidget(Widget):
             self.abortScanBtn.setToolTip(
                 'Stop repeating after the TriggerScope finishes the current scan.'
             )
+
+    def setStopState(self, state, message=''):
+        """The common Stop on this panel's Stop: ``'graceful'`` (the
+        firmware finishes its scan; a second click force-stops) or
+        ``'idle'``."""
+        if state == 'graceful':
+            self.abortScanBtn.setText(
+                (message or 'Stopping after this scan\u2026 (click again to stop now)')
+                .replace('stop now', 'force stop'))
+            self.abortScanBtn.setEnabled(True)
+        else:
+            self.setAbortPending(self._abortPending)
 
     def setScanButtonChecked(self, checked):
         self.scanButton.setEnabled(not checked)

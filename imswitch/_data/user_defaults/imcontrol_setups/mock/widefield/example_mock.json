@@ -1,0 +1,56 @@
+{
+    "detectors": {
+        "Camera": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "AVManager",
+            "managerProperties": {
+                "cameraListIndex": "mock",
+                "cameraPixelSizeUm": 0.15,
+                "avcam": {
+                    "exposure": 100,
+                    "gain": 1
+                }
+            },
+            "forAcquisition": true,
+            "forFocusLock": false
+        }
+    },
+    "lasers": {},
+    "positioners": {
+        "Mock XY Stage": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "MHXYStageManager",
+            "managerProperties": {
+                "rs232device": "",
+                "useMockOnFailure": true
+            },
+            "axes": ["X", "Y"],
+            "forPositioning": true
+        }
+    },
+    "rs232devices": {},
+    "slms": {},
+    "tiling": {
+        "xyPositioner": "Mock XY Stage",
+        "defaultTileStepUm": 100.0
+    },
+    "availableWidgets": [
+        "Settings",
+        "View",
+        "Recording",
+        "Image",
+        "ViewerTools",
+        "LineProfile"
+    ],
+    "widgetLayout": {
+        "right": [],
+        "left": [
+            ["Settings"],
+            ["View"],
+            ["ViewerTools", "LineProfile"],
+            ["Recording"]
+        ]
+    }
+}
