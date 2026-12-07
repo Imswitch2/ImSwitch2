@@ -32,12 +32,12 @@ from .basecontrollers import (
 class ApplyOutcome:
     """Structured result of applying a setup mode.
 
-    Carries the recoverable ``warnings`` (identical strings/order to the legacy
-    ``loadSetupMode`` return value) alongside structured component status:
+    Carries human-readable ``warnings`` (including failure messages, as returned
+    by ``loadSetupMode``) alongside structured component status:
 
     - ``failedComponents``: component names whose state application raised or explicitly refused.
-    - ``warningComponents``: component names that produced warnings without
-      raising, or could not be fully applied for setup-mode bookkeeping reasons.
+    - ``warningComponents``: components that produced ordinary warnings.
+    - ``failures``: individual refusals with a suppression key and display message.
 
     The non-interactive ``SmartMicroscopyModeService`` reads these fields
     structurally rather than parsing warning strings to decide whether a
@@ -47,6 +47,7 @@ class ApplyOutcome:
     warnings: List[str] = field(default_factory=list)
     failedComponents: List[str] = field(default_factory=list)
     warningComponents: List[str] = field(default_factory=list)
+    failures: List[dict] = field(default_factory=list)
 
 
 class SetupModeController:
@@ -1465,14 +1466,9 @@ class SetupModeController:
     def applySetupMode(self, name, componentNames=None):
         """Apply a saved setup mode and return a structured outcome.
 
-        This holds the real per-component apply loop. It produces exactly the
-        same ``warnings`` strings (in the same order) as the legacy
-        ``loadSetupMode`` did, and additionally records, in
-        ``failedComponents``, the name of each component whose apply *raised*
-        (the catastrophic ``except Exception`` branch). Components that return
-        warnings without raising are recorded in ``warningComponents`` so
-        non-interactive callers can distinguish "fully applied" from "applied
-        with degraded component state" without parsing warning text.
+        Record individual explicit refusals and exceptions separately from
+        ordinary warnings. Keep best-effort application within the mode; the
+        dependency loader decides whether to continue to the next mode.
 
         Args:
             name: Saved mode name.
@@ -1497,6 +1493,14 @@ class SetupModeController:
         warnings = []
         failedComponents = []
         warningComponents = []
+        failures = []
+
+        def recordFailure(component, refusal):
+            message = f'Failed to apply "{component}": {refusal}'
+            warnings.append(message)
+            failures.append({'key': refusal.suppressionKey(component), 'message': message})
+            self._appendUnique(failedComponents, component)
+            self._logger.warning(message)
 
         # Any apply attempt may leave this group's hardware in an intermediate
         # state if a later component fails. Other independent groups remain
@@ -1510,22 +1514,20 @@ class SetupModeController:
         registry = getWidgetStatePersistence()
 
         for componentName in componentNames:
-            if componentName not in modeState:
-                warnings.append(f'Setup mode "{mode["name"]}" has no state for "{componentName}".')
-                self._appendUnique(warningComponents, componentName)
-                continue
-
-            controller = modeAwareControllers.get(componentName)
-            if controller is None:
-                warnings.append(f'Setup mode component "{componentName}" is not available.')
-                self._appendUnique(warningComponents, componentName)
-                continue
-
             try:
                 scope = self._scopeForModeComponent(mode, componentName)
                 if scope is None:
-                    # Explicit group ownership may deliberately leave an old
-                    # saved payload dormant.  Do not let it actuate hardware.
+                    # Dormant payloads are not restoration failures.
+                    continue
+                if componentName not in modeState:
+                    recordFailure(componentName, ComponentStateRefusal(
+                        f'Setup mode "{mode["name"]}" has no state for "{componentName}".'))
+                    continue
+                controller = modeAwareControllers.get(componentName)
+                if controller is None:
+                    recordFailure(componentName, ComponentStateRefusal(
+                        f'Setup mode component "{componentName}" is not available.',
+                        code='device_unavailable'))
                     continue
                 if scope.get('kind') == 'items':
                     componentResult = controller.applySetupModeState(
@@ -1542,30 +1544,25 @@ class SetupModeController:
                         modeState[componentName],
                         applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
                     )
-                if not isinstance(componentResult, SetupModeComponentApplyResult):
-                    nativeWarnings = list(componentResult or [])
-                    refusals = [w for w in nativeWarnings if isinstance(w, ComponentStateRefusal)]
-                    if refusals:
-                        componentResult = SetupModeComponentApplyResult(
-                            warnings=tuple(w for w in nativeWarnings
-                                           if not isinstance(w, ComponentStateRefusal)),
-                            failed=True, failureReason='; '.join(refusals),
-                        )
-                    else:
-                        componentResult = nativeWarnings
                 if isinstance(componentResult, SetupModeComponentApplyResult):
-                    componentWarnings = list(componentResult.warnings)
-                    if componentResult.failed:
-                        reason = componentResult.failureReason or 'application failed'
-                        warnings.append(f'Failed to apply "{componentName}": {reason}')
-                        self._appendUnique(failedComponents, componentName)
+                    nativeWarnings = list(componentResult.warnings)
+                    explicit = list(getattr(componentResult, 'failures', ()))
+                    if componentResult.failed and not explicit:
+                        explicit = [ComponentStateRefusal(
+                            componentResult.failureReason or 'application failed')]
                 else:
-                    componentWarnings = list(componentResult or [])
+                    nativeWarnings = list(componentResult or [])
+                    explicit = []
+                for refusal in explicit + [w for w in nativeWarnings
+                                            if isinstance(w, ComponentStateRefusal)]:
+                    recordFailure(componentName, refusal)
+                componentWarnings = [w for w in nativeWarnings
+                                     if not isinstance(w, ComponentStateRefusal)]
             except Exception as e:
                 self._logger.error(f'Failed to apply setup mode component: {componentName}')
                 self._logger.error(traceback.format_exc())
-                warnings.append(f'Failed to apply "{componentName}": {e}')
-                failedComponents.append(componentName)
+                recordFailure(componentName, ComponentStateRefusal(str(e),
+                    operation=type(e).__name__))
                 continue
 
             if componentWarnings:
@@ -1588,6 +1585,7 @@ class SetupModeController:
             warnings=warnings,
             failedComponents=failedComponents,
             warningComponents=warningComponents,
+            failures=failures,
         )
 
     @staticmethod
@@ -1917,8 +1915,8 @@ class SetupModeController:
     def loadSetupMode(self, name, componentNames=None):
         """Apply required presets first; only actual failures block dependents.
 
-        Warnings (including unavailable optional hardware) are reported but
-        allow the requested preset to be attempted. No automatic reapply occurs
+        Ordinary warnings are reported but allow the requested preset to be
+        attempted. Explicit restoration failures block required presets. No automatic reapply occurs
         when a shared item is later changed by another group.
         """
         return self._loadSetupMode(name, componentNames=componentNames)
@@ -1942,15 +1940,18 @@ class SetupModeController:
             if componentNames is not None:
                 outcome = self.applySetupMode(name, componentNames)
                 self._lastLoadResult = {
-                    'requestedName': name, 'blocked': bool(outcome.failedComponents),
-                    'blockedBy': name if outcome.failedComponents else None,
+                    'requestedName': name, 'blocked': False, 'blockedBy': None,
+                    'attemptedPresets': [name],
                     'appliedPresets': [name] if not outcome.failedComponents else [],
+                    'requestedSucceeded': not outcome.failedComponents,
+                    'failures': [dict(f, preset=name) for f in outcome.failures],
                 }
                 return outcome.warnings
 
             result = {
                 'requestedName': name, 'blocked': False, 'blockedBy': None,
-                'appliedPresets': [], 'overriddenRequirements': [],
+                'attemptedPresets': [], 'appliedPresets': [], 'overriddenRequirements': [],
+                'requestedSucceeded': False, 'failures': [],
             }
             self._lastLoadResult = result
             warnings = []
@@ -1977,7 +1978,14 @@ class SetupModeController:
                     outcome = self.applySetupMode(presetName)
                     prefix = f'Required setup mode "{presetName}": ' if presetName != name else ''
                     warnings.extend(prefix + warning for warning in outcome.warnings)
-                    result['appliedPresets'].append(presetName)
+                    result['attemptedPresets'].append(presetName)
+                    result['failures'].extend(dict(f, preset=presetName,
+                                                   message=prefix + f['message'])
+                                              for f in outcome.failures)
+                    if not outcome.failedComponents:
+                        result['appliedPresets'].append(presetName)
+                        if presetName == name:
+                            result['requestedSucceeded'] = True
                     if presetName in degraded:
                         markUnverified(presetName)
                     if presetName != name and outcome.failedComponents:
@@ -2005,10 +2013,11 @@ class SetupModeController:
                         break
                 if not result['blocked'] and result['overriddenRequirements']:
                     failed = ', '.join(result['overriddenRequirements'])
-                    warnings.append(
+                    result['overrideNotice'] = (
                         f'Setup mode "{name}" was attempted with unsatisfied requirements: {failed}. '
                         'It is not verified.'
                     )
+                    warnings.append(result['overrideNotice'])
             finally:
                 self.reconcileSetupModeSelections()
             return warnings

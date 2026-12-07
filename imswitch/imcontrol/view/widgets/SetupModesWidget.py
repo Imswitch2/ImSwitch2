@@ -2869,9 +2869,10 @@ class SetupModesWidget(Widget):
         shortcutCheck.setChecked(bool(settings.get("confirmHighPowerShortcutApply", True)))
         layout.addWidget(shortcutCheck)
 
-        suppressedCount = len(settings.get("suppressedWarnings", []) or [])
+        suppressedCount = sum(len(settings.get(key, []) or []) for key in
+                              ("suppressedWarnings", "suppressedFailures", "suppressedRequirementFailures"))
         clearSuppressedCheck = QtWidgets.QCheckBox(
-            f"Show hidden warnings again ({suppressedCount} hidden)"
+            f"Show hidden warnings and confirmations again ({suppressedCount} hidden)"
         )
         clearSuppressedCheck.setEnabled(suppressedCount > 0)
         layout.addWidget(clearSuppressedCheck)
@@ -3103,7 +3104,7 @@ class SetupModesWidget(Widget):
 
     def confirmRequiredSetupModeFailure(self, requestedName, requiredName, warnings,
                                         failedComponents):
-        """Ask whether to continue a paused load; never offer suppression."""
+        """Ask whether to continue a paused load; remember only an affirmative choice for this session."""
         box = QtWidgets.QMessageBox(self)
         box.setIcon(QtWidgets.QMessageBox.Warning)
         box.setWindowTitle("Required Setup Mode failed")
@@ -3120,8 +3121,11 @@ class SetupModesWidget(Widget):
         cancelButton = box.addButton(QtWidgets.QMessageBox.Cancel)
         box.setDefaultButton(cancelButton)
         box.setEscapeButton(cancelButton)
+        remember = QtWidgets.QCheckBox("Don't ask again for these failures during this session")
+        box.setCheckBox(remember)
         self._execDialog(box)
-        return box.clickedButton() == applyButton
+        proceed = box.clickedButton() == applyButton
+        return proceed, proceed and remember.isChecked()
 
     def showWarnings(self, title, warnings, allowSuppress=False):
         if not warnings:

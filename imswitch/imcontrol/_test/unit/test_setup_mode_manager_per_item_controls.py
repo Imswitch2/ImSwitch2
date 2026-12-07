@@ -419,7 +419,8 @@ def test_required_mode_failure_dialog_has_safe_default(qtbot, monkeypatch, proce
         assert dialog.windowTitle() == 'Required Setup Mode failed'
         assert 'has not been applied' in dialog.text()
         assert 'refused move' in dialog.informativeText()
-        assert dialog.checkBox() is None
+        assert dialog.checkBox() is not None
+        dialog.checkBox().setChecked(True)
         cancel = dialog.button(QtWidgets.QMessageBox.Cancel)
         assert dialog.defaultButton() == cancel
         assert dialog.escapeButton() == cancel
@@ -427,4 +428,4 @@ def test_required_mode_failure_dialog_has_safe_default(qtbot, monkeypatch, proce
         (apply if proceed else cancel).click()
 
     monkeypatch.setattr(widget, '_execDialog', choose)
-    assert widget.confirmRequiredSetupModeFailure('3D', 'Path', ['refused move'], ['Leica']) is proceed
+    assert widget.confirmRequiredSetupModeFailure('3D', 'Path', ['refused move'], ['Leica']) == (proceed, proceed)

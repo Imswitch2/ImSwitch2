@@ -25,6 +25,8 @@ class SetupModesController(ImConWidgetController):
         "laserPowerThresholdMw": 50.0,
         "confirmHighPowerShortcutApply": True,
         "suppressedWarnings": [],
+        "suppressedFailures": [],
+        "suppressedRequirementFailures": [],
     }
 
     def __init__(self, *args, **kwargs):
@@ -681,12 +683,14 @@ class SetupModesController(ImConWidgetController):
         if result is None:
             return
 
-        suppressedWarnings = list(self._safetySettings.get("suppressedWarnings", []) or [])
+        suppression = {key: list(self._safetySettings.get(key, []) or [])
+                       for key in ('suppressedWarnings', 'suppressedFailures',
+                                   'suppressedRequirementFailures')}
         self._safetySettings = dict(self.defaultSafetySettings)
         self._safetySettings.update(result)
-        self._safetySettings["suppressedWarnings"] = suppressedWarnings
-        if self._safetySettings.pop("clearSuppressedWarnings", False):
-            self._safetySettings["suppressedWarnings"] = []
+        clear = self._safetySettings.pop("clearSuppressedWarnings", False)
+        self._safetySettings.update({key: [] if clear else values
+                                     for key, values in suppression.items()})
         self._saveSafetySettings()
 
     def editSmartMicroscopyRoles(self):
@@ -870,23 +874,27 @@ class SetupModesController(ImConWidgetController):
             self._logger.error(traceback.format_exc())
             sharedConflicts = []
 
-        # A blocking requirement failure is a decision, not a suppressible
-        # post-application warning. Keep its already presented details out of
-        # the later ordinary notices dialog.
+        # Dependency acknowledgements are permissions, separate from ordinary
+        # post-application notification suppression. Never pass them to the API.
         acknowledgedWarnings = set()
         confirmedFailures = set()
 
         def confirmFailure(requestedName, requiredName, outcome):
-            answer = self._widget.confirmRequiredSetupModeFailure(
-                requestedName, requiredName, list(outcome.warnings),
-                list(outcome.failedComponents),
-            )
+            failures = outcome.failures
+            keys = {(requestedName, requiredName, *f['key']) for f in failures}
+            saved = set(self._safetySettings.get('suppressedRequirementFailures', []))
             confirmedFailures.add(requiredName)
             acknowledgedWarnings.update(
-                f'Required setup mode "{requiredName}": {warning}'
-                for warning in outcome.warnings
+                f'Required setup mode "{requiredName}": {f["message"]}' for f in failures)
+            if keys and keys <= saved:
+                return True
+            proceed, remember = self._widget.confirmRequiredSetupModeFailure(
+                requestedName, requiredName, [f['message'] for f in failures],
+                list(outcome.failedComponents),
             )
-            return answer is True
+            if proceed and remember:
+                self._safetySettings['suppressedRequirementFailures'] = list(saved | keys)
+            return proceed
 
         try:
             warnings = self._setupModeController.loadSetupModeWithRequirementConfirmation(
@@ -903,11 +911,20 @@ class SetupModesController(ImConWidgetController):
         # A blocked strict requirement may leave later presets unapplied.
         # Only report override notices for steps actually attempted.
         if isinstance(loadDetails, dict):
-            appliedNames = set(loadDetails.get('appliedPresets') or [])
+            appliedNames = set(loadDetails.get('attemptedPresets', loadDetails.get('appliedPresets')) or [])
             sharedConflicts = [entry for entry in sharedConflicts
                                if entry.get('laterPreset') in appliedNames]
         if (isinstance(loadDetails, dict) and loadDetails.get('blockedBy') in confirmedFailures):
             acknowledgedWarnings.add(loadDetails.get('blockingNotice'))
+        if isinstance(loadDetails, dict):
+            # Keep the summary in the backend result, but don't show a second
+            # dialog for a decision already made (including remembered ones).
+            acknowledgedWarnings.add(loadDetails.get('overrideNotice'))
+            failures = [f for f in loadDetails.get('failures', [])
+                        if f['preset'] not in confirmedFailures]
+            acknowledgedWarnings.update(f['message'] for f in failures)
+            if failures:
+                self._showFailureNotices(failures)
         notices = [warning for warning in warnings if warning not in acknowledgedWarnings]
         notices.extend(entry['message'] for entry in sharedConflicts)
         if notices:
@@ -919,7 +936,7 @@ class SetupModesController(ImConWidgetController):
         if isinstance(loadDetails, dict):
             if not hasattr(self, '_selectedModeNames'):
                 self._selectedModeNames = {}
-            for appliedName in loadDetails.get('appliedPresets') or []:
+            for appliedName in loadDetails.get('attemptedPresets', loadDetails.get('appliedPresets')) or []:
                 try:
                     appliedMode = self._setupModeController.getSetupMode(appliedName)
                 except Exception:
@@ -952,7 +969,7 @@ class SetupModesController(ImConWidgetController):
         self._selectedModeNames[groupId] = modeName
         self.refreshModes(modeName)
         self._refreshModeManager(modeName)
-        return True
+        return not isinstance(loadDetails, dict) or loadDetails.get('requestedSucceeded', True)
 
     def createGroup(self):
         if self._setupModeController is None:
@@ -1485,6 +1502,14 @@ class SetupModesController(ImConWidgetController):
         label = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", str(componentName)).strip()
         return label or str(componentName)
 
+    def _showFailureNotices(self, failures):
+        saved = set(self._safetySettings.get('suppressedFailures', []))
+        visible = {tuple(f['key']): f['message'] for f in failures
+                   if tuple(f['key']) not in saved}
+        if visible and self._widget.showWarnings(
+                'Setup mode not fully applied', list(visible.values()), allowSuppress=True):
+            self._safetySettings['suppressedFailures'] = list(saved | visible.keys())
+
     def _showWarnings(self, title, warnings):
         visibleWarnings = self._filterSuppressedWarnings(warnings)
         if not visibleWarnings:
@@ -1683,7 +1708,8 @@ class SetupModesController(ImConWidgetController):
                 savedSettings = json.load(file)
             if isinstance(savedSettings, dict):
                 savedSettings = dict(savedSettings)
-                savedSettings.pop("suppressedWarnings", None)
+                for key in ("suppressedWarnings", "suppressedFailures", "suppressedRequirementFailures"):
+                    savedSettings.pop(key, None)
                 savedSettings.pop("clearSuppressedWarnings", None)
                 settings.update(savedSettings)
         except FileNotFoundError:
@@ -1692,13 +1718,15 @@ class SetupModesController(ImConWidgetController):
             self._logger.error("Failed to load setup mode safety settings")
             self._logger.error(traceback.format_exc())
 
-        settings["suppressedWarnings"] = []
+        for key in ("suppressedWarnings", "suppressedFailures", "suppressedRequirementFailures"):
+            settings[key] = []
         return settings
 
     def _saveSafetySettings(self):
         try:
             persistentSettings = dict(self._safetySettings)
-            persistentSettings.pop("suppressedWarnings", None)
+            for key in ("suppressedWarnings", "suppressedFailures", "suppressedRequirementFailures"):
+                persistentSettings.pop(key, None)
             persistentSettings.pop("clearSuppressedWarnings", None)
 
             tmpPath = self._safetySettingsPath + ".tmp"

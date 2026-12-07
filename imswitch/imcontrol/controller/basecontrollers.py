@@ -201,6 +201,7 @@ class SetupModeComponentApplyResult:
     warnings: tuple[str, ...] = ()
     failed: bool = False
     failureReason: str = ''
+    failures: tuple[ComponentStateRefusal, ...] = ()
 
 
 class StatefulComponentMixin:

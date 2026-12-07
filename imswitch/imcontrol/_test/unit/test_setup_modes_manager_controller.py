@@ -615,7 +615,7 @@ def test_interactive_failed_requirement_is_a_decision_not_a_generic_warning(proc
     controller = _make_selection_controller(widget, backend, modes, groups)
     controller._selectedModeNames = {'general': 'Old'}
     controller._activeModeNames = {'general': 'Old', 'path': 'Path'}
-    widget.confirmRequiredSetupModeFailure.return_value = proceed
+    widget.confirmRequiredSetupModeFailure.return_value = (proceed, True)
     failure = 'Failed to apply "Leica": refused move'
     prefix = 'Required setup mode "Path": '
     blocked = 'Setup mode "New" was not applied because required preset "Path" failed: Leica.'
@@ -623,12 +623,15 @@ def test_interactive_failed_requirement_is_a_decision_not_a_generic_warning(proc
 
     def load(name, confirm):
         assert name == 'New'
-        answer = confirm(name, 'Path', SimpleNamespace(warnings=[failure], failedComponents=['Leica']))
+        answer = confirm(name, 'Path', SimpleNamespace(warnings=[failure], failedComponents=['Leica'],
+            failures=[{'key': ('Leica', '', '', 'refused move'), 'message': failure}]))
         assert answer is proceed
         backend.getLastSetupModeLoadResult.return_value = {
             'blocked': not proceed, 'blockedBy': None if proceed else 'Path',
             'blockingNotice': None if proceed else blocked,
-            'appliedPresets': ['Path', 'New'] if proceed else ['Path'],
+            'attemptedPresets': ['Path', 'New'] if proceed else ['Path'],
+            'appliedPresets': ['New'] if proceed else [],
+            'requestedSucceeded': proceed, 'overrideNotice': continued if proceed else None,
         }
         backend.getLastAppliedModeNames.return_value = {} if proceed else {'general': 'Old'}
         return [prefix + failure, continued if proceed else blocked]
@@ -638,7 +641,95 @@ def test_interactive_failed_requirement_is_a_decision_not_a_generic_warning(proc
     widget.confirmRequiredSetupModeFailure.assert_called_once_with('New', 'Path', [failure], ['Leica'])
     assert controller._selectedModeNames == {'general': 'New' if proceed else 'Old', 'path': 'Path'}
     assert controller._activeModeMapping() == ({} if proceed else {'general': 'Old'})
-    if proceed:
-        controller._showWarnings.assert_called_once_with('Setup mode application notices', [continued])
-    else:
-        controller._showWarnings.assert_not_called()
+    controller._showWarnings.assert_not_called()
+    assert bool(controller._safetySettings.get('suppressedRequirementFailures')) is proceed
+
+
+
+def test_required_failure_acknowledgement_is_scoped_and_retries():
+    from types import SimpleNamespace
+    widget, backend = Mock(), Mock()
+    modes = {name: {'name': name, 'groupId': 'general'} for name in ('New', 'Other')}
+    modes['Path'] = {'name': 'Path', 'groupId': 'path'}
+    controller = _make_selection_controller(widget, backend, modes, [
+        {'id': 'general', 'label': 'Mode'}, {'id': 'path', 'label': 'Path'}])
+    widget.confirmRequiredSetupModeFailure.return_value = (True, True)
+    failures = [{'key': ('Laser', '488', 'live_power', 'device_unavailable'),
+                 'message': 'detail A'}]
+    attempts = []
+
+    def load(name, confirm):
+        attempts.append(name)
+        assert confirm(name, 'Path', SimpleNamespace(failures=failures, failedComponents=['Laser']))
+        backend.getLastSetupModeLoadResult.return_value = {
+            'blocked': False, 'attemptedPresets': ['Path', name],
+            'appliedPresets': [name], 'requestedSucceeded': True,
+            'overrideNotice': 'unsatisfied requirements',
+        }
+        return ['Required setup mode "Path": ' + f['message'] for f in failures] + ['unsatisfied requirements']
+
+    backend.loadSetupModeWithRequirementConfirmation.side_effect = load
+    backend.getLastAppliedModeNames.return_value = {}
+    assert controller._applyMode('New', source='selection')
+    failures[0]['message'] = 'detail B'
+    assert controller._applyMode('New', source='selection')
+    assert widget.confirmRequiredSetupModeFailure.call_count == 1
+    failures.append({'key': ('Laser', '640', 'live_power', 'device_unavailable'), 'message': 'new failure'})
+    assert controller._applyMode('New', source='selection')
+    assert widget.confirmRequiredSetupModeFailure.call_count == 2
+    assert controller._applyMode('Other', source='selection')
+    assert widget.confirmRequiredSetupModeFailure.call_count == 3
+    assert attempts == ['New', 'New', 'New', 'Other']
+    controller._showWarnings.assert_not_called()
+
+
+def test_direct_failure_notices_use_individual_keys():
+    widget, backend = Mock(), Mock()
+    controller = _make_controller(widget, backend)
+    controller._safetySettings = {}
+    widget.showWarnings.return_value = True
+    failure = {'key': ('Laser', '488', 'live_power', 'device_unavailable'), 'message': 'detail A'}
+    controller._showFailureNotices([failure])
+    controller._showFailureNotices([dict(failure, message='detail B')])
+    assert widget.showWarnings.call_count == 1
+    controller._showFailureNotices([dict(failure, key=('Laser', '640', 'live_power', 'device_unavailable'))])
+    assert widget.showWarnings.call_count == 2
+
+
+def test_failed_requested_mode_stays_selected_without_reporting_success():
+    widget, backend = Mock(), Mock()
+    modes = {name: {'name': name, 'groupId': 'general'} for name in ('Old', 'New')}
+    controller = _make_selection_controller(widget, backend, modes, [
+        {'id': 'general', 'label': 'Mode'}])
+    controller._selectedModeNames = {'general': 'Old'}
+    failure = {'key': ('Laser', '488', 'live_power', 'device_unavailable'),
+               'message': 'failed', 'preset': 'New'}
+    backend.loadSetupModeWithRequirementConfirmation.return_value = ['failed']
+    backend.getLastSetupModeLoadResult.return_value = {
+        'blocked': False, 'requestedSucceeded': False, 'attemptedPresets': ['New'],
+        'appliedPresets': [], 'failures': [failure]}
+    backend.getLastAppliedModeNames.return_value = {}
+    widget.showWarnings.return_value = True
+    assert not controller._applyMode('New', source='selection')
+    assert controller._selectedModeNames == {'general': 'New'}
+    controller.refreshModes()
+    assert controller._selectedModeNames == {'general': 'New'}
+    assert controller._activeModeMapping() == {}
+    widget.showWarnings.assert_called_once()
+
+
+def test_suppression_is_session_only_and_reset_clears_all_categories(tmp_path):
+    import json
+    widget, backend = Mock(), Mock()
+    controller = _make_controller(widget, backend)
+    controller._safetySettingsPath = str(tmp_path / 'safety.json')
+    keys = ('suppressedWarnings', 'suppressedFailures', 'suppressedRequirementFailures')
+    controller._safetySettings = dict(controller.defaultSafetySettings)
+    controller._safetySettings.update({key: ['example'] for key in keys})
+    controller._saveSafetySettings()
+    persisted = json.loads((tmp_path / 'safety.json').read_text())
+    assert not any(key in persisted for key in keys)
+    assert all(controller._loadSafetySettings()[key] == [] for key in keys)
+    widget.showSafetySettingsDialog.return_value = {'clearSuppressedWarnings': True}
+    controller.editSafetySettings()
+    assert all(controller._safetySettings[key] == [] for key in keys)

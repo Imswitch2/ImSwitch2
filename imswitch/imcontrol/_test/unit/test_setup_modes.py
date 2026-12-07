@@ -2278,7 +2278,9 @@ def test_requirement_override_resumes_once_and_keeps_dependents_unverified(tmp_p
     result = modes.getLastSetupModeLoadResult()
     assert not result['blocked']
     assert result['overriddenRequirements'] == ['Path A']
-    assert result['appliedPresets'] == ['Camera A', 'Path A', 'Optics A', '3D']
+    assert result['attemptedPresets'] == ['Camera A', 'Path A', 'Optics A', '3D']
+    assert result['appliedPresets'] == ['Camera A', 'Optics A', '3D']
+    assert result['requestedSucceeded'] is True
     assert any('unsatisfied requirements' in warning for warning in warnings)
     assert modes.getSetupModeSelectionStatuses() == {
         'path': 'unverified', 'optics': 'unverified',
@@ -2349,7 +2351,11 @@ def test_interactive_requirement_warning_does_not_prompt(tmp_path, monkeypatch):
     assert calls == ['Path', 'Target']
     assert any('optional device unavailable' in w for w in warnings)
     assert any('boom' in w for w in warnings)
-    assert not modes.getLastSetupModeLoadResult()['blocked']
+    result = modes.getLastSetupModeLoadResult()
+    assert not result['blocked']
+    assert not result['requestedSucceeded']
+    assert result['attemptedPresets'] == ['Path', 'Target']
+    assert result['appliedPresets'] == ['Path']
 
 
 def test_cancelled_reload_invalidates_previous_dependent_clean_marker(tmp_path, monkeypatch):
@@ -2426,3 +2432,26 @@ def test_scan_hazard_preflight_does_not_run_capture_validator(tmp_path, monkeypa
     outcome = modes.applySetupMode('Scan')
     assert outcome.failedComponents == ['Scan']
     assert not modes.canSkipSetupModeReapply('Scan')
+
+
+
+def test_individual_failure_keys_preserve_context(tmp_path, monkeypatch):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    calls = []
+    component = WarningSetupModeController('Laser', {}, calls, [
+        ComponentStateRefusal('Disconnected: detail A', device='488',
+                              operation='live_power', code='device_unavailable'),
+        ComponentStateRefusal('Unknown vendor failure', device='640', operation='live_power'),
+        'A recoverable warning',
+    ])
+    backend = make_controller(tmp_path, monkeypatch, {'Laser': component})
+    backend.saveSetupMode('Target', componentNames=['Laser'])
+    backend.loadSetupMode('Target')
+    result = backend.getLastSetupModeLoadResult()
+    assert not result['requestedSucceeded'] and not result['blocked']
+    assert [f['key'] for f in result['failures']] == [
+        ('Laser', '488', 'live_power', 'device_unavailable'),
+        ('Laser', '640', 'live_power', 'Unknown vendor failure'),
+    ]
+    assert result['appliedPresets'] == []
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'unverified'
