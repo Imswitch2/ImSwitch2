@@ -1,4 +1,5 @@
 import threading
+import time
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.graph import (
@@ -7,6 +8,10 @@ from imswitch.imcontrol.model.devices.graph import (
 from imswitch.imcontrol.model.devices.status import (
     DeviceManagerStatusMixin, DeviceRuntimeMode,
 )
+
+
+#: A serial call that keeps its caller waiting this long is logged.
+SLOW_CALL_S = 0.2
 
 
 class RS232Manager(DeviceManagerStatusMixin):
@@ -42,26 +47,55 @@ class RS232Manager(DeviceManagerStatusMixin):
         self._rs232port = self._openWithFallback(context="startup")
 
     def _callBackend(self, method_name, *args, **kwargs):
+        asked = time.monotonic()
         with self._ioLock:
-            backend = self._rs232port
+            started = time.monotonic()
             try:
-                result = getattr(backend, method_name)(*args, **kwargs)
-            except Exception as exc:
-                if self.runtimeMode is DeviceRuntimeMode.REAL:
-                    self._setConnectionError(
-                        exc,
-                        summary=(
-                            f'RS232 transport {self._port} I/O failed during '
-                            f'{method_name}'
-                        ),
-                    )
-                raise
-            else:
-                # A successful real I/O is current evidence that the transport
-                # is usable and can heal a previously cached transient error.
-                if self.runtimeMode is DeviceRuntimeMode.REAL:
-                    self._setConnected(f'RS232 transport {self._port} active')
-                return result
+                return self._callBackendLocked(method_name, *args, **kwargs)
+            finally:
+                self._logSlowCall(method_name, args, asked, started)
+
+    def _logSlowCall(self, method_name, args, asked, started):
+        """One WARNING for a serial call that kept its caller waiting.
+
+        Serial commands are sent from the GUI thread in many places, so a
+        slow one freezes the window; this names the port, the command, the
+        thread, and whether the time went into the device or into waiting
+        for another thread's call on the same port.
+        """
+        try:
+            ended = time.monotonic()
+            if ended - asked < SLOW_CALL_S:
+                return
+            command = repr(args[0])[:60] if args and args[0] is not None else ''
+            self.__logger.warning(
+                f'Slow serial {method_name}({command}) on {self._port}: '
+                f'{(ended - started) * 1e3:.0f} ms in the device call, '
+                f'{(started - asked) * 1e3:.0f} ms waiting for the port, '
+                f'on thread {threading.current_thread().name}')
+        except Exception:
+            pass
+
+    def _callBackendLocked(self, method_name, *args, **kwargs):
+        backend = self._rs232port
+        try:
+            result = getattr(backend, method_name)(*args, **kwargs)
+        except Exception as exc:
+            if self.runtimeMode is DeviceRuntimeMode.REAL:
+                self._setConnectionError(
+                    exc,
+                    summary=(
+                        f'RS232 transport {self._port} I/O failed during '
+                        f'{method_name}'
+                    ),
+                )
+            raise
+        else:
+            # A successful real I/O is current evidence that the transport
+            # is usable and can heal a previously cached transient error.
+            if self.runtimeMode is DeviceRuntimeMode.REAL:
+                self._setConnected(f'RS232 transport {self._port} active')
+            return result
 
     def query(self, arg: str) -> str:
         """Send a command and return the decoded response."""
