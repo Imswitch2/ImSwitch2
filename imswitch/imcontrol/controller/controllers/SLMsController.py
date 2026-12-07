@@ -398,8 +398,9 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         if not isinstance(definition_data, Mapping) or not definition_data:
             raise ValueError(
                 f"SLM {slm_key!r} has no canonical 'definition' mapping. "
-                "If this is a legacy SLM setup, run the ImSwitch SLMCore workspace "
-                "migration tool before using this SLM."
+                "For a legacy setup, close ImSwitch and run "
+                "python tools/migrate_slmcore.py --dry-run, then --apply "
+                "from the ImSwitch repository. See docs/slmcore-migration.md."
             )
 
         definition = SLMDefinition.from_dict(definition_data, key=slm_key)
