@@ -125,6 +125,12 @@ api.imcontrol
 
       Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
+   .. method:: clearSetupModeGroupOwnership(groupId)
+
+      Return a group to legacy whole-component ownership inference.
+
+      Always available.
+
    .. method:: clearTargets() -> None
 
       Empty the target list.
@@ -138,6 +144,12 @@ api.imcontrol
 
       Needs *Instruments* in ``availableWidgets``.
 
+   .. method:: createSetupModeGroup(label, showInCompactWidget=True)
+
+      Create and persist a new independent setup-mode group.
+
+      Always available.
+
    .. method:: deleteLaserPreset(name: str, context='live') -> bool
 
       Deletes the laser preset ``name`` from the setup file. Returns
@@ -148,6 +160,12 @@ api.imcontrol
    .. method:: deleteSetupMode(name)
 
       Delete a saved setup mode. Returns True if a file was removed.
+
+      Always available.
+
+   .. method:: deleteSetupModeGroup(groupId)
+
+      Delete an empty non-default setup-mode group.
 
       Always available.
 
@@ -168,6 +186,12 @@ api.imcontrol
       Return current state of one flip mirror.
 
       Needs *FlipMirror* in ``availableWidgets``.
+
+   .. method:: getCurrentRotatorNamedPosition(name: str) -> Optional[str]
+
+      Return the uniquely matched physical named position, if any.
+
+      Needs *Rotator* in ``availableWidgets``.
 
    .. method:: getDetectorLatestFrame(detectorName: str) -> numpy.ndarray
 
@@ -337,6 +361,24 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
+   .. method:: getLastAppliedModeNameForGroup(groupId)
+
+      Return the cleanly applied preset for ``groupId``.
+
+      Always available.
+
+   .. method:: getLastAppliedModeNames()
+
+      Return cleanly applied preset names keyed by setup-mode group id.
+
+      Always available.
+
+   .. method:: getLastSetupModeLoadResult()
+
+      Outcome of the latest explicit load, separate from warning text.
+
+      Always available.
+
    .. method:: getLastTilingFolder() -> str
 
       The folder the last saved tiling run was written to (it holds
@@ -432,6 +474,12 @@ api.imcontrol
 
       Needs *Reservation* in ``availableWidgets``.
 
+   .. method:: getRotatorNamedPositions(name: str) -> dict
+
+      List stable IDs, labels and calibrated angles of a rotator.
+
+      Needs *Rotator* in ``availableWidgets``.
+
    .. method:: getRotatorNames() -> List[str]
 
       Returns the names of all rotators (motorized rotation mounts),
@@ -439,10 +487,12 @@ api.imcontrol
 
       Needs *Rotator* in ``availableWidgets``.
 
-   .. method:: getRotatorPosition(name: str) -> float
+   .. method:: getRotatorPosition(name: str) -> Optional[float]
 
       Returns the angle of the rotator ``name`` in degrees, read from
-      the mount, and shows it in the Rotator widget.
+      the mount, and shows it in the Rotator widget. Legacy managers
+      without readback return their cached value; unavailable readback
+      (including continuous rotation) returns None.
 
       Needs *Rotator* in ``availableWidgets``.
 
@@ -491,6 +541,28 @@ api.imcontrol
 
       Always available.
 
+   .. method:: getSetupModeApplyConflicts(modeName, selectedModeNames=None)
+
+      Report *known differing* values that an apply would override.
+
+      Same-value overlap is quiet. Unknown/opaque state is not presented as
+      a definite value conflict. Required presets are evaluated in actual
+      dependency order; other selected groups precede the requested chain.
+
+      Always available.
+
+   .. method:: getSetupModeApplySequence(modeName)
+
+      Return dependency-first preset names that would be applied.
+
+      Always available.
+
+   .. method:: getSetupModeCaptureOptions(componentName, previousState=None)
+
+      Return optional component-owned capture options for Save/Update UI.
+
+      Always available.
+
    .. method:: getSetupModeComponentLabel(componentName)
 
       Return a human-readable label declared by a setup-mode component.
@@ -503,9 +575,113 @@ api.imcontrol
 
       Always available.
 
+   .. method:: getSetupModeComponentStates(componentName)
+
+      Return saved states for one component without interpreting their schema.
+
+      Always available.
+
+   .. method:: getSetupModeDependencies(modeName)
+
+      Return ``group id -> preset name`` requirements for a preset.
+
+      Always available.
+
+   .. method:: getSetupModeGroup(groupId)
+
+      Return one setup-mode group definition.
+
+      Always available.
+
+   .. method:: getSetupModeGroupCaptureChoices(groupId)
+
+      Describe which components can be captured by a group's presets.
+
+      This is an advisory UX view of the *current* ownership rules, not a
+      substitute for the validation performed again during a save.
+
+      Always available.
+
+   .. method:: getSetupModeGroupControlOptions(groupId)
+
+      Return Manager-facing component/item choices and current ownership.
+
+      Always available.
+
+   .. method:: getSetupModeGroupOverlaps(groupId, ownedState=None)
+
+      Advisory overlap metadata, not a validation error.
+
+      Only explicitly scoped *other* groups are considered, matching the
+      migration-friendly ownership catalogue. Implicit legacy ownership is
+      included below via effective ownership to avoid hiding older presets.
+
+      Always available.
+
+   .. method:: getSetupModeGroupOwnership(groupId)
+
+      Return effective component/state ownership for one setup-mode group.
+
+      Groups created before granular ownership is configured infer whole-
+      component ownership from the union of their presets.  Once the Manager
+      saves an explicit ``ownedState`` map, that map becomes authoritative.
+
+      Always available.
+
+   .. method:: getSetupModeHazards(name, applyMode, context=None)
+
+      Return hazards for a preset and any presets it requires.
+
+      Always available.
+
+   .. method:: getSetupModePresetControls(modeName, *, includeInactive=False)
+
+      Return structured Manager rows for the controls owned by a preset.
+
+      Always available.
+
+   .. method:: getSetupModePresetScopes(modeName)
+
+      Effective per-preset controls, constrained by the group's permissions.
+
+      Existing presets without ``controlScopes`` continue using their old
+      group scope until their next Manager edit. Dormant payloads never grant
+      permission to apply an item that the group has since disallowed.
+
+      Always available.
+
+   .. method:: getSetupModeSelectionStatuses(selectedModeNames=None)
+
+      Read-only, best-effort comparison with live component state.
+
+      'applied' requires every controlled value to be verifiably equal.
+      'modified' requires a verifiable mismatch. If any controller cannot
+      provide the needed readback, use 'unverified', never a false success.
+      No hardware changes are performed here.
+
+      Always available.
+
+   .. method:: getSetupModeStateItems(componentName)
+
+      Return stable semantic setup-mode items declared by a component.
+
+      Always available.
+
    .. method:: getSetupModeStorageDir()
 
       Return the directory where setup mode JSON files are stored.
+
+      Always available.
+
+   .. method:: getSetupModeUpdateCaptureOptions(componentName, previousState=None)
+
+      Return component-owned capture options for an Update operation.
+
+      Always available.
+
+   .. method:: getSetupModeUpdateScopes(modeName)
+
+      Scope upgrades requested only when the user explicitly Updates.
 
       Always available.
 
@@ -572,6 +748,12 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: isSetupModeGroupOwnershipExplicit(groupId)
+
+      Return whether a group has an explicitly configured ownership map.
+
+      Always available.
+
    .. method:: isSetupModeHardwareCritical(componentName)
 
       Return whether a setup-mode component changes safety-critical hardware.
@@ -586,6 +768,12 @@ api.imcontrol
       for it: ``waitUntil(lambda: not api.imcontrol.isTilingRunning())``.
 
       Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: listSetupModeGroups()
+
+      Return configured setup-mode groups in display order.
+
+      Always available.
 
    .. method:: listSetupModes()
 
@@ -620,17 +808,11 @@ api.imcontrol
 
    .. method:: loadSetupMode(name, componentNames=None)
 
-      Apply a saved setup mode.
+      Apply required presets first; only actual failures block dependents.
 
-      Thin wrapper over :meth:`applySetupMode` preserving the legacy return
-      value so the interactive ``SetupModesController`` and existing tests are
-      unchanged.
-
-      :param name: Saved mode name.
-      :param componentNames: Optional iterable of widget/component keys. If
-                             omitted, the mode's saved component list is applied.
-
-      :returns: list of warning strings.
+      Ordinary warnings are reported but allow the requested preset to be
+      attempted. Explicit restoration failures block required presets. No automatic reapply occurs
+      when a shared item is later changed by another group.
 
       Always available.
 
@@ -715,12 +897,24 @@ api.imcontrol
 
       Needs *Rotator* in ``availableWidgets``.
 
+   .. method:: moveSetupModeGroup(groupId, offset)
+
+      Move a group by ``offset`` positions and return the updated registry.
+
+      Always available.
+
    .. method:: post_json(path: str, payload: dict) -> str
 
       Sends the specified command to the RS232 device and returns a
       string encoded from the received bytes.
 
       Needs *Laser* in ``availableWidgets``.
+
+   .. method:: prepareSetupModeStateSnapshot(runtimeSnapshot, *, captureOptions=None, previousStateByComponent=None, stateScopes=None)
+
+      Adapt an already-captured runtime snapshot to setup-mode payloads.
+
+      Always available.
 
    .. method:: readInstrument(name: 'str', n: 'int' = 1, deadline_s: 'float' = 10.0) -> 'List[dict]'
 
@@ -730,6 +924,12 @@ api.imcontrol
       a script holds the instrument (read through its reservation then).
 
       Needs *Instruments* in ``availableWidgets``.
+
+   .. method:: reconcileSetupModeSelections(selectedModeNames=None)
+
+      Re-evaluate clean markers after a manual/shared-control switch.
+
+      Always available.
 
    .. method:: recordFramesToMemory(detectorName: Union[List[str], str, int, NoneType], numFrames: int, timeout: float = 600.0, keep: bool = False, structured: bool = False) -> Union[numpy.ndarray, Dict[str, numpy.ndarray], imswitch.imcontrol.model.acquisition_result.AcquisitionResult]
 
@@ -776,7 +976,7 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
-   .. method:: renameLaserPreset(oldName: str, newName: str, context='live') -> bool
+   .. method:: renameLaserPreset(oldName: str, newName: str, context='live', updateSetupModeReferences: bool = True) -> bool
 
       Renames the laser preset ``oldName`` to ``newName`` in the setup
       file; a preset already called ``newName`` is replaced. Returns False
@@ -787,6 +987,12 @@ api.imcontrol
    .. method:: renameSetupMode(name, newName)
 
       Rename a saved setup mode and return the updated mode.
+
+      Always available.
+
+   .. method:: replaceSetupModeComponentState(modeName, componentName, componentState)
+
+      Atomically replace one component payload without changing membership.
 
       Always available.
 
@@ -848,7 +1054,7 @@ api.imcontrol
 
       Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
-   .. method:: saveSetupMode(name, componentNames=None, description=None, shortcut=None)
+   .. method:: saveSetupMode(name, componentNames=None, description=None, shortcut=None, captureOptions=None, groupId=None)
 
       Snapshot selected setup-mode components and save them as name.
 
@@ -864,6 +1070,22 @@ api.imcontrol
                        empty string to clear the shortcut.
 
       :returns: dict with keys "mode" and "warnings".
+
+      Always available.
+
+   .. method:: saveSetupModeFromState(name, stateByComponent, *, includedComponents=None, description=None, shortcut=None, groupId=None, selectedScopes=None)
+
+      Save an already-captured/merged setup-mode state without hardware I/O.
+
+      Always available.
+
+   .. method:: saveSetupModePresetEdits(modeName, *, name, description, shortcut, requires, includedComponents, itemValues=None, selectedScopes=None, expectedUpdatedAt=None, expectedRevision=None)
+
+      Validate and commit one Manager draft without applying hardware.
+
+      Newly included components are captured once; existing stored payloads,
+      including dormant ones, are not recaptured. Every requested change is
+      validated against a copy before the first preset file is replaced.
 
       Always available.
 
@@ -1089,6 +1311,12 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: setRotatorNamedPosition(name: str, positionId: str) -> None
+
+      Move to a calibrated position and verify real hardware readback.
+
+      Needs *Rotator* in ``availableWidgets``.
+
    .. method:: setRotatorPosition(name: str, degrees: float) -> None
 
       Turns the rotator ``name`` to the angle ``degrees`` (the Rotator
@@ -1113,6 +1341,54 @@ api.imcontrol
       The same text the File -> Session notes... dialog edits. Recordings
       snapshot the shared attributes when they start, so this reaches every
       file saved after the call and none saved before it. Pass '' to clear.
+
+      Always available.
+
+   .. method:: setSetupModeDependencies(modeName, dependencies)
+
+      Set cross-group requirements and reject invalid/cyclic graphs.
+
+      Always available.
+
+   .. method:: setSetupModeGroup(modeName, groupId)
+
+      Move a saved preset to another configured group.
+
+      Always available.
+
+   .. method:: setSetupModeGroupOwnership(groupId, ownedState)
+
+      Persist group scope; overlaps are advisory, never a save blocker.
+
+      Each preset remains scoped to its group's controls. Across groups the
+      same semantic item may be applied by either; the last applied value
+      wins and the other group's status is re-evaluated.
+
+      Always available.
+
+   .. method:: setSetupModeIncludedComponents(modeName, componentNames)
+
+      Change which already-saved component states are active for a mode.
+
+      This is a metadata-only operation: it performs no hardware snapshot and
+      leaves every saved component payload untouched, including dormant ones.
+
+      Always available.
+
+   .. method:: setSetupModePresetComponents(modeName, componentNames)
+
+      Edit active membership, capturing only newly added payloads.
+
+      Existing saved component payloads (including inactive ones) are never
+      recaptured. New payloads are read from the current microscope state and
+      projected through the group's declared control scope. No hardware is
+      actuated. Failed captures remain excluded and are reported as warnings.
+
+      Always available.
+
+   .. method:: setSetupModeStateItemValue(modeName, componentName, itemId, value)
+
+      Edit one saved semantic item without applying anything to hardware.
 
       Always available.
 
@@ -1179,7 +1455,16 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
-   .. method:: snapshotSetupModeState(componentNames=None)
+   .. method:: snapshotSetupModeRuntimeState(componentNames=None)
+
+      Capture canonical component state exactly once without adapting it.
+
+      Update dialogs use this immutable runtime snapshot for both preview and
+      final merge, so accepting an Update never re-reads hardware.
+
+      Always available.
+
+   .. method:: snapshotSetupModeState(componentNames=None, captureOptions=None, previousStateByComponent=None, stateScopes=None)
 
       Snapshot selected setup-mode components without saving them.
 
@@ -1262,6 +1547,12 @@ api.imcontrol
       Stops the running timelapse after its current timepoint.
 
       Needs *Timelapse* in ``availableWidgets``.
+
+   .. method:: updateSetupModeGroup(groupId, *, label=None, showInCompactWidget=None)
+
+      Update user-editable metadata for a setup-mode group.
+
+      Always available.
 
    .. method:: updateSetupModeMetadata(name, description=None, shortcut=None)
 
