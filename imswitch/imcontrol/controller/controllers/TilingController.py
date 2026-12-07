@@ -1885,7 +1885,7 @@ class TilingController(ImConWidgetController):
         )
         self._logger.info(f'Tiling: {report.globalSolve}')
 
-    # Flip once tiling owns a recording session (deferred until after 0.5.0).
+    # Flip once tiling owns a recording session (deferred until after 0.4.0).
     _payloadSessionsSupported = False
 
     def _startPayloadSession(self, saveSet, nTiles, tileSource, folder):

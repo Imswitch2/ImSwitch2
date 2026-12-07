@@ -6,7 +6,7 @@
 #
 #   e.g. make_launcher_app.sh dist "ImSwitch2 ImProcess" ImSwitch2-ImProcess \
 #        io.github.imswitch2.improcess release/macos/ImSwitch2-ImProcess.icns \
-#        0.5.0 -- --modules improcess
+#        0.4.0 -- --modules improcess
 #
 # Why launchers and not three .app copies: ImSwitch2.app is ~400 MB, and a
 # .app has exactly one main executable, so a second application would be a

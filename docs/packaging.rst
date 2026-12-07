@@ -22,10 +22,10 @@ parallel with the PyPI upload.  Nothing extra to run by hand.
    `Verifying a bundle`_).  The Windows path shares the same spec and the same
    self-test but has not yet been run on a Windows machine.
 
-   Two changes for 0.5.0 have not been through a bundle build yet: Python 3.12
-   as the bundled interpreter, and the three applications (Windows: three
-   executables; macOS: two launcher apps).  See `Not verified until the bundle
-   workflow runs`_.
+   Two changes in 0.4.0 -- Python 3.12 as the bundled interpreter, and the
+   three applications (Windows: three executables; macOS: two launcher apps)
+   -- build and pass the self-test on both runners, but have not yet been
+   installed and started by a person.  See `Not yet verified by hand`_.
 
 
 Python version
@@ -403,25 +403,16 @@ MoNaLISA GPU reconstruction library and its CUDA runtime, OpenCV 3.4, and the
 Hamamatsu SLM libraries.  None of them can load outside Windows.
 
 
-Not verified until the bundle workflow runs
-===========================================
+Not yet verified by hand
+========================
 
-Python 3.12 and the three applications were written and checked on Linux:
-the launch modes and console scripts by the test suite, the multi-executable
-spec layout by a small PyInstaller build (three executables in one folder
-sharing one ``_internal``, each starting the mode its name names), the
-launcher script by a dry run.  Only a ``workflow_dispatch`` run of
-``imswitch-bundle.yml`` shows the rest:
-
-* that every dependency resolves on Python 3.12 on both runners and the
-  bundle starts (the self-test's ``scipy.sparse.linalg`` line names the SciPy
-  that went in: it must be 1.16 or later);
-* Windows: that the three executables exist, carry their icons and pass their
-  self-tests; that ISCC accepts the script (``AppUserModelID`` on the
-  shortcuts, ``lzma2/ultra64``) and the size of the installer;
-* macOS: that the launchers sign, pass ``codesign --verify`` and
-  ``plutil -lint``, find ``ImSwitch2.app`` in the dry run, and that the DMG
-  holds the three apps.
+Python 3.12 and the three applications are checked by the test suite (launch
+modes, console scripts) and by ``imswitch-bundle.yml``, which builds both
+bundles and runs the self-test of every executable: every dependency
+resolves on Python 3.12 on both runners, the bundled SciPy is 1.16 or later,
+the three Windows executables exist and start the application their name
+names, ISCC accepts the installer script, and the macOS launchers sign, pass
+``codesign --verify`` and ``plutil -lint`` and find ``ImSwitch2.app``.
 
 By hand, on real machines: that a Start Menu entry and a pinned taskbar
 button of each application stay separate; that a launcher started from
