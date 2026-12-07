@@ -19,7 +19,7 @@ class StructuredTopLevelObject:
 
 
 # These are ImSwitch compatibility fields, not slmcore authoring fields. They
-# remain loadable so old setups keep working, but canonical SLM entries should
+# remain readable for migration, but canonical SLM entries should
 # not present them beside the slmcore-owned definition/preferences.
 _LEGACY_TOP_LEVEL_KEYS = frozenset({
     "serial_number",

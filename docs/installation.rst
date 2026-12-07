@@ -72,7 +72,7 @@ Option B: Install from source (recommended for developers)
    pip install -e .
 
    # Optional extras
-   pip install -e ".[hardware]"   # NI-DAQ, pyVISA, vendor drivers
+   pip install -e ".[hardware]"   # NI-DAQ, pyVISA, vendor drivers, SLMCore
    pip install -e ".[imagej]"     # ImageJ/Fiji .roi and RoiSet.zip import/export in the ROI manager
    pip install -e ".[full]"       # OpenCV, plus what [imagej] installs
    pip install -e ".[storm]"      # napari-storm GPU point-cloud viewer for SMLM results
@@ -82,6 +82,21 @@ Option B: Install from source (recommended for developers)
    # Developer toolchain: the test suite as CI runs it, the linter, the docs build
    pip install -e ".[test]" ruff
    pip install -r docs/requirements-readthedocs.txt
+
+SLM support uses the separately released SLMCore package. The hardware
+extra installs the pinned Qt-enabled release. To add only SLMCore to an
+existing ImSwitch environment:
+
+.. code-block:: bash
+
+   python -m pip install "slmcore-microscopy[qt]==0.2.0"
+
+No local SLMCore checkout is needed for normal use. Setups without the
+SLMs panel can run without this extra. Existing pre-SLMCore users should
+follow :doc:`slmcore-migration` before loading their legacy SLM setups.
+For SLMCore development only, an editable checkout of the matching release
+can be installed in a dedicated environment; verify the imported package
+with ``python -c "import slmcore; print(slmcore.__version__, slmcore.__file__)"``.
 
 Launch:
 

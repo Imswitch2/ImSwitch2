@@ -687,8 +687,8 @@ Available widget names (case-sensitive):
   old key, is renamed to it at load)
 * Scripting: ``Console``, ``Watcher``
 
-``SLM`` and ``BFTimelapse`` have no default dock position: they appear only
-when `widgetLayout`_ places them.  Without a ``widgetLayout`` entry they are
+``BFTimelapse`` has no default dock position: it appears only
+when `widgetLayout`_ places it. Without a ``widgetLayout`` entry it is
 skipped without a message, as is any name not in the list above.
 
 **Example**:
@@ -1054,53 +1054,55 @@ focus drive should also be exposed as a positioner.
 slms
 ----
 
-Map of SLM names to :class:`SLMsInfo` objects.
-**This is the modern plural form**; use this for new setups.  Required if you use
-the ``SLMs`` widget.
+Map of setup-local SLM names to :class:`SLMsInfo` objects. The ``SLMs``
+panel embeds SLMCore; install the optional hardware extra or
+``slmcore-microscopy[qt]==0.2.0``. The setup key is the logical SLM key,
+while the physical serial number identifies persistent workspace resources.
 
 Key fields (per SLM):
 
-* ``managerName`` (str): Manager class (e.g., ``"HamamatsuSLMdviManager"``)
-* ``managerProperties`` (dict): Manager-specific settings
-* ``monitorIdx`` (int): Monitor index in system list (starts at 0)
-* ``serial_number`` (str): Unique serial number of the SLM head
-* ``width`` / ``height`` (int): SLM dimensions in pixels
-* ``wavelength`` (int): Wavelength of the laser line used with the SLM, in nm
-* ``pixelSize`` (float): Pixel pitch in millimeters (``0.02`` for a 20 µm pitch)
-* ``nSections`` (int, optional): Number of sections the SLM is divided into (e.g., 2 for double-pass)
-* ``widgetOptions`` (dict, optional): Widget options (e.g., patterns to display)
-* ``correctionPatternsDir`` (str): Directory of .bmp images for flatness correction
-* ``wavelengthTableFile`` (str): JSON file with wavelength correction table
+* ``managerName``: ImSwitch hardware manager class (USB or DVI).
+* ``managerProperties``: host-specific hardware settings, such as the USB
+  DLL name or explicit ``mockermode``.
+* ``monitorIdx``: host-specific monitor index for DVI, starting at zero.
+* ``definition``: SLMCore identity, geometry (including ``pixel_size_um``
+  in micrometres), and section layout.
+* ``startup_preferences``: SLMCore session preferences, including optional
+  ``startup_config``. Optical pattern parameters belong in the saved
+  SLMCore configuration, not in this hardware setup.
 
-**Example** (Hamamatsu SLM):
+**Example** (illustrative, explicitly mocked DVI SLM):
 
 .. code-block:: json
 
    "slms": {
-       "SLM STED": {
+       "Pupil SLM": {
            "managerName": "HamamatsuSLMdviManager",
-           "managerProperties": {
-               "mockermode": false,
-               "startConfig": "C:\\\\Users\\\\user\\\\Documents\\\\ImSwitchConfig\\\\imcontrol_slm\\\\configs\\\\LSH0701153/2D_STED_Default.h5"
-           },
+           "managerProperties": {"mockermode": true},
            "monitorIdx": 2,
-           "serial_number": "LSH0701153",
-           "width": 792,
-           "height": 600,
-           "wavelength": 775,
-           "pixelSize": 0.02,
-           "nSections": 2,
-           "widgetOptions": {
-               "patterns": ["vortex", "top_hat", "half_moon_x", "half_moon_y", "linear_phase"],
-               "cgh": false,
-               "aberrations": true
+           "definition": {
+               "identity": {"serial_number": "MOCK-SLM"},
+               "geometry": {"width": 1920, "height": 1152, "pixel_size_um": 9.2},
+               "sections": {
+                   "layout": {"n_sections": 2, "axis": "x", "mode": "even"},
+                   "customizable": false
+               }
            },
-           "correctionPatternsDir": "C:\\\\Users\\\\user\\\\Documents\\\\ImSwitchConfig\\\\imcontrol_slm\\\\slm_defcorrpattern\\\\",
-           "wavelengthTableFile": "none"
+           "startup_preferences": {}
        }
    }
 
-**See also**: :class:`SLMsInfo`
+The Config Editor uses SLMCore's own definition and preference schemas when
+SLMCore is installed. Without it, generic JSON editing remains available.
+Old fields such as ``pixelSize``, ``nSections``, ``widgetOptions`` and
+``managerProperties.startConfig`` are retained only to recognize and migrate
+legacy setups. Do not mix them into new definitions. See
+:doc:`slmcore-migration` for the offline conversion and restoration procedure;
+its conversion preserves legacy numerical conventions rather than assuming
+the old pixel-size documentation was correct.
+
+**See also**: :class:`SLMsInfo`, `SLMCore public API
+<https://github.com/Imswitch2/slmcore/blob/v0.2.0/PUBLIC_API.md>`_
 
 
 flipMirrors
@@ -1562,8 +1564,8 @@ references, and what fails silently if references are missing or incorrect.
      - A missing card logs an error at startup and rolls every FLIM scan back; the mock only with ``simulation: true`` or (``useMockOnFailure`` and ``nidaq.simulation``)
    * - ``slms``
      - None (manager constructs per device)
-     - None (each SLM is independent)
-     - Widget fails if manager instantiation fails
+     - None by device name; sessions share control mode and observation plane
+     - Missing SLMCore or invalid definitions are reported by the SLM panel
    * - ``nidaq``
      - NI-DAQ hardware (or ``simulation: true``)
      - ``timerCounterChannel`` references counter channel

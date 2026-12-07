@@ -107,5 +107,5 @@ def test_legacy_slm_configuration_reports_migration():
     pytest.importorskip("slmcore.qt")
     from imswitch.imcontrol.controller.controllers.SLMsController import SLMsController
 
-    with pytest.raises(ValueError, match="migration tool"):
+    with pytest.raises(ValueError, match=r"tools/migrate_slmcore\.py"):
         SLMsController._read_slm_configuration("left", SimpleNamespace(definition={}))

@@ -68,3 +68,50 @@ Re-running migration after a successful conversion is a no-op. No hardware
 connection or ImSwitch startup is required for conversion. Separate resources
 in unsupported formats are not automatically converted; inspect the dry-run
 report and retain your original files.
+
+## After migration: validation before acquisition
+
+Test the converted workspace on a copy first. With the released package installed,
+confirm that the selected setup opens and each SLM has its expected identity,
+section geometry, correction resources and startup configuration. A clean
+HDF5 reload and a matching numerical frame are not proof of optical equivalence
+on physical hardware (in particular, check the selected DVI monitor and its
+actual resolution; the DVI manager retains its existing resizing behavior).
+
+Before returning the microscope to routine use:
+
+- Check Hardware Status, actual pattern upload, USB disconnect/reconnect, and
+  DVI display availability. Explicit mock operation does not upload to hardware.
+- Load representative migrated analytical configurations in Editor and Fast
+  Config; compare the preview and displayed pattern with the original rig.
+- Verify save/reload and startup selection, including corrections and calibrations.
+- Verify Setup Modes that select SLM configurations. Where used, verify shared
+  observation planes and authorized focal overrides, including Follow
+  Configuration and a rejected write in Fast Config. Confirm that a focal-only
+  preset does not reload or overwrite the optical configuration.
+- For the existing SLMCore development microscope, additionally check CGH
+  freshness, FOV/position correction restoration and feedback acquisition context
+  with multiple sessions; exercise a representative MoNaLISA acquisition. This
+  setup does not require the legacy migration tool.
+
+## Developer checks (no physical microscope)
+
+From the repository root in an ImSwitch test environment (`pip install -e ".[test]"`), run the schema check and the focused regressions:
+
+```bash
+python tools/extract_manager_schemas.py --check
+python -m pytest imswitch/imcontrol/_test/unit -k "slm or setup_mode or configeditor"
+```
+
+Run once without SLMCore, then install `slmcore-microscopy[qt]==0.2.0` and
+repeat. Tests requiring SLMCore skip when the package is absent; the remaining
+checks should still pass. Verify the imported package version and location:
+
+```bash
+python -c "import slmcore; print(slmcore.__version__, slmcore.__file__)"
+```
+
+Use a clean Python environment for release validation to rule out an editable
+SLMCore checkout shadowing the wheel. The dedicated alignment workflows and
+full upstream Qt regression suite are separate follow-up work. CI configuration
+is unchanged by this integration; these checks can be run manually.
