@@ -142,10 +142,7 @@ class IC4Camera:
             raise RuntimeError(
                 "No IC4 devices found. Check the USB connection and that the "
                 "IC4 GenTL Producer (USB3 Vision) is installed — a camera still "
-                "bound only to the legacy IC3 driver will not enumerate here "
-                "(utility_scripts/diagnose_tis_camera.py tests that legacy "
-                "driver, not IC4; scripts/diagnostics/ic4_cam.py --list shows "
-                "what IC4 sees)."
+                "bound only to the legacy IC3 driver will not enumerate here."
             )
 
         if serial is None:

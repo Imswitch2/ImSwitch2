@@ -661,13 +661,22 @@ class FieldWidget(QWidget):
                         self._w.addItem(self._choice_item(opt, selected))
         elif tp == "ref":
             # Cross-reference to a device in the live config. opts is the list
-            # of categories ("detectors", "positioners", ...) to draw names from;
-            # "choices" adds literal names (a Micro-Manager device label).
+            # of categories ("detectors", "positioners", ...) to draw names from.
             self._w = QComboBox()
             self._w.setEditable(True)  # allow names that don't exist yet
-            self._fill_ref_items("" if value is None else str(value))
-            if self._def.get("placeholder"):
-                self._w.lineEdit().setPlaceholderText(self._def["placeholder"])
+            self._w.addItem("")
+            seen: set = set()
+            for cat in self._def.get("opts", []) or []:
+                for name in self._device_pool.get(cat, []):
+                    if name not in seen:
+                        self._w.addItem(name)
+                        seen.add(name)
+            current = "" if value is None else str(value)
+            if current and self._w.findText(current) < 0:
+                self._w.addItem(current)  # preserve dangling reference
+            idx = self._w.findText(current)
+            if idx >= 0:
+                self._w.setCurrentIndex(idx)
         elif tp == "json":
             # Free-form JSON value rendered as a single-line edit, parsed on
             # read. Used for dicts like scanDesignerParams, and for any
@@ -752,40 +761,6 @@ class FieldWidget(QWidget):
         self._w.setMinimumHeight(height)
         self._w.setMaximumHeight(height)
         self._w.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-    def _fill_ref_items(self, current: str):
-        """(Re)fill a ``ref`` combo and show ``current``, keeping a dangling value selectable."""
-        self._w.clear()
-        self._w.addItem("")
-        seen: set = set()
-        names = [name for cat in self._def.get("opts", []) or []
-                 for name in self._device_pool.get(cat, [])]
-        names += list(self._def.get("choices") or [])
-        for name in names:
-            if name not in seen:
-                self._w.addItem(name)
-                seen.add(name)
-        if current and self._w.findText(current) < 0:
-            self._w.addItem(current)  # preserve dangling reference
-        idx = self._w.findText(current)
-        if idx >= 0:
-            self._w.setCurrentIndex(idx)
-
-    def set_choices(self, choices, placeholder: str = "", tip: str = ""):
-        """Replace the literal choices of a ``ref`` field, keeping what is shown.
-
-        Not an edit: the text is restored as it was, and the field stays
-        untouched unless the operator touched it before.
-        """
-        if self._def.get("type") != "ref":
-            return
-        current = self._w.currentText()
-        self._def = {**self._def, "choices": list(choices), "placeholder": placeholder}
-        self._fill_ref_items(current)
-        self._w.setEditText(current)
-        self._w.lineEdit().setPlaceholderText(placeholder)
-        if tip:
-            self._w.setToolTip(tip)
 
     def _watch_for_edits(self):
         """Mark the field touched on user interaction, never on construction.

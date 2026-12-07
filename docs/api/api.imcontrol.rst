@@ -769,7 +769,11 @@ api.imcontrol
 
    .. method:: move_flip(name, state)
 
-      Move one flip mirror and all linked followers to a state (0 or 1 for a two-state mirror, 0..N-1 for a selector).
+      Move one flip mirror and all linked followers to state 0 or 1.
+
+      Returns True when every mirror moved, False otherwise (a follower, an
+      unknown name, a device error): the smart pipeline's flip-mirror action
+      reads it.
 
       Needs *FlipMirror* in ``availableWidgets``.
 

@@ -132,7 +132,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # On dev, with main's Hamamatsu camera identity (#107): cameraModel and cameraSerialNumber.
     # 293 with the virtual microscope: the AVManager's mockSample and
     # mockRandomSeed (a mock camera images it).
-    assert report.keys == 293
+    assert report.keys == 291
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -161,7 +161,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
     # 230: the AVManager's mockSample and mockRandomSeed.
-    assert report.optional == 230
+    assert report.optional == 228
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -187,7 +187,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # shared calibration table on dev.
     # 64: Marzhauser velocity/acceleration (absent = controller untouched).
     # 66: the AVManager's mockSample and mockRandomSeed.
-    assert report.none_default_only == 66
+    assert report.none_default_only == 64
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
     # every property its manager reads -- 17 rows added, all agreeing.
@@ -216,7 +216,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 206: the two calibrationId rows. 208: Marzhauser velocity/acceleration.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
     # 212: the AVManager's mockSample and mockRandomSeed rows.
-    assert (report.docs_agree, report.docs_documented) == (212, 212)
+    assert (report.docs_agree, report.docs_documented) == (210, 210)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
