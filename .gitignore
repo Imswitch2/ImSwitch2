@@ -199,6 +199,7 @@ __marimo__/
 # ImSwitch-specific ignores (from upstream)
 imswitch/imcontrol/model/managers/lasers/KatanaLaserManager.py
 imswitch/imcontrol/model/interfaces/LeicaDMIHardware_private.py
+imswitch/imcontrol/model/interfaces/LeicaDMICommands_private.py
 allfocusimages.npy
 allfocusvals.npy
 allfocuspositions.npy

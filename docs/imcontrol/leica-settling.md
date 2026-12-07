@@ -37,3 +37,33 @@ snapshot in both groups.
 Verify the configurable fixed delay for cube switches, manual shutter-off
 behavior, reconnects, and CS/FLUO transitions on physical hardware. Choose a
 longer delay if the shutter still closes after a movement.
+
+## Private command definitions
+
+The shared public `LeicaDMIHardware.py` implements the stand and objective-Z
+hardware, including the serialized request/reply transaction, response
+validation, calibration, position limits and reconnection behavior. Both
+managers still share one instance per RS232 manager.
+
+Install the locally maintained `LeicaDMICommands_private.py` next to
+`LeicaDMIHardware.py` in `imswitch/imcontrol/model/interfaces/`. The private
+module contains a `COMMANDS` dictionary of semantic command names and string
+format templates, and `EVENT_PREFIX` for unsolicited event frames. The
+required keys and argument names are declared by `_COMMAND_FIELDS` in the
+public hardware module. No executable hardware logic belongs in the private
+file. It is intentionally ignored by Git and absent from clean public
+checkouts. Build public distributions from clean checkouts: Git ignore rules
+alone do not exclude local Python modules from package builds.
+
+Migration from an older installation is a one-time replacement of the old
+`LeicaDMIHardware_private.py` with the separately supplied private definitions
+file. Back up the old file locally; it is no longer imported. Missing or
+incomplete definitions leave the stand and Z hardware unavailable without
+sending commands. New fixes to communication, calibration or hardware behavior
+are now delivered by updating the public repository. Only additions or changes
+to the command contract require an update to the private definitions.
+
+The shared hardware tests use synthetic commands and exercise the real public
+implementation, rather than importing the private file. Physical stand
+validation is still required, especially for completion acknowledgements and
+reconnection after a transport failure.
