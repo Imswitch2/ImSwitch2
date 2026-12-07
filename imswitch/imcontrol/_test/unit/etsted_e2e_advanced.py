@@ -34,13 +34,22 @@ def pulse(rig, session, expected_armed):
     session.event.on = False
 
 
+def _panel_defaults(setup):
+    """These tests scan what the Scan panel shows when nothing was saved for
+    it: 50 x 50 pixels, quick enough to trigger many of. The shipped setup
+    opens the panel on the demo's 40 x 40 um overview (``scan.defaultScan``,
+    400 x 400 pixels), which is the demo's business (``test_etsted_demo``)."""
+    setup['scan'].pop('defaultScan', None)
+
+
 @pytest.fixture(scope='module')
 def rig(tmp_path_factory):
     # One application per module: a second one booted in the same process
     # while the first is garbage-collected crashes Qt.
     coefficients = np.zeros(20)
     coefficients[7] = coefficients[18] = 5.0      # 5 um per pixel: far out of range
-    rig = EtSTEDRig(tmp_path_factory.mktemp('etsted'), coefficients=coefficients)
+    rig = EtSTEDRig(tmp_path_factory.mktemp('etsted'), coefficients=coefficients,
+                    setup_edit=_panel_defaults)
     yield rig
     rig.close()
 
@@ -131,7 +140,7 @@ def test_endless_returns_to_detecting_and_scans_again(rig, new_session):
 
 def test_a_centre_outside_the_scanner_range_is_refused_and_the_panel_stays_usable(rig, new_session):
     # 5 um per pixel puts the event hundreds of um from the origin; the
-    # galvo's +-17.5 um range refuses it in the Advanced scan designer.
+    # galvo's +-25 um range refuses it in the Advanced scan designer.
     try:
         session = new_session()
         rig.select(rig.widget.transformCoefsPar, rig.widget.transformCoefs, 'rig')

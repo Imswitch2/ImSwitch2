@@ -143,6 +143,16 @@ class EtSTEDRig:
                 del self._napari.EmbeddedNapari.add_points
             else:
                 self._napari.EmbeddedNapari.add_points = addPoints
+            # The process ends after this rig (one application per process),
+            # and it ends the way the application does (``launchApp``): what
+            # is left of the widget tree is handed to C++. PyQt5's exit hook
+            # otherwise destroys whatever Python still owns in hash order,
+            # the QApplication among it; when that came before a pyqtgraph
+            # context menu (the Calibrations and Analysis plots), the menu's
+            # widget actions asked a dead application for its style and the
+            # process ended with a segmentation fault after its tests passed.
+            from imswitch.imcommon import applaunch
+            applaunch.disownQtObjects(self.app)
 
 
 #: The test only needs the baseline to settle for a few frames.
