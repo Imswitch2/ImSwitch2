@@ -68,6 +68,14 @@ class EtSTEDRig:
                 '\n'.join(repr(float(x)) for x in coefficients) + '\n')
 
         setup = json.loads(Path(setup_path).read_text())
+        # Every event on this rig is the test's (``event_source``). The
+        # shipped camera also shows a transient spot of its own about every
+        # 50th frame (``mockSample.events``, the demo's activity): one of
+        # those triggered a scan while a test was still setting up, so the
+        # scan the test then caused was the run's second (2 armed scans, and
+        # an injected save failure reported for "event 2").
+        for detector in setup['detectors'].values():
+            (detector['managerProperties'].get('mockSample') or {}).pop('events', None)
         if setup_edit is not None:
             setup_edit(setup)
         self.setup_dict = setup
