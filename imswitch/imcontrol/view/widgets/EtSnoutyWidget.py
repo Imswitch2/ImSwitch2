@@ -2,6 +2,7 @@
 
 import os
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import initLogger
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
@@ -75,23 +76,23 @@ class EtSnoutyWidget(Widget):
         self.param_names = []
         self.param_edits = []
 
-        self.savePipelineParamsBtn = guitools.BetterPushButton('Save pipeline parameters')
-        self.loadPipelineParamsBtn = guitools.BetterPushButton('Load pipeline parameters')
+        self.savePipelineParamsBtn = guitools.BetterPushButton('Save pipeline parameters', icon=instrumentIcon('save'))
+        self.loadPipelineParamsBtn = guitools.BetterPushButton('Load pipeline parameters', icon=instrumentIcon('open-folder'))
 
-        self.initiateButton = guitools.BetterPushButton('Initiate etSnouty')
+        self.initiateButton = guitools.BetterPushButton('Initiate etSnouty', icon=instrumentIcon('play'))
         self.initiateButton.setSizePolicy(
             QtWidgets.QSizePolicy.Preferred, QtWidgets.QSizePolicy.Expanding
         )
-        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline')
+        self.loadPipelineButton = guitools.BetterPushButton('Load pipeline', icon=instrumentIcon('open-folder'))
 
-        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask')
-        self.loadBinaryMaskButton = guitools.BetterPushButton('Load binary mask')
-        self.clearBinaryMaskButton = guitools.BetterPushButton('Clear binary mask')
-        self.showBinaryMaskButton = guitools.BetterPushButton('Show binary mask')
+        self.recordBinaryMaskButton = guitools.BetterPushButton('Record binary mask', icon=instrumentIcon('record'))
+        self.loadBinaryMaskButton = guitools.BetterPushButton('Load binary mask', icon=instrumentIcon('open-folder'))
+        self.clearBinaryMaskButton = guitools.BetterPushButton('Clear binary mask', icon=instrumentIcon('clear'))
+        self.showBinaryMaskButton = guitools.BetterPushButton('Show binary mask', icon=instrumentIcon('preview'))
 
         self.setUpdatePeriodCheck = QtWidgets.QCheckBox('Use Widefield camera frameRate')
         self.TestModeCheck = QtWidgets.QCheckBox('Test Mode')
-        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock')
+        self.setBusyFalseButton = guitools.BetterPushButton('Unlock softlock', icon=instrumentIcon('unlock'))
         self.endlessScanCheck = QtWidgets.QCheckBox('Endless')
 
         self.slowScanPar_label = QtWidgets.QLabel('Slow scan')

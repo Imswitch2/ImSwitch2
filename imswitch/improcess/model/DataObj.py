@@ -598,6 +598,15 @@ class DataObj:
         )
 
         self._axis_scales = image.axis_scales or fallback_scales or [1.0] * ndim
+        increment = image.attrs.get("time_increment_s")
+        if increment is not None and "T" in self._axis_labels and len(
+            self._axis_scales
+        ) == len(self._axis_labels):
+            try:
+                self._axis_scales = list(self._axis_scales)
+                self._axis_scales[self._axis_labels.index("T")] = float(increment)
+            except (TypeError, ValueError):
+                pass
         self._scale_unit = image.scale_unit or fallback_unit or "px"
         self._source_info = {
             "dataset_name": image.name,

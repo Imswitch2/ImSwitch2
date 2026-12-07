@@ -6,6 +6,7 @@ import numpy as np
 from qtpy.QtWidgets import QWidget, QCheckBox, QSpinBox, QGridLayout
 from qtpy import QtCore, QtWidgets
 from qtpy.QtCore import Signal
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from .ScanWidgetBase import SuperScanWidget
 
@@ -23,7 +24,7 @@ AXIS_ORDER_TOOLTIP = (
 
 class ScanWidgetAdvanced(SuperScanWidget):
     """
-    PointScan-like widget with:
+    Point-scan widget with:
       - line-step checkbox matrix (per device, per linestep)
       - optional advanced intra-pixel pulses per (device, linestep)
       - TTL graph (line plot for now)
@@ -41,7 +42,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
 
         # --- Scan timing params ---
         self.seqTimePar = QtWidgets.QLineEdit("0.02")  # ms
-        self.phaseDelayPar = QtWidgets.QLineEdit("0")  # µs (see ScanWidgetPointScan)
+        self.phaseDelayPar = QtWidgets.QLineEdit("0")  # µs
         # No D3 field: the pause before a slice is the slice positioner's
         # declared settleTimeS (GalvoScanDesigner.slice_pause_us).
 
@@ -183,7 +184,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
         self._pixelXAxisUnitCombo.setMaximumWidth(90)
         self._lastPixelPlotArgs = None
 
-        self.plotScanButton = guitools.BetterPushButton("Plot")
+        self.plotScanButton = guitools.BetterPushButton("Plot", icon=instrumentIcon('graph'))
         self.plotIncludeTTLBox = QtWidgets.QCheckBox("include TTL")
 
         # Scan progress: shown while a scan runs, unless switched off.

@@ -1,5 +1,7 @@
 """Generic graph panel for ImProcess results."""
 
+import os
+
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
@@ -9,6 +11,18 @@ from imswitch.improcess.model.plotting import (
     build_graph_delta_x_record,
     payload_summary_records,
 )
+from imswitch.improcess.view.compact_buttons import iconButton, textToolButton
+
+
+#: A PNG export is this many times the plot's size on screen.
+PNG_EXPORT_SCALE = 2
+
+#: Gap between the tool buttons, in pixels.
+BUTTON_ROW_SPACING = 2
+
+#: Colours of an export made on a white background.
+EXPORT_BACKGROUND = "w"
+EXPORT_FOREGROUND = "k"
 
 
 class GraphWidget(QtWidgets.QWidget):
@@ -31,45 +45,89 @@ class GraphWidget(QtWidgets.QWidget):
         self.plotSelector = QtWidgets.QComboBox()
         self.plotSelector.currentIndexChanged.connect(self._plotSelected)
 
-        self.overlayButton = QtWidgets.QPushButton("Overlay")
-        self.overlayButton.setCheckable(True)
-        self.overlayButton.setToolTip(
+        self.overlayButton = iconButton(
+            "overlay-curves",
+            "Overlay",
             "Draw every pushed curve in one plot instead of showing them one "
-            "at a time — this is how two profiles get compared"
+            "at a time — this is how two profiles get compared",
+            checkable=True,
         )
         self.overlayButton.toggled.connect(lambda _checked: self._renderCurrent())
 
-        self.unpinButton = QtWidgets.QPushButton("Clear pushed")
-        self.unpinButton.setToolTip("Forget the curves pushed into this panel")
+        self.unpinButton = iconButton(
+            "clear",
+            "Clear pushed",
+            "Forget the curves pushed into this panel",
+        )
         self.unpinButton.clicked.connect(self.clearPinnedPayloads)
 
-        self.measureButton = QtWidgets.QPushButton("Measure Δx")
-        self.measureButton.setCheckable(True)
-        self.measureButton.setToolTip(
-            "Show two draggable vertical markers and measure their horizontal distance"
+        self.measureButton = iconButton(
+            "measure-dx",
+            "Measure Δx",
+            "Show two draggable vertical markers and measure their horizontal distance",
+            checkable=True,
         )
         self.measureButton.toggled.connect(self._measurementToggled)
 
-        self.pushMeasurementButton = QtWidgets.QPushButton("Push to table")
-        self.pushMeasurementButton.setToolTip(
+        self.pushMeasurementButton = iconButton(
+            "append-table",
+            "Push to table",
             "Append this plot's parameters and per-curve summary to the "
-            "Results table, plus the Δx measurement when markers are shown"
+            "Results table, plus the Δx measurement when markers are shown",
         )
         self.pushMeasurementButton.clicked.connect(self._pushMeasurement)
 
+        self.logYButton = textToolButton(
+            "log Y",
+            "Show the vertical axis on a logarithmic scale. Values at or "
+            "below zero are not drawn.",
+            checkable=True,
+        )
+        self.logYButton.toggled.connect(self._logYToggled)
+
+        self.exportImageButton = iconButton(
+            "export",
+            "Export image…",
+            "Save the plot as it is shown as a PNG picture or an SVG vector drawing",
+        )
+        self.exportImageButton.clicked.connect(self._onExportImage)
+
+        self.exportWhiteButton = iconButton(
+            "mdi6.invert-colors",
+            "Export on white",
+            "When on, Export image… writes a white background with dark axes "
+            "and text, for a paper or a slide. The panel itself does not change.",
+            checkable=True,
+        )
+
         self.measurementLabel = QtWidgets.QLabel("")
+        self.measurementLabel.setWordWrap(True)
         self.measurementLabel.setToolTip(
             "Marker positions and their horizontal peak-to-peak distance"
         )
 
-        toolbar = QtWidgets.QHBoxLayout()
+        # The plot choice has a row of its own and the tool buttons another,
+        # so the panel's width is one button row, not the whole toolbar.
+        buttonRow = QtWidgets.QHBoxLayout()
+        buttonRow.setContentsMargins(0, 0, 0, 0)
+        buttonRow.setSpacing(BUTTON_ROW_SPACING)
+        for button in (
+            self.overlayButton,
+            self.unpinButton,
+            self.measureButton,
+            self.pushMeasurementButton,
+            self.logYButton,
+            self.exportImageButton,
+            self.exportWhiteButton,
+        ):
+            buttonRow.addWidget(button, 0)
+        buttonRow.addStretch(1)
+
+        toolbar = QtWidgets.QVBoxLayout()
         toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.addWidget(self.plotSelector, 1)
-        toolbar.addWidget(self.overlayButton, 0)
-        toolbar.addWidget(self.unpinButton, 0)
-        toolbar.addWidget(self.measureButton, 0)
-        toolbar.addWidget(self.pushMeasurementButton, 0)
-        toolbar.addWidget(self.measurementLabel, 0)
+        toolbar.addWidget(self.plotSelector)
+        toolbar.addLayout(buttonRow)
+        toolbar.addWidget(self.measurementLabel)
 
         self.plot = pg.PlotWidget()
         self.plot.showGrid(x=True, y=True, alpha=0.25)
@@ -77,6 +135,8 @@ class GraphWidget(QtWidgets.QWidget):
 
         self.emptyLabel = QtWidgets.QLabel("No graph data for the selected result")
         self.emptyLabel.setAlignment(QtCore.Qt.AlignCenter)
+        # Wraps, so the hidden empty page does not set the panel's width.
+        self.emptyLabel.setWordWrap(True)
 
         self.stack = QtWidgets.QStackedLayout()
         self.stack.addWidget(self.emptyLabel)
@@ -144,6 +204,9 @@ class GraphWidget(QtWidgets.QWidget):
         # Pushing reports the plot itself, so it no longer waits for a manual
         # Δx measurement to exist.
         self.pushMeasurementButton.setEnabled(has_payloads)
+        self.exportImageButton.setEnabled(has_payloads)
+        self.exportWhiteButton.setEnabled(has_payloads)
+        self.logYButton.setEnabled(has_payloads)
         self.overlayButton.setEnabled(len(payloads) > 1)
         self.unpinButton.setEnabled(bool(self._pinnedPayloads))
 
@@ -178,6 +241,9 @@ class GraphWidget(QtWidgets.QWidget):
         self._measurementRegion = None
         self.measurementLabel.clear()
         self.pushMeasurementButton.setEnabled(False)
+        self.exportImageButton.setEnabled(False)
+        self.exportWhiteButton.setEnabled(False)
+        self.logYButton.setEnabled(False)
         self.stack.setCurrentWidget(self.emptyLabel)
 
     def _renderPayload(self, payload: PlotPayload) -> None:
@@ -307,6 +373,99 @@ class GraphWidget(QtWidgets.QWidget):
                 if key not in columns:
                     columns.append(key)
         self.sigResultPushed.emit(columns, records)
+
+    def _logYToggled(self, enabled: bool) -> None:
+        self.plot.setLogMode(y=bool(enabled))
+
+    def isLogY(self) -> bool:
+        """Whether the vertical axis is on a logarithmic scale."""
+        return self.logYButton.isChecked()
+
+    def setLogY(self, enabled: bool) -> None:
+        self.logYButton.setChecked(bool(enabled))
+
+    def exportImage(self, path, *, white_background: bool | None = None) -> str:
+        """Write the plot as shown to ``path``; ``.svg`` gives a vector drawing, else PNG.
+
+        With ``white_background`` the picture has a white background and dark
+        axes, text and legend; the panel looks the same afterwards. ``None``
+        follows the *Export on white* button, which is off by default.
+
+        Returns the path written. A name without a known ending gets ``.png``.
+        """
+        import pyqtgraph.exporters as exporters
+
+        if white_background is None:
+            white_background = self.exportWhiteButton.isChecked()
+        path = str(path)
+        ending = os.path.splitext(path)[1].lower().lstrip(".")
+        if ending not in ("svg", "png"):
+            path += ".png"
+        restore = self._applyWhiteLook() if white_background else None
+        try:
+            if ending == "svg":
+                exporters.SVGExporter(self.plot.plotItem).export(path)
+                return path
+            exporter = exporters.ImageExporter(self.plot.plotItem)
+            # Twice the size on screen, so the picture stays sharp on a slide.
+            exporter.parameters()["width"] = int(self.plot.plotItem.width() * PNG_EXPORT_SCALE)
+            if white_background:
+                exporter.parameters()["background"] = pg.mkColor(EXPORT_BACKGROUND)
+            exporter.export(path)
+            return path
+        finally:
+            if restore is not None:
+                restore()
+
+    def _applyWhiteLook(self):
+        """Switch the plot to dark-on-white and return a function that undoes it."""
+        plot_item = self.plot.plotItem
+        saved_brush = self.plot.backgroundBrush()
+        saved_axes = []
+        for name in ("left", "bottom"):
+            axis = plot_item.getAxis(name)
+            saved_axes.append((axis, axis.pen(), axis.textPen()))
+            axis.setPen(pg.mkPen(EXPORT_FOREGROUND))
+            axis.setTextPen(pg.mkPen(EXPORT_FOREGROUND))
+        title_item = plot_item.titleLabel
+        saved_title = (title_item.text, title_item.opts.get("color"))
+        title_item.setText(title_item.text, color=EXPORT_FOREGROUND)
+        legend = plot_item.legend
+        saved_legend = legend.opts.get("labelTextColor") if legend is not None else None
+        if legend is not None:
+            legend.setLabelTextColor(EXPORT_FOREGROUND)
+            for _sample, label in legend.items:
+                label.setText(label.text, color=EXPORT_FOREGROUND)
+        self.plot.setBackground(EXPORT_BACKGROUND)
+
+        def restore() -> None:
+            self.plot.setBackgroundBrush(saved_brush)
+            for axis, pen, text_pen in saved_axes:
+                axis.setPen(pen)
+                axis.setTextPen(text_pen)
+            title_item.setText(saved_title[0], color=saved_title[1])
+            if legend is not None:
+                legend.opts["labelTextColor"] = saved_legend
+                for _sample, label in legend.items:
+                    label.setText(label.text, color=saved_legend)
+                legend.update()
+
+        return restore
+
+    def _onExportImage(self) -> None:
+        if self._currentPayload() is None:
+            return
+        path, chosen = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Export graph image", "", "PNG picture (*.png);;SVG vector drawing (*.svg)"
+        )
+        if not path:
+            return
+        if not os.path.splitext(path)[1] and "svg" in chosen:
+            path += ".svg"
+        try:
+            self.exportImage(path)
+        except Exception as exc:
+            QtWidgets.QMessageBox.warning(self, "Export graph image", f"Could not write {path}:\n{exc}")
 
     def _currentPayload(self) -> PlotPayload | None:
         payloads = self._allPayloads()

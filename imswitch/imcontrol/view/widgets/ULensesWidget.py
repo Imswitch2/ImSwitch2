@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import naparitools
 from imswitch.imcontrol.view import guitools
 from .basewidgets import NapariHybridWidget
@@ -14,9 +15,9 @@ class ULensesWidget(NapariHybridWidget):
 
     def __post_init__(self):
         # Graphical Elements
-        self.ulensesButton = guitools.BetterPushButton('uLenses')
+        self.ulensesButton = guitools.BetterPushButton('uLenses', icon=instrumentIcon('microlenses'))
         self.ulensesCheck = QtWidgets.QCheckBox('Show uLenses')
-        self.localizeBtn = guitools.BetterPushButton('Auto Localize')
+        self.localizeBtn = guitools.BetterPushButton('Auto Localize', icon=instrumentIcon('beads'))
         self.xEdit = QtWidgets.QLineEdit('0')
         self.yEdit = QtWidgets.QLineEdit('0')
         self.pxEdit = QtWidgets.QLineEdit('157.5')

@@ -203,6 +203,57 @@ def test_adding_a_panel_docks_it_and_builds_its_controller(imcontrolApp):
     assert app.path.read_text(encoding='utf-8') == fileBefore
 
 
+def _tabTitles(dock):
+    container = dock.container()
+    if container is None or container.type() != 'tab':
+        return [dock.name()]
+    return [container.widget(i).name() for i in range(container.count())]
+
+
+def _commonContainer(a, b):
+    """The innermost container holding both docks."""
+    ancestors = []
+    node = a.container()
+    while node is not None and hasattr(node, 'type'):
+        ancestors.append(node)
+        node = node.container()
+    node = b.container()
+    while node not in ancestors:
+        node = node.container()
+    return node
+
+
+def test_a_panel_added_later_goes_to_its_declared_stack(imcontrolApp):
+    """The setup's widgetLayout puts every panel in the left column; a
+    File Watcher added later is a tab beside Recording there (its stack), not
+    a new row under everything; FFT, with no relative docked, opens a column
+    of its own -- also not under everything."""
+    app = imcontrolApp()
+
+    assert app.controller.addPanel('Watcher') == 'added'
+    assert app.controller.addPanel('FFT') == 'added'
+
+    assert _tabTitles(app.view.docks['Watcher']) == ['Recording', 'File Watcher']
+    assert _commonContainer(app.view.docks['FFT'], app.view.docks['Recording']).type() \
+        == 'horizontal'
+    app.view.resetDockLayout()
+    assert _tabTitles(app.view.docks['Watcher']) == ['Recording', 'File Watcher']
+
+
+def test_a_fresh_layout_tabs_the_workflow_panels_in_a_side_column(imcontrolApp):
+    app = imcontrolApp(widgets=BASE_WIDGETS + ['Tiling', 'Watcher'],
+                       edit=lambda data: data.pop('widgetLayout', None))
+
+    assert _tabTitles(app.view.docks['Watcher']) == [
+        'Recording', 'Tiling', 'File Watcher']
+    tabs = app.view.docks['Recording'].container()
+    assert tabs.stack.currentWidget() is app.view.docks['Recording']
+    # In a column beside the detector settings' column -- not a row of its own.
+    assert _commonContainer(app.view.docks['Watcher'], app.view.docks['Settings']).type() \
+        == 'horizontal'
+    assert tabs.container() is not app.view.docks['Settings'].container()
+
+
 def test_adding_an_open_panel_shows_it_instead(imcontrolApp):
     app = imcontrolApp()
     app.controller.addPanel('FFT')
@@ -225,7 +276,7 @@ def test_the_save_question_says_when_the_api_appears(imcontrolApp):
     [save] = [q for q in app.ui.asked if q[0] == 'save']
     assert 'only after ImSwitch restarts' in save[3]
     # The panel's exported functions are named (the first few, alphabetically:
-    # with more tiling calls exported, startTiling is among the "more").
+    # with the tiling target calls, startTiling is among the "more").
     from imswitch.imcontrol.controller.runtime_panels import apiFunctionNames
     names = apiFunctionNames(type(app.controller.controllers['Tiling']))
     assert 'startTiling' in names

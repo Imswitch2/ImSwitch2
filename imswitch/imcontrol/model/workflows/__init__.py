@@ -1,5 +1,5 @@
 """Headless workflow primitives — ports of WFS workflows for use from the
-ImSwitch scripting module. See docs/design/plans/wfs-workflows-port.md.
+ImSwitch scripting module. See docs/design/plans/wfs-workflows-port.md (retired; see git history).
 """
 
 from .calibration import CalibrationParams, CalibrationWorkflow
@@ -38,6 +38,7 @@ from .time_tagger_facade import (
     SkewResult,
     RatesResult,
     RepRateResult,
+    LevelResult,
     SweepResult,
     TimeTaggerFacade,
 )

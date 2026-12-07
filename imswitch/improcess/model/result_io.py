@@ -33,10 +33,12 @@ import numpy as np
 
 from imswitch.imcommon.model.ome_metadata import (
     _SPACE_UNIT,
+    ANNOTATION_NAMESPACE,
     OmeAxis,
     OmeImageMeta,
     build_ome_xml,
 )
+from imswitch.improcess.model.annotations import ANNOTATIONS_KEY, annotations_payload
 from imswitch.improcess.model.footprint import HISTORY_KEY, history_of
 from imswitch.improcess.model.lazy_array import plane_chunks
 from imswitch.improcess.model.provenance import PROVENANCE_KEY
@@ -206,6 +208,14 @@ def result_annotations(result, extra: dict | None = None) -> dict[str, Any]:
         )
     if extra:
         annotations.update({str(k): v for k, v in extra.items()})
+    # Figure annotations (text, arrows, scale bars) travel with the result.
+    # They are decoration, not data: written here beside the pixels, never
+    # into the provenance graph.
+    figure_annotations = annotations_payload(result)
+    if figure_annotations is not None:
+        annotations[ANNOTATIONS_KEY] = figure_annotations
+    else:
+        annotations.pop(ANNOTATIONS_KEY, None)
     for attribute in ("result_uid", "dataset_uid", "coordinate_space_uid", "kind"):
         value = getattr(result, attribute, None)
         if value:
@@ -297,10 +307,33 @@ def _tiff_pages(data, shape):
         yield from block.reshape(-1, *shape[-2:])
 
 
+def _narrowed_for_ome(data):
+    """64-bit integers as the narrowest integer type that holds their values.
+
+    OME has no 64-bit integer pixel type, so tifffile refuses them and the
+    whole OME description (pixel size, axes, units) would be lost. Label images
+    from numpy and scikit-image are int64 but rarely need more than 16 bits.
+    Left unchanged when the values need all 64 bits, or are read lazily.
+    """
+    if _is_lazy(data):
+        return data
+    array = np.asarray(data)
+    if array.dtype not in (np.dtype(np.int64), np.dtype(np.uint64)) or array.size == 0:
+        return data
+    low, high = int(array.min()), int(array.max())
+    candidates = (np.uint8, np.uint16, np.uint32) if low >= 0 else (np.int8, np.int16, np.int32)
+    for candidate in candidates:
+        info = np.iinfo(candidate)
+        if info.min <= low and high <= info.max:
+            return array.astype(candidate)
+    return data
+
+
 def _save_tiff(result, path: Path, data, meta: OmeImageMeta, extra=None,
                document=None, times_s=None, view=None) -> None:
     import tifffile
 
+    data = _narrowed_for_ome(data)
     shape, dtype = _shape_and_dtype(data)
     metadata = meta.tiff_metadata(shape)
     # The provenance travels in the OME Description, which is where OME puts
@@ -319,6 +352,15 @@ def _save_tiff(result, path: Path, data, meta: OmeImageMeta, extra=None,
             description[HISTORY_KEY] = history
     if description:
         metadata["Description"] = json.dumps(description, ensure_ascii=False, default=str)
+
+    # tifffile drops length-1 axes from an OME series on reading and the
+    # OME-XML does not say which axis was dropped; keep the written layout so
+    # the reader can put it back.
+    if len(meta.axes) == len(shape) and 1 in shape[:-2]:
+        annotation = dict(metadata.get("MapAnnotation") or {"Namespace": ANNOTATION_NAMESPACE})
+        annotation["imswitch:axes"] = meta.axes_string
+        annotation["imswitch:shape"] = ",".join(str(int(n)) for n in shape)
+        metadata["MapAnnotation"] = annotation
 
     # Say what the samples are instead of letting tifffile infer it. Left to
     # guess, a trailing axis of size 3 or 4 is read as RGB(A) -- so a crop four
@@ -356,12 +398,18 @@ def _save_tiff(result, path: Path, data, meta: OmeImageMeta, extra=None,
             str(path), pixels(), ome=True, metadata=metadata,
             photometric=photometric, **options,
         )
-    except Exception:
+    except Exception as error:
         # OME cannot describe every array -- more axes than it has names for,
         # or a shape it will not accept. Refusing to write would be worse than
         # writing a plainer file: the previous behaviour lost the metadata on
         # every save and still always produced one. The description, which
         # carries the calibration and the footprint, goes in either way.
+        from imswitch.imcommon.model import initLogger
+
+        initLogger("ImProcessSave", tryInheritParent=False).warning(
+            "%s: written as a plain TIFF without pixel size, axes or units "
+            "(OME-TIFF refused it: %s)", path, error,
+        )
         metadata.pop("Description", None)
         tifffile.imwrite(
             str(path), pixels(),
@@ -398,6 +446,12 @@ def _save_hdf5(result, path: Path, data, meta: OmeImageMeta, extra=None,
         dataset.attrs["element_size_um"] = meta.element_size_um()
         labels = _aligned_labels(result, len(shape), view)
         dataset.attrs["axis_labels"] = ",".join(labels)
+        # element_size_um has no time entry; the frame interval gets its own.
+        time_scale = next(
+            (scale for axis, scale in zip(meta.axes, meta.scale) if axis.name == "t"), None
+        )
+        if time_scale is not None:
+            dataset.attrs["time_increment_s"] = float(time_scale)
         # What the HDF5 reader reads the labels from (the recording storer's
         # attribute), so a hyperstack comes back with its axes and its
         # calibration on the right ones.

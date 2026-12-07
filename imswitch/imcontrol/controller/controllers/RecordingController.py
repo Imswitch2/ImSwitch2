@@ -1,5 +1,6 @@
 import os
 import inspect
+import logging
 import threading
 import time
 from io import BytesIO
@@ -10,7 +11,7 @@ import h5py
 import numpy as np
 from qtpy import QtCore
 
-from imswitch.imcommon.framework import FrameworkUtils, Signal, Timer
+from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import ostools, APIExport
 from imswitch.imcontrol.model import RecMode, SaveMode, SaveFormat, getWidgetStatePersistence
 from imswitch.imcontrol.model.acquisition_result import (
@@ -33,6 +34,10 @@ from ._acquisition_layout_source import with_lapse_partition
 # the next timelapse timepoint (see nextLapse). Small so a Freq=0 lapse advances
 # as soon as the previous recording clears, without busy-spinning the GUI thread.
 _LAPSE_RECORDING_DRAIN_RETRY_MS = 25
+_EXTERNALLY_PACED_NEEDS_PROVIDER = (
+    'An externally paced series needs a positioning provider to hold each '
+    'point until it is due.'
+)
 # QTimer uses a signed 32-bit millisecond interval on supported Qt versions.
 # Long camera lapses are scheduled in bounded chunks so intervals longer than
 # roughly 24 days cannot wrap into an immediate timer.
@@ -80,6 +85,19 @@ class _ScanSeriesRequest:
     intervalSeconds: float
     singleFile: bool
     previousMode: Any
+    # 'scan' (a scan panel's series, ``source`` is that panel) or 'camera'
+    # (a camera lapse for a caller such as the Timelapse module; ``source`` is
+    # None because nothing is being scanned).
+    kind: str = 'scan'
+    # Frames written per camera-lapse point. Scan series ignore it.
+    framesPerPoint: int = 1
+    # True when something else decides when each point is due: Recording then
+    # starts every next point at once and lets the installed positioning gate
+    # hold it. ``intervalSeconds`` is still the operator's interval, reported
+    # in the metadata.
+    externallyPaced: bool = False
+    # Who may stop the series (stopSeries). Defaults to ``source``.
+    owner: Any = None
 
 
 def _dispatchWithoutLifecycle(dispatch, *args):
@@ -99,6 +117,48 @@ def _dispatchWithoutLifecycle(dispatch, *args):
         if 'notify_starting' not in str(error):
             raise
     return dispatch(*args)
+
+
+def unsupported_memory_save_mode(saveMode, saveFormat):
+    """Why this save mode and format cannot be recorded, or ``None``.
+
+    Only HDF5 can be recorded to memory alone: Zarr has no memory store (the
+    writer fails at open) and a TIFF in memory fails when it is finalised. A
+    Zarr recording kept beside its file is handed over as a group and works;
+    a TIFF recording is never handed over, so *keep in memory* would silently
+    mean *on disk only*. Refusing before the first frame beats either.
+    """
+    if saveMode not in (SaveMode.RAM, SaveMode.DiskAndRAM):
+        return None
+    if saveFormat == SaveFormat.HDF5:
+        return None
+    if saveFormat == SaveFormat.ZARR and saveMode == SaveMode.DiskAndRAM:
+        return None
+    if saveMode == SaveMode.RAM:
+        return (
+            f'"Save in memory" needs the HDF5 format; a {saveFormat.name} '
+            f'recording cannot be kept in memory alone. Choose HDF5, '
+            f'"Save on disk and keep in memory" (HDF5 or ZARR), or '
+            f'"Save on disk".'
+        )
+    return (
+        f'"Save on disk and keep in memory" is not available for the '
+        f'{saveFormat.name} format; a {saveFormat.name} recording is never '
+        f'handed over in memory. Choose HDF5 or ZARR, or "Save on disk".'
+    )
+
+
+def _memory_save_mode_problem(widget):
+    """The refusal for the widget's selected save mode and format, or ``None``.
+
+    A widget that cannot answer (a bare test double) has no selection to check.
+    """
+    try:
+        saveMode = SaveMode(widget.getRecSaveMode())
+        saveFormat = SaveFormat(widget.getSaveFormat())
+    except Exception:
+        return None
+    return unsupported_memory_save_mode(saveMode, saveFormat)
 
 
 def _recordingScanBoundary(recMode, source):
@@ -155,6 +215,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._scanLifecycleEndedObserved = False
         self._recordingScanSource = None
         self._recordingOperationActive = False
+        self._autoDetectorChoice = None
         self._recordingManagerGeneration = None
         self._recordingGenerationBeforeOperation = None
         self._recordingFailureHandled = False
@@ -164,6 +225,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._shutdownRequested = False
         # See recordScanSeries: set only while a panel-requested recording runs.
         self._seriesRequest = None
+        # ``(failed, message)`` callback of the running series; kept beside the
+        # request (not in it) because it is stored only once the series was
+        # accepted, and fired once from _endScanSeriesRequest.
+        self._seriesOnEnded = None
+        self._seriesEndOutcome = None
         self._activeScanSeriesSettings = None
         self._lastRecordingFailure = ''
         # Set while a scan-once recording is armed and waiting for the operator
@@ -238,7 +304,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._commChannel.sigStartRecordingExternal.connect(self.startRecording)
         self._commChannel.sigStartRecording.connect(self.startRecording)
         self._commChannel.sigStopRecording.connect(self.stopRecording)
-        self._commChannel.sigRequestScanFreq.connect(self.sendScanFreq)
         queuedConnection = getattr(
             QtCore.Qt, 'ConnectionType', QtCore.Qt
         ).QueuedConnection
@@ -525,10 +590,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if self.__dict__.get('_shutdownRequested', False):
             return
         if checked and not self._recordingAcquisitionStartAllowed():
-            self.__logger.info(
+            message = (
                 'Recording acquisition is currently configured by a scan widget; '
                 'start it from that scan widget instead.'
             )
+            self.__logger.info(message)
+            RecordingController._showRecordingStatus(self, message, 'warning')
             self._finalizingRecCycle = True
             try:
                 self._widget.setRecButtonChecked(False)
@@ -545,10 +612,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             # REC-off no longer waits for the writer: the previous recording
             # is still being finalized in the background. Refuse quietly and
             # keep the button honest; recordingEnded will reset the state.
-            self.__logger.info(
+            message = (
                 'The previous recording is still being finalized; wait for '
                 'it to end before starting a new one.'
             )
+            self.__logger.info(message)
+            RecordingController._showRecordingStatus(self, message, 'warning')
             self._finalizingRecCycle = True
             try:
                 self._widget.setRecButtonChecked(False)
@@ -561,6 +630,24 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 # Nothing starts while the common Stop is stopping something.
                 self.__logger.warning(refusal)
                 self._lastRecordingFailure = refusal
+                RecordingController._showRecordingStatus(
+                    self, f'Recording not started: {refusal}', 'warning')
+                self._finalizingRecCycle = True
+                try:
+                    self._widget.setRecButtonChecked(False)
+                finally:
+                    self._finalizingRecCycle = False
+                return
+            problem = _memory_save_mode_problem(
+                self.__dict__.get('_widget')
+            )
+            if problem is not None:
+                # Refused before anything is armed, as the writer would fail
+                # (or silently skip the memory hand-over) after it started.
+                self.__logger.warning(problem)
+                self._lastRecordingFailure = problem
+                RecordingController._showRecordingStatus(
+                    self, f'Recording not started: {problem}', 'warning')
                 self._finalizingRecCycle = True
                 try:
                     self._widget.setRecButtonChecked(False)
@@ -584,6 +671,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._awaitingScanSourceArm = False
             self._scanStartOwnedByScanSource = False
             self._recordingOperationActive = True
+            # Auto detector mode is resolved once per recording (below).
+            self._autoDetectorChoice = None
             RecordingController._registerStopParticipant(self)
             self._recordingManagerGeneration = None
             self._recordingFailureHandled = False
@@ -654,6 +743,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     )
 
                 detectorsBeingCaptured = self.getDetectorNamesToCapture()
+                autoChoice = self.__dict__.get('_autoDetectorChoice')
+                if autoChoice is not None:
+                    self.__logger.info(
+                        f'Recording detectors (Auto): '
+                        f'{", ".join(autoChoice[0])} -- {autoChoice[1]}.'
+                    )
 
                 self.recordingArgs = {
                     'detectorNames': detectorsBeingCaptured,
@@ -695,22 +790,36 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     return
             elif self.recMode == RecMode.CameraLapse:
                 try:
-                    self.lapseTotal = (
-                        self._widget.getTimelapseNumFrames()
-                    )
-                    self._cameraLapseIntervalS = (
-                        self._widget.getSpecTimelapseFrameTime()
-                    )
+                    cameraRequest = self.__dict__.get('_seriesRequest')
+                    if (
+                        cameraRequest is not None
+                        and cameraRequest.kind == 'camera'
+                    ):
+                        # A caller's series: its numbers, never the widget's.
+                        self.lapseTotal = cameraRequest.frames
+                        self._cameraLapseIntervalS = (
+                            cameraRequest.intervalSeconds
+                        )
+                        cameraSingleFile = cameraRequest.singleFile
+                    else:
+                        cameraRequest = None
+                        self.lapseTotal = (
+                            self._widget.getTimelapseNumFrames()
+                        )
+                        self._cameraLapseIntervalS = (
+                            self._widget.getSpecTimelapseFrameTime()
+                        )
+                        cameraSingleFile = (
+                            self._widget.getTimelapseSingleFile()
+                        )
                     self._validateCameraLapse(
                         detectorsBeingCaptured,
                         self.lapseTotal,
                         self._cameraLapseIntervalS,
                         SaveFormat(self._widget.getSaveFormat()),
-                        self._widget.getTimelapseSingleFile(),
+                        cameraSingleFile,
                     )
-                    self.recordingArgs['singleLapseFile'] = (
-                        self._widget.getTimelapseSingleFile()
-                    )
+                    self.recordingArgs['singleLapseFile'] = cameraSingleFile
                     self.recordingArgs['recFrames'] = 1
                     self.lapseCurrent = 0
                     self._cameraLapseNextDeadline = time.monotonic()
@@ -787,7 +896,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     else self._activeScanSeriesSettings.timepoints
                 )
                 self.lapseCurrent = 0
-                if not self.nextLapse():
+                if not self.nextLapse() and not (
+                    # A first point held by its positioning gate is a lapse
+                    # that has started and is waiting, not one that failed:
+                    # the gate's retry timer is armed and will arm the point.
+                    # Returning here would leave that timer running a lapse
+                    # nobody records as active.
+                    self.__dict__.get('_pendingPositioning') is not None
+                    and not self.__dict__.get('_recordingFailedCurrent', False)
+                ):
                     return
             else:
                 if not self._startManagerRecording():
@@ -1128,6 +1245,35 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
         try:
             self._assertCameraLapsePointIsIdle()
+        except Exception as error:
+            return failPoint(str(error))
+
+        # Whoever owns the stage / lasers gets to prepare this point before the
+        # writer is armed -- asked for, never waited on (see nextLapse). Looked
+        # up rather than called for the same reason as there: a camera lapse
+        # with no provider is the ordinary timed one.
+        #
+        # Before the point's arguments are built, not after: while the gate is
+        # pending this method re-enters every _LAPSE_RECORDING_DRAIN_RETRY_MS,
+        # and the attribute snapshot below must describe the instrument as it
+        # is when the point is released (a timelapse gate switches the lasers
+        # on just before releasing it), not as it was when Recording asked.
+        self._recordingCycleTerminalHandled = False
+        await_positioning = getattr(self, '_awaitPositioning', None)
+        if (
+            callable(await_positioning)
+            and self.__dict__.get('_positioningProvider') is not None
+        ):
+            # A point the provider declines (``None``) must not inherit the
+            # previous point's attributes. The failure guard is re-opened so a
+            # failed, cancelled or timed-out request can terminalise the series.
+            self._positionedAttributes = {}
+            self._recordingFailureHandled = False
+            positioning = await_positioning(retry=self.nextCameraLapse)
+            if positioning is not True:
+                return positioning
+
+        try:
             self.endedRecording = False
             self.doneScan = True
             self._recordingCycleTerminalHandled = False
@@ -1141,22 +1287,42 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             else:
                 self.recordingArgs['savename'] = self.savename
 
+            # Camera-lapse attrs are rebuilt for every point, so the gate's
+            # attributes merged here cannot leak into the next point.
+            extra = dict(self.__dict__.get('_positionedAttributes') or {})
             self.recordingArgs['attrs'] = {
-                detectorName:
-                    self._commChannel.sharedAttrs.getHDF5Attributes()
+                detectorName: {
+                    **self._commChannel.sharedAttrs.getHDF5Attributes(),
+                    **extra,
+                }
                 for detectorName in self.recordingArgs['detectorNames']
             }
-            self.recordingArgs['recFrames'] = 1
+            cameraRequest = self.__dict__.get('_seriesRequest')
+            if cameraRequest is not None and cameraRequest.kind != 'camera':
+                cameraRequest = None
+            self.recordingArgs['recFrames'] = (
+                cameraRequest.framesPerPoint
+                if cameraRequest is not None else 1
+            )
             self.recordingArgs['recLapseTotal'] = self.lapseTotal
             self.recordingArgs['recLapseIndex'] = self.lapseCurrent
             self.recordingArgs['recLapseIntervalS'] = (
                 self._cameraLapseIntervalS
             )
-            planned = self.__dict__.get('_cameraLapsePlannedStart')
-            self.recordingArgs['recLapseScheduledTime'] = (
-                planned.isoformat()
-                if isinstance(planned, datetime) else None
-            )
+            if cameraRequest is not None and cameraRequest.externallyPaced:
+                # Externally paced: the gate, not this controller, decided
+                # when the point started, so the recorded schedule is the UTC
+                # time the gate released it rather than the time Recording
+                # asked for it (which is "immediately").
+                self.recordingArgs['recLapseScheduledTime'] = (
+                    datetime.now(timezone.utc).isoformat()
+                )
+            else:
+                planned = self.__dict__.get('_cameraLapsePlannedStart')
+                self.recordingArgs['recLapseScheduledTime'] = (
+                    planned.isoformat()
+                    if isinstance(planned, datetime) else None
+                )
         except Exception as error:
             return failPoint(str(error))
 
@@ -1330,15 +1496,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self.recordingArgs['savename'] = f'{self.savename}_scan{lapseCurrentStr}'
 
         try:
+            # Every timepoint records the settings it was acquired with
+            # (lasers, positions, detector parameters), as the camera lapse
+            # does; a snapshot from the first point would mislabel the rest.
+            self.recordingArgs['attrs'] = {
+                detectorName:
+                    self._commChannel.sharedAttrs.getHDF5Attributes()
+                for detectorName in self.recordingArgs['detectorNames']
+            }
+            # What this point's attributes start from; a positioned point
+            # adds its own on top (_applyPositionedAttributes).
+            self._lapseBaseAttrs = None
             if isFirstLapse:
-                self.recordingArgs['attrs'] = {  # Update
-                    detectorName:
-                        self._commChannel.sharedAttrs.getHDF5Attributes()
-                    for detectorName in self.recordingArgs['detectorNames']
-                }
-                # What every point's attributes start from; a positioned
-                # point adds its own on top (_applyPositionedAttributes).
-                self._lapseBaseAttrs = None
                 # Read through the pinned source, never the global accessors:
                 # nothing is scanning yet, so a rig with several capable
                 # controllers cannot be resolved by the channel.
@@ -1467,8 +1636,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         """
         self._cycleTerminalCallback = callback
 
-    def _awaitPositioning(self):
-        """True to proceed, False to stop; re-arms the timer while pending."""
+    def _awaitPositioning(self, retry=None):
+        """True to proceed, False to stop; re-arms the timer while pending.
+
+        ``retry`` is what the timer re-enters: ``nextLapse`` by default, the
+        camera lapse passes ``nextCameraLapse``.
+        """
         provider = self.__dict__.get('_positioningProvider')
         if provider is None:
             return True
@@ -1496,7 +1669,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             try:
                 timer = Timer(singleShot=True)
                 self.timer = timer
-                timer.timeout.connect(self.nextLapse)
+                timer.timeout.connect(
+                    retry if retry is not None else self.nextLapse
+                )
                 timer.start(_LAPSE_RECORDING_DRAIN_RETRY_MS)
             except Exception as error:
                 self._handleRecordingFailure(
@@ -2601,6 +2776,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 and started > baseline
             ):
                 generation = started
+        RecordingController._showRecordingStatus(
+            self, f'Recording failed: {message}'
+            if isinstance(generation, int) or not operationActive
+            else f'Recording not started: {message}',
+            'error',
+        )
         if (
             operationActive
             and isinstance(generation, int)
@@ -2739,6 +2920,51 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def recordingStarted(self):
         self._widget.setFieldsEnabled(False)
+        # A new recording is under way: what the last one said is history.
+        RecordingController._showRecordingStatus(self, '')
+
+    def _showRecordingStatus(self, text, level='info'):
+        """The Recording panel's status line (empty clears it); the log keeps
+        its own line. Never fails a recording over a widget that has none."""
+        setStatus = getattr(self.__dict__.get('_widget'), 'setRecordingStatus', None)
+        if not callable(setStatus):
+            return
+        try:
+            setStatus(str(text or ''), level)
+        except Exception:
+            logging.getLogger(__name__).debug(
+                'Could not update the recording status line', exc_info=True)
+
+    def _showRecordingOutcome(self, generation):
+        """After a session ended: why it stopped early, or where it went."""
+        try:
+            manager = self._master.recordingManager
+            stoppedEarly = getattr(manager, 'stoppedEarlyReason', None)
+            reason = stoppedEarly(generation) if callable(stoppedEarly) else None
+            if reason:
+                RecordingController._showRecordingStatus(
+                    self, f'Recording stopped early: {reason}', 'warning')
+                return
+            locators = getattr(manager, 'payloadLocators', None)
+            found = locators(generation) if callable(locators) else {}
+            paths = sorted({str(locator.path) for locator in found.values()})
+        except Exception:
+            logging.getLogger(__name__).debug(
+                'No outcome to show for the recording', exc_info=True)
+            return
+        if not paths:
+            return
+        args = self.__dict__.get('recordingArgs') or {}
+        if args.get('saveMode') == SaveMode.RAM:
+            RecordingController._showRecordingStatus(
+                self, 'Kept in memory: '
+                + ', '.join(os.path.basename(path) for path in paths))
+        else:
+            # Only what is there: an aborted recording removed its file.
+            paths = [path for path in paths if os.path.exists(path)]
+            if paths:
+                RecordingController._showRecordingStatus(
+                    self, 'Saved to ' + ', '.join(paths))
 
     def _recordingSignalMatches(self, generation) -> bool:
         if not self.__dict__.get('_recordingOperationActive', False):
@@ -2770,6 +2996,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def _recordingEndedDetailed(self, generation):
         if self._recordingSignalMatches(generation):
+            RecordingController._showRecordingOutcome(self, generation)
             self.recordingEnded()
 
     def _recordingFailedDetailed(self, message, generation):
@@ -2833,6 +3060,12 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                             settings = self._scanSeriesSettingsSnapshot()
                         interval_s = settings.interval_s
                     nextDelayMs = int(float(interval_s) * 1000)
+                    if (
+                        seriesRequest is not None
+                        and getattr(seriesRequest, 'externallyPaced', False)
+                    ):
+                        # The installed gate holds each point until it is due.
+                        nextDelayMs = 0
             except Exception as error:
                 cadenceFailure = (
                     'Could not inspect recording-lapse cadence state while its '
@@ -2898,7 +3131,15 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     previousDeadline = self.__dict__.get(
                         '_cameraLapseNextDeadline'
                     )
-                    if previousDeadline is None:
+                    pacedRequest = self.__dict__.get('_seriesRequest')
+                    if (
+                        pacedRequest is not None
+                        and getattr(pacedRequest, 'externallyPaced', False)
+                    ):
+                        # Due now: the gate holds the point until it really is.
+                        # ``interval`` stays the operator's, for the metadata.
+                        nextDeadline = now
+                    elif previousDeadline is None:
                         nextDeadline = now + interval
                     else:
                         nextDeadline = previousDeadline + interval
@@ -2961,6 +3202,14 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         # work. A deleted widget or plugin signal must never make this terminal
         # permanently unrepeatable with a live accepted owner still pinned.
         timer = self.__dict__.get('timer')
+        # Read before the flags below are cleared: the series' end callback is
+        # told whether the series failed and why.
+        seriesFailed = bool(self.__dict__.get('_recordingFailedCurrent', False))
+        self._seriesEndOutcome = (
+            seriesFailed,
+            str(self.__dict__.get('_lastRecordingFailure', '') or '')
+            if seriesFailed else '',
+        )
         self.timer = None
         self.recording = False
         self.lapseCurrent = -1
@@ -2978,6 +3227,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._awaitingScanSourceArm = False
         self._scanStartOwnedByScanSource = False
         self._recordingOperationActive = False
+        self._autoDetectorChoice = None
         self._recordingManagerGeneration = None
         self._recordingGenerationBeforeOperation = None
         self._recordingFailureAwaitingScanEnd = False
@@ -3432,7 +3682,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def detectorChanged(self):
         detectorMode = self._widget.getDetectorMode()
         self._widget.setSpecificDetectorListVisible(detectorMode == -3)
-        self._widget.setMultiDetectorSingleFileVisible(detectorMode in [-2, -3])
+        self._widget.setMultiDetectorSingleFileVisible(
+            detectorMode in [-2, -3, -4]
+        )
 
     def getDetectorNamesToCapture(self):
         """ Returns a list of which detectors the user has selected to be captured. """
@@ -3451,7 +3703,116 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
         elif detectorMode == -3:  # A specific detector
             return self._widget.getSelectedSpecificDetectors()
-    
+        elif detectorMode == -4:  # Auto: the detectors that are acquiring
+            # Resolved once per recording: once the recording has leased its
+            # detectors, the leases no longer say what the user had running.
+            running = self.__dict__.get('_recordingOperationActive', False)
+            choice = self.__dict__.get('_autoDetectorChoice')
+            if running and choice is not None:
+                return list(choice[0])
+            choice = self._resolveAutoDetectors()
+            if running:
+                self._autoDetectorChoice = choice
+            return list(choice[0])
+
+    def _resolveAutoDetectors(self):
+        """ Auto detector mode: ``(names, rule)`` of the acquisition
+        detectors that deliver data, in the detectors manager's order.
+
+        In a scan recording (Scan once, Scan lapse) these are the detectors
+        the scan drives: the cameras its ``getNumCamTTL()`` gates with a
+        positive pulse count plus the scan-assembled ones (``isScanDriven``);
+        a detector that is live but not part of the scan is left out, and the
+        rule says so. When the scan source cannot say (no ``getNumCamTTL``, or
+        it is not known yet), or in any other mode, the rule is the first that
+        gives a detector: (1) those holding an acquisition lease, (2) those
+        ticked under "Acquire with", (3) the current detector. A scan that
+        drives no acquisition detector raises ValueError: its recording would
+        save free-running frames as scan positions. Otherwise never empty. """
+        manager = self._master.detectorsManager
+        available = list(manager.execOnAll(
+            lambda c: c.name, condition=lambda c: c.forAcquisition
+        ).values())
+
+        try:
+            leased = [n for n in available if manager.isDetectorLeased(n)]
+        except Exception:
+            leased = []
+
+        prefix = ''
+        if (
+            self.__dict__.get('_recordingOperationActive', False)
+            and self.__dict__.get('recMode')
+            in (RecMode.ScanOnce, RecMode.ScanLapse)
+        ):
+            driven, why = self._scanDrivenDetectors(available)
+            if driven is not None:
+                if not driven:
+                    raise ValueError(
+                        'Detector mode Auto found no detector driven by this '
+                        'scan: the scan gates no camera (getNumCamTTL() has no '
+                        'positive pulse count) and fills no scan-assembled '
+                        'detector, so there is nothing to save. Gate a camera '
+                        "in the scan's TTL cycle, choose the detector "
+                        'explicitly, or record in a non-scan mode.'
+                    )
+                rule = 'the scan drives them'
+                leftOut = [n for n in leased if n not in driven]
+                if leftOut:
+                    rule += (
+                        f'; left out (live, not part of the scan): '
+                        f'{", ".join(leftOut)}'
+                    )
+                return driven, rule
+            prefix = f'{why}; '
+
+        if leased:
+            return leased, prefix + 'they hold an acquisition lease'
+
+        try:
+            selected = set(manager.getSelectedDetectors())
+            ticked = [n for n in available if n in selected]
+        except Exception:
+            ticked = []
+        if ticked:
+            return ticked, (
+                prefix + 'live view is off; ticked under "Acquire with"'
+            )
+
+        return ([manager.getCurrentDetectorName()],
+                prefix + 'nothing acquiring or ticked; the current detector')
+
+    def _scanDrivenDetectors(self, available):
+        """ ``(names, why)``: which of ``available`` the scan of this recording
+        drives, in their order, or ``(None, why)`` when its source cannot say
+        (``why`` then names the reason). """
+        if self.__dict__.get('_awaitingScanSourceArm', False):
+            return None, 'the scan source is not known yet'
+        source = self.__dict__.get('_recordingScanSource')
+        if source is None and self.recMode == RecMode.ScanLapse:
+            source = self._scanSourceForFilenamePreview()
+        if source is None:
+            return None, 'the scan source is not known yet'
+        getter = getattr(source, 'getNumCamTTL', None)
+        if not callable(getter):
+            return None, 'the scan source cannot say which detectors it drives'
+        try:
+            pulses = dict(getter())
+            gated = {n for n, count in pulses.items() if int(count) > 0}
+        except Exception:
+            self.__logger.warning(
+                'Could not read getNumCamTTL() from the scan source.',
+                exc_info=True,
+            )
+            return None, 'the scan source could not say which detectors it drives'
+        manager = self._master.detectorsManager
+        assembled = set(manager.execOnAll(
+            lambda c: c.name,
+            condition=lambda c: c.forAcquisition
+            and bool(getattr(c, 'isScanDriven', False)),
+        ).values())
+        return [n for n in available if n in gated or n in assembled], ''
+
     def _scanFilenameSuffixFromSource(self, source):
         getter = getattr(source, 'getRecordingFilenameSuffix', None)
         if not callable(getter):
@@ -3590,14 +3951,19 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             elif self.recMode == RecMode.SpecTime:
                 self.setSharedAttr(_timeAttr, self._widget.getTimeToRec())
             elif self.recMode == RecMode.CameraLapse:
-                self.setSharedAttr(
-                    _framesAttr,
-                    self._widget.getTimelapseNumFrames(),
-                )
-                self.setSharedAttr(
-                    _freqAttr,
-                    self._widget.getSpecTimelapseFrameTime(),
-                )
+                request = self.__dict__.get('_seriesRequest')
+                if request is not None and request.kind == 'camera':
+                    self.setSharedAttr(_framesAttr, request.frames)
+                    self.setSharedAttr(_freqAttr, request.intervalSeconds)
+                else:
+                    self.setSharedAttr(
+                        _framesAttr,
+                        self._widget.getTimelapseNumFrames(),
+                    )
+                    self.setSharedAttr(
+                        _freqAttr,
+                        self._widget.getSpecTimelapseFrameTime(),
+                    )
             elif self.recMode == RecMode.ScanLapse:
                 request = self.__dict__.get('_seriesRequest')
                 if request is not None:
@@ -3611,10 +3977,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     interval_s = settings.interval_s
                 self.setSharedAttr(_lapseTimeAttr, timepoints)
                 self.setSharedAttr(_freqAttr, interval_s)
-
-    def sendScanFreq(self):
-        freq = self.getTimelapseFreq()
-        self._commChannel.sigSendScanFreq.emit(freq)
 
     def getTimelapseFreq(self):
         return self._scanSeriesSettingsSnapshot().interval_s
@@ -3722,17 +4084,21 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
         manager = self._master.recordingManager
         files: Dict[str, BytesIO] = {}    # memory recording name -> its bytes
+        filesLock = threading.Lock()
         ended = threading.Event()
         failure: List[str] = []
 
-        # PyQt queues a plain function to the thread that connected it, and a
-        # script thread's event loop is blocked by the script: these run when
-        # the wait below pumps that loop, as the script waiters do. The files
-        # are announced by the writer before the end is published (once the
-        # writer has drained and the scan has ended), so every file is in
-        # ``files`` by the time ``ended`` is set.
+        # These slots only record what arrived, so they run directly on the
+        # emitting thread. Queued to the caller's thread instead, they would
+        # never run on a plain Python thread (the REST server's, a workflow's):
+        # it has no Qt event loop to deliver them, and the wait would time out
+        # although the recording had ended. The files are announced by the
+        # writer before the end is published (once the writer has drained and
+        # the scan has ended), so every file is in ``files`` by the time
+        # ``ended`` is set.
         def onFile(name, file, _filePath, _savedToDisk):
-            files[str(name)] = file
+            with filesLock:
+                files[str(name)] = file
 
         def onEnded():
             ended.set()
@@ -3747,7 +4113,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             (self._commChannel.sigRecordingFailed, onFailed),
         )
         for signal, slot in connections:
-            signal.connect(slot)
+            try:
+                signal.connect(slot, QtCore.Qt.DirectConnection)
+            except TypeError:
+                signal.connect(slot)    # a signal stand-in without types
         previous = None
         try:
             previous, names = self._onControllerThread(
@@ -3756,7 +4125,6 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
             deadline = time.monotonic() + float(timeout)
             while True:
-                FrameworkUtils.processPendingEventsCurrThread()
                 if ended.is_set():
                     break
                 if time.monotonic() > deadline:
@@ -3776,23 +4144,32 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             else:
                 arrays = self._readMemoryRecordings(files.values(), names)
         finally:
-            for signal, slot in connections:
-                try:
-                    signal.disconnect(slot)
-                except (TypeError, RuntimeError):
-                    pass
-            if previous is not None:
-                if self.recording and not ended.is_set():
-                    # Timed out or cancelled: stop what is still running.
+            try:
+                if previous is not None:
+                    if self.recording and not ended.is_set():
+                        # Timed out or cancelled: stop what is still running,
+                        # and give it time to end, so the memory recording
+                        # its writer announces is known here and dropped
+                        # below instead of staying in RAM.
+                        self._onControllerThread(
+                            lambda: self._widget.setRecButtonChecked(False),
+                            timeout,
+                        )
+                        ended.wait(min(float(timeout), 30.0))
                     self._onControllerThread(
-                        lambda: self._widget.setRecButtonChecked(False), timeout
+                        lambda: self._restoreRecordingSettings(previous), timeout
                     )
+            finally:
+                for signal, slot in connections:
+                    try:
+                        signal.disconnect(slot)
+                    except (TypeError, RuntimeError):
+                        pass
+            with filesLock:
+                announced = dict(files)
+            if not keep and announced:
                 self._onControllerThread(
-                    lambda: self._restoreRecordingSettings(previous), timeout
-                )
-            if not keep and files:
-                self._onControllerThread(
-                    lambda: self._dropMemoryRecordings(files), timeout
+                    lambda: self._dropMemoryRecordings(announced), timeout
                 )
         if structured:
             return result
@@ -3820,6 +4197,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         widget = self._widget
         previous = {
             'saveMode': widget.getRecSaveMode(),
+            'saveFormat': widget.getSaveFormat(),
             'recMode': self.recMode,
             'numFrames': widget.getNumExpositions(),
             'detectorMode': widget.getDetectorMode(),
@@ -3834,6 +4212,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             if not names:
                 raise RuntimeError('No detector is selected to record')
             widget.setRecSaveMode(SaveMode.RAM.value)
+            # The recording is read back from HDF5, the one format a
+            # recording to memory can use, whatever the widget shows.
+            widget.setSaveFormatByName(SaveFormat.HDF5.name)
             setRecMode()
             widget.clearCustomFilename()      # named by the time, as any RAM recording
             widget.setRecButtonChecked(True)  # toggleREC: self.recording on success
@@ -3856,6 +4237,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
          }[previous['recMode']]()
         widget.setNumExpositions(previous['numFrames'])
         widget.setRecSaveMode(previous['saveMode'])
+        widget.setSaveFormatByName(SaveFormat(previous['saveFormat']).name)
         widget.setDetectorMode(previous['detectorMode'])
         widget.setSelectedSpecificDetectors(previous['detectors'])
         widget.setMultiDetectorSingleFile(previous['singleFile'])
@@ -3949,7 +4331,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def recordScanSeries(
         self, source, detectorNames, frames: int = 1, intervalSeconds: float = 0.0,
-        singleFile: bool = True,
+        singleFile: bool = True, *, externallyPaced: bool = False,
+        onEnded=None,
     ) -> ScanSeriesRecordingResult:
         """Record ``frames`` scans of ``source`` at a snapshotted cadence.
 
@@ -3972,6 +4355,14 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         not reopenable as one lapse file). A failure while arming
         or starting ends the attempt exactly as a REC press would, and its
         reason is returned.
+
+        ``externallyPaced`` makes Recording start each next point at once and
+        leaves the wait to the installed positioning provider (see
+        :meth:`setPositioningProvider`), while the metadata still reports
+        ``intervalSeconds``. Without that gate the points would run back to
+        back, so it is refused unless a provider is installed. ``onEnded`` is
+        called once as ``onEnded(failed, message)`` when an accepted series
+        has ended; a refused one never calls it.
         """
         def refuse(reason):
             return ScanSeriesRecordingResult(False, reason)
@@ -4026,6 +4417,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 f'Saving {frames} frames in one file needs HDF5 or Zarr; '
                 'select separate files or change the Recording format.'
             )
+        if externallyPaced and not self._hasPositioningProvider():
+            return refuse(_EXTERNALLY_PACED_NEEDS_PROVIDER)
 
         self._seriesRequest = _ScanSeriesRequest(
             source=source,
@@ -4034,6 +4427,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             intervalSeconds=intervalSeconds,
             singleFile=singleFile,
             previousMode=self.recMode,
+            externallyPaced=bool(externallyPaced),
+            owner=source,
         )
         self._publishScanSeriesActivity(source, True)
         self.recMode = RecMode.ScanOnce if frames == 1 else RecMode.ScanLapse
@@ -4050,23 +4445,248 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._lastRecordingFailure = self._lastRecordingFailure or str(error)
 
         if self.recording and not self.__dict__.get('_recordingFailedCurrent', False):
+            # Stored only now that the series is accepted, so a refusal can
+            # never also report an end.
+            self._seriesOnEnded = onEnded
             return ScanSeriesRecordingResult(True)
         reason = self._lastRecordingFailure or 'The recording did not start.'
         if not self.recording:
             # A refusal that ended before the operation opened leaves nothing
             # for the terminal reset to clear.
-            RecordingController._endScanSeriesRequest(self)
+            RecordingController._endScanSeriesRequest(self, notify=False)
         return refuse(reason)
 
-    def _endScanSeriesRequest(self) -> None:
-        """Forget a panel-requested recording; restore the user's mode."""
+    def _hasPositioningProvider(self) -> bool:
+        return self.__dict__.get('_positioningProvider') is not None
+
+    def recordCameraSeries(
+        self, detectorNames, timepoints: int, intervalSeconds: float = 0.0,
+        singleFile: bool = True, *, framesPerPoint: int = 1,
+        externallyPaced: bool = False, owner=None, onEnded=None,
+    ) -> ScanSeriesRecordingResult:
+        """Record ``timepoints`` camera-lapse points of the caller's detectors.
+
+        The camera twin of :meth:`recordScanSeries`, for a caller such as the
+        Timelapse module: it runs the ordinary camera-lapse transaction by
+        pressing REC, for the caller's detectors, and answers synchronously.
+        Every point is ``framesPerPoint`` frames. The Recording widget's mode,
+        detector selection and lapse settings are left as the user set them,
+        and no scan-series activity is published (nothing is scanned). Folder,
+        file name and save format are the Recording panel's. Runs on the GUI
+        thread, like :meth:`recordScanSeries`; not an API export because
+        ``onEnded`` is a callable.
+
+        ``intervalSeconds`` is the delay between point starts. With
+        ``externallyPaced`` Recording starts each next point at once and the
+        installed positioning provider (:meth:`setPositioningProvider`) holds
+        it until it is due, while the metadata still reports
+        ``intervalSeconds``; without that gate the points would run back to
+        back, so it is refused unless a provider is installed.
+
+        ``owner`` is who may stop the series with :meth:`stopSeries`.
+        ``onEnded(failed, message)`` is called once when an accepted series
+        has ended (``failed`` False and an empty message for a completed or
+        operator-stopped one); a refused series never calls it.
+
+        Refused, with the reason and nothing changed, for a bad number, no
+        detector, a recording running, finalizing or armed, an acquisition
+        owned by a scan widget, a grouped TIFF lapse, a scan-driven or
+        externally triggered detector, or ``framesPerPoint`` below 1.
+        """
+        def refuse(reason):
+            return ScanSeriesRecordingResult(False, reason)
+
+        def whole(value, what, minimum):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                number = float('nan')
+            if not np.isfinite(number) or not number.is_integer():
+                return None, (
+                    f'The number of {what} must be a whole number, '
+                    f'not {value!r}.'
+                )
+            number = int(number)
+            if number < minimum:
+                return None, (
+                    f'The number of {what} must be at least {minimum}, '
+                    f'not {number}.'
+                )
+            return number, None
+
+        timepoints, problem = whole(timepoints, 'timepoints', 1)
+        if problem:
+            return refuse(problem)
+        framesPerPoint, problem = whole(framesPerPoint, 'frames per point', 1)
+        if problem:
+            return refuse(problem)
+        try:
+            intervalSeconds = float(intervalSeconds)
+        except (TypeError, ValueError):
+            intervalSeconds = float('nan')
+        if not np.isfinite(intervalSeconds) or intervalSeconds < 0:
+            return refuse(
+                'The interval must be a finite number >= 0, '
+                f'not {intervalSeconds!r}.'
+            )
+        names = tuple(str(name) for name in (detectorNames or ()))
+        if not names:
+            return refuse('Choose at least one detector to save.')
+        if self._recordingAcquisitionOwner() is not None:
+            return refuse(
+                'Recording acquisition is currently configured by another '
+                'scan widget.'
+            )
+        if (
+            self.__dict__.get('_seriesRequest') is not None
+            or self.recording
+            or self.__dict__.get('_awaitingScanSourceArm', False)
+            or self._widget.isRecButtonChecked()
+        ):
+            return refuse(
+                'A recording is already running or being finalized; wait for '
+                'it to end.'
+            )
+        singleFile = bool(singleFile)
+        if externallyPaced and not self._hasPositioningProvider():
+            return refuse(_EXTERNALLY_PACED_NEEDS_PROVIDER)
+        try:
+            self._validateCameraLapse(
+                names, timepoints, intervalSeconds,
+                SaveFormat(self._widget.getSaveFormat()), singleFile,
+            )
+        except Exception as error:
+            return refuse(str(error))
+
+        self._seriesRequest = _ScanSeriesRequest(
+            source=None,
+            detectorNames=names,
+            frames=timepoints,
+            intervalSeconds=intervalSeconds,
+            singleFile=singleFile,
+            previousMode=self.recMode,
+            kind='camera',
+            framesPerPoint=framesPerPoint,
+            externallyPaced=bool(externallyPaced),
+            owner=owner,
+        )
+        # Even one timepoint is a camera lapse, so that its frames-per-point
+        # and gate apply; no scan-series activity is published.
+        self.recMode = RecMode.CameraLapse
+        self._lastRecordingFailure = ''
+        try:
+            self._widget.setRecButtonChecked(True)
+        except Exception as error:
+            self.__logger.error(
+                'Starting the requested camera series failed', exc_info=True
+            )
+            self._lastRecordingFailure = (
+                self._lastRecordingFailure or str(error)
+            )
+
+        if (
+            self.recording
+            and not self.__dict__.get('_recordingFailedCurrent', False)
+        ):
+            self._seriesOnEnded = onEnded
+            return ScanSeriesRecordingResult(True)
+        reason = self._lastRecordingFailure or 'The recording did not start.'
+        if not self.recording:
+            RecordingController._endScanSeriesRequest(self, notify=False)
+        return refuse(reason)
+
+    def _endScanSeriesRequest(
+        self, *, failed=None, message=None, notify: bool = True,
+    ) -> None:
+        """Forget a panel-requested recording; restore the user's mode.
+
+        Tells the series' ``onEnded`` callback, once, how it ended: by default
+        with the outcome recordingCycleEnded captured before it cleared its
+        failure flags (``_seriesEndOutcome``), or with ``failed``/``message``
+        when a caller passes them.
+        """
         request = self.__dict__.get('_seriesRequest')
+        outcome = self.__dict__.get('_seriesEndOutcome') or (False, '')
+        self._seriesEndOutcome = None
         if request is None:
             return
+        if failed is None:
+            failed = outcome[0]
+        if message is None:
+            message = outcome[1]
         self._seriesRequest = None
         self.recMode = request.previousMode
-        self._publishScanSeriesActivity(request.source, False)
+        if getattr(request, 'kind', 'scan') == 'scan':
+            self._publishScanSeriesActivity(request.source, False)
         self._refreshScanFilenameSuffixPreview()
+        onEnded = self.__dict__.get('_seriesOnEnded')
+        self._seriesOnEnded = None
+        if notify and callable(onEnded):
+            try:
+                onEnded(bool(failed), str(message or ''))
+            except Exception:
+                self.__logger.error(
+                    'The series end callback failed', exc_info=True
+                )
+
+    def getActiveSeriesInfo(self):
+        """What a UI needs about the running series, or None when idle."""
+        request = self.__dict__.get('_seriesRequest')
+        if request is None:
+            return None
+        return {
+            'kind': request.kind,
+            'timepoints': int(request.frames),
+            'current': max(0, int(self.__dict__.get('lapseCurrent', -1))),
+            'externallyPaced': bool(request.externallyPaced),
+        }
+
+    def stopSeries(self, owner) -> bool:
+        """Gracefully stop the series ``owner`` started; False if it owns none.
+
+        A point being recorded is never aborted: it finishes, and the series
+        then ends instead of starting the next. Between points the series ends
+        now.
+        """
+        request = self.__dict__.get('_seriesRequest')
+        if request is None:
+            return False
+        if request.kind == 'scan':
+            return self.stopScanSeries(request.source) if (
+                owner is request.owner or owner is request.source
+            ) else False
+        if owner is not request.owner:
+            return False
+        if self.__dict__.get('stopRequested', False):
+            return True
+        self.stopRequested = True
+        timer = self.__dict__.get('timer')
+        # A single-shot retry timer that already fired stays referenced while
+        # its point runs, so "a timer exists" does not mean "between points";
+        # only a timer still counting down does.
+        timerPending = False
+        if timer is not None:
+            try:
+                timerPending = bool(timer.isActive())
+            except Exception:
+                timerPending = False
+        if timerPending:
+            # Waiting between points (cadence or gate retry): end it now
+            # through the ordinary terminal.
+            self.timer = None
+            try:
+                timer.stop()
+            except Exception:
+                self.__logger.error(
+                    'Could not cancel the camera-series timer',
+                    exc_info=True,
+                )
+            self._pendingPositioning = None
+            self._recordingCycleTerminalHandled = False
+            self.recordingCycleEnded()
+        # Otherwise a point is active: it finishes and recordingCycleEnded
+        # sees stopRequested.
+        return True
 
     def stopScanSeries(self, source) -> bool:
         """Gracefully stop a panel-requested timelapse owned by ``source``.
@@ -4306,7 +4926,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def setDetectorToRecord(self, detectorName: Union[List[str], str, int],
                             multiDetectorSingleFile: bool = False) -> None:
         """ Sets which detectors to record. One can also pass -1 as the
-        argument to record the current detector, or -2 to record all detectors.
+        argument to record the current detector, -2 to record all detectors, or
+        -4 for Auto: in a scan recording (Scan once, Scan lapse) the
+        detectors the scan drives; otherwise only the detectors that are
+        acquiring (holding an acquisition lease, else those ticked under
+        "Acquire with", else the current detector).
         """
         if isinstance(detectorName, int):
             self._widget.setDetectorMode(detectorName)

@@ -30,6 +30,7 @@ import time
 
 from qtpy import QtCore
 
+from imswitch.imcommon.model.state_contracts import RestoreWarning
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable, resolve_scan_info
 from imswitch.imcontrol.model.stop_coordinator import GRACEFUL as STOP_GRACEFUL
 from imswitch.imcontrol.model.stop_coordinator import stop_coordinator_of
@@ -413,7 +414,8 @@ class ScanCloakController:
             self._enterPage(before)
         note = self.__dict__.pop('_cloakNote', None)
         if note:
-            warnings.append(note)
+            # The scan was taken; it is only shown on another page.
+            warnings.append(RestoreWarning(note, critical=False))
         if applied:
             extras = self.cloakExtrasFromState(state)
             if extras:

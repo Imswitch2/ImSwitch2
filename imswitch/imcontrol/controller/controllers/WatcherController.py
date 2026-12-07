@@ -1,6 +1,7 @@
 from ..basecontrollers import ImConWidgetController
 from imswitch.imcommon.view.guitools.FileWatcher import FileWatcher
 import os
+from imswitch.imcommon.model import initLogger
 from time import perf_counter
 
 
@@ -9,9 +10,10 @@ class WatcherController(ImConWidgetController):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._logger = initLogger(self)
         self.t0 = None
         self._widget.sigWatchChanged.connect(self.toggleWatch)
-        self._commChannel.sigScriptExecutionFinished.connect(self.executionFinished)
+        self._commChannel.sigScriptRunEnded.connect(self.executionFinished)
         self.execution = False
         self.toExecute = []
         self.current = []
@@ -45,8 +47,16 @@ class WatcherController(ImConWidgetController):
             self._commChannel.runScript(text)
             self.execution = True
 
-    def executionFinished(self):
+    def executionFinished(self, succeeded=True):
+        if not self.execution:
+            return  # A script this watcher did not start (editor run) ended
         self.execution = False
+        if not succeeded:
+            # A cancelled or failed experiment stays in the folder, unlogged,
+            # and the rest of the queue waits instead of running unattended.
+            self._logger.warning(f'Script {self.current} did not complete; '
+                                 'it was left in the watch folder.')
+            return
         diff = perf_counter() - self.t0
         self.watcher.addToLog(self.current, [str(self.t0), str(diff)])
         os.remove(self.current)

@@ -26,7 +26,7 @@ from .MasterController import MasterController
 from .PickSetupController import PickSetupController
 from .SetupModeController import SetupModeController
 from .SmartMicroscopyModeService import SmartMicroscopyModeService
-from .ShortcutManager import ShortcutManager
+from imswitch.imcommon.controller.ShortcutManager import ShortcutManager
 from .basecontrollers import ImConWidgetControllerFactory
 from .runtime_panels import PanelService, reportStartupProblems
 
@@ -673,8 +673,12 @@ class ImConMainController(MainController):
 
         from imswitch.imcontrol.model.Options import MemoryOptions
         try:
-            memory = MemoryOptions(**{field: int(value) for field, value in values.items()})
             options, _ = configfiletools.loadOptions()
+            # A limit the dialog does not show (memoryRecordingMB) keeps what
+            # the file holds.
+            memory = dataclasses.replace(
+                getattr(options, 'memory', None) or MemoryOptions(),
+                **{field: int(value) for field, value in values.items()})
             configfiletools.saveOptions(dataclasses.replace(options, memory=memory))
         except Exception as e:
             self.__logger.error(f'Could not save the memory limits: {e}', exc_info=True)
@@ -949,7 +953,7 @@ class ImConMainController(MainController):
         # Compute default jog key sequences via the shared, unit-tested pure
         # function (shortcutModifier alias expansion + legacy first-come).
         from imswitch.imcommon.model import ShortcutScope
-        from imswitch.imcontrol.controller.ShortcutManager import computePositionerJogDefaults
+        from imswitch.imcommon.controller.ShortcutManager import computePositionerJogDefaults
 
         visiblePositioners = {}
         for positionerName, positionerInfo in self.__setupInfo.positioners.items():

@@ -168,7 +168,7 @@ scan driven by ``NidaqManager``.
    * - ``mockSample``
      - object or null
      - ``None``
-     - Simulation only: image a synthetic sample (cells and beads) instead of uniform noise. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "seed": 0}`` names the scanners whose waveforms move the beam across the sample's x and y, each with its positioner's ``conversionFactor``. The mean count is ``mockPhotonCountMean`` times the brightness under the beam. An axis the scan does not sweep reads as 0 µm.
+     - Simulation only: image a virtual sample instead of uniform noise. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "seed": 0}`` names the scanners whose waveforms move the beam across the sample's x and y, each with its positioner's ``conversionFactor``. The mean count is ``mockPhotonCountMean`` times the brightness under the beam. An axis the scan does not sweep reads as 0 µm. Optional: ``preset`` (``cells``, ``filaments``, ``beads``, ``resolution``), ``psfFwhmUm``, ``zAxis``/``focusUm``/``rayleighRangeUm`` (defocus), ``excitation`` (lasers whose TTL or on/off state and power light the sample), ``saturationPower``/``scatterBackground`` (how the fluorophores and background answer the power), ``bleachHalfLifeS`` and ``darkCountRate``; see :doc:`../mock-infrastructure`.
 
 **Low-level dependencies**
 
@@ -258,10 +258,14 @@ is the only camera this manager can construct.
 `AVManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/detectors/AVManager.py>`_
 
 
+.. _hamamatsu-manager:
+
 HamamatsuManager
 ================
 
-Hamamatsu sCMOS cameras driven through the DCAM API.
+Hamamatsu sCMOS cameras driven through the DCAM API.  The Settings widget
+gets an **Advanced** tab with editable DCAM properties, described under
+:ref:`Advanced Properties tab <advanced-properties-tab>`.
 
 **Setup JSON**
 
@@ -304,12 +308,15 @@ Hamamatsu sCMOS cameras driven through the DCAM API.
      - Dictionary of DCAM API property name → value pairs applied via ``setPropertyValue`` at startup.
    * - ``mockSample``
      - object or null
-     - Simulation only (mock camera on a simulated NI-DAQ): the frames show the synthetic sample (cells and beads) under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Without it the mock frames are uniform noise.
+     - Simulation only (mock camera on a simulated NI-DAQ): the frames show the virtual sample under a square MoNaLISA foci lattice fixed on the camera, the sample moved by the stage position the scan waveforms give at each camera trigger. ``{"axes": {"<x device>": <µm per V>, "<y device>": <µm per V>}, "latticePeriodUm": 0.72, "seed": 0}``; each axis carries its positioner's ``conversionFactor``. Optional: the point-scan keys (``preset``, ``zAxis``, ``bleachHalfLifeS``), ``excitation`` (readout lasers, with ``saturationPower``/``scatterBackground``), ``switching`` (ON/OFF lasers, RESOLFT), ``excitationFwhmUm``, ``spotSigmaUm``, ``peakCounts``, ``offsetCounts`` and ``readNoiseCounts``; see :doc:`../mock-infrastructure`. Without it the mock frames are uniform noise.
+   * - ``mockRandomSeed``
+     - int or null
+     - Simulation only: seed of the ``mockSample`` frames' camera noise, for reproducible mock recordings.  ``None`` draws fresh noise every run.
 
 ``hamamatsu`` is **required**, along with at least one nonempty selector:
 ``cameraListIndex``, ``cameraModel`` or ``cameraSerialNumber``.
 The index can be omitted or left blank for identity-only selection;
-``mockSample`` defaults to ``null``.
+``mockSample`` and ``mockRandomSeed`` default to ``null``.
 Both identity fields default to an empty string (disabled). At startup and
 reconnect, ImSwitch reads the current DCAM inventory before opening the camera.
 If one or both identity fields are set, it requires a unique match of all
@@ -484,6 +491,10 @@ card.  Image is built during a scan driven by ``NidaqManager``.
      - int or null
      - ``None``
      - Seed of the mock source's random generator, for reproducible mock scans.  Also read as ``mock_random_seed``.
+   * - ``mockSample``
+     - object or null
+     - ``None``
+     - Simulation only: the voltage also follows the virtual sample under the beam, as for ``APDManager`` (same keys, see :doc:`../mock-infrastructure`): ``photonsPerSample`` photons per detector sample at brightness 1 (default ``20``), Poisson-distributed, each adding ``signalVolts / photonsPerSample`` volts (``signalVolts`` default ``1.0``) on top of the noise above.
 
 **Low-level dependencies**
 
@@ -642,17 +653,30 @@ substitutes ``MockCameraTIS`` from
 SwabianTimeTaggerManager
 ========================
 
-Swabian Instruments TimeTagger for FLIM (fluorescence-lifetime imaging).
-Fits a lifetime per pixel from TCSPC histograms during an NI-DAQ-driven
-scan.
+One detector on a Swabian Instruments Time Tagger card: the pulses of one
+card input, imaged pixel by pixel during an NI-DAQ-driven scan. Its
+``measurement`` says what it makes of them:
+
+* ``flim`` (default) -- TCSPC against a laser sync, a ``Flim`` histogram
+  cube per frame and a lifetime fitted per pixel (the image);
+* ``counting`` -- photons per pixel, with no laser sync and no fit (a
+  ``CountBetweenMarkers`` between the scan's pixel markers); the image is
+  the counts. It has no time axis, so no time-resolved products, and the
+  Lifetime widget does not offer it.
 
 The card itself is described once, in the setup's top-level ``timeTagger``
-block (see :doc:`../setupinfo-reference`): which input carries the photons,
-the laser sync and the scan's line clock, with their trigger levels, edge
+block (see :doc:`../setupinfo-reference`): its inputs -- detectors, laser
+sync, the scan's line and frame clocks -- with their trigger levels, edge
 signs, dead times and delays. The block is loaded into one shared
-``TimeTaggerManager`` that this detector, any second time-resolved detector
-and the scripting facade all use. The detector only names the *roles* it
-reads.
+``TimeTaggerManager`` that every detector on the card and the scripting
+facade use. A detector only names the inputs it reads, by name or by role.
+**Several detectors on one card** each name their own ``photon_input``:
+they share the sync (when FLIM), the scan clocks, one pair of pixel markers
+and one measurement lifecycle per scan (the card's *scan session*: the card
+is held until the last of them has drained its final frame), and each has
+its own measurement, worker, image, final-frame acknowledgement and
+recording. :doc:`../timetagger/index` has the details and two shipped mock
+setups (two counting APDs; two-colour FLIM).
 
 **Setup JSON**
 
@@ -684,12 +708,20 @@ reads.
         }
     }
 
-A setup **without** a ``timeTagger`` block still works: the detector then
-builds a private card manager from the legacy ``click_channel`` /
-``start_channel`` / ``line_channel`` and ``*_trigger`` properties listed at
-the end of the table, and logs, once at startup, the equivalent block to
-move them into. Put the card in the block as soon as a script or a second
-consumer needs it.
+A setup **without** a ``timeTagger`` block has no card. The detector still
+starts, so the rest of ImControl does, but every scan with it is refused,
+and the startup log prints the block to add. The detector-level
+``click_channel`` / ``start_channel`` / ``line_channel`` / ``*_trigger`` /
+``trigger_levels`` properties that described the card before the block
+existed are retired: they are not read, except that the printed block is
+built from them when a detector still has them. Remove them once the block
+is in; with the block present, a warning names any that are left.
+
+A value that is blank, unreadable or out of range (``"n_bins": ""``,
+``"binwidth_ps": "fast"``, ``"laser_rep_rate_mhz": 0``) is dropped with a
+warning naming it and takes its default, and a role the card does not have
+falls back to the default role: a slip in the setup file never stops
+ImControl.
 
 **managerProperties**
 
@@ -701,14 +733,18 @@ consumer needs it.
      - Type
      - Default
      - Meaning
-   * - ``click_role``
+   * - ``measurement``
+     - str
+     - ``"flim"``
+     - ``"flim"`` or ``"counting"`` (see above). Shown as a read-only parameter.
+   * - ``photon_input``
      - str
      - ``"photons"``
-     - Role on the ``timeTagger`` block whose input receives the photon clicks. The resolved channel shows as the read-only ``click_channel`` parameter.
+     - The input this detector images: an input name of the ``timeTagger`` block's ``inputs`` map, or a role. ``click_role`` is its older spelling (``photon_input`` wins when both are given). On a card with several detector inputs it must be given (the ``photons`` role is then ambiguous; the error lists the inputs). Two FLIM detectors on one input are refused at startup, naming both; a counting detector may share any detector's input. The resolved input shows as the read-only ``click_role`` parameter, its channel as ``click_channel``, and its dead time and delay as ``click_deadtime_ps`` / ``click_delay_ps``: every recording stores these per detector, so a file says which card input it came from and how that input was conditioned.
    * - ``start_role``
      - str
      - ``"laser_sync"``
-     - Role whose input receives the TCSPC start (laser sync).
+     - Input or role that receives the TCSPC start (laser sync). FLIM only; a FLIM detector on a card without a sync is refused at startup (use ``measurement: "counting"``).
    * - ``line_role``
      - str
      - ``"line_clock"``
@@ -753,38 +789,12 @@ consumer needs it.
      - bool
      - ``true``
      - Whether the detector takes part in scans; also a runtime parameter (``'True'`` / ``'False'``). Off, the manager is constructed but ``initiateScan`` is a no-op, so another detector images while the card is not held and a calibration can run during the scan (tutorials 07 to 09).
-   * - ``click_channel``
-     - int
-     - legacy, **required** without a ``timeTagger`` block
-     - The photon input, read only when the setup has no ``timeTagger`` block (a negative number selects the falling edge). With the block it is ignored, with a log line naming it.
-   * - ``start_channel``
-     - int
-     - legacy, **required** without a ``timeTagger`` block
-     - The laser-sync input, read only without a ``timeTagger`` block.
-   * - ``line_channel``
-     - int
-     - legacy, **required** without a ``timeTagger`` block
-     - The line-clock input, read only without a ``timeTagger`` block.
-   * - ``click_trigger``
-     - float
-     - legacy, ``trigger_levels[str(click_channel)]`` or ``0.5``
-     - Trigger threshold in volts for the photon input, read only without a ``timeTagger`` block.
-   * - ``start_trigger``
-     - float
-     - legacy, ``trigger_levels[str(start_channel)]`` or ``0.5``
-     - Trigger threshold in volts for the laser-sync input, read only without a ``timeTagger`` block.
-   * - ``line_trigger``
-     - float
-     - legacy, ``trigger_levels[str(line_channel)]`` or ``0.5``
-     - Trigger threshold in volts for the line-clock input, read only without a ``timeTagger`` block.
-   * - ``trigger_levels``
-     - dict
-     - legacy, ``{}``
-     - Dict mapping channel-number-as-string to trigger threshold in volts, seeding the three ``*_trigger`` defaults. Read only without a ``timeTagger`` block.
 
-The three ``*_trigger`` detector *parameters* exist with either
-configuration: they show the card's current trigger levels for the chosen
-roles and write a new value through to the card. A write is refused, with a
+The three ``*_trigger`` detector *parameters* show the card's current
+trigger levels for the chosen inputs and write a new value through to the
+card (a detector's ``click_trigger`` is its own input's level;
+``start_trigger`` is the shared sync's, so it changes the sync for every
+detector on the card). A write is refused, with a
 log line, while a scan holds the card, and the parameter then shows the
 card's real value again.
 
@@ -828,9 +838,8 @@ not closed within a grace period after scan-done is read as it stands,
 with ``frame_closed_by_card: false`` in the metadata and a warning naming
 the likely cause (a missing marker, or the frame edge arriving after
 pixel 0); tutorial 08 checks this. Scans with more than one linestep are
-refused until the TTL designer emits one line edge per linestep (ROADMAP
-M9): the clock carries only ``Ny`` edges today, so the markers would stop
-after the first step.
+refused until the FLIM image has a line-step axis: the line clock already
+fires once per line step, so each step would be taken as an image line.
 
 **Lifetime fitting**
 

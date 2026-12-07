@@ -1837,7 +1837,9 @@ class SetupModesController(ImConWidgetController):
             )
 
         options = configfiletools.loadOptions()[0]
-        configfiletools.saveSetupInfo(options, self._setupInfo)
+        configfiletools.saveSetupInfo(options, self._setupInfo, sections=[
+            'smartMicroscopyModes', 'smartMicroscopyModePolicies',
+            'smartMicroscopyModeSwitchingEnabled'])
 
     def _normalizeSmartModeRoleConfig(self, modes):
         return normalize_smart_mode_role_config(modes)

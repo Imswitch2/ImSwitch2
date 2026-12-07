@@ -1,9 +1,14 @@
 import os
 
 from imswitch.imcommon.model import dirtools
-from imswitch.imscripting.model import ScriptExecutor, ScriptStore, ScriptEntry, cellAt
+from imswitch.imscripting.model import (
+    ScriptExecutor, ScriptRunResult, ScriptRunStatus, ScriptStore, ScriptEntry, cellAt,
+)
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
+from imswitch.imscripting.model.ScriptStore import editorText
+from imswitch.imscripting.model.scriptnames import completionTree, highlightNames
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model.sourcetext import normalizeNewlines
 from imswitch.imscripting.view import guitools
 from .basecontrollers import ImScrWidgetController
 
@@ -33,6 +38,8 @@ class EditorController(ImScrWidgetController):
         self._commChannel.sigSaveFile.connect(self.saveFile)
         self._commChannel.sigSaveAsFile.connect(self.saveAsFile)
         self._commChannel.sigRunScript.connect(self.runScript)
+        self._moduleCommChannel.sigRunScriptFile.connect(self.runScriptFile)
+        self._moduleCommChannel.sigStopScriptRun.connect(self.stopScriptRun)
 
         # Connect EditorView signals
         self._widget.sigRunAllClicked.connect(self.runCurrentCode)
@@ -42,6 +49,12 @@ class EditorController(ImScrWidgetController):
         self._widget.sigStopClicked.connect(self.stopExecution)
         self._widget.sigTextChanged.connect(self.textChanged)
         self._widget.sigInstanceCloseClicked.connect(self.instanceCloseClicked)
+
+        # The names a script can use, coloured in the editor: read from the
+        # scope itself, so they match what this setup's API offers.
+        self._widget.setHighlightedNames(highlightNames(self._scriptScope))
+        self._widget.setCompletions(completionTree(self._scriptScope))
+        self._commChannel.sigInsertCode.connect(self.insertCode)
 
         # Basic setup
         self.newFile()
@@ -98,13 +111,31 @@ class EditorController(ImScrWidgetController):
         scriptEntry = ScriptEntry.loadFromFile(scriptPath)
         instance = self._widget.addEditor(os.path.basename(scriptPath))
 
+        code, notice = editorText(scriptEntry.code, os.path.basename(scriptPath))
         self.loadingFile = True
         try:
-            instance.setText(scriptEntry.code)
+            instance.setText(code)
         finally:
             self.loadingFile = False
 
         self.scriptStore[instance.getID()] = scriptEntry
+        if code != normalizeNewlines(scriptEntry.code):
+            # Only the tab conversion counts as an edit; line ends are
+            # written as \n on the next save anyway.
+            scriptEntry.unsaved = True
+            self._widget.setEditorName(instance.getID(), f'{self.getScriptName(instance.getID())}*')
+        if notice:
+            self.__logger.warning(notice)
+            self._commChannel.sigOutputAppended.emit(notice + '\n')
+
+    def insertCode(self, code):
+        """ Inserts code (from the API browser) into the current editor at
+        the cursor, at the indentation of the cursor's line. """
+        instance = self._widget.getCurrentInstance()
+        if instance is None:
+            self.newFile()
+            instance = self._widget.getCurrentInstance()
+        instance.insertCode(code)
 
     def saveFile(self):
         """ Saves the current file. If it's not already saved to a file, the
@@ -196,7 +227,11 @@ class EditorController(ImScrWidgetController):
             return
 
         if self.scriptExecutor.isStopping():
-            return  # Already stopping; the watchdog escalates by itself
+            # Already stopping; the watchdog escalates by itself. A run queued
+            # behind it is still dropped, so Stop is never ignored.
+            if self.scriptExecutor.hasPendingRun():
+                self.scriptExecutor.cancel()
+            return
 
         if not guitools.askYesNoQuestion(self._widget,
                                          'Stop execution?',
@@ -208,6 +243,7 @@ class EditorController(ImScrWidgetController):
 
     def _onExecutionStarted(self, result):
         self._widget.setRunning(True)
+        self._moduleCommChannel.sigScriptRunStarted.emit(result)
 
     def _onExecutionFinished(self, result):
         self._widget.setStopping(False)
@@ -215,6 +251,10 @@ class EditorController(ImScrWidgetController):
         # The module-level signal carries no payload (the old signal-to-signal
         # connection dropped the result silently).
         self._moduleCommChannel.sigExecutionFinished.emit()
+        self._moduleCommChannel.sigScriptRunEnded.emit(
+            result.status == ScriptRunStatus.SUCCEEDED
+        )
+        self._moduleCommChannel.sigScriptRunFinished.emit(result)
 
     def closeEvent(self):
         """ Module close: stop a running script with a bound. The application
@@ -257,6 +297,45 @@ class EditorController(ImScrWidgetController):
     def runScript(self, code):
         """Execute script code from external/remote source without a known file path."""
         self.scriptExecutor.execute(None, code)
+
+    def runScriptFile(self, scriptPath, inputs, requestId):
+        """ Runs the script file at scriptPath with the given scriptInput()
+        values, for a caller in another module (the ScriptRunner widget).
+        While another script runs the request is refused, reported as a
+        failed run that never started: unlike the editor's Run button there
+        is nobody to ask whether the running script may be stopped. """
+        # getCurrentResult(): isExecuting() only turns true once the script
+        # thread has picked the run up.
+        if self.scriptExecutor.isExecuting() or self.scriptExecutor.getCurrentResult():
+            self._refuseRun(scriptPath, inputs, requestId,
+                            'Another script is running; stop it first.')
+            return
+        try:
+            code = ScriptEntry.loadFromFile(scriptPath).code
+        except OSError as e:
+            self._refuseRun(scriptPath, inputs, requestId,
+                            f'Could not read {scriptPath}: {e}')
+            return
+
+        self._commChannel.sigExecutionStarted.emit()
+        self.scriptExecutor.execute(scriptPath, code, inputs=inputs, requestId=requestId)
+
+    def stopScriptRun(self, requestId):
+        """ Stops the running script if it was started with requestId. No
+        confirmation: whoever started it asked to stop it. """
+        result = self.scriptExecutor.getCurrentResult()
+        if result is None or result.request_id != requestId:
+            return
+        if self.scriptExecutor.isStopping():
+            return
+        self.scriptExecutor.cancel()
+        self._widget.setStopping(True)
+
+    def _refuseRun(self, scriptPath, inputs, requestId, reason):
+        self.__logger.warning(reason)
+        result = ScriptRunResult(script_path=scriptPath, inputs=inputs, request_id=requestId)
+        result.mark_failed(reason)
+        self._moduleCommChannel.sigScriptRunFinished.emit(result)
 
 _untitledFileName = '(untitled)'
 _scriptsFolderPath = os.path.join(dirtools.UserFileDirs.Root, 'scripts')

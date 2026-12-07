@@ -28,7 +28,9 @@ from imswitch.imcontrol.model.managers._scan_execution import (
 from imswitch.imcontrol.controller.WorkflowServices import (
     ScanRequestCompletion,
 )
-from imswitch.imcontrol.model.state_contracts import ComponentStateApplyMode
+from imswitch.imcommon.model.state_contracts import (
+    ComponentStateApplyMode, RestoreWarning, isCriticalRestoreWarning,
+)
 from imswitch.imcontrol.model.stop_coordinator import (
     AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
     request_common_stop, start_refusal, stop_coordinator_of,
@@ -38,12 +40,24 @@ from .setup_mode_bindings import bindingCaptureOptions
 from . import scan_setup_groups as scanGroups
 from .setup_mode_apply_refusal import ComponentStateRefusal
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcontrol.model.setup_patch import writeTextAtomically
 from imswitch.imcommon.model.gui_diagnostics import timedStep
 
-# ``ComponentStateApplyMode`` is re-exported above (defined in model.state_contracts)
-# so existing ``from ..basecontrollers import ComponentStateApplyMode`` imports keep
-# working while the canonical definition lives in the model layer.
+# ``ComponentStateApplyMode`` is re-exported above (defined in
+# imcommon.model.state_contracts) so ``from ..basecontrollers import
+# ComponentStateApplyMode`` imports keep working.
 
+
+
+def _plainNumber(value):
+    """``json.dumps`` default: numpy numbers and arrays in a scan's state
+    are written as plain numbers and lists."""
+    import numpy as np
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
 
 
 def scan_engine_of(master):
@@ -696,8 +710,8 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         # See _armRepeatScan for why the re-arm is deferred.
         self._repeatPending = False
         # Run-level ownership deliberately outlives each NI-DAQ iteration. It
-        # spans repeat gaps, non-final sequence parts and MoNaLISA axial
-        # follow-ups, and is released exactly once with sigScanEnded.
+        # spans repeat gaps and non-final sequence parts
+        # and is released exactly once with sigScanEnded.
         self._scanRunToken = None
         self._scanRunStartingPublished = False
         self._scanStopRequested = False
@@ -761,7 +775,6 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         self._commChannel.sigAbortScan.connect(self.abortScan)
         self._commChannel.sharedAttrs.sigAttributeSet.connect(self.attrChanged)
         self._commChannel.sigToggleBlockScanWidget.connect(lambda block: self.toggleBlockWidget(block))
-        self._commChannel.sigRequestScanParameters.connect(self.sendScanParameters)
         self._commChannel.sigSetAxisCenters.connect(lambda devices, centers: self.setCenterParameters(devices, centers))
 
         # Connect ScanWidget signals
@@ -1238,27 +1251,35 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
 
     @APIExport(runOnUIThread=True)
     def saveScanParamsToFile(self, filePath: str) -> None:
-        """ Saves the set scanning parameters to the specified file. """
+        """ Saves the set scanning parameters to the specified file. Raises
+        OSError when the file cannot be written and TypeError when the
+        parameters cannot be; an existing file is then left as it was. """
         if not filePath.endswith('.json'):
             filePath += '.json'
         state = self.getComponentState()
-        try:
-            with open(filePath, 'w') as f:
-                json.dump(state, f, indent=2)
-            self._logger.info(f'Scan parameters saved to {filePath}')
-        except Exception:
-            self._logger.error(f'Failed to save scan parameters:\n{traceback.format_exc()}')
+        # The text first, then one replace: a failure must not leave the
+        # file (a script's backup of the scan, say) emptied.
+        text = json.dumps(state, indent=2, default=_plainNumber)
+        writeTextAtomically(filePath, text)
+        self._logger.info(f'Scan parameters saved to {filePath}')
 
     @APIExport(runOnUIThread=True)
     def loadScanParamsFromFile(self, filePath: str) -> None:
-        """ Loads scanning parameters from the specified file. """
+        """ Loads scanning parameters from the specified file. Raises
+        OSError when the file cannot be read, and ValueError when it is not
+        a scan file or does not fit the setup (a device the setup lacks,
+        say), naming what could not be applied. Notes on a scan that was
+        applied (shown on another page, say) are only logged. """
         payload = self._read_scan_file(filePath)
         if payload is None:
             return
         warnings = self.applyComponentState(payload, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
-        if warnings:
-            for warning in warnings:
+        for warning in warnings:
+            if not isCriticalRestoreWarning(warning):
                 self._logger.warning(warning)
+        problems = [str(w) for w in warnings if isCriticalRestoreWarning(w)]
+        if problems:
+            raise ValueError(f'Scan file {filePath}: ' + '; '.join(problems))
 
     @APIExport(runOnUIThread=True)
     def getScanParameters(self) -> dict:
@@ -1284,19 +1305,14 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             raise ValueError('; '.join(str(w) for w in warnings))
 
     def _read_scan_file(self, filePath: str):
-        """Read a scan file, returning a component state dict.
-        
-        Returns None on error.
-        """
+        """Read a scan file, returning a component state dict. Raises
+        OSError when it cannot be read, ValueError when it is not JSON."""
+        with open(filePath, 'r', encoding='utf-8') as f:
+            text = f.read()
         try:
-            with open(filePath, 'r') as f:
-                return json.load(f)
-        except Exception:
-            self._logger.error(f'Could not open or parse scan file {filePath!r}:\n{traceback.format_exc()}')
-            return None
-
-    def getNextAxial(self):
-        return None
+            return json.loads(text)
+        except ValueError as e:
+            raise ValueError(f'Scan file {filePath} is not a scan parameter file: {e}') from e
 
     @staticmethod
     def _countRisingEdges(ttl):
@@ -1353,7 +1369,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         )
         if not fileName:
             return
-        self.saveScanParamsToFile(fileName)
+        try:
+            self.saveScanParamsToFile(fileName)
+        except (OSError, TypeError, ValueError) as e:
+            self._logger.error(f'Scan parameters not saved: {e}')
+            guitools.showWarning(self._widget, 'Scan not saved', str(e))
 
     def loadScan(self):
         """ Load scan parameters template. """
@@ -1365,7 +1385,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         )
         if not fileName:
             return
-        self.loadScanParamsFromFile(fileName)
+        try:
+            self.loadScanParamsFromFile(fileName)
+        except (OSError, ValueError) as e:
+            self._logger.error(f'Scan parameters not loaded: {e}')
+            guitools.showWarning(self._widget, 'Scan not loaded', str(e))
 
     def finishScanRunAfterCurrent(self, untickRepeat=True):
         """Gracefully make the current scan part the final part of its run.
@@ -1453,7 +1477,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
                 )
             return
         # A run retained between iterations -- repeat gap, non-final sequence
-        # part, MoNaLISA axial follow-up -- or a request still arming has no
+        # part -- or a request still arming has no
         # NI-DAQ completion left to end it, so terminalize it here.
         self.scanFailed()
 
@@ -2666,9 +2690,10 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             return
         self.runScanAdvanced(sigScanStartingEmitted=False)
         
-    def sendScanParameters(self):
+    def getScanParametersSnapshot(self):
+        """The loaded ``(analogParams, digitalParams, positionersScan)``."""
         self.getParameters()
-        self._commChannel.sigSendScanParameters.emit(self._analogParameterDict, self._digitalParameterDict, self._positionersScan)
+        return self._analogParameterDict, self._digitalParameterDict, self._positionersScan
 
     def _getPositionerManagerProperties(self, positionerName):
         positionerInfo = self._setupInfo.positioners.get(positionerName)
@@ -2974,10 +2999,11 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
         if savedWidgetType and currentWidgetType and savedWidgetType != currentWidgetType:
-            warnings.append(
+            # A note: the scan is applied all the same.
+            warnings.append(RestoreWarning(
                 f'Saved scan widget type "{savedWidgetType}" differs from current '
-                f'"{currentWidgetType}".'
-            )
+                f'"{currentWidgetType}".', critical=False
+            ))
 
         analogParameterDict = copy.deepcopy(state.get('analogParameterDict', {}))
         digitalParameterDict = copy.deepcopy(state.get('digitalParameterDict', {}))

@@ -16,9 +16,10 @@ disabling the console and the Reset action during runs.
 
 import linecache
 import re
-import textwrap
 import types
 from typing import Any, Dict, List, Optional, Tuple
+
+from imswitch.imcommon.model.sourcetext import dedentFragment
 
 from .actions import getActionsScope
 
@@ -43,11 +44,13 @@ class ScriptSession:
         self.namespace.update(self._baseScope)
         self._installed = set(self.namespace)
 
-    def prepareRun(self, scriptPath: Optional[str]) -> Dict[str, Any]:
+    def prepareRun(self, scriptPath: Optional[str],
+                   inputs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Script thread, before a run: (re)installs the helpers bound to
         this run's script file (``importScript`` resolves paths against it)
-        and returns the namespace to execute in."""
-        actions = getActionsScope(self._baseScope, scriptPath)
+        and to its ``scriptInput`` values, and returns the namespace to
+        execute in."""
+        actions = getActionsScope(self._baseScope, scriptPath, inputs)
         self.namespace.update(actions)
         self._installed.update(actions)
         return self.namespace
@@ -144,10 +147,9 @@ def compileForEditor(code: str, firstLine: int, name: str) -> types.CodeType:
     """Compiles a part of an editor's text so that a traceback names the
     editor's own line numbers and shows the code as it is in the editor, not
     as last saved: ``code`` starts at the 0-based ``firstLine``, a selection
-    that starts indented is dedented, and the text is registered with
+    or cell whose statements share an indentation is dedented, and the text is registered with
     linecache under ``name``."""
-    if code.lstrip('\n')[:1] in (' ', '\t'):
-        code = textwrap.dedent(code)
+    code = dedentFragment(code)
     padded = '\n' * firstLine + code
     if not padded.endswith('\n'):
         padded += '\n'

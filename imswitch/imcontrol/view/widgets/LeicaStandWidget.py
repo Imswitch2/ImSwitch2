@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 
 
@@ -45,8 +46,8 @@ class LeicaStandWidget(Widget):
         separator.setMaximumHeight(12)
 
         # Controls
-        self.modeFluoBtn = QtWidgets.QPushButton("FLUO")
-        self.modeCSBtn = QtWidgets.QPushButton("CS")
+        self.modeFluoBtn = QtWidgets.QPushButton("FLUO", icon=instrumentIcon('laser'))
+        self.modeCSBtn = QtWidgets.QPushButton("CS", icon=instrumentIcon('optics'))
         self.modeFluoBtn.setObjectName("fluoBtn")
         self.modeCSBtn.setObjectName("csBtn")
 

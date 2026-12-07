@@ -2,6 +2,7 @@ import math
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
 from imswitch.imcontrol.view import guitools
 from .basewidgets import Widget
@@ -181,7 +182,7 @@ class RotatorControlRow(QtWidgets.QFrame):
         self._add('ForwButton', guitools.BetterPushButton('+'), step)
         target = self._controlGroup(self.manualGroupsLayout, 'Target')
         self._angle('AbsPosEdit', target)
-        self._add('AbsButton', guitools.BetterPushButton('Move'), target)
+        self._add('AbsButton', guitools.BetterPushButton('Move', icon=instrumentIcon('stage')), target)
         manualLayout.addWidget(manualGroups)
         self.controls['BackButton'].clicked.connect(lambda: panel.sigMoveRelClicked.emit(name, -1))
         self.controls['ForwButton'].clicked.connect(lambda: panel.sigMoveRelClicked.emit(name, 1))
@@ -198,16 +199,16 @@ class RotatorControlRow(QtWidgets.QFrame):
                 speed.setSuffix(' mrpm')
                 speed.setKeyboardTracking(False)
                 speed.setValue(100)
-                self._add('SetSpeedButton', guitools.BetterPushButton('Set'), speedRow)
+                self._add('SetSpeedButton', guitools.BetterPushButton('Set', icon=instrumentIcon('speed')), speedRow)
                 self.controls['SetSpeedButton'].clicked.connect(lambda: panel.sigSetSpeedClicked.emit(name))
             if capabilities.setZero or capabilities.continuousRotation:
                 motion = self._controlGroup(advanced, 'Motion')
                 if capabilities.setZero:
-                    self._add('SetZeroButton', guitools.BetterPushButton('Zero'), motion)
+                    self._add('SetZeroButton', guitools.BetterPushButton('Zero', icon=instrumentIcon('crosshair')), motion)
                     self.controls['SetZeroButton'].clicked.connect(lambda: panel.sigSetZeroClicked.emit(name))
                 if capabilities.continuousRotation:
-                    self._add('StartMoveButton', guitools.BetterPushButton('Start'), motion)
-                    self._add('StopMoveButton', guitools.BetterPushButton('Stop'), motion)
+                    self._add('StartMoveButton', guitools.BetterPushButton('Start', icon=instrumentIcon('play')), motion)
+                    self._add('StopMoveButton', guitools.BetterPushButton('Stop', icon=instrumentIcon('halt')), motion)
                     self.controls['StartMoveButton'].clicked.connect(lambda: panel.sigStartContMovClicked.emit(name))
                     self.controls['StopMoveButton'].clicked.connect(lambda: panel.sigStopContMovClicked.emit(name))
             manualLayout.addWidget(advancedPanel)

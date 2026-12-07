@@ -14,6 +14,7 @@ from imswitch.imcontrol.model import (
     laserPowerModeFromSetup,
 )
 from imswitch.imcontrol.model.managers import LeasePurpose
+from imswitch.imcommon.model.state_contracts import RestoreWarning
 from imswitch.imcontrol.model.scan_cloak import PlanNotRepresentable
 from imswitch.imcontrol.model.stop_coordinator import (
     request_common_stop, stop_coordinator_of,
@@ -704,7 +705,8 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         new_scan = dataclasses.replace(previous_scan, simpleMoNaLISA=raw)
         self._setupInfo.scan = new_scan
         try:
-            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
+                                          sections=[('scan', 'simpleMoNaLISA')])
         except Exception:
             self._setupInfo.scan = previous_scan
             raise
@@ -2426,7 +2428,9 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
             self._panel.showPage('advanced')
             self._panel.showNote(f'{result.message} It is shown on the Advanced page.')
             self._setPendingLoadResolution(metadata, state, result)
-            warning = f'Loaded scan kept unchanged in Advanced. {result.message}'
+            # The scan was taken as it is, on the Advanced page: a note.
+            warning = RestoreWarning(
+                f'Loaded scan kept unchanged in Advanced. {result.message}', critical=False)
             warnings.append(warning)
             return warnings
 

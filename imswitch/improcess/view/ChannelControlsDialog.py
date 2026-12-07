@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.luts import IMAGE_LUTS
 
 
@@ -31,7 +32,7 @@ class ChannelControlsDialog(QtWidgets.QDialog):
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
         header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
 
-        close_button = QtWidgets.QPushButton("Close")
+        close_button = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
         close_button.clicked.connect(self.close)
 
         buttons = QtWidgets.QHBoxLayout()

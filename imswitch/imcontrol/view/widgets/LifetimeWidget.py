@@ -17,6 +17,7 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from .basewidgets import Widget
 
 MODES = ('FLIM', 'Gated STED', 'Tau STED', 'Signals')
@@ -67,7 +68,9 @@ class LifetimeWidget(Widget):
     sigGateLayersToggled = QtCore.Signal(bool)
     sigRatioToggled = QtCore.Signal(bool)
     sigMeasureStedPulse = QtCore.Signal()
-    sigTriggerSweep = QtCore.Signal(str)  # (role)
+    sigFindLevel = QtCore.Signal(str)  # (role): find a trigger level for its input
+    sigApplyLevel = QtCore.Signal(bool)  # the last found level; True = also keep it in the setup file
+    sigCopyLevel = QtCore.Signal()  # the last found level's setup-file line, to the clipboard
     sigScopeSnapshot = QtCore.Signal()
     sigPreflight = QtCore.Signal()
 
@@ -171,11 +174,11 @@ class LifetimeWidget(Widget):
             col += 2
             if col >= 6:
                 row, col = row + 1, 0
-        self.measureRepRateButton = QtWidgets.QPushButton('Measure rep rate')
+        self.measureRepRateButton = QtWidgets.QPushButton('Measure rep rate', icon=instrumentIcon('measure'))
         self.measureRepRateButton.setToolTip('The laser sync, divided and unfiltered, inside a '
                                              'calibration transaction (tutorial 04)')
         self.measureRepRateButton.clicked.connect(self.sigMeasureRepRate)
-        self.findT0Button = QtWidgets.QPushButton('Find t0 from decay')
+        self.findT0Button = QtWidgets.QPushButton('Find t0 from decay', icon=instrumentIcon('fit'))
         self.findT0Button.setToolTip('Move t0 by where the last decay peaks')
         self.findT0Button.clicked.connect(self.sigFindT0)
         if col >= 6:
@@ -250,28 +253,52 @@ class LifetimeWidget(Widget):
         # Signals: the card, live.
         signals = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(signals)
-        self.ratesTable = QtWidgets.QTableWidget(0, 3)
-        self.ratesTable.setHorizontalHeaderLabels(['role', 'rate', 'trigger (V)'])
+        self.ratesTable = QtWidgets.QTableWidget(0, 5)
+        self.ratesTable.setHorizontalHeaderLabels(['input', 'rate', 'trigger (V)', '', 'check'])
         self.ratesTable.horizontalHeader().setStretchLastSection(True)
         self.ratesTable.verticalHeader().setVisible(False)
-        self.ratesTable.setMaximumHeight(170)
+        self.ratesTable.setMaximumHeight(190)
         layout.addWidget(self.ratesTable)
         self.signalsInfo = QtWidgets.QLabel('direction: —   filter: —   overflows: —')
         layout.addWidget(self.signalsInfo)
         buttons = QtWidgets.QHBoxLayout()
         self.sweepRoleCombo = QtWidgets.QComboBox()
         buttons.addWidget(self.sweepRoleCombo)
-        self.sweepButton = QtWidgets.QPushButton('Trigger sweep')
-        self.sweepButton.clicked.connect(lambda: self.sigTriggerSweep.emit(self.sweepRoleCombo.currentText()))
+        self.sweepButton = QtWidgets.QPushButton('Find level', icon=instrumentIcon('sweep'))
+        self.sweepButton.setToolTip(
+            'Sweep the input\'s trigger level, from the noise to the input\'s range, and '
+            'find the middle of the plateau. Nothing is changed until you apply it.')
+        self.sweepButton.clicked.connect(lambda: self.sigFindLevel.emit(self.sweepRoleCombo.currentText()))
         buttons.addWidget(self.sweepButton)
-        self.scopeButton = QtWidgets.QPushButton('Scope snapshot')
+        self.scopeButton = QtWidgets.QPushButton('Scope snapshot', icon=instrumentIcon('camera'))
         self.scopeButton.clicked.connect(self.sigScopeSnapshot)
         buttons.addWidget(self.scopeButton)
-        self.preflightButton = QtWidgets.QPushButton('Pre-flight')
+        self.preflightButton = QtWidgets.QPushButton('Pre-flight', icon=instrumentIcon('checklist'))
         self.preflightButton.clicked.connect(self.sigPreflight)
         buttons.addWidget(self.preflightButton)
         buttons.addStretch()
         layout.addLayout(buttons)
+        # The last level found: what it is, and what may be done with it.
+        self.levelResultLabel = QtWidgets.QLabel('')
+        self.levelResultLabel.setWordWrap(True)
+        layout.addWidget(self.levelResultLabel)
+        levelButtons = QtWidgets.QHBoxLayout()
+        self.applyLevelButton = QtWidgets.QPushButton('Apply')
+        self.applyLevelButton.setToolTip('Set the found level on the card (until restart)')
+        self.applyLevelButton.clicked.connect(lambda: self.sigApplyLevel.emit(False))
+        self.keepLevelButton = QtWidgets.QPushButton('Apply and keep in setup file')
+        self.keepLevelButton.setToolTip(
+            'Set the found level on the card and write it into the timeTagger block of '
+            'the active setup file, so it holds after a restart')
+        self.keepLevelButton.clicked.connect(lambda: self.sigApplyLevel.emit(True))
+        self.copyLevelButton = QtWidgets.QPushButton('Copy setup line')
+        self.copyLevelButton.setToolTip('Copy the timeTagger block line for this level')
+        self.copyLevelButton.clicked.connect(self.sigCopyLevel)
+        for button in (self.applyLevelButton, self.keepLevelButton, self.copyLevelButton):
+            button.setEnabled(False)
+            levelButtons.addWidget(button)
+        levelButtons.addStretch()
+        layout.addLayout(levelButtons)
         self.signalsText = QtWidgets.QPlainTextEdit()
         self.signalsText.setReadOnly(True)
         self.signalsText.setPlaceholderText('Sweep, scope and pre-flight results appear here.')
@@ -301,12 +328,12 @@ class LifetimeWidget(Widget):
         self.presetCombo = QtWidgets.QComboBox()
         self.presetCombo.setMinimumWidth(140)
         row.addWidget(self.presetCombo)
-        self.loadPresetButton = QtWidgets.QPushButton('Load')
+        self.loadPresetButton = QtWidgets.QPushButton('Load', icon=instrumentIcon('open-folder'))
         self.loadPresetButton.clicked.connect(
             lambda: self.sigPresetSelected.emit(self.presetCombo.currentText()))
         row.addWidget(self.loadPresetButton)
         row.addStretch()
-        self.measureStedButton = QtWidgets.QPushButton('Measure STED pulse')
+        self.measureStedButton = QtWidgets.QPushButton('Measure STED pulse', icon=instrumentIcon('sweep'))
         self.measureStedButton.setToolTip('The STED photodiode against the laser sync: a dashed '
                                           'marker on the decay (needs the sted_pulse role)')
         self.measureStedButton.clicked.connect(self.sigMeasureStedPulse)
@@ -333,12 +360,13 @@ class LifetimeWidget(Widget):
         self._statusStrip = QtWidgets.QLabel('● no card')
         self._statusStrip.setStyleSheet('color: grey;')
         self._footer = QtWidgets.QHBoxLayout()
-        self.runButton = QtWidgets.QPushButton('Run once')
+        self.runButton = QtWidgets.QPushButton('Run once', icon=instrumentIcon('play'))
         self.runButton.clicked.connect(self.sigRunOnce)
         self.liveButton = QtWidgets.QPushButton('Live ▶')
         self.liveButton.setCheckable(True)
         self.liveButton.toggled.connect(self.sigLiveToggled)
-        self.stopButton = QtWidgets.QPushButton('Stop')
+        self.stopButton = QtWidgets.QPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(self.sigStop)
         for button in (self.runButton, self.liveButton, self.stopButton):
             self._footer.addWidget(button)
@@ -353,7 +381,7 @@ class LifetimeWidget(Widget):
         self.nameEdit = QtWidgets.QLineEdit('lifetime')
         self.nameEdit.setMaximumWidth(160)
         self._footer.addWidget(self.nameEdit)
-        self.saveButton = QtWidgets.QPushButton('Save')
+        self.saveButton = QtWidgets.QPushButton('Save', icon=instrumentIcon('save'))
         self.saveButton.setToolTip("Save the last products into the Recording widget's folder")
         self.saveButton.clicked.connect(self.sigSave)
         self._footer.addWidget(self.saveButton)
@@ -662,13 +690,17 @@ class LifetimeWidget(Widget):
         self.gateStatusLabel.setText(text)
         self.gateStatusLabel.setStyleSheet('color: #c33;' if error else 'color: grey;')
 
-    def setRoles(self, roles):
+    def setRoles(self, roles, channels=None):
+        """One row per configured input (``roles``), labelled by role;
+        ``channels`` ({role: signed channel}) adds the input number."""
+        channels = dict(channels or {})
         self.sweepRoleCombo.clear()
         self.sweepRoleCombo.addItems(list(roles))
         self.ratesTable.setRowCount(len(roles))
         self._roleRows = {}
         for row, role in enumerate(roles):
-            self.ratesTable.setItem(row, 0, QtWidgets.QTableWidgetItem(role))
+            label = f'{role} ({channels[role]:+d})' if role in channels else role
+            self.ratesTable.setItem(row, 0, QtWidgets.QTableWidgetItem(label))
             self.ratesTable.setItem(row, 1, QtWidgets.QTableWidgetItem('—'))
             spin = QtWidgets.QDoubleSpinBox()
             spin.setRange(-2.5, 2.5)
@@ -677,7 +709,43 @@ class LifetimeWidget(Widget):
             spin.setKeyboardTracking(False)
             spin.valueChanged.connect(lambda v, r=role: self.sigTriggerLevelEdited.emit(r, float(v)))
             self.ratesTable.setCellWidget(row, 2, spin)
+            find = QtWidgets.QPushButton('Find')
+            find.setToolTip(f'Find a trigger level for {label}')
+            find.clicked.connect(lambda _c=False, r=role: self.sigFindLevel.emit(r))
+            self.ratesTable.setCellWidget(row, 3, find)
+            self.ratesTable.setItem(row, 4, QtWidgets.QTableWidgetItem(''))
             self._roleRows[role] = row
+
+    def setLevelWarnings(self, role, warnings):
+        """What is wrong with a role's level (``[]``: nothing), in the row's
+        check column: a short mark, the sentences in the tooltip."""
+        row = self._roleRows.get(role)
+        if row is None:
+            return
+        item = self.ratesTable.item(row, 4)
+        warnings = list(warnings or [])
+        item.setText(('⚠ ' + warnings[0]) if warnings else 'ok')
+        item.setToolTip('\n'.join(warnings))
+        item.setForeground(QtGui.QColor('#c60' if warnings else '#2a2'))
+
+    def levelWarnings(self, role):
+        row = self._roleRows.get(role)
+        if row is None:
+            return []
+        tip = self.ratesTable.item(row, 4).toolTip()
+        return [line for line in tip.split('\n') if line]
+
+    def triggerLevel(self, role):
+        row = self._roleRows.get(role)
+        return None if row is None else float(self.ratesTable.cellWidget(row, 2).value())
+
+    def setLevelResult(self, text, *, can_apply=False, can_keep=False, can_copy=False,
+                       warn=False):
+        self.levelResultLabel.setText(text)
+        self.levelResultLabel.setStyleSheet('color: #c60;' if warn else '')
+        self.applyLevelButton.setEnabled(bool(can_apply))
+        self.keepLevelButton.setEnabled(bool(can_keep))
+        self.copyLevelButton.setEnabled(bool(can_copy))
 
     def setTriggerLevel(self, role, volts):
         row = self._roleRows.get(role)

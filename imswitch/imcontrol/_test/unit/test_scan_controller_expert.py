@@ -62,8 +62,9 @@ CAMERA = {'managerName': 'HamamatsuManager',
 
 def _setup_dict(**scan):
     setup = json.load(open(SETUP))
+    # The base setup's SimplePointScan cloak cannot cloak Expert.
     setup['scan'].update({'scanWidgetType': 'Expert', 'scanDesigner': None,
-                          'TTLCycleDesigner': None, **scan})
+                          'TTLCycleDesigner': None, 'cloak': None, **scan})
     setup['detectors']['Camera'] = copy.deepcopy(CAMERA)
     return setup
 
@@ -361,6 +362,7 @@ def _advanced_state():
 def test_an_advanced_file_opens_as_a_program_that_plays_the_same(qtbot):
     setup, state, advancedSignals = _advanced_state()
     setup['scan']['scanWidgetType'] = 'Expert'
+    setup['scan']['cloak'] = None
     rig = ExpertRig(setup)
     try:
         warnings = rig.scan.applyComponentState(

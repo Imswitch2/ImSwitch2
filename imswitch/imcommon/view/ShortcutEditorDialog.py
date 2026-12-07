@@ -1,6 +1,7 @@
 from typing import Callable, Dict, List, Optional, Union
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.controller.ShortcutManager import ShortcutManager
 
 
@@ -65,19 +66,19 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         # Buttons
         buttonLayout = QtWidgets.QHBoxLayout()
         
-        self._applyButton = QtWidgets.QPushButton('Apply')
+        self._applyButton = QtWidgets.QPushButton('Apply', icon=instrumentIcon('apply'))
         self._applyButton.setToolTip('Apply changes immediately (live rebind)')
         self._applyButton.clicked.connect(self._onApply)
         buttonLayout.addWidget(self._applyButton)
         
         buttonLayout.addStretch()
         
-        self._okButton = QtWidgets.QPushButton('OK')
+        self._okButton = QtWidgets.QPushButton('OK', icon=instrumentIcon('apply'))
         self._okButton.setToolTip('Apply and persist changes to setup config, then close')
         self._okButton.clicked.connect(self._onOk)
         buttonLayout.addWidget(self._okButton)
         
-        self._cancelButton = QtWidgets.QPushButton('Cancel')
+        self._cancelButton = QtWidgets.QPushButton('Cancel', icon=instrumentIcon('cancel'))
         self._cancelButton.setToolTip('Discard changes and restore previous bindings')
         self._cancelButton.clicked.connect(self._onCancel)
         buttonLayout.addWidget(self._cancelButton)
@@ -172,14 +173,14 @@ class ShortcutEditorDialog(QtWidgets.QDialog):
         layout.addWidget(editor, stretch=1)
         
         # Reset button
-        resetBtn = QtWidgets.QPushButton('Reset')
+        resetBtn = QtWidgets.QPushButton('Reset', icon=instrumentIcon('reset'))
         resetBtn.setToolTip('Reset to code default')
         resetBtn.setEnabled(not isMode)
         resetBtn.clicked.connect(lambda checked, aid=actionId: self._onReset(aid))
         layout.addWidget(resetBtn)
         
         # Disable button
-        disableBtn = QtWidgets.QPushButton('Disable')
+        disableBtn = QtWidgets.QPushButton('Disable', icon=instrumentIcon('cancel'))
         disableBtn.setToolTip('Disable this shortcut')
         disableBtn.setEnabled(not isMode)
         disableBtn.clicked.connect(lambda checked, aid=actionId: self._onDisable(aid))

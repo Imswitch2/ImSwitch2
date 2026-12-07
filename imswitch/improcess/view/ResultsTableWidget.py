@@ -1,6 +1,10 @@
 import csv
 import io
-from qtpy import QtWidgets, QtCore
+import math
+
+from qtpy import QtWidgets, QtCore, QtGui
+
+from imswitch.improcess.view.compact_buttons import iconButton
 
 # Row formatting is shared with imcontrol's Line Profile panel (one Profile
 # widget for both apps), so it is defined once in the common layer.
@@ -49,6 +53,54 @@ def records_from_csv(text: str) -> tuple[list[str], list[dict]]:
     return columns, records
 
 
+#: The shortest a column-choice drop-down may get, in characters. Two of them
+#: share a row, so each character here counts twice in the panel's minimum
+#: width; five keeps that row inside a narrow dock with a wider font too.
+COMBO_MIN_CHARS = 5
+
+#: Margins around the panel's content, in pixels (left, top, right, bottom).
+PANEL_MARGINS = (4, 4, 4, 4)
+
+#: Gap between the small buttons of the table's toolbar, in pixels.
+TOOLBAR_SPACING = 2
+
+
+class _SortableItem(QtWidgets.QTableWidgetItem):
+    """A cell that sorts by its number when it holds one, else by its text.
+
+    Without this a click on a header sorts "10" before "2".
+    """
+
+    def __init__(self, text: str, number: float | None):
+        super().__init__(text)
+        self._number = number
+
+    def sortKey(self) -> tuple:
+        """Blanks first, then numbers by value, then text without regard to case."""
+        text = self.text()
+        if self._number is not None:
+            return (1, self._number, "")
+        if text == "":
+            return (0, 0.0, "")
+        return (2, 0.0, text.lower())
+
+    def __lt__(self, other) -> bool:  # noqa: D105 - Qt sort hook
+        if isinstance(other, _SortableItem):
+            return self.sortKey() < other.sortKey()
+        return self.text() < other.text()
+
+
+def _number_of(value) -> float | None:
+    """The finite number ``value`` stands for, or None (text, blank, NaN, bool)."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 class ResultsTableWidget(QtWidgets.QWidget):
     """Reusable results table widget that renders columns + list-of-dict records, supports filtering, and exports to CSV."""
 
@@ -64,7 +116,9 @@ class ResultsTableWidget(QtWidgets.QWidget):
         ("PCA / UMAP…", "reduce"),
     )
 
-    def __init__(self, *args, show_filter=True, show_csv=True, show_plot=False, **kwargs):
+    def __init__(
+        self, *args, show_filter=True, show_csv=True, show_plot=False, show_copy=True, **kwargs
+    ):
         super().__init__(*args, **kwargs)
 
         self._columns: list[str] = []
@@ -73,31 +127,61 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self._show_plot = show_plot
 
         layout = QtWidgets.QVBoxLayout()
+        layout.setContentsMargins(*PANEL_MARGINS)
         self.setLayout(layout)
 
+        # One row for everything that is not the table or a plot: the filter
+        # takes the width, the buttons are one square each.
+        toolbar = QtWidgets.QHBoxLayout()
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(TOOLBAR_SPACING)
         if show_filter:
             self.filterEdit = QtWidgets.QLineEdit()
             self.filterEdit.setPlaceholderText("Filter...")
             self.filterEdit.textChanged.connect(self._on_filter_changed)
-            layout.addWidget(self.filterEdit)
+            toolbar.addWidget(self.filterEdit, 1)
+        else:
+            toolbar.addStretch(1)
+
+        if show_copy:
+            self.copyButton = iconButton(
+                "duplicate",
+                "Copy",
+                "Copy the selected cells, or the whole table when none are "
+                "selected, as tab-separated text (Ctrl+C)",
+            )
+            self.copyButton.clicked.connect(self.copy_to_clipboard)
+            toolbar.addWidget(self.copyButton)
+        if show_csv:
+            self.csvButton = iconButton(
+                "export", "Save CSV…", "Save the table as a CSV file"
+            )
+            self.csvButton.clicked.connect(self._on_save_csv)
+            self.loadCsvButton = iconButton(
+                "import",
+                "Load CSV…",
+                "Replace the table with the contents of a CSV file",
+            )
+            self.loadCsvButton.clicked.connect(self._on_load_csv)
+            toolbar.addWidget(self.csvButton)
+            toolbar.addWidget(self.loadCsvButton)
+        if show_filter or show_copy or show_csv:
+            layout.addLayout(toolbar)
 
         self.table = self._make_result_table()
         layout.addWidget(self.table)
 
         if show_plot:
-            layout.addLayout(self._make_plot_controls())
+            self.plotRow = self._make_plot_controls()
+            # Nothing to plot until there is a table.
+            self.plotRow.setVisible(False)
+            layout.addWidget(self.plotRow)
 
-        if show_csv:
-            self.csvButton = QtWidgets.QPushButton("Save CSV...")
-            self.csvButton.clicked.connect(self._on_save_csv)
-            self.loadCsvButton = QtWidgets.QPushButton("Load CSV...")
-            self.loadCsvButton.clicked.connect(self._on_load_csv)
-            csvRow = QtWidgets.QHBoxLayout()
-            csvRow.setContentsMargins(0, 0, 0, 0)
-            csvRow.addWidget(self.csvButton)
-            csvRow.addWidget(self.loadCsvButton)
-            layout.addLayout(csvRow)
-    
+        # Ctrl+C copies even where the button is left out.
+        QtWidgets.QShortcut(
+            QtGui.QKeySequence.Copy, self.table, self.copy_to_clipboard
+        ).setContext(QtCore.Qt.WidgetShortcut)
+
     def _make_result_table(self) -> QtWidgets.QTableWidget:
         """Creates a QTableWidget configured exactly like the reference implementation."""
         table = QtWidgets.QTableWidget(0, 0)
@@ -105,6 +189,9 @@ class ResultsTableWidget(QtWidgets.QWidget):
         table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         table.setAlternatingRowColors(True)
         table.setSortingEnabled(True)
+        # Clicking a column header sorts by it; the arrow shows which way.
+        table.horizontalHeader().setSectionsClickable(True)
+        table.horizontalHeader().setSortIndicatorShown(True)
         return table
     
     def get_columns(self) -> list[str]:
@@ -169,6 +256,49 @@ class ResultsTableWidget(QtWidgets.QWidget):
             columns, records = records_from_csv(f.read())
         self.set_records(columns, records)
     
+    def copy_text(self) -> str:
+        """The selected cells, or the whole table when none are selected, as tab-separated text.
+
+        A selection gives its cells only, rows and columns in the order shown.
+        The whole table gives a header line and the rows that are not filtered
+        out, in the order shown.
+        """
+        table = self.table
+        selected = table.selectedIndexes()
+        if selected:
+            rows = sorted({index.row() for index in selected}, key=table.visualRow)
+            columns = sorted({index.column() for index in selected}, key=table.horizontalHeader().visualIndex)
+            chosen = {(index.row(), index.column()) for index in selected}
+            lines = [
+                [self._cell_text(row, column) if (row, column) in chosen else "" for column in columns]
+                for row in rows
+            ]
+        else:
+            header = table.horizontalHeader()
+            columns = sorted(range(table.columnCount()), key=header.visualIndex)
+            rows = [
+                row
+                for row in sorted(range(table.rowCount()), key=table.verticalHeader().visualIndex)
+                if not table.isRowHidden(row)
+            ]
+            lines = [[self._column_name(column) for column in columns]]
+            lines += [[self._cell_text(row, column) for column in columns] for row in rows]
+        return "\n".join("\t".join(line) for line in lines)
+
+    def copy_to_clipboard(self) -> None:
+        """Put :meth:`copy_text` on the clipboard."""
+        QtWidgets.QApplication.clipboard().setText(self.copy_text())
+
+    def _cell_text(self, row: int, column: int) -> str:
+        item = self.table.item(row, column)
+        text = item.text() if item is not None else ""
+        # A tab or a line break inside a cell would shift the others.
+        return " ".join(text.split("\t")).replace("\n", " ")
+
+    def _column_name(self, column: int) -> str:
+        item = self.table.horizontalHeaderItem(column)
+        return item.text() if item is not None else ""
+
     def _repaint_table(self):
         """Repaint helper mirrors _set_table_records."""
         self.table.setSortingEnabled(False)
@@ -179,9 +309,8 @@ class ResultsTableWidget(QtWidgets.QWidget):
         
         for row_index, record in enumerate(self._records):
             for column_index, column in enumerate(self._columns):
-                item = QtWidgets.QTableWidgetItem(
-                    format_table_value(record.get(column, ""))
-                )
+                value = record.get(column, "")
+                item = _SortableItem(format_table_value(value), _number_of(value))
                 self.table.setItem(row_index, column_index, item)
         
         self.table.resizeColumnsToContents()
@@ -190,31 +319,44 @@ class ResultsTableWidget(QtWidgets.QWidget):
         if self._show_plot:
             self._refresh_plot_controls()
 
-    def _make_plot_controls(self) -> QtWidgets.QHBoxLayout:
+    def _make_plot_controls(self) -> QtWidgets.QWidget:
         self.plotTypeCombo = QtWidgets.QComboBox()
         for label, _kind in self._PLOT_TYPES:
             self.plotTypeCombo.addItem(label)
         self.plotTypeCombo.setToolTip("What to plot from the table into the Graph panel")
         self.plotXCombo = QtWidgets.QComboBox()
         self.plotYCombo = QtWidgets.QComboBox()
+        # Column names can be long; the drop-down list still shows them whole.
+        for combo in (self.plotTypeCombo, self.plotXCombo, self.plotYCombo):
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(COMBO_MIN_CHARS)
         self.plotXLabel = QtWidgets.QLabel("X")
         self.plotYLabel = QtWidgets.QLabel("Y")
-        self.plotButton = QtWidgets.QPushButton("Plot")
+        self.plotButton = iconButton(
+            "graph", "Plot", "Plot this into the Graph panel"
+        )
         self.plotButton.setEnabled(False)
 
         self.plotTypeCombo.currentIndexChanged.connect(self._update_plot_controls)
         self.plotButton.clicked.connect(self._on_plot_clicked)
 
-        row = QtWidgets.QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.addWidget(QtWidgets.QLabel("Plot"))
-        row.addWidget(self.plotTypeCombo, 2)
-        row.addWidget(self.plotXLabel)
-        row.addWidget(self.plotXCombo, 1)
-        row.addWidget(self.plotYLabel)
-        row.addWidget(self.plotYCombo, 1)
-        row.addWidget(self.plotButton)
-        return row
+        # The plot type and the button first, the columns on a row of their
+        # own, so a narrow dock never has to fit all of them side by side.
+        grid = QtWidgets.QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.addWidget(self.plotTypeCombo, 0, 0, 1, 4)
+        grid.addWidget(self.plotButton, 0, 4)
+        grid.addWidget(self.plotXLabel, 1, 0)
+        grid.addWidget(self.plotXCombo, 1, 1)
+        grid.addWidget(self.plotYLabel, 1, 2)
+        grid.addWidget(self.plotYCombo, 1, 3)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        container = QtWidgets.QWidget()
+        container.setLayout(grid)
+        return container
 
     def _current_plot_kind(self) -> str:
         index = self.plotTypeCombo.currentIndex()
@@ -236,6 +378,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
         if self.plotYCombo.count() > 1 and self.plotYCombo.currentText() == self.plotXCombo.currentText():
             self.plotYCombo.setCurrentIndex(1)
         self.plotButton.setEnabled(bool(numeric))
+        self.plotRow.setVisible(bool(self._columns))
         self._update_plot_controls()
 
     def _update_plot_controls(self, *_args) -> None:

@@ -2,6 +2,7 @@ import uuid
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.view.guitools import PythonCodeEditor
 
 from .guitools import BetterPushButton
@@ -26,6 +27,8 @@ class EditorView(QtWidgets.QTabWidget):
         super().__init__(*args, **kwargs)
         self.setTabsClosable(True)
         self._running = False
+        self._highlightedNames = ()
+        self._completions = {}
 
         self.tabCloseRequested.connect(
             lambda index: self.sigInstanceCloseClicked.emit(self.widget(index).getID())
@@ -53,9 +56,25 @@ class EditorView(QtWidgets.QTabWidget):
             lambda: self.sigStopClicked.emit(editorInstance.getID())
         )
         editorInstance.setRunning(self._running)
+        editorInstance.scintilla.setHighlightedNames(self._highlightedNames)
+        editorInstance.scintilla.setCompletions(self._completions)
         self.addTab(editorInstance, name)
         self.setCurrentWidget(editorInstance)
         return editorInstance
+
+    def setHighlightedNames(self, names):
+        """ Colours ``names`` (the scripting API's) in every editor, open
+        and to come. """
+        self._highlightedNames = tuple(names)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setHighlightedNames(self._highlightedNames)
+
+    def setCompletions(self, completions):
+        """ ``{prefix: names}`` offered after ``prefix.`` in every editor,
+        open and to come (see PythonCodeEditor.setCompletions). """
+        self._completions = dict(completions)
+        for i in range(self.count()):
+            self.widget(i).scintilla.setCompletions(self._completions)
 
     def setEditorName(self, instanceID, name):
         """ Sets the title of an editor tab. """
@@ -145,7 +164,7 @@ class EditorInstanceView(QtWidgets.QWidget):
             )
         )
 
-        self.runAllButton = BetterPushButton('Run all')
+        self.runAllButton = BetterPushButton('Run all', icon=instrumentIcon('play'))
         self.runAllButton.setToolTip(
             'Runs the whole script in a fresh namespace: the same result every '
             'time, nothing left over from earlier runs.'
@@ -155,7 +174,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         )
         topContainer.addWidget(self.runAllButton, 0)
 
-        self.runCellButton = BetterPushButton('Run cell')
+        self.runCellButton = BetterPushButton('Run cell', icon=instrumentIcon('play'))
         self.runCellButton.setToolTip(
             'Runs the cell the cursor is in -- from a "# %%" line to the next -- '
             'in the session, where variables of earlier cells and selections '
@@ -165,7 +184,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.runCellButton.clicked.connect(lambda: self.sigRunCellClicked.emit(False))
         topContainer.addWidget(self.runCellButton, 0)
 
-        self.runSelectionButton = BetterPushButton('Run selection')
+        self.runSelectionButton = BetterPushButton('Run selection', icon=instrumentIcon('play'))
         self.runSelectionButton.setToolTip(
             'Runs the selected lines, or the line the cursor is on, in the '
             'session (F9).'
@@ -173,7 +192,7 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.runSelectionButton.clicked.connect(self._emitRunSelection)
         topContainer.addWidget(self.runSelectionButton, 0)
 
-        self.resetSessionButton = BetterPushButton('Reset session')
+        self.resetSessionButton = BetterPushButton('Reset session', icon=instrumentIcon('reset'))
         self.resetSessionButton.setToolTip(
             'Forgets every variable of Run cell, Run selection and the console. '
             'Not while a script runs.'
@@ -181,7 +200,8 @@ class EditorInstanceView(QtWidgets.QWidget):
         self.resetSessionButton.clicked.connect(self.sigResetSessionClicked)
         topContainer.addWidget(self.resetSessionButton, 0)
 
-        self.stopButton = BetterPushButton('Stop')
+        self.stopButton = BetterPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.clicked.connect(
             lambda: self.sigStopClicked.emit()
         )
@@ -210,7 +230,9 @@ class EditorInstanceView(QtWidgets.QWidget):
         return super().eventFilter(source, event)
 
     def _emitRunSelection(self):
-        text = self.getSelectedText()
+        # Whole lines: a selection started after a line's indentation would
+        # run its first line less indented than the rest.
+        text = self.scintilla.selectedLines()
         if text.strip():
             self.sigRunSelectedClicked.emit(text, self.scintilla.selectionFirstLine())
         else:
@@ -243,6 +265,12 @@ class EditorInstanceView(QtWidgets.QWidget):
     def setText(self, text):
         """ Sets the text in the editor instance. """
         self.scintilla.setText(text)
+
+    def insertCode(self, text):
+        """ Inserts code at the cursor as a paste does: re-indented to the
+        cursor's line. """
+        self.scintilla.insertCode(text)
+        self.scintilla.setFocus()
 
     def setStopping(self, stopping):
         """ Disables the stop button and labels it while a script is being

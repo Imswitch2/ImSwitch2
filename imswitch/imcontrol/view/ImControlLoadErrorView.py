@@ -4,6 +4,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import ostools
 from imswitch.imcommon.view import ModuleLoadErrorView
 from imswitch.imcontrol.model import configfiletools
@@ -40,13 +41,13 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
         helpLabel.setAlignment(QtCore.Qt.AlignCenter)
         helpLabel.setStyleSheet('font-size: 13pt')
 
-        pickButton = QtWidgets.QPushButton('Pick hardware setup…')
+        pickButton = QtWidgets.QPushButton('Pick hardware setup…', icon=instrumentIcon('open-folder'))
         pickButton.setObjectName('recoveryButton')
         pickButton.clicked.connect(self.pickSetup)
         pickButton.setMinimumSize(150, 50)
         pickButton.setDefault(True)
 
-        editButton = QtWidgets.QPushButton('Edit hardware configuration…')
+        editButton = QtWidgets.QPushButton('Edit hardware configuration…', icon=instrumentIcon('edit'))
         editButton.setObjectName('recoveryButton')
         editButton.clicked.connect(self.openConfigEditor)
         editButton.setMinimumSize(220, 50)

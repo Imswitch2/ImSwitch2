@@ -1,5 +1,6 @@
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view.guitools import BetterPushButton
 from .basewidgets import Widget
 from .SetupModeBindingEditor import addBindingSourceControls
@@ -85,9 +86,7 @@ class SetupModesWidget(Widget):
         title.setContentsMargins(0, 6, 0, 2)
 
         self.modeWarningButton = QtWidgets.QToolButton()
-        self.modeWarningButton.setIcon(
-            self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxWarning)
-        )
+        self.modeWarningButton.setIcon(instrumentIcon('warning'))
         self.modeWarningButton.setStyleSheet(self._transparentToolButtonStyle)
         self.modeWarningButton.setAutoRaise(True)
         self.modeWarningButton.setFixedSize(20, 20)
@@ -122,15 +121,13 @@ class SetupModesWidget(Widget):
         self.modeCombo.wheelEvent = lambda event: None
 
         self.infoButton = QtWidgets.QToolButton()
-        self.infoButton.setIcon(
-            self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxInformation)
-        )
+        self.infoButton.setIcon(instrumentIcon('info'))
         self.infoButton.setAutoRaise(True)
         self.infoButton.setFixedSize(18, 18)
         self.infoButton.setToolTip("Open setup mode manager")
         self.infoButton.setStyleSheet(self._transparentToolButtonStyle)
         self.reloadButton = makeReloadToolButton(self, "Reload selected mode")
-        self.updateButton = BetterPushButton("Update")
+        self.updateButton = BetterPushButton("Update", icon=instrumentIcon('refresh'))
         self.moreButton = QtWidgets.QToolButton()
         self.moreButton.setText("More")
         self.moreButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
@@ -419,7 +416,7 @@ class SetupModesWidget(Widget):
                     combo.view().setMouseTracking(True)
                     combo.wheelEvent = lambda event: None
                     reloadButton = makeReloadToolButton(self, "Reload selected preset")
-                    updateButton = BetterPushButton("Update")
+                    updateButton = BetterPushButton("Update", icon=instrumentIcon('refresh'))
                     row = {
                         "label": label,
                         "combo": combo,
@@ -2158,7 +2155,7 @@ class SetupModesWidget(Widget):
         shortcutLayout = QtWidgets.QHBoxLayout(shortcutRow)
         shortcutLayout.setContentsMargins(0, 0, 0, 0)
         shortcutEdit = self._makeShortcutEditor(defaultShortcut)
-        clearShortcutButton = BetterPushButton("Clear")
+        clearShortcutButton = BetterPushButton("Clear", icon=instrumentIcon('clear'))
         clearShortcutButton.clicked.connect(lambda: self._clearShortcutEditor(shortcutEdit))
         shortcutLayout.addWidget(shortcutEdit, 1)
         shortcutLayout.addWidget(clearShortcutButton)
@@ -2826,7 +2823,7 @@ class SetupModesWidget(Widget):
         rowLayout = QtWidgets.QHBoxLayout(row)
         rowLayout.setContentsMargins(0, 0, 0, 0)
         shortcutEdit = self._makeShortcutEditor(currentShortcut)
-        clearButton = BetterPushButton("Clear")
+        clearButton = BetterPushButton("Clear", icon=instrumentIcon('clear'))
         clearButton.clicked.connect(lambda: self._clearShortcutEditor(shortcutEdit))
         rowLayout.addWidget(shortcutEdit, 1)
         rowLayout.addWidget(clearButton)

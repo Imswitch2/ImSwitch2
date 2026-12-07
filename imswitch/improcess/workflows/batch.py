@@ -108,7 +108,7 @@ def bindings_from_manifest(path, source_ids: Iterable[str]) -> list[dict[str, So
     """
     source_ids = list(source_ids)
     rows: list[dict[str, SourceSpec]] = []
-    with open(path, newline="", encoding="utf-8") as handle:
+    with open(path, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         missing = [sid for sid in source_ids if sid not in (reader.fieldnames or [])]
         if missing:
@@ -137,7 +137,7 @@ def rows_from_manifest(path, workflow: Workflow) -> list[ManifestRow]:
     source_ids = [step.id for step in workflow.sources()]
     control_names = [control.name for control in workflow.controls]
     rows: list[ManifestRow] = []
-    with open(path, newline="", encoding="utf-8") as handle:
+    with open(path, newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         columns = list(reader.fieldnames or [])
         missing = [sid for sid in source_ids if sid not in columns]
@@ -246,6 +246,7 @@ def run_over(
     batch = BatchReport(workflow=workflow.name)
     reports: list[RunReport] = []
     warned: set[str] = set()
+    written_by: dict[str, int] = {}
     for index, item in enumerate(rows):
         manifest_row = item if isinstance(item, ManifestRow) else None
         bindings = manifest_row.bindings if manifest_row else item
@@ -300,6 +301,15 @@ def run_over(
                 reports.append(report)
             else:
                 report.close()
+        # Two rows writing the same file is the later one replacing the earlier
+        # (--overwrite lets it): say so instead of listing two successes.
+        clash = sorted(set(row.files) & written_by.keys())
+        if clash and row.ok:
+            row.ok = False
+            row.error = (f"wrote {clash[0]}, which row {written_by[clash[0]]} of this batch already wrote; "
+                         "it was replaced (the inputs map to the same output name)")
+        for name in row.files:
+            written_by.setdefault(name, index)
         batch.rows.append(row)
         if on_row is not None:
             on_row(row)

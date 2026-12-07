@@ -42,6 +42,9 @@ class RecordingLifecycle:
     frames_committed: int | None = None
     discarded_frames: int | None = None
     issues: tuple[LayoutIssue, ...] = ()
+    #: Why the recording ended before its end (``recording:stop_reason``),
+    #: when the writer recorded one.
+    stop_reason: str | None = None
 
 
 def _native_scalar(value: Any) -> Any:
@@ -268,6 +271,9 @@ def normalize_recording_lifecycle(
         ("frames", planned_frames, actual_frames),
         ("partitions", planned_partitions, actual_partitions),
     )
+    stop_reason = _text(attrs.get("recording:stop_reason"))
+    if stop_reason is not None:
+        stop_reason = stop_reason.strip() or None
     if outcome == "complete":
         for name, planned, actual in count_pairs:
             if planned is not None and actual is not None and actual != planned:
@@ -297,7 +303,15 @@ def normalize_recording_lifecycle(
                         f"recording:actual_{name}",
                     )
                 )
-        if not known_shortfall and (planned_frames is not None or planned_partitions is not None):
+        # A recording stopped for a stated reason (a writer failure, a frame
+        # shape change) needs no shortfall to prove it: an UntilStop one has
+        # no plan to fall short of, and a failure can strike after the last
+        # planned frame was written.
+        if (
+            not known_shortfall
+            and stop_reason is None
+            and (planned_frames is not None or planned_partitions is not None)
+        ):
             if known_pair and not any(
                 issue.code == "EARLY_STOP_COUNT_MISMATCH" for issue in issues
             ):
@@ -366,4 +380,5 @@ def normalize_recording_lifecycle(
         frames_committed=frames_committed,
         discarded_frames=discarded_frames,
         issues=tuple(issues),
+        stop_reason=stop_reason,
     )

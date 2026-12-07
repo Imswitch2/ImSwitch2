@@ -32,6 +32,14 @@ _FUNDAMENTAL = ("labels", "scale", "unit", "unreadable")
 _PAD_WARN_FRACTION = 0.25
 
 
+#: Narrowest the dialog may be made, in pixels: a narrow dock-sized window.
+_MIN_WIDTH = 340
+
+#: Characters a combo box keeps visible at minimum, so a long option does not
+#: widen the dialog (the full option text is in the drop-down).
+_COMBO_MIN_CHARS = 14
+
+
 class StackCombineDialog(QtWidgets.QDialog):
     """Choose how to combine the selected reconstruction-list results.
 
@@ -50,7 +58,7 @@ class StackCombineDialog(QtWidgets.QDialog):
     def __init__(self, results, parent=None, *, preselected=None):
         super().__init__(parent)
         self.setWindowTitle("Stack/Combine")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(_MIN_WIDTH)
         self._alignment = None
         self._appendChoice = None
 
@@ -63,8 +71,8 @@ class StackCombineDialog(QtWidgets.QDialog):
         # Stack and concatenate keep their positions: callers and scripts
         # address them by index. Automatic is the default.
         self.modeCombo = QtWidgets.QComboBox()
-        self.modeCombo.addItem("Stack along a new axis", _MODE_STACK)
-        self.modeCombo.addItem("Concatenate along an existing axis", _MODE_CONCATENATE)
+        self.modeCombo.addItem("Stack (new axis)", _MODE_STACK)
+        self.modeCombo.addItem("Concatenate (existing axis)", _MODE_CONCATENATE)
         self.modeCombo.addItem("Automatic (recommended)", _MODE_AUTO)
         self.modeCombo.setCurrentIndex(self.modeCombo.findData(_MODE_AUTO))
         self.modeCombo.setToolTip(
@@ -89,26 +97,38 @@ class StackCombineDialog(QtWidgets.QDialog):
         self.nameEdit = QtWidgets.QLineEdit()
 
         # -- padding ----------------------------------------------------------
-        self.padCheck = QtWidgets.QCheckBox("Pad to a common size when sizes differ")
+        self.padCheck = QtWidgets.QCheckBox("Pad to a common size")
         self.padCheck.setToolTip(
-            "Pads the Y/X plane of smaller inputs to the largest size. Pixel "
-            "sizes must still match: padding is not resampling."
+            "When the inputs differ in size, pads the Y/X plane of the smaller "
+            "ones to the largest size. Pixel sizes must still match: padding "
+            "is not resampling."
         )
         self.padAnchorCombo = QtWidgets.QComboBox()
         self.padAnchorCombo.addItem("Centre", "centre")
-        self.padAnchorCombo.addItem("Origin (keep the top-left corner)", "origin")
+        self.padAnchorCombo.addItem("Origin (top-left corner)", "origin")
         self.padValueCombo = QtWidgets.QComboBox()
         self.padValueCombo.addItem("Zeros", "0")
         self.padValueCombo.addItem("NaN (float data only)", "nan")
         self.padValueCombo.addItem("Repeat the edge pixels", "edge")
         self.padLargeCheck = QtWidgets.QCheckBox(
-            f"Allow padding beyond {DEFAULT_PAD_MAX_RATIO:g}x the input's size"
+            f"Allow padding beyond {DEFAULT_PAD_MAX_RATIO:g}x"
         )
         self.padLargeCheck.setToolTip(
+            f"Allow padding an input to more than {DEFAULT_PAD_MAX_RATIO:g}x its size. "
             "Off by default so that a small image is not buried in a much larger one by mistake"
         )
 
+        for combo in (
+            self.modeCombo, self.axisLabelCombo, self.joinAxisCombo,
+            self.appendAxisCombo, self.padAnchorCombo, self.padValueCombo,
+        ):
+            combo.setSizeAdjustPolicy(
+                QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
+            )
+            combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
+
         form = QtWidgets.QFormLayout()
+        form.setRowWrapPolicy(QtWidgets.QFormLayout.WrapLongRows)
         form.addRow("Mode:", self.modeCombo)
         self._axisLabelRowLabel = QtWidgets.QLabel("New axis:")
         form.addRow(self._axisLabelRowLabel, self.axisLabelCombo)
@@ -116,12 +136,12 @@ class StackCombineDialog(QtWidgets.QDialog):
         form.addRow(self._joinAxisRowLabel, self.joinAxisCombo)
         self._appendAxisRowLabel = QtWidgets.QLabel("Append along:")
         form.addRow(self._appendAxisRowLabel, self.appendAxisCombo)
-        form.addRow("", self.padCheck)
+        form.addRow(self.padCheck)
         self._padAnchorRowLabel = QtWidgets.QLabel("Pad anchor:")
         form.addRow(self._padAnchorRowLabel, self.padAnchorCombo)
         self._padValueRowLabel = QtWidgets.QLabel("Pad value:")
         form.addRow(self._padValueRowLabel, self.padValueCombo)
-        form.addRow("", self.padLargeCheck)
+        form.addRow(self.padLargeCheck)
         form.addRow("Output name:", self.nameEdit)
 
         # -- status + offers + buttons ------------------------------------------
@@ -159,8 +179,13 @@ class StackCombineDialog(QtWidgets.QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
 
+        # The heading wraps rather than setting the dialog's minimum width
+        # (on one line it is nearly as wide as a narrow dock).
+        heading = QtWidgets.QLabel("Inputs (checked, in output order):")
+        heading.setWordWrap(True)
+
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(QtWidgets.QLabel("Inputs (checked, in output order):"))
+        layout.addWidget(heading)
         layout.addWidget(self.inputWidget)
         layout.addLayout(form)
         layout.addWidget(self.planLabel)

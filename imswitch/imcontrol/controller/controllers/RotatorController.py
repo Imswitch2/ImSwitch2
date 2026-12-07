@@ -171,7 +171,8 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             raise RuntimeError('Active hardware setup changed; restart before editing calibration')
         candidate = manager.namedPositionInfo(positions)
         staged = replace(self._setupInfo, rotators={**self._setupInfo.rotators, name: candidate})
-        configfiletools.saveSetupInfo(options, staged)
+        configfiletools.saveSetupInfo(
+            options, staged, sections=[('rotators', name, 'namedPositions')])
         # Publish only after successful atomic replacement. Caller holds reservation.
         self._setupInfo.rotators[name] = candidate
         manager._rotatorInfo = candidate

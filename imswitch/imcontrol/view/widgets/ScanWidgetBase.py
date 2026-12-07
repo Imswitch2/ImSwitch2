@@ -1,4 +1,5 @@
 import pyqtgraph as pg
+from imswitch.imcommon.view.brand import instrumentIcon
 from qtpy import QtCore, QtWidgets
 from abc import abstractmethod
 
@@ -39,15 +40,19 @@ class SuperScanWidget(Widget):
         self.scanInLiveviewWar.setInformativeText(
             "You need to be in liveview to scan")
 
-        self.saveScanBtn = guitools.BetterPushButton('Save Scan')
-        self.loadScanBtn = guitools.BetterPushButton('Load Scan')
+        self.saveScanBtn = guitools.BetterPushButton('Save Scan', icon=instrumentIcon('save'))
+        self.loadScanBtn = guitools.BetterPushButton('Load Scan', icon=instrumentIcon('open-folder'))
 
         self.scanDims = []
 
         self.scanButton = guitools.BetterPushButton('Run Scan')
+        self.scanButton.setIcon(instrumentIcon('run'))
         # Stop ends the scan now (plan scan-stop-now, Lenny 2026-10-18); the
         # panel had nothing that stopped a running scan, Run is disabled.
         self.stopButton = guitools.BetterPushButton('Stop')
+        self.scanButton.setProperty('scanAction', 'run')
+        self.stopButton.setProperty('scanAction', 'stop')
+        self.stopButton.setIcon(instrumentIcon('stop'))
         self.stopButton.setToolTip(self._STOP_TOOLTIP)
         self.stopButton.setEnabled(False)
 

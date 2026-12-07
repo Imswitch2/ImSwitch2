@@ -51,8 +51,9 @@ class _Worker(QtCore.QObject):
     sigOutput = QtCore.Signal(str)
     sigFinished = QtCore.Signal(object)     # RunOutcome
 
-    def __init__(self, processor, inputs, params, logger, token, stream_output):
+    def __init__(self, processor, inputs, params, logger, token, stream_output, execute=execute_run):
         super().__init__()
+        self._executeRun = execute
         self._processor = processor
         self._inputs = inputs
         self._params = params
@@ -81,7 +82,7 @@ class _Worker(QtCore.QObject):
         self._ident = threading.get_ident()
         self._inRun = True
         try:
-            return execute_run(
+            return self._executeRun(
                 self._processor, self._inputs, self._params, self._logger,
                 token=self._token,
                 on_output=self.sigOutput.emit if self._stream else None,
@@ -135,16 +136,20 @@ class ProcessorRunner(QtCore.QObject):
     def isStopping(self) -> bool:
         return self._token is not None and self._token.isStopRequested()
 
-    def start(self, processor, inputs, params: dict, logger, *, stream_output: bool = False) -> bool:
+    def start(self, processor, inputs, params: dict, logger, *, stream_output: bool = False,
+              execute=execute_run) -> bool:
         """Run ``processor`` over ``inputs`` on a new thread; False if one is running.
 
         With ``stream_output`` what the processor prints is emitted on
         :attr:`sigOutput` as it happens; otherwise it goes where it always did.
+        ``execute`` is what runs on the thread: :func:`execute_run` (publishable
+        results with provenance) or :func:`execute_preview` (a preview: nothing
+        recorded); both take the same arguments and return a ``RunOutcome``.
         """
         if self._thread is not None:
             return False
         token = CancelToken(cleanupBudgetS=_CLEANUP_BUDGET_S)
-        worker = _Worker(processor, list(inputs), params, logger, token, stream_output)
+        worker = _Worker(processor, list(inputs), params, logger, token, stream_output, execute)
         thread = QtCore.QThread()
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
