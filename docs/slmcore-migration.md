@@ -30,8 +30,12 @@ section geometry, startup selections, analytical patterns, aberrations and
 correction options. Manufacturer BMPs and wavelength tables are copied into the
 SLMCore correction structure. Other unrelated workspace files are untouched.
 Legacy HDF5 configuration filenames are retained; recognized JSON optical
-configurations are converted to HDF5 and their startup and Setup Mode references
-updated. Legacy UI widget layout options and inactive CGH settings are not
+configurations are converted to HDF5 and their startup, Setup Mode and saved
+SLM widget-state references updated. All named snapshots in
+`imcontrol_widget_states/SLMs/` are included, with metadata preserved; other
+widgets are untouched. Ambiguous or missing references for migrated SLMs stop
+the migration before any writes, including in saved widget states. Legacy UI
+widget layout options and inactive CGH settings are not
 transferred. The original files remain available in the backup.
 
 The dry run stages and validates the whole conversion without writing to the

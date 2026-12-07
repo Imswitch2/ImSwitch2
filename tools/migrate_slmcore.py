@@ -594,13 +594,26 @@ def build_plan(workspace, stage):
                 data = read_json(path)
                 if migrate_mode(data, by_key, config_names, workspace):
                     plan.json(path, data)
+        # WidgetStatePersistence saves each named snapshot in a component-specific
+        # directory, with the SLM component directly under the envelope's state.
+        directory = workspace / 'imcontrol_widget_states' / 'SLMs'
+        if directory.is_dir():
+            for path in sorted(directory.glob('*.json')):
+                safe_path(workspace, path.relative_to(workspace))
+                data = read_json(path)
+                changed, _ = migrate_slm_references(
+                    data.get('state'), by_key, config_names, workspace,
+                    label=f'SLM widget state {path.name}',
+                )
+                if changed:
+                    plan.json(path, data)
     return plan
 
 
-def migrate_mode(data, by_key, config_names, workspace):
-    component = (data.get('state') or {}).get('SLMs')
+def migrate_slm_references(component, by_key, config_names, workspace, *, label):
+    """Convert the pre-SLMCore component shared by presets and widget snapshots."""
     if not isinstance(component, dict) or not isinstance(component.get('slms'), dict):
-        return False
+        return False, {}
     changed = False
     entries = component['slms']
     remap = {}
@@ -614,14 +627,14 @@ def migrate_mode(data, by_key, config_names, workspace):
         serials = by_key[key]
         matches = [serial for serial in serials if name in config_names[serial]] if name else list(serials)
         if len(matches) != 1:
-            raise ValueError(f'Setup Mode {data.get("name")}: ambiguous or missing SLM config for {key}/{name}')
+            raise ValueError(f'{label}: ambiguous or missing SLM config for {key}/{name}')
         serial = matches[0]
         if name:
             old_path = entry.get('configPath')
             expected = workspace / 'imcontrol_slm' / 'configs' / serial / name
             if old_path and (_basename(old_path) != name or
                              (Path(old_path).is_file() and Path(old_path).resolve() != expected.resolve())):
-                raise ValueError(f'Setup Mode {data.get("name")}: conflicting config reference {old_path}')
+                raise ValueError(f'{label}: conflicting config reference {old_path}')
             new_name = config_names[serial][name]
             new_path = str(workspace / 'imcontrol_slm' / 'configs' / serial / new_name)
             if entry.get('configName') != new_name or entry.get('configPath') != new_path:
@@ -629,10 +642,19 @@ def migrate_mode(data, by_key, config_names, workspace):
                 changed = True
         if old_key != key:
             if key in entries:
-                raise ValueError(f'Setup Mode {data.get("name")}: conflicting SLM key {key}')
+                raise ValueError(f'{label}: conflicting SLM key {key}')
             entries[key] = entries.pop(old_key)
             remap[f'slm/{old_key}/config'] = f'slm/{key}/config'
             changed = True
+    return changed, remap
+
+
+def migrate_mode(data, by_key, config_names, workspace):
+    component = (data.get('state') or {}).get('SLMs')
+    changed, remap = migrate_slm_references(
+        component, by_key, config_names, workspace,
+        label=f'Setup Mode {data.get("name")}',
+    )
     if remap:
         scope = (data.get('controlScopes') or {}).get('SLMs')
         if isinstance(scope, dict) and isinstance(scope.get('items'), list):

@@ -268,3 +268,94 @@ def test_external_startup_config_is_not_silently_substituted(workspace, tmp_path
     _h5(workspace)
     with pytest.raises(ValueError, match='startup config outside managed folder'):
         migration.build_plan(workspace, tmp_path / 'stage')
+
+
+def _widget_snapshot(root, name, entries):
+    path = root / 'imcontrol_widget_states' / 'SLMs' / name
+    data = {'_metadata': {'controller_name': 'SLMs', 'canonical_name': 'SLMs',
+                          'schema_version': 1}, 'state': {'slms': entries}}
+    migration.write_json(path, data)
+    return path, data
+
+
+def test_widget_snapshots_migrate_and_restore(workspace, tmp_path):
+    _setup(workspace)
+    h5 = _h5(workspace)
+    legacy = h5.with_name('older.json')
+    migration.write_json(legacy, _params())
+    default, original = _widget_snapshot(workspace, 'default.json', {
+        'slm_0': {'slmName': 'pupil', 'configPath': str(h5), 'configName': h5.name,
+                  'date': '2026-01-01', 'info': 'Preserve this'},
+        'slm_other': {'slmName': 'unrelated', 'configPath': 'other.h5'},
+    })
+    named, named_original = _widget_snapshot(workspace, 'saved.json', {
+        'slm_0': {'slmName': 'pupil',
+                  'configPath': r'C:\Old\ImSwitchConfig\imcontrol_slm\configs\S123\older.json'},
+    })
+    empty, empty_original = _widget_snapshot(workspace, 'no-config.json', {
+        'slm_0': {'slmName': 'pupil', 'configName': None, 'configPath': None},
+    })
+    unrelated, _ = _widget_snapshot(workspace, 'unrelated.json', {
+        'other': {'slmName': 'unrelated', 'configName': 'unknown.h5'},
+    })
+    laser = workspace / 'imcontrol_widget_states' / 'Laser' / 'default.json'
+    migration.write_json(laser, original)  # Only the SLM directory is scanned.
+    before = _tree(workspace)
+    plan = migration.build_plan(workspace, tmp_path / 'stage')
+    assert _tree(workspace) == before
+    for path in (default, named, empty):
+        assert path.relative_to(workspace).as_posix() in plan.files
+    for path in (unrelated, laser):
+        assert path.relative_to(workspace).as_posix() not in plan.files
+    backup = migration.apply_plan(plan)
+    expected = original['state']['slms'].pop('slm_0')
+    original['state']['slms']['pupil'] = expected
+    assert migration.read_json(default) == original
+    named_original['state']['slms'] = {'pupil': {
+        'slmName': 'pupil', 'configName': 'older.h5',
+        'configPath': str(legacy.with_suffix('.h5')),
+    }}
+    assert migration.read_json(named) == named_original
+    empty_original['state']['slms']['pupil'] = empty_original['state']['slms'].pop('slm_0')
+    assert migration.read_json(empty) == empty_original
+    manifest = migration.read_json(backup / 'manifest.json')
+    assert {default.relative_to(workspace).as_posix(), named.relative_to(workspace).as_posix(),
+            empty.relative_to(workspace).as_posix()} <= {item['path'] for item in manifest['files']}
+    assert not migration.build_plan(workspace, tmp_path / 'stage2').files
+    migration.restore_backup(workspace, backup)
+    assert _tree(workspace) == before
+
+
+@pytest.mark.parametrize('case, message', [
+    ('missing', 'ambiguous or missing SLM config'),
+    ('collision', 'conflicting SLM key'),
+    ('external', 'conflicting config reference'),
+])
+def test_invalid_widget_snapshot_blocks_migration(workspace, tmp_path, case, message):
+    _setup(workspace)
+    h5 = _h5(workspace)
+    entry = {'slmName': 'pupil', 'configName': h5.name, 'configPath': str(h5)}
+    entries = {'slm_0': entry}
+    if case == 'missing':
+        entry.update(configName='missing.h5', configPath=None)
+    elif case == 'collision':
+        entries['pupil'] = dict(entry)
+    else:
+        external = tmp_path / h5.name
+        external.write_bytes(h5.read_bytes())
+        entry['configPath'] = str(external)
+    _widget_snapshot(workspace, 'default.json', entries)
+    before = _tree(workspace)
+    with pytest.raises(ValueError, match=f'SLM widget state default.json: {message}'):
+        migration.build_plan(workspace, tmp_path / 'stage')
+    assert _tree(workspace) == before
+    assert not (workspace / migration.BACKUPS).exists()
+
+
+def test_widget_state_untouched_without_legacy_slms(workspace, tmp_path):
+    _widget_snapshot(workspace, 'default.json', {
+        'pupil': {'slmName': 'pupil', 'focalLengths': {'sec_0': {'source': 'config'}}},
+    })
+    before = _tree(workspace)
+    assert not migration.build_plan(workspace, tmp_path / 'stage').files
+    assert _tree(workspace) == before
