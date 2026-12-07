@@ -476,18 +476,23 @@ def test_leicastand_apply_ordering_and_hardware_components():
     )
     assert LeicaStandController.setupModeHardwareCritical is True
 
-# Setup Mode: independent mode / cube / port controls, plus the legacy pair.
+# Setup Mode: independent mode / cube / port controls, with legacy pair compatibility.
 
-def test_leica_granular_items_keep_legacy_fluorescence_pair(controller):
+def test_leica_granular_items_hide_legacy_pair_but_keep_its_restoration(controller):
     items = LeicaStandController.getSetupModeStateItems(controller)
     assert [item.id for item in items] == [
         'stand/mode', 'stand/fluorescence_cube', 'stand/port',
-        'stand/fluorescence_configuration',
     ]
     saved = controller.getComponentState()
     assert controller.selectSetupModeStateItems(
         saved, selectedItems=['stand/mode'],
     ) == {'mode': 'FLUO'}
+    assert controller.selectSetupModeStateItems(
+        saved, selectedItems=['stand/fluorescence_cube'],
+    ) == {'lastSelectedFluoCubeName': 'FITC'}
+    assert controller.selectSetupModeStateItems(
+        saved, selectedItems=['stand/port'],
+    ) == {'portSide': 'Left'}
     assert controller.selectSetupModeStateItems(
         saved, selectedItems=['stand/fluorescence_configuration'],
     ) == {'lastSelectedFluoCubeName': 'FITC', 'portSide': 'Left'}

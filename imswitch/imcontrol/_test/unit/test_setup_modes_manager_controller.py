@@ -516,7 +516,8 @@ def test_manager_new_preset_defaults_to_selected_group_and_no_payload():
     controller._refreshModeManager.assert_called_once_with('Sample')
 
 
-def test_unified_manager_save_commits_one_draft_without_hardware_apply():
+@pytest.mark.parametrize('selected_scopes', [None, {'Laser': {'kind': 'items', 'items': ['laser/live']}}])
+def test_unified_manager_save_commits_one_draft_without_hardware_apply(selected_scopes):
     widget = Mock()
     backend = Mock()
     controller = _make_controller(widget, backend)
@@ -527,15 +528,18 @@ def test_unified_manager_save_commits_one_draft_without_hardware_apply():
         'name': 'ML Renamed', 'description': 'New description',
         'shortcut': 'Ctrl+8', 'requires': {'observation_plane': 'Sample'},
         'includedComponents': ['Laser'],
-        'itemValues': [{'componentName': 'Laser', 'itemId': 'power', 'value': 4.5}],
+        'itemValues': [{'componentName': 'Laser', 'itemId': 'laser/live', 'value': {'488': 4.5}}],
         'expectedUpdatedAt': '2026-11-26T10:30:00+01:00',
         'expectedRevision': '012345',
     }
+    if selected_scopes is not None:
+        draft['selectedScopes'] = selected_scopes
     controller.saveManagerPresetDraft('ML', draft)
     backend.saveSetupModePresetEdits.assert_called_once_with(
         'ML', name='ML Renamed', description='New description',
         shortcut='Ctrl+8', requires={'observation_plane': 'Sample'},
         includedComponents=['Laser'], itemValues=draft['itemValues'],
+        selectedScopes=selected_scopes,
         expectedUpdatedAt=draft['expectedUpdatedAt'],
         expectedRevision=draft['expectedRevision'],
     )

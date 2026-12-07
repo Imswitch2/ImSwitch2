@@ -92,6 +92,7 @@ def flip_mirror_controller(mock_master, mock_widget, mock_flip_mirror_manager):
     )
     
     # Bind helper methods used by the component state methods
+    controller._setupModePositionNames = lambda name: FlipMirrorController._setupModePositionNames(controller, name)
     controller._is_connected = lambda name: FlipMirrorController._is_connected(controller, name)
     controller._safe_move_one = lambda name, state: FlipMirrorController._safe_move_one(controller, name, state)
     controller.set_link = lambda follower, master: FlipMirrorController.set_link(controller, follower, master)
@@ -247,17 +248,11 @@ def test_describe_component_state_returns_readable_summary(flip_mirror_controlle
     assert isinstance(lines, list)
     assert len(lines) > 0
     
-    # Check that mirrors are described
-    assert any('FM1' in line for line in lines)
-    assert any('FM2' in line for line in lines)
-    assert any('state=0' in line for line in lines)
-    assert any('state=1' in line for line in lines)
-    assert any('connected' in line for line in lines)
-    assert any('disconnected' in line for line in lines)
-    
-    # Check that links are described
-    assert any('links' in line for line in lines)
-    assert any('FM2' in line and 'FM1' in line for line in lines)
+    # Configured position names, connection status and link direction.
+    assert '    FM1: state=Position A, connected' in lines
+    assert '    FM2: state=1, disconnected' in lines
+    assert '  links:' in lines
+    assert '    FM2 → FM1' in lines
 
 
 def test_get_component_state_hazards_returns_empty_for_both_modes(flip_mirror_controller):
