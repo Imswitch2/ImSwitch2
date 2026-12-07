@@ -2388,7 +2388,8 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
         original_page = self.scanPage()
         if self._scanStateRestoreBusy():
             self.__dict__['_stateApplied'] = False
-            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
         # Applying while Advanced prevents ScanCloakController.setParameters()
         # from interpreting/recompiling the incoming dictionaries before they

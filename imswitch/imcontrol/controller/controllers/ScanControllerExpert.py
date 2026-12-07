@@ -1281,7 +1281,8 @@ class ScanControllerExpert(SuperScanController):
 
     def applyComponentState(self, state, *, applyMode):
         if self._scanStateRestoreBusy():
-            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
         if not isinstance(state, dict):
             return [ComponentStateRefusal('Saved scan state is not a dictionary.')]
         if 'scanSetupGroups' in state:

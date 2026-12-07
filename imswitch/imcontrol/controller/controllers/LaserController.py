@@ -27,6 +27,7 @@ from ..setup_mode_bindings import (
     normalizeBinding, resolveBinding,
 )
 from ..setup_mode_diff import describe_state_changes
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ..setup_mode_value_fields import formatCompoundValue
 from ..basecontrollers import (
     ComponentStateApplyMode,
@@ -458,16 +459,19 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         # restoration. Power/preset/context edits deliberately do not.
         self._invalidateResumeLive()
         if self._refuseFailedLaser(laserName, 'switch on/off'):
+            self._noteSetupModeLaserRefusal(laserName, 'Laser is unavailable')
             return
         try:
             applied = self._master.lasersManager[laserName].setEnabled(enabled)
         except DeviceNotConnectedError as exc:
+            self._noteSetupModeLaserRefusal(laserName, str(exc))
             self._refuseNotConnected(laserName, exc)
             return
         # Managers may explicitly reject an unsafe enable (for example an MPB
         # laser with no positive setpoint). Keep the toggle and shared state
         # fail-closed instead of displaying ON while the hardware remains dark.
         if applied is False:
+            self._noteSetupModeLaserRefusal(laserName, "ON/OFF command was refused")
             enabled = False
             self._widget.setLaserActive(
                 laserName, False, emitSignal=False
@@ -1901,6 +1905,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def _setLaserValue(self, laserName, value):
         self._requireLaserEditsAllowed()
         if self._refuseFailedLaser(laserName, 'set power'):
+            self._noteSetupModeLaserRefusal(laserName, 'Laser is unavailable')
             return
         refusal = _laserValueRefusal(
             laserName, self._master.lasersManager[laserName], value)
@@ -1910,6 +1915,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         try:
             applied = manager.setValue(value)
         except DeviceNotConnectedError as exc:
+            self._noteSetupModeLaserRefusal(laserName, str(exc))
             self._refuseNotConnected(laserName, exc)
             return
         livePanel = (getattr(self, '_currentPowerContext', LaserPowerContext.LIVE)
@@ -1919,6 +1925,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             # Zero power also switches emission off. Only show OFF when the
             # manager did not report the switch-off as not applied.
             if manager.setEnabled(False) is False:
+                self._noteSetupModeLaserRefusal(laserName, 'Switch-off for zero power was refused')
                 self._logger.warning(
                     f'Laser {laserName}: switch-off for zero power was not applied.')
                 return
@@ -1931,6 +1938,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         # applied value then, so the panel and the shared attributes that
         # scripts read do not claim a power the laser is not at.
         if applied is False:
+            self._noteSetupModeLaserRefusal(laserName, f'Power {value} was refused')
             self._logger.warning(
                 f'Laser {laserName}: power {value} was not applied; '
                 'keeping the last applied value.')
@@ -2051,7 +2059,14 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
     def setLaserActive(self, laserName: str, active: bool) -> None:
         """ Sets whether the specified laser is powered on. """
         self._requireLaserEditsAllowed()
-        self._widget.setLaserActive(laserName, active)
+        capture = self.__dict__.get('_setupModeLaserCommand')
+        if capture is not None and capture[0] == laserName:
+            # Named restoration explicitly retries the hardware command, even
+            # if a previous refusal left the checkbox showing the target.
+            self._widget.setLaserActive(laserName, active, emitSignal=False)
+            self.toggleLaser(laserName, active)
+        else:
+            self._widget.setLaserActive(laserName, active)
 
     @APIExport(runOnUIThread=True)
     def setLaserValue(self, laserName: str, value: Union[int, float]) -> None:
@@ -2601,16 +2616,53 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         self._requireLaserEditsAllowed()
         if (state or {}).get('granularLaserSetupModeVersion') or (selectedItems is not None and
                 set(selectedItems) - {self._LIVE_ITEM, self._SCAN_ITEM, self._ENABLE_ITEM}):
-            return ['Obsolete per-laser Laser controls were not applied; recreate the controls.']
+            return [ComponentStateRefusal('Obsolete per-laser Laser controls were not applied; recreate the controls.')]
         if selectedItems is not None:
             state = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
         return self._applyGroupedLaserState(state)
+
+    def _noteSetupModeLaserRefusal(self, name, message):
+        capture = self.__dict__.get('_setupModeLaserCommand')
+        if capture is not None and capture[0] == name:
+            capture[1].append(message)
+
+    def _runSetupModeLaserCommand(self, name, command, *args):
+        # Qt's direct same-thread toggle signal does not propagate the return
+        # from toggleLaser. Capture explicit refusals just for this command.
+        previous = self.__dict__.get('_setupModeLaserCommand')
+        refusals = []
+        self._setupModeLaserCommand = (name, refusals)
+        try:
+            result = command(name, *args)
+            if refusals or result is False:
+                raise RuntimeError('; '.join(refusals) or 'Command was refused')
+        finally:
+            if previous is None:
+                self.__dict__.pop('_setupModeLaserCommand', None)
+            else:
+                self._setupModeLaserCommand = previous
+
+    def _restoreSetupModeLaserActive(self, name, active):
+        self._runSetupModeLaserCommand(name, self.setLaserActive, active)
+        if self.getLaserActive(name) != active:
+            raise ValueError(f'{"ON" if active else "OFF"} state was not accepted')
+
+    def _restoreSetupModeLaserPower(self, name, value):
+        value = self._validateSetupModeDevicePower(name, value)
+        self._runSetupModeLaserCommand(name, self.setLaserValue, value)
+        if self.getLaserPowerSetting(name, LaserPowerContext.LIVE) != value:
+            raise ValueError('Live power setpoint was not accepted')
 
     def _applyGroupedLaserState(self, state):
         grouped, liveBinding, scanBinding, enabled, forceOff, warnings = self._groupedLaserApplyTargets(state)
         known = dict(self._master.lasersManager)
         failed = set()
-        def resolve(binding):
+        if liveBinding is None and scanBinding is None and self._ENABLE_ITEM not in grouped['items']:
+            # A separated Live-only snapshot cannot establish coupled powers.
+            if grouped['items']:
+                warnings = [ComponentStateRefusal(w) for w in warnings] or [
+                    ComponentStateRefusal('No saved Laser controls can be applied in the current power mode.')]
+        def resolve(binding, operation):
             if binding is None:
                 return {}
             try:
@@ -2618,9 +2670,10 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 warnings.extend(notices)
                 return powers
             except Exception as exc:
-                warnings.append(f'Cannot resolve Laser powers: {exc}')
+                warnings.append(ComponentStateRefusal(f'Cannot resolve Laser powers: {exc}',
+                                                       operation=operation))
                 return None
-        live, scan = resolve(liveBinding), resolve(scanBinding)
+        live, scan = resolve(liveBinding, "live_power"), resolve(scanBinding, "scan_power")
         applicablePowers = {name for name, laser in known.items() if not laser.isBinary}
         for label, binding, powers in (('Live', liveBinding, live), ('Scan', scanBinding, scan)):
             if binding is not None and powers is not None:
@@ -2639,7 +2692,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             failed.update(name for name, laser in known.items() if not laser.isBinary)
         for name in dict.fromkeys([*enabled, *(live or {}), *sorted(failed)]):
             if name not in known:
-                warnings.append(f'Laser {name!r} unavailable; skipped.')
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} unavailable; skipped.',
+                                                       device=name, operation='live', code='device_unavailable'))
                 continue
             laser = known[name]
             startupFailure = self.__dict__.get('_failedLasers', {}).get(name)
@@ -2647,41 +2701,43 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                     or not device_usable(laser)):
                 failed.add(name)
                 detail = f': {startupFailure}' if startupFailure else ''
-                warnings.append(f'Laser {name!r} is unavailable{detail}; skipped.')
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} is unavailable{detail}; skipped.',
+                                                       device=name, operation='live', code='device_unavailable'))
                 continue
             incompatible = (name in grouped['binaryCapabilities'] and
                             grouped['binaryCapabilities'][name] != laser.isBinary)
             if incompatible:
                 failed.add(name)
-                warnings.append(f'Laser {name!r} has changed binary capability; keeping it OFF.')
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} has changed binary capability; keeping it OFF.',
+                                                       device=name, operation='live', code='capability_changed'))
             # Validate before a write; an invalid power must never re-enable.
             if name in liveNames:
                 try:
                     self._validateSetupModeDevicePower(name, live[name])
                 except Exception as exc:
                     failed.add(name)
-                    warnings.append(f'Cannot set {name!r} Live power: {exc}')
+                    warnings.append(ComponentStateRefusal(f'Cannot set {name!r} Live power: {exc}',
+                                                       device=name, operation='live_power'))
             if ((name in enabled and (not enabled[name] or liveBinding is not None)) or
                     (forceOff and (name in liveNames or name in enabled)) or name in failed):
                 try:
-                    self.setLaserActive(name, False)
-                    if self.getLaserActive(name):
-                        raise ValueError('OFF state was not accepted')
+                    self._restoreSetupModeLaserActive(name, False)
                 except Exception as exc:
                     failed.add(name)
-                    warnings.append(f'Cannot disable laser {name!r}: {exc}')
+                    warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {exc}',
+                                                       device=name, operation='disable'))
             if name in liveNames and name not in failed:
                 try:
-                    self.setLaserValue(name, self._validateSetupModeDevicePower(name, live[name]))
-                    if self.getLaserPowerSetting(name, LaserPowerContext.LIVE) != live[name]:
-                        raise ValueError('Live power setpoint was not accepted')
+                    self._restoreSetupModeLaserPower(name, live[name])
                 except Exception as exc:
                     failed.add(name)
-                    warnings.append(f'Cannot set {name!r} Live power: {exc}')
+                    warnings.append(ComponentStateRefusal(f'Cannot set {name!r} Live power: {exc}',
+                                                       device=name, operation='live_power'))
                     try:
-                        self.setLaserActive(name, False)
+                        self._restoreSetupModeLaserActive(name, False)
                     except Exception as disableError:
-                        warnings.append(f'Cannot disable laser {name!r}: {disableError}')
+                        warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {disableError}',
+                                                       device=name, operation='disable'))
         if scan is not None and scanBinding is not None:
             warnings.extend(self._applySetupModeScanPowers(scan))
             self._setSetupModePresetSelection(LaserPowerContext.SCAN, scanBinding)
@@ -2698,15 +2754,15 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                         live[name] if name in liveNames else self.getLaserPowerSetting(name, LaserPowerContext.LIVE))
                     if power <= 0:
                         raise ValueError('Zero is not an emission target')
-                self.setLaserActive(name, True)
-                if not self.getLaserActive(name):
-                    raise ValueError('ON state was not accepted')
+                self._restoreSetupModeLaserActive(name, True)
             except Exception as exc:
-                warnings.append(f'Laser {name!r} kept OFF: {exc}')
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} kept OFF: {exc}',
+                                                       device=name, operation='enable'))
                 try:
-                    self.setLaserActive(name, False)
+                    self._restoreSetupModeLaserActive(name, False)
                 except Exception as disableError:
-                    warnings.append(f'Cannot disable laser {name!r}: {disableError}')
+                    warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {disableError}',
+                                                       device=name, operation='disable'))
         self._refreshPresetControls()
         self._refreshAllLaserRows()
         return warnings
@@ -2775,9 +2831,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
 
     @staticmethod
     def _normalizeSetupModePower(value):
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
             raise ValueError('Laser power must be a finite number')
-        return value
+        return value if isinstance(value, (int, float)) else float(value)
 
     def _validateSetupModeDevicePower(self, name, value):
         """Validate against today's device, including values from saved fallbacks."""
@@ -2785,8 +2841,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         manager = self._master.lasersManager[name]
         if manager.isBinary:
             raise ValueError(f'Laser {name!r} is binary and has no power setpoint')
-        if not manager.valueRangeMin <= value <= manager.valueRangeMax:
-            raise ValueError(f'Power for {name} is outside valid range')
+        refusal = _laserValueRefusal(name, manager, value)
+        if refusal:
+            raise ValueError(refusal)
         return value
 
     def _normalizeSetupModePowers(self, powers):
@@ -3031,9 +3088,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
 
         for laserName in names:
             if laserName not in knownLasers:
-                warnings.append(f'Laser "{laserName}" not present in current setup; skipped.')
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" not present in current setup; skipped.',
+                                                       device=laserName, operation='live', code='device_unavailable'))
                 continue
             manager = self._master.lasersManager[laserName]
+            if (laserName in self.__dict__.get('_failedLasers', {})
+                    or laserName in self.__dict__.get('_laserStateUnknown', ())
+                    or not device_usable(manager)):
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" is unavailable; skipped.',
+                                                       device=laserName, operation='live', code='device_unavailable'))
+                continue
             laserState = lasers.get(laserName) or {}
             savedBinary = bool(laserState.get('isBinary', manager.isBinary))
             binary = manager.isBinary
@@ -3047,32 +3111,35 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
 
             restoreFailed = bool(targetEnabled and not binary and value is None)
             if restoreFailed:
-                warnings.append(f'No resolved power for laser "{laserName}"; keeping it OFF.')
+                warnings.append(ComponentStateRefusal(f'No resolved power for laser "{laserName}"; keeping it OFF.',
+                                                       device=laserName, operation='live_power'))
             try:
-                self.setLaserActive(laserName, False)
+                self._restoreSetupModeLaserActive(laserName, False)
             except Exception as e:
-                warnings.append(f'Failed to disable laser "{laserName}" before restore: {e}')
+                warnings.append(ComponentStateRefusal(f'Failed to disable laser "{laserName}" before restore: {e}',
+                                                       device=laserName, operation='disable'))
                 continue
 
             if incompatible:
-                warnings.append(f'Laser "{laserName}" has changed binary capability; keeping it OFF.')
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" has changed binary capability; keeping it OFF.',
+                                                       device=laserName, operation='live', code='capability_changed'))
                 continue
 
             if not binary and value is not None:
                 try:
-                    self.setLaserValue(laserName, self._validateSetupModeDevicePower(laserName, value))
+                    self._restoreSetupModeLaserPower(laserName, value)
                 except Exception as e:
                     restoreFailed = True
-                    warnings.append(f'Failed to restore value for laser "{laserName}": {e}')
+                    warnings.append(ComponentStateRefusal(f'Failed to restore value for laser "{laserName}": {e}',
+                                                       device=laserName, operation='live_power'))
 
             modulation = modulationByLaser.get(laserName) or {}
             if modulation and not forceOff:
                 module = self._widget.laserModules.get(laserName)
                 if not self._laserModuleSupportsModulation(module):
                     restoreFailed = True
-                    warnings.append(
-                        f'Laser "{laserName}" has no modulation controls; modulation state was not applied.'
-                    )
+                    warnings.append(ComponentStateRefusal(
+                        f'Laser "{laserName}" has no modulation controls; modulation state was not applied.', device=laserName, operation="modulation"))
                 else:
                     freq = modulation.get('frequency')
                     if freq is not None:
@@ -3080,18 +3147,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                             self.frequencyChanged(laserName, freq)
                         except Exception as e:
                             restoreFailed = True
-                            warnings.append(
-                                f'Failed to restore modulation frequency for laser "{laserName}": {e}'
-                            )
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation frequency for laser "{laserName}": {e}', device=laserName, operation="modulation"))
                     duty = modulation.get('dutyCycle')
                     if duty is not None:
                         try:
                             self.dutyCycleChanged(laserName, duty)
                         except Exception as e:
                             restoreFailed = True
-                            warnings.append(
-                                f'Failed to restore modulation duty cycle for laser "{laserName}": {e}'
-                            )
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation duty cycle for laser "{laserName}": {e}', device=laserName, operation="modulation"))
                     if 'enabled' in modulation:
                         try:
                             enabled = bool(modulation.get('enabled'))
@@ -3101,15 +3166,15 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                             )
                         except Exception as e:
                             restoreFailed = True
-                            warnings.append(
-                                f'Failed to restore modulation enable state for laser "{laserName}": {e}'
-                            )
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation enable state for laser "{laserName}": {e}', device=laserName, operation="modulation"))
 
             if targetEnabled and not restoreFailed:
                 try:
-                    self.setLaserActive(laserName, True)
+                    self._restoreSetupModeLaserActive(laserName, True)
                 except Exception as e:
-                    warnings.append(f'Failed to enable laser "{laserName}" after restore: {e}')
+                    warnings.append(ComponentStateRefusal(f'Failed to enable laser "{laserName}" after restore: {e}',
+                                                       device=laserName, operation='enable'))
         return warnings
 
     def _applySetupModeScanPowers(self, powers):
@@ -3117,17 +3182,19 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         knownLasers = {name for name, _ in self._master.lasersManager}
         for laserName, value in dict(powers or {}).items():
             if laserName not in knownLasers:
-                warnings.append(
-                    f'Scan power references laser "{laserName}" not present in current setup; skipped.'
-                )
+                warnings.append(ComponentStateRefusal(
+                    f'Scan power references laser "{laserName}" not present in current setup; skipped.',
+                    device=laserName, operation='scan_power', code='device_unavailable'))
                 continue
             if self._master.lasersManager[laserName].isBinary:
-                warnings.append(f'Scan power references binary laser "{laserName}"; skipped.')
+                warnings.append(ComponentStateRefusal(f'Scan power references binary laser "{laserName}"; skipped.',
+                                                       device=laserName, operation='scan_power', code='capability_changed'))
                 continue
             try:
                 self._setScanPowerValue(laserName, self._validateSetupModeDevicePower(laserName, value))
             except Exception as e:
-                warnings.append(f'Failed to restore Scan power for laser "{laserName}": {e}')
+                warnings.append(ComponentStateRefusal(f'Failed to restore Scan power for laser "{laserName}": {e}',
+                                                       device=laserName, operation='scan_power'))
         return warnings
 
     def _applySetupModeStateV2(self, state):
@@ -3135,6 +3202,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         normalized = plan['state']
         warnings = list(plan['warnings'])
         captured = plan['captured']
+        if warnings and not any(plan[key] for key in ('applyLive', 'applyScan', 'applyCoupled')):
+            warnings = [ComponentStateRefusal(w) for w in warnings]
 
         if plan['applyLive']:
             section = normalized.get('live') or {}
@@ -3322,7 +3391,7 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
             return (self._applyGroupedLaserState(state)
                     if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion
-                    else (['Obsolete per-laser Laser controls were not applied; recreate the controls.']
+                    else ([ComponentStateRefusal('Obsolete per-laser Laser controls were not applied; recreate the controls.')]
                           if state.get('granularLaserSetupModeVersion') else self._applySetupModeStateV2(state)))
 
         warnings = []

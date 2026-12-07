@@ -18,6 +18,7 @@ from ..setup_mode_bindings import (
     resolveBinding, unavailableBindingSpec,
     legacyBinding, legacyBindingView, editBinding, comparisonValues,
 )
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ..basecontrollers import (ImConWidgetController, StatefulComponentMixin, ComponentStateApplyMode,
                                SetupModeApplyPriority, SetupModeStateItemSpec)
 from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
@@ -574,41 +575,57 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
         warnings = []
         if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
             present = self.getSetupModeStateItemValues(projected)
-            warnings.extend(f'No saved value for {item}.' for item in selectedItems if item not in present)
+            warnings.extend(ComponentStateRefusal(f'No saved value for {item}.', operation=item)
+                            for item in selectedItems if item not in present)
         return warnings + self.applyComponentState(projected, applyMode=applyMode)
 
     def applyComponentState(self, state, *, applyMode):
         warnings = []
         known = dict(self._master.rotatorsManager)
+        namedApply = applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+
+        def refusal(message, **context):
+            return ComponentStateRefusal(message, **context) if namedApply else message
         for name, row in (state.get('rotators') or {}).items():
             manager = known.get(name)
             if manager is None:
-                warnings.append(f'Rotator "{name}" not present in current setup; skipped.')
+                warnings.append(refusal(f'Rotator "{name}" not present in current setup; skipped.',
+                                        device=name, code="device_unavailable"))
+                continue
+            if namedApply and 'position_source' in row and not device_usable(manager):
+                warnings.append(refusal(f'Rotator "{name}" is unavailable.', device=name,
+                                        operation='position', code='device_unavailable'))
                 continue
             if 'speed' in row and _capabilities(manager).setSpeed:
                 try:
                     self._widget.setSpeed(name, row['speed'])
                 except Exception as e:
-                    warnings.append(f'Failed to restore speed for rotator "{name}": {e}')
+                    warnings.append(refusal(f'Failed to restore speed for rotator "{name}": {e}',
+                                            device=name, operation="speed"))
             if 'step' in row:
                 try:
                     self._widget.setRelStepSize(name, str(row['step']))
                 except Exception as e:
-                    warnings.append(f'Failed to restore step size for rotator "{name}": {e}')
+                    warnings.append(refusal(f'Failed to restore step size for rotator "{name}": {e}',
+                                            device=name, operation="step"))
             if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY or 'position_source' not in row:
                 continue
             try:
                 binding = self._canonicalPosition(row['position_source'])
                 effective = resolveBinding(binding, self._positionSpec(manager))
                 if not effective.available:
-                    raise ValueError(effective.reason)
+                    warnings.append(refusal(f'Failed to move rotator "{name}": {effective.reason}',
+                                            device=name, operation='position'))
+                    continue
                 warnings.extend(f'Rotator "{name}": {w}' for w in effective.warnings)
                 if binding['kind'] == 'follow' and not effective.warnings:
                     manager.moveToNamedPosition(binding['reference'])
                 else:
                     manager.moveToVerifiedAngle(effective.value)
             except Exception as e:
-                warnings.append(f'Failed to move rotator "{name}": {e}')
+                warnings.append(refusal(f'Failed to move rotator "{name}": {e}', device=name,
+                                        operation="position", code="device_unavailable"
+                                        if isinstance(e, DeviceNotConnectedError) else None))
             finally:
                 try:
                     self.updatePosition(name)

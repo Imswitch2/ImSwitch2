@@ -821,3 +821,16 @@ def test_cube_api_reports_superseded_settling(controller, mock_manager):
     with pytest.raises(RuntimeError, match='superseded'):
         controller.setLeicaCube('DAPI')
     mock_manager.setILshutter.assert_not_called()
+
+
+
+def test_disconnected_stand_whole_and_granular_share_failure_identity(controller, mock_manager):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    mock_manager.isConnected.return_value = False
+    state = {'mode': 'FLUO', 'lastSelectedFluoCubeName': 'DAPI', 'portSide': 'Left'}
+    whole = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    granular = controller.applySetupModeState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+                                               selectedItems=['stand/port'])
+    assert isinstance(whole[0], ComponentStateRefusal)
+    assert granular.failed
+    assert whole[0].suppressionKey('LeicaStand') == granular.failures[0].suppressionKey('LeicaStand')

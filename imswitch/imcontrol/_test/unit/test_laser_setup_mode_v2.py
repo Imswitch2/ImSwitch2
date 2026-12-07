@@ -608,7 +608,7 @@ def test_missing_reference_fallback_respects_current_device_limits():
                                           'fallback': {'405': 250.0, '488': 20.0}}
     warnings = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
     assert any('fallback' in warning for warning in warnings)
-    assert any('outside valid range' in warning for warning in warnings)
+    assert any('outside its range' in warning for warning in warnings)
     assert ('active', '405', False) in controller._testCalls
     assert ('active', '405', True) not in controller._testCalls
     assert ('value', '405', 250.0) not in controller._testCalls
@@ -970,3 +970,45 @@ def test_grouped_startup_failure_latch_is_not_hidden_by_usable_manager(mode, fai
     assert any('405' in warning and 'unavailable' in warning for warning in warnings)
     assert all(call[1] != '405' or call[0] == 'scan' for call in controller._testCalls)
     assert any(call[1] == '488' for call in controller._testCalls)
+
+
+
+def test_legacy_named_restore_refuses_unavailable_hardware_but_keeps_scan_setpoints():
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _controller()
+    controller._failedLasers = {'405': 'startup failed'}
+    state = _separated_state(live_enabled=True)
+    failures = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any(isinstance(f, ComponentStateRefusal) and f.device == '405'
+               and f.code == 'device_unavailable' for f in failures)
+    assert ('scan', '405', 10.0) in controller._testCalls
+    assert all(call[1] != '405' or call[0] == 'scan' for call in controller._testCalls)
+
+
+def test_grouped_explicit_command_rejection_is_not_hidden_by_matching_cache():
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _controller()
+    original = controller.setLaserValue
+    def reject(name, value):
+        if name == '405':
+            controller._noteSetupModeLaserRefusal(name, 'Power write was refused')
+        else:
+            original(name, value)
+    controller.setLaserValue = reject
+    state = controller.prepareSetupModeState(_full_state(enabled=True),
+                                            selectedItems=['laser/live', 'laser/enabled'])
+    warnings = controller.applySetupModeState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any(isinstance(w, ComponentStateRefusal) and w.device == '405' for w in warnings)
+    assert ('active', '405', True) not in controller._testCalls
+    assert '_setupModeLaserCommand' not in controller.__dict__
+
+
+def test_setup_mode_power_limits_use_calibrated_percent_range():
+    controller = _controller()
+    manager = controller._master.lasersManager['405']
+    manager.usesCalibrationLookup = lambda: True
+    manager.valueRangeMin = 20
+    manager.valueRangeMax = 50
+    assert controller._validateSetupModeDevicePower('405', 80) == 80
+    with pytest.raises(ValueError, match='outside its range'):
+        controller._validateSetupModeDevicePower('405', 110)

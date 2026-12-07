@@ -1,6 +1,7 @@
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
 
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -252,18 +253,22 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                 continue
             name = item_id[len("mirror/"):-len("/state")]
             if name not in self._names:
-                warnings.append(f'Flip mirror "{name}" is not available.')
+                warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" is not available.',
+                                                   device=name, operation='position', code='device_unavailable'))
                 continue
             if not self._is_connected(name):
-                warnings.append(f'Flip mirror "{name}" is not connected.')
+                warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" is not connected.',
+                                                   device=name, operation='position', code='device_unavailable'))
                 continue
             mirror_state = mirrors.get(name)
             saved_state = mirror_state.get("state") if isinstance(mirror_state, dict) else mirror_state
             if saved_state is None:
-                warnings.append(f'Flip mirror "{name}" has no saved state.')
+                warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" has no saved state.',
+                                                   device=name, operation='position'))
                 continue
             if not self._safe_move_one(name, int(saved_state)):
-                warnings.append(f'Failed to move flip mirror "{name}" to state {saved_state}.')
+                warnings.append(ComponentStateRefusal(f'Failed to move flip mirror "{name}" to state {saved_state}.',
+                                                   device=name, operation='position'))
 
         # A selected link owns exactly that follower. Unselected links remain untouched.
         for item_id in selectedItems:
@@ -271,17 +276,21 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                 continue
             follower = item_id[len("link/"):]
             if follower not in self._names:
-                warnings.append(f'Flip mirror follower "{follower}" is not available.')
+                warnings.append(ComponentStateRefusal(f'Flip mirror follower "{follower}" is not available.',
+                                                   device=follower, operation='link', code='device_unavailable'))
                 continue
             master = links.get(follower)
             if master is not None and master not in self._names:
-                warnings.append(f'Flip mirror master "{master}" is not available.')
+                warnings.append(ComponentStateRefusal(f'Flip mirror master "{master}" is not available.',
+                                                   device=master, operation='link', code='device_unavailable'))
                 continue
-            if not self.set_link(follower, master):
+            if not self._setLink(follower, master, requireSync=True):
                 if master is None:
-                    warnings.append(f'Failed to clear flip mirror link for {follower}.')
+                    warnings.append(ComponentStateRefusal(f'Failed to clear flip mirror link for {follower}.',
+                                                   device=follower, operation='link'))
                 else:
-                    warnings.append(f'Failed to restore flip mirror link {follower} -> {master}.')
+                    warnings.append(ComponentStateRefusal(f'Failed to restore flip mirror link {follower} -> {master}.',
+                                                   device=follower, operation='link'))
 
         self._refresh_link_ui()
         return warnings
@@ -333,7 +342,9 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
         warnings = []
 
         if self._manager is None or not self._manager.hasDevices():
-            return ["No flip mirror manager/devices are available."]
+            message = "No flip mirror manager/devices are available."
+            return [ComponentStateRefusal(message, code='device_unavailable')
+                    if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY else message]
 
         if not isinstance(state, dict):
             return ["Saved flip mirror state is not a dictionary."]
@@ -389,11 +400,13 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
 
             for name, mirrorState in mirrors.items():
                 if name not in self._names:
-                    warnings.append(f'Flip mirror "{name}" is not available.')
+                    warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" is not available.',
+                                                   device=name, operation='position', code='device_unavailable'))
                     continue
 
                 if not self._is_connected(name):
-                    warnings.append(f'Flip mirror "{name}" is not connected.')
+                    warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" is not connected.',
+                                                   device=name, operation='position', code='device_unavailable'))
                     continue
 
                 if isinstance(mirrorState, dict):
@@ -402,21 +415,26 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                     savedState = mirrorState
 
                 if savedState is None:
-                    warnings.append(f'Flip mirror "{name}" has no saved state.')
+                    warnings.append(ComponentStateRefusal(f'Flip mirror "{name}" has no saved state.',
+                                                   device=name, operation='position'))
                     continue
 
                 if not self._safe_move_one(name, int(savedState)):
-                    warnings.append(f'Failed to move flip mirror "{name}" to state {savedState}.')
+                    warnings.append(ComponentStateRefusal(f'Failed to move flip mirror "{name}" to state {savedState}.',
+                                                   device=name, operation='position'))
 
             for follower, master in links.items():
                 if follower not in self._names:
-                    warnings.append(f'Flip mirror follower "{follower}" is not available.')
+                    warnings.append(ComponentStateRefusal(f'Flip mirror follower "{follower}" is not available.',
+                                                   device=follower, operation='link', code='device_unavailable'))
                     continue
                 if master not in self._names:
-                    warnings.append(f'Flip mirror master "{master}" is not available.')
+                    warnings.append(ComponentStateRefusal(f'Flip mirror master "{master}" is not available.',
+                                                   device=master, operation='link', code='device_unavailable'))
                     continue
-                if not self.set_link(follower, master):
-                    warnings.append(f'Failed to restore flip mirror link {follower} -> {master}.')
+                if not self._setLink(follower, master, requireSync=True):
+                    warnings.append(ComponentStateRefusal(f'Failed to restore flip mirror link {follower} -> {master}.',
+                                                   device=follower, operation='link'))
 
         self._refresh_link_ui()
         return warnings
@@ -625,6 +643,9 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def set_link(self, follower_name, master_name):
         """Set or remove follower -> master link."""
+        return self._setLink(follower_name, master_name)
+
+    def _setLink(self, follower_name, master_name, *, requireSync=False):
         if follower_name not in self._names:
             self.__logger.error(f"Unknown follower flip mirror: {follower_name}")
             return False
@@ -658,11 +679,10 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
 
         # Immediate sync: follower physically takes master's current state.
         master_state = self._safe_get_state(master_name)
-        if master_state is not None:
-            self._safe_move_one(follower_name, master_state)
+        synced = master_state is not None and self._safe_move_one(follower_name, master_state)
 
         self._refresh_link_ui()
-        return True
+        return bool(synced) if requireSync else True
 
     @APIExport(runOnUIThread=True)
     def get_flip_state(self, name):

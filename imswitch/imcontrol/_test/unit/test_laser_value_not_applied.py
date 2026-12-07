@@ -103,3 +103,25 @@ def test_zero_power_whose_value_failed_but_switch_off_worked_is_shown_off():
     assert controller._commChannel.sharedAttrs[('Laser', '488', 'Value')] == 20
     assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is False
     controller._widget.setLaserActive.assert_called_with('488', False, emitSignal=False)
+
+
+
+def test_setup_mode_explicit_power_refusal_even_when_cache_matches():
+    import pytest
+    laser = _Laser(valueApplies=False)
+    controller = _controller(laser)
+    with pytest.raises(RuntimeError, match='refused'):
+        controller._restoreSetupModeLaserPower('488', 20)
+    assert laser.calls == [('value', 20)]
+    assert controller.getLaserPowerSetting('488') == 20
+
+
+def test_named_off_retries_even_if_checkbox_already_off():
+    import pytest
+    laser = _Laser(offApplies=False)
+    controller = _controller(laser)
+    controller._widget.isLaserActive.return_value = False
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match='refused'):
+            controller._restoreSetupModeLaserActive('488', False)
+    assert laser.calls == [('enabled', False), ('enabled', False)]

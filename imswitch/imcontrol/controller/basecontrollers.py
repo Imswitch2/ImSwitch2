@@ -2914,7 +2914,8 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         if not self.setupModeGroupedScan:
             return [ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')]
         if self._scanStateRestoreBusy():
-            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
         try:
             merged = scanGroups.merge(self.getComponentState(), state, selectedItems, for_apply=True)
             merged = self._prepareMergedScanSetupState(merged)
@@ -2985,7 +2986,8 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         warnings = []
 
         if self._scanStateRestoreBusy():
-            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
         if not isinstance(state, dict):
             return [ComponentStateRefusal('Saved scan state is not a dictionary.')]

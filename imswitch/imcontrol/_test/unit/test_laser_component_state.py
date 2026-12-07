@@ -39,6 +39,7 @@ def mock_laser_manager():
     laser_488.valueUnits = "mW"
     laser_488.valueRangeMin = 0
     laser_488.valueRangeMax = 200
+    laser_488.usesCalibrationLookup = Mock(return_value=False)
     laser_488.valueDecimals = 1
     laser_488.valueRangeStep = 1.0
     laser_488.wavelength = 488
@@ -58,6 +59,7 @@ def mock_laser_manager():
     laser_uv.valueUnits = ""
     laser_uv.valueRangeMin = 0
     laser_uv.valueRangeMax = 1
+    laser_uv.usesCalibrationLookup = Mock(return_value=False)
     laser_uv.valueDecimals = 0
     laser_uv.valueRangeStep = None
     laser_uv.wavelength = 365
@@ -234,6 +236,11 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     # Mock action methods
     controller.setLaserValue = Mock()
     controller.setLaserActive = Mock()
+    # These sequencing tests mock the accepted action, not the command-result
+    # capture or cached-state verification (covered by setup_mode_v2 tests).
+    controller._restoreSetupModeLaserActive = lambda name, active: controller.setLaserActive(name, active)
+    controller._restoreSetupModeLaserPower = lambda name, value: controller.setLaserValue(
+        name, controller._validateSetupModeDevicePower(name, value))
     controller.toggleModulation = Mock()
     controller.frequencyChanged = Mock()
     controller.dutyCycleChanged = Mock()

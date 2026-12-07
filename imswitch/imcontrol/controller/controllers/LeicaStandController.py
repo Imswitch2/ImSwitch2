@@ -8,6 +8,7 @@ from imswitch.imcontrol.model.workflows.leica_settling_preferences import (
 from qtpy import QtCore
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import getWidgetStatePersistence
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from imswitch.imcontrol.controller.basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -243,7 +244,9 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             return []
         if self._manager is None or not self._manager.isConnected():
             return SetupModeComponentApplyResult(
-                failed=True, failureReason='Leica stand is disconnected')
+                failed=True, failureReason='Leica stand is disconnected',
+                failures=(ComponentStateRefusal('Leica stand is disconnected',
+                                                code='device_unavailable'),))
         try:
             state = state or {}
             name = port = None
@@ -289,7 +292,9 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
                 self._settleMovement(blocking=True, restore_shutter=restore)
         except Exception as error:
             return SetupModeComponentApplyResult(
-                failed=True, failureReason=f'Leica stand control failed: {error}')
+                failed=True, failureReason=f'Leica stand control failed: {error}',
+                failures=(ComponentStateRefusal(f'Leica stand control failed: {error}',
+                    operation='+'.join(sorted(selected))),))
         return []
 
     def _restoreRememberedFluorescence(self, state):
@@ -324,8 +329,13 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         Returns:
             List of warning strings (empty if fully successful).
         """
+        def refusal(message, **context):
+            if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+                return ComponentStateRefusal(message, **context)
+            return message
+
         if not isinstance(state, dict):
-            return ["Saved Leica stand state is not a dictionary."]
+            return [refusal("Saved Leica stand state is not a dictionary.")]
 
         warnings = []
         mode = state.get("mode")
@@ -336,25 +346,25 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         if cube_name is not None:
             cube_name_to_slot = getattr(self, "_cube_name_to_slot", {})
             if cube_name not in cube_name_to_slot:
-                warnings.append(
-                    f'Leica fluorescence cube "{cube_name}" is not available.'
-                )
+                warnings.append(refusal(
+                    f'Leica fluorescence cube "{cube_name}" is not available.', operation="cube"
+                ))
             else:
                 valid_cube = cube_name
 
         valid_port = None
         if port_side is not None:
             if port_side not in ("Left", "Right"):
-                warnings.append(
-                    f'Unknown Leica stand port side "{port_side}".'
-                )
+                warnings.append(refusal(
+                    f'Unknown Leica stand port side "{port_side}".', operation="port"
+                ))
             else:
                 valid_port = port_side
 
         if mode not in ("FLUO", "CS"):
-            warnings.append(
-                f'Unknown Leica stand mode "{mode}"; stand not switched.'
-            )
+            warnings.append(refusal(
+                f'Unknown Leica stand mode "{mode}"; stand not switched.', operation="mode"
+            ))
             return warnings
 
         if applyMode == ComponentStateApplyMode.STARTUP_RESTORE:
@@ -374,11 +384,11 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
             return warnings
 
         if self._manager is None:
-            return warnings + ["Leica stand is not available."]
+            return warnings + [refusal("Leica stand is not available.", code="device_unavailable")]
 
         if not self._manager.isConnected():
             self._widget.setConnected(False)
-            return warnings + ["Leica stand is not connected."]
+            return warnings + [refusal("Leica stand is not connected.", code="device_unavailable")]
 
         # Restore the selected FLUO cube before the mode transition because the
         # FLUO transition itself consumes this selection.
@@ -398,7 +408,7 @@ class LeicaStandController(StatefulComponentMixin, ImConWidgetController):
         except Exception as e:
             self.__logger.error(f"Failed to switch Leica stand to {mode}: {e}")
             self._widget.setConnected(self._manager.isConnected())
-            warnings.append(f"Failed to switch Leica stand to {mode}: {e}")
+            warnings.append(refusal(f"Failed to switch Leica stand to {mode}: {e}", operation="mode"))
             return warnings
 
         self._widget.setConnected(self._manager.isConnected())

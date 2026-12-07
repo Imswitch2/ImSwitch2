@@ -567,7 +567,8 @@ class TriggerScopeRasterController(
         warnings = []
 
         if scan_state_restore_busy(self):
-            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
         refusal = legacy_scan_state_refusal(state)
         if refusal:

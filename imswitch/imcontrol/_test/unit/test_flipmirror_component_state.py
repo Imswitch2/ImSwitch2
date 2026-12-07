@@ -95,6 +95,9 @@ def flip_mirror_controller(mock_master, mock_widget, mock_flip_mirror_manager):
     controller._is_connected = lambda name: FlipMirrorController._is_connected(controller, name)
     controller._safe_move_one = lambda name, state: FlipMirrorController._safe_move_one(controller, name, state)
     controller.set_link = lambda follower, master: FlipMirrorController.set_link(controller, follower, master)
+    controller._setLink = lambda follower, master, **kwargs: FlipMirrorController._setLink(
+        controller, follower, master, **kwargs)
+    controller._safe_get_state = lambda name: FlipMirrorController._safe_get_state(controller, name)
     controller._refresh_link_ui = lambda: FlipMirrorController._refresh_link_ui(controller)
     
     # Add class attributes
@@ -411,3 +414,13 @@ def test_granular_flipmirror_merge_preserves_unowned_saved_state(flip_mirror_con
     assert merged['mirrors']['FM1']['state'] == 1
     assert merged['mirrors']['FM2']['state'] == 1
     assert merged['links'] == {'FM2': 'FM1'}
+
+
+
+def test_failed_link_synchronization_is_a_named_restore_failure(flip_mirror_controller):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    flip_mirror_controller._safe_move_one = Mock(return_value=False)
+    state = {'mirrors': {}, 'links': {'FM2': 'FM1'}}
+    warnings = flip_mirror_controller.applyComponentState(state, ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert any(isinstance(w, ComponentStateRefusal) and w.operation == 'link' for w in warnings)
+    assert flip_mirror_controller._master_by_follower == {'FM2': 'FM1'}

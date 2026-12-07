@@ -9,12 +9,14 @@ from imswitch.imcommon.framework import Timer
 from imswitch.imcommon.model import APIExport, RestoreWarning
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.model.managers import LeasePurpose
+from imswitch.imcontrol.model.devices.status import device_usable
 from imswitch.imcontrol.view import guitools as guitools
 from ..setup_mode_bindings import (
     BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
     resolveBinding, unavailableBindingSpec,
     legacyBinding, legacyBindingView, editBinding, comparisonValues,
 )
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -1519,29 +1521,48 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             """The saved state does not apply here; no hardware was left wrong."""
             return RestoreWarning(message, critical=False)
 
+        def refusal(message, *, device='', operation='', code=None, startupSkipped=False):
+            if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+                return ComponentStateRefusal(message, device=device, operation=operation, code=code)
+            return skipped(message) if startupSkipped else message
+
         try:
             detectors_state = state.get('detectors', {})
             known_detectors = set(self._master.detectorsManager.getAllDeviceNames())
 
             for detectorName, detector_state in detectors_state.items():
                 if detectorName not in known_detectors:
-                    warnings.append(skipped(
-                        f'Detector "{detectorName}" not present in current setup; skipped.'))
+                    warnings.append(refusal(
+                        f'Detector "{detectorName}" not present in current setup; skipped.',
+                        device=detectorName, code='device_unavailable', startupSkipped=True))
                     continue
 
                 detector = self._master.detectorsManager[detectorName]
                 if not detector.forAcquisition:
                     continue
 
+                if (applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+                        and not device_usable(detector)):
+                    warnings.append(refusal(f'Detector "{detectorName}" is unavailable.',
+                                            device=detectorName, code='device_unavailable'))
+                    continue
+
                 params = self.allParams.get(detectorName)
                 if not params:
-                    warnings.append(skipped(
-                        f'Detector "{detectorName}" has no widget params; skipped.'))
+                    warnings.append(refusal(
+                        f'Detector "{detectorName}" has no widget params; skipped.',
+                        device=detectorName, startupSkipped=True))
                     continue
 
                 frameRefusal = self._frameChangeRefusal(detectorName)
-                if frameRefusal is not None:
-                    warnings.append(f'Binning and ROI not restored: {frameRefusal}')
+                ownsFrame = (detector_state.get('binning') is not None
+                             or detector_state.get('roi_source') is not None
+                             or all(detector_state.get(key) is not None for key in self._ROI_GEOMETRY_KEYS)
+                             or detector_state.get('frame_mode') is not None)
+                if frameRefusal is not None and ownsFrame:
+                    warnings.append(refusal(f'Binning and ROI not restored: {frameRefusal}',
+                                            device=detectorName, operation='frame',
+                                            code='acquisition_active'))
 
                 try:
                     # Validate semantic ROI *before* mutating hardware. A
@@ -1556,9 +1577,10 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                             )
                             warnings.extend(f'{detectorName}: {w}' for w in bindingWarnings)
                         except Exception as exc:
-                            warnings.append(
-                                f'Could not resolve ROI for {detectorName}: {exc}'
-                            )
+                            warnings.append(refusal(
+                                f'Could not resolve ROI for {detectorName}: {exc}',
+                                device=detectorName, operation="roi"
+                            ))
                             continue
                     # 1. Binning, on this detector (crop sizes are relative to it)
                     binning = detector_state.get('binning')
@@ -1570,7 +1592,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                                 raise RuntimeError('binning readback differs from requested value')
                         except Exception as e:
                             binningFailed = True
-                            warnings.append(f'Could not restore binning for {detectorName}: {e}')
+                            warnings.append(refusal(f'Could not restore binning for {detectorName}: {e}',
+                                                    device=detectorName, operation="binning"))
 
                     # 2. ROI, on this detector. A semantic binding was resolved
                     # for the requested binning, not an unsuccessful readback.
@@ -1595,7 +1618,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                                 else:
                                     roiSucceeded = True
                             except Exception as e:
-                                warnings.append(f'Could not restore ROI for {detectorName}: {e}')
+                                warnings.append(refusal(f'Could not restore ROI for {detectorName}: {e}',
+                                                        device=detectorName, operation="roi"))
                         else:
                             warnings.append(f'{detectorName} does not support ROI cropping')
                         # Non-croppable detectors (APD/PMT/TimeTagger) derive their
@@ -1634,9 +1658,10 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                         try:
                             detector.setParameter(paramName, value)
                         except Exception as e:
-                            warnings.append(
-                                f'Could not restore parameter {paramName} for {detectorName}: {e}'
-                            )
+                            warnings.append(refusal(
+                                f'Could not restore parameter {paramName} for {detectorName}: {e}',
+                                device=detectorName, operation=paramName
+                            ))
 
                     # 4. The widget is a view of what the hardware actually took.
                     frameMode = (desiredMode if roiSource is not None and roiSucceeded
@@ -1669,7 +1694,8 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                     restoredDetectors.append(detectorName)
 
                 except Exception as e:
-                    warnings.append(f'Failed to restore state for detector {detectorName}: {e}')
+                    warnings.append(refusal(f'Failed to restore state for detector {detectorName}: {e}',
+                                            device=detectorName))
 
             # 5. Named setup modes may also own the authoritative current detector.
             # Startup restore deliberately leaves the user's current selection alone.
@@ -1679,16 +1705,18 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                 and applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
             ):
                 if requestedCurrent not in known_detectors:
-                    warnings.append(skipped(
-                        f'Current detector "{requestedCurrent}" not present in current setup; skipped.'
+                    warnings.append(refusal(
+                        f'Current detector "{requestedCurrent}" not present in current setup; skipped.',
+                        device=requestedCurrent, operation="select", code="device_unavailable"
                     ))
                 else:
                     try:
                         self._master.detectorsManager.setCurrentDetector(requestedCurrent)
                     except Exception as e:
-                        warnings.append(
-                            f'Could not switch current detector to {requestedCurrent}: {e}'
-                        )
+                        warnings.append(refusal(
+                            f'Could not switch current detector to {requestedCurrent}: {e}',
+                            device=requestedCurrent, operation="select"
+                        ))
 
             # 6. One shared-attribute sync once detector settings are settled.
             if restoredDetectors:

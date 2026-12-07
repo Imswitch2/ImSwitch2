@@ -397,7 +397,8 @@ class ScanCloakController:
     def applyComponentState(self, state, *, applyMode):
         if self._scanStateRestoreBusy():
             self.__dict__['_stateApplied'] = False
-            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.')]
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
         cloak = state.get('cloak') if isinstance(state, dict) else None
         cloak = cloak if isinstance(cloak, dict) else None
         before = self.scanPage()
