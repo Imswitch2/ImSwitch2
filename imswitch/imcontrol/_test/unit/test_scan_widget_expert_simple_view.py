@@ -889,6 +889,7 @@ def test_an_unknown_view_is_a_warning_and_the_scan_still_applies(rig):
 def test_a_state_with_a_view_still_opens_in_the_advanced_panel_when_unchanged(qtbot):
     setup, state, _signals = _advanced_state()
     setup['scan']['scanWidgetType'] = 'Expert'
+    setup['scan']['cloak'] = None
     expert = ExpertRig(setup)
     try:
         assert expert.scan.applyComponentState(state, applyMode=SETUP_MODE) == []
@@ -2008,6 +2009,7 @@ def test_the_listing_builds_for_every_shape_of_scan_a_template_makes(rig):
 def test_an_advanced_file_opened_in_the_expert_panel_lists_its_own_values(qtbot):
     setup, state, _signals = _advanced_state()
     setup['scan']['scanWidgetType'] = 'Expert'
+    setup['scan']['cloak'] = None
     expert = ExpertRig(setup)
     try:
         assert expert.scan.applyComponentState(state, applyMode=SETUP_MODE) == []

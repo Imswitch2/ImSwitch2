@@ -36,7 +36,8 @@ Global-level functions
    pass without an emission (``None`` waits indefinitely) and
    ``OperationCancelled`` if the script is stopped. It accepts an
    optional ``timeout`` argument of its own that overrides the one given
-   here. The polling interval defaults to 50 ms.
+   here. It checks for the emission every ``pollIntervalSeconds``
+   (default 0.05 s).
 
 .. method:: importScript(path: str) -> Any
 
@@ -65,6 +66,16 @@ Global-level functions
    seconds, and ``OperationCancelled`` immediately when the script is
    stopped (the running scan then finishes on its own). ``source`` picks
    the scan controller on rigs with several.
+
+.. method:: scriptInput(name: str, default: Any = None, description: str = '') -> Any
+
+   Returns the value given for the input ``name`` when the script was
+   started with inputs (e.g. from the ScriptRunner widget), otherwise
+   ``default``. The ScriptRunner widget finds these calls in the script
+   without running it and shows a field for each, so write the name (and
+   ideally the default) as a plain value: ``exposure =
+   scriptInput('exposure_ms', 10.0, 'Exposure per frame')``. A value given
+   as text is converted to the type of the default.
 
 .. method:: show(image: Any, name: Optional[str] = None, scale: Optional[Sequence[float]] = None) -> None
 
@@ -124,7 +135,8 @@ Global-level functions
 
 .. method:: waitUntil(predicate: Callable[[], bool], timeout: Optional[float] = None, pollIntervalSeconds: float = 0.05) -> None
 
-   Waits until ``predicate()`` returns a true value. Raises
-   ``TimeoutError`` after ``timeout`` seconds (``None`` waits
-   indefinitely) and ``OperationCancelled`` if the script is stopped.
+   Waits until ``predicate()`` returns a true value, calling it every
+   ``pollIntervalSeconds``. Raises ``TimeoutError`` after ``timeout``
+   seconds (``None`` waits indefinitely) and ``OperationCancelled`` if
+   the script is stopped.
 

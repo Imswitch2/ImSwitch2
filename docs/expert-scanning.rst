@@ -30,16 +30,16 @@ When the dock is wide enough, **Can it run?** and **Preview** stand beside
 the editor; when it is narrow, below it.
 
 **The header** stays in view while the rest scrolls. It names the scan (its
-template, or *edited* once changed) with **Change template values…** beside
-it to reopen the template's form with the values the scan was made from,
-and its dimensions (*2 timepoints › 2 cycles › 3 planes*); says whether it
-can run and on which engine (*Ready to run on triggerscope*; red, with the
+template, or *edited* once changed) and its dimensions (*2 timepoints › 2
+cycles › 3 planes*); says whether it can run and on which engine (*Ready to run on triggerscope*; red, with the
 first reason on the line under it, when it cannot -- click it for the whole
 check); and shows its steps, duration, frames per camera and the engine's
 clock. **Run**, **Simple | Expert** (the first of the tools: the view the
 panel shows the scan in, below), **New from template** (the templates and
 trajectories, below), **Open…**, **Save…**, **Undo** and **Redo** (Ctrl+Z,
-Ctrl+Shift+Z), **Repeat** and **Tables** are next to it. An empty panel shows only **Start
+Ctrl+Shift+Z), **Repeat**, **Tables** and **Change template values…** (to
+reopen the template's form with the values the scan was made from) are next
+to it. An empty panel shows only **Start
 from a template**: the templates as buttons, a **Trajectory** menu, and **+
 Dimension** to build the scan by hand. A trajectory is shown as its path,
 with **Edit the path…** to change it.

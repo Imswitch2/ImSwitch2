@@ -164,3 +164,55 @@ def test_the_panel_says_what_an_aberration_fit_still_needs(qapp):
     panel.form.set_values({"na": 1.0, "wavelength_nm": 515.0})
     assert panel.requirementLabel.isHidden()
     assert panel.form.controls["na"].styleSheet() == ""
+
+
+def test_preview_through_the_controller_runs_in_the_background_with_the_run_state(qtbot):
+    """The real path: the controller's preview thread, Run/Cancel shown while it runs."""
+    import threading
+
+    from imswitch.improcess.controller.ResultProcessorController import ResultProcessorController
+    from imswitch.improcess.processors.psf_resolution.processor import BeadPreviewProcessor
+
+    class _Signal:
+        def __init__(self):
+            self._slots = []
+
+        def connect(self, slot):
+            self._slots.append(slot)
+
+        def emit(self, *args):
+            for slot in list(self._slots):
+                slot(*args)
+
+    comm = SimpleNamespace(
+        sigCurrentResultChanged=_Signal(), sigResultsChanged=_Signal(), sigResultProduced=_Signal(),
+        getAllResults=lambda: [], getSelectedResults=lambda: [],
+    )
+    result = _field()
+    viewer = _Viewer()
+    viewer.layers.append(SimpleNamespace(
+        name=result.name, data=np.asarray(result.data), scale=(0.065, 0.065), translate=(0.0, 0.0), ndim=2,
+        visible=True, metadata={"result_uid": result.result_uid, "view_mode": None},
+    ))
+    panel = PSFResolutionWidget(napariViewer=viewer)
+    qtbot.addWidget(panel)
+    controller = ResultProcessorController(commChannel=comm, widget=panel, factory=None, moduleCommChannel=None)
+    threads = []
+    original = BeadPreviewProcessor.apply
+
+    def apply(self, source, params):
+        threads.append(threading.get_ident())
+        return original(self, source, params)
+
+    try:
+        BeadPreviewProcessor.apply = apply
+        panel.setCurrentResult(result)
+        panel.preview()
+        assert panel.isRunning()                       # a run's state while it computes
+        qtbot.waitUntil(lambda: panel._beadRun is not None, timeout=20000)
+        assert not panel.isRunning()
+        assert threads and threads[0] != threading.get_ident()
+        assert [layer for layer in viewer.layers if layer.name == PREVIEW_LAYER_NAME]
+    finally:
+        BeadPreviewProcessor.apply = original
+        assert controller.shutdown(3000)

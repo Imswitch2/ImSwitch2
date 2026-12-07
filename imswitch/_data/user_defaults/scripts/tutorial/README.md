@@ -34,11 +34,13 @@ The tutorials are ordered so you only switch when a new block begins:
 |---|---|---|
 | basic 01-06 | `example_mock.json` | one camera |
 | basic 07-11 | `example_no_hardware.json` | two cameras, three stages and three rotation mounts |
+| basic 12 | `example_mock.json` | one camera |
 | scanning 01-03 | `hamamatsu_mock_scan_setup.json` | a camera triggered by a scan |
 | scanning 04 | `mixed_hamamatsu_apd_mock_scan_setup.json` | the same, plus a point detector (APD) |
 | scanning 05 | `galvo_apd_mock_scan_setup.json` | a point-scanning microscope with two lasers |
 | scanning 06-08 | `hamamatsu_mock_scan_setup.json` | a camera triggered by a scan |
 | timetagger 01-13 | `galvo_flim_mock_scan_setup.json` | the same as scanning 05, plus a simulated Swabian Time Tagger with a FLIM detector |
+| timetagger 14 | `galvo_two_apd_counting_mock_setup.json` | the same, with two counting detectors on one simulated Time Tagger and no laser sync |
 | measurement 01 | `example_no_hardware.json` | two waveplates in front of a polarimeter |
 
 ## Running a tutorial
@@ -76,6 +78,7 @@ back, delete your copy and restart ImSwitch.
 | 09 | `09_rotators.py` | `example_no_hardware.json` | turn rotation mounts; an image per angle |
 | 10 | `10_frames_into_memory.py` | `example_no_hardware.json` | frames as an array, nothing written; the live frame |
 | 11 | `11_work_interactively.py` | `example_no_hardware.json` | cells, the console and `show()`: acquire once, analyse again and again |
+| 12 | `12_inputs_for_the_script_runner.py` | `example_mock.json` | `scriptInput()`; run a script from the Script Runner widget |
 
 ## scanning
 
@@ -107,6 +110,7 @@ back, delete your copy and restart ImSwitch.
 | 11 | `11_binned_photon_arrivals.py` | `galvo_flim_mock_scan_setup.json` | `BinnedPhotonArrivalWorkflow`: the cube and gates saved to HDF5 (format 2), read back with `load_products()` |
 | 12 | `12_gated_sted.py` | `galvo_flim_mock_scan_setup.json` | `GatedSTEDWorkflow` with a peak-relative preset from `gate_presets/`; the late/early ratio; `sted_pulse_delay()` |
 | 13 | `13_tau_sted.py` | `galvo_flim_mock_scan_setup.json` | `TauSTEDWorkflow`: the per-pixel lifetime image and what the products carry |
+| 14 | `14_several_detectors_on_one_card.py` | `galvo_two_apd_counting_mock_setup.json` | the `inputs` block; a level per detector input; two counting detectors, one scan, one card: is each image from its own input? |
 
 `timetagger/gate_presets/*.json` are the gate presets tutorial 12 and the
 Lifetime widget share (peak-relative gates and a ratio).

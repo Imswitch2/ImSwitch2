@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# The scripts ImSwitch copies into the user folder keep \n line ends on every
+# checkout (a Windows checkout would otherwise get \r\n).
+imswitch/_data/user_defaults/**/*.py text eol=lf

@@ -740,15 +740,22 @@ class PIStageManager(PositionerManager, SignalInterface):
         return self._runBackend(operation)
 
     def setPosition(self, position: float, axis: str):
+        """Move ``axis`` to the absolute ``position`` in micrometres.
+
+        Micrometres like ``move``, ``position`` and every caller; the PI
+        controller's ``MOV`` takes millimetres, so the conversion happens here
+        at the SDK boundary (``rangeMin``/``rangeMax`` are in mm).
+        """
         def operation(backend):
-            if self.rangeMax >= position >= self.rangeMin:
+            target_mm = position / 1000
+            if self.rangeMax >= target_mm >= self.rangeMin:
                 if self.joystickStatus:
                     # As on main: only switch the joystick off when it is on --
                     # not two extra USB round-trips on every step.
                     backend.set_joystick_enabled(False)
                     self._setJoystickStatusCached(False)
-                backend.set_position_mm(axis, position)
-                self._position[axis] = position * 1000
+                backend.set_position_mm(axis, target_mm)
+                self._position[axis] = target_mm * 1000
             else:
                 self.__logger.debug("Out of the stage range")
             return dict(self._position)

@@ -10,7 +10,8 @@ from imswitch.imcommon.model import (
     CancelToken, OperationCancelled, ThreadRoutingStream, clearCurrentCancelToken,
     initLogger, interruptThread, routeThisThreadsOutputTo, setCurrentCancelToken,
 )
-from .actions import getActionsScope
+from imswitch.imcommon.model.sourcetext import describeIndentationError
+from .actions import closeOpenWaiters, getActionsScope
 from .ScriptRunResult import ScriptRunResult, ScriptRunStatus
 from .ScriptSession import ScriptSession, compileForEditor, editorFileName
 
@@ -105,10 +106,13 @@ class ScriptExecutor(SignalInterface):
     # ------------------------------------------------------------------ #
     # Running                                                             #
     # ------------------------------------------------------------------ #
-    def execute(self, scriptPath, code, *, session=False, firstLine=0):
+    def execute(self, scriptPath, code, *, session=False, firstLine=0, inputs=None,
+                requestId=None):
         """Executes the specified script code. scriptPath is the path to the
         script file if it exists, or None if the script has not been saved to
-        a file. Returns the ScriptRunResult object.
+        a file. inputs are the values the script's scriptInput() calls return,
+        by name; requestId is stored on the result for the caller to
+        recognise its run. Returns the ScriptRunResult object.
 
         ``session=False`` runs the code in a fresh namespace; ``session=True``
         runs it in :attr:`session`, where the variables of earlier session
@@ -119,7 +123,8 @@ class ScriptExecutor(SignalInterface):
         If a script is still running (or still stopping), it is cancelled and
         the new run starts once it has finished; the returned result then
         stays ``RUNNING`` until that moment."""
-        result = ScriptRunResult(script_path=scriptPath)
+        result = ScriptRunResult(script_path=scriptPath, inputs=inputs,
+                                 request_id=requestId)
         result.session = bool(session)
         run = _Run(self.session if session else None, int(firstLine))
         if self.isExecuting():
@@ -175,9 +180,11 @@ class ScriptExecutor(SignalInterface):
     def cancel(self):
         """Request cooperative cancellation of the running script and return
         immediately. Returns True if a script was running. Does nothing if
-        no script is running."""
+        no script is running. A run that is deferred behind the stopping
+        one is dropped (cancelled), so Stop also stops what was queued."""
         if not self.isExecuting():
             return False
+        self._dropPendingRun()
         if self._executionWorker.requestStop():
             print()  # Blank line
             self.__logger.info('Cancelling script...')
@@ -186,6 +193,17 @@ class ScriptExecutor(SignalInterface):
             self._lastInjectionAt = None
             self._watchdog.start()
         return True
+
+    def _dropPendingRun(self):
+        pending = self._pendingRun
+        self._pendingRun = None
+        if pending is not None:
+            pending[2].mark_cancelled()
+            self.sigExecutionFinished.emit(pending[2])
+
+    def hasPendingRun(self):
+        """Whether a run is deferred until the running one has ended."""
+        return self._pendingRun is not None
 
     def _onWatchdogTick(self):
         if not self.isExecuting():
@@ -352,9 +370,9 @@ class ExecutionThread(Worker):
         if session is None:
             scriptScope = {}
             scriptScope.update(self._scriptScope)
-            scriptScope.update(getActionsScope(self._scriptScope, scriptPath))
+            scriptScope.update(getActionsScope(self._scriptScope, scriptPath, result.inputs))
         else:
-            scriptScope = session.prepareRun(scriptPath)
+            scriptScope = session.prepareRun(scriptPath, result.inputs)
 
         token = CancelToken(cleanupBudgetS=self._cleanupBudgetS)
         self._token = token
@@ -384,6 +402,11 @@ class ExecutionThread(Worker):
                     result.mark_succeeded()
                 except OperationCancelled:
                     result.mark_cancelled()
+                except IndentationError as error:  # TabError too
+                    error_msg = (traceback.format_exc()
+                                 + describeIndentationError(error) + '\n')
+                    self.__logger.error(error_msg)
+                    result.mark_failed(error_msg)
                 except Exception:
                     error_msg = traceback.format_exc()
                     self.__logger.error(error_msg)
@@ -393,6 +416,7 @@ class ExecutionThread(Worker):
 
                 self._finishRun(token, result)
         finally:
+            closeOpenWaiters()
             clearCurrentCancelToken()
             self._isWorking = False
             self._currentResult = None

@@ -24,6 +24,8 @@ class CommunicationChannel(SignalInterface):
 
     sigRunScript = Signal(str)
 
+    sigInsertCode = Signal(str)  # (code), into the current editor at the cursor
+
 # Copyright (C) 2020-2021 ImSwitch developers
 # This file is part of ImSwitch.
 #

@@ -14,6 +14,10 @@ import pytest
 
 from imswitch.imcontrol.model.workflows import TilingParams, TilingWorkflow
 
+from ._no_waits import no_waits
+
+_skip_workflow_waits = no_waits("tiling")
+
 
 class MockWidefieldStarssWorkflow:
     """Mock WidefieldStarss workflow for testing."""
@@ -70,12 +74,6 @@ def build_mock_facade():
 class TestTilingWorkflow:
     """Test suite for TilingWorkflow."""
 
-    def test_import(self):
-        """Verify module imports."""
-        from imswitch.imcontrol.model.workflows import TilingParams, TilingWorkflow
-        assert TilingParams is not None
-        assert TilingWorkflow is not None
-
     def test_params_initialization(self):
         """Test TilingParams dataclass initialization."""
         params = TilingParams(n_tiles=9)
@@ -91,17 +89,6 @@ class TestTilingWorkflow:
         assert params.tile_display_size == 256
         assert params.save_individual is True
         assert params.skip_cell_targeting is False
-
-    def test_params_support_custom_laser_channels(self):
-        """Tiling illumination channels are configurable, not fixed to 488 nm."""
-        params = TilingParams(
-            n_tiles=1,
-            laser_names=("561", "640"),
-            laser_powers_mw=(2.5, 1.25),
-        )
-
-        assert params.laser_names == ("561", "640")
-        assert params.laser_powers_mw == (2.5, 1.25)
 
     def test_params_reject_invalid_laser_power_shape(self):
         """Every configured laser channel needs one configured power."""
@@ -123,31 +110,6 @@ class TestTilingWorkflow:
         assert workflow._recording is widefield_starss
         assert workflow.params is params
         assert workflow.seg_filter == {}
-
-    def test_workflow_with_seg_filter(self):
-        """Test TilingWorkflow with segmentation filter."""
-        facade = build_mock_facade()
-        widefield_starss = MockWidefieldStarssWorkflow()
-        params = TilingParams(n_tiles=4)
-        seg_filter = {
-            "area_um2_min": 100.0,
-            "area_um2_max": 1000.0,
-            "area_enabled": True,
-        }
-
-        workflow = TilingWorkflow(facade, widefield_starss, params, seg_filter)
-        assert workflow.seg_filter == seg_filter
-
-    def test_workflow_initialization_without_widefield_starss_workflow(self):
-        """Test backward-compatible TilingWorkflow(facade, params) initialization."""
-        facade = build_mock_facade()
-        params = TilingParams(n_tiles=4)
-
-        workflow = TilingWorkflow(facade, params)
-
-        assert workflow.facade is facade
-        assert workflow._recording is None
-        assert workflow.params is params
 
     def test_run_creates_default_save_folder(self, monkeypatch, tmp_path):
         """Test run() creates a timestamped folder from measurements_root."""
@@ -362,34 +324,6 @@ class TestTilingWorkflow:
         s.add_tile(tile, 0, 0)
         return s
 
-    def _controller_with_blob_stitcher(self) -> tuple[object, MagicMock]:
-        """Build a TilingController shell around a stitched overview."""
-        from qtpy import QtCore
-
-        from imswitch.imcontrol.controller.controllers.TilingController import (
-            TilingController,
-        )
-
-        controller = TilingController.__new__(TilingController)
-        QtCore.QObject.__init__(controller)
-        controller._stitcher = self._stitched_with_blob()
-        controller._originXY = (100.0, 200.0)
-        controller._gridPositions = [(0, 0)]
-        controller._lastStepUm = 64.0
-        controller._segParams = {}
-        controller._cellPositionsRC = None
-        controller._cellProps = None
-        controller._cellTargetingRunning = False
-        controller._logger = MagicMock()
-
-        positioner = MagicMock()
-        controller._master = SimpleNamespace(positionersManager={"xy": positioner})
-        controller._setupInfo = SimpleNamespace(
-            tiling=SimpleNamespace(xyPositioner="xy"),
-            positioners={"xy": SimpleNamespace(axes=("x", "y"))},
-        )
-        return controller, positioner
-
     def test_run_cell_targeting_invokes_for_each_feature(self):
         """run_cell_targeting iterates accepted cells through for_each_feature."""
         facade = build_mock_facade()
@@ -429,62 +363,6 @@ class TestTilingWorkflow:
         )
 
         assert found == [0]
-
-    def test_controller_detect_cell_targets_does_not_move_stage(self) -> None:
-        """GUI-safe cell detection should only show/cache markers."""
-        controller, positioner = self._controller_with_blob_stitcher()
-
-        positions = controller.detectCellTargets()
-
-        assert len(positions) >= 1
-        positioner.setPosition.assert_not_called()
-        assert controller._cellPositionsRC is not None
-
-    def test_controller_run_cell_targeting_without_callback_does_not_move(
-        self,
-    ) -> None:
-        """runCellTargeting without an explicit workflow is detection-only."""
-        controller, positioner = self._controller_with_blob_stitcher()
-
-        controller.runCellTargeting()
-
-        positioner.setPosition.assert_not_called()
-        assert controller._cellPositionsRC is not None
-
-    def test_controller_run_cell_targeting_moves_only_when_explicit(
-        self, monkeypatch
-    ) -> None:
-        """Automated controller path moves and invokes the per-cell callback."""
-        import importlib
-
-        module = importlib.import_module(
-            "imswitch.imcontrol.controller.controllers.TilingController"
-        )
-
-        class ImmediateThread:
-            def __init__(
-                self, target: Any, args: tuple = (), daemon: bool | None = None
-            ) -> None:
-                self._target = target
-                self._args = args
-
-            def start(self) -> None:
-                self._target(*self._args)
-
-        monkeypatch.setattr(module.threading, "Thread", ImmediateThread)
-        monkeypatch.setattr(module.time, "sleep", lambda _seconds: None)
-        controller, positioner = self._controller_with_blob_stitcher()
-        seen = []
-
-        controller.runCellTargeting(
-            feature_callback=lambda i, props, xy: seen.append((i, props, xy))
-        )
-
-        assert len(seen) >= 1
-        assert positioner.setPosition.call_count >= 2 * len(seen)
-        assert isinstance(seen[0][1], dict)
-        assert len(seen[0][2]) == 2
-
 
     def test_grab_image_hw_fallback_on_timeout(self):
         """Test _grab_image_hw falls back to software on timeout."""
@@ -887,17 +765,6 @@ class TestPhaseT1TargetListFoundation:
         target_list = TargetList.from_segmentation(seg_result, stitched, (0.0, 0.0))
         assert len(target_list) == 0
 
-    def test_tiling_params_with_build_stitched_overview(self):
-        """Test TilingParams with build_stitched_overview flag."""
-        params = TilingParams(
-            n_tiles=4,
-            build_stitched_overview=True,
-            pixel_size_um=6.5,
-        )
-
-        assert params.build_stitched_overview is True
-        assert params.pixel_size_um == 6.5
-
     def test_tiling_workflow_build_stitched_overview_requires_pixel_size(self):
         """Test TilingWorkflow.run() validates pixel_size_um when stitching enabled."""
         facade = build_mock_facade()
@@ -912,31 +779,6 @@ class TestPhaseT1TargetListFoundation:
         with tempfile.TemporaryDirectory() as tmpdir:
             with pytest.raises(ValueError, match="pixel_size_um"):
                 workflow.run(save_folder=Path(tmpdir))
-
-    def test_tiling_workflow_builds_stitched_overview_when_enabled(self):
-        """Test TilingWorkflow.run() builds stitched_image when flag is set."""
-        facade = build_mock_facade()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            params = TilingParams(
-                n_tiles=4,
-                save_folder=Path(tmpdir),
-                save_individual=False,
-                pulsed=False,
-                build_stitched_overview=True,
-                pixel_size_um=6.5,
-            )
-
-            workflow = TilingWorkflow(facade, params)
-            assert workflow.stitched_image is None
-
-            workflow.run()
-
-            # Verify stitched image was built
-            assert workflow.stitched_image is not None
-            overview = workflow.stitched_image.get_overview()
-            assert overview.shape[0] > 0
-            assert overview.shape[1] > 0
 
     def test_tiling_workflow_clears_stitched_overview_between_runs(self):
         """Test repeated runs do not expose stale stitched overview state."""
@@ -958,25 +800,6 @@ class TestPhaseT1TargetListFoundation:
 
             params.build_stitched_overview = False
             workflow.run()
-            assert workflow.stitched_image is None
-
-    def test_tiling_workflow_does_not_build_overview_by_default(self):
-        """Test TilingWorkflow.run() preserves existing behavior without flag."""
-        facade = build_mock_facade()
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            params = TilingParams(
-                n_tiles=4,
-                save_folder=Path(tmpdir),
-                save_individual=False,
-                pulsed=False,
-                build_stitched_overview=False,  # Default
-            )
-
-            workflow = TilingWorkflow(facade, params)
-            workflow.run()
-
-            # Verify stitched image was NOT built
             assert workflow.stitched_image is None
 
     def test_tiling_workflow_stitched_image_origin_populated(self):

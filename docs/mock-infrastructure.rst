@@ -113,10 +113,9 @@ Detectors
      - A ``cameraSerial`` starting with ``MOCK_`` configures it; a real
        camera that fails to open falls back to it unless ``useMockOnFailure``
        is ``false`` (then a device-named startup error, camera left out).
-     - Partial — the repository note
-       ``docs/advanced_scan_triggered_recording_audit.md`` (not part of the
-       published documentation) audits this manager's mock/real
-       triggered-recording paths.
+     - Partial — the mock does not reproduce the real camera's triggered
+       chunk shapes; ``test_thorcam_tsi_recording_contract.py`` pins the
+       triggered-recording contract instead.
    * - ``SwabianTimeTaggerManager``
      - ``MockTimeTaggerApi`` / ``MockTimeTagger``
        (``imswitch.imcontrol.model.interfaces.timetagger_mock``) — a stand-in
@@ -145,7 +144,14 @@ Detectors
        clocks, ``Scope``), timed from ``sigScanStarted`` so a measurement
        sees the edges that fall into its window; ``sample_truth`` and
        ``set_fault`` are the hooks tutorial 09 uses. Analytic or seeded: no thread,
-       no wall clock.
+       no wall clock. With an ``inputs`` block every detector input images a
+       sample of its own (its ``mockSample``, else the block's: the first
+       detector input the preset itself, each further one the preset's
+       lifetimes plus 0.75 ns per input and a brightness pattern of its own),
+       so images from two inputs differ and a cross-wired detector is
+       caught; ``sample_truth(ny, nx, channel)`` gives each one's truth.
+       ``CountBetweenMarkers`` counts an input between the pixel markers
+       for counting detectors.
    * - ``APDManager`` / ``PMTManager``
      - No separate mock *class* — the real manager generates synthetic
        scan-shaped samples in place.
@@ -521,8 +527,8 @@ Ready-to-use hardware-free setup files, all under
 * ``example_no_hardware.json`` — the baseline profile for
   :doc:`no-hardware-validation`; no lasers, simulated NI-DAQ, all physical
   I/O channels ``null``.
-* ``mock_scan_setup.json`` — pure software MoNaLISA/live-reconstruction
-  setup: mock camera, mock positioners, no physical AO/DO channels,
+* ``mock_scan_setup.json`` — pure software live-reconstruction
+  setup on the Base scan panel: mock camera, mock positioners, no physical AO/DO channels,
   ``nidaq.simulation: true``.
 * ``hamamatsu_mock_scan_setup.json`` — scan setup with a trigger-aware
   ``HamamatsuManager`` mock camera in external frame-trigger mode; the
@@ -539,6 +545,11 @@ Ready-to-use hardware-free setup files, all under
   Time Tagger (``timeTagger.simulation``) and a ``SwabianTimeTaggerManager``
   FLIM detector on it: a lifetime scan runs, fits and records end to end
   with no hardware, imaging two bead populations of 1.5 ns and 4.0 ns.
+* ``galvo_two_apd_counting_mock_setup.json`` — two single-photon detectors on
+  one simulated Time Tagger, each counting photons per pixel (no laser sync,
+  no FLIM): one scan, two images, one card.
+* ``galvo_two_colour_flim_mock_setup.json`` — two FLIM detectors on one
+  simulated Time Tagger against one laser sync.
 
 Treat "null AO/DO channels" (no physical scan output built) and "fake
 ``Dev1/...`` detector input names" (manager configuration placeholders only,

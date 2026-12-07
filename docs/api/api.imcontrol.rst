@@ -16,8 +16,8 @@ api.imcontrol
 
       Legacy, kept for old scripts: appends the live view's current
       image to a list that a script the Watcher widget runs gets, and that
-      nothing reads. Outside such a script it raises AttributeError. To get
-      images, use snapImage(True), getLiveFrame or recordFramesToMemory,
+      nothing reads. Outside such a script it keeps only the latest image.
+      To get images, use snapImage(True), getLiveFrame or recordFramesToMemory,
       which return them.
 
       Always available.
@@ -29,6 +29,12 @@ api.imcontrol
       :param activate: Boolean value indicating whether to activate (True) or deactivate (False) the scan.
 
       Needs *RotationScan* in ``availableWidgets``.
+
+   .. method:: addTarget(x_um: float, y_um: float, enabled: bool = True, source: str = 'imported') -> int
+
+      Append a target at a stage position and return its id.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: autoFocus(rangez: float = 100.0, resolutionz: float = 10.0) -> None
 
@@ -80,10 +86,12 @@ api.imcontrol
 
    .. method:: changed3StepDelayPar(d3StepDelay)
 
-      Sets the Point scan widget's delay before each step of the third
-      axis.
+      Removed: raises RuntimeError. The D3 (slice step delay) field is
+      gone; the pause before each slice is the slice positioner's
+      ``settleTimeS`` in the setup. Kept so that an old script stops with
+      that message instead of an unknown name.
 
-      Needs the *Scan* widget (PointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: changeRotationParameters(rotationPars)
 
@@ -97,7 +105,7 @@ api.imcontrol
       Sets the centre of the scan along a positioner, in µm (the Scan
       widget's *Center*).
 
-      Needs the *Scan* widget (Advanced, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: changeScanPower(laserName: str, laserValue: Union[int, float]) -> None
 
@@ -115,7 +123,13 @@ api.imcontrol
       Sets the size of the scan along a positioner, in µm (the Scan
       widget's *Size*).
 
-      Needs the *Scan* widget (Advanced, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+
+   .. method:: clearTargets() -> None
+
+      Empty the target list.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: connectInstrument(name: 'str') -> 'dict'
 
@@ -136,15 +150,6 @@ api.imcontrol
       Delete a saved setup mode. Returns True if a file was removed.
 
       Always available.
-
-   .. method:: detectCellTargets() -> numpy.ndarray
-
-      Segment cells in the current overview and show target markers.
-
-      This GUI-safe path does not move the stage. It only updates the cached
-      target list and the overview marker overlay.
-
-      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: disconnectInstrument(name: 'str') -> 'dict'
 
@@ -362,7 +367,7 @@ api.imcontrol
       Returns the device names of all positioners. These device names can
       be passed to other positioner-related functions.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: getPositionerPosition(positionerName: str, axis: str) -> float
 
@@ -375,7 +380,7 @@ api.imcontrol
       Returns the positions of all positioners, in µm, as
       ``{positioner: {axis: position}}``.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: getRecFileFormat() -> str
 
@@ -437,7 +442,7 @@ api.imcontrol
       ``TTL_end`` in s) and ``positionersScan``. Edit it and give it back
       with setScanParameters.
 
-      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: getScanRequestStatus(requestId: str) -> dict
 
@@ -507,6 +512,34 @@ api.imcontrol
 
       Always available.
 
+   .. method:: getTargets() -> List[dict]
+
+      The target list, one dict per target in acquisition order.
+
+      Each has ``id``, ``stage_xy`` (x, y in µm), ``enabled``, ``source``
+      (``manual`` for a click on the overview, ``segmentation``,
+      ``imported``), ``row_col`` (the overview pixel it was clicked at, or
+      None), ``z_um`` and ``props``. For a target workflow, build a
+      :class:`~imswitch.imcontrol.model.workflows.target.TargetList` with
+      ``TargetList([Target.from_dict(t) for t in api.imcontrol.getTargets()])``.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: getTimelapseStatus() -> Dict[str, Any]
+
+      Whether a timelapse is running, its kind, how many timepoints
+      are done of how many, and the last status message.
+
+      Needs *Timelapse* in ``availableWidgets``.
+
+   .. method:: goToTarget(targetId: int) -> Optional[Tuple[float, float]]
+
+      Drive the XY stage to a target; returns the position commanded.
+
+      Refused (None, with a log line) while a tiling run owns the stage.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: isFocusLocked() -> bool
 
       Whether the focus is locked right now.
@@ -561,18 +594,15 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
-   .. method:: loadParams()
-
-      Loads the SLM parameters of the objective chosen in the SLM
-      widget; logs an error and does nothing while none is chosen.
-
-      Needs *SLM* in ``availableWidgets``.
-
    .. method:: loadScanParamsFromFile(filePath: str) -> None
 
-      Loads scanning parameters from the specified file.
+      Loads scanning parameters from the specified file. Raises
+      OSError when the file cannot be read, and ValueError when it is not
+      a scan file or does not fit the setup (a device the setup lacks,
+      say), naming what could not be applied. Notes on a scan that was
+      applied (shown on another page, say) are only logged.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: loadSetupMode(name, componentNames=None)
 
@@ -589,6 +619,12 @@ api.imcontrol
       :returns: list of warning strings.
 
       Always available.
+
+   .. method:: loadTargets(path: str) -> int
+
+      Replace the target list with one saved by :meth:`saveTargets`.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: measureLaserPowerLut(laser: 'str', meter: 'str', drive_values: 'Sequence[float]', confirm_dark: 'Optional[Callable[[], bool]]' = None, folder: 'Optional[str]' = None, samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, allow_unverified_timing: 'bool' = False, notes: 'str' = '', progress: 'Optional[Callable]' = None) -> 'LaserLutReport'
 
@@ -656,7 +692,7 @@ api.imcontrol
       Moves the specified positioner axis by the specified number of
       micrometers.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: moveRotator(name: str, degrees: float) -> None
 
@@ -720,6 +756,12 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: removeTarget(targetId: int) -> bool
+
+      Drop one target by id; returns whether it existed.
+
+      Needs *Tiling* in ``availableWidgets``.
+
    .. method:: renameLaserPreset(oldName: str, newName: str, context='live') -> bool
 
       Renames the laser preset ``oldName`` to ``newName`` in the setup
@@ -748,19 +790,6 @@ api.imcontrol
       control.
 
       Needs *Reservation* in ``availableWidgets``.
-
-   .. method:: runCellTargeting(feature_callback: Optional[Callable[[int, dict, Tuple[float, float]], NoneType]] = None, move_only: bool = False) -> None
-
-      Move through detected cells and optionally run a per-cell workflow.
-
-      :param feature_callback: Optional ``f(idx, props_for_cell, stage_xy)``
-                               invoked after moving to each accepted cell.
-      :param move_only: If True, move through targets even without a callback.
-
-      If neither ``feature_callback`` nor ``move_only`` is supplied this
-      method behaves like ``detectCellTargets()`` and does not move hardware.
-
-      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: runScan(source: Optional[str] = None) -> imswitch.imcontrol.model.scan_request.ScanRunHandle
 
@@ -799,9 +828,11 @@ api.imcontrol
 
    .. method:: saveScanParamsToFile(filePath: str) -> None
 
-      Saves the set scanning parameters to the specified file.
+      Saves the set scanning parameters to the specified file. Raises
+      OSError when the file cannot be written and TypeError when the
+      parameters cannot be; an existing file is then left as it was.
 
-      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs *TriggerScopeRaster* or the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: saveSetupMode(name, componentNames=None, description=None, shortcut=None)
 
@@ -821,6 +852,12 @@ api.imcontrol
       :returns: dict with keys "mode" and "warnings".
 
       Always available.
+
+   .. method:: saveTargets(path: str) -> str
+
+      Write the target list as JSON; returns the path written.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: send_serial(payload: str) -> str
 
@@ -843,7 +880,8 @@ api.imcontrol
 
    .. method:: setDetectorBinning(detectorName: str, binning: int) -> None
 
-      Sets binning value for the specified detector.
+      Sets binning value for the specified detector. Raises
+      RuntimeError while a recording of that detector is running.
 
       Needs *Settings* in ``availableWidgets``.
 
@@ -857,7 +895,8 @@ api.imcontrol
    .. method:: setDetectorROI(detectorName: str, frameStart: Tuple[int, int], shape: Tuple[int, int]) -> None
 
       Sets the ROI for the specified detector. frameStart is a tuple
-      (x0, y0) and shape is a tuple (width, height).
+      (x0, y0) and shape is a tuple (width, height). Raises RuntimeError
+      while a recording of that detector is running.
 
       Needs *Settings* in ``availableWidgets``.
 
@@ -878,7 +917,11 @@ api.imcontrol
    .. method:: setDetectorToRecord(detectorName: Union[List[str], str, int], multiDetectorSingleFile: bool = False) -> None
 
       Sets which detectors to record. One can also pass -1 as the
-      argument to record the current detector, or -2 to record all detectors.
+      argument to record the current detector, -2 to record all detectors, or
+      -4 for Auto: in a scan recording (Scan once, Scan lapse) the
+      detectors the scan drives; otherwise only the detectors that are
+      acquiring (holding an acquisition lease, else those ticked under
+      "Acquire with", else the current detector).
 
       Needs *Recording* in ``availableWidgets``.
 
@@ -912,7 +955,8 @@ api.imcontrol
       Live remains hardware-backed. Scan remains software-only until a
       separated acquisition applies it; in coupled mode it can therefore be
       configured as dormant future separated-mode state without affecting
-      current hardware.
+      current hardware. A value that is not a number or lies outside the
+      laser's range raises ValueError and changes nothing.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -924,7 +968,9 @@ api.imcontrol
 
    .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> None
 
-      Set the live value of a laser (legacy API).
+      Set the live value of a laser (legacy API). A value that is not a
+      number or lies outside the laser's range (``getLaserInfo``) raises
+      ValueError and is not sent.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -933,13 +979,6 @@ api.imcontrol
       Sets whether the LiveView is active and updating.
 
       Needs *View* in ``availableWidgets``.
-
-   .. method:: setMask(maskMode)
-
-      Sets the mode of the mask chosen in the SLM widget, by MaskMode
-      value or by its name.
-
-      Needs *SLM* in ``availableWidgets``.
 
    .. method:: setMotorsEnabled(positionerName: str, is_enabled: int) -> None
 
@@ -951,7 +990,7 @@ api.imcontrol
 
       Moves the specified positioner axis to the specified position.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: setPositionerSpeed(positionerName: str, speed: float) -> None
 
@@ -964,7 +1003,7 @@ api.imcontrol
       Sets the step size of the specified positioner to the specified
       number of micrometers.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: setRecFileFormat(fileFormat: str) -> None
 
@@ -1041,7 +1080,7 @@ api.imcontrol
       ValueError, naming what could not be applied, when the dict does
       not fit the setup (a device the setup lacks, say).
 
-      Needs the *Scan* widget (Advanced, Base, Expert, MoNaLISA, PointScan, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
+      Needs the *Scan* widget (Advanced, Base, Expert, SimpleMoNaLISA, SimplePointScan) in ``availableWidgets``.
 
    .. method:: setSessionNote(note: str) -> None
 
@@ -1067,6 +1106,21 @@ api.imcontrol
       the time of day.
 
       Needs *Recording* in ``availableWidgets``.
+
+   .. method:: setTargetEnabled(targetId: int, enabled: bool) -> bool
+
+      Keep a target listed but include or skip it; False if no such id.
+
+      Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: setTargets(targets: List[dict]) -> int
+
+      Replace the target list; returns how many targets it now holds.
+
+      Each entry needs ``stage_xy`` (x, y in µm); ``enabled``, ``source``,
+      ``z_um`` and ``props`` are optional. Ids are assigned afresh.
+
+      Needs *Tiling* in ``availableWidgets``.
 
    .. method:: setTileLabel(label: str) -> None
 
@@ -1116,24 +1170,31 @@ api.imcontrol
    .. method:: startTiling() -> None
 
       Starts a tiling run with the Tiling widget's settings. Does
-      nothing on a setup without a ``tiling`` section, or while a run or
-      cell targeting is busy.
+      nothing on a setup without a ``tiling`` section, or while a run is
+      busy.
 
       Needs *Tiling* in ``availableWidgets``.
+
+   .. method:: startTimelapse() -> None
+
+      Starts a timelapse with the Timelapse widget's settings. The
+      status line says why when it cannot start.
+
+      Needs *Timelapse* in ``availableWidgets``.
 
    .. method:: stepPositionerDown(positionerName: str, axis: str) -> None
 
       Moves the specified positioner axis in negative direction by its
       set step size.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: stepPositionerUp(positionerName: str, axis: str) -> None
 
       Moves the specified positioner axis in positive direction by its
       set step size.
 
-      Needs *Positioner* or *WellPlate* in ``availableWidgets``.
+      Needs *Positioner* in ``availableWidgets``.
 
    .. method:: stopAcquisition(now: bool = False) -> str
 
@@ -1166,17 +1227,17 @@ api.imcontrol
 
    .. method:: stopTiling() -> None
 
-      Asks the running tiling run, or cell targeting, to stop: the
-      tile being acquired is finished, no further one starts. (The common
-      Stop of every panel is ``stopAcquisition``.)
+      Asks the running tiling run to stop: the tile being acquired
+      is finished, no further one starts. (The common Stop of every panel
+      is ``stopAcquisition``.)
 
       Needs *Tiling* in ``availableWidgets``.
 
-   .. method:: toggleSLMDisplay(enabled)
+   .. method:: stopTimelapse() -> None
 
-      Shows or hides the SLM display window.
+      Stops the running timelapse after its current timepoint.
 
-      Needs *SLM* in ``availableWidgets``.
+      Needs *Timelapse* in ``availableWidgets``.
 
    .. method:: updateSetupModeMetadata(name, description=None, shortcut=None)
 
