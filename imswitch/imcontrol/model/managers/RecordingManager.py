@@ -2901,7 +2901,13 @@ class RecordingManager(SignalInterface):
         In SpecFrames mode, recFrames (the number of frames) must be specified,
         and in SpecTime mode, recTime (the recording time in seconds) must be
         specified.
-        
+
+        Disk-only HDF5 single-file camera/scan lapses remain staged until the
+        operation's terminal. Callers driving this manager directly must call
+        :meth:`publishPendingHdf5Lapse` once the entire lapse has stopped and
+        its writer has finished, including when a later point fails. Do not
+        publish between points. RecordingController normally owns this step.
+
         Args:
             stallTimeout: Maximum seconds without frame progress before aborting
                          (None uses DEFAULT_STALL_TIMEOUT). Watchdog only applies
@@ -3697,9 +3703,11 @@ class RecordingManager(SignalInterface):
     def publishPendingHdf5Lapse(self, generation=None):
         """Publish preserved, finalized single-file data at run-level terminal.
 
-        Called by RecordingController only after STOP/scan-and-writer teardown.
-        An interrupted point can authorize publication only if the writer
-        successfully finalized it with stopped-early metadata.
+        Called by RecordingController (or a direct manager caller) only after
+        the operation has stopped and the writer has finished. An interrupted
+        point with committed frames can authorize publication only if the writer
+        successfully finalized it with stopped-early metadata. A discarded empty
+        point does not invalidate previously finalized points.
         """
         if self.record:
             raise RuntimeError('Cannot publish HDF5 while recording')
@@ -3884,7 +3892,9 @@ class WriterThread(threading.Thread):
 
         A truncated recording is worth more than none. Its failure is still
         reported; the file says where it stops and why. RAM-only output
-        and streams without any written frames retain the empty cleanup path.
+        and streams without any confirmed frames retain the empty cleanup path.
+        A failed first write is discarded unless the backend confirms that
+        some frames of that batch were committed.
         """
         if self._stream_cleanup_done.is_set():
             return
@@ -3895,6 +3905,7 @@ class WriterThread(threading.Thread):
         paths = sorted({
             path for path in self._filePaths.values() if isinstance(path, str)
         })
+        discarded = False
         try:
             noteStopped = getattr(self._storer, 'noteStoppedEarly', None)
             if callable(noteStopped):
@@ -3904,9 +3915,11 @@ class WriterThread(threading.Thread):
                 for name, count in recover().items():
                     self._currentFrames[name] = max(self._currentFrames.get(name, 0), count)
             if not any(self._currentFrames.values()):
-                # A failed first write may have put pixels on disk before
-                # returning. Do not truncate uncertain data to zero.
-                raise RuntimeError('First write failed; committed extent is unknown')
+                # No acknowledged or backend-confirmed frames: discard this
+                # generation. Shared lapse storers preserve earlier points.
+                discarded = True
+                self._abort_partial_stream()
+                return
             self._phase = 'finalizing'
             self._storer.finalizeStream(
                 self._currentFrames,
@@ -3943,7 +3956,8 @@ class WriterThread(threading.Thread):
                         exc_info=True,
                     )
         finally:
-            self._keptPartialOutput = self._retained_output_paths()
+            if not discarded:
+                self._keptPartialOutput = self._retained_output_paths()
             self._stream_cleanup_done.set()
 
     @property

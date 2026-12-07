@@ -6,8 +6,8 @@ before it with it. A truncated recording is worth more than none: the file
 is now finalized as far as possible and kept, marked
 recording:completion_outcome = stopped_early with a recording:stop_reason
 naming the failure, and the recording is still reported as failed, with
-where the frames were kept. An interruption before any attempted write
-leaves no file; a failed write with uncertain extent is retained for recovery.
+where the frames were kept. A failed recording without any confirmed frames
+leaves no file (or discards only its own point of a shared lapse file).
 """
 import os
 import threading
@@ -146,6 +146,94 @@ def test_a_failure_during_first_batch_keeps_the_committed_frame(
     assert data.size == 6 * 8
     assert lifecycle.completion_outcome == 'stopped_early'
     assert lifecycle.actual_frames == 1
+
+
+def _firstWriteFailingStorer(base):
+    class FirstWriteFailing(base):
+        fail = False
+
+        def writeFrames(self, detectorName, frames):
+            if self.fail:
+                raise OSError('first write failed')
+            super().writeFrames(detectorName, frames)
+
+    return FirstWriteFailing
+
+
+@pytest.mark.parametrize('fmt, base, ext, dataset', FORMATS)
+def test_a_first_write_failure_without_committed_frames_removes_output(
+        qtbot, tmp_path, fmt, base, ext, dataset):
+    storer = _firstWriteFailingStorer(base)
+    storer.fail = True
+    rm, cam, failures, ended = _start(tmp_path, fmt, storer)
+    cam.push(5)
+    _untilItFails(qtbot, rm, cam)
+
+    assert ended == []
+    assert len(failures) == 1 and 'first write failed' in failures[0]
+    assert 'kept in' not in failures[0]
+    assert not (tmp_path / f'rec_CAM.{ext}').exists()
+
+
+def test_a_failed_first_point_discards_the_hdf5_stage_and_claim(qtbot, tmp_path):
+    storer = _firstWriteFailingStorer(HDF5Storer)
+    storer.fail = True
+    rm, cam, failures, ended = _start(
+        tmp_path, SaveFormat.HDF5, storer, recMode=RecMode.CameraLapse,
+        recFrames=5, singleLapseFile=True, recLapseTotal=2, recLapseIndex=0)
+    cam.push(5)
+    _untilItFails(qtbot, rm, cam)
+
+    assert ended == []
+    assert len(failures) == 1 and 'first write failed' in failures[0]
+    assert rm.publishPendingHdf5Lapse() == ()
+    assert not list(tmp_path.glob('rec_CAM.hdf5*'))
+    assert rm._hdf5Publication.available(str(tmp_path / 'rec_CAM.hdf5'))
+
+
+@pytest.mark.parametrize('fmt, base, ext', [(SaveFormat.HDF5, HDF5Storer, 'hdf5'),
+                                            (SaveFormat.ZARR, ZarrStorer, 'zarr')])
+def test_a_failed_first_write_of_a_later_point_keeps_the_earlier_point(
+        qtbot, tmp_path, fmt, base, ext):
+    storer = _firstWriteFailingStorer(base)
+    options = dict(recMode=RecMode.CameraLapse, recFrames=5,
+                   singleLapseFile=True, recLapseTotal=2, stallTimeout=30)
+    rm, cam, failures, ended = _start(tmp_path, fmt, storer,
+                                     recLapseIndex=0, **options)
+    cam.push(5)
+    qtbot.waitUntil(rm.shutdownComplete, timeout=10000)
+    qtbot.wait(200)
+    assert not failures
+
+    failures.clear()
+    ended.clear()
+    storer.fail = True
+    rm.startRecording(detectorNames=['CAM'], savename=str(tmp_path / 'rec'),
+                      saveMode=SaveMode.Disk, saveFormat=fmt, attrs={'CAM': {}},
+                      recLapseIndex=1, **options)
+    assert rm.waitForAcquisitionStarted(10)
+    cam.push(5)
+    _untilItFails(qtbot, rm, cam)
+    assert ended == []
+    assert len(failures) == 1 and 'first write failed' in failures[0]
+
+    path = tmp_path / f'rec_CAM.{ext}'
+    if fmt == SaveFormat.HDF5:
+        assert not path.exists()
+        assert path.with_name(path.name + '.partial').exists()
+        rm.publishPendingHdf5Lapse()
+        with h5py.File(path, 'r') as file:
+            assert 'scan1' not in file
+            data = file['scan0/CAM/data'][:]
+            outcome = _text(file['scan0/CAM/data'].attrs['recording:completion_outcome'])
+    else:
+        file = zarr.open(str(path), mode='r')
+        assert 'scan1' not in file
+        data = np.asarray(file['scan0/CAM/data'])
+        outcome = file['scan0/CAM/data'].attrs['recording:completion_outcome']
+    assert data.shape == (5, 6, 8)
+    np.testing.assert_array_equal(data[:, 0, 0], np.arange(5))
+    assert outcome == 'complete'
 
 
 def test_a_stalled_detector_keeps_the_frames_it_delivered(qtbot, tmp_path):
@@ -298,7 +386,7 @@ def test_a_writer_that_stops_draining_is_not_aborted(qtbot, tmp_path,
     data, lifecycle, _attrs = _load(path, 'CAM/data')
     assert data.shape == (8, 6, 8)
     assert lifecycle.completion_outcome == 'stopped_early'
-    assert 'did not finish' in lifecycle.stop_reason
+    assert 'made no progress' in lifecycle.stop_reason
 
 
 @pytest.mark.parametrize('fmt, base, ext, dataset', FORMATS)
