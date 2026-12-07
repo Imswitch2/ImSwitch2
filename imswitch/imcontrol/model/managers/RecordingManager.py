@@ -5617,9 +5617,20 @@ class RecordingWorker(Worker):
                         'HDF5 publication failed; finalized .partial file '
                         'was preserved for recovery'
                     ) from cleanupErrors[0]
+                # finish()/stopAfterFailure() also surface the original writer
+                # exception. With no retained frames, that exception still
+                # needs to reach the failure signal, not a generic cleanup error.
+                cause = failure if failure is not None else cleanupErrors[0]
+                additionalErrors = [error for error in cleanupErrors
+                                    if error is not cause]
+                if not additionalErrors:
+                    raise cause
+                # A genuinely separate cleanup failure is important too.
+                # Keep the combined failure unclassified (not recoverable).
                 raise RuntimeError(
-                    'Recording cleanup failed; check retained output'
-                ) from cleanupErrors[0]
+                    f'{_describeFailure(cause)}; recording cleanup also failed: '
+                    + '; '.join(_describeFailure(error) for error in additionalErrors)
+                ) from cause
 
     def _logMemoryEstimate(self, shapes):
         """Say what this recording can hold before it starts; never fail over it."""
