@@ -6,7 +6,9 @@ import h5py
 import numpy as np
 import zarr
 
-from imswitch.imcontrol.model import DetectorsManager, RecordingManager, RecMode, SaveMode, SaveFormat
+from imswitch.imcontrol.model import (
+    DetectorsManager, RecordingManager, RecMode, SaveMode, SaveFormat, DetectorInfo,
+)
 from imswitch.imcontrol.model.managers.RecordingManager import (
     FailureKind, HDF5Storer, HDF5_STREAM_LIBVER, ZarrStorer,
 )
