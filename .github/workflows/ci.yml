@@ -43,6 +43,9 @@ jobs:
     # next step (Tier B3).
     name: No-Hardware Tests (${{ matrix.lane }})
     runs-on: ubuntu-latest
+    # A lane takes 10-20 minutes; one that hangs is stopped here instead of
+    # holding a runner for GitHub's six-hour default.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +100,11 @@ jobs:
           # interpreter exit) and does not depend on that plugin.
           PYTHONFAULTHANDLER: "1"
         # --timeout aborts any hung test instead of stalling the runner.
+        # The thread method, because the default (a signal) cannot interrupt
+        # a test that is blocked outside Python -- a nested Qt event loop, a
+        # lock -- and such a test then hangs the lane for good. The thread
+        # method prints every thread's stack and ends that worker; xdist
+        # reports the test as failed and carries on with a new worker.
         # -n auto shards the lane across all runner cores; because plugin
         # autoload is disabled above, xdist must be loaded explicitly via
         # -p xdist.plugin (same as pytestqt / pytest_timeout). The -p flags
@@ -106,6 +114,7 @@ jobs:
             ${{ matrix.paths }} ${{ matrix.extra }} \
             -n auto \
             --timeout=180 \
+            --timeout-method=thread \
             -v
       - name: Look for a killed worker (out of memory)
         # A worker that vanishes with no Python stack at all was killed from

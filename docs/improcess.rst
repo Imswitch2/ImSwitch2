@@ -790,7 +790,7 @@ regionprops             Processor      Centroid, area and intensity of every lab
 pick                    Processor      One point out of many: largest, brightest, first, nearest or max-column (by a named column, optionally only where another is true)
 roi-dff                 Processor      dF/F per ROI of a frozen cell mask with per-ROI baseline and trigger flag, as ``points``
 in-mask                 Processor      The points on the cell a scan recording shows (segmented once: smoothed, thresholded, holes filled, small regions dropped), placed by its scan geometry
-etsted-pipeline        Processor      An etSTED analysis pipeline file run on each frame of a smart pipeline (previous frames, state, mask as etSTED passes them): its detections as ``points``, its analysis image as a second output
+etsted-pipeline         Processor      An etSTED analysis pipeline file run on each frame of a smart pipeline (previous frames, state, mask as etSTED passes them): its detections as ``points``, its analysis image as a second output
 spot-count              Processor      Diffraction-limited spots per frame (SMLM net-gradient detection): ``points`` with an image overlay and a count graph
 tile-spots              Processor      Spots per tile of a tiling run; tiles ranked by count with their stage targets
 psf-resolution          Processor      Bead PSF FWHM statistics (2D/3D), averaged PSF, optional Zernike aberrations
@@ -3194,7 +3194,7 @@ the file by hand and restart::
 ``keptHistogramsMB``
     The per-pixel TCSPC histograms (cubes) the ImControl Lifetime panel keeps
     from its last run when **Keep histograms (per-pixel)** is ticked, all
-    detectors together (see :ref:`lifetime-keep-histograms`). A run whose
+    detectors together (see :ref:`Keep histograms <lifetime-keep-histograms>`). A run whose
     histograms would exceed it is refused before it starts, with the size
     and this limit in the message.
 
