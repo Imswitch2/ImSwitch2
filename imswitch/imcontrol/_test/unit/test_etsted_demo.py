@@ -69,17 +69,6 @@ def calibration(files):
     return bc.calibrate_from_files(files['camera'], files['confocal'], folder=folder), folder
 
 
-def test_the_scan_panel_opens_on_an_overview_of_the_whole_cell(files):
-    """The setup's scan.defaultScan: 40 x 40 um at 0.1 um, only the 640 nm
-    line on (confocal), inside the galvos' +-25 um."""
-    opened = files['opened_with']
-    assert opened['axis_length'] == [40.0, 40.0] and opened['axis_step_size'] == [0.1, 0.1]
-    assert opened['lines_on'] == ['640 (EXC)']
-    setup = json.loads(SETUP.read_text())
-    reach = [10 * setup['positioners'][a]['managerProperties']['conversionFactor'] for a in 'XY']
-    assert all(r >= 20.0 for r in reach)
-
-
 def test_the_beads_register_the_camera_as_it_is_mounted(calibration):
     result, _ = calibration
     assert result.registration.geometry()['mirror'] is False

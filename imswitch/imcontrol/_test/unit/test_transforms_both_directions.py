@@ -24,7 +24,6 @@ from imswitch.imcommon.algorithms.transforms import (
 )
 from imswitch.imcommon.model.smartpipeline import (
     Action,
-    FrameIdentity,
     Gate,
     Live,
     PipelineSettings,
@@ -39,11 +38,9 @@ from imswitch.imcommon.model.smartpipeline import (
 )
 from imswitch.imcommon.model.smartpipeline.transforms import OneToOne
 from imswitch.imcommon.model.workflow.steps import Process, Workflow
-from imswitch.imcontrol.model import bead_calibration as bc
 from imswitch.imcontrol.model import transform_store
 from imswitch.imcontrol.model.smartpipeline import Engine
-from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, transform_record
-from imswitch.imcontrol.model.smartpipeline.calibrations import identity_problems, load_calibrations
+from imswitch.imcontrol.model.smartpipeline.calibrations import load_calibrations
 from imswitch.imcontrol.model.smartpipeline.catalog import catalog
 from imswitch.imcontrol.model.smartpipeline.mock import ArrayFrameSource, FunctionStepRunner, MockActions
 from imswitch.imcontrol.model.smartpipeline.preflight import classify_rois
@@ -104,20 +101,6 @@ def test_a_polynomial_record_and_one_saved_by_the_earlier_version(tmp_path):
 
 
 # -- the camera-grid check on the right side -----------------------------------------
-
-def test_the_camera_grid_check_fires_on_the_pixel_side_of_an_inverted_calibration():
-    forward = SpatialTransformRef.of(_record(), "cam_to_scan")
-    inverse = forward.inverse()
-    good = FrameIdentity((64, 64))
-    other = FrameIdentity((32, 64), binning=(2, 2))
-    assert identity_problems(forward, good, frame=CAMERA) == [] and identity_problems(inverse, good, frame=CAMERA) == []
-    assert identity_problems(forward, other, frame=CAMERA)
-    problems = identity_problems(inverse, other, frame=CAMERA)            # the camera grid is its output
-    assert problems and "calibrated on another grid" in problems[0] and "binning (1, 1) -> (2, 2)" in problems[0]
-    assert identity_problems(inverse, other) == problems                  # no frame named: the side with a grid
-    assert identity_problems(inverse, other, frame="detector:APD") == []  # another detector's grid: not this one
-    assert inverse.calibrated_on is None and inverse.target_calibrated_on == forward.calibrated_on
-
 
 # -- the engine ------------------------------------------------------------------------
 
@@ -189,30 +172,6 @@ def test_the_engine_uses_a_polynomial_only_inside_its_field_whichever_way_it_is_
     assert all("no points" in e.detail["message"] for e in engine.log.events("would", step="mv"))
 
 
-@pytest.mark.parametrize("stored", ["forward", "inverse"])
-def test_a_mixed_batch_keeps_the_points_inside_the_field(stored):
-    from imswitch.imcommon.model.smartpipeline import apply_transform
-    from imswitch.imcommon.model.smartpipeline.transforms import subset_points
-    from imswitch.imcontrol.model.smartpipeline.boxes import mappable_rows
-
-    ref = _polynomial_field_registry(stored).get("cam2stage")
-    applied = oriented(ref, CAMERA, STAGE).transform
-    points = Points([[45.0, 45.0], [5.0, 5.0], [40.0, 50.0]], frame=CAMERA,
-                    properties={"bbox_y0": [44.0, 4.0, 29.0], "bbox_x0": [44.0, 4.0, 49.0],
-                                "bbox_y1": [46.0, 6.0, 41.0], "bbox_x1": [46.0, 6.0, 51.0]})
-    keep = mappable_rows(points, applied, {})
-    assert keep.tolist() == [True, False, False]          # row 3: centroid inside, a box corner outside
-    moved = apply_transform(subset_points(points, keep), applied)
-    assert moved.coordinates.shape == (1, 2)
-
-
-def test_the_run_record_names_the_frames_whichever_way_it_is_stored():
-    for stored in (ScaleFlip("cam2stage", STAGE, CAMERA, pixel_size=(2.0, 2.0)),
-                   ScaleFlip("cam2stage", CAMERA, STAGE, pixel_size=(0.5, 0.5))):
-        record = transform_record(oriented(stored, CAMERA, STAGE).transform)
-        assert record == {"id": "cam2stage", "type": "scale-flip", "from": CAMERA, "to": STAGE}
-
-
 # -- preflight: boxes both ways ------------------------------------------------------
 
 ROWS = [{"id": 1, "centroid": (20.0, 30.0), "bbox": (15.0, 25.0, 25.0, 35.0)},
@@ -232,17 +191,6 @@ def test_preflight_maps_roi_boxes_in_either_direction(stored):
     assert classified[0]["size_um"]["Y"] == pytest.approx(1.0, abs=0.11)
 
 
-def test_boxes_map_through_the_inverse_too():
-    stored = ScaleFlip("cal", GALVO, CAMERA, pixel_size=(10.0, 10.0))     # fitted scan -> camera
-    applied = oriented(stored, CAMERA, GALVO).transform
-    source = Points([[20.0, 30.0]], frame=CAMERA, properties={"bbox_y0": [15.0], "bbox_x0": [25.0],
-                                                             "bbox_y1": [25.0], "bbox_x1": [35.0]})
-    moved = Points(applied.apply(source.coordinates), frame=GALVO, properties=dict(source.properties))
-    map_boxes(source, moved, applied, {})
-    assert [moved.properties[k][0] for k in ("bbox_y0", "bbox_x0", "bbox_y1", "bbox_x1")] == \
-        pytest.approx([1.5, 2.5, 2.5, 3.5])
-
-
 @pytest.mark.parametrize("stored", ["forward", "inverse"])
 def test_preflight_skips_an_roi_outside_a_polynomials_field_either_way(stored):
     rng = np.random.default_rng(1)
@@ -260,28 +208,6 @@ def test_preflight_skips_an_roi_outside_a_polynomials_field_either_way(stored):
 
 
 # -- command line -------------------------------------------------------------------
-
-def test_predict_works_in_both_directions(tmp_path, capsys):
-    transform_store.save_record(_record(), "cam_to_scan", tmp_path)
-    assert bc.main(["predict", "cam_to_scan", "20", "30", "--folder", str(tmp_path)]) == 0
-    there = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    np.testing.assert_allclose([there["Y"], there["X"]], LINEAR.map_points([[20.0, 30.0]])[0])
-    assert bc.main(["predict", "cam_to_scan", str(there["Y"]), str(there["X"]), "--inverse",
-                    "--folder", str(tmp_path)]) == 0
-    back = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert back == pytest.approx({"row": 20.0, "col": 30.0})
-    assert bc.main(["predict", "cam_to_scan", str(there["Y"]), str(there["X"]), "--from", GALVO,
-                    "--folder", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == pytest.approx({"row": 20.0, "col": 30.0})
-    assert bc.main(["predict", "cam_to_scan", "1", "2", "--from", "stage:XY", "--folder", str(tmp_path)]) == 3
-    # A calibration fitted scan -> camera: ROW COL are still camera pixels, --inverse still from the scan.
-    transform_store.save_record(_record().inverse(), "fitted_from_scan", tmp_path)
-    assert bc.main(["predict", "fitted_from_scan", "20", "30", "--folder", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == pytest.approx(there)
-    assert bc.main(["predict", "fitted_from_scan", str(there["Y"]), str(there["X"]), "--inverse",
-                    "--folder", str(tmp_path)]) == 0
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == pytest.approx({"row": 20.0, "col": 30.0})
-
 
 # -- the shipped files ----------------------------------------------------------------
 

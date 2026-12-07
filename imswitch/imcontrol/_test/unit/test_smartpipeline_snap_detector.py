@@ -84,14 +84,14 @@ def test_the_snap_records_the_detector_the_pipeline_names_not_the_panels_selecti
     assert RecordingController.snap(recording) is True and detectors.leased[-1] == ("A",)
 
 
-@pytest.mark.parametrize("detector, why", [("C", "no detector 'C'"), ("", "names no detector"),
-                                           ("APD", "nothing was recorded")])
-def test_a_snap_that_cannot_record_the_named_detector_fails(detector, why):
-    detectors = _Detectors(_Camera("A", 1), _Camera("APD", 3, deferred=True))
-    adapter = SnapAdapter(_controller(detectors, _recording_panel(detectors, selected=["A"])))
-    completion = adapter.start(_request(detector), None)
-    assert completion.outcome == "failed" and why in completion.error
-    assert ("A",) not in detectors.leased                                # never fell back to the panel's choice
+def test_a_snap_that_cannot_record_the_named_detector_fails():
+    for detector, why in [("C", "no detector 'C'"), ("", "names no detector"),
+                                           ("APD", "nothing was recorded")]:
+        detectors = _Detectors(_Camera("A", 1), _Camera("APD", 3, deferred=True))
+        adapter = SnapAdapter(_controller(detectors, _recording_panel(detectors, selected=["A"])))
+        completion = adapter.start(_request(detector), None)
+        assert completion.outcome == "failed" and why in completion.error
+        assert ("A",) not in detectors.leased                                # never fell back to the panel's choice
 
 
 def test_arming_refuses_a_snap_without_a_detector_of_the_setup():

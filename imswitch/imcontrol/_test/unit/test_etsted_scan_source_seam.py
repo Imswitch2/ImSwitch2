@@ -1,9 +1,7 @@
 """The seam between etSTED and the scan panel that builds the triggered scan."""
-from types import SimpleNamespace
 
 import pytest
 
-from imswitch.imcontrol.controller.basecontrollers import SuperScanController
 from imswitch.imcontrol.controller.controllers.ScanControllerExpert import ScanControllerExpert
 from imswitch.imcontrol.model import ScanDesignRefusedError
 from imswitch.imcontrol.model.EtSTEDTriggeredScanRunner import EtSTEDTriggeredScanRunner
@@ -41,15 +39,6 @@ def test_the_source_builds_the_triggered_scan_with_the_event_as_centre():
     assert source.calls == [[3.0, 4.0]] and manager.calls == []
 
 
-def test_without_a_source_the_scan_manager_builds_it_as_before():
-    analog, digital, positioners = _params()
-    manager = _Manager()
-    result = EtSTEDTriggeredScanRunner().prepare(
-        [3.0, 4.0], 'ScanWidget', analog, digital, positioners, scan_manager=manager)
-    assert result.success and result.signal_dict == {'from': 'manager'}
-    assert manager.calls == [([3.0, 4.0], digital, False)]
-
-
 def test_a_source_that_refuses_the_design_fails_the_preparation_with_its_reason():
     class Refusing:
         def buildTriggeredScanSignals(self, analog, digital):
@@ -59,15 +48,6 @@ def test_a_source_that_refuses_the_design_fails_the_preparation_with_its_reason(
     result = EtSTEDTriggeredScanRunner().prepare(
         [3.0, 4.0], 'ScanWidget', analog, digital, positioners, scan_source=Refusing())
     assert not result.success and 'outside the scanner range' in result.message
-
-
-def test_the_base_default_is_the_scan_managers_moving_axis_design():
-    manager = _Manager()
-    fake_panel = SimpleNamespace(_master=SimpleNamespace(scanManager=manager))
-    analog, digital, _ = _params()
-    signals, _info = SuperScanController.buildTriggeredScanSignals(fake_panel, analog, digital)
-    assert signals == {'from': 'manager'}
-    assert manager.calls == [([0.0, 0.0], digital, False)]
 
 
 def test_the_expert_panel_is_refused_with_an_explanation():

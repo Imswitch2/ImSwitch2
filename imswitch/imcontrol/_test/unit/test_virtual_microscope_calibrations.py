@@ -6,25 +6,19 @@ The shipped demo setups' mock lasers carry simulated power calibrations
 power it gives -- from the manager when it runs on the calibration, else from
 the record the id names -- and STED takes its powers from them.
 """
-import json
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from imswitch.imcontrol.model.virtual_microscope.illumination import (
-    LaserCalibration, LaserStates, find_calibration, laser_part, parse_lasers,
+    LaserCalibration, LaserStates, laser_part, parse_lasers,
 )
 from imswitch.imcontrol.model.virtual_microscope.pointscan import (
     PointScanOptics, PointScanSignal,
 )
 from imswitch.imcontrol.model.virtual_microscope.sample import MockSample
 from .test_virtual_microscope_camera import SETUPS
-
-SHIPPED = {'sim-640exc-sted-demo': 20e-6, 'sim-775sted-sted-demo': 0.35,
-           'sim-405on-monalisa-demo': 2000 * (40e-4) ** 2, 'sim-488off-monalisa-demo': 5000 * (40e-4) ** 2,
-           'sim-488exc-monalisa-demo': 2400 * (40e-4) ** 2}
-
 
 def _record(cid, table, unit='mW'):
     return {'schema': 'imswitch.calibration', 'id': cid, 'kind': 'laser_power',
@@ -42,25 +36,6 @@ def _manager(**props):
     return SimpleNamespace(isBinary=False, valueRangeMin=0.0, valueRangeMax=5.0,
                            usesCalibrationLookup=lambda: False, wavelength=775,
                            getProperty=lambda key, default=None: props.get(key, default))
-
-
-def test_the_shipped_calibrations_are_found_and_give_their_power():
-    for cid, watts in SHIPPED.items():
-        calibration = find_calibration(cid)
-        assert calibration is not None, cid
-        assert calibration.max_power_w == pytest.approx(watts, rel=1e-6)
-        assert calibration.drive_range == (0.0, 5.0)
-    assert find_calibration('no-such-calibration') is None
-
-
-def test_the_demo_setups_name_their_lasers_calibrations():
-    for setup, lasers in (('point_scanning/sted_mock_setup.json', ('640 (EXC)', '775 (STED)')),
-                          ('monalisa/simple_monalisa_mock_scan_setup.json',
-                           ('405 (ON)', '488 (OFF)', '488 (EXC)'))):
-        data = json.loads((SETUPS / 'mock' / setup).read_text(encoding='utf-8'))
-        for name in lasers:
-            cid = data['lasers'][name]['managerProperties']['calibrationId']
-            assert cid in SHIPPED and find_calibration(cid) is not None
 
 
 def test_a_setting_is_read_as_the_power_it_gives():

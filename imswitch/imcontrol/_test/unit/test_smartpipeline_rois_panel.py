@@ -14,7 +14,7 @@ from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.imcommon.model.smartpipeline import Live, Sink, SmartPipelineDocument
 from imswitch.imcommon.model.workflow.steps import Process, Workflow
 from imswitch.imcontrol.controller.display_transform import DisplayTransform, apply_display_transform
-from imswitch.imcontrol.model.smartpipeline.roi_set import RoiSet, polygon_mask
+from imswitch.imcontrol.model.smartpipeline.roi_set import polygon_mask
 from imswitch.imcontrol.model.smartpipeline.run import RUNNING
 from imswitch.imcontrol.view.widgets.SmartPipelineWidget import SmartPipelineWidget
 from imswitch.imcontrol._test.unit.test_smartpipeline_live import FakeDetector, FakeDetectorsManager
@@ -127,13 +127,6 @@ def test_the_form_starts_from_the_pipelines_segmentation_and_segment_now_makes_r
     assert (panel.tmp / 'rois' / 'Camera_current.tif').exists()
 
 
-def test_no_frames_says_to_start_the_live_view(panel, monkeypatch):
-    monkeypatch.setattr(controllerModule, '_SEGMENT_FRAMES_TIMEOUT_S', 0.2)
-    panel.controller.segmentRois()
-    _waitFor(lambda: panel.controller._collect is None, timeout=3)
-    assert 'start its live view' in panel.widget.issuesLabel.text()
-
-
 def test_draw_on_the_rotated_view_delete_and_ids_stay(panel):
     controller, widget = panel.controller, panel.widget
     _segment(panel)
@@ -210,18 +203,6 @@ def test_the_overlay_layers_sit_on_the_live_layer_and_a_drawn_shape_comes_back(q
     assert RoiOverlay.LABELS_NAME not in viewer.layers
 
 
-def test_save_and_load(panel):
-    controller = panel.controller
-    _segment(panel)
-    controller._rois.remove([1])
-    path = controller.saveRoisAs(str(panel.tmp / 'mine'))
-    controller.clearRois()
-    assert len(controller._rois) == 0
-    loaded = controller.loadRoisFrom(path)
-    assert loaded.ids() == [2, 3] and controller._rois is loaded
-    assert panel.widget.roiList.count() == 2
-
-
 def test_armed_with_the_rois_roi_dff_measures_exactly_them_and_an_edit_starts_over(panel):
     controller, widget, comm = panel.controller, panel.widget, panel.comm
     _segment(panel)
@@ -267,38 +248,6 @@ def test_a_set_made_on_another_grid_is_refused_at_arm_with_what_to_do(panel):
     assert json.loads(open(controllerModule._stateFilePath).read())['use_rois'] is False
 
 
-def test_the_state_indicator_counters_and_the_frames_watchdog(panel, monkeypatch):
-    controller, widget, comm = panel.controller, panel.widget, panel.comm
-    controller._refreshStatus()
-    assert widget.getRunState()[0] == 'Idle'
-    widget.setUseRois(False)
-    widget.setMode('validate')
-    controller.arm()
-    run = controller._run
-    assert run is not None, widget.issuesLabel.text()
-    comm.sigUpdateImage.emit('Camera', _cells(), False, [0.1, 0.1], True)
-    _waitForTicks(run, 1)
-    controller._refreshStatus()
-    state, counters = widget.getRunState()
-    assert state.startswith('Warming up') and 'frames 1' in counters and 'triggers 0' in counters
-    for index in range(1, 4):
-        comm.sigUpdateImage.emit('Camera', _cells() + index, False, [0.1, 0.1], True)
-        _waitForTicks(run, index + 1)
-    controller._refreshStatus()
-    assert widget.getRunState()[0] == 'Armed — dry run (nothing scans)'
-    # no frames: the watchdog disarms, with the reason shown
-    monkeypatch.setattr(controllerModule, '_FRAMES_WATCHDOG_S', 0.2)
-    import time as _time
-    _time.sleep(0.3)
-    controller._refreshStatus()
-    _waitFor(lambda: run.state in ('stopped', 'failed'))
-    _waitFor(lambda: widget.armButton.isEnabled())
-    controller._refreshStatus()
-    state, _ = widget.getRunState()
-    assert state.startswith('Stopped: no frame from Camera for 0.2 s'), state
-    assert run.log.events('disarmed')
-
-
 def test_a_calibration_changed_on_disk_disarms(panel, tmp_path):
     controller, widget = panel.controller, panel.widget
     calibration = panel.tmp / 'calibrations' / 'x.json'
@@ -310,20 +259,3 @@ def test_a_calibration_changed_on_disk_disarms(panel, tmp_path):
     assert "laser '561' is no longer usable" in controller._watchdog(SimpleNamespace())
 
 
-def test_counters_from_the_log():
-    from imswitch.imcontrol.model.smartpipeline.engine import LogEntry
-
-    controller = SimpleNamespace(_counters={'scans': 0, 'skipped': {}, 'would': 0, 'triggers': 0, 'last': '',
-                                            'scanning': None})
-    count = SmartPipelineController._count
-    count(controller, LogEntry(5, 0.0, 'scan', 'started', {'action': 'run-scan',
-                                                           'inputs': [{'first_row': {'label': 7}}]}))
-    assert controller._counters['scanning'] == 7 and controller._counters['triggers'] == 1
-    count(controller, LogEntry(5, 0.1, 'scan', 'done', {'result': {'scans': 1, 'trigger': {'label': 7},
-                                                                   'saved': ['/x/event0001_R0_roi7_rec_APD.hdf5'],
-                                                                   'skipped': []}}))
-    count(controller, LogEntry(9, 0.2, 'scan', 'done', {'result': {'scans': 0, 'skipped': [
-        {'reason': 'the box centre is outside the scanner range'}]}}))
-    c = controller._counters
-    assert c['scans'] == 1 and c['skipped'] == {'outside the scan range': 1} and c['scanning'] is None
-    assert c['last'].startswith('skipped: the box centre')

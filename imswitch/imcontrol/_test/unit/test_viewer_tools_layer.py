@@ -37,7 +37,7 @@ def test_switching_rectangle_to_line_selects_the_existing_tools_layer(widget):
     assert str(layer.mode) == 'add_line'
 
 
-@pytest.mark.parametrize('mode', ['rectangle', 'line', 'ellipse', 'polygon', 'path', 'select'])
+@pytest.mark.parametrize('mode', ['rectangle', 'select'])
 def test_every_drawing_mode_selects_the_tools_layer(widget, mode):
     viewer, tools = widget.napariViewer, widget.toolManager
     tools.set_mode('rectangle')

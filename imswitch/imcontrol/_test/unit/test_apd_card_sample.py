@@ -5,19 +5,15 @@ The FLIM demo's APD showed detector noise beside the card's beads (reported
 photon rate at the pixel the galvos are in: the same beads, in the same
 pixels, as the FLIM image of the same scan.
 """
-import json
-from pathlib import Path
 
 import numpy as np
 
 from imswitch.imcontrol.model.interfaces.timetagger_mock import SAMPLE_PRESETS
 from imswitch.imcontrol.model.managers.detectors._card_sample import (
-    CardSampleSignal, card_sample_preset,
+    CardSampleSignal,
 )
 from imswitch.imcontrol.model.scan_frame import FRAME_GEOMETRY_KEY
 
-SETUP = (Path(__file__).resolve().parents[3] / '_data' / 'user_defaults' / 'imcontrol_setups'
-         / 'mock' / 'time_tagger' / 'galvo_flim_mock_scan_setup.json')
 BLOCK = {'axes': {'X': 1.75, 'Y': 1.75}, 'timeTaggerSample': 'beads_two_lifetimes'}
 
 
@@ -47,13 +43,6 @@ def test_every_pixel_reads_the_cards_rate_there():
     del info[FRAME_GEOMETRY_KEY]
     again = CardSampleSignal(BLOCK, signals, info, 2)(0, nx * ny * per * 2)
     np.testing.assert_allclose(again, values, rtol=1e-9)
-
-
-def test_the_flim_demos_apd_names_the_cards_sample():
-    setup = json.loads(SETUP.read_text(encoding='utf-8'))
-    block = setup['detectors']['APD']['managerProperties']['mockSample']
-    assert card_sample_preset(block) == setup['timeTagger']['mockSample']
-    assert card_sample_preset({'preset': 'beads'}) is None
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

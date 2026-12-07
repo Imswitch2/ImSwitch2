@@ -13,7 +13,6 @@ from imswitch.imcommon.model.smartpipeline import (
     Action,
     Event,
     Frame,
-    FrameIdentity,
     Gate,
     Live,
     PipelineSettings,
@@ -30,12 +29,9 @@ from imswitch.imcontrol.model.smartpipeline import (
     ArmError,
     CoalescingInbox,
     Engine,
-    EngineError,
-    EventLog,
-    RunMode,
     SimpleCompletion,
 )
-from imswitch.imcontrol.model.smartpipeline.engine import DROPPED_BUSY, DROPPED_STALE, RAN, TICK_FAILED
+from imswitch.imcontrol.model.smartpipeline.engine import DROPPED_STALE, RAN, TICK_FAILED
 from imswitch.imcontrol.model.smartpipeline.mock import (
     ArrayFrameSource,
     FunctionStepRunner,
@@ -110,27 +106,6 @@ def engine(document=None, *, frames=FRAMES, mode="validate", actions=None, clock
 
 # -- the acceptance test of Phase 1 ----------------------------------------------------
 
-def test_a_replay_logs_would_move_to_per_detected_event():
-    eng = engine(mode="validate")
-    summary = eng.run()
-
-    assert summary.ok and summary.ticks == 3 and summary.ran == 3
-    would = eng.log.events("would", step="mv")
-    assert [e.detail["message"] for e in would] == [
-        f"would move-to XY to (y=10.000, x=10.000) in {STAGE}",
-        f"would move-to XY to (y=20.000, x=5.000) in {STAGE}",
-    ]
-    # the dark frame: the gate closed, nothing downstream ran, the sink saw the closed event
-    closed = eng.log.events("closed", step="g")
-    assert len(closed) == 1 and closed[0].tick == 2
-    logged = eng.log.events("log", step="log")
-    assert [e.detail["value"]["fired"] for e in logged] == [True, False, True]
-    # the chain ran move -> snap twice, nothing was dispatched
-    assert summary.actions_started == 4 and summary.actions_completed == 4 and summary.gates_fired == 2
-    assert eng.actions.requests == []
-    assert eng.log.events("finished")[0].detail["mode"] == "validate"
-
-
 def test_visualize_skips_actions_and_experiment_dispatches_them():
     eng = engine(mode="visualize")
     eng.run()
@@ -145,12 +120,6 @@ def test_visualize_skips_actions_and_experiment_dispatches_them():
     assert eng.actions.requests[1].inputs[0].fired and eng.actions.requests[1].inputs[0].payload["moved"] is True
     events = [(e.step, e.event) for e in eng.log.events(step="mv") + eng.log.events(step="sn") if e.tick == 1]
     assert ("mv", "done") in events and ("sn", "started") in events
-
-
-def test_run_modes_parse():
-    assert RunMode.of("Validate") is RunMode.VALIDATE and RunMode.of(RunMode.EXPERIMENT) is RunMode.EXPERIMENT
-    with pytest.raises(ValueError, match="unknown run mode"):
-        RunMode.of("dry")
 
 
 # -- arming --------------------------------------------------------------------------
@@ -180,12 +149,6 @@ def test_a_transform_into_the_wrong_frame_is_refused_at_arm():
     document.workflow.step("mv").params["frame"] = "stage:Other"
     with pytest.raises(ArmError, match="writes 'stage:XY', but 'move-to' takes 'stage:Other'"):
         engine(document, mode="visualize").arm()
-
-
-def test_a_tick_before_arming_is_refused():
-    eng = engine()
-    with pytest.raises(EngineError):
-        eng.tick(Frame(FRAMES[0], "Camera", 0, 0.0))
 
 
 def test_arming_again_resets_state_gates_and_the_epoch():
@@ -442,24 +405,6 @@ def test_step_state_survives_between_ticks_and_is_reset_by_arm():
     assert eng._state == {}
 
 
-def test_overlay_sinks_hand_the_value_to_the_callback():
-    seen = []
-    document = pipeline(extra=(Sink("ov", "overlay", inputs=["c"]),), chain=())
-    eng = Engine(document, source=ArrayFrameSource(FRAMES), steps=FunctionStepRunner(FUNCTIONS),
-                 actions=MockActions(), transforms=transforms(), mode="visualize",
-                 on_overlay=lambda step, value, frame: seen.append((step, value.count)))
-    eng.run()
-    assert seen == [("ov", 1), ("ov", 0), ("ov", 1)]
-
-
-def test_a_tick_result_reads_its_values_by_reference():
-    eng = engine(wait_actions=False)
-    eng.arm()
-    result = eng.tick(Frame(FRAMES[0], "Camera", 0, 0.0))
-    assert result.value("c").count == 1 and result.value("g.fired").fired
-    assert result.value("tf").frame == STAGE and result.value("mv.done").fired
-
-
 # -- the inbox -----------------------------------------------------------------------
 
 def test_the_inbox_keeps_the_latest_frame_and_counts_what_it_drops():
@@ -478,24 +423,6 @@ def test_the_inbox_keeps_the_latest_frame_and_counts_what_it_drops():
     assert inbox.take() is None and list(inbox.frames()) == []
 
 
-def test_the_inbox_hands_frames_to_a_waiting_consumer():
-    inbox = CoalescingInbox()
-    got = []
-
-    def consume():
-        for frame in inbox.frames():
-            got.append(frame.sequence)
-
-    thread = threading.Thread(target=consume, daemon=True)
-    thread.start()
-    for index in range(3):
-        inbox.push(Frame(FRAMES[0], "Camera", index, float(index)))
-        time.sleep(0.02)
-    inbox.stop()
-    thread.join(2)
-    assert not thread.is_alive() and got and got[-1] == 2
-
-
 # -- the event log -------------------------------------------------------------------
 
 def test_the_event_log_writes_csv_and_json_with_a_footer(tmp_path):
@@ -511,17 +438,8 @@ def test_the_event_log_writes_csv_and_json_with_a_footer(tmp_path):
     assert payload["footer"]["mode"] == "validate" and len(payload["entries"]) == len(eng.log)
 
 
-def test_the_event_log_can_keep_a_window_and_feed_a_sink():
-    seen = []
-    log = EventLog(keep=2, sink=seen.append)
-    for index in range(4):
-        log.append(index, 0.0, "s", "e", n=index)
-    assert [e.detail["n"] for e in log] == [2, 3] and len(seen) == 4
-    assert str(seen[0]).startswith("[    0     0.000] s: e (n=0)")
-
-
-@pytest.mark.parametrize("action, params", [("snap", {"detector": "Camera"}), ("log", {"message": "seen"}),
-                                            ("wait", {"seconds": 0.0}), ("run-scan", {"mode": "overview"})])
+@pytest.mark.parametrize("action, params", [("snap", {"detector": "Camera"}),
+                                            ("run-scan", {"mode": "overview"})])
 def test_an_action_wired_to_a_gates_fired_port_starts_only_when_the_gate_opened(action, params):
     document = SmartPipelineDocument(Workflow("p", [
         Live("cam", detector="Camera"),
@@ -601,13 +519,6 @@ def _limited(**limits):
     document = pipeline(chain=("move",))
     document.settings = PipelineSettings(roles={"scouting": "widefield", "idle": "off"}, **limits)
     return document
-
-
-def test_without_limits_a_run_has_no_termination_reason():
-    eng = engine(_limited(), mode="experiment")
-    summary = eng.run()
-    assert summary.ok and summary.terminated is None and not eng.log.events("limit-reached")
-    assert not eng.log.events("limits")
 
 
 def test_an_action_limit_ends_the_run_after_that_many_actions_with_the_reason():

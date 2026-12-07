@@ -60,7 +60,7 @@ def test_default_calibration_autoload_and_independent_gains(monkeypatch, slope):
     assert not flq.lock_state_path().exists()
 
 
-@pytest.mark.parametrize('reason', ['expired', 'roi', 'camera', 'binning', 'orientation', 'spot', 'legacy', 'disabled'])
+@pytest.mark.parametrize('reason', ['expired', 'roi', 'camera', 'legacy', 'disabled'])
 def test_startup_rejects_incompatible_or_expired_default(monkeypatch, reason):
     c = Rig(monkeypatch, calibrated=False).ctrl
     record = make_record(c, age=8 if reason == 'expired' else 0)

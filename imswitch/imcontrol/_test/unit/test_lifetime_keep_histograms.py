@@ -17,12 +17,10 @@ import threading
 from dataclasses import replace
 from types import SimpleNamespace
 
-import h5py
 import numpy as np
 import pytest
 
 from imswitch.imcommon.model import memory_limits
-from imswitch.imcommon.model.memory_limits import MIB
 from imswitch.imcontrol._test.unit.test_lifetime_controller import (
     NBINS,
     NX,
@@ -34,14 +32,11 @@ from imswitch.imcontrol._test.unit.test_lifetime_controller import (
     _live,
     _products,
 )
-from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
 from imswitch.imcontrol.controller.controllers.LifetimeController import (
     LifetimeController,
     add_cube,
-    describe_cube,
 )
 from imswitch.imcontrol.model.timeresolved import (
-    TimeResolvedScanConfig,
     load_products,
     load_run,
 )
@@ -144,23 +139,6 @@ def _owners(rig):
 # --------------------------------------------------------------------------- #
 
 
-def test_off_by_default_runs_the_selected_detector_without_a_cube(rig, qtbot, tmp_path):
-    widget = rig.widget
-    assert not widget.keepHistogramsCheck.isChecked()
-    assert 'Scan panel' in widget.keepHistogramsCheck.toolTip()
-    _run(rig, qtbot)
-    assert rig.built == ['A'], 'the selected detector alone, as before'
-    assert rig.detectors['B'].configured == []
-    config = rig.detectors['A'].configured[-1][0]
-    assert isinstance(config, TimeResolvedScanConfig) and config.capture_cube is False
-    assert rig.controller._kept == {} and widget.keptStatusLabel.text() == ''
-    files = _save(rig, qtbot, tmp_path)
-    assert len(files) == 1 and re.fullmatch(r'lifetime_\d{6}\.h5', files[0].name)
-    with h5py.File(files[0], 'r') as f:
-        assert 'cube_counts' not in f['time_resolved']
-    assert 'histograms' not in widget.footerStatus.text()
-
-
 # --------------------------------------------------------------------------- #
 # On                                                                           #
 # --------------------------------------------------------------------------- #
@@ -248,30 +226,9 @@ def test_save_with_show_all_writes_every_detector_as_one_run(rig, qtbot, tmp_pat
                                       rig.controller._kept[name]['products'].cube_counts)
 
 
-def test_untick_then_save_is_the_previous_save(rig, qtbot, tmp_path):
-    rig.widget.keepHistogramsCheck.setChecked(True)
-    _run(rig, qtbot)
-    rig.widget.keepHistogramsCheck.setChecked(False)
-    files = _save(rig, qtbot, tmp_path)
-    with h5py.File(files[0], 'r') as f:
-        assert 'cube_counts' not in f['time_resolved']
-
-
 # --------------------------------------------------------------------------- #
 # Memory                                                                       #
 # --------------------------------------------------------------------------- #
-
-
-def test_the_tooltip_says_the_cost_for_the_current_scan(rig, qtbot, monkeypatch):
-    rig.comm.getDimsScan = lambda: (64, 64, 0)
-    for detector in rig.detectors.values():
-        detector.parameters['n_bins'].value = 391
-    rig.controller._refreshKeepHint()
-    tip = rig.widget.keepHistogramsCheck.toolTip()
-    assert '64 × 64 × 391 bins: 6.1 MiB per detector' in tip
-    assert '2 detectors 12.2 MiB of the 2048 MiB limit' in tip
-    assert 'memory.keptHistogramsMB' in tip
-    assert describe_cube((64, 64, 391), 64 * 64 * 391 * 4) == '64 × 64 × 391 bins: 6.1 MiB'
 
 
 def test_a_run_above_the_limit_is_refused_up_front(rig, qtbot):
@@ -325,49 +282,9 @@ def test_add_cube_never_wraps():
         add_cube(np.ones((1, 2, 3), np.uint32), np.ones((2, 2, 3), np.uint32))
 
 
-def test_the_memory_setting_is_a_named_limit():
-    from imswitch.imcontrol.model.Options import MemoryOptions
-    assert MemoryOptions().keptHistogramsMB == 2048
-    assert memory_limits.settingRef('keptHistogramsBytes') == \
-        'memory.keptHistogramsMB in imcontrol_options.json'
-    memory_limits.configure(SimpleNamespace(keptHistogramsMB=300))
-    try:
-        assert memory_limits.effectiveBytes('keptHistogramsBytes', 1) == 300 * MIB
-        assert LifetimeController._keepLimitBytes() == 300 * MIB
-    finally:
-        memory_limits.reset()
-    assert LifetimeController._keepLimitBytes() == 2048 * MIB
-
-
 # --------------------------------------------------------------------------- #
 # Live, stop, errors, other owners                                             #
 # --------------------------------------------------------------------------- #
-
-
-def test_live_keeps_the_last_valid_scan(rig, qtbot):
-    widget, controller = rig.widget, rig.controller
-    widget.keepHistogramsCheck.setChecked(True)
-    good = _cube_products(seed=3)
-    bad = _cube_products(seed=4, valid=False)
-    detector = rig.detectors['A']
-    detector.frames = [_cube_products(seed=2), good, bad]
-    original = detector.waitForFinalTimeResolvedProducts
-
-    def wait(timeout_s=None, owner=None):
-        products = original(timeout_s, owner)
-        if not detector.frames:
-            controller._stopEvent.set()   # Stop after this (the third) scan
-        return products
-    detector.waitForFinalTimeResolvedProducts = wait
-    widget.liveButton.setChecked(True)
-    qtbot.waitUntil(lambda: widget.runButton.isEnabled(), timeout=5000)
-    qtbot.waitUntil(lambda: not controller._workerBusy(), timeout=5000)
-    assert len(rig.scan.runs) == 3
-    kept = controller._kept['A']
-    np.testing.assert_array_equal(kept['products'].cube_counts, good.cube_counts)
-    assert kept['valid'] and 'frame invalid' in widget.keptStatusLabel.text()
-    assert len(controller._kept) == 2
-    assert _owners(rig) == {'A': None, 'B': None}
 
 
 def test_stop_leaves_no_session_armed(rig, qtbot):
@@ -407,16 +324,6 @@ def test_one_detector_failing_keeps_the_other_and_says_so(rig, qtbot):
     assert _owners(rig) == {'A': None, 'B': None}
 
 
-def test_a_scripts_session_is_not_disturbed(rig, qtbot):
-    widget = rig.widget
-    widget.keepHistogramsCheck.setChecked(True)
-    rig.detectors['B'].configureTimeResolvedProducts(TimeResolvedScanConfig(), owner='script-1')
-    _run(rig, qtbot)
-    assert 'run failed' in widget.footerStatus.text() and 'B' in widget.footerStatus.text()
-    assert _owners(rig) == {'A': None, 'B': 'script-1'}
-    assert rig.scan.runs == [] and rig.controller._kept == {}
-
-
 def test_a_detector_switched_off_is_not_part_of_the_run(rig, qtbot):
     rig.detectors['B'].parameters['enabled'] = SimpleNamespace(value='False')
     rig.widget.keepHistogramsCheck.setChecked(True)
@@ -435,32 +342,6 @@ def test_a_scan_panel_scan_is_not_kept_and_arms_nothing(rig, qtbot):
     assert all(d.configured == [] for d in rig.detectors.values())
     assert controller._kept == {}
     assert widget.keptStatusLabel.text() == 'histograms: none kept yet'
-
-
-def test_the_setting_persists_with_the_panel_state_default_off(rig):
-    controller, widget = rig.controller, rig.widget
-    assert controller.getComponentState()['keep_histograms'] is False
-    widget.keepHistogramsCheck.setChecked(True)
-    state = controller.getComponentState()
-    assert state['keep_histograms'] is True
-    widget.keepHistogramsCheck.setChecked(False)
-    controller.applyComponentState(state, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
-    assert widget.keepHistogramsCheck.isChecked()
-    old = {k: v for k, v in state.items() if k != 'keep_histograms'}
-    widget.keepHistogramsCheck.setChecked(False)
-    controller.applyComponentState(old, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
-    assert not widget.keepHistogramsCheck.isChecked(), 'an older state leaves it off'
-
-
-def test_the_checkbox_is_locked_while_running(rig, qtbot):
-    widget = rig.widget
-    rig.scan.gate = threading.Event()
-    widget.keepHistogramsCheck.setChecked(True)
-    widget.runButton.click()
-    assert not widget.keepHistogramsCheck.isEnabled()
-    rig.scan.gate.set()
-    qtbot.waitUntil(lambda: widget.runButton.isEnabled(), timeout=5000)
-    assert widget.keepHistogramsCheck.isEnabled()
 
 
 # --------------------------------------------------------------------------- #

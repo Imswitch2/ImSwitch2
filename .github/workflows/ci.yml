@@ -43,9 +43,9 @@ jobs:
     # next step (Tier B3).
     name: No-Hardware Tests (${{ matrix.lane }})
     runs-on: ubuntu-latest
-    # A lane takes 10-20 minutes; one that hangs is stopped here instead of
+    # A lane takes 5-15 minutes; one that hangs is stopped here instead of
     # holding a runner for GitHub's six-hour default.
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

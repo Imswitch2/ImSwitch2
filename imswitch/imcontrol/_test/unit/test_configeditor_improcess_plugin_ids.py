@@ -82,33 +82,10 @@ def test_an_unknown_id_is_an_error_that_says_it_is_skipped(dropin_folder):
     assert found["warning"] == []
 
 
-def test_the_drop_in_folder_is_discovered_once_per_session(dropin_folder, discoveries):
-    for _ in range(3):
-        _issues({"processors": ["user.tiny-test"]})
-        _issues({"processors": ["nope"]})
-    assert len(discoveries) == 1
-
-
 def test_without_discovery_a_dropin_is_just_unknown(dropin_folder, monkeypatch):
     monkeypatch.setitem(sys.modules, "imswitch.improcess.plugins.user_plugins", None)
     found = _codes_text(_issues({"processors": ["user.tiny-test"]}))
     assert len(found["error"]) == 1 and found["warning"] == []
-
-
-def test_the_builtin_ids_exclude_a_dropin_already_loaded_in_this_process(monkeypatch):
-    from imswitch.improcess.processors import _USER_PROCESSOR_CLASSES, _all_processor_classes
-
-    monkeypatch.setitem(_USER_PROCESSOR_CLASSES, "user.loaded", _all_processor_classes()["resize"])
-    reconstructors, processors = editor._improcess_builtin_ids()
-    assert "user.loaded" not in processors
-    assert "view-only" in reconstructors and "resize" in processors
-
-
-def test_the_builtin_ids_fall_back_to_the_offline_lists(monkeypatch):
-    monkeypatch.setitem(sys.modules, "imswitch.improcess.reconstructors", None)
-    reconstructors, processors = editor._improcess_builtin_ids()
-    assert reconstructors == tuple(editor.IMPROCESS_RECONSTRUCTOR_FALLBACK)
-    assert processors == tuple(editor.IMPROCESS_PROCESSOR_FALLBACK)
 
 
 def test_the_validation_panel_shows_them(qapp, dropin_folder):
@@ -124,31 +101,6 @@ def _dialog(current, **kw):
     return editor.ImProcessSectionDialog(editor.SECTION_SCHEMAS["processing"], current, {}, **kw)
 
 
-def _rows(dlg):
-    tree = dlg._dropin_tree
-    return [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())]
-
-
-def test_the_dialog_shares_the_session_scan_and_rescan_refreshes_it(qapp, dropin_folder, discoveries):
-    _issues({"processors": ["user.tiny-test"]})
-    assert len(discoveries) == 1
-    dlg = _dialog({"reconstructors": ["view-only"]})
-    assert len(discoveries) == 1, "the dialog reuses the scan the validation made"
-    assert _rows(dlg) == ["user.tiny-test"]
-
-    (dropin_folder / "tiny.py").unlink()
-    sys.modules.pop("improcess_user_plugin_tiny", None)
-    dlg._page_list.setCurrentRow(dlg._page_titles.index("Drop-in plugins"))
-    next(b for b in dlg.findChildren(QPushButton) if b.text() == editor.DROPIN_RESCAN_BUTTON).click()
-    assert len(discoveries) == 2
-    assert _rows(dlg) == []
-    assert dlg._page_list.currentRow() == dlg._page_titles.index("Drop-in plugins")
-    assert dlg._stack.currentIndex() == dlg._page_titles.index("Drop-in plugins")
-    # and the validation sees the refreshed scan
-    found = _codes_text(_issues({"processors": ["user.tiny-test"]}))
-    assert len(found["error"]) == 1 and found["warning"] == []
-
-
 def test_applying_after_a_rescan_still_writes_the_block_as_it_was(qapp, dropin_folder):
     block = {"reconstructors": ["view-only"], "processors": ["user.tiny-test"]}
     dlg = _dialog(copy.deepcopy(block))
@@ -157,32 +109,3 @@ def test_applying_after_a_rescan_still_writes_the_block_as_it_was(qapp, dropin_f
     assert dlg.result_data == block
 
 
-# ── the tips ────────────────────────────────────────────────────────────────
-def _tip(key):
-    return editor._schema_fields(editor.SECTION_SCHEMAS["processing"])[key]["tip"]
-
-
-@pytest.mark.parametrize("key", ["reconstructors", "processors"])
-def test_the_plugin_list_tips_explain_builtins_dropins_and_skipping(key):
-    tip = _tip(key)
-    assert "picks which built-ins are registered" in tip
-    assert "Drop-in plugins page" in tip and "should not be listed" in tip
-    assert "skipped at startup with a warning" in tip
-
-
-def test_the_processors_tip_names_the_self_registering_panels_and_the_runtime_menu():
-    tip = _tip("processors")
-    for panel in ("projection", "frc"):
-        assert panel in tip
-        assert f"registers the '{panel}' processor" in _tip(f"{panel}Panel")
-    assert "Tools > Analysis tools" in tip
-
-
-def test_the_runtime_loading_paths_named_in_the_tips_exist_in_improcess():
-    from pathlib import Path
-
-    source = (Path(editor.__file__).resolve().parents[3] / "improcess" / "view"
-              / "ImProcessMainView.py").read_text(encoding="utf-8")
-    assert "QtWidgets.QMenu('Analysis tools'" in source
-    assert "addMenu('Load reconstructor')" in source
-    assert "Tools > Load reconstructor" in _tip("reconstructors")

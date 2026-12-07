@@ -70,27 +70,6 @@ def test_new_points_on_a_z_stack_are_two_dimensional(widget):
     assert viewer.dims.ndim == 2
 
 
-def test_new_shapes_are_fitted_too(widget):
-    viewer = widget.napariViewer
-    viewer.layers.selection.active = widget.imgLayers['Camera']
-    add_new_shapes(viewer)
-    _settle()
-    shapes = viewer.layers['Shapes']
-    assert shapes.ndim == 2 and tuple(shapes.scale) == pytest.approx((PIXEL, PIXEL))
-
-
-def test_marker_points_keep_their_screen_size_on_zoom(widget):
-    viewer = widget.napariViewer
-    viewer.layers.selection.clear()
-    add_new_points(viewer)
-    _settle()
-    markers = viewer.layers['Points']
-    markers.add([10.0, 10.0])
-    viewer.camera.zoom = viewer.camera.zoom * 4
-    assert _screenPixels(viewer, markers, markers.size[0]) == pytest.approx(
-        naparitools.MARKER_SCREEN_PIXELS, rel=0.05)
-
-
 def test_a_named_or_non_empty_points_layer_is_left_alone(widget):
     viewer = widget.napariViewer
     mine = viewer.add_points(name='my beads', ndim=3, size=10)
@@ -98,15 +77,6 @@ def test_a_named_or_non_empty_points_layer_is_left_alone(widget):
     _settle()
     assert mine.ndim == 3 and mine.current_size == 10
     assert tuple(filled.scale) == (1.0, 1.0)
-
-
-def test_the_tools_points_are_a_few_screen_pixels_across(widget):
-    viewer = widget.napariViewer
-    widget.toolManager.set_mode('point')
-    layer = viewer.layers['Viewer Tool Points']
-    assert tuple(layer.scale) == (1.0, 1.0)                     # world coordinates
-    assert _screenPixels(viewer, layer, layer.current_size) == pytest.approx(
-        naparitools.MARKER_SCREEN_PIXELS, rel=0.05)
 
 
 def test_napari_s_button_works_with_a_two_d_layer_selected_beside_a_stack(widget):

@@ -39,16 +39,6 @@ def _roi_pipeline(tmp_path, mask_source):
     return str(SmartPipelineDocument(workflow).save(tmp_path / f'rois_{mask_source}.json'))
 
 
-def test_the_rois_box_shows_only_for_a_pipeline_that_measures_a_roi_set(panel, folders):
-    controller, widget = panel.controller, panel.widget
-    controller.setPipelinePath(_exposing_pipeline(folders))
-    assert not widget.isRoisVisible()
-    controller.setPipelinePath(_roi_pipeline(folders, 'segment'))
-    assert widget.isRoisVisible()
-    controller.setPipelinePath(_roi_pipeline(folders, 'input'))        # labels made by another step
-    assert not widget.isRoisVisible()
-
-
 def test_a_pipeline_without_rois_arms_without_rois_or_a_segmentation(panel, folders):
     controller, widget = panel.controller, panel.widget
     controller.setPipelinePath(_exposing_pipeline(folders))

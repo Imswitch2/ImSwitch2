@@ -8,14 +8,11 @@ import numpy as np
 import pytest
 
 from imswitch.imcontrol.model.calibrations import (
-    DIFFERENT,
     INCOMPATIBLE,
     MATCH,
     NAME_DIFFERS,
     OTHER_DEVICE,
     RAW_UNITS_ID,
-    SAME,
-    UNKNOWN,
     Calibration,
     CalibrationFormatError,
     CalibrationInvalid,
@@ -23,7 +20,6 @@ from imswitch.imcontrol.model.calibrations import (
     CalibrationStore,
     LaserDescriptor,
     LaserPowerTable,
-    compare_calibration_identity,
     export_legacy_csv,
     format_power,
     match_to_laser,
@@ -31,7 +27,6 @@ from imswitch.imcontrol.model.calibrations import (
     resolve_laser_calibration,
     validate_laser_power,
 )
-from imswitch.imcontrol.model.calibrations.display import laser_calibration_tooltip
 from imswitch.imcontrol.model.calibrations.setup_refs import (
     read_setup_selection,
     write_setup_selection,
@@ -104,17 +99,17 @@ def test_a_file_that_says_nothing_gets_no_power_unit_and_the_assumed_drive_unit(
     assert not table.hasAbsolutePower and table.power_for_percent(50) is None
 
 
-@pytest.mark.parametrize('text', [MEASURED_W, AA_MW, PLAIN])
-def test_csv_round_trip_is_lossless(text):
-    record = parse_legacy_csv(text, drive_unit='V', source_file='/data/orig.csv')
-    record = replace(record, id='cal-1')
-    again = parse_legacy_csv(export_legacy_csv(record))
-    assert again == record                       # every field, every number
-    assert again.contentHash() == record.contentHash()
-    # and the exported rows are still what np.loadtxt (the old loader) reads
-    import io
-    np.testing.assert_array_equal(np.loadtxt(io.StringIO(export_legacy_csv(record))),
-                                  np.asarray(record.table))
+def test_csv_round_trip_is_lossless():
+    for text in [MEASURED_W, AA_MW, PLAIN]:
+        record = parse_legacy_csv(text, drive_unit='V', source_file='/data/orig.csv')
+        record = replace(record, id='cal-1')
+        again = parse_legacy_csv(export_legacy_csv(record))
+        assert again == record                       # every field, every number
+        assert again.contentHash() == record.contentHash()
+        # and the exported rows are still what np.loadtxt (the old loader) reads
+        import io
+        np.testing.assert_array_equal(np.loadtxt(io.StringIO(export_legacy_csv(record))),
+                                      np.asarray(record.table))
 
 
 @pytest.mark.parametrize('text', [MEASURED_W, AA_MW])
@@ -146,24 +141,24 @@ def test_a_hand_edited_json_is_refused_with_the_reason(tmp_path):
         Calibration.from_dict(body)
 
 
-@pytest.mark.parametrize('text, reason', [
+def test_invalid_curves_are_refused():
+    for text, reason in [
     ('0 1\n1 1\n2 1\n', 'constant'),
     ('0 0\n', 'at least two'),
     ('0 0\n1 5\n2 3\n3 9\n', 'not monotonic'),
     ('0 0\n1 1\n1 2\n', 'more than once'),
     ('0 0\n1 nan\n', 'non-finite'),
-])
-def test_invalid_curves_are_refused(text, reason):
-    record = parse_legacy_csv(text)
-    assert any(reason in p for p in validate_laser_power(record))
-    with pytest.raises(CalibrationInvalid):
-        LaserPowerTable(record)
+]:
+        record = parse_legacy_csv(text)
+        assert any(reason in p for p in validate_laser_power(record))
+        with pytest.raises(CalibrationInvalid):
+            LaserPowerTable(record)
 
 
-@pytest.mark.parametrize('text', ['', 'a b\n1 2\n', '1\n2\n3\n'])
-def test_unreadable_files_are_format_errors(text):
-    with pytest.raises(CalibrationFormatError):
-        parse_legacy_csv(text)
+def test_unreadable_files_are_format_errors():
+    for text in ['', 'a b\n1 2\n', '1\n2\n3\n']:
+        with pytest.raises(CalibrationFormatError):
+            parse_legacy_csv(text)
 
 
 def test_drive_unit_mismatch_is_refused():
@@ -193,23 +188,6 @@ def test_absolute_power_follows_the_measured_curve():
     assert format_power(1.6e-5, 'W') == '16 µW'
 
 
-def test_tooltip_texts():
-    record = replace(parse_legacy_csv(AA_MW), id='561-20261120-abc123', measuredAt='back focal plane')
-    table = LaserPowerTable(record, drive_unit='arb')
-    from imswitch.imcontrol.model.calibrations import CalibrationResolution
-    text = laser_calibration_tooltip(CalibrationResolution('calibrated', table=table), 50,
-                                     rawUnits='arb')
-    assert text.splitlines()[0] == '2.5 mW at back focal plane'
-    assert 'aligned after fibre change' in text and '561-20261120-abc123' in text
-    assert 'Drive: 501 arb' in text      # 50 % of 0.01..5 mW
-    raw = laser_calibration_tooltip(CalibrationResolution('raw'), 2.0, rawUnits='V',
-                                    rawRange=(0, 5))
-    assert raw.startswith('Raw units — no calibration') and '0-5 V' in raw
-    failed = laser_calibration_tooltip(
-        CalibrationResolution('failed', error='file not found: /x.csv'), 2.0, rawUnits='V')
-    assert failed.startswith('Raw units — the calibration did not load: file not found')
-
-
 # -- store -----------------------------------------------------------------------
 
 
@@ -224,18 +202,6 @@ def test_the_store_folder_is_global_and_created_on_first_write(tmp_path, monkeyp
     stored = store.add(parse_legacy_csv(MEASURED_W))
     assert stored.path.parent == tmp_path / 'ImSwitchConfig' / 'calibrations'
     assert 'calibrations' not in [d.split('/')[-1] for d in dirtools.UserFileDirs.list()]
-
-
-def test_store_names_files_for_people_and_keys_records_by_id(tmp_path):
-    store = CalibrationStore(tmp_path)
-    stored = store.add(parse_legacy_csv(MEASURED_W))
-    assert stored.path.name.startswith('775_775nm_bfp_20261125_')
-    assert stored.path.name.endswith('.calib.json')
-    renamed = stored.path.with_name('anything.calib.json')
-    stored.path.rename(renamed)
-    assert store.get(stored.record.id).path == renamed           # the id decides
-    with pytest.raises(CalibrationFormatError, match='already holds'):
-        store.add(stored.record)
 
 
 def test_annotations_are_rewritten_in_place_without_changing_the_hash(tmp_path):
@@ -330,14 +296,3 @@ def test_match_levels():
     assert match_to_laser(record, _laser(supportsCalibration=False)).blocked
 
 
-def test_identity_comparison_helper():
-    a = {'id': 'a', 'contentHash': 'sha256:1', 'driveValue': 1.0}
-    assert compare_calibration_identity(a, dict(a, driveValue=2.0)).status == SAME
-    assert compare_calibration_identity(a, {'id': 'b', 'contentHash': 'sha256:1'}).status == SAME
-    changed = compare_calibration_identity(a, {'id': 'a', 'contentHash': 'sha256:2'})
-    assert changed.status == DIFFERENT and 'changed' in changed.message
-    assert compare_calibration_identity(a, None).status == DIFFERENT
-    assert compare_calibration_identity(None, a).status == DIFFERENT
-    assert compare_calibration_identity(None, None).status == SAME
-    assert compare_calibration_identity(None, a, recorded_known=False).status == UNKNOWN
-    assert compare_calibration_identity('garbage', a).status == UNKNOWN

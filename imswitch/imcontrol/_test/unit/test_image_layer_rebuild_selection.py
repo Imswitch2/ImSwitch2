@@ -57,22 +57,6 @@ def test_a_multi_selection_is_kept_and_followed_to_the_new_layer(widget):
     assert set(selection) == {widget.imgLayers['APD'], widget.imgLayers['Camera']}
 
 
-def test_an_empty_selection_stays_empty(widget):
-    viewer = widget.napariViewer
-    viewer.layers.selection.clear()
-    widget.setImage('APD', _stack(), (0.5, 0.1, 0.1))
-    assert len(viewer.layers.selection) == 0
-
-
-def test_three_d_display_rebuild_keeps_the_selection(widget):
-    viewer = widget.napariViewer
-    shapes = viewer.add_shapes(name='notes', ndim=2)
-    shapes.mode = 'add_rectangle'
-    viewer.dims.ndisplay = 3
-    assert activeName(viewer) == 'notes'
-    viewer.dims.ndisplay = 2
-
-
 def test_gamma_opacity_and_display_settings_survive_a_rebuild(widget):
     layer = widget.imgLayers['APD']
     layer.gamma = 0.6

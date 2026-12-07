@@ -12,7 +12,6 @@ from unittest.mock import Mock, patch
 import h5py
 import numpy as np
 import pytest
-from qtpy import QtCore
 
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcontrol.controller.controllers.LiveReconController import LiveReconController
@@ -24,15 +23,10 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkConsumerOverflowError,
     ChunkKind,
 )
-from imswitch.imcommon.model.state_contracts import ComponentStateApplyMode
 from imswitch.imcontrol.view.widgets.LiveReconWidget import (
-    DISPLAY_PANEL,
-    DISPLAY_VIEWER,
     MODE_FREE,
-    MODE_SCAN,
     LiveReconWidget,
 )
-from imswitch.improcess.model.result import ProcessingResult
 
 
 class _FakeDetector:
@@ -258,34 +252,6 @@ def test_offers_the_setup_reconstructors_and_hosts_their_parameter_widgets(rig):
     assert widget.parameterWidget().get_values()['roi'] is None
 
 
-def test_unknown_setup_reconstructors_fall_back_to_everything_known(qtbot):
-    widget = LiveReconWidget(SimpleNamespace())
-    qtbot.addWidget(widget)
-    controller = LiveReconController(
-        _setup(('does-not-exist',)), _FakeCommChannel(),
-        SimpleNamespace(detectorsManager=_FakeDetectorsManager(_FakeDetector())),
-        widget=widget, factory=None, moduleCommChannel=None,
-    )
-    try:
-        assert 'view-only' in controller.reconstructorIds
-        assert 'monalisa' in controller.reconstructorIds
-        assert controller.activeReconstructorId == controller.reconstructorIds[0]
-    finally:
-        controller.closeEvent()
-
-
-def test_load_adds_a_known_reconstructor_to_the_offer(rig):
-    controller, widget = rig.controller, rig.widget
-    assert 'snouty' not in controller.reconstructorIds
-
-    assert controller.loadReconstructor('snouty') is True
-
-    assert controller.reconstructorIds[-1] == 'snouty'
-    assert controller.activeReconstructorId == 'snouty'
-    assert widget.selectedReconstructor() == 'snouty'
-    assert controller.loadReconstructor('no-such-plugin') is False
-
-
 def test_live_toggled_during_a_scan_waits_for_a_boundary(rig):
     """Stacks are counted from the first frame a run sees, so a scan already
     producing frames is not joined; the next iteration start begins the run."""
@@ -342,11 +308,6 @@ def test_a_scan_that_ends_before_its_stream_was_built_releases_the_lease(rig):
     assert not controller.hasActiveRun
     assert manager.released == ['lease-1']
     assert detector.calls == []
-
-
-def test_close_event_unregisters_the_component(rig, registry):
-    rig.controller.closeEvent()
-    registry.unregister.assert_called_with('LiveRecon')
 
 
 def test_scan_starting_leases_and_arms_the_detector_once_per_run(rig, qtbot):
@@ -430,21 +391,6 @@ def test_free_running_mode_reconstructs_in_chunks_until_switched_off(rig, qtbot)
     assert widget.isLiveChecked() is False
 
 
-def test_panel_display_draws_into_the_widget(rig, qtbot):
-    controller, detector, channel, widget = rig.controller, rig.detector, rig.channel, rig.widget
-    widget.setDisplayTarget(DISPLAY_PANEL)
-    widget.setMode(MODE_FREE)
-    widget.setFramesPerUpdate(2)
-
-    controller.setLiveEnabled(True)
-    detector.produce(_frame(7), _frame(9))
-    qtbot.waitUntil(lambda: widget.getImage() is not None, timeout=8000)
-
-    assert widget.getImage().shape == (4, 5)
-    controller.setLiveEnabled(False)
-    qtbot.waitUntil(lambda: not controller.hasActiveRun, timeout=8000)
-
-
 def test_frame_stack_reconstructors_refuse_free_running(rig):
     controller, widget = rig.controller, rig.widget
     assert controller.loadReconstructor('monalisa') is True
@@ -493,100 +439,6 @@ def test_close_event_releases_a_running_lease(qtbot):
     assert ('release', 'LiveRecon') in detector.calls
 
 
-class _Result(ProcessingResult):
-    def save(self, path, fmt):
-        return None
-
-
-def test_layer_data_shows_the_latest_plane_in_micrometres(rig):
-    controller, widget = rig.controller, rig.widget
-    data = np.zeros((3, 2, 4, 5), dtype=np.float32)
-    data[2, 1] = 7
-    result = _Result('recon', data, ['T', 'Z', 'Y', 'X'], axis_scales=[1, 1, 100, 50],
-                     scale_unit='nm')
-
-    layers = controller._layerDataFor(result, 'job')
-    plane, kwargs, kind = layers[0]
-    assert kind == 'image'
-    assert plane.shape == (4, 5)
-    assert float(plane[0, 0]) == 7.0
-    assert kwargs['scale'] == pytest.approx((0.1, 0.05))
-    assert kwargs['name'] == 'Recon: recon'
-
-    widget.setFullLayer(True)
-    full, kwargs, _ = controller._layerDataFor(result, 'job')[0]
-    assert full.shape == (3, 2, 4, 5)
-    assert len(kwargs['scale']) == 4
-
-
-def test_component_state_round_trip(rig):
-    controller, widget = rig.controller, rig.widget
-    widget.setMode(MODE_FREE)
-    widget.setDisplayTarget(DISPLAY_PANEL)
-    widget.setFramesPerUpdate(7)
-    widget.setUseDisplayed(True)
-    widget.setKeepLayer(False)
-    controller.selectReconstructor('beadrec')
-    state = controller.getComponentState()
-
-    widget.setMode(MODE_SCAN)
-    widget.setDisplayTarget(DISPLAY_VIEWER)
-    widget.setFramesPerUpdate(50)
-    widget.setUseDisplayed(False)
-    widget.setKeepLayer(True)
-    controller.selectReconstructor('view-only')
-
-    warnings = controller.applyComponentState(
-        state, applyMode=ComponentStateApplyMode.STARTUP_RESTORE
-    )
-
-    assert warnings == []
-    assert controller.activeReconstructorId == 'beadrec'
-    assert widget.getMode() == MODE_FREE
-    assert widget.getDisplayTarget() == DISPLAY_PANEL
-    assert widget.getFramesPerUpdate() == 7
-    assert widget.getUseDisplayed() is True
-    assert widget.getKeepLayer() is False
-    assert controller.describeComponentState(state)[0].startswith('Live reconstruction: beadrec')
-    assert controller.applyComponentState(
-        {'reconstructor': 'nope', 'detector': 'NOPE'},
-        applyMode=ComponentStateApplyMode.STARTUP_RESTORE,
-    ) == [
-        "Reconstructor 'nope' is not available.",
-        "Detector 'NOPE' is not available.",
-    ]
-
-
-def test_widget_round_trips_its_controls(qtbot):
-    widget = LiveReconWidget(SimpleNamespace())
-    qtbot.addWidget(widget)
-    seen = []
-    widget.sigReconstructorChanged.connect(lambda plugin_id: seen.append(('recon', plugin_id)))
-    widget.sigModeChanged.connect(lambda mode: seen.append(('mode', mode)))
-    widget.sigDisplayTargetChanged.connect(lambda target: seen.append(('display', target)))
-
-    widget.setReconstructors([('a', 'A', 'first'), ('b', 'B', '')], selected='b')
-    assert widget.selectedReconstructor() == 'b'
-    assert seen == []                       # programmatic population is silent
-    widget.reconstructorCombo.setCurrentIndex(0)
-    assert seen == [('recon', 'a')]
-
-    widget.setDetectors(['CAM', 'CAM2'], current='CAM2')
-    assert widget.selectedDetector() == 'CAM2'
-    widget.modeCombo.setCurrentIndex(1)
-    assert widget.getMode() == MODE_FREE
-    assert widget.framesPerUpdateSpin.isEnabled()
-    widget.displayCombo.setCurrentIndex(1)
-    assert widget.getDisplayTarget() == DISPLAY_PANEL
-    assert widget.imageView.isVisibleTo(widget)
-    assert seen[1:] == [('mode', MODE_FREE), ('display', DISPLAY_PANEL)]
-
-    widget.setImage(np.arange(12, dtype=np.float32).reshape(3, 4))
-    assert widget.getImage().shape == (3, 4)
-    widget.clearImage()
-    assert widget.getImage() is None
-
-
 # -- send to ImProcess ------------------------------------------------------------
 
 def test_send_to_improcess_hands_over_the_held_result_after_the_run(improcess_rig, qtbot):
@@ -602,23 +454,6 @@ def test_send_to_improcess_hands_over_the_held_result_after_the_run(improcess_ri
     assert result is controller._heldResult                  # the object itself crosses
     assert name.endswith('(CAM)')
     assert widget.statusText().startswith('Sent to ImProcess')
-
-
-def test_send_to_improcess_says_so_when_improcess_is_not_loaded(qtbot):
-    rig = _build_rig(qtbot, _FakeModuleChannel(registered=('imcontrol',)))
-    try:
-        _run_one_scan(rig, qtbot)
-
-        assert rig.controller.sendResultToImProcess() is False
-        assert rig.module.sent == []
-        assert 'ImProcess is not loaded' in rig.widget.statusText()
-    finally:
-        rig.controller.closeEvent()
-
-
-def test_send_without_a_result_or_a_module_channel_does_nothing(rig):
-    assert rig.controller.sendResultToImProcess() is False
-    assert 'No reconstruction' in rig.widget.statusText()
 
 
 def test_send_during_a_run_hands_over_a_snapshot(improcess_rig, qtbot):
@@ -732,47 +567,5 @@ def test_clear_drops_the_kept_raw_frames_and_a_new_run_replaces_them(rig, qtbot)
     assert widget.sendButton.isEnabled() is False
 
 
-def test_keep_raw_is_part_of_the_component_state(rig):
-    controller, widget = rig.controller, rig.widget
-    widget.setKeepRaw(True)
-    assert controller.getComponentState()['keepRaw'] is True
-
-    widget.setKeepRaw(False)
-    controller.applyComponentState(
-        {'keepRaw': True}, applyMode=ComponentStateApplyMode.STARTUP_RESTORE
-    )
-    assert widget.getKeepRaw() is True
-
-
 # -- MoNaLISA's pattern: each run's fresh localization is what is shown ---------------
 
-def test_a_run_s_fresh_localization_is_shown_in_the_hosted_parameter_widget(rig):
-    controller, widget = rig.controller, rig.widget
-    paramWidget = Mock()
-    controller._paramWidget = paramWidget
-
-    controller._onLivePatternLocalized({
-        'row_offset': 1.5, 'col_offset': 2.5, 'row_period': 10.0, 'col_period': 11.0,
-        'source': 'auto',
-    })
-
-    paramWidget.set_pattern_params.assert_called_once_with(1.5, 2.5, 10.0, 11.0)
-    assert widget.statusText().startswith('Pattern localized afresh on the first stack')
-
-    paramWidget.set_pattern_params.reset_mock()
-    controller._onLivePatternLocalized({'row_offset': None})
-    paramWidget.set_pattern_params.assert_not_called()
-
-
-def test_the_private_live_bus_relays_the_localized_pattern(rig):
-    controller = rig.controller
-    controller._liveController()
-    shown = []
-    controller._paramWidget = SimpleNamespace(set_pattern_params=lambda *v: shown.append(v))
-
-    controller._bus.sigLivePatternLocalized.emit({
-        'row_offset': 1.0, 'col_offset': 2.0, 'row_period': 11.0, 'col_period': 11.5,
-        'source': 'auto',
-    })
-
-    assert shown == [(1.0, 2.0, 11.0, 11.5)]

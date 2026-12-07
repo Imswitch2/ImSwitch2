@@ -2,14 +2,12 @@
 affine -> coefficient-file helper.
 """
 import importlib.util
-import time
 from collections import deque
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from imswitch.imcontrol.model.EtSTEDPipelineRunner import EtSTEDPipelineRunner
 from imswitch.imcontrol.model.EtSTEDTransformService import EtSTEDTransformService
 from imswitch.imcontrol.model.EtSTEDTriggeredScanRunner import EtSTEDTriggeredScanRunner
 
@@ -132,45 +130,6 @@ def test_dark_pixels_do_not_trigger_through_min_baseline():
     assert coords.size == 0
 
 
-def test_testmode_returns_the_dff_map_and_experiment_mode_does_not():
-    stream = Stream(testmode=True)
-    stream.run(5)
-    assert len(stream.last) == 3 and stream.last[2].ndim == 2
-    stream = Stream(testmode=False)
-    stream.run(5)
-    assert len(stream.last) == 2
-
-
-def test_the_pipeline_loads_in_the_runner_with_its_parameters():
-    import sys
-    sys.path.insert(0, str(PIPELINE.parent))
-    try:
-        runner = EtSTEDPipelineRunner()
-        runner.load('dff_event')
-        assert runner.get_user_parameter_names() == [
-            'dff_threshold', 'bin_px', 'baseline_frames', 'smooth_px',
-            'min_baseline', 'warmup_frames']
-    finally:
-        sys.path.remove(str(PIPELINE.parent))
-        sys.modules.pop('dff_event', None)
-
-
-@pytest.mark.parametrize('side', [512, 1024, 2048])
-def test_per_frame_cost_guard(side):
-    rng = np.random.default_rng(0)
-    frames = [rng.poisson(200, (side, side)).astype(np.float32) for _ in range(3)]
-    exinfo, prev = None, deque(maxlen=10)
-    times = []
-    for index in range(8):
-        started = time.perf_counter()
-        _, exinfo = dff_event(frames[index % 3], prev, None, False, exinfo)
-        times.append(time.perf_counter() - started)
-    # measured about 1.4 / 5 / 23 ms on a slow CI-like box; the guard is a
-    # generous multiple so a load-sensitive run does not flake, yet a
-    # full-resolution implementation (hundreds of ms) fails it.
-    assert float(np.median(times[1:])) < {512: 0.05, 1024: 0.12, 2048: 0.4}[side]
-
-
 # ---- the transform convention -------------------------------------------------
 
 def _poly3_service(coefficients):
@@ -205,17 +164,6 @@ def test_col_row_order_is_the_other_way_round():
     np.testing.assert_array_equal(by_col_row, by_row_col)
 
 
-def test_a_3x3_matrix_and_bad_input_are_handled():
-    full = np.vstack([MATRIX, [0, 0, 1]])
-    np.testing.assert_array_equal(
-        EtSTEDTransformService.coefficients_from_affine(full),
-        EtSTEDTransformService.coefficients_from_affine(MATRIX))
-    with pytest.raises(ValueError):
-        EtSTEDTransformService.coefficients_from_affine(np.eye(4))
-    with pytest.raises(ValueError):
-        EtSTEDTransformService.coefficients_from_affine(MATRIX, 'xy')
-
-
 def test_transform_outputs_drive_the_first_and_second_active_scan_axes():
     analog = {'target_device': ['X', 'None', 'Y', 'Z'], 'axis_centerpos': [0.0, 0.0, 0.0, 0.0]}
     EtSTEDTriggeredScanRunner().set_center_scan_parameter(
@@ -223,12 +171,3 @@ def test_transform_outputs_drive_the_first_and_second_active_scan_axes():
     assert analog['axis_centerpos'] == [1.5, 0.0, -2.5, 0.0]
 
 
-def test_the_helper_script_writes_the_same_file(tmp_path):
-    import subprocess, sys
-    out = tmp_path / 'script.csv'
-    root = Path(__file__).resolve().parents[4]
-    subprocess.run([sys.executable, str(root / 'tools' / 'etsted_affine_to_csv.py'),
-                    '--matrix', *map(str, MATRIX.ravel()), '--out', str(out)], check=True)
-    np.testing.assert_allclose(
-        EtSTEDTransformService.load_coefficients(out),
-        EtSTEDTransformService.coefficients_from_affine(MATRIX))

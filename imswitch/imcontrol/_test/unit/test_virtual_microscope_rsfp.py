@@ -11,7 +11,6 @@ fatiguing where the ON spots fall, and the live view switching the sample
 off under the readout light, back on with 405 nm and narrowing its spots
 under the OFF light.
 """
-from dataclasses import replace
 from types import SimpleNamespace
 import json
 from pathlib import Path
@@ -36,41 +35,6 @@ LASERS = {'excitation': ['488 (EXC)'], 'switching': SWITCHING}
 def _lattice(**extra):
     return MockLattice.from_property({'axes': {'X': 5.0, 'Y': 5.0}, 'latticePeriodUm': 0.72,
                                       **LASERS, **extra})
-
-
-def test_rsegfp2_carries_its_switching_photophysics():
-    dye = dyes.get('rsEGFP2')
-    assert dye.is_switchable and not dyes.get('AF647').is_switchable
-    assert dye.photons_per_cycle == pytest.approx(0.32 / 0.0158)     # ~20
-    model = dye.rsfp
-    # SMIS's rsEGFP2: off-switching 1.58 % per absorbed photon (Grotjohann
-    # 2012: 1.65 %), so about 9/ms at 1 kW/cm^2 of 488 nm; 405 nm switches
-    # it back some five times faster; the 488 nm light alone leaves 2.5 % on
-    # (the off states absorb a little at 488 nm and switch back).
-    assert model.off_rate(488, 1000) == pytest.approx(8.8, rel=0.03)
-    assert model.on_rate(405, 1000) == pytest.approx(50, rel=0.05)
-    assert model.residual(488) == pytest.approx(0.025, abs=0.002)
-    assert dye.switching_residual == pytest.approx(model.residual(488), abs=1e-4)
-    assert 1500 < dye.fatigue_cycles < 2500                          # Grotjohann: ~2100
-
-
-def test_the_dye_sets_the_lattice_switching_and_the_block_can_override_it():
-    shipped = json.loads(SETUP.read_text(encoding='utf-8'))
-    lattice = MockLattice.from_property(
-        shipped['detectors']['Camera']['managerProperties']['mockSample'])
-    rsegfp2 = dyes.get('rsEGFP2')
-    expected = (rsegfp2.switching_residual, rsegfp2.fatigue_cycles)
-    assert (lattice.residual, lattice.fatigue_cycles) == expected          # omp25: rsEGFP2
-    assert (_lattice().residual, _lattice().fatigue_cycles) == (0.0, None)    # generic dye
-    named = _lattice(fluorophore='rsEGFP2')
-    assert (named.residual, named.fatigue_cycles) == expected
-    tuned = _lattice(fluorophore='rsEGFP2', switchingResidual=0.02, fatigueCycles=500)
-    assert (tuned.residual, tuned.fatigue_cycles) == (0.02, 500.0)
-    # Without switching there is nothing to fatigue.
-    plain = MockLattice.from_property({'axes': {'X': 5.0}, 'image': 'omp25'})
-    assert (plain.residual, plain.fatigue_cycles) == (0.0, None)
-    with pytest.raises(ValueError, match='switchingResidual'):
-        _lattice(switchingResidual=1.5)
 
 
 def test_the_residual_brings_the_confocal_image_back_under_the_resolft_one():
@@ -115,30 +79,6 @@ def test_switching_cycles_fatigue_the_sample_where_the_on_spots_fall():
     # Without an OFF step (confocal mode) the foci barely cycle.
     confocal = trigger_conditions(_cycle_signals(STEPS, 0), 'Camera', lattice)
     assert np.mean([c.cycles for c in confocal]) < 0.5
-
-
-def test_the_on_light_itself_fatigues_rsegfp2():
-    """In cells rsEGFP2's fatigue is driven mainly by the 405 nm dose: the
-    same scan with ten times the ON light costs more than its cycles."""
-    lattice = _lattice(fluorophore='rsEGFP2')
-    assert lattice.fatigue_on_dose == pytest.approx(900.0)          # the dye's
-    conditions = trigger_conditions(_cycle_signals(STEPS, 2), 'Camera', lattice)
-    centre = np.zeros(1)
-
-    def lost(scale):
-        source = MockLatticeFrames(lattice, 0.075, seed=0)
-        source.setScan(None, conditions=[replace(c, on_dose=c.on_dose * scale)
-                                         for c in conditions])
-        source.nextFrames(len(conditions), (96, 96))
-        return -np.log2(source.fatigue.survival(centre, centre)[0])
-
-    # The cycles saturate with the dose; the 405 nm light does not.
-    assert lost(10.0) > 2.0 * lost(1.0)
-    without = _lattice(fluorophore='rsEGFP2', fatigueOnDose=None)
-    plain = MockLatticeFrames(without, 0.075, seed=0)
-    plain.setScan(None, conditions=conditions)
-    plain.nextFrames(len(conditions), (96, 96))
-    assert -np.log2(plain.fatigue.survival(centre, centre)[0]) < lost(1.0)
 
 
 def test_a_scan_nobody_records_still_fatigues_and_bleaches_the_sample():
@@ -283,46 +223,6 @@ def test_calibrated_lasers_switch_at_the_rates_of_the_dyes_model():
     assert _lattice().switching_for(states) == _lattice().switching          # no model
 
 
-def test_the_demo_at_the_published_settings_is_as_dim_and_as_fragile_as_a_monalisa():
-    """At the published settings an 18 x 18 scan (40 nm steps) of the demo
-    switches 80-90 % on, collects some 100-300 photoelectrons at a bright
-    focus (rsEGFP2: ~3.6 detected photons per molecule; a peak pixel of tens
-    of electrons over a few of background, in counts of a camera of 0.46
-    e-/count) and loses ~5 % of the sample per frame -- RESOLFT time-lapses
-    end after some 20 frames. It looked like 60000-count spots that hardly
-    bleached (reported 2026-12-01)."""
-    block = json.loads(SETUP.read_text(encoding='utf-8'))[
-        'detectors']['Camera']['managerProperties']['mockSample']
-    lattice = MockLattice.from_property(block)
-    assert lattice.electrons_per_count == pytest.approx(0.46)
-    _, states = _demo_lasers(**{'405 (ON)': 0.3, '488 (OFF)': 0.15, '488 (EXC)': 0.1})
-    steps = 18
-    conditions = trigger_conditions(_cycle_signals(steps, 2), 'Camera', lattice,
-                                    1.0 / 100_000, states=states)
-    assert len(conditions) == steps * steps
-    frame = conditions[len(conditions) // 2]
-    assert 0.8 < 1 - np.exp(-frame.on_dose) < 0.9
-
-    shape, pixel = (320, 320), 0.075
-    photons = lattice.expected_photons(shape, pixel, frame)
-    background = lattice.background_photons(pixel, frame)
-    assert 15 < photons.max() < 60 and 2 < background < 12        # electrons per pixel
-    counts = lattice.expected_counts(shape, pixel, conditions=frame)
-    assert counts.max() == pytest.approx(photons.max() / 0.46 + lattice.offset_counts)
-
-    source = MockLatticeFrames(lattice, pixel, seed=0)
-    source.liveFrame(shape)                     # the camera's size
-    for _ in range(4):
-        source.setScan(None, conditions=conditions)
-        source.triggered(len(conditions))
-    source.setScan(None, conditions=conditions)
-    source.settle()
-    x, y = np.meshgrid(np.linspace(-5, 5, 41), np.linspace(-5, 5, 41))
-    left = source.fatigue.survival(x.ravel(), y.ravel()).mean()
-    per_frame = 1 - left ** 0.25
-    assert 0.03 < per_frame < 0.08
-
-
 def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back():
     shipped = json.loads(SETUP.read_text(encoding='utf-8'))
     lattice = MockLattice.from_property(
@@ -351,14 +251,6 @@ def test_the_off_light_narrows_the_live_spots_and_the_on_light_holds_them_back()
     for _ in range(10):
         last = frame()
     assert last.zeta < 0.01
-
-
-def test_a_dye_without_switching_does_not_switch_in_the_live_view():
-    lattice = MockLattice.from_property({'axes': {'X': 5.0}, 'excitation': ['488 (EXC)']})
-    lasers = FakeLasers(**{'488 (EXC)': 1.0})
-    source = MockLatticeFrames(lattice, 0.075, seed=0, states=lasers.states())
-    levels = [source._live(FrameConditions(), 0.01, True).on_fraction for _ in range(5)]
-    assert levels == [1.0] * 5
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

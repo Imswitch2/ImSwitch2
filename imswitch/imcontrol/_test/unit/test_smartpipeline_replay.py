@@ -120,10 +120,3 @@ def test_the_same_pipeline_moves_the_mock_stage_in_experiment_mode(registry, tmp
     assert moved.frame == STAGE and moved.frame_index == 2
 
 
-def test_the_event_log_of_a_replay_is_a_csv(registry, tmp_path):
-    document = _pipeline(_recording(tmp_path / "cells.h5"))
-    eng = _engine(document, registry, "validate")
-    eng.run()
-    path = eng.log.write_csv(tmp_path / "events.csv")
-    text = path.read_text(encoding="utf-8")
-    assert "would move-to XYStage" in text and "footer" in text

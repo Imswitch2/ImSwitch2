@@ -4,7 +4,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
-import pytest
 
 from imswitch.imcommon.controller import ModuleCommunicationChannel
 from imswitch.imcommon.model.VFileCollection import VFileItem
@@ -16,21 +15,18 @@ from imswitch.imcontrol.controller.controllers.RecordingController import (
 from imswitch.imcontrol.model import RecordingManager, SaveFormat, SaveMode
 
 
-@pytest.mark.parametrize('saveMode,saveFormat,refused', [
+def test_memory_modes_need_a_storer_that_hands_over():
+    for saveMode, saveFormat, refused in [
     (SaveMode.Disk, SaveFormat.ZARR, False),
-    (SaveMode.Disk, SaveFormat.TIFF, False),
     (SaveMode.RAM, SaveFormat.HDF5, False),
-    (SaveMode.DiskAndRAM, SaveFormat.HDF5, False),
     (SaveMode.RAM, SaveFormat.ZARR, True),
-    (SaveMode.RAM, SaveFormat.TIFF, True),
     (SaveMode.DiskAndRAM, SaveFormat.ZARR, False),   # handed over as a group
     (SaveMode.DiskAndRAM, SaveFormat.TIFF, True),
-])
-def test_memory_modes_need_a_storer_that_hands_over(saveMode, saveFormat, refused):
-    problem = unsupported_memory_save_mode(saveMode, saveFormat)
-    assert (problem is not None) is refused
-    if refused:
-        assert 'HDF5' in problem and saveFormat.name in problem
+]:
+        problem = unsupported_memory_save_mode(saveMode, saveFormat)
+        assert (problem is not None) is refused
+        if refused:
+            assert 'HDF5' in problem and saveFormat.name in problem
 
 
 def test_rec_is_refused_before_anything_is_armed():

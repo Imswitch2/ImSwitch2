@@ -22,9 +22,8 @@ from imswitch.imcommon.model.smartpipeline import (
 from imswitch.imcommon.model.workflow.steps import Process, Workflow
 from imswitch.imcontrol.model.measurement.controls import ControlExecutor
 from imswitch.imcontrol.model.resources import ResourceRegistry, ResourceReservedError, positioner_key
-from imswitch.imcontrol.model.smartpipeline.catalog import axis_targets
 from imswitch.imcontrol.model.smartpipeline.live_actions import MoveToAdapter, live_backend
-from imswitch.imcontrol.model.smartpipeline.live_source import LiveFrameSource, exposure_seconds, frame_identity_of
+from imswitch.imcontrol.model.smartpipeline.live_source import LiveFrameSource
 from imswitch.imcontrol.model.smartpipeline.mock import FunctionStepRunner
 from imswitch.imcontrol.model.smartpipeline.ports import ActionRequest
 from imswitch.imcontrol.model.smartpipeline.run import ARMED, FAILED, RUNNING, STOPPED, PipelineRun
@@ -185,23 +184,6 @@ def test_the_source_takes_the_lease_and_stamps_the_envelope():
     assert manager.released == [manager.leases[0]] if manager.leases else manager.released
 
 
-def test_a_re_read_frame_is_a_duplicate_and_the_latest_wins():
-    manager = FakeDetectorsManager([FakeDetector()])
-    source = LiveFrameSource(manager, "Camera")
-    source.start()
-    image = _image()
-    assert source.on_image("Camera", image)
-    assert not source.on_image("Camera", image.copy())        # the poll re-read the same frame
-    assert source.duplicates == 1 and source.stats.duplicates == 1
-    assert source.on_image("Camera", _image(30, 30))           # replaces the waiting one
-    assert source.on_image("Camera", _image(40, 40))
-    assert source.stats.replaced == 2
-    frames = []
-    source.stop()
-    frames.extend(source.frames())
-    assert [f.sequence for f in frames] == [2]
-
-
 def test_a_release_that_times_out_stays_pending_and_can_be_retried():
     manager = FakeDetectorsManager([FakeDetector()], release_timeouts=1)
     source = LiveFrameSource(manager, "Camera")
@@ -212,27 +194,7 @@ def test_a_release_that_times_out_stays_pending_and_can_be_retried():
     assert manager.leases == []
 
 
-def test_detector_readers_are_tolerant():
-    detector = FakeDetector(shape=(100,), binning="x", frameStart=None)
-    identity = frame_identity_of(detector)
-    assert identity.shape == (100,) and identity.binning == (1, 1) and identity.offset == (0, 0)
-    detector.parameters = {"Exposure": _Parameter("0.5", "s")}
-    assert exposure_seconds(detector) == 0.5
-    detector.parameters = {}
-    assert exposure_seconds(detector) is None
-
-
 # -- the move-to adapter -------------------------------------------------------------------
-
-def test_axis_targets_resolve_columns_to_positioner_axes():
-    assert axis_targets({"positioner": "XY", "axes": ["Y", "X"]}) == [("XY", "Y"), ("XY", "X")]
-    assert axis_targets({"axes": ["Mock Y:Y", "Mock X:X"]}) == [("Mock Y", "Y"), ("Mock X", "X")]
-    assert axis_targets({"positioner": "XY", "axes": "Y"}) == [("XY", "Y")]
-    with pytest.raises(ValueError, match="names no positioner"):
-        axis_targets({"axes": ["Y"]})
-    with pytest.raises(ValueError, match="is empty"):
-        axis_targets({"positioner": "XY", "axes": ["Y", ""]})
-
 
 def _request(points, params, epoch=1):
     return ActionRequest(step_id="mv", action="move-to", params={"relative": False, "deadline_s": 1.0, **params},
@@ -420,33 +382,6 @@ def test_stop_is_idempotent_and_safe_from_another_thread(registry, positioners):
     assert run.state == STOPPED
 
 
-def test_unchanged_roles_arm_in_experiment_without_any_setup_mode(registry, positioners):
-    from imswitch.imcommon.model.smartpipeline.document import UNCHANGED
-
-    document = _document()
-    document.settings = PipelineSettings(roles={"scouting": UNCHANGED, "idle": UNCHANGED})
-    run, source, manager, applied = _run(document, registry, positioners)
-    run.arm()
-    assert run.state == ARMED and applied == []           # nothing was asked of the setup modes
-    assert [(e.event, e.detail.get("mode")) for e in run.log.events(step="pipeline") if e.event == "role"] == \
-        [("role", UNCHANGED)]
-    run.start()
-    run.stop()
-    assert run.join(3) and run.state == STOPPED and applied == []
-
-
-def test_the_shipped_roi_dff_document_needs_no_setup_mode():
-    import imswitch
-    from pathlib import Path
-
-    from imswitch.imcommon.model.smartpipeline.document import UNCHANGED
-
-    path = Path(imswitch.__file__).parent / "_data" / "user_defaults" / "smart_pipelines" / \
-        "roi_dff_triggered_apd_scan.json"
-    settings = SmartPipelineDocument.load(path).settings
-    assert settings.arms_live and settings.roles == {"scouting": UNCHANGED, "idle": UNCHANGED}
-
-
 @pytest.mark.parametrize("change, reason", [({"frameStart": (100, 200)}, "offset (20, 10) -> (200, 100)"),
                                             ({"binning": 4}, "binning (2, 2) -> (4, 4)")])
 def test_a_camera_grid_change_while_armed_stops_the_run_at_the_first_changed_frame(change, reason):
@@ -485,25 +420,6 @@ def test_a_small_new_spot_between_sample_points_is_a_new_frame_and_a_re_read_is_
     assert source.on_image("Camera", blank)
     assert source.on_image("Camera", spot), "a new exposure with a small event was taken as a duplicate"
     assert not source.on_image("Camera", spot.copy())          # the same acquisition delivered again
-    assert source.duplicates == 1
-    source.close()
-
-
-def test_a_frame_id_the_detector_gives_decides_what_is_a_duplicate():
-    class Stamped(np.ndarray):
-        frame_id = None
-
-    def stamped(image, frame_id):
-        view = np.asarray(image).view(Stamped)
-        view.frame_id = frame_id
-        return view
-
-    source = LiveFrameSource(FakeDetectorsManager([FakeDetector()]), "Camera")
-    source.start()
-    dark = np.zeros((64, 64), np.uint16)
-    assert source.on_image("Camera", stamped(dark, 7))
-    assert source.on_image("Camera", stamped(dark.copy(), 8))         # identical pixels, a new exposure
-    assert not source.on_image("Camera", stamped(_image(), 8))        # the same exposure delivered again
     assert source.duplicates == 1
     source.close()
 

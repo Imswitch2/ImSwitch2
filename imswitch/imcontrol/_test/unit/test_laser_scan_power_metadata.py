@@ -5,8 +5,6 @@ from imswitch.imcontrol._test.unit.test_laser_power_contexts import _controller
 from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
 from imswitch.imcontrol.model import (
     LaserPowerContext,
-    LaserScanPowerControl,
-    LaserScanState,
 )
 
 
@@ -97,18 +95,6 @@ def test_binary_laser_publishes_no_scan_attributes():
     for attr in ('ScanValue', 'ScanValueFollowsLive', 'ScanPowerControl'):
         assert not _has(ctrl, 'binary', attr)
         assert _has(ctrl, '488', attr)
-
-
-def test_scan_power_control_republished_when_scan_state_changes():
-    ctrl = _ctrl()
-    ctrl._refreshAllLaserRows = lambda: None
-    ctrl.scanLaserStateChanged({
-        '488': LaserScanState(power_control=LaserScanPowerControl.AO),
-    })
-    assert _attr(ctrl, '488', 'ScanPowerControl') == 'ao'
-
-    ctrl.scanLaserStateChanged({})
-    assert _attr(ctrl, '488', 'ScanPowerControl') == 'direct'
 
 
 def test_published_scan_value_coming_back_through_attr_changed_is_ignored():

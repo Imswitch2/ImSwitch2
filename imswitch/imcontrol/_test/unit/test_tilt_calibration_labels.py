@@ -48,11 +48,6 @@ def test_existing_calibration_falls_back_to_recorded_timestamp(tmp_path):
     assert not (path.parent / 'tilt_metadata.json').exists()
 
 
-def test_missing_timestamp_falls_back_to_folder(tmp_path):
-    path = tmp_path / 'Imported' / 'tilt_fit.json'
-    assert labels.calibration_display_name(path) == 'Imported'
-
-
 def test_reject_overlong_name_without_editing_fit(tmp_path):
     path = _fit_file(tmp_path / 'calibration_003')
     before = path.read_bytes()

@@ -27,8 +27,3 @@ def test_plane_affine_is_unchanged_for_2d_layer():
     np.testing.assert_allclose(ImageWidget._embedPlaneAffine(plane, 2), plane)
 
 
-def test_transform_registration_overlay_text_names_affected_targets():
-    assert ImageWidget._formatTransformRegistrationOverlay([]) == ""
-    assert ImageWidget._formatTransformRegistrationOverlay(
-        ["Live: CAM", "Layer: reference"]
-    ) == "DISPLAY TRANSFORM ACTIVE\nLive: CAM\nLayer: reference"

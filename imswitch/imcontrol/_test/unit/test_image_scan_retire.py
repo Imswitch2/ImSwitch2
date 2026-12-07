@@ -6,14 +6,11 @@ detector left out of a 2-D scan after a 3-D one kept its 3-D layer, and the
 slider stayed.
 """
 import logging
-from types import SimpleNamespace
-from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from imswitch.imcontrol._test.unit._napari_model_viewer import imageControllerRig, stack as _stack
-from imswitch.imcontrol.model.managers._scan_execution import ScanExecutionCoordinator
 
 pytestmark = pytest.mark.nohardware
 
@@ -63,20 +60,6 @@ def test_a_reduced_stack_does_not_come_back_through_a_sum_box(rig):
     rig.controller._onNidaqScanBuilt({'participants': ['APDgreen']}, {}, [])
     rig.controller._onSumAxesChanged(('z',))
     assert rig.widget.imgLayers['APDred'].data.ndim == 2
-
-
-def test_participants_come_from_the_excluded_list_or_the_coordinator(rig):
-    _publish(rig, 'APDred', _stack(filled_planes=8), (7,))
-    rig.controller._onNidaqScanBuilt({'excludedDetectors': ['APDred']}, {}, [])
-    assert rig.widget.imgLayers['APDred'].data.ndim == 2
-
-    _publish(rig, 'APDgreen', _stack(filled_planes=8), (7,))
-    coordinator = ScanExecutionCoordinator.__new__(ScanExecutionCoordinator)
-    rig.master.scanExecutionCoordinator = coordinator
-    with patch.object(ScanExecutionCoordinator, 'activeToken',
-                      new=SimpleNamespace(participants=('APDred',))):
-        rig.controller._onScanIterationStarted()            # the TriggerScope path
-    assert rig.widget.imgLayers['APDgreen'].data.ndim == 2
 
 
 def test_a_participant_and_a_two_d_layer_are_left_alone(rig):

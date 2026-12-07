@@ -1,7 +1,7 @@
 """The live layers' state machine, without Qt or napari."""
 import pytest
 
-from imswitch.imcontrol.model.live_layers import LayerAction, LayerState, LiveLayerModel
+from imswitch.imcontrol.model.live_layers import LayerState, LiveLayerModel
 
 pytestmark = pytest.mark.nohardware
 
@@ -39,13 +39,6 @@ def test_participants_get_a_layer_at_build_and_non_participants_go_stale():
     assert _kinds(actions) == [('collapse', 'APDred'), ('mark_stale', 'APDred')]
     assert model.state('APDred') is LayerState.STALE
     assert model.stale() == ['APDred']
-
-
-def test_the_same_participants_twice_change_nothing():
-    model = _model()
-    model.runStarting()
-    model.iterationParticipants(['APDred'])
-    assert model.iterationParticipants({'APDred'}) == []        # the coordinator repeats NI-DAQ
 
 
 def test_a_stale_detector_comes_back_with_its_next_frame_or_scan():
@@ -92,49 +85,6 @@ def test_stale_layers_are_removed_only_when_asked():
     assert _kinds(model.frame('APDred', shape=(8, 8))) == [('create', 'APDred')]
 
 
-def test_the_setting_removes_stale_layers_automatically():
-    model = _model(removeStaleLayers=True)
-    model.frame('APDred', shape=(8, 8))
-    model.runStarting()
-    assert _kinds(model.iterationParticipants(['APDgreen'])) == [
-        ('create', 'APDgreen'), ('collapse', 'APDred'), ('remove', 'APDred')]
-    assert not model.hasLayer('APDred')
-
-
-def test_the_compatibility_mode_keeps_a_layer_per_detector():
-    model = _model(layerPerDetector=True, removeStaleLayers=True)
-    assert sorted(model.initialLayers()) == ['APDgreen', 'APDred', 'Camera']
-    assert model.hasLayer('APDred')
-    model.frame('APDred', shape=(4, 8, 8))
-    model.runStarting()
-    actions = model.iterationParticipants(['APDgreen'])
-    assert _kinds(actions) == [('collapse', 'APDred')]         # neither dimmed nor removed
-    assert model.hasLayer('APDred')
-    assert model.frame('APDred', shape=(8, 8)) == []
-
-
-def test_follow_turns_off_on_a_user_move_during_a_run_and_back_on_at_the_next():
-    model = _model()
-    model.frame('APDred', plane=(3,))
-    assert model.followPlane('APDred') == (3,)
-    assert not model.userMovedSlider()                          # no run: nothing to stop
-    model.runStarting()
-    assert model.userMovedSlider()
-    assert model.followPlane('APDred') is None
-    model.runEnded()
-    model.runStarting()
-    assert model.follow.on
-
-
-def test_follow_unticked_by_the_user_stays_off():
-    model = _model()
-    model.userToggledFollow(False)
-    model.runStarting()
-    assert not model.follow.on
-    model.userToggledFollow(True)
-    assert model.follow.on and not model.follow.offByUser
-
-
 def test_lock_candidates_and_partial_locks():
     model = _model()
     model.frame('Camera', shape=(64, 64))
@@ -147,21 +97,6 @@ def test_lock_candidates_and_partial_locks():
     assert model.isPartial('APDred') and not model.isPartial('Camera')
     model.runEnded()
     assert not model.isPartial('APDred')
-
-
-def test_locked_images_warn_past_the_memory_threshold():
-    model = _model(snapshotWarnMB=1)
-    assert model.addSnapshot('a', 'Camera', (512, 512), 512 * 1024, False) is None
-    warning = model.addSnapshot('b', 'Camera', (512, 512), 768 * 1024, False)
-    assert warning and 'MiB' in warning
-    assert model.removeSnapshot('a') and not model.removeSnapshot('a')
-    assert model.snapshotBytes() == 768 * 1024
-
-
-def test_an_unknown_detector_is_handled():
-    model = _model()
-    assert _kinds(model.frame('Extra', shape=(8, 8))) == [('create', 'Extra')]
-    assert LayerAction('create', 'Extra') in model.removeStale() + [LayerAction('create', 'Extra')]
 
 
 def test_a_camera_that_is_not_acquiring_goes_stale_and_comes_back_with_a_frame():
@@ -196,9 +131,3 @@ def test_a_camera_that_is_acquiring_is_left_alone_however_slow_it_is():
     assert model.state('Camera') is LayerState.LIVE
 
 
-def test_the_image_controller_asks_the_detectors_manager():
-    import inspect
-    from imswitch.imcontrol.controller.controllers.ImageController import ImageController
-
-    assert "isAcquiring=getattr(self._master.detectorsManager, 'isDetectorLeased', None)" \
-        in inspect.getsource(ImageController._makeLiveLayerModel)

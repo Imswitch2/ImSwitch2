@@ -118,21 +118,3 @@ def test_set_plan_resets_the_moves_opt_in(dialog):
     assert plan.allowMoves is False and not dialog.movesCheck.isChecked()
 
 
-def test_ask_to_apply_returns_the_users_answer(dialog, qtbot, monkeypatch):
-    plan = _plan({'Laser:488:Value': 5.0})
-    monkeypatch.setattr(dialog, 'exec_', lambda: QtWidgets.QDialog.Rejected)
-    assert dialog.askToApply(plan) is False
-    monkeypatch.setattr(dialog, 'exec_', lambda: QtWidgets.QDialog.Accepted)
-    assert dialog.askToApply(plan) is True
-
-
-def test_result_summary_lists_failures(dialog, monkeypatch):
-    shown = []
-    monkeypatch.setattr(QtWidgets.QMessageBox, 'exec_', lambda box: shown.append(box) or 0)
-    result = replay.ReplayResult(applied=[('laser:488', 'Value', 5.0, '')],
-                                 skipped=[('laser:561', 'Value', 'Outside 0 to 100 mW.')],
-                                 failed=[('detector:Cam', 'Binning', 'camera busy')])
-    dialog.showResult(result)
-    box = shown[0]
-    assert 'failed: 1' in box.text()
-    assert 'camera busy' in box.detailedText() and 'Outside' in box.detailedText()

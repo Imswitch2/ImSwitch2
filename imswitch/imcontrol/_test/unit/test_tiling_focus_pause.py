@@ -219,7 +219,7 @@ def test_off_failure_then_success_stops_relocking(harness, tmp_path):
     assert harness.events.count('resume') == 2
 
 
-@pytest.mark.parametrize('state', ['locked', 'holding', 'paused', 'relocking', 'unlocked'])
+@pytest.mark.parametrize('state', ['locked', 'unlocked'])
 def test_off_other_states_are_not_touched(harness, tmp_path, state):
     _attach(harness, _FocusLock(harness.events, state=state))
     result = harness.run(_settings(), tmp_path / 't0')

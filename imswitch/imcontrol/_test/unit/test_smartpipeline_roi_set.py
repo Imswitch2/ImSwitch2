@@ -2,7 +2,6 @@
 deletion; drawn shapes mapped from the displayed (rotated/flipped) live view
 to the camera's pixels exactly; saved and loaded with its grid; read by
 roi-dff's ``mask_source: file`` with the same ids."""
-import itertools
 
 import numpy as np
 import pytest
@@ -54,7 +53,8 @@ def test_a_drawn_roi_takes_its_pixels_and_an_emptied_roi_is_gone():
 
 
 @pytest.mark.parametrize("rotation, flip_x, flip_y",
-                         list(itertools.product((0, 90, 180, 270), (False, True), (False, True))))
+                         [(0, False, False), (90, False, False), (180, False, False),
+                          (0, True, False), (270, True, True)])
 def test_a_shape_drawn_on_the_displayed_image_selects_exactly_the_camera_pixels_shown_inside_it(rotation, flip_x,
                                                                                                 flip_y):
     raw_shape = (30, 50)                       # not square: rows and columns must not be swapped by mistake

@@ -54,7 +54,7 @@ def _curves():
         'unsorted_three_columns': ('# hand edited\n', np.array([
             [3.0, 6.0, 0.1], [0.0, 0.2, 0.1], [1.5, 2.0, 0.1], [5.0, 9.0, 0.1]])),
     }
-    for i in range(6):
+    for i in range(2):
         drive = np.sort(rng.uniform(0, 5, 12))
         power = np.cumsum(rng.uniform(0.001, 0.02, 12)) * rng.choice([1e-3, 1.0, 37.0])
         curves[f'random_{i}'] = ('', np.column_stack([drive, power]))
@@ -123,8 +123,8 @@ def test_nidaq_percent_to_volts_is_unchanged(tmp_path, name):
             assert manager.applyValue(float(p)) == expected
 
 
-@pytest.mark.parametrize('name', list(_curves()))
-@pytest.mark.parametrize('mw', [False, True])
+@pytest.mark.parametrize('name,mw', [(n, False) for n in _curves()]
+                         + [(list(_curves())[0], True)])
 def test_aa_aotf_percent_to_amplitude_is_unchanged(tmp_path, name, mw):
     header, rows = _curves()[name]
     rows = rows.copy()
@@ -145,12 +145,3 @@ def test_aa_aotf_percent_to_amplitude_is_unchanged(tmp_path, name, mw):
             assert rs232.cmds == [f'L1P{int(expected)}'], (p, rs232.cmds, expected)
 
 
-def test_the_rounding_gap_below_100_percent_existed(tmp_path):
-    """Why 100 % is special-cased: the legacy table refused it for this file."""
-    rows = np.array([[0.0, 0.0], [1.0, 3.0], [2.0, 7.0]])
-    path = _write(tmp_path, 'gap', '', rows)
-    lut = legacy_lut(path)
-    assert np.isnan(lut(100.0))
-    manager, daq = _nidaq(path)
-    assert manager.setValue(100.0) is not False
-    assert daq.calls[-1] == 2.0

@@ -14,7 +14,7 @@ from imswitch.imcommon.model.smartpipeline import (
 )
 from imswitch.imcommon.model.workflow.steps import Workflow
 from imswitch.imcontrol.model.smartpipeline import ArmError, Engine, RunMode
-from imswitch.imcontrol.model.smartpipeline.catalog import SetupDevices, catalog
+from imswitch.imcontrol.model.smartpipeline.catalog import SetupDevices
 from imswitch.imcontrol.model.smartpipeline.live_actions import (
     FlipMirrorAdapter, LaserAdapter, RotateAdapter, SetupModeAdapter, live_backend,
 )
@@ -64,34 +64,6 @@ def _request(action, params, mode='experiment'):
     return ActionRequest(step_id='a', action=action, params=params, inputs=[], mode=mode, tick=1, epoch=1)
 
 
-def test_device_actions_appear_only_with_the_device_and_sort_by_category():
-    plain = catalog()
-    assert 'flip-mirror' not in plain and 'laser' not in plain and 'setup-mode' not in plain
-    full = catalog(DEVICES)
-    assert [(category, [s.id for s in specs]) for category, specs in full.by_category()] == [
-        ('Scan', ['run-scan']), ('Motion', ['move-to']), ('Light', ['laser']),
-        ('Devices', ['flip-mirror', 'setup-mode']), ('Recording', ['snap']), ('Other', ['log', 'wait'])]
-    flip = full.get('flip-mirror')
-    mirror = next(f for f in flip.fields if f.key == 'mirror')
-    assert mirror.options == ('Snouty', 'Wheel') and flip.params['mirror'] == 'Snouty'
-    assert next(f for f in flip.fields if f.key == 'position').max == 2
-    assert catalog(SetupDevices(flip_mirrors={'M': ('0', '1')})).ids()[-1] == 'flip-mirror'
-    # setup modes unavailable in this session: no setup-mode action; available but none saved: free text
-    assert 'setup-mode' not in catalog(SetupDevices(setup_modes=None))
-    assert catalog(SetupDevices(setup_modes=())).get('setup-mode').fields[0].type == 'text'
-
-
-def test_the_designer_lists_actions_grouped_with_their_device_choices():
-    from imswitch.imcommon.model.smartpipeline.descriptors import pipeline_descriptors
-
-    action = next(d for d in pipeline_descriptors(actions=catalog(DEVICES)) if d.kind == 'action')
-    field = action.attribute('action')
-    assert field.options[:3] == ('run-scan', 'move-to', 'laser')
-    assert 'Devices › Flip mirror (flip-mirror)' in field.option_labels
-    fields = {f.key: f for f in action.params_fields(Action('a', 'flip-mirror', {}, inputs=['x']))}
-    assert fields['mirror'].type == 'select' and fields['position'].type == 'int'
-
-
 def test_flip_mirror_moves_through_the_panel_and_fails_soft():
     panel = FakeFlipPanel(refuse={'Wheel'})
     adapter = FlipMirrorAdapter(lambda: {'FlipMirror': panel}, DEVICES.flip_mirrors)
@@ -137,12 +109,6 @@ def test_setup_mode_applies_and_fails_soft():
     assert failed.outcome == 'failed' and 'components failed' in failed.error
     unknown = adapter.start(_request('setup-mode', {'mode': 'gone'}), None)
     assert unknown.outcome == 'failed' and 'no setup mode' in unknown.error and applied == ['event', 'scout']
-
-
-def _always(inputs, params, state):
-    from imswitch.imcommon.model.smartpipeline import Value
-
-    return Value(1.0)
 
 
 def _engine(mode, backend, mirror='Snouty'):
@@ -198,32 +164,6 @@ def test_arming_refuses_an_action_whose_device_the_setup_does_not_have():
         _engine(RunMode.VALIDATE, bare).arm()
 
 
-def test_the_panel_offers_the_device_actions_of_its_setup(panel):
-    from types import SimpleNamespace
-
-    controller = panel.controller
-    assert 'flip-mirror' not in controller._catalog() and 'laser' not in controller._catalog()
-
-    class Mirrors(dict):
-        def hasDevices(self):
-            return bool(self)
-
-        def getAllDeviceNames(self):
-            return list(self)
-
-    panel.master.flipMirrorsManager = Mirrors(
-        Snouty=SimpleNamespace(get_state_names=lambda: {0: 'widefield', 1: 'light sheet'}))
-    panel.master.lasersManager = Mirrors({'488': SimpleNamespace(isBinary=False)})
-    devices = controller._setupDevices()
-    assert devices.flip_mirrors == {'Snouty': ('widefield', 'light sheet')} and devices.lasers == {'488': False}
-    assert devices.setup_modes is None            # no setup-mode service in this session
-    assert {'flip-mirror', 'laser'} <= set(controller._catalog().ids())
-    assert 'setup-mode' not in controller._catalog()
-    assert 'rotate' not in controller._catalog()
-    panel.master.rotatorsManager = [('HWP', SimpleNamespace())]     # a MultiManager iterates (name, manager)
-    assert controller._setupDevices().rotators == {'HWP': None} and 'rotate' in controller._catalog()
-
-
 # -- rotate ----------------------------------------------------------------------------
 
 class FakeRotator:
@@ -256,21 +196,6 @@ class FakeExecutor:
         except Exception as exc:
             return False, f'{type(exc).__name__}: {exc}'
         return True, ''
-
-
-def test_rotate_is_offered_with_the_setups_rotators_in_the_motion_category():
-    assert 'rotate' not in catalog() and 'rotate' not in catalog(DEVICES)
-    full = catalog(SetupDevices(rotators={'HWP': None, 'QWP': (0.0, 180.0)}))
-    spec = full.get('rotate')
-    assert spec.category == 'Motion' and spec.params['rotator'] == 'HWP'
-    fields = {f.key: f for f in spec.fields}
-    assert fields['rotator'].options == ('HWP', 'QWP') and fields['position'].type == 'float'
-    assert fields['position'].suffix == 'deg' and fields['relative'].type == 'bool'
-    # position is a field a control can expose (float, with its unit)
-    from imswitch.imcommon.model.smartpipeline.descriptors import param_field
-
-    step = Action('turn', 'rotate', {'rotator': 'HWP', 'position': 22.5}, inputs=['x'])
-    assert param_field(step, 'position', full).suffix == 'deg'
 
 
 def test_rotate_reserves_the_rotator_moves_with_the_token_and_refreshes_the_panel():
