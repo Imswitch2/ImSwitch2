@@ -429,6 +429,16 @@ Unreleased
 - SNOUTY deskew results saved as HDF5 reloaded without a voxel size or axis labels — the volume came back as uncalibrated channels (``C, Y, X`` at 1 px), so anything measuring it, such as the PSF panel, analysed the first plane in pixels. The writer now stores ``axes`` and ``element_size_um`` on each volume, and files written before are recognised by their SNOUTY parameters and read as a ``Z, Y, X`` stack at the deskew's output voxel size. Opening a file for viewing and processing also kept losing those labels: the view-only reconstructor replaced every file's own axis labels with ``Frame, Y, X`` whenever the file had no acquisition layout, so a volume that names its axes (an ``axes`` attribute) reached the processors without a ``Z``. Declared labels are now kept; only labels guessed from the array's rank give way to ``Frame``.
 - The PSF resolution panel analysed only the first plane of a stack whose axis was not labelled ``Z``. Such a stack is now searched on its maximum projection and each bead is fitted in its brightest plane.
 
+- **A recording's metadata carries the Scan power, not only the Live one.**
+  The Laser panel keeps a Live and a Scan power per laser, but only the Live
+  one was written to a recording, so a file recorded during a scan said
+  ``Laser:<name>:Value`` = the Live power although the scan ran at the Scan
+  power. ``Value`` stays the Live setpoint; a scan runs at the new
+  ``Laser:<name>:ScanValue`` (the explicit Scan power, or the Live one while
+  Scan follows Live), with ``ScanValueFollowsLive`` and ``ScanPowerControl``
+  (``direct`` or ``ao``) beside it. Binary lasers have none of the three. See
+  :doc:`Hdf5datafile`.
+
 v0.4.0 (2026-10-29)
 ===================
 

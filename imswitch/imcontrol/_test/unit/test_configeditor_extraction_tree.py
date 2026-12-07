@@ -108,6 +108,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 7, PM100 4, PAX1000 7), MockPAX plate1Rotator / plate2Rotator,
     # useMockOnFailure on Kinesis stage / rotator, Standa, ThorCam TSI,
     # Photometrics, Allied Vision and PiCam (reconnect 2.0 R-3), and the
+    # 287 with feat/replay-settings: calibrationId on the NI-DAQ and AA AOTF
     # Hamamatsu's mockSample (the APD's was here already).
     # MoNaLISA reconstruction defaults belong to processing, not detector
     # hardware schemas (main's PR #69 adds none here). 277: the Swabian
@@ -121,10 +122,9 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure on the Marzhauser, Piezoconcept (two) and SQUID stages,
     # the legacy Cobolt 06-01, the managers sharing its base and the further
     # devices that PR moved from an automatic mock to an opt-in one.
-    # 293 with laser power calibrations: calibrationId on NidaqLaserManager
-    # and AAAOTFLaserManager.
     # 293 with the virtual sample: the PMT's mockSample and the Hamamatsu's
-    # mockRandomSeed.
+    # mockRandomSeed. 287 on the Time Tagger usability branch (#100): the
+    # Swabian detector reads six fewer properties (the card's are retired).
     assert report.keys == 289
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
@@ -150,7 +150,6 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 206: the seven retired Swabian card properties.
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
-    # 230 with laser power calibrations: the two calibrationId.
     # 230 with the virtual sample: the PMT's mockSample, the Hamamatsu's
     # mockRandomSeed.
     assert report.optional == 226
@@ -170,11 +169,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 58 with main: PM100 and PAX1000 read wavelengthNm with .get() (None =
     # keep the instrument's own), MockPAX plate1Rotator / plate2Rotator, and
     # the Hamamatsu's mockSample block (None = no synthetic sample).
-    # 63 with laser power calibrations: NidaqLaserManager and
-    # AAAOTFLaserManager read calibCsvPath and calibrationId with .get() (None
-    # = not configured), and so does StepBoardLaserManager its calibCsvPath.
     # 60 with the virtual sample: the PMT's mockSample and the Hamamatsu's
-    # mockRandomSeed. Both together: 65.
+    # mockRandomSeed.
     assert report.none_default_only == 62
     # 117/118 until Phase 5: PiezoconceptZManager2's card is read as its own
     # (range_um belongs to it), and the docs drift test made every card list
@@ -200,7 +196,6 @@ def test_the_coverage_the_plan_is_built_on(report):
     # click_role's row, click_role being its older spelling).
     # 190: the seven retired Swabian card-property rows are gone.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
-    # 212 with laser power calibrations: the two calibrationId rows.
     # 212 with the virtual sample: the PMT's mockSample row and the
     # Hamamatsu's mockRandomSeed.
     assert (report.docs_agree, report.docs_documented) == (208, 208)

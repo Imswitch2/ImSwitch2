@@ -74,8 +74,8 @@ def test_remapped_and_out_of_range_lasers_in_the_variant(report):
     run = report['variant']['hdf5']
     # '488 (EXC)' is gone; 'Ex488' has the same wavelength and is pre-selected.
     assert run['items']['laser:488 (EXC)'] == [replay.MISSING, 'Ex488']
-    assert ['Ex488', 'setValue', ['2.5']] in run['callsAfter']
-    # 4.5 is outside the variant's 0-3 for '561 (EXC)': skipped, not clamped.
+    assert ['Ex488', 'setValue', ['42.0']] in run['callsAfter']
+    # 150 is outside the variant's 0-100 for '561 (EXC)': skipped, not clamped.
     assert not [c for c in run['callsAfter'] if c[0] == '561 (EXC)' and c[1] == 'setValue']
     skipped = {(s['item'], s['key']): s['reason'] for s in run['result']['skipped']}
     assert 'Outside' in skipped[('laser:561 (EXC)', 'Value')]

@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.devices.status import DeviceRuntimeMode
 from imswitch.imcontrol.model.calibrations import (
     RAW_UNITS_ID,
     CalibrationError,
@@ -150,14 +151,18 @@ class CalibrationsController(ImConWidgetController):
             descriptor = self._descriptor(name)
             resolution = resolutionOf(manager)
             table = powerTableOf(manager)
+            # A simulated calibration is for a simulated laser only.
+            simulatedLaser = getattr(manager, 'runtimeMode', None) is DeviceRuntimeMode.MOCK
             entries = []
             for record_id, s in self._records.items():
+                if s.simulated and not simulatedLaser:
+                    continue
                 match = match_to_laser(s.record, descriptor)
                 if match.offered:
                     claimed.add(record_id)
                     entries.append({'id': record_id, 'title': s.record.title(),
                                     'active': table is not None and table.id == record_id,
-                                    'path': str(s.path)})
+                                    'path': str(s.path), 'simulated': s.simulated})
             session = self._sessionSelection.get(name, '')
             disk = setupSays.get(name, {})
             csvPath = disk.get('calibCsvPath', '') or str(
@@ -183,7 +188,9 @@ class CalibrationsController(ImConWidgetController):
             })
         others = []
         for record_id, s in self._records.items():
-            if record_id in claimed:
+            # Simulated calibrations are never "other devices'": they exist
+            # for the mock lasers of the shipped setups, not for this rig.
+            if record_id in claimed or s.simulated:
                 continue
             others.append({'id': record_id, 'title': s.record.title(),
                            'madeFor': s.record.device.name or '?',

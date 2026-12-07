@@ -92,6 +92,30 @@ def test_lists_matching_calibrations_per_laser_and_the_others_apart(dialog):
     assert 'raw units only' in _laser(model, 'cobolt')['blocked']
 
 
+def test_a_simulated_calibration_is_offered_only_to_a_simulated_laser(dialog):
+    """``calibrations/sim`` holds the shipped mock lasers' calibrations: they
+    resolve by id, but a real laser is never offered one, and they are not
+    listed as other devices' calibrations."""
+    from imswitch.imcontrol.model.calibrations.store import SIMULATED_SUBDIR
+    manager = dialog.managers['488']
+    record = replace(parse_legacy_csv(rig.CURVE_W), id='sim-488-test')
+    record = replace(record, device=DeviceIdentity(
+        name='488', wavelengthNm=488.0, managerClass=type(manager).__name__,
+        identifier=manager.calibrationDeviceIdentifier()))
+    folder = dialog.store.root / SIMULATED_SUBDIR
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / 'sim-488-test.calib.json').write_text(record.to_json(), encoding='utf-8')
+    stored = dialog.store.get('sim-488-test')
+    assert stored is not None and stored.simulated
+    model = dialog.controller.model()
+    assert 'sim-488-test' not in [e['id'] for e in _laser(model, '488')['entries']]
+    assert 'sim-488-test' not in {e['id'] for e in model['others']}
+    manager._setMockActive('simulated for the test')
+    entries = _laser(dialog.controller.model(), '488')['entries']
+    offered = next(e for e in entries if e['id'] == 'sim-488-test')
+    assert offered['simulated'] is True
+
+
 def test_activate_a_matching_calibration_then_save_it_to_the_setup(dialog):
     record = dialog.records['match']
     dialog.controller.select(('calibration', record.id, '488'))

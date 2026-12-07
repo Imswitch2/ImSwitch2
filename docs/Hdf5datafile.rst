@@ -150,6 +150,16 @@ Lasers
       for a laser never calibrated in the session.  Loading the file checks
       it against the calibration in force (see :doc:`gui`, *Loading settings
       from a recording*, and :doc:`devices/lasers`, *Power calibrations*)
+    * ``Laser:<LaserName>:ScanValue`` (power), ``:ScanValueFollowsLive``
+      (boolean) and ``:ScanPowerControl`` (``direct`` or ``ao``) for lasers
+      with a power setpoint (not binary ones). ``Value`` is the Live
+      setpoint; a scan runs at ``ScanValue``, which is the Scan power set in
+      the Laser panel, or the Live power while ``ScanValueFollowsLive`` is
+      true. Both are in the unit of the laser's panel. ``ScanPowerControl``
+      says whether the panel writes the Scan power before the scan
+      (``direct``) or the scan waveform carries it (``ao``). A laser gate
+      whose power is held by a separate power device has no
+      ``ScanPowerControl``; read it under the power device.
     * ``Laser:<LaserName>:ModulationEnabled``, ``:Frequency`` and
       ``:DutyCycle`` for lasers that support modulation
 
