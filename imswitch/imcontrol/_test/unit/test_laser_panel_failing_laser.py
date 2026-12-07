@@ -22,7 +22,7 @@ class _Laser(DeviceManagerStatusMixin):
     isModulated = False
     valueRangeMin, valueRangeMax, valueRangeStep = 0, 100, 1
     valueUnits, valueDecimals, wavelength = 'mW', 1, 488
-    rawValueUnits = 'mW'  # dev: the panel also asks for the uncalibrated unit
+    rawValueUnits = 'mW'  # the panel also asks for the uncalibrated unit
     freqRangeMin = freqRangeMax = freqRangeInit = 0
 
     def __init__(self, name, fail=()):
