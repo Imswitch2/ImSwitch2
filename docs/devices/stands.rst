@@ -108,9 +108,9 @@ motorized correction-collar control.
 
 * ``rs232sManager[<rs232device>]`` - used to create or reuse the shared
   Leica DMI hardware interface.
-* ``imswitch.imcontrol.model.interfaces.LeicaDMIHardware_private`` - private
-  hardware implementation loaded by ``createLeicaDMIHardware``.  If the
-  private implementation or RS-232 channel is unavailable, the stand remains
+* ``imswitch.imcontrol.model.interfaces.LeicaDMICommands_private`` - private
+  command definitions loaded by ``createLeicaDMIHardware``.  If the
+  private command file or RS-232 channel is unavailable, the stand remains
   unavailable and reports ``connectionError``.
 
 **Vendor library**
