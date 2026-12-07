@@ -164,6 +164,40 @@ def display_to_raw_point(
     return r, c
 
 
+def display_rect_to_raw_rect(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    raw_shape: Sequence[int],
+    transform: DisplayTransform,
+) -> tuple[int, int, int, int]:
+    """The raw-frame rectangle shown as a rectangle of the displayed image.
+
+    ``(x, y)`` is the first displayed pixel (column, row) and ``width`` x
+    ``height`` the number of displayed pixels; the result is the same in raw
+    pixels of a frame of ``raw_shape`` (rows, columns), before the transform.
+    A rectangle drawn on a rotated or flipped live image is not at the same
+    offset in the frame the camera delivers -- with a flip it is mirrored
+    about the frame centre, with a quarter turn width and height swap.
+    """
+    x, y, width, height = int(x), int(y), int(width), int(height)
+    if transform.is_identity:
+        return x, y, width, height
+    # Map the first and the last pixel of the rectangle (inclusive), so the
+    # mirrored rectangle keeps its exact pixel extent.
+    r0, c0 = display_to_raw_point(y, x, raw_shape, transform)
+    r1, c1 = display_to_raw_point(
+        y + max(height, 1) - 1, x + max(width, 1) - 1, raw_shape, transform
+    )
+    raw_width = int(round(abs(c1 - c0))) + 1
+    raw_height = int(round(abs(r1 - r0))) + 1
+    if width < 1 or height < 1:
+        turns = transform.rotation // 90
+        raw_width, raw_height = (height, width) if turns % 2 else (width, height)
+    return int(round(min(c0, c1))), int(round(min(r0, r1))), raw_width, raw_height
+
+
 class TransformedVolume:
     """A detector's N-D frame with its display transform applied, updated
     plane by plane while a scan fills it.

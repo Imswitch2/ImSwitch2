@@ -1,6 +1,6 @@
 import contextlib
 from dataclasses import dataclass
-from typing import Any, List, Tuple, Dict
+from typing import Any, List, Mapping, Tuple, Dict
 
 import numpy as np
 
@@ -10,6 +10,9 @@ from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import DetectorListParameter
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.view import guitools as guitools
+from ..display_transform import (
+    DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
+)
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -351,11 +354,39 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         pos = [round(value) for value in ROI.position]
         size = [round(value) for value in ROI.size]
 
+        # The ROI is drawn on the DISPLAYED image, which is the camera frame
+        # rotated/flipped by the detector's display transform; frameStart and
+        # the crop are in the frame the camera delivers. Map the rectangle
+        # back, or with a flip the crop lands mirrored about the frame centre
+        # (and with a quarter turn also with width and height swapped).
+        x, y, width, height = display_rect_to_raw_rect(
+            pos[0], pos[1], size[0], size[1],
+            self._currentRawFrameShape(), self._currentDisplayTransform(),
+        )
+
         currentParams = self.getCurrentParams()
-        currentParams.x0.setValue(frameStart[0] + int(pos[0]))
-        currentParams.y0.setValue(frameStart[1] + int(pos[1]))
-        currentParams.width.setValue(size[0])  # [0] is Width
-        currentParams.height.setValue(size[1])  # [1] is Height
+        currentParams.x0.setValue(frameStart[0] + x)
+        currentParams.y0.setValue(frameStart[1] + y)
+        currentParams.width.setValue(width)
+        currentParams.height.setValue(height)
+
+    def _currentDisplayTransform(self) -> DisplayTransform:
+        """ The display transform of the displayed detector, as ImageController
+        applies it to the live image. """
+        try:
+            name = self._master.detectorsManager.getCurrentDetectorName()
+            info = self._setupInfo.detectors.get(name)
+            properties = getattr(info, 'managerProperties', None)
+        except Exception:
+            return DisplayTransform()
+        if not isinstance(properties, Mapping):
+            return DisplayTransform()
+        return display_transform_from_properties(properties)
+
+    def _currentRawFrameShape(self) -> Tuple[int, int]:
+        """ (rows, columns) of the frame the displayed detector delivers. """
+        shape = self._master.detectorsManager.execOnCurrent(lambda c: c.shape)
+        return int(shape[1]), int(shape[0])
 
     def updateFrameActionButtons(self, *, detector=None):
         """ Shows the frame-related buttons appropriate for the current frame
