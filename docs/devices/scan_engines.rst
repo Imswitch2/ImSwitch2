@@ -274,8 +274,9 @@ interpreter.
   (the host stops it), instead of being noticed only when the link closes.
 * **A power level inside a step** (``level``) plays on the laser's DAC, at
   its volts during the event and at off's otherwise and after a stop --
-  converted as the laser is set by hand (its ``calibCsvPath``, or the value
-  as the voltage). The NI-DAQ plays one on the laser's analog channel the
+  converted as the laser is set by hand (through the power calibration in
+  force on it, from ``calibrationId`` or ``calibCsvPath``, or the value as
+  the voltage). The NI-DAQ plays one on the laser's analog channel the
   same way. A ramped level is refused.
 * **By hand,** between runs, a board's positioners and lasers are set
   through the protocol's ``SET``: ``StepBoardPositionerManager`` and

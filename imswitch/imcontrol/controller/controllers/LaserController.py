@@ -873,6 +873,14 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                 continue
             saved = ({'calibration': laserPresetInfo.calibration}
                      if getattr(laserPresetInfo, 'calibrationRecorded', False) else {})
+            source = f'Laser preset "{presetName}"' if presetName else 'Laser preset'
+            if isinstance(laserPresetInfo.value, bool) or not isinstance(
+                    laserPresetInfo.value, numbers.Real):
+                self._logger.warning(
+                    f'{source}: ' + _laserValueRefusal(
+                        laserName, self._master.lasersManager[laserName],
+                        laserPresetInfo.value) + '; skipped.')
+                continue
             value, warning = LaserCalibrationMixin._calibrationAdjustedValue(
                 self, laserName, laserPresetInfo.value, saved, what='Laser preset')
             if warning is not None:
@@ -885,7 +893,6 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             if refusal:
                 # One bad entry (e.g. saved before the range was lowered)
                 # must not stop the other lasers of the preset.
-                source = f'Laser preset "{presetName}"' if presetName else 'Laser preset'
                 self._logger.warning(f'{source}: {refusal}; skipped.')
                 continue
             self.setLaserPowerSetting(laserName, value, context)
