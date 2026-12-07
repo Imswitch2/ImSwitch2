@@ -1,3 +1,4 @@
+from .ApiBrowserController import ApiBrowserController
 from .ConsoleController import ConsoleController
 from .EditorController import EditorController
 from .FilesController import FilesController
@@ -21,6 +22,8 @@ class ImScrMainViewController(ImScrWidgetController):
                                                                self._widget.output)
         self.variablesController = self._factory.createController(VariablesController,
                                                                   self._widget.variables)
+        self.apiBrowserController = self._factory.createController(ApiBrowserController,
+                                                                   self._widget.apiBrowser)
 
         # Run cell, Run selection, the console and the variables share one
         # session: the editor's executor owns it.

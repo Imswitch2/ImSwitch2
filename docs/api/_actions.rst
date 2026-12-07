@@ -36,7 +36,8 @@ Global-level functions
    pass without an emission (``None`` waits indefinitely) and
    ``OperationCancelled`` if the script is stopped. It accepts an
    optional ``timeout`` argument of its own that overrides the one given
-   here. The polling interval defaults to 50 ms.
+   here. It checks for the emission every ``pollIntervalSeconds``
+   (default 0.05 s).
 
 .. method:: importScript(path: str) -> Any
 
@@ -134,7 +135,8 @@ Global-level functions
 
 .. method:: waitUntil(predicate: Callable[[], bool], timeout: Optional[float] = None, pollIntervalSeconds: float = 0.05) -> None
 
-   Waits until ``predicate()`` returns a true value. Raises
-   ``TimeoutError`` after ``timeout`` seconds (``None`` waits
-   indefinitely) and ``OperationCancelled`` if the script is stopped.
+   Waits until ``predicate()`` returns a true value, calling it every
+   ``pollIntervalSeconds``. Raises ``TimeoutError`` after ``timeout``
+   seconds (``None`` waits indefinitely) and ``OperationCancelled`` if
+   the script is stopped.
 

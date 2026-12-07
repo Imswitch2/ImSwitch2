@@ -2,6 +2,10 @@ import locale
 from dataclasses import dataclass
 from typing import Optional
 
+from imswitch.imcommon.model.sourcetext import (
+    INDENT_WIDTH, analyseIndentation, convertTabIndentation, normalizeNewlines,
+)
+
 
 @dataclass
 class ScriptEntry:
@@ -43,6 +47,27 @@ def _readText(filePath):
         return data.decode('utf-8-sig')  # -sig: drop a BOM, e.g. from Notepad
     except UnicodeDecodeError:
         return data.decode(locale.getpreferredencoding(False), errors='replace')
+
+
+def editorText(code, name):
+    """ (text for the editor, notice or '') for a script read from a file:
+    Windows line ends become \\n; indentation made of tabs only becomes
+    four spaces per tab, which is said in the notice; tabs and spaces both
+    indenting statements are left alone and the notice says where. """
+    code = normalizeNewlines(code)
+    report = analyseIndentation(code)
+    if report.isTabsOnly:
+        return convertTabIndentation(code), (
+            f'{name} was indented with tabs; the editor changed each tab in the '
+            f'indentation to {INDENT_WIDTH} spaces. Save to keep the change.'
+        )
+    if report.isMixed:
+        return code, (
+            f'{name} mixes tabs and spaces in its indentation, which Python '
+            f'refuses. {report.describeMixed()} Re-indent those lines with '
+            f'spaces before running it.'
+        )
+    return code, ''
 
 
 class ScriptStore:

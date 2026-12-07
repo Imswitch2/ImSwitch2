@@ -12,6 +12,8 @@ IMPROCESS_ICON_NAMES = {
     "quick-load-data": "fa5s.file-upload",
     "quick-load-virtual-data": "mdi6.file-eye",
     "save-reconstruction": "fa5s.file-download",
+    "export-figure": "mdi6.file-image-outline",
+    "annotations": "mdi6.draw-pen",
     "auto-contrast": "mdi.contrast-circle",
     "brightness-contrast": "mdi.contrast",
     "reset-contrast": "mdi.contrast-box",
@@ -39,12 +41,25 @@ IMPROCESS_ICON_NAMES = {
     "plugin-folder": "mdi6.folder-open-outline",
     "plugin-reload": "mdi6.reload",
     "plugin-add": "mdi6.file-plus-outline",
+    # ROI manager toolbar
+    "roi-draw": "mdi6.draw",
+    "roi-add": "mdi6.shape-square-plus",
+    "roi-update": "mdi6.vector-square-edit",
+    "roi-delete": "mdi6.delete-outline",
+    "undo": "mdi6.undo",
+    "redo": "mdi6.redo",
+    "roi-measure": "mdi6.table-arrow-right",
+    "cancel": "mdi6.stop-circle-outline",
+    "roi-show-all": "mdi6.eye-outline",
+    "roi-labels": "mdi6.tag-text-outline",
 }
 
 _FALLBACK_STANDARDS = {
     "quick-load-data": QtWidgets.QStyle.SP_ArrowUp,
     "quick-load-virtual-data": QtWidgets.QStyle.SP_FileDialogInfoView,
     "save-reconstruction": QtWidgets.QStyle.SP_ArrowDown,
+    "export-figure": QtWidgets.QStyle.SP_DialogSaveButton,
+    "annotations": QtWidgets.QStyle.SP_FileDialogContentsView,
     "auto-contrast": QtWidgets.QStyle.SP_DialogApplyButton,
     "brightness-contrast": QtWidgets.QStyle.SP_FileDialogDetailedView,
     "reset-contrast": QtWidgets.QStyle.SP_BrowserReload,
@@ -72,6 +87,16 @@ _FALLBACK_STANDARDS = {
     "plugin-folder": QtWidgets.QStyle.SP_DirOpenIcon,
     "plugin-reload": QtWidgets.QStyle.SP_BrowserReload,
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
+    "roi-draw": QtWidgets.QStyle.SP_FileDialogContentsView,
+    "roi-add": QtWidgets.QStyle.SP_FileDialogNewFolder,
+    "roi-update": QtWidgets.QStyle.SP_BrowserReload,
+    "roi-delete": QtWidgets.QStyle.SP_TrashIcon,
+    "undo": QtWidgets.QStyle.SP_ArrowBack,
+    "redo": QtWidgets.QStyle.SP_ArrowForward,
+    "roi-measure": QtWidgets.QStyle.SP_FileDialogDetailedView,
+    "cancel": QtWidgets.QStyle.SP_BrowserStop,
+    "roi-show-all": QtWidgets.QStyle.SP_DesktopIcon,
+    "roi-labels": QtWidgets.QStyle.SP_FileDialogInfoView,
 }
 
 # Panel commands that have their own artwork in addition to the toolbar actions.
