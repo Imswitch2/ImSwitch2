@@ -71,6 +71,8 @@ class NotConfiguredPanel(QtWidgets.QWidget):
 
 def needsPlaceholder(key: str, setupInfo) -> bool:
     """Whether the panel ``key`` would be an empty dock on this setup."""
+    if key == "SLMs":
+        return not bool(getattr(setupInfo, "slms", None))
     spec = panels.panelSpec(key)
     return bool(spec is not None and spec.silentWithoutSection
                 and getattr(setupInfo, spec.section, None) is None)

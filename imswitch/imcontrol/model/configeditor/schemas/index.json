@@ -70,8 +70,8 @@
     },
     "slm": {
       "class": "SLMsInfo",
-      "fields": 18,
-      "required": 8
+      "fields": 20,
+      "required": 1
     },
     "stand": {
       "class": "MicroscopeStandInfo",
