@@ -161,6 +161,7 @@ class _FakeSession:
             setattr(self, name, _Signal())
         self.host_parameters = _FakeHostParameters(self, path)
         self.other_state = "aligned"
+        self.last_upload_error = None
         self.list_measurement_observation_planes = lambda: ("Intermediate", "Sample")
 
 
@@ -412,3 +413,16 @@ def test_global_plane_setter_validates_and_checks_readback(bridge_module):
     with pytest.raises(RuntimeError, match="did not become"):
         bridge.set_measurement_plane("Sample")
     assert len(changes) == 1
+
+
+def test_upload_error_readback_uses_current_sessions(bridge_module):
+    bridge, group, session, _ = _bridge(bridge_module)
+    assert not bridge.has_upload_errors()
+    session.last_upload_error = RuntimeError('USB upload failed')
+    assert bridge.has_upload_errors()
+    session.last_upload_error = None
+    assert not bridge.has_upload_errors()
+    second = _FakeSession(bridge_module.FOCAL_LENGTH_PATH)
+    group.add('second', second)
+    second.last_upload_error = RuntimeError('DVI upload failed')
+    assert bridge.has_upload_errors()

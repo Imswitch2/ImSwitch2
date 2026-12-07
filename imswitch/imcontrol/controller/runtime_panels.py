@@ -244,6 +244,11 @@ class PanelService:
             if self._shortcutManager is not None:
                 controller.setShortcutManager(self._shortcutManager,
                                               self._view.shortcutsMenu, self._view)
+        if key in ('SLMs', 'SetupModes'):
+            modes = self.controllers.get('SetupModes')
+            slms = self.controllers.get('SLMs')
+            if modes is not None and slms is not None:
+                modes.setSlmHostBridge(slms.slm_host_bridge)
         if self._smartModeService is not None and hasattr(controller, 'setSmartModeService'):
             controller.setSmartModeService(self._smartModeService)
 

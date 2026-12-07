@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import asdict
+import math
 import os
 import traceback
 from pathlib import Path
@@ -23,6 +25,10 @@ except ImportError as error:
     ) from error
 
 from .slm_host_bridge import SLMHostBridge
+from ..setup_mode_bindings import (
+    BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
+    normalizeBinding, resolveBinding, editBinding, comparisonValues,
+)
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -32,6 +38,9 @@ from ..basecontrollers import (
 )
 from imswitch.imcommon.model import dirtools,initLogger, signaltools
 from imswitch.imcontrol.model import configfiletools,getWidgetStatePersistence
+
+
+OBSERVATION_ITEM = "slm/observation_plane"
 
 
 class SLMsController(StatefulComponentMixin,ImConWidgetController):
@@ -88,130 +97,537 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
     # ImSwitch unified component state
     # ------------------------------------------------------------------
 
+    # Capture hardware state, not the preset source of a focal binding. Preset
+    # intent lives in focalLengths entries (specific value or config reference).
     def getComponentState(self) -> dict:
-        """Capture active configuration references only, not SLM frame data."""
+        bridge = self.slm_host_bridge
         slms = {}
-        for key, name in self._slm_display_names.items():
-            session = self._slm_qt_session(key)
-            path = (session.fast_config_path
-                    if session.control_mode is SLMControlMode.FAST_CONFIG
+        for slm_key, slm_name in self._slm_display_names.items():
+            session = self._slm_qt_session(slm_key)
+            mode = session.control_mode
+            path = (session.fast_config_path if mode is SLMControlMode.FAST_CONFIG
                     else session.current_config_path)
-            slms[key] = {"slmName": name, "configPath": path,
-                         "configName": os.path.basename(path) if path else None}
-        return {"slms": slms}
+            entry = {"slmName": slm_name}
+            if path:
+                entry.update(configPath=path, configName=os.path.basename(path),
+                             config={"path": path})
+            focals = {}
+            # Fast Config uses the compiled frame as-is: no focal overrides.
+            if mode is SLMControlMode.EDITOR:
+                for address in bridge.section_addresses():
+                    if address.slm_key != slm_key:
+                        continue
+                    try:
+                        if bridge.focal_is_available(address, writable=True):
+                            focals[address.section_key] = bridge.get_focal_length(address)
+                    except Exception:
+                        # Missing readback must remain unverifiable, not fabricated.
+                        self.__logger.debug("SLM focal readback unavailable", exc_info=True)
+            if focals:
+                entry['focalLengths'] = focals
+            slms[slm_key] = entry
+        state = {'controlMode': bridge.control_mode.value, 'slms': slms}
+        try:
+            if bridge.measurement_planes():
+                state['observationPlane'] = bridge.get_measurement_plane()
+        except Exception:
+            self.__logger.debug("SLM measurement plane unavailable", exc_info=True)
+        return state
+
+    @staticmethod
+    def _normalizeFocal(value):
+        if isinstance(value, bool):
+            raise ValueError('Focal length must be a finite number')
+        result = float(value)
+        if not math.isfinite(result):
+            raise ValueError('Focal length must be finite')
+        return result
+
+    @staticmethod
+    def _focal_binding(value):
+        """Normalize canonical bindings; raw focal readback is a fixed value."""
+        if not isinstance(value, dict):
+            value = {'kind': 'fixed', 'value': value}
+        result = normalizeBinding(value)
+        if result['kind'] == 'fixed':
+            result['value'] = SLMsController._normalizeFocal(result['value'])
+        elif result['reference'] != 'configuration':
+            raise ValueError('Unsupported SLM focal reference')
+        return result
+
+    def _focalSpec(self, address, entry=None):
+        def reference(key):
+            if key != 'configuration':
+                raise ValueError('Unsupported SLM focal reference')
+            # A saved configuration is loaded before application. During
+            # read-only verification/conflict checks do not resolve against a
+            # different loaded configuration or load one as a side effect.
+            if entry and any(k in entry for k in ('configPath', 'configName', 'config')):
+                # No configuration was selected in the captured state.
+                if entry.get('configPath') or entry.get('configName') or entry.get('config'):
+                    path = self._resolve_setup_mode_config_path(address.slm_key, entry)
+                    loaded = self._slm_qt_session(address.slm_key).current_config_path
+                    if not path or not loaded or os.path.normcase(os.path.abspath(str(path))) != os.path.normcase(os.path.abspath(str(loaded))):
+                        raise ValueError('Saved SLM configuration is not loaded; focal target cannot be verified')
+            try:
+                return self.slm_host_bridge.get_config_focal_length(address)
+            except KeyError as exc:
+                raise ReferenceUnavailable('Configuration focal length is unavailable') from exc
+        # Match SLMHostBridge._verify_focal: a value accepted by the host's
+        # readback verification must not immediately appear Modified.
+        return BindingSpec(reference, self._normalizeFocal,
+                           lambda a, b: math.isclose(a, b, rel_tol=0, abs_tol=1e-9))
+
+    def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None,
+                              _selectedItems=None):
+        result = copy.deepcopy(fullState or {})
+        # An unset plane is live readback, not a selectable preset value.
+        if result.get("observationPlane") is None:
+            result.pop("observationPlane", None)
+        previous = (previousState or {}).get('slms') or {}
+        for key, entry in (result.get('slms') or {}).items():
+            old = (previous.get(key) or {}).get('focalLengths') or {}
+            for section, current in (entry.get('focalLengths') or {}).items():
+                if _selectedItems is not None and f'slm/{key}/focal/{section}' not in _selectedItems:
+                    continue
+                address = SLMSectionAddress(key, section)
+                options = (captureOptions or {}).get('bindings', {}).get(f'slm/{key}/focal/{section}', {})
+                entry['focalLengths'][section] = captureBinding(
+                    current, self._focalSpec(address, entry),
+                    previousBinding=self._focal_binding(old[section]) if section in old else None,
+                    **options)
+        return result
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        state = self.prepareSetupModeState(fullState, captureOptions=captureOptions,
+            previousState=previousState, _selectedItems=selectedItems)
+        if selectedItems is not None:
+            if OBSERVATION_ITEM in selectedItems and 'observationPlane' not in state:
+                raise ValueError('Select an observation plane before capturing this setting')
+            state = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+            missing = set(selectedItems) - set(self.getSetupModeExpectedItemValues(state))
+            if missing:
+                raise ValueError(f"Cannot capture unavailable SLM setup values: {sorted(missing)}")
+        return state, []
 
     def getSetupModeStateItems(self):
-        return [
-            SetupModeStateItemSpec(
-                id=f"slm/{slmKey}/config",
-                label=f"{slmName} config",
-                section="SLM configurations",
-                description=f'Loaded configuration for SLM "{slmName}".',
-            )
-            for slmKey, slmName in self._slm_display_names.items()
-        ]
+        bridge = self.slm_host_bridge
+        interfaces = bridge.setup_mode_interfaces()
+        try:
+            planes = bridge.measurement_planes()
+        except Exception:
+            planes = ()
+        # Section names are presentation metadata and can change independently
+        # of the available controls; include them in the cached signature.
+        by_slm = {}
+        titles = {}
+        for entry in interfaces:
+            address = entry.address
+            by_slm.setdefault(address.slm_key, []).append(entry)
+            section_name = address.section_key
+            session = self._slm_qt_sessions.get(address.slm_key)
+            title_for = getattr(getattr(session, 'section_host', None),
+                                'section_title', None)
+            if callable(title_for):
+                try:
+                    title = title_for(address.section_key)
+                    if isinstance(title, str) and title.strip():
+                        section_name = title.strip()
+                except Exception:
+                    pass  # Missing presentation metadata must not hide controls.
+            titles[(address.slm_key, address.section_key)] = section_name
+        # Only Setup Mode descriptors are cached. Availability and policy are
+        # checked cheaply on each request; live focal values are never cached.
+        signature = (tuple(self._slm_display_names.items()), interfaces,
+                     tuple(titles.items()), tuple(planes))
+        if signature == getattr(self, '_setup_mode_item_cache_signature', None):
+            return self._setup_mode_item_cache
+
+        items = [SetupModeStateItemSpec(
+            id='slm/control_mode', label='SLM control mode', section='General',
+            description='Control mode shared by every SLMCore session.',
+            editor={'kind': 'enum', 'choices': [
+                {'label': 'Editor', 'value': SLMControlMode.EDITOR.value},
+                {'label': 'Fast Config', 'value': SLMControlMode.FAST_CONFIG.value},
+            ]},
+        )]
+        if planes:
+            items.append(SetupModeStateItemSpec(
+                id=OBSERVATION_ITEM, label='Observation plane', section='General',
+                description='Shared measurement context for all SLMs and sections. '
+                            'Does not move any optical hardware.',
+                editor={'kind': 'enum', 'choices': [
+                    {'label': name, 'value': name} for name in planes
+                ]},
+            ))
+        for slm_key, slm_name in self._slm_display_names.items():
+            items.append(SetupModeStateItemSpec(
+                id=f'slm/{slm_key}/config', label='Configuration',
+                section=slm_name,
+                description=f'Loaded configuration for SLM "{slm_name}".',
+            ))
+            for entry in by_slm.get(slm_key, ()):
+                section_key = entry.address.section_key
+                section_name = titles[(slm_key, section_key)]
+                if entry.focal_writable:
+                    items.append(SetupModeStateItemSpec(
+                        id=f'slm/{slm_key}/focal/{section_key}',
+                        label=f'{section_name} — Focal length',
+                        section=slm_name,
+                        description='Specific value (mm) or the loaded SLM configuration value. '
+                                    'Requires Editor mode and host permission.',
+                        editor={'kind': 'scalar_binding', 'binding': True,
+                                'referenceKey': 'reference', 'valueKey': 'value',
+                                'choices': [{'label': 'Configuration', 'value': 'configuration'}],
+                                'unit': ' mm', 'minimum': -1e12,
+                                'maximum': 1e12, 'decimals': 6},
+                    ))
+        self._setup_mode_item_cache_signature = signature
+        self._setup_mode_item_cache = tuple(items)
+        return self._setup_mode_item_cache
 
     def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
         values = {}
-        for slmKey, slmState in ((state or {}).get('slms') or {}).items():
-            if not isinstance(slmState, dict):
+        available = {spec.id for spec in self.getSetupModeStateItems()}
+        if 'controlMode' in (state or {}) and 'slm/control_mode' in available:
+            values['slm/control_mode'] = state['controlMode']
+        if OBSERVATION_ITEM in available:
+            if 'observationPlane' in (state or {}):
+                values[OBSERVATION_ITEM] = state['observationPlane']
+        for slm_key, slm_state in ((state or {}).get('slms') or {}).items():
+            if not isinstance(slm_state, dict):
                 continue
-            value = slmState.get('configName') or slmState.get('configPath')
-            values[f'slm/{slmKey}/config'] = value
+            item = f'slm/{slm_key}/config'
+            if item in available and any(key in slm_state for key in ('configName', 'configPath', 'config')):
+                values[item] = slm_state.get('configName') or slm_state.get('configPath') or (slm_state.get('config') or {}).get('path')
+            for section_key, value in (slm_state.get('focalLengths') or {}).items():
+                item = f'slm/{slm_key}/focal/{section_key}'
+                if item in available:
+                    values[item] = self._focal_binding(value)
         return values
+
+    def getSetupModeBindingItems(self, state):
+        return {f'slm/{key}/focal/{section}': BindingItem(
+                    self._focal_binding(binding),
+                    self._focalSpec(SLMSectionAddress(key, section), entry))
+                for key, entry in ((state or {}).get('slms') or {}).items()
+                for section, binding in (entry.get('focalLengths') or {}).items()}
+
+    def getSetupModeFullBindingEditors(self, state):
+        # Expose saved focal bindings and the global plane for whole-component
+        # presets, without changing their ownership.
+        values = self.getSetupModeStateItemValues(state)
+        return {spec.id: {**asdict(spec), 'value': values[spec.id]}
+                for spec in self.getSetupModeStateItems()
+                if spec.id in values and ((spec.editor or {}).get('binding')
+                                          or spec.id == OBSERVATION_ITEM)}
+
+    def getSetupModeUnavailableExpectedItems(self, state):
+        unavailable = {}
+        if 'observationPlane' in (state or {}):
+            try:
+                available = state['observationPlane'] in self.slm_host_bridge.measurement_planes()
+            except Exception:
+                available = False
+            if not available:
+                unavailable[OBSERVATION_ITEM] = 'Saved observation plane is unavailable'
+        for key, entry in ((state or {}).get('slms') or {}).items():
+            if any(field in entry for field in ('configPath', 'configName', 'config')):
+                if key not in self._slm_display_names or not self._resolve_setup_mode_config_path(key, entry):
+                    unavailable[f'slm/{key}/config'] = 'Saved configuration is unavailable'
+        return unavailable
+
+    def getSetupModeExpectedItemValues(self, state):
+        values = self.getSetupModeStateItemValues(state)
+        if 'controlMode' in (state or {}):
+            values['slm/control_mode'] = state['controlMode']
+        if 'observationPlane' in (state or {}):
+            values[OBSERVATION_ITEM] = state['observationPlane']
+        for key, entry in ((state or {}).get('slms') or {}).items():
+            if any(field in entry for field in ('configPath', 'configName', 'config')):
+                item = f'slm/{key}/config'
+                # Compare resolved paths rather than just basenames: two files
+                # in different folders can share a name.
+                path = self._resolve_setup_mode_config_path(key, entry) if key in self._slm_display_names else None
+                values[item] = (os.path.normcase(os.path.abspath(path)) if path else
+                                entry.get('configName') or entry.get('configPath'))
+        return values
+
+    def getSetupModeObservedItemValues(self, rawState):
+        actual = self.getSetupModeStateItemValues(rawState)
+        if actual.get(OBSERVATION_ITEM) is None:
+            actual.pop(OBSERVATION_ITEM, None)
+        for key, entry in ((rawState or {}).get('slms') or {}).items():
+            item = f'slm/{key}/config'
+            if item in actual:
+                path = entry.get('configPath')
+                if path:
+                    actual[item] = os.path.normcase(os.path.abspath(path))
+                else:
+                    actual.pop(item, None)
+            for section, value in (entry.get('focalLengths') or {}).items():
+                item = f'slm/{key}/focal/{section}'
+                if item in actual:
+                    actual[item] = value
+            try:
+                upload_error = self._slm_qt_session(key).last_upload_error
+            except Exception:
+                upload_error = None
+            if upload_error is not None:
+                for item in tuple(actual):
+                    if item == f'slm/{key}/config' or item.startswith(f'slm/{key}/focal/'):
+                        actual.pop(item, None)
+        return actual
+
+    def requiresSetupModeRevalidation(self, state, *, selectedItems=None):
+        # Local SLM edits can change any of these controls independently of
+        # Setup Modes. Recheck before a workflow skips a previously clean mode.
+        return bool(self.getSetupModeExpectedItemValues(state) if selectedItems is None
+                    else selectedItems)
+
+    def getSetupModeComparisonValues(self, savedState, liveState):
+        wanted, actual = comparisonValues(self.getSetupModeBindingItems(savedState),
+                                          self.getSetupModeObservedItemValues(liveState),
+                                          self.getSetupModeExpectedItemValues(savedState))
+        for item, reason in self.getSetupModeUnavailableExpectedItems(savedState).items():
+            wanted.setdefault(item, reason)
+            actual.pop(item, None)
+        return wanted, actual
 
     def selectSetupModeStateItems(
         self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
     ) -> dict:
+        del previousState
         source = (state or {}).get('slms') or {}
         projected = {'slms': {}}
-        for item_id in selectedItems:
-            parts = item_id.split('/')
-            if len(parts) != 3 or parts[0] != 'slm' or parts[2] != 'config':
+        available = {spec.id for spec in self.getSetupModeStateItems()}
+        for item in selectedItems:
+            if item == OBSERVATION_ITEM:
+                if 'observationPlane' in (state or {}):
+                    projected['observationPlane'] = state['observationPlane']
                 continue
-            slmKey = parts[1]
-            if slmKey in source:
-                projected['slms'][slmKey] = dict(source[slmKey])
+            if item not in available:
+                continue
+            if item == 'slm/control_mode':
+                if 'controlMode' in (state or {}):
+                    projected['controlMode'] = state['controlMode']
+                continue
+            parts = item.split('/', 3)
+            if len(parts) < 3 or parts[0] != 'slm':
+                continue
+            slm_key, kind = parts[1], parts[2]
+            current = source.get(slm_key)
+            if not isinstance(current, dict):
+                continue
+            saved = projected['slms'].setdefault(slm_key, {})
+            saved['slmName'] = current.get('slmName', self._slm_display_names.get(slm_key))
+            if kind == 'config':
+                for field in ('configPath', 'configName', 'config'):
+                    if field in current:
+                        saved[field] = copy.deepcopy(current[field])
+            elif len(parts) == 4 and kind == 'focal':
+                value = (current.get('focalLengths') or {}).get(parts[3])
+                if value is not None:
+                    saved.setdefault('focalLengths', {})[parts[3]] = self._focal_binding(value)
         return projected
 
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        patched = copy.deepcopy(state or {'slms': {}})
+        available = {item.id for item in self.getSetupModeStateItems()}
+        for item, value in values.items():
+            if item not in available:
+                raise ValueError(f'Unavailable SLM setup item {item!r}')
+            if item == 'slm/control_mode':
+                patched['controlMode'] = SLMControlMode.normalize(value).value
+                continue
+            if item == OBSERVATION_ITEM:
+                if value not in self.slm_host_bridge.measurement_planes():
+                    raise ValueError(f'Unknown measurement observation plane {value!r}')
+                patched['observationPlane'] = value
+                continue
+            parts = item.split('/', 3)
+            if len(parts) != 4 or parts[2] != 'focal':
+                raise ValueError(f'SLM setup item {item!r} is not directly editable')
+            slm_key, _, section_key = parts[1:]
+            destination = patched.setdefault('slms', {}).setdefault(slm_key, {})
+            focals = destination.setdefault('focalLengths', {})
+            prior = focals.get(section_key)
+            focals[section_key] = editBinding(
+                self._focal_binding(value),
+                self._focalSpec(SLMSectionAddress(slm_key, section_key), destination),
+                previousBinding=self._focal_binding(prior) if prior is not None else None)
+        return patched
+
     def applySetupModeState(
-        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+        self, state: dict, *, applyMode: ComponentStateApplyMode = ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=None,
     ) -> list[str]:
         if selectedItems is None:
             return self.applyComponentState(state, applyMode=applyMode)
-        available = {item.id for item in self.getSetupModeStateItems()}
-        unknown = set(selectedItems) - available
+        available = {spec.id for spec in self.getSetupModeStateItems()}
+        if OBSERVATION_ITEM in selectedItems:
+            if 'observationPlane' not in state:
+                raise ValueError('No saved global observation plane; edit the preset')
+            self._validate_saved_observation_plane(state)
+        unknown = [item_id for item_id in selectedItems if item_id not in available]
         if unknown:
-            raise ValueError(f'Unavailable SLM setup items: {sorted(unknown)}')
+            raise ValueError(f"Unavailable SLM setup items: {unknown}")
         projected = self.selectSetupModeStateItems(state, selectedItems=list(selectedItems))
+        missing = set(selectedItems) - set(self.getSetupModeExpectedItemValues(projected))
+        if missing:
+            raise ValueError(f'Missing saved SLM setup values: {sorted(missing)}')
         return self.applyComponentState(projected, applyMode=applyMode)
 
-    def mergeSetupModeState(
-        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
-    ) -> dict:
+    def mergeSetupModeState(self, oldState: dict | None, candidateState: dict,
+                            *, selectedParts=None) -> dict:
         if selectedParts is None:
             return copy.deepcopy(candidateState)
         merged = copy.deepcopy(oldState or {'slms': {}})
-        merged.setdefault('slms', {})
-        candidateSlms = (candidateState or {}).get('slms') or {}
-        for item_id in selectedParts or []:
-            parts = item_id.split('/')
-            if len(parts) != 3 or parts[0] != 'slm' or parts[2] != 'config':
-                continue
-            slmKey = parts[1]
-            if slmKey in candidateSlms:
-                merged['slms'][slmKey] = copy.deepcopy(candidateSlms[slmKey])
+        candidate = self.selectSetupModeStateItems(candidateState,
+                                                   selectedItems=list(selectedParts or []))
+        if 'controlMode' in candidate:
+            merged['controlMode'] = candidate['controlMode']
+        if 'observationPlane' in candidate:
+            merged['observationPlane'] = candidate['observationPlane']
+        for key, entry in candidate['slms'].items():
+            saved = merged.setdefault('slms', {}).setdefault(key, {})
+            saved.update({k: copy.deepcopy(v) for k, v in entry.items()
+                          if k != 'focalLengths'})
+            if 'focalLengths' in entry:
+                saved.setdefault('focalLengths', {}).update(copy.deepcopy(entry['focalLengths']))
         return merged
 
-    def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
-        # SLMCore startup preferences are authoritative. Generic widget-state
-        # restoration must never load or upload a different configuration.
+    def applyComponentState(
+        self,state: dict,*,applyMode: ComponentStateApplyMode,
+    ) -> list[str]:
         if applyMode == ComponentStateApplyMode.STARTUP_RESTORE:
             return []
         if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY:
-            raise ValueError(f"Unsupported SLM apply mode: {applyMode}")
+            raise ValueError(f"Unsupported SLMs apply mode: {applyMode}")
+        return self._apply_setup_mode_state_to_sessions(state)
+
+    def describeComponentState(self,state: dict) -> list[str]:
+        slms = (state or {}).get("slms") or {}
+        summaries = []
+        if 'controlMode' in (state or {}):
+            summaries.append(f"  Control mode: {state['controlMode']}")
+        if 'observationPlane' in (state or {}):
+            summaries.append(f"  Observation plane: {state['observationPlane']}")
+        for key, entry in sorted(slms.items()):
+            name = entry.get('slmName') or key
+            if any(field in entry for field in ('configName', 'configPath', 'config')):
+                config = entry.get('configName') or entry.get('configPath')
+                summaries.append(f"  {name}: {config or 'None'}")
+            for section, value in (entry.get('focalLengths') or {}).items():
+                binding = self._focal_binding(value)
+                text = ('Follow Configuration' if binding['kind'] == 'follow'
+                        else f"{binding['value']:g} mm")
+                summaries.append(f"  {name}/{section}: {text}")
+        return summaries or ["  no SLM state"]
+
+    def getComponentStateHazards(
+        self,
+        state: dict,
+        *,
+        applyMode: ComponentStateApplyMode,
+        context: dict | None=None,
+    ) -> list[dict]:
+        return []
+
+    def _validate_saved_observation_plane(self, state):
+        if 'observationPlane' in state:
+            plane = state['observationPlane']
+            if plane not in self.slm_host_bridge.measurement_planes():
+                raise ValueError(f'Unknown or unavailable SLM observation plane {plane!r}')
+
+    def _apply_setup_mode_state_to_sessions(self, state: dict) -> list[str]:
+        if not isinstance(state, dict) or not isinstance(state.get('slms', {}), dict):
+            raise ValueError('Saved SLM state must contain a dictionary of SLMs')
+        bridge = self.slm_host_bridge
+        self._validate_saved_observation_plane(state)
+        requested_mode = state.get('controlMode')
+        if requested_mode is not None:
+            requested_mode = SLMControlMode.normalize(requested_mode)
+        saved_slms = state.get('slms') or {}
+        changing_parameters = any(
+            entry.get('focalLengths')
+            for entry in saved_slms.values() if isinstance(entry, dict)
+        )
+        # Avoid partially applying a mode that cannot update parameters in Fast.
+        if changing_parameters and (requested_mode or bridge.control_mode) is SLMControlMode.FAST_CONFIG:
+            raise RuntimeError('SLM focal controls require Editor mode; '
+                               'choose Editor separately before applying this preset')
+        if requested_mode is not None and bridge.control_mode is not requested_mode:
+            bridge.set_control_mode(requested_mode)
         errors = []
-        for key, entry in (state.get("slms") or {}).items():
-            if not isinstance(entry, Mapping):
-                errors.append(f"SLM {key}: invalid saved configuration reference")
+        warnings = []
+        for saved_key, entry in saved_slms.items():
+            if not isinstance(entry, dict):
+                errors.append(f'SLM {saved_key}: invalid saved state')
                 continue
-            if key not in self._slm_display_names:
-                # Legacy controller used synthetic widget keys; resolve by the
-                # saved logical name only when it is unambiguous.
-                name = entry.get("slmName")
-                matches = [k for k, label in self._slm_display_names.items()
-                           if name in (k, label)]
-                if len(matches) != 1:
-                    errors.append(f"SLM {key}: unavailable")
-                    continue
-                key = matches[0]
-            session = self._slm_qt_session(key)
-            try:
-                path = self._resolve_setup_mode_config_path(key, entry)
+            # Old experimental saved state combined focal/observation and
+            # nested control mode into the config item. Do not silently ignore
+            # those instructions or reinterpret them as the new narrow items.
+            if 'observation' in entry or 'controlMode' in entry or 'measurementPlanes' in entry:
+                errors.append(f'SLM {saved_key}: outdated setup-mode SLM state; '
+                              'reselect control mode and the global observation item')
+                continue
+            slm_key = saved_key
+            if slm_key not in self._slm_display_names:
+                name = entry.get('slmName')
+                matches = [key for key, label in self._slm_display_names.items()
+                           if name in (key, label)]
+                slm_key = matches[0] if len(matches) == 1 else None
+            if slm_key not in self._slm_display_names:
+                errors.append(f'SLM {saved_key} is unavailable')
+                continue
+            session = self._slm_qt_session(slm_key)
+            if any(key in entry for key in ('configPath', 'configName', 'config')):
+                path = self._resolve_setup_mode_config_path(slm_key, entry)
                 if path is None:
-                    raise ValueError("configuration unavailable")
-                fast = session.control_mode is SLMControlMode.FAST_CONFIG
-                ok = (session.activate_compiled_config(path) if fast else
-                      session.load_config(path, confirm_layout_change=False,
-                                          calibration_mismatch_policy="reject",
-                                          correction_mismatch_policy="reject",
-                                          show_error=False, require_complete=True))
-                loaded = session.fast_config_path if fast else session.current_config_path
-                if not ok or not loaded or Path(loaded).resolve() != Path(path).resolve():
-                    raise RuntimeError("configuration load failed")
-            except Exception as error:
-                errors.append(f"SLM {key}: {error}")
+                    errors.append(f'SLM {slm_key}: configuration unavailable')
+                    continue
+                try:
+                    ok = (session.activate_compiled_config(path)
+                          if bridge.control_mode is SLMControlMode.FAST_CONFIG
+                          else session.load_config(
+                              path, confirm_layout_change=False,
+                              calibration_mismatch_policy='reject',
+                              correction_mismatch_policy='reject', show_error=False,
+                              require_complete=True))
+                    if not ok:
+                        raise RuntimeError('configuration load failed')
+                    loaded = (session.fast_config_path
+                              if bridge.control_mode is SLMControlMode.FAST_CONFIG
+                              else session.current_config_path)
+                    if (not loaded or os.path.normcase(os.path.abspath(str(loaded)))
+                            != os.path.normcase(os.path.abspath(str(path)))):
+                        raise RuntimeError('loaded config path could not be verified')
+                except Exception as error:
+                    errors.append(f'SLM {slm_key}: {error}')
+                    continue
+            for section, value in (entry.get('focalLengths') or {}).items():
+                address = SLMSectionAddress(slm_key, section)
+                try:
+                    binding = self._focal_binding(value)
+                    effective = resolveBinding(binding, self._focalSpec(address))
+                    if not effective.available:
+                        raise ValueError(effective.reason)
+                    warnings.extend(f'SLM {slm_key}/{section}: {w}' for w in effective.warnings)
+                    if binding['kind'] == 'follow' and not effective.warnings:
+                        bridge.restore_config_focal_length(address)
+                    else:
+                        bridge.set_focal_length(address, effective.value)
+                except Exception as error:
+                    errors.append(f'SLM {slm_key}/{section}: focal not applied: {error}')
         if errors:
-            raise RuntimeError("; ".join(errors))
-        return []
-
-    def describeComponentState(self, state: dict) -> list[str]:
-        return [f"  {entry.get('slmName') or key}: "
-                f"{entry.get('configName') or entry.get('configPath') or 'None'}"
-                for key, entry in sorted((state.get('slms') or {}).items())] or ['  no SLM state']
-
-    def getComponentStateHazards(self, state, *, applyMode, context=None):
-        return []
+            # Setup Mode core records raised hardware-critical exceptions as
+            # component failures; warning strings alone aren't sufficient.
+            raise RuntimeError('; '.join(errors + warnings))
+        if 'observationPlane' in state:
+            bridge.set_measurement_plane(state['observationPlane'])
+        return warnings
 
     def _resolve_setup_mode_config_path(
         self,slm_key: str,slm_state: Mapping[str,Any],

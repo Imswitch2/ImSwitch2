@@ -230,6 +230,11 @@ class SLMHostBridge(QtCore.QObject):
             ))
         return tuple(result)
 
+    def has_upload_errors(self) -> bool:
+        """Check the public upload result after frame publication has finished."""
+        return any(session.last_upload_error is not None
+                   for _, session in self._group.session_items())
+
     def measurement_planes(self) -> tuple[str, ...]:
         return tuple(self._group.list_measurement_observation_planes())
 

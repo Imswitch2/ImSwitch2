@@ -21,26 +21,27 @@ def rig(tmp_path):
     session.resolve_config_path.return_value = path
     session.load_config.return_value = True
     session.activate_compiled_config.return_value = True
-    controller = SimpleNamespace(_slm_display_names={"left": "Left"},
-                                 _slm_qt_session=lambda key: session)
-    for name in ("getComponentState", "getSetupModeStateItems", "getSetupModeStateItemValues",
-                 "selectSetupModeStateItems", "mergeSetupModeState", "applySetupModeState",
-                 "applyComponentState", "_resolve_setup_mode_config_path",
-                 "describeComponentState", "getComponentStateHazards"):
-        setattr(controller, name, getattr(SLMsController, name).__get__(controller))
+    controller = SLMsController.__new__(SLMsController)
+    controller._slm_display_names = {"left": "Left"}
+    controller._slm_qt_sessions = {"left": session}
+    bridge = SimpleNamespace(control_mode=SLMControlMode.EDITOR,
+                             section_addresses=lambda: (), setup_mode_interfaces=lambda: (),
+                             measurement_planes=lambda: ())
+    controller.slm_host_bridge = bridge
+    session.last_upload_error = None
     return controller, session, path
 
 
 def test_capture_and_selection(rig):
     controller, session, path = rig
     state = controller.getComponentState()
-    assert state == {"slms": {"left": {"slmName": "Left", "configPath": path,
-                                        "configName": "example.h5"}}}
-    assert [item.id for item in controller.getSetupModeStateItems()] == ["slm/left/config"]
-    assert controller.getSetupModeStateItemValues(state) == {"slm/left/config": "example.h5"}
+    assert state == {"controlMode": "editor", "slms": {"left": {"slmName": "Left", "configPath": path,
+                                        "configName": "example.h5", "config": {"path": path}}}}
+    assert [item.id for item in controller.getSetupModeStateItems()] == ["slm/control_mode", "slm/left/config"]
+    assert controller.getSetupModeStateItemValues(state) == {"slm/left/config": "example.h5", "slm/control_mode": "editor"}
     assert controller.selectSetupModeStateItems(state, selectedItems=[]) == {"slms": {}}
-    assert controller.selectSetupModeStateItems(state, selectedItems=["slm/left/config"]) == state
-    assert controller.describeComponentState(state) == ["  Left: example.h5"]
+    assert controller.selectSetupModeStateItems(state, selectedItems=["slm/left/config"]) == {"slms": state["slms"]}
+    assert controller.describeComponentState(state) == ["  Control mode: editor", "  Left: example.h5"]
     assert controller.getComponentStateHazards(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY) == []
 
 
@@ -66,7 +67,7 @@ def test_editor_load_is_strict(rig):
 
 def test_fast_config_uses_compiled_frame(rig):
     controller, session, path = rig
-    session.control_mode = SLMControlMode.FAST_CONFIG
+    session.control_mode = controller.slm_host_bridge.control_mode = SLMControlMode.FAST_CONFIG
     state = controller.getComponentState()
     controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
     session.activate_compiled_config.assert_called_once_with(path)
@@ -82,3 +83,29 @@ def test_merge_whole_and_partial(rig):
     candidate = controller.getComponentState()
     assert controller.mergeSetupModeState(old, candidate) == candidate
     assert set(controller.mergeSetupModeState(old, candidate, selectedParts=["slm/left/config"])["slms"]) == {"left", "right"}
+
+
+def test_backend_records_config_failure_and_does_not_certify_upload_failure(rig, tmp_path, monkeypatch):
+    """Use the real Setup Mode orchestration and the SLM controller adapter."""
+    import sys
+    from .test_setup_modes import make_controller
+
+    controller, session, _ = rig
+    backend = make_controller(tmp_path, monkeypatch, {'SLMs': controller})
+    # The common backend test helper loads an independent enum/mixin; this
+    # controller is the actual Qt class, with its normal apply-mode enum.
+    monkeypatch.setattr(sys.modules[type(backend).__module__],
+                        'ComponentStateApplyMode', ComponentStateApplyMode)
+    backend._getModeAwareControllers = lambda: {'SLMs': controller}
+    backend.saveSetupMode('Config', componentNames=['SLMs'])
+    session.load_config.return_value = False
+    outcome = backend.applySetupMode('Config')
+    assert 'SLMs' in outcome.failedComponents
+    session.load_config.return_value = True
+    assert not backend.applySetupMode('Config').warnings
+    assert backend.getSetupModeSelectionStatuses() == {'general': 'applied'}
+    session.last_upload_error = RuntimeError('USB upload failed')
+    assert backend.getSetupModeSelectionStatuses() == {'general': 'unverified'}
+    assert not backend.canSkipSetupModeReapply('Config')
+    session.last_upload_error = None
+    assert backend.getSetupModeSelectionStatuses() == {'general': 'applied'}

@@ -1050,10 +1050,10 @@ class SetupModeController:
         if kind == 'compound_binding' and isinstance(value, dict) and value.get('kind') not in ('fixed', 'follow'):
             return formatCompoundValue(value, editor.get('fixedEditor') or {}, compact=compact)
         if kind in ('scalar_binding', 'roi', 'compound_binding') and isinstance(value, dict):
-            reference = value.get({'scalar_binding': 'positionId', 'roi': 'preset',
-                                   'compound_binding': 'reference'}[kind])
-            fixed = value.get({'scalar_binding': 'angleDeg', 'roi': 'coordinates',
-                               'compound_binding': 'value'}[kind])
+            reference = value.get(editor.get('referenceKey', {'scalar_binding': 'positionId', 'roi': 'preset',
+                                   'compound_binding': 'reference'}[kind]))
+            fixed = value.get(editor.get('valueKey', {'scalar_binding': 'angleDeg', 'roi': 'coordinates',
+                               'compound_binding': 'value'}[kind]))
             choices = editor.get('choices') or []
             if reference is not None:
                 label = next((str(c.get('label', reference)) for c in choices
