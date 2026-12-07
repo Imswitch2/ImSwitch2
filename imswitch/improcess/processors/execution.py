@@ -150,7 +150,7 @@ def _preview_outputs(output) -> list:
     return [output]
 
 
-def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_output=None) -> RunOutcome:
+def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_output=None, on_progress=None) -> RunOutcome:
     """Run ``processor.apply`` once for a preview: same arguments as :func:`execute_run`.
 
     The difference is what is *not* done. No provenance or footprint is
@@ -166,6 +166,8 @@ def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_o
     token = token if token is not None else CancelToken()
     inputs = list(inputs) if isinstance(inputs, (list, tuple)) else [inputs]
     source = inputs[0] if inputs else None
+    previous_progress_callback = getattr(_progress_local, "callback", None)
+    _progress_local.callback = on_progress
     setCurrentCancelToken(token)
     try:
         routed = (
@@ -186,6 +188,7 @@ def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_o
         return RunOutcome(failures=[(source, Failure(exc))])
     finally:
         clearCurrentCancelToken()
+        _progress_local.callback = previous_progress_callback
     if token.isStopRequested():
         return RunOutcome(cancelled=True)
     return RunOutcome(results=outputs)

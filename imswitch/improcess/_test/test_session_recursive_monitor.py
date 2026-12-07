@@ -177,10 +177,12 @@ def _monitor_harness(tmp_path, plugin, monkeypatch):
         get_reconstructor=lambda *_a, **_kw: plugin))
     emitted.emit = lambda ids, recipe: (emitted.calls.append((ids, recipe)),
                                         queue.enqueueAutoArrivals(ids, recipe))
-    watcher.sigFoldersChanged.connect(fake._sessionFoldersChanged)
-    watcher.sigEntryFound.connect(fake._sessionPathFound)
-    watcher.sigEntryChanged.connect(fake._sessionPathChanged)
-    watcher.sigEntryRemoved.connect(fake._sessionPathRemoved)
+    # The fake is not a QObject: PyQt cannot connect its bound @Slot methods
+    # directly. Forward through plain callables, keeping the real slot bodies.
+    watcher.sigFoldersChanged.connect(lambda folders: fake._sessionFoldersChanged(folders))
+    watcher.sigEntryFound.connect(lambda path: fake._sessionPathFound(path))
+    watcher.sigEntryChanged.connect(lambda path: fake._sessionPathChanged(path))
+    watcher.sigEntryRemoved.connect(lambda path: fake._sessionPathRemoved(path))
 
     def poll():
         assert watcher.poll_now()
