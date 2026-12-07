@@ -96,7 +96,7 @@ def test_multiple_setups_apply_and_restore_byte_for_byte(workspace, tmp_path):
     stage = tmp_path / 'stage'
     plan = migration.build_plan(workspace, stage)
     assert _tree(workspace) == before
-    assert not plan.review_required
+    assert not plan.has_frame_warnings
     backup = migration.apply_plan(plan)
     for path in [first, second]:
         data = migration.read_json(path)
@@ -141,7 +141,7 @@ def test_correction_resources_and_json_reference_migration(workspace, tmp_path):
     migration.write_json(legacy, params)
     original = _tree(workspace)
     plan = migration.build_plan(workspace, tmp_path / 'stage')
-    assert plan.review_required  # JSON did not store an optical reference frame.
+    assert plan.has_frame_warnings  # JSON did not store an optical reference frame.
     backup = migration.apply_plan(plan)
     new = legacy.with_suffix('.h5')
     assert not legacy.exists() and new.exists()
@@ -159,13 +159,38 @@ def test_correction_resources_and_json_reference_migration(workspace, tmp_path):
     assert bmp.exists() and table.exists()
 
 
-def test_unverified_frame_blocks_apply_by_default(workspace, capsys):
+@pytest.mark.parametrize('missing_frame', [False, True])
+def test_frame_warnings_do_not_block_apply(workspace, capsys, missing_frame):
     _setup(workspace)
-    _h5(workspace, frame=np.zeros((6, 8), dtype=np.uint8))
+    h5 = _h5(workspace, frame=np.zeros((6, 8), dtype=np.uint8))
+    if missing_frame:
+        with h5py.File(h5, 'a') as file:
+            del file['images/final/full_slm']
+    expected = 'no saved legacy frame' if missing_frame else 'pixels changed'
     before = _tree(workspace)
     assert migration.main(['--workspace', str(workspace), '--dry-run']) == 0
-    assert 'pixels changed' in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert 'WARNING:' in output and expected in output
+    assert _tree(workspace) == before
+    assert not (workspace / migration.BACKUPS).exists()
+    assert migration.main(['--workspace', str(workspace), '--apply']) == 0
+    output = capsys.readouterr().out
+    assert 'WARNING:' in output and expected in output
+    assert _tree(workspace) != before
+    manifest_path = next((workspace / migration.BACKUPS).glob('*/manifest.json'))
+    manifest = migration.read_json(manifest_path)
+    assert manifest['status'] == 'applied'
+    assert any('WARNING:' in msg and expected in msg for msg in manifest['report'])
+    migration.restore_backup(workspace, manifest_path.parent)
+    assert _tree(workspace) == before
+
+
+def test_invalid_frame_geometry_still_blocks_apply(workspace, capsys):
+    _setup(workspace)
+    _h5(workspace, frame=np.zeros((2, 8), dtype=np.uint8))
+    before = _tree(workspace)
     assert migration.main(['--workspace', str(workspace), '--apply']) == 1
+    assert 'invalid legacy frame geometry or dtype' in capsys.readouterr().err
     assert _tree(workspace) == before
     assert not (workspace / migration.BACKUPS).exists()
 

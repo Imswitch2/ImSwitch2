@@ -101,11 +101,11 @@ class Plan:
         self.stage = stage
         self.files = {}  # relative path -> (before hash, after hash, staged file)
         self.messages = []
-        self.review_required = False
+        self.has_frame_warnings = False
 
-    def note(self, message, *, review=False):
+    def note(self, message, *, frame_warning=False):
         self.messages.append(message)
-        self.review_required |= review
+        self.has_frame_warnings |= frame_warning
 
     def add(self, target, source):
         rel = target.relative_to(self.workspace).as_posix()
@@ -500,11 +500,11 @@ def convert_config(plan, source, definition, provider, destination):
             runtime.set_section_presentation(key, SectionPresentation(title=str(title)))
     config = runtime.create_config()
     if old_frame is None:
-        plan.note(f'REVIEW: {source}: no saved legacy frame to verify.', review=True)
+        plan.note(f'WARNING: {source}: no saved legacy frame to verify.', frame_warning=True)
     elif not np.array_equal(old_frame, config.final_eightbit):
         delta = np.abs(old_frame.astype(np.int16) - config.final_eightbit.astype(np.int16))
-        plan.note(f'REVIEW: {source}: {np.count_nonzero(delta)}/{delta.size} pixels changed; '
-                  f'max absolute difference {delta.max()} gray levels.', review=True)
+        plan.note(f'WARNING: {source}: {np.count_nonzero(delta)}/{delta.size} pixels changed; '
+                  f'max absolute difference {delta.max()} gray levels.', frame_warning=True)
     else:
         plan.note(f'Frame identical: {source}')
     staged = plan.stage / 'configs' / definition.identity.serial_number / destination.name
@@ -647,8 +647,6 @@ def main(argv=None):
     operation.add_argument('--dry-run', action='store_true')
     operation.add_argument('--apply', action='store_true')
     operation.add_argument('--restore', type=Path, metavar='BACKUP')
-    parser.add_argument('--accept-frame-differences', action='store_true',
-                        help='Explicitly accept reported frame differences or configs without a saved reference frame.')
     args = parser.parse_args(argv)
     try:
         workspace = args.workspace.expanduser().resolve(strict=True)
@@ -665,13 +663,12 @@ def main(argv=None):
         with tempfile.TemporaryDirectory(prefix='imswitch-slmcore-migration-') as temporary:
             plan = build_plan(workspace, Path(temporary))
             plan.show()
+            if plan.has_frame_warnings:
+                print('WARNING: Legacy frame differences or missing reference frames do not block '
+                      'migration. Verify the migrated optical patterns before acquisition.')
             if args.dry_run:
-                if plan.review_required:
-                    print('Frame review required before applying.')
                 print('Dry run: workspace unchanged.')
                 return 0
-            if plan.review_required and not args.accept_frame_differences:
-                raise RuntimeError('Review reported frame differences. Apply refused; workspace unchanged.')
             backup = apply_plan(plan)
             print(f'Migration complete. Backup: {backup}' if backup else 'Nothing to migrate.')
         return 0

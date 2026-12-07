@@ -38,12 +38,14 @@ The dry run stages and validates the whole conversion without writing to the
 workspace. Converted HDF5 files are reloaded strictly and their output frames
 compared against the stored legacy frames. Active CGH, unsupported optical
 parameters, missing explicitly configured resources and inconsistent shared SLM
-settings block migration. The legacy and current engines can differ in 8-bit
-rounding and correction defaults; the tool reports differences, not an assumed
-optical equivalence. JSON configurations without saved frames also require
-review. `--apply` refuses these cases unless you explicitly accept the reported
-results using `--accept-frame-differences`. Validate the resulting pattern on the
-microscope before acquisition, especially if this option was necessary.
+settings block migration. The legacy and current engines intentionally differ in
+8-bit quantization and Zernike pupil-radius normalization. Differences in saved
+frames and configurations without a reference frame are reported as warnings
+in both `--dry-run` and `--apply`; they do not prevent migration. Warnings are
+also retained in the backup manifest. Numerical differences do not imply optical
+equivalence: validate the resulting pattern on the microscope before acquisition.
+Strict validation of the converted configuration and backup safeguards remain
+mandatory.
 
 ## Backup and reversal
 
