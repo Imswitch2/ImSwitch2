@@ -1012,3 +1012,21 @@ def test_setup_mode_power_limits_use_calibrated_percent_range():
     assert controller._validateSetupModeDevicePower('405', 80) == 80
     with pytest.raises(ValueError, match='outside its range'):
         controller._validateSetupModeDevicePower('405', 110)
+
+
+def test_runtime_enable_uncertainty_prevents_certifying_cached_on_off():
+    from imswitch.imcontrol.controller.SetupModeController import SetupModeController
+    controller = _controller()
+    raw = _full_state()
+    saved = controller.prepareSetupModeState(raw)
+    controller._laserEnableUnverified = {'405'}
+    backend = SetupModeController.__new__(SetupModeController)
+    comparisons = backend._bindingControlComparisons(controller, saved, raw,
+        {'kind': 'all'}, controller.getSetupModeBindingItems(saved))
+    assert comparisons['laser/enabled'].status.value == 'unverified'
+    assert comparisons['laser/live'].status.value == 'match'
+    assert comparisons['laser/scan'].status.value == 'match'
+    controller._laserEnableUnverified.clear()
+    comparisons = backend._bindingControlComparisons(controller, saved, raw,
+        {'kind': 'all'}, controller.getSetupModeBindingItems(saved))
+    assert comparisons['laser/enabled'].status.value == 'match'

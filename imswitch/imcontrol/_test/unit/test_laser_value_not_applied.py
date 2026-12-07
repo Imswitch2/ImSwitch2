@@ -6,6 +6,10 @@ applied state."""
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
+
+from imswitch.imcontrol.model.devices.status import DeviceNotConnectedError
+
 from imswitch.imcontrol.controller.controllers.LaserController import LaserController
 from imswitch.imcontrol.model import LaserPowerContext, LaserPowerMode
 
@@ -125,3 +129,79 @@ def test_named_off_retries_even_if_checkbox_already_off():
         with pytest.raises(RuntimeError, match='refused'):
             controller._restoreSetupModeLaserActive('488', False)
     assert laser.calls == [('enabled', False), ('enabled', False)]
+
+
+@pytest.mark.parametrize('error', [TimeoutError('no reply'), DeviceNotConnectedError('disconnected')])
+def test_enable_communication_failure_retains_last_accepted_state(error):
+    laser = _Laser()
+    controller = _controller(laser)
+    controller.setSharedAttr('488', 'Enabled', True)
+    laser.setEnabled = Mock(side_effect=error)
+    if isinstance(error, DeviceNotConnectedError):
+        controller.toggleLaser('488', False)
+    else:
+        with pytest.raises(TimeoutError):
+            controller.toggleLaser('488', False)
+    assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is True
+    controller._widget.setLaserActive.assert_called_with('488', True, emitSignal=False)
+    controller._widget.setLaserEnableUnverified.assert_called_with('488', True)
+    assert '488' in controller._laserEnableUnverified
+
+
+def test_rejected_shared_attribute_edit_restores_controller_published_value():
+    laser = _Laser(offApplies=False)
+    controller = _controller(laser)
+    key = ('Laser', '488', 'Enabled')
+    controller.setSharedAttr('488', 'Enabled', True)
+
+    # SharedAttributes stores the requested value before emitting its signal.
+    controller._commChannel.sharedAttrs[key] = False
+    controller._widget.setLaserActive.side_effect = (
+        lambda name, active, emitSignal=True:
+        controller.toggleLaser(name, active) if emitSignal else None)
+    controller.attrChanged(key, False)
+
+    assert laser.calls == [('enabled', False)]
+    assert controller._commChannel.sharedAttrs[key] is True
+    assert controller._lastAcceptedLaserEnabled['488'] is True
+
+
+def test_named_enable_restore_refusal_does_not_publish_off():
+    laser = _Laser(offApplies=False)
+    controller = _controller(laser)
+    controller.setSharedAttr('488', 'Enabled', True)
+    with pytest.raises(RuntimeError, match='ON/OFF command was refused'):
+        controller._restoreSetupModeLaserActive('488', False)
+    assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is True
+    assert '488' in controller._laserEnableUnverified
+
+
+def test_scan_handoff_darkens_unknown_emission_even_if_last_state_was_off():
+    laser = _Laser(offApplies=False)
+    controller = _controller(laser)
+    controller.setSharedAttr('488', 'Enabled', False)
+    controller.toggleLaser('488', True)
+    controller._widget.isLaserActive.return_value = False
+    controller._scanOwnedDevices = Mock(return_value=['488'])
+    controller._scanLiveSuppressed = False
+    laser.offApplies = True
+    controller._suppressParticipatingLiveForScan(['488'])
+    assert laser.calls == [('enabled', True), ('enabled', False)]
+    assert controller._scanLiveEnabledSnapshot == {'488': False}
+    assert '488' not in controller._laserEnableUnverified
+
+
+def test_failed_resume_does_not_replace_last_accepted_on_with_off():
+    laser = _Laser(offApplies=False)
+    controller = _controller(laser)
+    controller._powerMode = LaserPowerMode.SEPARATED
+    controller._resumableLiveEnabledSnapshot = {'488': True}
+    controller.setSharedAttr('488', 'Enabled', True)
+    controller._widget.setLaserActive.side_effect = (
+        lambda name, active, emitSignal=True:
+        controller.toggleLaser(name, active) if emitSignal else None)
+    controller._widget.isLaserActive.return_value = True
+    controller.powerContextChanged = Mock()
+    assert controller.resumeLiveIllumination() is False
+    assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is True
+    assert '488' in controller._laserEnableUnverified

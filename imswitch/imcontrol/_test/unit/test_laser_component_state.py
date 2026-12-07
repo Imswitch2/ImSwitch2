@@ -360,33 +360,40 @@ def test_set_laser_value_nonzero_does_not_force_laser_off():
     widget.setLaserActive.assert_not_called()
 
 
-def test_toggle_laser_keeps_ui_off_when_manager_rejects_enable():
+@pytest.mark.parametrize('previous, requested', [(False, True), (True, False)])
+def test_toggle_laser_keeps_last_accepted_state_when_manager_rejects_command(previous, requested):
     laser = Mock()
     laser.setEnabled = Mock(return_value=False)
 
     widget = Mock()
-    widget.setLaserActive = Mock()
-
     controller = LaserController.__new__(LaserController)
     controller._master = Mock(lasersManager=_SingleLaserManager(laser))
     controller._widget = widget
+    controller._logger = Mock()
     controller._commChannel = SimpleNamespace(sharedAttrs={})
     controller.settingAttr = False
     controller.is_scanning = False
     controller._powerMode = LaserPowerMode.COUPLED
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._resumableLiveEnabledSnapshot = None
+    controller.setSharedAttr('488nm', 'Enabled', previous)
 
-    LaserController.toggleLaser(controller, '488nm', True)
+    LaserController.toggleLaser(controller, '488nm', requested)
 
-    laser.setEnabled.assert_called_once_with(True)
-    widget.setLaserActive.assert_called_once_with(
-        '488nm', False, emitSignal=False
-    )
-    assert (
-        controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')]
-        is False
-    )
+    laser.setEnabled.assert_called_once_with(requested)
+    widget.setLaserActive.assert_called_once_with('488nm', previous, emitSignal=False)
+    widget.setLaserEnableUnverified.assert_called_once_with('488nm', True)
+    assert controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')] is previous
+    assert '488nm' in controller._laserEnableUnverified
+
+    # Retrying the same last accepted state still reaches the manager, even
+    # though the widget would otherwise not emit a changed-value signal.
+    laser.setEnabled.return_value = True
+    controller.setLaserActive('488nm', previous)
+    assert laser.setEnabled.call_args_list == [call(requested), call(previous)]
+    assert controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')] is previous
+    assert '488nm' not in controller._laserEnableUnverified
+    widget.setLaserEnableUnverified.assert_called_with('488nm', False)
 
 
 def test_apply_component_state_startup_restore_no_enable(laser_controller, mock_widget):

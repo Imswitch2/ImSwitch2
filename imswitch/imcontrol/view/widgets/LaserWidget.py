@@ -380,6 +380,10 @@ class LaserWidget(Widget):
     def setLaserActive(self, laserName, active, emitSignal=True):
         self.laserModules[laserName].setActive(active, emitSignal=emitSignal)
 
+    def setLaserEnableUnverified(self, laserName, unverified):
+        button = self.laserModules[laserName].enableButton
+        button.setEmissionUnverified(unverified)
+
     def setLaserActivatable(self, laserName, activatable):
         self.laserModules[laserName].setActivatable(activatable)
 
@@ -503,11 +507,21 @@ class _LaserEmissionSwitch(QtWidgets.QPushButton):
         self.onIcon = instrumentIcon('laser-switch-on')
         self.setIcon(self.offIcon)
         self.toggled.connect(self.updateStateLabel)
+        self._emissionUnverified = False
         self.setToolTip('Switch live laser emission on or off')
         self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
 
+    def setEmissionUnverified(self, unverified):
+        self._emissionUnverified = bool(unverified)
+        self.setToolTip(
+            'Emission state unverified; last accepted ON/OFF state shown. '
+            'Check the hardware before proceeding.' if unverified else
+            'Switch live laser emission on or off')
+        self.updateStateLabel(self.isChecked())
+
     def updateStateLabel(self, active):
-        self.setText('On' if active else 'Off')
+        self.setText(('On' if active else 'Off') +
+                     (' ?' if self._emissionUnverified else ''))
         self.setIcon(self.onIcon if active else self.offIcon)
 
 

@@ -134,6 +134,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         self._failedLasers = {}
         # Subset whose switch-off failed: their emission state is unknown.
         self._laserStateUnknown = set()
+        # Runtime command acceptance, separate from the startup failure latch.
+        self._lastAcceptedLaserEnabled = {}
+        self._laserEnableUnverified = set()
 
         # Set up lasers
         for lName, lManager in self._master.lasersManager:
@@ -353,12 +356,34 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             self._widget.setLaserUsable(name, usable, reason)
 
     def _refuseNotConnected(self, laserName, exc):
-        """A command reached a laser that is not connected: keep the panel
-        dark, say why, and grey the row."""
-        self._logger.warning(str(exc))
-        self._widget.setLaserActive(laserName, False, emitSignal=False)
-        self.setSharedAttr(laserName, _enabledAttr, False)
+        """Grey the row without claiming that a disconnected laser is OFF."""
+        self._markLaserEnableUnverified(laserName, str(exc))
         self._refreshLaserUsability((laserName,))
+
+    def _markLaserEnableUnverified(self, laserName, reason):
+        # The widget has already been toggled by the time its signal arrives.
+        # Shared attributes can also be edited externally before attrChanged
+        # runs. Prefer the last value published by the controller itself.
+        accepted = self.__dict__.get('_lastAcceptedLaserEnabled')
+        previous = accepted.get(laserName) if accepted is not None else None
+        if accepted is None:
+            try:
+                previous = self._commChannel.sharedAttrs[(_attrCategory, laserName, _enabledAttr)]
+            except KeyError:
+                pass
+        self.__dict__.setdefault('_laserEnableUnverified', set()).add(laserName)
+        if isinstance(previous, bool):
+            self._widget.setLaserActive(laserName, previous, emitSignal=False)
+            self.setSharedAttr(laserName, _enabledAttr, previous, confirmed=False)
+        self._showLaserEnableUnverified(laserName, True)
+        self._logger.warning(
+            f'Laser {laserName}: {reason}; emission state is unverified. '
+            'Keeping the last accepted ON/OFF state, if known.')
+
+    def _showLaserEnableUnverified(self, laserName, unverified):
+        setter = getattr(self._widget, 'setLaserEnableUnverified', None)
+        if callable(setter):
+            setter(laserName, unverified)
 
     def _deviceLifecycleChanged(self, result):
         deactivated = tuple(
@@ -467,15 +492,16 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             self._noteSetupModeLaserRefusal(laserName, str(exc))
             self._refuseNotConnected(laserName, exc)
             return
-        # Managers may explicitly reject an unsafe enable (for example an MPB
-        # laser with no positive setpoint). Keep the toggle and shared state
-        # fail-closed instead of displaying ON while the hardware remains dark.
+        except Exception as exc:
+            self._markLaserEnableUnverified(laserName, str(exc))
+            raise
+        # False means the command was not accepted, not that emission is OFF.
         if applied is False:
             self._noteSetupModeLaserRefusal(laserName, "ON/OFF command was refused")
-            enabled = False
-            self._widget.setLaserActive(
-                laserName, False, emitSignal=False
-            )
+            self._markLaserEnableUnverified(laserName, 'ON/OFF command was refused')
+            self._refreshLaserRow(laserName, updatePrimary=False)
+            return
+        self._widget.setLaserActive(laserName, enabled, emitSignal=False)
         self.setSharedAttr(laserName, _enabledAttr, enabled)
         self._refreshLaserRow(laserName, updatePrimary=False)
 
@@ -1242,7 +1268,8 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         failures = []
 
         for name in owned:
-            if not snapshot.get(name, False):
+            if (not snapshot.get(name, False)
+                    and name not in self.__dict__.get('_laserEnableUnverified', ())):
                 continue
             manager = self._master.lasersManager[name]
             try:
@@ -1823,16 +1850,12 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
                 continue
             try:
                 self.setLaserActive(name, True)
-                if not self._widget.isLaserActive(name):
+                if (name in self.__dict__.get('_laserEnableUnverified', ())
+                        or not self._widget.isLaserActive(name)):
                     raise RuntimeError('manager rejected Live enable request')
                 resumed.append(name)
             except Exception as e:
                 failures.append(f'{name}: {e}')
-                try:
-                    self._widget.setLaserActive(name, False, emitSignal=False)
-                    self.setSharedAttr(name, _enabledAttr, False)
-                except Exception:
-                    pass
                 self._logger.error(
                     f'Failed to Resume Live illumination for laser "{name}": {e}',
                     exc_info=True,
@@ -1862,7 +1885,13 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         elif key[2] == _valueAttr:
             self.setLaserValue(laserName, value)
 
-    def setSharedAttr(self, laserName, attr, value):
+    def setSharedAttr(self, laserName, attr, value, *, confirmed=True):
+        if attr == _enabledAttr and confirmed:
+            self.__dict__.setdefault('_lastAcceptedLaserEnabled', {})[laserName] = value
+            unverified = self.__dict__.get('_laserEnableUnverified', set())
+            if laserName in unverified:
+                unverified.discard(laserName)
+                self._showLaserEnableUnverified(laserName, False)
         self.settingAttr = True
         try:
             self._commChannel.sharedAttrs[(_attrCategory, laserName, attr)] = value
@@ -2060,9 +2089,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         """ Sets whether the specified laser is powered on. """
         self._requireLaserEditsAllowed()
         capture = self.__dict__.get('_setupModeLaserCommand')
-        if capture is not None and capture[0] == laserName:
-            # Named restoration explicitly retries the hardware command, even
-            # if a previous refusal left the checkbox showing the target.
+        if ((capture is not None and capture[0] == laserName)
+                or laserName in self.__dict__.get('_laserEnableUnverified', ())):
+            # Explicitly retry even if the checkbox already shows the target.
             self._widget.setLaserActive(laserName, active, emitSignal=False)
             self.toggleLaser(laserName, active)
         else:
@@ -2359,6 +2388,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
         for item in (powerItem, self._ENABLE_ITEM):
             if unavailable.intersection(values.get(item, {})):
                 values.pop(item, None)
+        if set(self.__dict__.get('_laserEnableUnverified', ())).intersection(
+                values.get(self._ENABLE_ITEM, {})):
+            values.pop(self._ENABLE_ITEM, None)
         return values
 
     def _setupModeCapturedItemValues(self, rawState):
@@ -2789,7 +2821,9 @@ class LaserController(ImConWidgetController, StatefulComponentMixin):
             if laser is None or laser.isBinary or not self._isMilliwattUnit(laser.valueUnits):
                 continue
             try:
-                active = enabled[name] if name in enabled else self.getLaserActive(name)
+                active = (enabled[name] if name in enabled else
+                          (name in self.__dict__.get('_laserEnableUnverified', ())
+                           or self.getLaserActive(name)))
             except Exception:
                 active = True  # conservative when current emission state is unavailable
             if not active and not (sequence and name in powers):
