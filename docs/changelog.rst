@@ -8,6 +8,7 @@ Unreleased
 **Changes**
 
 - ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.
+- An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
 - Drawn annotations follow the mouse throughout a drag, preserving the chosen size and direction.
 
 - **TIS (IC4) camera: only the newest frame is kept while nothing reads the queue.** The camera plugin kept every frame in a 256-frame queue, copying each delivered frame, although a camera used for the focus lock or live view only ever reads the newest one. With a microsecond exposure the queue overflowed in every session and the window stalled for seconds. Frames are now kept (up to ``maxQueuedFrames``) only while a chunk consumer is registered (a recording, BeadRec, live reconstruction, a workflow); with none, each frame replaces the one before and the camera callback copies only the newest frame of a burst. A consumer that registers starts at fresh frames. A real overflow while recording is logged at most once every 10 s, with the number of frames lost, instead of once per session. Simulated with the mock camera only; not yet tried on a rig, and not at kHz frame rates.
