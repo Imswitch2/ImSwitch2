@@ -719,3 +719,102 @@ def test_immediate_stop_tears_down_without_draining():
     assert _spin_until(lambda: controller._running is False)
     assert controller._stream_thread is None
 
+
+
+# -- Blocking shutdown for application close -----------------------------------
+#
+# stop() reports its end through sigFinished, which a closing application no
+# longer delivers. shutdown() is the bounded blocking counterpart.
+
+
+def test_shutdown_ends_the_run_without_an_event_loop():
+    controller, recon, _ = _start_slow_run()
+    finished = []
+    controller.sigFinished.connect(lambda: finished.append(True))
+    threads = (controller._stream_thread, controller._process_thread)
+
+    assert controller.shutdown(timeout_ms=5000) is True    # no processEvents in between
+
+    assert controller.is_running is False
+    assert controller._stream_thread is None and controller._process_thread is None
+    assert all(thread is None or not thread.isRunning() for thread in threads)
+    _spin_until(lambda: False, timeout_ms=100)
+    assert finished == []                                  # close does not advance a queue
+
+
+def test_shutdown_cuts_a_graceful_stop_short():
+    controller, recon, fps = _start_slow_run()
+    controller.stop()                                      # draining the timepoint in flight
+    assert controller.is_running
+
+    assert controller.shutdown(timeout_ms=5000) is True
+
+    assert controller.is_running is False
+    assert controller._stream_thread is None and controller._process_thread is None
+
+
+def test_shutdown_of_an_idle_controller_is_a_no_op():
+    _qapp()
+    controller = LiveReconstructionController(CommunicationChannel())
+    assert controller.shutdown() is True
+
+
+def test_shutdown_that_outlives_its_wait_keeps_the_thread_references():
+    """A thread still inside a long push is never dropped while it runs."""
+    controller, recon, _ = _start_slow_run()
+    recon.session.delay = 0.6
+
+    assert _spin_until(lambda: len(recon.session.pushed) >= 3)
+    stopped = controller.shutdown(timeout_ms=1)
+
+    if not stopped:
+        assert controller.is_running
+        assert controller._process_thread is not None
+    # Either way the teardown completes once the thread has ended.
+    assert _spin_until(lambda: controller.is_running is False)
+    assert controller._process_thread is None
+
+
+# -- The legacy direct-live session is used only when asked for by name --------
+
+
+class _LegacyCapableRecon(_StreamingRecon):
+    def __init__(self):
+        self.made = []
+
+    def make_session(self):
+        self.made.append("unified")
+        return _StreamingSession()
+
+    def make_legacy_live_session(self):
+        self.made.append("legacy")
+        return _StreamingSession()
+
+
+def test_a_unified_parameter_set_is_refused_on_the_direct_live_path_by_default():
+    _qapp()
+    recon = _LegacyCapableRecon()
+    controller = LiveReconstructionController(CommunicationChannel())
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+
+    assert controller.start(recon, source, {"preset": "Fast"}, source_arg="synthetic") is False
+    assert recon.made == []
+    assert controller.is_running is False
+
+
+def test_the_legacy_live_session_runs_a_unified_parameter_set_when_asked_for():
+    _qapp()
+    recon = _LegacyCapableRecon()
+    controller = LiveReconstructionController(CommunicationChannel())
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+
+    assert controller.start(
+        recon, source, {"preset": "Fast"}, source_arg="synthetic",
+        allow_legacy_live_session=True,
+    ) is True
+    assert recon.made == ["legacy"]
+    assert _wait_for_finished(controller)
+
+    # The permission belongs to one run, not to the controller.
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+    assert controller.start(recon, source, {"preset": "Fast"}, source_arg="synthetic") is False

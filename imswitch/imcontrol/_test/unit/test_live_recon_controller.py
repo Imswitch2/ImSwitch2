@@ -776,3 +776,58 @@ def test_the_private_live_bus_relays_the_localized_pattern(rig):
     })
 
     assert shown == [(1.0, 2.0, 11.0, 11.5)]
+
+
+def test_an_immediate_stop_releases_the_lease_when_the_runtime_reports_its_end(rig, qtbot):
+    """The ImProcess runtime tears down asynchronously: the lease goes when its
+    sigFinished arrives, not inside the stop call."""
+    controller, manager = rig.controller, rig.manager
+    rig.widget.setMode(MODE_FREE)
+    controller.setLiveEnabled(True)
+    assert controller.hasActiveRun
+
+    controller._stopRunNow()
+
+    qtbot.waitUntil(lambda: not controller.hasActiveRun, timeout=8000)
+    assert manager.released == ['lease-1']
+    assert not controller._live.is_running
+
+
+def test_close_leaves_no_reconstruction_thread_and_no_late_callback(qtbot):
+    built = _build_rig(qtbot)
+    controller, manager = built.controller, built.manager
+    built.widget.setMode(MODE_FREE)
+    controller.setLiveEnabled(True)
+    live = controller._live
+    finished = []
+    original = controller._onRunFinished
+    controller._onRunFinished = lambda: (finished.append(True), original())[1]
+
+    controller.closeEvent()
+
+    assert manager.released == ['lease-1']
+    assert not live.is_running
+    assert live._stream_thread is None and live._process_thread is None
+    calls = len(finished)
+    qtbot.wait(200)
+    assert len(finished) == calls              # nothing arrives after close
+    assert manager.released == ['lease-1']     # and the lease is released once
+
+
+def test_the_panel_asks_for_the_direct_live_session_by_name(rig, qtbot, monkeypatch):
+    """A reconstructor that keeps its direct live session under a separate name
+    (MoNaLISA) refuses unified parameters unless the caller asks for it."""
+    controller = rig.controller
+    seen = {}
+    live = controller._liveController()
+
+    def start(reconstructor, source, params, **kwargs):
+        seen.update(kwargs)
+        return False
+
+    monkeypatch.setattr(live, 'start', start)
+    rig.widget.setMode(MODE_FREE)
+    controller.setLiveEnabled(True)
+
+    assert seen.get('allow_legacy_live_session') is True
+    assert not controller.hasActiveRun

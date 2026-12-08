@@ -138,6 +138,8 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
     STATUS_INTERVAL_MS = 500
     #: What ImProcess registers when the setup names no reconstructors.
     DEFAULT_RECONSTRUCTOR_IDS = ('view-only',)
+    # How long close waits for the reconstruction threads before going on.
+    _CLOSE_WAIT_MS = 5000
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -555,6 +557,10 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         try:
             started = bool(live.start(
                 run.reconstructor, source, params, source_arg=None, name=run.name,
+                # This panel runs the reconstructor's direct live session; a
+                # reconstructor that keeps one under a separate name (MoNaLISA)
+                # is asked for it explicitly.
+                allow_legacy_live_session=True,
             ))
         except Exception as exc:
             self._logger.error(f'Live reconstruction did not start: {exc}', exc_info=True)
@@ -707,8 +713,46 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
                 pass
         live = self._live
         if run.started and live is not None and live.is_running:
+            # The runtime tears down asynchronously; the lease and the source
+            # are released when its sigFinished arrives (_onRunFinished).
             live.stop(graceful=graceful, notify_finished=True)
         else:
+            self._onRunFinished()
+
+    def _stopRunAtClose(self) -> None:
+        """End the run without relying on the runtime's asynchronous signal.
+
+        At close no event loop is left to deliver ``sigFinished``, and a late
+        one would find the widgets gone. The runtime is shut down with a
+        bounded wait and the lease is released here in every case.
+        """
+        live = self._live
+        if live is not None:
+            try:
+                live.sigFinished.disconnect(self._onRunFinished)
+            except (TypeError, RuntimeError):
+                pass
+        run = self._run
+        if run is not None:
+            run.ended = True
+            if run.started:
+                try:
+                    run.source.mark_stream_ended()
+                except Exception:
+                    pass
+        if live is not None:
+            try:
+                if not live.shutdown(timeout_ms=self._CLOSE_WAIT_MS):
+                    self._logger.warning(
+                        'Live reconstruction threads were still running '
+                        f'{self._CLOSE_WAIT_MS / 1000:.0f} s after close; the detector '
+                        'lease is released regardless'
+                    )
+            except Exception as exc:
+                self._logger.error(
+                    f'Live reconstruction did not shut down cleanly: {exc}', exc_info=True
+                )
+        if self._run is not None:
             self._onRunFinished()
 
     def _releaseLease(self, handle) -> None:
@@ -1274,7 +1318,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         self._pendingRestart = False
         self._statusTimer.stop()
         try:
-            self._stopRun(graceful=False)
+            self._stopRunAtClose()
         except Exception as exc:
             self._logger.error(f'Live reconstruction did not stop cleanly: {exc}', exc_info=True)
         thread = self._saveThread
