@@ -424,6 +424,10 @@ def test_a_detector_teardown_closes_its_task_and_completes_the_scan_after():
     manager.sigScanDone.connect(lambda: done.append(True))
 
     assert manager.inputTaskDone("APD", 23, completeScan=False) is True
+    # handed to the task's teardown worker, not waited for
+    deadline = time.monotonic() + 2.0
+    while manager._taskTeardownOperations and time.monotonic() < deadline:
+        time.sleep(0.005)
     assert task.closeCalls == 1
     assert done == []
 
