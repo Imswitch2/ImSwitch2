@@ -148,6 +148,7 @@ METADATA_PACKAGES = [
     'napari-svg',
     'napari-plugin-engine',
     'napari-storm',
+    'slmcore-microscopy',   # the `hardware` extra; absent unless installed
     'magicgui',
     'app-model',
     'superqt',
@@ -169,6 +170,11 @@ hiddenimports = collect_submodules('imswitch')
 for package in ('napari', 'napari_builtins', 'napari_console', 'napari_svg',
                 'napari_storm', 'npe2', 'magicgui', 'app_model'):
     hiddenimports += _optional(collect_submodules, package)
+
+# SLMCore (the `hardware` extra) is imported lazily by the SLM panel.  Pure
+# Python with no data files, so submodules are all it needs; `_optional` keeps
+# a build without it working.
+hiddenimports += _optional(collect_submodules, 'slmcore')
 
 # vispy picks its backend at runtime by trying imports in order, so none of them
 # are reachable statically.  (The 1.x spec also listed vispy.ext._bundled.six,

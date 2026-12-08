@@ -71,6 +71,10 @@ jobs:
           python -m pip install --upgrade pip build "pyinstaller>=6.11"
           python -m build --outdir wheelhouse .
           python -m pip install wheelhouse/*.whl
+          # SLMCore (pure Python, no data files) is not in the wheel's base
+          # requirements: the SLM panel imports it, so the bundle needs it.
+          # Keep this pin equal to the `hardware` extra in setup.cfg.
+          python -m pip install "slmcore-microscopy[qt]==0.2.0"
 
       - name: Run PyInstaller
         shell: bash

@@ -70,6 +70,11 @@ if exist "%REPO_ROOT%\build\lib" rmdir /s /q "%REPO_ROOT%\build\lib"
 python -m build --outdir "%BUILD_ROOT%\wheel" "%REPO_ROOT%" || exit /b 1
 for %%w in ("%BUILD_ROOT%\wheel\*.whl") do python -m pip install "%%w" || exit /b 1
 
+REM SLMCore (pure Python, no data files) is not in the wheel's base requirements:
+REM the SLM panel imports it, so the bundle needs it.  Keep this pin equal to the
+REM "hardware" extra in setup.cfg.
+python -m pip install "slmcore-microscopy[qt]==0.2.0" || exit /b 1
+
 REM ---------------------------------------------------------------------------
 REM Step 2: freeze.
 REM ---------------------------------------------------------------------------
