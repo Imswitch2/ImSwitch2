@@ -23,7 +23,9 @@ explains the control law and every setting.
   mW with 4 decimals. With one power for Live and Scan, the widget's decimals
   still apply, because after every scan ImSwitch sets the laser back to the
   widget's displayed value. Before every scan the script reads the setting
-  back and sets it again, with a warning, if something changed it.
+  back and sets it again, with a warning, if something changed it. In the
+  demo, with separate Scan powers set, each raw scan's `405 (ON):ScanValue`
+  matched the logged power (5.30, 5.49, 5.68 … 8.39), with no warnings.
 - **No calibration mode, no saturation model.** On the microscope the
   calibration did not give a usable response. `SATURATION_POWER` and
   `MIN_LOCAL_EXPONENT` went with it, since nothing else can set them.
@@ -82,6 +84,12 @@ model. The calibration worked in the demo but not on the microscope.
 3. Watch the `outlook:` line. Once the fit spans its window, it says how
    much more signal the 405 can still give up to `MAX_POWER_ACT`, and for at
    most how many timepoints that holds the target.
+
+What to expect from 5 to 30 (`simulate.py --plant hela`, 5 runs). If the
+exponent below 10 mW is about 0.2, as above it, the 405 reaches 30 at about
+t19, and the signal then falls to about 20 % of the target by t29. If it is
+0.4, the cap comes at about t28. Either way, the 405 power at which the
+script reaches the cap shows how far 30 carries on that sample.
 
 The script needs `DetectorResult.openRecording()`, which is on `dev` and
 `feat/virtual-sample-improvements` but not on `main`.
