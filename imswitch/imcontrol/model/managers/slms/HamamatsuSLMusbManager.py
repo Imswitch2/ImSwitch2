@@ -15,6 +15,28 @@ from imswitch.imcontrol.model.devices.status import (
 cwd = os.getcwd()
 _dll_base_directory = os.path.join(cwd, "imswitch", "imcontrol", "model", "interfaces")
 
+
+def _geometryValue(slmName, geometry, key, legacyValue, legacyName, convert):
+    """Read one geometry field: the definition's value, else the legacy setup field.
+
+    Raises ValueError naming the SLM and the field when neither is set.
+    """
+    value = geometry.get(key)
+    if value is None:
+        value = legacyValue
+    if value is None:
+        raise ValueError(
+            f"SLM {slmName}: geometry field '{key}' is missing. Set "
+            f"definition.geometry.{key} in the setup file (legacy field "
+            f"'{legacyName}' is not set either); for a legacy setup see "
+            f"docs/slmcore-migration.md.")
+    try:
+        return convert(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(
+            f"SLM {slmName}: geometry field '{key}' has invalid value {value!r}.") from error
+
+
 class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
     """Manager for communication with Hamamatsu SLM with USB connection.
 
@@ -38,9 +60,9 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
         self.slmName = slmName
         self.slmInfo = slmInfo
         geometry = (getattr(slmInfo, "definition", None) or {}).get("geometry", {})
-        self.width = int(geometry.get("width", slmInfo.width))
-        self.height = int(geometry.get("height", slmInfo.height))
-        self.pixel_size = float(geometry.get("pixel_size_um", slmInfo.pixelSize))
+        self.width = _geometryValue(slmName, geometry, "width", slmInfo.width, "width", int)
+        self.height = _geometryValue(slmName, geometry, "height", slmInfo.height, "height", int)
+        self.pixel_size = _geometryValue(slmName, geometry, "pixel_size_um", slmInfo.pixelSize, "pixelSize", float)
 
         self.mockermode = False
         self._useMockOnFailure = False
