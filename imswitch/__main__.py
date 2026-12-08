@@ -42,7 +42,10 @@ def main():
                         help='Diagnostics: when the window has not handled events for N '
                              'seconds, write the stacks of all threads to '
                              'logs/gui_stall.log in the ImSwitch user folder (again every N '
-                             'seconds while it lasts). Off by default. Overrides the '
+                             'seconds while it lasts). On 64-bit Windows a stall of 2 s or '
+                             'more also captures the native stacks of all threads to '
+                             'logs/native_stalls (IMSWITCH_GUI_STALL_NATIVE_SECONDS sets '
+                             'the 2 s; 0 turns it off). Off by default. Overrides the '
                              'IMSWITCH_GUI_STALL_SECONDS environment variable.')
     args, _unused = parser.parse_known_args()
     if args.demo is not None and args.setup is not None:
