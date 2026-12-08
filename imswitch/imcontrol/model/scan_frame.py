@@ -171,6 +171,11 @@ class ScanFrame(np.ndarray):
         self.live_plane = None
 
 
+#: What a point detector calls the axis that advances every scanned line
+#: (``displayAxisNames``): faster than a whole image is completed.
+LINE_STEPS_AXIS = 'line steps'
+
+
 def with_frame_geometry(array: np.ndarray, geometry: Optional[FrameGeometry]) -> np.ndarray:
     """``array`` as a :class:`ScanFrame` carrying ``geometry``.
 
@@ -233,6 +238,7 @@ __all__ = [
     'DisplayedScanGeometry',
     'FRAME_GEOMETRY_KEY',
     'FrameGeometry',
+    'LINE_STEPS_AXIS',
     'SCAN_GEOMETRY_METADATA_KEY',
     'ScanFrame',
     'frame_geometry_from_scan',
