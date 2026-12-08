@@ -572,6 +572,11 @@ class AnnotationLayerSync:
         mode = DRAW_MODES.get(kind)
         if mode is not None:
             layer.mode = mode
+            # A selected arrow has a transparent editing line. Give the next
+            # drag its own visible stroke without recolouring that arrow.
+            with layer.block_update_properties():
+                layer.current_edge_color = _rgba(self.default_style.color, self.default_style.opacity)
+                layer.current_edge_width = self.default_style.line_width_pt * self.world_per_pt()
 
     def release_tool(self) -> None:
         if self._layer_alive(self._items):
