@@ -21,8 +21,10 @@ import os
 import re
 from pathlib import Path
 import shutil
+import time
 from typing import Iterable
 
+from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, walk_sources, acquisition_manifest
 from imswitch.improcess.model.lapse_source import NotATimeLapse, discover_time_lapse
@@ -303,6 +305,10 @@ class ProcessingSession:
         self._tiling_payload_paths: dict[Path, set[Path]] = {}
         self._result_associations_dirty = False
         self._transient_raw_families: set[tuple] = set()
+        # Set once this object has written the manifest itself, or has found
+        # the one on disk to be its own kind; until then a write first looks
+        # at what it is about to replace.
+        self._manifest_vetted = False
 
     @property
     def manifest_path(self) -> Path:
@@ -1418,8 +1424,74 @@ class ProcessingSession:
         if self.trash_root.exists():
             shutil.rmtree(self.trash_root)
 
+    def _foreign_manifest_reason(self) -> str | None:
+        """Why the manifest on disk is not one this version may replace, or None.
+
+        A manifest that cannot be read, is not a manifest object, or declares
+        a schema this version does not know (missing, not a number, or newer)
+        holds curation (favorites, exclusions, deleted-raw records) this
+        version cannot carry over, so writing over it would lose it.
+        """
+        path = self.manifest_path
+        if not path.exists():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            return f"it could not be read ({exc})"
+        except (ValueError, TypeError) as exc:
+            return f"it is not valid JSON ({exc})"
+        if not isinstance(payload, dict):
+            return "it is not a Session manifest object"
+        schema = payload.get("schema")
+        if isinstance(schema, bool) or not isinstance(schema, int):
+            return f"its schema {schema!r} is unknown"
+        if schema > self.schema:
+            return f"its schema {schema} is newer than this version's {self.schema}"
+        return None
+
+    def _preserve_foreign_manifest(self) -> bool:
+        """Set aside a manifest this version must not replace; True when writing may go on.
+
+        The file is renamed next to itself to
+        ``session.improcess.json.<timestamp>.unreadable`` and a warning names
+        both. If it cannot be renamed, nothing is written over it.
+        """
+        if self._manifest_vetted:
+            return True
+        reason = self._foreign_manifest_reason()
+        if reason is None:
+            self._manifest_vetted = True
+            return True
+        path = self.manifest_path
+        stamp = time.strftime("%Y%m%dT%H%M%S")
+        kept = path.with_name(f"{path.name}.{stamp}.unreadable")
+        index = 1
+        while kept.exists():
+            kept = path.with_name(f"{path.name}.{stamp}-{index}.unreadable")
+            index += 1
+        logger = initLogger("ProcessingSession")
+        try:
+            os.replace(path, kept)
+        except OSError as exc:
+            logger.error(
+                f"Session manifest {path} is left untouched and this Session's "
+                f"state is not saved: {reason}, and it could not be set aside "
+                f"as {kept.name} ({exc})"
+            )
+            return False
+        logger.warning(
+            f"Session manifest {path} was not used because {reason}. It is kept "
+            f"unchanged as {kept}; favorites, exclusions and deleted-data "
+            f"records it held are not in the new manifest"
+        )
+        self._manifest_vetted = True
+        return True
+
     def save_manifest(self) -> None:
         self.results_root.mkdir(parents=True, exist_ok=True)
+        if not self._preserve_foreign_manifest():
+            return
         payload = {
             "schema": self.schema,
             "raw_root": str(self.raw_root),
@@ -1438,6 +1510,7 @@ class ProcessingSession:
         tmp = self.manifest_path.with_suffix(self.manifest_path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.manifest_path)
+        self._manifest_vetted = True
 
 
 __all__ = [
