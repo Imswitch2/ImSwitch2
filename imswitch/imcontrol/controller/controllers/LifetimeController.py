@@ -1246,8 +1246,9 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                         collected.append(result.products)
                     if collected:
                         products = combine_products(collected)
-                        self._invokeOnControllerThread(
-                            partial(self._onRunProducts, products, snapshot['params']))
+                        self._invokeOnControllerThread(partial(
+                            self._onDetectorRunProducts, snapshot['detector'],
+                            products, snapshot['params']))
                 else:
                     self._runKeepingOnce(facade, snapshot, TimeResolvedScanWorkflow)
                 if not self._live:
@@ -1299,13 +1300,55 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             if name == self._detectorName:
                 self._onRunProducts(light, params)
             elif name in self._cache:
-                state = self._cache[name]
-                state['_lastProducts'] = light
-                state['_lastRunParams'] = params
+                self._cacheRunProducts(name, light, params)
         if errors:
             self._widget.setFooterStatus(
                 self._widget.footerStatus.text() + '   ' + '; '.join(
                     f'{name}: {error}' for name, error in errors.items()), error=True)
+
+    def _onDetectorRunProducts(self, name, products: TimeResolvedScanProducts, params=None):
+        """A Run's products, filed under ``name``, the detector the run was
+        started on: shown when it is still selected, otherwise only cached
+        for it (the selection may have changed while the run was going)."""
+        if self._closed:
+            return
+        if name == self._detectorName:
+            self._onRunProducts(products, params)
+        elif name in self._cache:
+            self._cacheRunProducts(name, products, params)
+            self._widget.setFooterStatus(f'run on {name} finished: select {name} to see it')
+
+    def _cacheRunProducts(self, name, products: TimeResolvedScanProducts, params):
+        """A Run's products for a detector that is not selected: kept as
+        :meth:`_cacheLiveProducts` keeps live ones, nothing drawn."""
+        state = self._cache[name]
+        self._noteRunGates(products, params)
+        metadata = products.metadata or {}
+        state['_lastProducts'] = products
+        state['_lastRunParams'] = params
+        state['_pileupMax'] = float(products.pileup_max or metadata.get('pileup_max', 0.0) or 0.0)
+        state['_lastDecay'] = dict(
+            t=np.asarray(products.t_axis_ns, dtype=float), counts=products.decay_counts,
+            peak_ns=metadata.get('peak_time_ns'),
+            background_per_bin=float(metadata.get('background_per_bin', 0.0) or 0.0),
+            direction=str(products.tcspc_direction or 'forward'),
+            tau_ns=float(products.global_tau_ns or 0.0))
+        if products.gate_images:
+            state['_lastGateImages'] = dict(products.gate_images)
+        if products.lifetime_ns is not None:
+            state['_lastLifetime'] = np.asarray(products.lifetime_ns, dtype=np.float32)
+            if self._widget.accumulateHistCheck.isChecked():
+                self._poolLifetimes(products.lifetime_ns, state)
+        state['_lastRender'] = (products.intensity, state['_lastLifetime'], products.metadata)
+        self._renderOverlayOthers()
+
+    @staticmethod
+    def _noteRunGates(products: TimeResolvedScanProducts, params):
+        if params is not None and params.gates:
+            products.metadata['gates_configured'] = [
+                dict(name=g.name, start_ns=g.start_ns, stop_ns=g.stop_ns, reference=g.reference)
+                for g in params.gates
+            ]
 
     def _onRunProducts(self, products: TimeResolvedScanProducts, params=None):
         if self._closed:
@@ -1315,11 +1358,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         shape = np.shape(products.intensity)
         if len(shape) == 2:
             self._lastScanDims = (int(shape[1]), int(shape[0]))
-        if params is not None and params.gates:
-            products.metadata['gates_configured'] = [
-                dict(name=g.name, start_ns=g.start_ns, stop_ns=g.stop_ns, reference=g.reference)
-                for g in params.gates
-            ]
+        self._noteRunGates(products, params)
         self._pileupMax = float(products.pileup_max or (products.metadata or {}).get('pileup_max', 0.0) or 0.0)
         self._render(products.intensity, products.lifetime_ns, products.decay_counts,
                      products.t_axis_ns, peak_ns=(products.metadata or {}).get('peak_time_ns'),
