@@ -78,6 +78,8 @@ def test_legacy_speed_on_basic_manager_is_ignored_and_restore_is_passive():
 
     basic = Mock(capabilities=ElliptecRotatorManager.capabilities)
     advanced = Mock(capabilities=StandaRotatorManager.capabilities)
+    basic.readVerifiedAngle.return_value = 10.0
+    advanced.readVerifiedAngle.return_value = 20.0
     ctrl = RotatorController.__new__(RotatorController)
     ctrl._master = SimpleNamespace(rotatorsManager=Group(Basic=basic, Advanced=advanced))
     ctrl._widget = Mock()
@@ -85,7 +87,14 @@ def test_legacy_speed_on_basic_manager_is_ignored_and_restore_is_passive():
     ctrl._widget.getSpeed.return_value = 100
     ctrl._RotatorController__logger = Mock()
     state = ctrl.getComponentState()
-    assert state['rotators'] == {'Basic': {'step': 0.5}, 'Advanced': {'step': 0.5, 'speed': 100}}
+    assert state['rotators'] == {
+        'Basic': {'step': 0.5, 'angleDeg': 10.0},
+        'Advanced': {'step': 0.5, 'speed': 100, 'angleDeg': 20.0},
+    }
+    basic.readVerifiedAngle.assert_called_once_with()
+    advanced.readVerifiedAngle.assert_called_once_with()
+    basic.reset_mock()
+    advanced.reset_mock()
     state['rotators']['Basic']['speed'] = 200  # old v1 state
     for mode in (ComponentStateApplyMode.STARTUP_RESTORE, ComponentStateApplyMode.SETUP_MODE_APPLY):
         ctrl._widget.reset_mock()

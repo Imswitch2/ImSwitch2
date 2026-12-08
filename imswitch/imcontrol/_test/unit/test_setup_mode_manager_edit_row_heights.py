@@ -16,6 +16,7 @@ def test_manager_edit_rows_fit_comboboxes_and_both_roi_editor_modes(qtbot):
     table = QtWidgets.QTableWidget()
     qtbot.addWidget(table)
     table.setColumnCount(4)
+    table.verticalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Fixed)
     table.resize(1000, 450)
     widget._setupModeManagerWidgets = {'controlsTable': table}
     controls = [

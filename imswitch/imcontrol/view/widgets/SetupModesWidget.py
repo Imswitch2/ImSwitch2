@@ -70,6 +70,9 @@ class SetupModesWidget(Widget):
         self._setupModeManagerGroups = []
         self._setupModeManagerActiveNames = {}
         self._setupModeManagerStatuses = {}
+        self._managerDraft = None
+        self._managerDraftEditors = []
+        self._managerRequirementCombos = {}
 
         self.setMinimumWidth(260)
 
@@ -550,7 +553,7 @@ class SetupModesWidget(Widget):
         infoScroll = QtWidgets.QScrollArea()
         infoScroll.setFrameShape(QtWidgets.QFrame.NoFrame)
         infoScroll.setWidgetResizable(True)
-        infoScroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        infoScroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
         infoScroll.setMinimumHeight(115)
         infoScroll.setWidget(infoWidget)
         detailSplitter.addWidget(infoScroll)

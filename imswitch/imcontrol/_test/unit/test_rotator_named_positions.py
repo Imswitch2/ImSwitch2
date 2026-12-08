@@ -423,7 +423,8 @@ def test_read_refreshes_actual_position_without_moving(qtbot, registry):
     ctrl._widget = widget
     ctrl._RotatorController__logger = Mock()
     ctrl._refreshRotatorUsability = Mock()
-    widget.sigReadPositionClicked.connect(ctrl._readFromWidget)
+    # Keep the lightweight controller separate from Qt's QObject receiver machinery.
+    widget.sigReadPositionClicked.connect(lambda name: ctrl._readFromWidget(name))
     mount.measured = 12
     widget.rows['R'].readButton.click()
     assert widget.rows['R'].controls['Position'].text() == '12.00°'
@@ -483,7 +484,7 @@ def test_manual_control_groups_wrap_as_width_changes(qtbot):
 
 
 def test_focused_readback_stays_name_only_during_resize(qtbot):
-    from qtpy import QtWidgets
+    from qtpy import QtCore, QtWidgets
     from imswitch.imcontrol.view.widgets.RotatorWidget import RotatorWidget
 
     widget = RotatorWidget(None)
@@ -510,17 +511,21 @@ def test_focused_readback_stays_name_only_during_resize(qtbot):
                  for i in range(flow.count()))
     focused_width = controls['Label'].sizeHint().width()
     assert row.readbackPanel.width() == focused_width
-    # Calculate the space outside the position buttons from actual geometry.
-    overhead = widget.width() - row.positionPanel.width()
-    wide = overhead + 4 * widest + 3 * flow.spacing() + 16
-    medium = overhead + 2 * widest + flow.spacing() + 2
-    for width, rows in ((wide, 1), (medium, 2), (wide, 1)):
+    # The outer window may be clamped by Qt/style/screen minimum sizes.
+    # Exercise the actual dock resize independently of precise wrap thresholds.
+    wide = 4 * widest + 3 * flow.spacing() + focused_width + 100
+    medium = 2 * widest + flow.spacing() + focused_width + 100
+    for width in (wide, medium, wide):
         widget.resize(width, 400)
-        qtbot.waitUntil(lambda: len({flow.itemAt(i).geometry().y()
-                                     for i in range(flow.count())}) == rows)
+        QtWidgets.QApplication.processEvents()
         assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom
         assert row.readButton.isHidden() and controls['Position'].isHidden()
         assert row.readbackPanel.width() == focused_width
+    for width, expected_rows in ((4 * widest + 3 * flow.spacing(), 1),
+                                 (2 * widest + flow.spacing(), 2)):
+        flow.setGeometry(QtCore.QRect(0, 0, width, flow.heightForWidth(width)))
+        assert len({flow.itemAt(i).geometry().y()
+                    for i in range(flow.count())}) == expected_rows
     widget.setFullView(True)
     assert not row.readButton.isHidden() and not controls['Position'].isHidden()
     assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom

@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 import re
 
@@ -159,7 +160,14 @@ def test_laser_scan_uses_current_setpoints_not_scan_default_presets():
     assert 'default for scanning' not in widget_source
     assert 'presetBeforeScan' not in controller_source
     assert 'defaultLaserPresetForScan' not in controller_source
-    assert 'scanDefaultPreset' not in controller_source
+    # Legacy preset keys are still read by migration/reference maintenance.
+    # They must not be used by runtime scan or power-control methods.
+    legacy_readers = {'_normalizeSetupModeState', '_rewriteSetupModePresetReferences',
+                      '_stateReferencesPreset'}
+    for node in ast.walk(ast.parse(controller_source)):
+        if isinstance(node, ast.FunctionDef) and node.name not in legacy_readers:
+            assert not any(isinstance(child, ast.Constant) and child.value == 'scanDefaultPreset'
+                           for child in ast.walk(node)), node.name
     assert (
         'def changeScanPower(self, laserName: str, laserValue: Union[int, float]) -> None:'
         in controller_source

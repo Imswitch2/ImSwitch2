@@ -119,6 +119,7 @@ def _laser_controller(lasers):
             setLaserActive=lambda n, a, emitSignal=True: calls.append(('active', n, a)),
             setValue=lambda n, v, emitSignal=True: calls.append(('value', n, v)),
             isLaserActive=lambda n: False,
+            setLaserEnableUnverified=lambda n, u: calls.append(('unverified', n, u)),
         ),
         _commChannel=SimpleNamespace(sharedAttrs={}),
         _logger=SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: calls.append(('warn',))),
@@ -126,6 +127,8 @@ def _laser_controller(lasers):
         is_scanning=False,
         _powerMode=LaserPowerMode.COUPLED,
         _resumableLiveEnabledSnapshot=None,
+        _lastAcceptedLaserEnabled={},
+        _laserEnableUnverified=set(),
     )
     controller.__dict__['_invokeOnControllerThreadIfNeeded'] = lambda cb: cb()
     return controller, calls
@@ -147,8 +150,10 @@ def test_laser_panel_greys_absent_lasers_and_refuses_commands_quietly():
     calls.clear()
     controller.toggleLaser('775', True)                 # a click on a greyed row, or a script
     assert absent.calls == []                           # nothing reached the laser
-    assert ('warn',) in calls and ('active', '775', False) in calls
-    assert controller._commChannel.sharedAttrs[('Laser', '775', 'Enabled')] is False
+    assert ('warn',) in calls and ('unverified', '775', True) in calls
+    assert not any(call[0] == 'active' for call in calls)
+    assert ('Laser', '775', 'Enabled') not in controller._commChannel.sharedAttrs
+    assert '775' in controller._laserEnableUnverified
 
     controller.toggleLaser('488', True)
     assert live.calls == [('enabled', True)]
@@ -246,6 +251,7 @@ def test_disconnected_power_write_does_not_publish_a_new_setpoint(context):
     controller._livePowerValues = {'775': 5}
     controller._scanPowerValues = {'775': 10}
     controller._commChannel.sharedAttrs[('Laser', '775', 'Value')] = 5
+    controller.setSharedAttr('775', 'Enabled', True)
 
     controller._setLaserValue('775', 20)
 
@@ -254,16 +260,19 @@ def test_disconnected_power_write_does_not_publish_a_new_setpoint(context):
     assert controller._scanPowerValues == {'775': 10}
     assert controller._commChannel.sharedAttrs[('Laser', '775', 'Value')] == 5
     assert ('value', '775', 20) not in calls
-    assert ('active', '775', False) in calls
+    assert ('active', '775', True) in calls
+    assert ('unverified', '775', True) in calls
+    assert controller._commChannel.sharedAttrs[('Laser', '775', 'Enabled')] is True
 
 
-def test_disconnected_toggle_clears_pending_resume_and_stays_off():
+def test_disconnected_toggle_clears_pending_resume_and_preserves_last_state():
     from imswitch.imcontrol.model import LaserPowerMode
 
     laser = _Device('775', connected=False)
     controller, calls = _laser_controller(_Group({'775': laser}))
     controller._powerMode = LaserPowerMode.SEPARATED
     controller._resumableLiveEnabledSnapshot = {'775': True}
+    controller.setSharedAttr('775', 'Enabled', False)
 
     controller.toggleLaser('775', True)
 
@@ -271,3 +280,4 @@ def test_disconnected_toggle_clears_pending_resume_and_stays_off():
     assert controller._commChannel.sharedAttrs[('Laser', '775', 'Enabled')] is False
     assert laser.calls == []
     assert ('active', '775', False) in calls
+    assert ('unverified', '775', True) in calls
