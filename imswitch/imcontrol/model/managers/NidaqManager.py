@@ -932,6 +932,7 @@ class NidaqManager(SignalInterface):
             # arming the task, the enclosing scan transaction can close it.
             self.tasks[taskName] = task
             self._taskGenerations[taskName] = generation
+            self.__dict__.setdefault('_inputTaskKinds', {})[taskName] = taskType
             task.start()
             return generation
 
@@ -944,7 +945,52 @@ class NidaqManager(SignalInterface):
         task = self.tasks[taskName]
         if not timeout:
             timeout = self._readTimeoutFor(task, samples)
+        data = self._readIntoArray(taskName, task, samples, timeout)
+        if data is not None:
+            return data
         return task.read(samples, timeout)
+
+    def _readIntoArray(self, taskName, task, samples, timeout):
+        """``samples`` samples of an input task read straight into a float64
+        array, or None when that is not possible here (then ``task.read``).
+
+        ``task.read`` hands the samples back as a Python list, one float
+        object each, and the detectors turn it into an array again. Both
+        conversions hold the interpreter for their whole length -- about a
+        quarter of a second per million samples -- so three detectors reading
+        during a scan kept the GUI thread from running for seconds at a time
+        (native stacks from the rig, 2026-12-08: two scan workers in
+        ``PyFloat_FromDouble`` under NumPy while the GUI was stalled). The
+        stream readers fill an array in the driver call, which releases the
+        interpreter. Driver errors are raised as from ``task.read``."""
+        try:
+            count = int(samples)
+        except (TypeError, ValueError):
+            return None
+        kind = self.__dict__.get('_inputTaskKinds', {}).get(taskName)
+        if count <= 0 or kind not in ('ci', 'ai'):
+            return None
+        try:
+            from nidaqmx import stream_readers
+            stream = task.in_stream
+            if kind == 'ci':
+                channels = 1
+                reader = stream_readers.CounterReader(stream)
+                read = reader.read_many_sample_double
+            else:
+                channels = int(task.number_of_channels)
+                if channels == 1:
+                    reader = stream_readers.AnalogSingleChannelReader(stream)
+                else:
+                    reader = stream_readers.AnalogMultiChannelReader(stream)
+                read = reader.read_many_sample
+        except (ImportError, AttributeError, TypeError, ValueError):
+            return None
+        data = np.empty(count if channels == 1 else (channels, count), dtype=np.float64)
+        got = read(data, number_of_samples_per_channel=count, timeout=timeout)
+        if got is not None and int(got) < count:
+            data = data[..., :int(got)]
+        return data
 
     @staticmethod
     def _readTimeoutFor(task, samples):
