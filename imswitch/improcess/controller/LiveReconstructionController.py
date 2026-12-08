@@ -70,6 +70,7 @@ class LiveReconstructionController(QtCore.QObject):
         self._shutdown_warning_pending = False
         self._pause_requested = False
         self._paused = False
+        self._allow_legacy_live_session = False
 
     @property
     def is_running(self) -> bool:
@@ -84,6 +85,7 @@ class LiveReconstructionController(QtCore.QObject):
         source_arg=None,
         name: str | None = None,
         source_dataset_name: str | None = None,
+        allow_legacy_live_session: bool = False,
     ) -> bool:
         """
         Start live reconstruction with the given reconstructor and source.
@@ -104,6 +106,12 @@ class LiveReconstructionController(QtCore.QObject):
                 Lapse sources use the synthetic ``"time-lapse"`` identity so
                 Session can associate the persisted result with the whole logical
                 acquisition rather than one detector payload inside ``scan0``.
+            allow_legacy_live_session: The caller asks for the reconstructor's
+                ``make_legacy_live_session()`` by name, also for a unified
+                parameter set. Without it such a set is refused here rather
+                than run by an algorithm the caller did not choose. The
+                ImControl Live reconstruction panel passes ``True``: it has no
+                generalized Session executor and offers this session as such.
 
         Returns:
             ``True`` if the worker threads were started. For the streaming path
@@ -131,6 +139,7 @@ class LiveReconstructionController(QtCore.QObject):
         self._source_dataset_name = source_dataset_name
         self._params = params or {}
         self._run_name = name
+        self._allow_legacy_live_session = bool(allow_legacy_live_session)
         self._stack_info = None
         self._finishing = False
         self._pause_requested = False
@@ -281,6 +290,41 @@ class LiveReconstructionController(QtCore.QObject):
 
         self._logger.debug("Stopping live reconstruction")
         self._finish_run(emit_finished=notify_finished)
+
+    def shutdown(self, timeout_ms: int = 5000) -> bool:
+        """Tear the run down now and wait for it, for application close only.
+
+        ``stop()`` returns before the worker threads have ended and reports
+        the end through ``sigFinished``, which needs an event loop that a
+        closing application no longer runs. This is the one blocking
+        counterpart: it cancels a drain in progress, asks both threads to
+        end, waits for them for at most ``timeout_ms`` in total (``wait``
+        releases the GIL) and completes the teardown in the calling thread.
+        ``sigFinished`` is not emitted.
+
+        Returns:
+            ``True`` when nothing is running any more. ``False`` when a
+            thread outlived the wait: its references stay owned, exactly as
+            after ``stop()``, and the teardown completes on the thread's
+            ``finished`` signal if an event loop still delivers it.
+        """
+        if not self._running:
+            return True
+        self._notify_on_stop = False
+        self._stopping = False
+        if self._finishing:
+            self._finish_emit_finished = False
+        else:
+            self._finish_run(emit_finished=False)
+        if not self._running:
+            return True
+        deadline = QtCore.QDeadlineTimer(max(0, int(timeout_ms)))
+        for thread in (self._stream_thread, self._process_thread):
+            if thread is not None and thread.isRunning():
+                thread.wait(max(0, int(deadline.remainingTime())))
+        if self._workers_stopped():
+            self._complete_finish_run()
+        return not self._running
 
     def _begin_graceful_stop(self) -> None:
         """Stop feeding frames, drain the timepoint in flight, then tear down.
@@ -470,7 +514,11 @@ class LiveReconstructionController(QtCore.QObject):
         # but never silently substitute it for a requested unified preset.
         legacy_factory = getattr(self._reconstructor, "make_legacy_live_session", None)
         if callable(legacy_factory):
-            if "preset" in self._params and "reconstruction_method" not in self._params:
+            if (
+                not self._allow_legacy_live_session
+                and "preset" in self._params
+                and "reconstruction_method" not in self._params
+            ):
                 self._logger.error(
                     "Unified MoNaLISA Fast requires the generalized Session Live "
                     "executor; the legacy direct-live controller cannot run it"
