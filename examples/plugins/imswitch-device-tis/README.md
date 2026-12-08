@@ -20,7 +20,11 @@ distinct frame per hardware trigger:
 - a 10-frame recording differs only in the first frame.
 
 IC4's `QueueSink` retains every delivered frame until it is drained, which is the
-actual fix. It also makes the hardware trigger a software-settable property, so a
+actual fix. The plugin keeps those frames (up to `maxQueuedFrames`) only while a
+chunk consumer is registered (`startChunkConsumer` / `readChunk`, as the
+recording does); with none, as for a camera used only for live view or the focus
+lock, just the newest frame is kept and `getLatestFrame` returns it. Overflow
+while a consumer is registered is logged at most once per 10 s. It also makes the hardware trigger a software-settable property, so a
 scan can arm and disarm it instead of relying on a manual step in the vendor's
 properties dialog.
 

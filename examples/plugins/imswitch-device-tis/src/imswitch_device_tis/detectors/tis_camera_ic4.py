@@ -180,6 +180,9 @@ class TISCameraIC4Manager(DetectorManager):
         self._camera = self._initCamera(
             serial, self._maxQueued, self._pixelFormat
         )
+        # No chunk consumer exists yet: keep only the newest frame until one
+        # registers (see _syncFrameRetention).
+        self._camera.set_retaining(False)
         self._triggerSource = defaults.get('trigger_source', None)
         self._triggerActivation = defaults.get('trigger_activation', None)
 
@@ -387,6 +390,7 @@ class TISCameraIC4Manager(DetectorManager):
         self._shape = (hsize, vsize)
         self._setModel(camera.model)
         self._camera = camera
+        self._syncFrameRetention()
         self._lossReported = False
         self._swapping = False
         if self.runtimeMode is DeviceRuntimeMode.REAL:
@@ -456,6 +460,10 @@ class TISCameraIC4Manager(DetectorManager):
     def getChunk(self):
         """Drain every frame retained since the last call, as ``(N, H, W)``.
 
+        Frames are only retained while a chunk consumer is registered (see
+        ``_syncFrameRetention``); with none, at most the newest frame is
+        pending.
+
         Two invariants, both learned the hard way on the sibling ThorCam TSI
         manager (see ``docs/advanced_scan_triggered_recording_audit.md`` (retired; see git history)):
 
@@ -492,6 +500,47 @@ class TISCameraIC4Manager(DetectorManager):
             height, width = self._frameShape(camera)
             return np.zeros((height, width), dtype=self.dtype)
         return frame
+
+    # -- frame retention --------------------------------------------------
+    #
+    # The base class already says who needs every frame: the consumers
+    # registered with startChunkConsumer / readChunk, released with
+    # releaseChunkConsumer. Only they (RecordingManager, BeadRec, live
+    # reconstruction, the workflow facade, the fresh-frame handshake) ever
+    # drain the camera, through getChunk. Live view, the focus lock and tiling
+    # read getLatestFrame / getLatestFrameShared, which never drain. So the
+    # driver queue is lossless while a consumer is registered and keeps just the
+    # newest frame while none is; without this a free-running camera filled and
+    # churned a 256-frame queue (a full-frame copy per delivered frame) that
+    # nobody read.
+
+    def _hasChunkConsumers(self) -> bool:
+        # Via __dict__ like the base class: SignalInterface raises on a missing
+        # attribute instead of returning a default.
+        return bool(self.__dict__.get('_chunkConsumers'))
+
+    def _syncFrameRetention(self):
+        camera = self._camera
+        if camera is not None:
+            camera.set_retaining(self._hasChunkConsumers())
+
+    def startChunkConsumer(self, consumerKey, *args, **kwargs):
+        # Retain before the base class drains its "frames after now" boundary,
+        # so what it drains is only what arrived after the switch and a fresh
+        # consumer never sees a backlog from the idle period.
+        if self._camera is not None:
+            self._camera.set_retaining(True)
+        super().startChunkConsumer(consumerKey, *args, **kwargs)
+
+    def readChunk(self, consumerKey):
+        # readChunk registers an unknown consumer itself; start retaining first.
+        if self._camera is not None:
+            self._camera.set_retaining(True)
+        return super().readChunk(consumerKey)
+
+    def releaseChunkConsumer(self, consumerKey):
+        super().releaseChunkConsumer(consumerKey)
+        self._syncFrameRetention()
 
     def flushBuffers(self):
         if self._camera is not None:

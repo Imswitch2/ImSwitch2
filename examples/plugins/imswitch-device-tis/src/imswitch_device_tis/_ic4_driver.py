@@ -570,6 +570,10 @@ class IC4Camera:
         """Newest retained frame without draining, or None."""
         return self._queue.latest()
 
+    def set_retaining(self, retaining: bool) -> None:
+        """Keep every frame (a draining consumer exists) or only the newest."""
+        self._queue.set_retaining(retaining)
+
     def flush(self) -> None:
         self._queue.clear()
 
@@ -629,7 +633,10 @@ def _make_listener_base():
 
 
 class _QueueListener(_make_listener_base()):
-    """Pushes every delivered frame into a :class:`FrameQueue`."""
+    """Pushes delivered frames into a :class:`FrameQueue`.
+
+    Every frame while the queue retains, only the newest of each burst when idle.
+    """
 
     def __init__(self, queue: FrameQueue):
         super().__init__()
@@ -663,29 +670,47 @@ class _QueueListener(_make_listener_base()):
         #
         # This runs on the SDK's stream thread. Letting an exception escape into
         # native code is undefined behaviour, so everything is handled here.
+        #
+        # While nothing drains the queue only the newest frame can ever be
+        # seen, so buffers are held back one at a time and released uncopied
+        # when a newer one follows; just the last of a burst is copied.
+        held = None
         while True:
             try:
                 buffer = sink.try_pop_output_buffer()
             except Exception:
                 logger.exception("Unexpected error draining the IC4 sink")
-                return
+                break
             if buffer is None:
-                return  # output queue empty
-            try:
-                # numpy_copy, NOT numpy_wrap: the wrap is a view onto a buffer
-                # the SDK recycles the moment we return.
-                self._queue.push(normalize_frame(buffer.numpy_copy()))
-            except Exception:
-                logger.exception("Could not copy an IC4 frame out of its buffer")
-                return
-            finally:
-                # Documented contract: a popped buffer returns to the sink's
-                # free queue when released or deleted. Explicit beats relying on
-                # refcount timing in a hot acquisition loop.
-                try:
-                    buffer.release()
-                except Exception:
-                    pass
+                break  # output queue empty
+            if self._queue.retaining:
+                self._copy_and_release(buffer)
+            else:
+                if held is not None:
+                    self._release(held)
+                held = buffer
+        if held is not None:
+            self._copy_and_release(held)
+
+    def _copy_and_release(self, buffer) -> None:
+        try:
+            # numpy_copy, NOT numpy_wrap: the wrap is a view onto a buffer
+            # the SDK recycles the moment we return.
+            self._queue.push(normalize_frame(buffer.numpy_copy()))
+        except Exception:
+            logger.exception("Could not copy an IC4 frame out of its buffer")
+        finally:
+            self._release(buffer)
+
+    @staticmethod
+    def _release(buffer) -> None:
+        # Documented contract: a popped buffer returns to the sink's free queue
+        # when released or deleted. Explicit beats relying on refcount timing
+        # in a hot acquisition loop.
+        try:
+            buffer.release()
+        except Exception:
+            pass
 
 
 class MockIC4Camera:
@@ -878,6 +903,10 @@ class MockIC4Camera:
 
     def latest_frame(self):
         return self._queue.latest()
+
+    def set_retaining(self, retaining: bool) -> None:
+        """Keep every frame (a draining consumer exists) or only the newest."""
+        self._queue.set_retaining(retaining)
 
     def flush(self) -> None:
         self._queue.clear()

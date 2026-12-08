@@ -3,8 +3,10 @@
 This is the piece that fixes the original TIS bug. The legacy ``pyicic`` path
 read a *single buffer that the driver overwrites in place*, so two polls between
 two triggers saw the same bytes and two triggers between two polls lost a frame.
-Retaining every delivered frame until it is drained is the whole fix; whether the
-frames arrive by callback (IC4) or by polling an SDK queue is incidental.
+Retaining every delivered frame until it is drained is the whole fix for a
+consumer that needs them; whether the frames arrive by callback (IC4) or by
+polling an SDK queue is incidental. When nothing drains (see ``set_retaining``)
+only the newest frame is kept.
 
 Real and mock drivers share this class deliberately, so the mock-backed tests
 exercise the same overflow and draining code that runs against hardware.
@@ -13,22 +15,31 @@ exercise the same overflow and draining code that runs against hardware.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 
 
 class FrameQueue:
-    """Retains delivered frames until drained, dropping oldest when full.
+    """Retains delivered frames for a draining consumer, else only the newest.
 
     The IC4 ``QueueSinkListener`` runs on the SDK's stream thread while ImSwitch
     consumers drain from Qt/worker threads, so every access is locked.
 
-    The bound mirrors ``DetectorManager.readChunk``'s per-consumer cap: a stalled
-    consumer must not be able to grow this without limit. Overflow is warned
-    about exactly once, because a genuinely stalled consumer would otherwise
-    produce one log line per frame.
+    Two modes, switched with :meth:`set_retaining`:
+
+    * **retaining** (a consumer that needs every frame, such as a recording, is
+      registered): frames are kept until drained, dropping the oldest beyond
+      ``maxlen``. The bound mirrors ``DetectorManager.readChunk``'s
+      per-consumer cap. Overflow is warned about at most once per
+      ``warn_interval_s``, with the number of frames lost in that interval.
+    * **idle** (nothing drains the queue; e.g. only live view and the focus
+      lock, which read :meth:`latest`): a push replaces the pending frame, so
+      memory stays at one frame and nothing is logged however fast the camera
+      delivers. :meth:`drain` then returns at most that newest frame.
     """
 
-    def __init__(self, maxlen: int = 256, logger=None):
+    def __init__(self, maxlen: int = 256, logger=None, retaining: bool = True,
+                 warn_interval_s: float = 10.0, clock=time.monotonic):
         if maxlen < 1:
             raise ValueError(f"maxlen must be >= 1, got {maxlen}")
         self._maxlen = int(maxlen)
@@ -36,7 +47,13 @@ class FrameQueue:
         self._lock = threading.Lock()
         self._logger = logger
         self._dropped = 0
-        self._warned = False
+        self._dropped_unreported = 0
+        self._warn_interval_s = float(warn_interval_s)
+        self._clock = clock
+        self._last_warned = None
+        # Read without the lock by the stream thread to decide whether a frame
+        # is worth copying; a stale read costs one frame, never correctness.
+        self._retaining = bool(retaining)
         # Most recent frame seen, retained independently of the drain queue —
         # see latest().
         self._last = None
@@ -46,8 +63,12 @@ class FrameQueue:
         return self._maxlen
 
     @property
+    def retaining(self) -> bool:
+        return self._retaining
+
+    @property
     def dropped(self) -> int:
-        """Total frames discarded to overflow since construction."""
+        """Frames discarded to overflow while retaining, since construction."""
         with self._lock:
             return self._dropped
 
@@ -55,27 +76,54 @@ class FrameQueue:
         with self._lock:
             return len(self._frames)
 
+    def set_retaining(self, retaining: bool) -> None:
+        """Switch between lossless-up-to-``maxlen`` and newest-only.
+
+        A change discards whatever is pending, so a consumer that starts
+        reading begins at fresh frames instead of a stale backlog, and going
+        idle releases the backlog's memory. Setting the current mode is a no-op.
+        """
+        retaining = bool(retaining)
+        with self._lock:
+            if retaining == self._retaining:
+                return
+            self._retaining = retaining
+            self._frames.clear()
+
     def push(self, frame) -> None:
-        """Append one frame, dropping the oldest if already at capacity.
+        """Offer one frame: queue it (retaining) or make it the only one (idle).
 
         The caller must pass a frame it owns outright. For IC4 that means
         ``ImageBuffer.numpy_copy()`` — never ``numpy_wrap()``, whose view dies
         with the buffer and would corrupt whatever is drained later.
         """
         with self._lock:
+            self._last = frame
+            if not self._retaining:
+                self._frames.clear()
+                self._frames.append(frame)
+                return
             if len(self._frames) >= self._maxlen:
                 self._frames.popleft()
                 self._dropped += 1
-                if not self._warned:
-                    self._warned = True
-                    if self._logger is not None:
-                        self._logger.warning(
-                            f"Frame queue full ({self._maxlen}); dropping oldest "
-                            f"frames. A consumer is not draining fast enough — "
-                            f"further drops will not be logged."
-                        )
+                self._dropped_unreported += 1
+                self._warn_overflow_locked()
             self._frames.append(frame)
-            self._last = frame
+
+    def _warn_overflow_locked(self) -> None:
+        now = self._clock()
+        if (self._last_warned is not None
+                and now - self._last_warned < self._warn_interval_s):
+            return
+        count, self._dropped_unreported = self._dropped_unreported, 0
+        self._last_warned = now
+        if self._logger is not None:
+            self._logger.warning(
+                f"Frame queue full ({self._maxlen}); dropped {count} oldest "
+                f"frame(s) since the last report. A consumer is not draining "
+                f"fast enough; the next report is at least "
+                f"{self._warn_interval_s:g} s away."
+            )
 
     def drain(self) -> list:
         """Remove and return every queued frame, oldest first."""
