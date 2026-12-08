@@ -16,6 +16,7 @@ swallow it.
 from __future__ import annotations
 
 import contextlib
+import threading
 from dataclasses import dataclass, field
 
 from imswitch.imcommon.model import (
@@ -26,6 +27,20 @@ from imswitch.imcommon.model import (
     setCurrentCancelToken,
 )
 from imswitch.improcess.processors.run import run_processor
+
+
+_progress_local = threading.local()
+
+
+def report_progress(event) -> None:
+    """Send a structured progress event to the active GUI processor runner.
+
+    Safe to call from processor.apply(), including drop-in plugins. Outside a
+    worker's execution context this is a no-op. No Qt objects cross the API.
+    """
+    callback = getattr(_progress_local, "callback", None)
+    if callback is not None:
+        callback(event)
 
 
 @dataclass(frozen=True)
@@ -79,7 +94,7 @@ class _UnroutedLogger:
         return call
 
 
-def execute_run(processor, inputs, params: dict, logger, *, token=None, on_output=None) -> RunOutcome:
+def execute_run(processor, inputs, params: dict, logger, *, token=None, on_output=None, on_progress=None) -> RunOutcome:
     """:func:`~imswitch.improcess.processors.run.run_processor` with cancel and output.
 
     ``token`` (a fresh one if not given) is published to this thread for the
@@ -92,6 +107,8 @@ def execute_run(processor, inputs, params: dict, logger, *, token=None, on_outpu
     first: the person pressed Cancel and does not expect a result.
     """
     token = token if token is not None else CancelToken()
+    previous_progress_callback = getattr(_progress_local, "callback", None)
+    _progress_local.callback = on_progress
     setCurrentCancelToken(token)
     try:
         routed = (
@@ -108,6 +125,7 @@ def execute_run(processor, inputs, params: dict, logger, *, token=None, on_outpu
         return RunOutcome(cancelled=True)
     finally:
         clearCurrentCancelToken()
+        _progress_local.callback = previous_progress_callback
     if token.isStopRequested():
         return RunOutcome(cancelled=True)
     return RunOutcome(results=list(results), failures=list(failures))
@@ -132,7 +150,7 @@ def _preview_outputs(output) -> list:
     return [output]
 
 
-def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_output=None) -> RunOutcome:
+def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_output=None, on_progress=None) -> RunOutcome:
     """Run ``processor.apply`` once for a preview: same arguments as :func:`execute_run`.
 
     The difference is what is *not* done. No provenance or footprint is
@@ -148,6 +166,8 @@ def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_o
     token = token if token is not None else CancelToken()
     inputs = list(inputs) if isinstance(inputs, (list, tuple)) else [inputs]
     source = inputs[0] if inputs else None
+    previous_progress_callback = getattr(_progress_local, "callback", None)
+    _progress_local.callback = on_progress
     setCurrentCancelToken(token)
     try:
         routed = (
@@ -168,9 +188,10 @@ def execute_preview(processor, inputs, params: dict, logger, *, token=None, on_o
         return RunOutcome(failures=[(source, Failure(exc))])
     finally:
         clearCurrentCancelToken()
+        _progress_local.callback = previous_progress_callback
     if token.isStopRequested():
         return RunOutcome(cancelled=True)
     return RunOutcome(results=outputs)
 
 
-__all__ = ["RunOutcome", "execute_preview", "execute_run"]
+__all__ = ["RunOutcome", "execute_preview", "execute_run", "report_progress"]

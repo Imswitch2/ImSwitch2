@@ -41,6 +41,7 @@ IMPROCESS_ICON_NAMES = {
     "plugin-folder": "mdi6.folder-open-outline",
     "plugin-reload": "mdi6.reload",
     "plugin-add": "mdi6.file-plus-outline",
+    "session-auto-folder": "mdi6.subdirectory-arrow-right",
 }
 
 _FALLBACK_STANDARDS = {
@@ -76,6 +77,7 @@ _FALLBACK_STANDARDS = {
     "plugin-folder": QtWidgets.QStyle.SP_DirOpenIcon,
     "plugin-reload": QtWidgets.QStyle.SP_BrowserReload,
     "plugin-add": QtWidgets.QStyle.SP_FileIcon,
+    "session-auto-folder": QtWidgets.QStyle.SP_ArrowRight,
 }
 
 # Panel commands that have their own artwork in addition to the toolbar actions.
@@ -89,18 +91,19 @@ _QTAWESOME_MISSING_WARNED = False
 _QTAWESOME_ICON_WARNED: set[str] = set()
 
 
-def improcessIcon(action_id: str, owner=None) -> QtGui.QIcon:
+def improcessIcon(action_id: str, owner=None, *, color: str | None = None) -> QtGui.QIcon:
     """Return a semantic toolbar icon, falling back to Qt built-ins."""
     icon_name = IMPROCESS_ICON_NAMES.get(action_id)
-    if icon_name or action_id in _PANEL_SYMBOLS:
+    if color is None and (icon_name or action_id in _PANEL_SYMBOLS):
         symbol = instrumentIcon(f"improcess/{action_id}")
         if not symbol.isNull():
             return symbol
     if icon_name:
-        symbol = instrumentIcon(str(action_id))
-        if not symbol.isNull():
-            return symbol
-        icon = _qtawesomeIcon(icon_name, owner)
+        if color is None:
+            symbol = instrumentIcon(str(action_id))
+            if not symbol.isNull():
+                return symbol
+        icon = _qtawesomeIcon(icon_name, owner, color=color)
         if icon is not None:
             return icon
     return _fallbackIcon(str(action_id), owner)

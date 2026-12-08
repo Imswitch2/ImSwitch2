@@ -80,7 +80,9 @@ class ReconstructionView(QtWidgets.QFrame):
     sigSelectionChanged = QtCore.Signal()
     sigResultsRemoved = QtCore.Signal()
     sigAxisStepChanged = QtCore.Signal(tuple)
+    sigUserDimsInteracted = QtCore.Signal()
     sigViewChanged = QtCore.Signal()
+    sigApplyViewToSelected = QtCore.Signal()
     sigLockSlicePerResultChanged = QtCore.Signal(bool)
     sigLockZoomPerResultChanged = QtCore.Signal(bool)
     #: (layer metadata, (min, max)) -- a rendered layer's contrast changed,
@@ -103,6 +105,19 @@ class ReconstructionView(QtWidgets.QFrame):
         naparitools.addNapariGrayclipColormap()
         self.napariViewer = naparitools.EmbeddedNapari(setupSummary=setupSummary)
         self.napariViewer.dims.events.connect(self.dimsChanged)
+        # `dims.events.current_step` is NOT an input-intent event: napari also
+        # emits it when live image layers swap their data or change extent.
+        # Catch real Qt gestures in the embedded napari dimension controls.
+        # QApplication filters remain attached when napari rebuilds a slider
+        # (for example after a result changes its dimensionality).
+        self._qtDimsControls = getattr(
+            getattr(self.napariViewer.window, "_qt_viewer", None), "dims", None
+        )
+        self.userDimsGestureTracking = False
+        app = QtWidgets.QApplication.instance()
+        if app is not None and self._qtDimsControls is not None:
+            app.installEventFilter(self)
+            self.userDimsGestureTracking = True
         naparitools.NapariUpdateLevelsWidget.addToViewer(self.napariViewer)
 
         self.imgLayer = self.napariViewer.add_image(
@@ -152,6 +167,12 @@ class ReconstructionView(QtWidgets.QFrame):
             'When disabled, compatible views share the most recently selected slice '
             'to make comparisons across reconstructions easier.'
         )
+        self.applyViewToSelected = QtWidgets.QPushButton('Apply view to selected')
+        self.applyViewToSelected.setToolTip(
+            'Use the current named view for all selected reconstructions. '
+            'Results without that XY, XZ or YZ plane are skipped.'
+        )
+        self.applyViewToSelected.setEnabled(False)
         self.lockZoomPerResult = QtWidgets.QCheckBox('Lock zoom per result')
         self.lockZoomPerResult.setToolTip(
             'When enabled, each reconstruction/view remembers its own zoom and center. '
@@ -160,10 +181,12 @@ class ReconstructionView(QtWidgets.QFrame):
         )
 
         self.viewLayout.addWidget(self.lockSlicePerResult)
+        self.viewLayout.addWidget(self.applyViewToSelected)
         self.viewLayout.addWidget(self.lockZoomPerResult)
 
         self.chooseViewBox.setLayout(self.viewLayout)
         self.chooseViewGroup.buttonClicked.connect(self.sigViewChanged)
+        self.applyViewToSelected.clicked.connect(self.sigApplyViewToSelected)
         self.lockSlicePerResult.toggled.connect(self.sigLockSlicePerResultChanged)
         self.lockZoomPerResult.toggled.connect(self.sigLockZoomPerResultChanged)
 
@@ -177,6 +200,7 @@ class ReconstructionView(QtWidgets.QFrame):
         # Ctrl-click deselect), and multi-input toolbar actions gate on the
         # selection — so it needs its own signal.
         self.reconList.itemSelectionChanged.connect(self.sigSelectionChanged)
+        self.reconList.itemSelectionChanged.connect(self._updateApplyViewEnabled)
         self.reconList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         removeReconBtn = guitools.BetterPushButton('Remove current', icon=instrumentIcon('trash'))
         removeReconBtn.clicked.connect(self.removeRecon)
@@ -243,6 +267,15 @@ class ReconstructionView(QtWidgets.QFrame):
         napari plugins and the storm display still use) stay.
         """
         self._canvasPane.setVisible(bool(visible))
+        # The named-view and multi-selection actions are still useful with
+        # one window per result. Slice and zoom are already window-local.
+        if visible:
+            self._canvasPane.layout().addWidget(self.chooseViewBox, 0, 1, 1, 2)
+        else:
+            self._reconListPane.layout().insertWidget(0, self.chooseViewBox)
+        self.chooseViewBox.show()
+        self.lockSlicePerResult.setVisible(bool(visible))
+        self.lockZoomPerResult.setVisible(bool(visible))
 
     def setNapariLayerControlsVisible(self, visible: bool) -> None:
         """Show/hide napari's built-in layer controls dock."""
@@ -283,6 +316,41 @@ class ReconstructionView(QtWidgets.QFrame):
     def isReconListPaneCollapsed(self) -> bool:
         sizes = self._reconSplitter.sizes()
         return len(sizes) >= 2 and sizes[1] == 0
+
+    def eventFilter(self, watched, event):
+        """Tell the controller about *actual* napari slider gestures.
+
+        Qt current_step changes alone cannot distinguish a mouse/keyboard
+        action from layer.data-induced dimension resets. Tracking the input
+        also covers Napari's dynamically recreated QtDimSliderWidget sliders
+        without depending on their private names or axis-index map.
+        """
+        if self.userDimsGestureTracking and event.type() in (
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QEvent.MouseButtonDblClick,
+            QtCore.QEvent.MouseButtonRelease,
+            QtCore.QEvent.MouseMove,
+            QtCore.QEvent.Wheel,
+            QtCore.QEvent.KeyPress,
+        ) and isinstance(watched, QtWidgets.QWidget):
+            # A drag may continue long after the mouse-press event's deferred
+            # capture: listen to each button-held move so its final selected
+            # T, not the old press location, remains pinned.
+            if (event.type() == QtCore.QEvent.MouseMove and
+                    not event.buttons()):
+                return super().eventFilter(watched, event)
+            dims = self._qtDimsControls
+            if dims is not None and (watched is dims or dims.isAncestorOf(watched)):
+                widget = watched
+                while widget is not None and widget is not dims:
+                    if isinstance(widget, (
+                        QtWidgets.QAbstractSlider, QtWidgets.QAbstractSpinBox,
+                        QtWidgets.QLineEdit,
+                    )):
+                        self.sigUserDimsInteracted.emit()
+                        break
+                    widget = widget.parentWidget()
+        return super().eventFilter(watched, event)
 
     def dimsChanged(self, event):
         if event.type == 'current_step':
@@ -334,6 +402,25 @@ class ReconstructionView(QtWidgets.QFrame):
                 return True
         return False
 
+    def selectData(self, reconObj) -> bool:
+        """Select the list entry holding ``reconObj`` by object identity."""
+        for i in range(self.reconList.count()):
+            item = self.reconList.item(i)
+            if item.data(1) is reconObj:
+                self.reconList.setCurrentItem(item)
+                return True
+        return False
+
+    def removeData(self, reconObj) -> bool:
+        """Remove one reconstruction by object identity."""
+        for i in range(self.reconList.count()):
+            item = self.reconList.item(i)
+            if item.data(1) is reconObj:
+                self.reconList.takeItem(i)
+                self.sigResultsRemoved.emit()
+                return True
+        return False
+
     def getCurrentItemIndex(self):
         currentItem = self.reconList.currentItem()
         if currentItem is None:
@@ -354,6 +441,9 @@ class ReconstructionView(QtWidgets.QFrame):
         for i in range(self.reconList.count()):
             item = self.reconList.item(i)
             yield item.text(), item.data(1)
+
+    def _updateApplyViewEnabled(self):
+        self.applyViewToSelected.setEnabled(bool(self.reconList.selectedItems()))
 
     def getSelectedItemDatas(self):
         for item in self.reconList.selectedItems():
@@ -608,7 +698,24 @@ class ReconstructionView(QtWidgets.QFrame):
 
         for layer, arr in pairs:
             try:
-                layer.data = arr
+                # The live GUI's provisional raster is updated IN PLACE. If
+                # napari already points at that exact array view, only refresh
+                # pixels: reassigning `layer.data` on every frame needlessly
+                # recomputes dims.current_step and moves the timepoint slider.
+                # Shape AND pointer/strides must match; sharing part of a
+                # buffer is insufficient (it may be another channel/slice).
+                current = layer.data
+                same_view = current is arr or (
+                    isinstance(current, np.ndarray) and
+                    isinstance(arr, np.ndarray) and
+                    current.shape == arr.shape and
+                    current.dtype == arr.dtype and
+                    current.strides == arr.strides and
+                    current.__array_interface__["data"][0] ==
+                        arr.__array_interface__["data"][0]
+                )
+                if not same_view:
+                    layer.data = arr
                 layer.refresh()
             except Exception as exc:
                 self._logger.debug("tryFastLiveUpdate: layer.data swap failed (%s)", exc)

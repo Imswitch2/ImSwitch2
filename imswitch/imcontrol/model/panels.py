@@ -37,9 +37,8 @@ Default placement
     ``imswitch.imcommon.model.dock_placement``; ``view/panel_docks.py``
     applies it.
 
-Adding a panel the registry does not know yet (for example ``Timelapse`` or
-``ScriptRunner`` once they land) takes one ``PanelSpec`` entry here, beside
-its lazy widget/controller and dock-table entries.
+Adding a panel the registry does not know yet takes one ``PanelSpec`` entry
+here, beside its lazy widget/controller and dock-table entries.
 
 Qt-free on purpose: the registry is read by the view, the controller and the
 tests alike.
@@ -223,8 +222,6 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
           stack='acquisition', tabRank=4),
     _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE,
           stack='light'),
-    _spec('SLM', 'SLM', 'Advanced', _S, _HARDWARE,
-          stack='light', layoutOnly=True),
     _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED',
           stack='tools', tabRank=0),
     _spec('EtMonalisa', 'EtMonalisa', 'Advanced', _S, _HARDWARE,
@@ -270,10 +267,6 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
           'Opens its flip mirrors on serial ports when it is built. '
           'Add it to the setup file and restart.',
           stack='tools', size=_SC),
-    _spec('WellPlate', 'Well Plate', 'Other', _S,
-          'Moves every stage to 0 when it closes. '
-          'Add it to the setup file and restart.',
-          stack='stage'),
     _spec('TriggerScopeRaster', 'TriggerScope Raster Scan', 'Other', _S, _HARDWARE,
           stack='acquisition'),
     _spec('TriggerScopePLSR', 'TriggerScope pLS-RESOLFT', 'Other', _S, _HARDWARE,

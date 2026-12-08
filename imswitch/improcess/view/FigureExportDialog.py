@@ -19,6 +19,7 @@ import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.annotations import annotations_of, display_unit
 from imswitch.improcess.model.figure_capture import CaptureError, capture_viewer
 from imswitch.improcess.model.figure_export import (
@@ -289,13 +290,13 @@ class FigureExportDialog(QtWidgets.QDialog):
         layout.addWidget(self.summaryLabel)
 
         buttons = QtWidgets.QHBoxLayout()
-        self.refreshButton = QtWidgets.QPushButton("Refresh")
+        self.refreshButton = QtWidgets.QPushButton("Refresh", icon=instrumentIcon('refresh'))
         self.refreshButton.setToolTip("Read the viewer again (after changing the slice, "
                                       "contrast or layers)")
-        self.exportButton = QtWidgets.QPushButton("Export…")
+        self.exportButton = QtWidgets.QPushButton("Export…", icon=instrumentIcon('export'))
         self.exportButton.setToolTip("Choose a file and write the figure")
         self.exportButton.setDefault(True)
-        closeButton = QtWidgets.QPushButton("Close")
+        closeButton = QtWidgets.QPushButton("Close", icon=instrumentIcon('cancel'))
         closeButton.clicked.connect(self.close)
         buttons.addWidget(self.refreshButton)
         buttons.addStretch(1)

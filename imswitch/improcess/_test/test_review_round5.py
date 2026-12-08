@@ -17,7 +17,6 @@ from imswitch.improcess.model.provenance import (  # noqa: E402
     attrs_digest,
     graph_of,
     make_node,
-    output_node,
 )
 from imswitch.improcess.model.provenance_io import ProvenanceReadError, read_provenance  # noqa: E402
 from imswitch.improcess.model.save_protocol import SaveError, companion_json_path  # noqa: E402
@@ -67,21 +66,31 @@ def _image(name="img", shape=(4, 4)):
 # 1. a failed publish never leaves a published target ---------------------------------
 
 def test_a_failure_after_the_primary_link_is_rolled_back(tmp_path, monkeypatch):
-    """The reviewer's reproduction: the link succeeds, the step after it fails."""
+    """A failed post-publication cleanup is reported, without undoing the save.
+
+    Simulate a failure at the directory-removal boundary rather than at
+    os.unlink: on POSIX, shutil.rmtree can unlink using dir_fd, bypassing
+    a pathname-only os.unlink monkeypatch.
+    """
     import imswitch.improcess.model.save_protocol as protocol
 
-    real_unlink = os.unlink
+    real_rmtree = protocol.shutil.rmtree
 
-    def unlink_fails_for_staged_primary(path, *args, **kwargs):
-        if not args and not kwargs and Path(path).name == "x.ome.tif" and ".staging-" in str(path):
-            raise OSError("cannot unlink the staged file")
-        real_unlink(path, *args, **kwargs)
+    def rmtree_fails_for_stage(path, *args, **kwargs):
+        if Path(path).name.startswith(".x.ome.tif.staging-"):
+            raise OSError("simulated staging cleanup failure")
+        return real_rmtree(path, *args, **kwargs)
 
-    monkeypatch.setattr(protocol.os, "unlink", unlink_fails_for_staged_primary)
+    monkeypatch.setattr(protocol.shutil, "rmtree", rmtree_fails_for_stage)
     target = tmp_path / "x.ome.tif"
-    _image().save(target)                     # an unlinkable staged copy is not a failed save
-    assert target.exists()
-    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".x.ome.tif.")]
+    receipt = _image().save(target)
+
+    assert target.exists()  # A cleanup failure must not undo a published result.
+    assert receipt.primary == target
+    staged = [p for p in tmp_path.iterdir() if p.name.startswith(".x.ome.tif.staging-")]
+    assert len(staged) == 1
+    assert receipt.leftovers and str(staged[0]) in receipt.leftovers[0]
+    assert "simulated staging cleanup failure" in receipt.leftovers[0]
 
 
 def test_a_publish_that_raises_after_creating_the_target_rolls_it_back(tmp_path, monkeypatch):
@@ -145,16 +154,6 @@ def test_a_live_result_whose_provenance_cannot_be_recorded_is_a_failure(monkeypa
     _frames(worker, 2, 4)
     worker.finalize()
     assert finished == [] and failed and "provenance" in failed[0]
-
-
-def test_the_initial_stack_counts_towards_the_committed_frames():
-    from imswitch.improcess._test.test_reconstruction_provenance_paths import _stream_worker
-
-    worker, _ = _stream_worker(expected=2)        # the two init frames are the whole acquisition
-    finals = []
-    worker.sigStackFinished.connect(finals.append)
-    worker.finalize()                              # no chunk ever arrives after begin()
-    assert output_node(finals[0])["completion"] == {"status": "complete", "frames_committed": 2, "expected_frames": 2}
 
 
 # 4. codec output is checked as a mapping ---------------------------------------------

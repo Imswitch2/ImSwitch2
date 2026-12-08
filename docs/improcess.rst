@@ -687,8 +687,7 @@ selection.
 * *Interacting/measuring tools* (ROI Manager, ROI stats, Profile) operate on
   the *active napari layer* and display their measurements in place; they do
   not create results.  All of them resolve their source layer through the
-  shared ``imswitch.imcommon.algorithms.layer_selection`` helper (also
-  importable as ``imswitch.improcess.layer_selection``), so what counts as an
+  shared ``imswitch.imcommon.algorithms.layer_selection`` helper, so what counts as an
   image source cannot drift between tools.  They also re-measure when the
   selected result changes: the ROI stays where it is and the numbers follow
   the result now under it, rather than lingering from the previous one.
@@ -2068,7 +2067,8 @@ numeric array (boolean, integer or float) or the result of ``make_result`` /
   ``out = data[::2]``), is copied, so a new result never shares its pixels
   with an existing one.
 
-A single number is not an array: ``print()`` it, or output ``np.array([value])``.
+A NumPy scalar or 0-d array is refused as "a single number": output it with
+``make_value`` (below), or as a plain Python ``int``/``float``.
 An empty array is refused too, naming the port and its shape: it nearly always
 means a selection picked nothing, such as the wrong axis or a stack shorter than
 the code assumed.
@@ -2081,8 +2081,9 @@ Things to know
   100 into 65436, with no error.  Convert first (``data.astype(np.float32)``);
   every shipped recipe does.
 * **Every run starts fresh.**  Names one run sets are not there in the next, and
-  the code is the whole record of what was done.  (The console is the
-  opposite: its namespace persists.)
+  the code is the whole record of what was done; only ``state`` (below) can
+  carry something over.  (The console is the opposite: its namespace
+  persists.)
 * **Axis names.**  ``axes`` lists them in the order of ``data``.  A recording
   that does not name its axes reads as ``Frame, Y, X``, so ``axis("Z")`` on it
   raises an error that lists the names; ``print(axes)`` once, or use the index.
@@ -2130,6 +2131,32 @@ the kind FRC makes:
 The sampling is even, by construction: ``x`` is the index times one scale.  A
 measurement against an irregular axis (stage positions, say) is a table, not a
 curve.
+
+Numbers, points and events out; state between runs
+---------------------------------------------------
+
+A smart pipeline is made of small things a script computes -- a focus score,
+"was something detected", where -- and the step can output them as results of
+the kinds ``points``, ``value`` and ``event``:
+
+* ``make_points(coordinates, frame="unknown", frame_index=None, **properties)``
+  makes a points result, ``make_value(x, unit="")`` a value and
+  ``make_event(fired, **payload)`` an event.  A port set to one of them is
+  passed on as it is, named after the port (``"<input> (<port>)"``) unless the
+  code gave ``name=``.  A plain Python ``int``/``float`` on a port is a value
+  result, a ``bool`` an event; an unwrapped one-dimensional array is still a
+  curve.  A result of any other kind set on a port (``out = results[0]``) is
+  refused: the code outputs arrays or what ``make_*`` made, never an input.
+* The ports line (and the step's *Output ports* field, the same text) may
+  declare a kind per port: ``# ports: spots:points, score:value``.  The run
+  checks each port's result against its declared kind; the step promises a
+  kind to the workflow editor only when every port declares the same one.
+* ``state`` is a dict the code sees, the same object across runs of the same
+  step in one editor session.  It is dropped when the step's own parameters or
+  what feeds it change, when the step leaves the document and when the session
+  closes; it follows a rename and survives *Re-run from here*.  A headless or
+  batch run starts from ``{}``.  ``state`` is not a parameter and is not
+  recorded in the provenance.
 
 Errors and printed output
 -------------------------

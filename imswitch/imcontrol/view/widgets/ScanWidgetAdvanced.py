@@ -25,7 +25,7 @@ AXIS_ORDER_TOOLTIP = (
 
 class ScanWidgetAdvanced(SuperScanWidget):
     """
-    PointScan-like widget with:
+    Point-scan widget with:
       - line-step checkbox matrix (per device, per linestep)
       - optional advanced intra-pixel pulses per (device, linestep)
       - TTL graph (line plot for now)
@@ -43,7 +43,7 @@ class ScanWidgetAdvanced(SuperScanWidget):
 
         # --- Scan timing params ---
         self.seqTimePar = QtWidgets.QLineEdit("0.02")  # ms
-        self.phaseDelayPar = QtWidgets.QLineEdit("0")  # µs (see ScanWidgetPointScan)
+        self.phaseDelayPar = QtWidgets.QLineEdit("0")  # µs
         # No D3 field: the pause before a slice is the slice positioner's
         # declared settleTimeS (GalvoScanDesigner.slice_pause_us).
 

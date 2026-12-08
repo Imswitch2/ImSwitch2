@@ -134,7 +134,7 @@ def _galvo_setup(detectors_json):
                 for index, axis in enumerate(('X', 'Y', 'Z'))
             },
             'scan': {
-                'scanWidgetType': 'PointScan',
+                'scanWidgetType': 'Advanced',
                 'scanDesigner': 'GalvoScanDesigner',
                 'scanDesignerParams': {},
                 'TTLCycleDesigner': 'AdvancedScanTTLCycleDesigner',
@@ -481,10 +481,16 @@ def test_single_file_lapse_writes_one_group_per_partition_that_resolves_back(qt_
             )
             assert _wait_for(lambda: len(ended) == index + 1, timeout=3.0)
             recording.endRecording(emitSignal=False, wait=True)
+            # Even a successfully finalized individual scanN must not expose
+            # a shared HDF5 lapse before the run-level terminal.
+            assert not (tmp_path / 'lapse_Camera.hdf5').exists()
+            assert (tmp_path / 'lapse_Camera.hdf5.partial').exists()
     finally:
         recording.endRecording(emitSignal=False, wait=True)
         nidaq.finalize()
 
+    # The production RecordingController performs this at recordingCycleEnded.
+    recording.publishPendingHdf5Lapse()
     path = tmp_path / 'lapse_Camera.hdf5'
     assert path.exists()
     assert not (tmp_path / 'lapse_Camera_1.hdf5').exists(), 'lapse items must share one file'
@@ -496,6 +502,7 @@ def test_single_file_lapse_writes_one_group_per_partition_that_resolves_back(qt_
     # looked only at the container root, where a lapse recording has no
     # datasets, and reported every one of these files as empty.
     assert DataObj.getDatasetNames(str(path)) == ['scan0/Camera', 'scan1/Camera']
+    resolved_layouts = []
     with h5py.File(path, 'r') as h5file:
         assert sorted(h5file.keys()) == ['scan0', 'scan1']
         for index in range(total):
@@ -516,12 +523,19 @@ def test_single_file_lapse_writes_one_group_per_partition_that_resolves_back(qt_
                 ),
             )
             assert replace(resolved.layout, partitions=()) == base
+            resolved_layouts.append(resolved.layout)
 
-            opened = DataObj(
-                str(path), f'scan{index}/Camera', path=str(path)
-            ).acquisition_layout
+    # DataObj opens raw HDF5 in SWMR mode. Close the plain h5py inspection
+    # handle before using that reader: h5py cannot mix the two access modes
+    # on one file in the same process.
+    for index, expected_layout in enumerate(resolved_layouts):
+        source = DataObj(str(path), f'scan{index}/Camera', path=str(path))
+        try:
+            opened = source.acquisition_layout
             assert opened.is_authoritative
-            assert opened.layout == resolved.layout
+            assert opened.layout == expected_layout
+        finally:
+            source.checkAndUnloadData()
 
 
 def test_a_disk_and_ram_lapse_keeps_every_timepoint(qt_app, tmp_path):
@@ -685,6 +699,54 @@ def test_an_aborted_lapse_timepoint_leaves_no_unfinished_group_behind(tmp_path):
         assert h5file['scan2/Camera/data'].shape == (2, 4, 4)
 
 
+def test_aborting_one_zarr_lapse_timepoint_keeps_the_ones_already_recorded(tmp_path):
+    """The Zarr twin of the HDF5 case above.
+
+    A later timepoint of a single-file lapse reopens the store the earlier
+    timepoints were written into. The Zarr abort path removed every store it
+    had opened, so an abort -- or any writer failure -- at timepoint k deleted
+    timepoints 0..k-1. Only what this session added may go: its own ``scan{N}``
+    group, and a store it created itself.
+    """
+    import zarr
+
+    from imswitch.imcontrol.model.managers.RecordingManager import ZarrStorer
+
+    camera = SimpleNamespace(dtype=np.dtype(np.uint16), pixelSizeUm=[1.0, 1.0, 1.0])
+    detectors = _ManualDetectorsManager({'Camera': camera, 'Other': camera})
+    lapse = tmp_path / 'lapse_Camera.zarr'
+    fresh = tmp_path / 'lapse_Other.zarr'
+    recorded = np.arange(2 * 4 * 4, dtype=np.uint16).reshape(2, 4, 4)
+
+    first = ZarrStorer(str(tmp_path / 'lapse'), detectors)
+    first.openStream(
+        {'Camera': str(lapse)}, ['Camera'], {'Camera': (4, 4)}, {'Camera': {}},
+        singleMultiDetectorFile=False, singleLapseFile=True, saveMode=SaveMode.Disk,
+    )
+    first.writeFrames('Camera', recorded)
+    first.finalizeStream({'Camera': 2}, {'Camera': str(lapse)}, None, SaveMode.Disk)
+
+    dests = {'Camera': str(lapse), 'Other': str(fresh)}
+    second = ZarrStorer(str(tmp_path / 'lapse'), detectors)
+    second.openStream(
+        dests, ['Camera', 'Other'], {'Camera': (4, 4), 'Other': (4, 4)},
+        {'Camera': {}, 'Other': {}},
+        singleMultiDetectorFile=False, singleLapseFile=True, saveMode=SaveMode.Disk,
+    )
+    second.writeFrames('Camera', recorded + 1)
+    second.writeFrames('Other', recorded)
+    assert 'scan1' in zarr.open_group(str(lapse), mode='r')
+
+    second.abortStream(dests, dests, SaveMode.Disk)
+
+    assert lapse.is_dir(), 'an abort destroyed earlier timepoints'
+    kept = zarr.open_group(str(lapse), mode='r')
+    np.testing.assert_array_equal(kept['scan0/Camera/data'][:], recorded)
+    assert 'scan1' not in kept, 'this session\'s partial timepoint should go'
+    assert DataObj.getDatasetNames(str(lapse)) == ['scan0/Camera']
+    assert not fresh.exists(), 'this session\'s own partial store should go'
+
+
 def _record_single_file_lapse(recording, nidaq, controller, base, tmp_path, total):
     """One complete single-file scan lapse into ``tmp_path/'lapse'``."""
     ended = []
@@ -721,6 +783,7 @@ def _record_single_file_lapse(recording, nidaq, controller, base, tmp_path, tota
         assert _wait_for(lambda: len(ended) == index + 1, timeout=3.0)
         recording.endRecording(emitSignal=False, wait=True)
     recording.sigRecordingEndedDetailed.disconnect(connection)
+    recording.publishPendingHdf5Lapse()
 
 
 def test_a_second_lapse_run_does_not_append_to_the_first_ones_file(qt_app, tmp_path):

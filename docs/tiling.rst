@@ -579,7 +579,6 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
 ``saveTargets(path)`` / ``loadTargets(path)``
     The same JSON file the widget's ``Save…`` and ``Load…`` use.
 
-
 Spots per tile
 --------------
 

@@ -24,7 +24,7 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
     ChunkConsumerOverflowError,
     ChunkKind,
 )
-from imswitch.imcontrol.model.state_contracts import ComponentStateApplyMode
+from imswitch.imcommon.model.state_contracts import ComponentStateApplyMode
 from imswitch.imcontrol.view.widgets.LiveReconWidget import (
     DISPLAY_PANEL,
     DISPLAY_VIEWER,

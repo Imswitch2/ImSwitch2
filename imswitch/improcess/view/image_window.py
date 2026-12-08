@@ -72,6 +72,9 @@ from imswitch.improcess.model.contrast import (
     safe_display_levels,
 )
 from imswitch.improcess.model.result import result_kind
+from imswitch.improcess.model.view_geometry import (
+    display_layer_order, transpose_display_layers, view_modes_for_result,
+)
 from imswitch.improcess.view.icons import improcessIcon
 
 #: How much of the view's width the scale bar may span. A fifth reads as a
@@ -479,6 +482,7 @@ class ImageWindow(QtWidgets.QWidget):
     sigClosed = QtCore.Signal()
     # ResultDisplay signals
     sigAxisStepChanged = QtCore.Signal(tuple)
+    sigUserAxisChanged = QtCore.Signal(int, int)
     sigViewChanged = QtCore.Signal()
     sigImageLevelsChanged = QtCore.Signal(object, object)
     #: The layers were rebuilt or their pixels swapped (a new result, a live
@@ -513,6 +517,8 @@ class ImageWindow(QtWidgets.QWidget):
         self._index: list[int] = []
         self._sliders: list[tuple[QtWidgets.QSlider, QtWidgets.QSpinBox]] = []
         self._view_modes: list = []
+        self._layer_orders = []
+        self._restoring_index = False
         self._closing_for_good = False
         self._cursor_text = ""
         self._active_id: str | None = None
@@ -581,9 +587,12 @@ class ImageWindow(QtWidgets.QWidget):
 
     def setResult(self, result) -> None:
         """Show another result in this window (a refined or replaced list entry)."""
+        mode = self.getViewName()
+        indices = dict(zip(self.axis_labels, self.current_index()))
         self._result = result
         self.setWindowTitle(str(getattr(result, "name", "") or "Result"))
-        self._loadResult()
+        self._loadResult(selectedName=mode)
+        self._restoreIndices(indices)
 
     def activate(self) -> None:
         """Raise this window and make it the active one."""
@@ -609,6 +618,9 @@ class ImageWindow(QtWidgets.QWidget):
     def dispose(self) -> None:
         """Really close (the result left the list, or ImProcess is closing)."""
         self._closing_for_good = True
+        # Drop arrays before a Session controller closes their file handles.
+        self._clearLayers()
+        self._result = None
         self.close()
         self.deleteLater()
 
@@ -623,11 +635,12 @@ class ImageWindow(QtWidgets.QWidget):
             for item in overlay.items:
                 self._vb.removeItem(item)
         self._layers = []
+        self._layer_orders = []
         self._overlays = []
         self._notes = []
         self._active_id = None
 
-    def _loadResult(self) -> None:
+    def _loadResult(self, selectedName=None) -> None:
         """Build the layers from the result, the way the napari path would."""
         result = self._result
         specs = []
@@ -636,16 +649,30 @@ class ImageWindow(QtWidgets.QWidget):
         if specs:
             if hasattr(result, "applyDisplayLayerSettings"):
                 specs = result.applyDisplayLayerSettings(specs)
-            self._setViewModesQuietly(None)
+            # Raster-only display layers (e.g. MoNaLISA signal/background)
+            # share the parent result's semantic view modes. Do not rotate
+            # coordinate overlays or RGB layers as though they were volumes.
+            can_reorient = all(str(spec.kind or "image") in ("image", "labels")
+                               and not spec.rgb for spec in specs)
+            modes = view_modes_for_result(result) if can_reorient else []
+            self._setViewModesQuietly(modes, selectedName)
+            mode = self._currentMode()
+            orders = []
+            if mode is not None:
+                orders = [display_layer_order(result, list(spec.axis_labels), mode,
+                                              kind=spec.kind) for spec in specs]
+                specs, _ = transpose_display_layers(result, specs, mode,
+                                                     transpose_data=PermutedArray)
             self.setDisplayLayers(specs)
+            self._layer_orders = orders
             return
-        if result_kind(result) in ("curve", "table", "localization"):
+        if result_kind(result) in ("curve", "table", "localization", "points", "value", "event"):
             self._clearLayers()
             self._notes.append(f"{result_kind(result)} results have no image to show in a window")
             self._rebuildSliders()
             self._refreshStatus()
             return
-        self._setViewModesQuietly(list(getattr(result, "view_modes", None) or []))
+        self._setViewModesQuietly(view_modes_for_result(result), selectedName)
         self._loadPlainResult()
 
     def _loadPlainResult(self) -> None:
@@ -856,6 +883,8 @@ class ImageWindow(QtWidgets.QWidget):
         self._index[axis] = int(value)
         self._refreshPlanes()
         self.sigAxisStepChanged.emit(tuple(self._index))
+        if not self._restoring_index:
+            self.sigUserAxisChanged.emit(axis, int(value))
         self._refreshStatus()
 
     def _read_plane(self, layer: _Layer) -> np.ndarray:
@@ -904,9 +933,17 @@ class ImageWindow(QtWidgets.QWidget):
     def set_current_index(self, index) -> None:
         """Move the sliders to ``index`` (as :meth:`current_index` returns; ``None`` and
         missing entries leave their axis alone; values are clamped to the axis)."""
-        for k, (slider, _spin) in enumerate(self._sliders):
-            if k < len(index) and index[k] is not None:
-                slider.setValue(max(slider.minimum(), min(int(index[k]), slider.maximum())))
+        previous = self._restoring_index
+        self._restoring_index = True
+        try:
+            for k, (slider, _spin) in enumerate(self._sliders):
+                if k < len(index) and index[k] is not None:
+                    slider.setValue(max(slider.minimum(), min(int(index[k]), slider.maximum())))
+        finally:
+            self._restoring_index = previous
+
+    def _restoreIndices(self, indices) -> None:
+        self.set_current_index([indices.get(label) for label in self.axis_labels])
 
     @property
     def axis_labels(self) -> list[str]:
@@ -1246,7 +1283,7 @@ class ImageWindow(QtWidgets.QWidget):
         self._refreshStatus()
         self.sigContentChanged.emit()
 
-    def tryFastLiveUpdate(self, result, transposeOrder) -> bool:
+    def tryFastLiveUpdate(self, result, transposeOrder, *, display_only=False) -> bool:
         """Swap the pixels of an unchanged layer structure; False (untouched) otherwise."""
         try:
             if self._overlays:
@@ -1254,6 +1291,9 @@ class ImageWindow(QtWidgets.QWidget):
             arrays = list(result.display_layer_data()) if hasattr(result, "display_layer_data") else []
             if not arrays:
                 arrays = [result.data]
+            if self._layer_orders and len(arrays) == len(self._layer_orders):
+                arrays = [PermutedArray(array, order) if tuple(order) != tuple(range(len(order)))
+                          else array for array, order in zip(arrays, self._layer_orders)]
             if len(arrays) != len(self._layers):
                 return False
             if any(_shape_of(a) != _shape_of(layer.data) for a, layer in zip(arrays, self._layers)):
@@ -1263,7 +1303,8 @@ class ImageWindow(QtWidgets.QWidget):
             return False
         for array, layer in zip(arrays, self._layers):
             layer.data = array
-        self._result = result
+        if not display_only:
+            self._result = result
         self._refreshPlanes()
         self.sigContentChanged.emit()
         return True
@@ -1289,10 +1330,21 @@ class ImageWindow(QtWidgets.QWidget):
         mode = self._currentMode()
         return mode.name if mode is not None else "standard"
 
+    def setNamedView(self, name: str) -> None:
+        """Apply a semantic view without activating or raising the window."""
+        names = [mode.name for mode in self._view_modes]
+        if name not in names or name == self.getViewName():
+            return
+        indices = dict(zip(self.axis_labels, self.current_index()))
+        self._loadResult(selectedName=name)
+        self._restoreIndices(indices)
+
     def _onModeChanged(self, _row: int) -> None:
         if not self._view_modes:
             return
-        self._loadPlainResult()
+        indices = dict(zip(self.axis_labels, self.current_index()))
+        self._loadResult(selectedName=self.getViewName())
+        self._restoreIndices(indices)
         self.sigViewChanged.emit()
 
     # ------------------------------------------------------------------

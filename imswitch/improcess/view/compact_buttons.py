@@ -10,12 +10,26 @@ from __future__ import annotations
 
 from qtpy import QtCore, QtGui, QtWidgets
 
-from imswitch.improcess.view.icons import namedIcon
+from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.improcess.view.icons import improcessIcon, namedIcon
 
 #: Side of the square an icon-only button occupies, in pixels.
 ICON_BUTTON_SIZE = 28
 #: Side of the icon drawn inside that square, in pixels.
 ICON_SIZE = 18
+
+
+def _icon(name: str, owner=None):
+    """The icon called ``name``: a Midnight Porcelain symbol when the
+    application ships one under that name (``"play"``, ``"overlay-curves"``),
+    else a qtawesome name (``"mdi6.content-copy"``)."""
+    if "." not in name:
+        for candidate in (f"improcess/{name}", name):
+            symbol = instrumentIcon(candidate)
+            if not symbol.isNull():
+                return symbol
+        return improcessIcon(name, owner)
+    return namedIcon(name, owner=owner)
 
 
 def iconButton(
@@ -28,8 +42,9 @@ def iconButton(
 ) -> QtWidgets.QToolButton:
     """An icon-only tool button.
 
-    ``icon_name`` is a qtawesome name (``"mdi6.content-copy"``) or a ready
-    icon (``instrumentIcon("refresh")``, ``improcessIcon(...)``). ``text`` is
+    ``icon_name`` is a symbol name (``"overlay-curves"``), a qtawesome name
+    (``"mdi6.content-copy"``) or a ready icon (``instrumentIcon("refresh")``,
+    ``improcessIcon(...)``). ``text`` is
     what the button does, in words: it stays the button's ``text()`` and its
     accessible name though only the icon is drawn. ``tooltip`` defaults to it.
     """
@@ -37,7 +52,7 @@ def iconButton(
     if isinstance(icon_name, QtGui.QIcon):
         button.setIcon(icon_name)
     else:
-        button.setIcon(namedIcon(icon_name, owner=owner))
+        button.setIcon(_icon(icon_name, owner))
     button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
     button.setText(text)
     button.setToolTip(tooltip or text)

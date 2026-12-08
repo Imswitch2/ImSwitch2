@@ -23,8 +23,8 @@ mainview = importlib.import_module('imswitch.improcess.view.ImProcessMainView')
 
 VIEWER = 'Reconstruction'
 #: What a standalone ImProcess opens with (ImProcessMainView's defaults).
-DEFAULT_OPEN = ['Parameters', 'Actions', 'Current data', 'Multidata management',
-                'Directory watcher', 'Results', 'Log']
+DEFAULT_OPEN = ['Parameters', 'Data', 'Current data', 'Directory watcher',
+                'Results', 'Log']
 
 
 def _structure(node):
@@ -70,8 +70,8 @@ def test_the_default_arrangement(area):
     _open(area, docks, DEFAULT_OPEN)
 
     assert _structure(area.saveState()['main']) == ('horizontal', [
-        ('vertical', ['Parameters', 'Actions',
-                      ('tab', ['Current data', 'Multidata management', 'Directory watcher'])]),
+        ('vertical', ['Parameters', 'Data',
+                      ('tab', ['Current data', 'Directory watcher'])]),
         ('vertical', [VIEWER, 'Results', 'Log']),
     ])
     assert docks['Current data'].container().stack.currentWidget() is docks['Current data']
@@ -142,6 +142,9 @@ def test_the_default_sizes_fit_a_1920_wide_window():
     assert viewer[0] + 2 * side <= 1920
     assert viewer[0] > side, 'the viewer stays the largest area'
     assert mainview._dockSize('Results')[1] < viewer[1]
-    assert mainview._dockSize('Actions')[1] < mainview._dockSize('Parameters')[1]
+    assert mainview._dockSize('Data')[0] == side
+    assert panel_placement.placementFor('Data').zone is DockZone.LEFT
+    assert 'Actions' not in panel_placement.PANELS
+    assert 'Multidata management' not in panel_placement.PANELS
     assert SizeClass.FORM in mainview._STACK_HEIGHT
     assert panel_placement.placementFor(VIEWER).zone is DockZone.CENTRE

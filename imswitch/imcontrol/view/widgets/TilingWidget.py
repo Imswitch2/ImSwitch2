@@ -869,14 +869,14 @@ class TilingWidget(Widget):
         outer.addWidget(self.targetsTable)
 
         buttons = QtWidgets.QHBoxLayout()
-        self.goToTargetButton = guitools.BetterPushButton('Go to')
+        self.goToTargetButton = guitools.BetterPushButton('Go to', icon=instrumentIcon('crosshair'))
         self.goToTargetButton.setToolTip(
             'Drive the stage to the selected target.'
         )
-        self.removeTargetButton = guitools.BetterPushButton('Remove')
-        self.clearTargetsButton = guitools.BetterPushButton('Clear')
-        self.saveTargetsButton = guitools.BetterPushButton('Save…')
-        self.loadTargetsButton = guitools.BetterPushButton('Load…')
+        self.removeTargetButton = guitools.BetterPushButton('Remove', icon=instrumentIcon('remove'))
+        self.clearTargetsButton = guitools.BetterPushButton('Clear', icon=instrumentIcon('clear'))
+        self.saveTargetsButton = guitools.BetterPushButton('Save…', icon=instrumentIcon('save'))
+        self.loadTargetsButton = guitools.BetterPushButton('Load…', icon=instrumentIcon('open-folder'))
         self.saveTargetsButton.setToolTip(
             'Write the list to a JSON file a script or a later session can\n'
             'load again.'

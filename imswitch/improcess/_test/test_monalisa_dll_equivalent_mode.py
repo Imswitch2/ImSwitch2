@@ -16,11 +16,13 @@ from imswitch.improcess.reconstructors.monalisa.spot_settings import fwhm_to_sig
 def test_modes_and_retained_science():
     assert PRESETS == (PRESET_FAST, PRESET_FULL, PRESET_DLL)
     params = default_params()
+    assert params["output_signal"] == "integrated"
     params.update(estimator="joint", spot_fwhm=235., cell_offsets=True,
                   localization_mode="Manual", orientation_mode="Manual")
     full = apply_preset(params, PRESET_FULL)
     full.update(reassignment="fixed", shift_factor=.41, sharpen=True)
     dll = apply_preset(full, PRESET_DLL)
+    assert dll["output_signal"] == "integrated"
     assert dll["preset"] == PRESET_DLL
     assert dll["gaussian_mode"] == PRESET_FULL
     assert dll["gaussian_estimator"] == "joint"
@@ -72,8 +74,18 @@ def test_operator_equals_reference_kernel_with_reordered_foci():
             [220/(2.355*77),9999/(2.355*77)], (3,3))
     rows=np.rint((y-4.7)/10).astype(int)
     cols=np.rint((x-5.2)/10).astype(int)
-    np.testing.assert_allclose(actual.amplitude, ref[0,:,rows,cols].T,rtol=1e-6,atol=1e-6)
-    np.testing.assert_allclose(actual.background, ref[1,:,rows,cols].T,rtol=1e-6,atol=1e-4)
+    # Only the standalone DLL reference keeps integrated coefficients.
+    # The production operator returns peak units for EVERY Gaussian basis.
+    np.testing.assert_allclose(
+        actual.amplitude,
+        ref[0,:,rows,cols].T / (2*np.pi*op.sigmas_px[0]**2),
+        rtol=1e-6, atol=1e-6,
+    )
+    np.testing.assert_allclose(
+        actual.background,
+        ref[1,:,rows,cols].T / (2*np.pi*op.sigmas_px[1]**2),
+        rtol=1e-6, atol=1e-5,
+    )
 
 
 def test_rejects_rotated_or_hexagonal_lattice():
@@ -108,4 +120,4 @@ def test_modern_scan_pipeline_executes_dll_extraction_and_common_placement():
     )
     assert np.isfinite(result.amplitude.image).any()
     assert result.geometry.diagnostics["estimator"] == "dll_python"
-    assert "integrated Gaussian" in result.geometry.diagnostics["dll_equivalent_model"]
+    assert "peak amplitude" in result.geometry.diagnostics["dll_equivalent_model"]

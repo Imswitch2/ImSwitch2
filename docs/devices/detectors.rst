@@ -264,10 +264,14 @@ is the only camera this manager can construct.
 `AVManager.py <https://github.com/Imswitch2/ImSwitch2/blob/main/imswitch/imcontrol/model/managers/detectors/AVManager.py>`_
 
 
+.. _hamamatsu-manager:
+
 HamamatsuManager
 ================
 
-Hamamatsu sCMOS cameras driven through the DCAM API.
+Hamamatsu sCMOS cameras driven through the DCAM API.  The Settings widget
+gets an **Advanced** tab with editable DCAM properties, described under
+:ref:`Advanced Properties tab <advanced-properties-tab>`.
 
 **Setup JSON**
 
@@ -840,9 +844,8 @@ not closed within a grace period after scan-done is read as it stands,
 with ``frame_closed_by_card: false`` in the metadata and a warning naming
 the likely cause (a missing marker, or the frame edge arriving after
 pixel 0); tutorial 08 checks this. Scans with more than one linestep are
-refused until the TTL designer emits one line edge per linestep (ROADMAP
-M9): the clock carries only ``Ny`` edges today, so the markers would stop
-after the first step.
+refused until the FLIM image has a line-step axis: the line clock already
+fires once per line step, so each step would be taken as an image line.
 
 **Lifetime fitting**
 

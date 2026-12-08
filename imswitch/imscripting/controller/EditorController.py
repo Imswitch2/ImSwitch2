@@ -2,7 +2,7 @@ import os
 
 from imswitch.imcommon.model import dirtools
 from imswitch.imscripting.model import (
-    ScriptExecutor, ScriptStore, ScriptEntry, ScriptRunResult, ScriptRunStatus, cellAt,
+    ScriptExecutor, ScriptRunResult, ScriptRunStatus, ScriptStore, ScriptEntry, cellAt,
 )
 from imswitch.imscripting.model.acquisition_script import acquisitionScript
 from imswitch.imscripting.model.ScriptStore import editorText

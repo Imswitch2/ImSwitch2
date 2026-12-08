@@ -93,7 +93,6 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
         self._commChannel.sigMemorySnapAvailable.connect(self.memorySnapAvailable)
         self._commChannel.sigUpsertStaticLayer.connect(self.upsertStaticLayer)
         self._commChannel.sigRemoveStaticLayer.connect(self.removeStaticLayer)
-        self._commChannel.sigSetExposure.connect(lambda t: self.setExposure(t))
         if hasattr(self._commChannel, 'sigResultLayersUpdated'):
             self._commChannel.sigResultLayersUpdated.connect(self.resultLayersUpdated)
             self._commChannel.sigResultLayersRemoved.connect(self.resultLayersRemoved)
@@ -607,11 +606,6 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             return
         if isNew and self._shouldResetView:
             self.adjustFrame(image.shape, instantResetView=True)
-
-    def setExposure(self, exp):
-        detectorName = self._master.detectorsManager.getAllDeviceNames()[0]
-        self.__logger.debug(f"Change exposure of {detectorName}, to {str(exp)}")
-        #self._master.detectorsManager[detectorName].setParameter('Readout time', exp)
 
     def setVisibleLayers(self, detectorNames):
         self._widget.setVisibleLayers(detectorNames)

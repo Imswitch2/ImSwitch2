@@ -82,15 +82,13 @@ def test_each_scan_source_declares_its_boundary():
     from imswitch.imcontrol.controller.controllers import resolve_controller
 
     (LightSheetMulticolorController, ScanControllerAdvanced, ScanControllerBase,
-     ScanControllerMoNaLISA, ScanControllerPointScan, ScanControllerSimpleMoNaLISA,
-     ScanControllerSimplePointScan, TriggerScopeRasterController,
+     ScanControllerSimpleMoNaLISA, ScanControllerSimplePointScan,
+     TriggerScopeRasterController,
      TriggerScopeScanController) = (resolve_controller(name) for name in (
         'LightSheetMulticolorController', 'ScanControllerAdvanced', 'ScanControllerBase',
-        'ScanControllerMoNaLISA', 'ScanControllerPointScan', 'ScanControllerSimpleMoNaLISA',
-        'ScanControllerSimplePointScan', 'TriggerScopeRasterController',
-        'TriggerScopeScanController'))
+        'ScanControllerSimpleMoNaLISA', 'ScanControllerSimplePointScan',
+        'TriggerScopeRasterController', 'TriggerScopeScanController'))
     for source in (ScanControllerExpert, ScanControllerAdvanced, ScanControllerBase,
-                   ScanControllerMoNaLISA, ScanControllerPointScan,
                    ScanControllerSimpleMoNaLISA, ScanControllerSimplePointScan):
         assert issubclass(source, SuperScanController)
         assert source.beadRecBoundary == 'built', source

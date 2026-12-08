@@ -211,3 +211,38 @@ def test_the_pooled_histogram_stays_bounded(make, monkeypatch):
     assert controller._pooledSeen == 30 * 256
     # Half the values seen were near 1 ns, half near 3 ns: so is the sample.
     assert 0.35 < np.mean(pool < 2.0) < 0.65
+
+
+def test_apply_and_keep_patches_only_the_timetagger_section_of_the_file(make, qtbot, monkeypatch, tmp_path):
+    """The real saveSetupInfo: a key the Config Studio saved meanwhile, and
+    another section, are not overwritten by the in-memory setup."""
+    import json
+    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.model.Options import Options
+    monkeypatch.setattr(_F, 'find_trigger_level', _fast_find)
+    path = tmp_path / 'rig.json'
+    path.write_text(json.dumps({
+        'timeTagger': {'simulation': True, 'photonsChannel': -1, 'laserSyncChannel': 2,
+                       'photonsTriggerV': -0.25},
+        'lasers': {'488': {'managerName': 'MockLaserManager', 'valueRangeMin': 0,
+                           'valueRangeMax': 100, 'wavelength': 488}},
+    }, indent=4), encoding='utf-8')
+    options = Options(setupFileName='rig.json', setupFolder=str(tmp_path))
+    monkeypatch.setattr(configfiletools, 'loadOptions', lambda: (options, False))
+    rig = make(_card(TimeTaggerInfo(simulation=True, photonsChannel=-1, laserSyncChannel=2,
+                                    photonsTriggerV=-0.25)))
+    # The running setup is the typed one the file was loaded into.
+    from imswitch.imcontrol.view.guitools.ViewSetupInfo import ViewSetupInfo
+    rig.controller._setupInfo = configfiletools.loadSetupInfo(options, ViewSetupInfo)
+    # The Config Studio saves another edit after start-up.
+    edited = json.loads(path.read_text(encoding='utf-8'))
+    edited['lasers']['488']['valueRangeMax'] = 20
+    edited['siteNote'] = 'edited after start-up'
+    path.write_text(json.dumps(edited, indent=4), encoding='utf-8')
+    result = _find(rig, qtbot, 'laser_sync')
+    rig.widget.keepLevelButton.click()
+    qtbot.waitUntil(lambda: 'kept in the setup file' in rig.widget.footerStatus.text(), timeout=5000)
+    written = json.loads(path.read_text(encoding='utf-8'))
+    assert written['timeTagger']['laserSyncTriggerV'] == round(result.level_v, 3)
+    assert written['siteNote'] == 'edited after start-up'
+    assert written['lasers']['488']['valueRangeMax'] == 20

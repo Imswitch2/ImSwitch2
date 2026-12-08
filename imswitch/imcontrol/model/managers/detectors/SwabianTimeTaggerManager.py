@@ -1112,7 +1112,7 @@ class SwabianTimeTaggerManager(TimeResolvedDetectorMixin, DetectorManager):
         self._validate_time_resolved_scan_shape(outer_axes, outer_dims)
         if S > 1:
             # The line clock fires once per line period -- Ny*S times for S
-            # line steps (the TTL designer does: ROADMAP M9's clock half) --
+            # line steps (the TTL designer emits Ny*S line edges) --
             # but the FLIM image has no line-step axis: it would take each
             # step as an image line. Refused until the detector splits the
             # steps.

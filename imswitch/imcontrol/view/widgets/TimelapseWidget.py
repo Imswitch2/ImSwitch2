@@ -2,6 +2,7 @@ from typing import Dict, List, Optional, Tuple
 
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model.workflows.timelapse import IntervalMode, TimelapseKind
 from .basewidgets import Widget
 
@@ -222,8 +223,9 @@ class TimelapseWidget(Widget):
 
     def _buildRunRow(self) -> QtWidgets.QHBoxLayout:
         row = QtWidgets.QHBoxLayout()
-        self.startButton = QtWidgets.QPushButton('Start timelapse')
-        self.stopButton = QtWidgets.QPushButton('Stop')
+        self.startButton = QtWidgets.QPushButton('Start timelapse', icon=instrumentIcon('timer'))
+        self.stopButton = QtWidgets.QPushButton('Stop', icon=instrumentIcon('stop'))
+        self.stopButton.setProperty('scanAction', 'stop')
         self.stopButton.setToolTip(
             'Let the current timepoint finish, then stop.'
         )
