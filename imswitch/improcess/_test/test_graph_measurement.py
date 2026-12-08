@@ -163,12 +163,16 @@ def test_selecting_another_plot_recreates_measurement_for_its_x_range():
     assert not widget.pushMeasurementButton.isEnabled()
 
 
-def test_the_plot_is_exported_as_png_and_svg(qapp, tmp_path):
-    from qtpy import QtGui
+def test_the_plot_is_exported_as_png_and_svg(qapp, tmp_path, monkeypatch):
+    from qtpy import QtGui, QtWidgets
 
     from imswitch.improcess.view.GraphWidget import PNG_EXPORT_SCALE, GraphWidget
 
     widget = GraphWidget()
+    toolbar = QtWidgets.QToolBar()
+    toolbar.addAction(widget.exportImageAction)
+    toolbar_button = toolbar.widgetForAction(widget.exportImageAction)
+    assert not toolbar_button.isEnabled()
     assert not widget.exportImageButton.isEnabled()
     widget.resize(600, 400)
     widget.setPlotPayloads([_payload()])
@@ -176,7 +180,10 @@ def test_the_plot_is_exported_as_png_and_svg(qapp, tmp_path):
     qapp.processEvents()
     assert widget.exportImageButton.isEnabled()
 
-    png = widget.exportImage(tmp_path / "curve.png")
+    png = str(tmp_path / "curve.png")
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName",
+                        lambda *args: (png, "PNG picture (*.png)"))
+    toolbar_button.click()
     image = QtGui.QImage(png)
     assert not image.isNull()
     assert image.width() == int(widget.plot.plotItem.width() * PNG_EXPORT_SCALE)

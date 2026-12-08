@@ -340,6 +340,32 @@ def panel(qtbot):
     return viewer, widget, result
 
 
+@pytest.mark.parametrize("kind", [LINE, ARROW, RECTANGLE, ELLIPSE])
+def test_panel_drag_tracks_the_mouse(panel, kind):
+    from types import SimpleNamespace
+    from napari.layers.shapes import _shapes_mouse_bindings as mouse
+
+    _, widget, result = panel
+    widget.toolButtons[kind].click()
+    layer = widget.sync.items_layer
+    event = SimpleNamespace(type="mouse_press", position=(10., 20.))
+    drag = getattr(mouse, layer.mode)(layer, event)
+    next(drag)
+    assert set(layer.selected_data) == {0}
+    event.type = "mouse_move"
+    for position in [(12., 22.), (45., 110.)]:
+        event.position = position
+        next(drag)
+    expected = np.asarray(layer.data[0]).copy()
+    assert np.ptp(expected[:, 1]) > 2 * np.ptp(expected[:, 0]) > 40
+    event.type = "mouse_release"
+    with pytest.raises(StopIteration):
+        next(drag)
+    item, = annotations_of(result).items
+    assert item.kind == kind
+    np.testing.assert_allclose(item.points, expected)
+
+
 def test_panel_fits_a_340_px_dock(panel):
     from imswitch.improcess.view.AnnotationWidget import PANEL_WIDTH_PX
 

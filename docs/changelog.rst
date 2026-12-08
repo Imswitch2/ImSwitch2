@@ -7,6 +7,8 @@ Unreleased
 
 **New Features**
 
+- ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.
+
 - **The Midnight Porcelain visual identity.** ImSwitch2 has one look across ImControl, ImProcess and the Config Studio: the Instrument Sans typeface, a midnight-and-porcelain palette, and the lens mark on the window, the taskbar (napari no longer replaces it) and the empty viewer, which also names the loaded setup. Every panel's dock title carries a symbol for its task, toolbar and scan controls use one set of SVG icons (``imswitch/_data/icons``; Run and Live in mint, Stop in its own colour, a lit laser switch while emitting), ImProcess operations have distinct colour-coded controls, and the embedded napari viewer is themed to match. The branded empty viewer needs napari 0.7.1 or later; with an older napari the log says once how to update.
 - **Four more lookup tables.** ``hotcyan`` and ``hotmagenta`` (black, the saturated colour at the middle, white; ImageJ's Cyan Hot / Magenta Hot) and the bipolar maps ``bipolarblack`` (blue-cyan, black, orange) and ``bipolarwhite`` (blue, white, red) for signed data, zero in the middle and equal luminance on both sides. They are in ImProcess's *LUT* box, the live viewer and the detector ``colormap`` drop-down; ``imswitch.imcommon.model.colormaps.colormap_table(name)`` returns the table of one.
 - **API browser and completion in the Scripting tab.** A new panel lists every function the running setup's ``api`` offers, by module and widget, and the script helpers, with a search over names and descriptions. A selected function shows its signature, description, the tutorials that use it (click to open) and a call to paste with named parameters, where detector, laser and positioner names and axes come from this setup; *Insert at cursor*, a double-click or *Copy* use it. The editor completes ``api.``, ``api.imcontrol.`` and ``mainWindow.``, and Ctrl+Space completes global names. See :ref:`scripting-api-browser`.
@@ -194,6 +196,8 @@ Unreleased
   ``setTargets``. See :doc:`tiling`.
 
 **Bug Fixes**
+
+- Drawn annotations follow the mouse throughout a drag, preserving the chosen size and direction.
 
 - **Expert scan panel: the Simple | Expert switch stays under the cursor with a wider font.** *Change template values…* sat beside the scan's title, above the switch, and the Simple view hides it beside the template's own form; with a wider typeface (DejaVu Sans, as on a system without the bundled font) the title row wrapped in Expert only, so switching view moved the switch 35 px. The button is now the last of the tools after the switch, where the other buttons a view hides are, and it is shown before Undo, Redo and Tables so the header does not change height twice in one switch. Fixes the CI failure of ``test_the_panel_opens_in_expert_and_simple_hides_what_adds_or_restructures``.
 - **The Recording panel has a status line.** Under **REC** it says why the last recording did not start (a save mode the format cannot honour, a Stop still in progress, a device or gate refusal), why it failed (a full disk, a stalled detector, with where the frames written before the failure were kept), or why it stopped early (frame shape changed, memory limit reached), and after a finished recording where it was saved. Until now these reached only the log. The line is cleared when the next recording starts, and a long path wraps instead of widening the panel.
