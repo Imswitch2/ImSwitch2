@@ -407,21 +407,23 @@ def setupForThisRun():
 
 
 def restartArgumentsForSetupChoice():
-    """ This run's command-line arguments without ``--setup``, which would
-    otherwise override the setup just chosen when ImSwitch comes back up. """
+    """ This run's command-line arguments without ``--setup`` or ``--demo``,
+    which would otherwise override the setup just chosen when ImSwitch comes
+    back up. """
     arguments = []
     skipValue = False
     for argument in sys.argv[1:]:
         if skipValue:
             skipValue = False
-        elif argument == SETUP_ARGUMENT:
+        elif argument in (SETUP_ARGUMENT, DEMO_ARGUMENT):
             skipValue = True
-        elif not argument.startswith(SETUP_ARGUMENT + '='):
+        elif not argument.startswith((SETUP_ARGUMENT + '=', DEMO_ARGUMENT + '=')):
             arguments.append(argument)
     return arguments
 
 
 SETUP_ARGUMENT = '--setup'
+DEMO_ARGUMENT = '--demo'
 
 dirtools.initUserFilesIfNeeded()
 os.makedirs(setupfolder.defaultSetupFolder(), exist_ok=True)
