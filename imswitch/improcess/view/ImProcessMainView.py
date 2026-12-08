@@ -414,6 +414,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
             self._windowViewer = ActiveWindowViewer()
         self.graphWidget = GraphWidget() if showGraphPanel else None
+        if self.graphWidget is not None:
+            self._fileToolbar.addAction(self.graphWidget.exportImageAction)
         self.profileWidget = (
             ProfileWidget(self.roiToolViewer())
             if showProfilePanel
@@ -1274,6 +1276,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 # pushed its rows nowhere.
                 self._connectResultPusher(widget)
             if spec.widget_kind == 'graph':
+                self._fileToolbar.addAction(widget.exportImageAction)
                 self._wireGraphToDependentWidgets()
             self._addDockVisibilityAction(title, dock)
             dock.show()
