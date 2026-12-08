@@ -384,7 +384,10 @@ Key fields:
   them: without them the designer uses 2 ms each -- the MoNaLISA stage's
   values -- and logs a warning. A dwell not longer than
   ``move_time + settle_time`` is refused. The scan panels also read
-  ``phase_delay`` (µs) and ``dwell_ms``, the dwell they
+  ``phase_delay`` (µs; the galvo's response lag, a time that holds for every
+  pixel size and dwell -- 0 until measured, see
+  :ref:`measuring the lag <scan-phase-delay-calibration>`; the value saved with a scan panel
+  takes precedence) and ``dwell_ms``, the dwell they
   open with when their own default does not suit the rig (the Advanced panel
   opens at 0.02 ms, made for galvos; a stepped stage needs more).
   ``d3step_delay`` (µs) still counts: the pause before every slice of a 3-D
