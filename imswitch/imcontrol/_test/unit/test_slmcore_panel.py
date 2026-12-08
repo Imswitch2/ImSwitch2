@@ -81,15 +81,46 @@ def test_slm_measurement_cancel_does_not_deliver_frames_or_timeout(qapp):
     slot._timeout_handler.assert_not_called()
 
 
-@pytest.mark.parametrize("module_name", [
-    "imswitch.imcontrol.view.widgets.SLMsWidget",
-    "imswitch.imcontrol.controller.controllers.SLMsController",
-])
-def test_missing_slmcore_reports_install_command(monkeypatch, module_name):
+@pytest.mark.parametrize("failure", ["missing", "broken"])
+def test_slm_controller_discovery_never_imports_slmcore(monkeypatch, failure):
     import builtins
     import importlib.util
+    from imswitch.imcontrol.model.panels import PanelDependencyError
 
-    spec = importlib.util.find_spec(module_name)
+    spec = importlib.util.find_spec(
+        "imswitch.imcontrol.controller.controllers.SLMsController")
+    module = importlib.util.module_from_spec(spec)
+    original_import = builtins.__import__
+    attempts = []
+
+    def unavailable_slmcore(name, *args, **kwargs):
+        if name == "slmcore" or name.startswith("slmcore."):
+            attempts.append(name)
+            if failure == "missing":
+                raise ModuleNotFoundError("simulated missing SLMCore", name="slmcore")
+            raise ImportError("simulated incompatible SLMCore")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", unavailable_slmcore)
+    spec.loader.exec_module(module)
+    for name in ("getSLMNames", "getSLMConfigNames", "getSLMCurrentConfig",
+                 "loadSLMConfig", "getSLMControlMode", "setSLMControlMode"):
+        assert getattr(module.SLMsController, name)._APIExport
+    assert attempts == []
+
+    with pytest.raises(PanelDependencyError, match=r"slmcore-microscopy\[qt\]==0.2.0") as exc:
+        module.SLMsController()
+    assert attempts
+    assert isinstance(exc.value.__cause__, ImportError)
+    assert f"simulated {'missing' if failure == 'missing' else 'incompatible'} SLMCore" in str(exc.value)
+
+
+def test_missing_slmcore_widget_reports_install_command(monkeypatch):
+    import builtins
+    import importlib.util
+    from imswitch.imcontrol.model.panels import PanelDependencyError
+
+    spec = importlib.util.find_spec("imswitch.imcontrol.view.widgets.SLMsWidget")
     module = importlib.util.module_from_spec(spec)
     original_import = builtins.__import__
 
@@ -99,7 +130,7 @@ def test_missing_slmcore_reports_install_command(monkeypatch, module_name):
         return original_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", without_slmcore)
-    with pytest.raises(ImportError, match=r"slmcore-microscopy\[qt\]==0.2.0"):
+    with pytest.raises(PanelDependencyError, match=r"slmcore-microscopy\[qt\]==0.2.0"):
         spec.loader.exec_module(module)
 
 

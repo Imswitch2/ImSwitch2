@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import builtins
 from dataclasses import dataclass, asdict
 from enum import Enum
 from pathlib import Path
@@ -58,15 +59,28 @@ def _slm_controller_type():
     path = Path(__file__).parents[2] / "controller/controllers/SLMsController.py"
     parsed = ast.parse(path.read_text())
     cls = next(n for n in parsed.body if isinstance(n, ast.ClassDef) and n.name == "SLMsController")
+    # Use the actual lightweight decorator (without importing Qt's API wrapper).
+    api_source = Path(__file__).parents[3] / "imcommon/model/api.py"
+    decorator = next(n for n in ast.parse(api_source.read_text()).body
+                     if isinstance(n, ast.ClassDef) and n.name == "APIExport")
+    api_ns = {}
+    exec(compile(ast.Module(body=[decorator], type_ignores=[]), str(api_source), "exec"), api_ns)
+    def isolated_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == 'slmcore':
+            return SimpleNamespace(SLMSectionAddress=Address)
+        if name == 'slmcore.qt':
+            return SimpleNamespace(SLMControlMode=Mode)
+        return builtins.__import__(name, globals, locals, fromlist, level)
+
     ns = {
+        "APIExport": api_ns["APIExport"],
+        "Path": Path,
         "__name__": "_isolated_slm_controller",
-        "__builtins__": __builtins__,
+        "__builtins__": {**vars(builtins), "__import__": isolated_import},
         "StatefulComponentMixin": type("StatefulComponentMixin", (), {}),
         "ImConWidgetController": type("ImConWidgetController", (), {}),
         "SetupModeApplyPriority": SimpleNamespace(MULTI_SPATIAL_LIGHT_MODULATOR=300),
         "SetupModeStateItemSpec": Item,
-        "SLMControlMode": Mode,
-        "SLMSectionAddress": Address,
         "ComponentStateApplyMode": ApplyMode,
         "Mapping": dict,
         "Any": object,
@@ -140,6 +154,7 @@ class Bridge:
         self.plane = plane
 
     def set_control_mode(self, mode):
+        mode = Mode.normalize(mode)
         self.calls.append(("mode", mode.value))
         self.control_mode = mode
 
@@ -543,3 +558,60 @@ def test_setup_mode_summary_supports_canonical_and_existing_scalar_keys():
               'choices': [{'label': 'Sample', 'value': 'sample'}]}
     assert fmt({'kind': 'fixed', 'angleDeg': 45}, legacy) == 'Fixed · 45°'
     assert fmt({'kind': 'follow', 'positionId': 'sample'}, legacy) == 'Follow Sample'
+
+
+def test_scripting_api_exports_and_configuration_loading(rig):
+    controller, bridge, session, tmp_path = rig
+    sample = tmp_path / "sample.h5"
+    other = tmp_path / "other.hdf5"
+    sample.touch()
+    other.touch()
+    session.resolve_config_path = lambda path: str(tmp_path / path)
+    session.list_configs = lambda: [SimpleNamespace(name=p.name) for p in (sample, other)]
+    for name in ("getSLMNames", "getSLMConfigNames", "getSLMCurrentConfig",
+                 "loadSLMConfig", "getSLMControlMode", "setSLMControlMode"):
+        method = getattr(controller, name)
+        assert method._APIExport and method._APIRunOnUIThread
+    assert controller.getSLMNames() == ["slm2"]
+    assert controller.getSLMConfigNames("slm2") == ["sample.h5", "other.hdf5"]
+    assert controller.getSLMCurrentConfig("slm2") is None
+    assert controller.getSLMControlMode() == "editor"
+    assert controller.loadSLMConfig("slm2", "sample.h5") == str(sample)
+    assert controller.getSLMCurrentConfig("slm2") == str(sample)
+    assert bridge.calls == [("load", str(sample))]
+    controller.setSLMControlMode("fast_config")
+    session.control_mode = bridge.control_mode  # mimic the group transition
+    assert controller.getSLMControlMode() == "fast_config"
+    assert controller.loadSLMConfig("slm2", str(other)) == str(other)
+    assert controller.getSLMCurrentConfig("slm2") == str(other)
+    assert bridge.calls[-2:] == [("mode", "fast_config"), ("compiled", str(other))]
+
+
+def test_scripting_api_reports_load_errors(rig):
+    controller, bridge, session, tmp_path = rig
+    path = tmp_path / "sample.h5"
+    path.touch()
+    session.resolve_config_path = lambda name: str(tmp_path / name)
+    with pytest.raises(RuntimeError, match="not initialized"):
+        controller.loadSLMConfig("unknown", "sample.h5")
+    with pytest.raises(FileNotFoundError, match="not found"):
+        controller.loadSLMConfig("slm2", "missing.h5")
+    assert not bridge.calls
+    load = session.load_config
+    session.load_config = lambda *a, **k: False
+    with pytest.raises(RuntimeError, match="configuration load failed"):
+        controller.loadSLMConfig("slm2", "sample.h5")
+    session.load_config = lambda *a, **k: True
+    with pytest.raises(RuntimeError, match="could not be verified"):
+        controller.loadSLMConfig("slm2", "sample.h5")
+    session.load_config = load
+    session.last_upload_error = RuntimeError("device refused frame")
+    with pytest.raises(RuntimeError, match="frame upload failed") as caught:
+        controller.loadSLMConfig("slm2", "sample.h5")
+    assert caught.value.__cause__ is session.last_upload_error
+    with pytest.raises(ValueError):
+        controller.setSLMControlMode("invalid")
+    controller.setSLMControlMode("fast_config")
+    session.activate_compiled_config = lambda *a, **k: False
+    with pytest.raises(RuntimeError, match="configuration load failed"):
+        controller.loadSLMConfig("slm2", "sample.h5")

@@ -53,6 +53,10 @@ from imswitch.imcommon.model.dock_placement import (
 )
 
 
+class PanelDependencyError(ImportError):
+    """An optional panel cannot load a dependency; message includes user guidance."""
+
+
 class PanelKind(str, Enum):
     CORE = 'core'
     LOADABLE = 'loadable'

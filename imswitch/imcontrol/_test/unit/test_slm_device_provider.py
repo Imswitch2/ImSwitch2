@@ -1,5 +1,6 @@
 """Hardware-free checks of the SLMCore device adapter's live USB state."""
 import ast
+import builtins
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +16,13 @@ def provider_factory():
                and n.name == "SLMsController")
     method = next(n for n in cls.body if isinstance(n, ast.FunctionDef)
                   and n.name == "_create_device_provider")
-    namespace = {"Any": object, "SLMDeviceProvider": SimpleNamespace}
+    def isolated_import(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == 'slmcore.host':
+            return SimpleNamespace(SLMDeviceProvider=SimpleNamespace)
+        return builtins.__import__(name, globals, locals, fromlist, level)
+
+    namespace = {"Any": object, "SLMDeviceProvider": SimpleNamespace,
+                 "__builtins__": {**vars(builtins), "__import__": isolated_import}}
     module = ast.Module(body=[method], type_ignores=[])
     exec(compile(module, str(path), "exec"), namespace)
 

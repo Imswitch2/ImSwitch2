@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from qtpy import QtCore,QtWidgets
+from imswitch.imcontrol.model.panels import PanelDependencyError
 
 try:
     from slmcore.qt import SLMControlMode,SLMControlModeSelector,SLMPanel
 except ImportError as error:
-    raise ImportError(
-        'The SLMs panel requires SLMCore with Qt support. Install it with:\n'
+    raise PanelDependencyError(
+        'SLMCore could not be loaded. Install the supported version:\n'
         'python -m pip install "slmcore-microscopy[qt]==0.2.0"\n'
         f'{error}'
     ) from error

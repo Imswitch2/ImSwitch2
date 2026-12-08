@@ -685,6 +685,40 @@ api.imcontrol
 
       Always available.
 
+   .. method:: getSLMConfigNames(slmName: 'str') -> 'list[str]'
+
+      List saved configuration filenames for the given SLM.
+
+      The names include the file extension and refer to that SLM's workspace
+      configuration directory. Listing does not validate Fast Config eligibility.
+
+      Needs *SLMs* in ``availableWidgets``.
+
+   .. method:: getSLMControlMode() -> 'str'
+
+      Return the shared SLM control mode: ``editor`` or ``fast_config``.
+
+      Needs *SLMs* in ``availableWidgets``.
+
+   .. method:: getSLMCurrentConfig(slmName: 'str') -> 'str | None'
+
+      Return the active configuration path, or None if no config is active.
+
+      In Fast Config this is the compiled configuration path. In Editor it
+      is the loaded configuration path, even if the live state has unsaved edits.
+      A path is not a guarantee of physical hardware upload.
+
+      Needs *SLMs* in ``availableWidgets``.
+
+   .. method:: getSLMNames() -> 'list[str]'
+
+      Return the setup device keys of the initialized SLM sessions.
+
+      The keys (not the display labels) identify SLMs in the other API calls.
+      An initialized session may be disconnected or use mock hardware.
+
+      Needs *SLMs* in ``availableWidgets``.
+
    .. method:: getStitchedImage() -> Optional[numpy.ndarray]
 
       Returns the stitched overview of the tiling run as an array, or
@@ -815,6 +849,20 @@ api.imcontrol
       when a shared item is later changed by another group.
 
       Always available.
+
+   .. method:: loadSLMConfig(slmName: 'str', config: 'str') -> 'str'
+
+      Load a saved SLM configuration by filename (with extension) or absolute path.
+
+      Relative paths resolve against that SLM's configuration directory.
+      In Editor, loading respects unsaved-change prompts and rejects
+      incompatible calibrations or corrections. In Fast Config, it activates
+      the validated compiled frame without reconstructing the editable state.
+      Returns the active path on success; raises on missing files, refusal,
+      incomplete loading or a recorded upload error. Disconnected and mock
+      sessions may load successfully without a physical upload.
+
+      Needs *SLMs* in ``availableWidgets``.
 
    .. method:: loadTargets(path: str) -> int
 
@@ -1391,6 +1439,16 @@ api.imcontrol
       Edit one saved semantic item without applying anything to hardware.
 
       Always available.
+
+   .. method:: setSLMControlMode(mode: 'str') -> 'None'
+
+      Switch all initialized SLM sessions to ``editor`` or ``fast_config``.
+
+      Uses the normal shared mode transition, including its confirmation
+      dialogs and compiled-frame validation. Raises if the change is refused
+      or cannot be completed. Does not connect disconnected hardware.
+
+      Needs *SLMs* in ``availableWidgets``.
 
    .. method:: setSnapModeSave(mode='tiff') -> None
 

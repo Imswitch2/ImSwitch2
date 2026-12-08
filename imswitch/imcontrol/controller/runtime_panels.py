@@ -4,9 +4,10 @@
 where a single failing constructor stopped ImControl, and nothing could add a
 panel afterwards. Both now go through :meth:`PanelService.buildController`:
 
-* at startup (:meth:`PanelService.buildStartupControllers`) a panel that fails
-  is left out, its dock removed, and reported once the window is up -- except
-  the core panels (``model/panels.py``), which still stop ImControl;
+* at startup (:meth:`PanelService.buildStartupControllers`) an optional panel
+  that fails is reported once the window is up. Dependency failures leave an
+  informational dock; other failures remove it. Core panel failures still
+  stop ImControl (``model/panels.py``);
 * while running (:meth:`PanelService.addPanel`, behind View > Add panel…) a
   panel is built, docked and given what startup gives it: the extra
   view objects some controllers take, the setup-mode controller, the smart
@@ -161,17 +162,21 @@ class PanelService:
 
     def buildStartupControllers(self) -> None:
         """A controller for every widget the view built, as startup always
-        did; a non-core panel whose controller fails is left out."""
+        did; a non-core panel whose controller fails is left out of the
+        active controllers, with a placeholder for dependency failures."""
         for key, widget in list(self._view.widgets.items()):
             try:
                 self.buildController(key, widget, runtime=False)
             except Exception as e:
                 if panels.isFatalAtStartup(key):
                     raise
-                self._logger.error(f'Panel {key} could not be built and is left out: {e}',
+                self._logger.error(f'Panel {key} could not be built: {e}',
                                    exc_info=True)
                 self.startupFailures[key] = f'{type(e).__name__}: {e}'
-                self._view.removePanel(key)
+                if isinstance(e, panels.PanelDependencyError):
+                    self._view.showUnavailablePanel(key, e)
+                else:
+                    self._view.removePanel(key)
 
     def attach(self, *, setupModeController=None, smartModeService=None,
                shortcutManager=None) -> None:
@@ -182,10 +187,12 @@ class PanelService:
         placeholders = getattr(self._view, 'panelPlaceholders', None)
         if isinstance(placeholders, dict):
             for placeholder in placeholders.values():
-                placeholder.sigConfigure.connect(self.addPanel)
+                signal = getattr(placeholder, 'sigConfigure', None)
+                if signal is not None:
+                    signal.connect(self.addPanel)
 
     def startupProblems(self) -> Dict[str, str]:
-        """{panel: error} for panels left out at startup, view and controller."""
+        """{panel: error} for panels unavailable at startup, view and controller."""
         problems = {}
         viewErrors = getattr(self._view, 'panelBuildErrors', None)
         if isinstance(viewErrors, dict):
@@ -307,7 +314,12 @@ class PanelService:
         if spec is None:
             self.ui.warn('Add panel', f'There is no panel "{key}".')
             return 'unavailable'
-        placeholder = key in getattr(self._view, 'panelPlaceholders', {})
+        panel = getattr(self._view, 'panelPlaceholders', {}).get(key)
+        # Unavailable dependency placeholders require a restart, not configuration.
+        if panel is not None and not hasattr(panel, 'sigConfigure'):
+            self._view.showPanel(key)
+            return 'shown'
+        placeholder = panel is not None
         docked = set(self._view.docks) - ({key} if placeholder else set())
         availability = self.availability(spec, docked)
         if availability.action == 'show':
@@ -475,12 +487,12 @@ class PanelService:
 
 
 def reportStartupProblems(view, problems: Dict[str, str], warn: Callable) -> None:
-    """One message naming the panels left out at startup."""
+    """One message naming the panels unavailable at startup."""
     if not problems:
         return
     names = {key: (panels.panelSpec(key).displayName if panels.panelSpec(key) else key)
              for key in problems}
     text = '\n'.join(f'• {names[key]}: {error}' for key, error in problems.items())
     warn(view, 'Some panels could not be built',
-         'ImSwitch started without these panels; the rest works as usual. '
+         'These panels are unavailable; the rest of ImSwitch works as usual. '
          'The log has the details.\n\n' + text)

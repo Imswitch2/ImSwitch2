@@ -7,24 +7,13 @@ import os
 import traceback
 from pathlib import Path
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
-try:
-    from slmcore import SLMDefinition,SLMSectionAddress,SLMStartupPreferences,SLMWorkspace
-    from slmcore.host import SLMDeviceProvider,SLMHostServices,create_image_measurement
-    from slmcore.qt import (
-        DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS,
-        SLMControlMode,SLMQtSession,SLMQtSessionFactory,SLMQtSessionGroup,
-        SLMWorkspaceCoordinator,
-    )
-except ImportError as error:
-    raise ImportError(
-        'The SLMs panel requires SLMCore with Qt support. Install it with:\n'
-        'python -m pip install "slmcore-microscopy[qt]==0.2.0"\n'
-        f'{error}'
-    ) from error
+if TYPE_CHECKING:
+    from slmcore import SLMDefinition, SLMStartupPreferences
+    from slmcore.host import SLMDeviceProvider, SLMHostServices
+    from slmcore.qt import SLMQtSession
 
-from .slm_host_bridge import SLMHostBridge
 from ..setup_mode_bindings import (
     BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
     normalizeBinding, resolveBinding, editBinding, comparisonValues,
@@ -36,8 +25,9 @@ from ..basecontrollers import (
     SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
-from imswitch.imcommon.model import dirtools,initLogger, signaltools
+from imswitch.imcommon.model import APIExport, dirtools,initLogger, signaltools
 from imswitch.imcontrol.model import configfiletools,getWidgetStatePersistence
+from imswitch.imcontrol.model.panels import PanelDependencyError
 
 
 OBSERVATION_ITEM = "slm/observation_plane"
@@ -55,6 +45,21 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
     setupModeHardwareCritical = True
 
     def __init__(self,*args: Any,**kwargs: Any) -> None:
+        # Class discovery (including scripting docs) must not load optional hardware.
+        try:
+            from slmcore import SLMWorkspace
+            from slmcore.host import create_image_measurement
+            from slmcore.qt import (
+                DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS,
+                SLMQtSessionFactory, SLMQtSessionGroup, SLMWorkspaceCoordinator,
+            )
+            from .slm_host_bridge import SLMHostBridge
+        except ImportError as error:
+            raise PanelDependencyError(
+                'SLMCore could not be loaded. Install the supported version:\n'
+                'python -m pip install "slmcore-microscopy[qt]==0.2.0"\n'
+                f'{error}'
+            ) from error
         super().__init__(*args,**kwargs)
         self.__logger = initLogger(self)
         self._slm_display_names: dict[str,str] = {}
@@ -62,7 +67,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         self._slm_qt_sessions: dict[str,SLMQtSession] = {}
         self._interaction_settings = DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS
 
-        self._initialize_storage()
+        self._measurement_factory = create_image_measurement
+        self._initialize_storage(SLMWorkspace)
         self._slm_qt_factory = SLMQtSessionFactory(
             workspace=self._workspace,
         )
@@ -89,9 +95,92 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         self._widget.sigWorkspaceRequested.connect(
             self.on_workspace_requested,
         )
-        self._initialize_slms()
+        try:
+            self._initialize_slms()
+        except ImportError as error:
+            self._dispose_slm_sessions()
+            raise PanelDependencyError(
+                'SLMCore could not be loaded. Install the supported version:\n'
+                'python -m pip install "slmcore-microscopy[qt]==0.2.0"\n'
+                f'{error}'
+            ) from error
         if self._slm_display_names:
             getWidgetStatePersistence().register("SLMs",self)
+
+    # ------------------------------------------------------------------
+    # Scripting API
+    # ------------------------------------------------------------------
+
+    @APIExport(runOnUIThread=True)
+    def getSLMNames(self) -> list[str]:
+        """Return the setup device keys of the initialized SLM sessions.
+
+        The keys (not the display labels) identify SLMs in the other API calls.
+        An initialized session may be disconnected or use mock hardware.
+        """
+        return list(self._slm_qt_sessions)
+
+    @APIExport(runOnUIThread=True)
+    def getSLMConfigNames(self, slmName: str) -> list[str]:
+        """List saved configuration filenames for the given SLM.
+
+        The names include the file extension and refer to that SLM's workspace
+        configuration directory. Listing does not validate Fast Config eligibility.
+        """
+        return [metadata.name for metadata in self._slm_qt_session(slmName).list_configs()]
+
+    @APIExport(runOnUIThread=True)
+    def getSLMCurrentConfig(self, slmName: str) -> str | None:
+        """Return the active configuration path, or None if no config is active.
+
+        In Fast Config this is the compiled configuration path. In Editor it
+        is the loaded configuration path, even if the live state has unsaved edits.
+        A path is not a guarantee of physical hardware upload.
+        """
+        from slmcore.qt import SLMControlMode
+
+        session = self._slm_qt_session(slmName)
+        path = (session.fast_config_path if session.control_mode is SLMControlMode.FAST_CONFIG
+                else session.current_config_path)
+        return str(path) if path is not None else None
+
+    @APIExport(runOnUIThread=True)
+    def loadSLMConfig(self, slmName: str, config: str) -> str:
+        """Load a saved SLM configuration by filename (with extension) or absolute path.
+
+        Relative paths resolve against that SLM's configuration directory.
+        In Editor, loading respects unsaved-change prompts and rejects
+        incompatible calibrations or corrections. In Fast Config, it activates
+        the validated compiled frame without reconstructing the editable state.
+        Returns the active path on success; raises on missing files, refusal,
+        incomplete loading or a recorded upload error. Disconnected and mock
+        sessions may load successfully without a physical upload.
+        """
+        session = self._slm_qt_session(slmName)
+        path = Path(session.resolve_config_path(config)).resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f'SLM {slmName}: configuration not found: {path}')
+        loaded = self._load_slm_configuration(slmName, str(path))
+        if session.last_upload_error is not None:
+            raise RuntimeError(
+                f'SLM {slmName}: configuration loaded but frame upload failed'
+            ) from session.last_upload_error
+        return loaded
+
+    @APIExport(runOnUIThread=True)
+    def getSLMControlMode(self) -> str:
+        """Return the shared SLM control mode: ``editor`` or ``fast_config``."""
+        return self.slm_host_bridge.control_mode.value
+
+    @APIExport(runOnUIThread=True)
+    def setSLMControlMode(self, mode: str) -> None:
+        """Switch all initialized SLM sessions to ``editor`` or ``fast_config``.
+
+        Uses the normal shared mode transition, including its confirmation
+        dialogs and compiled-frame validation. Raises if the change is refused
+        or cannot be completed. Does not connect disconnected hardware.
+        """
+        self.slm_host_bridge.set_control_mode(mode)
 
     # ------------------------------------------------------------------
     # ImSwitch unified component state
@@ -100,6 +189,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
     # Capture hardware state, not the preset source of a focal binding. Preset
     # intent lives in focalLengths entries (specific value or config reference).
     def getComponentState(self) -> dict:
+        from slmcore.qt import SLMControlMode
+
         bridge = self.slm_host_bridge
         slms = {}
         for slm_key, slm_name in self._slm_display_names.items():
@@ -180,6 +271,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
 
     def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None,
                               _selectedItems=None):
+        from slmcore import SLMSectionAddress
+
         result = copy.deepcopy(fullState or {})
         # An unset plane is live readback, not a selectable preset value.
         if result.get("observationPlane") is None:
@@ -212,6 +305,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         return state, []
 
     def getSetupModeStateItems(self):
+        from slmcore.qt import SLMControlMode
+
         bridge = self.slm_host_bridge
         interfaces = bridge.setup_mode_interfaces()
         try:
@@ -308,6 +403,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         return values
 
     def getSetupModeBindingItems(self, state):
+        from slmcore import SLMSectionAddress
+
         return {f'slm/{key}/focal/{section}': BindingItem(
                     self._focal_binding(binding),
                     self._focalSpec(SLMSectionAddress(key, section), entry))
@@ -433,6 +530,9 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         return projected
 
     def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        from slmcore.qt import SLMControlMode
+        from slmcore import SLMSectionAddress
+
         patched = copy.deepcopy(state or {'slms': {}})
         available = {item.id for item in self.getSetupModeStateItems()}
         for item, value in values.items():
@@ -542,6 +642,9 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
                 raise ValueError(f'Unknown or unavailable SLM observation plane {plane!r}')
 
     def _apply_setup_mode_state_to_sessions(self, state: dict) -> list[str]:
+        from slmcore.qt import SLMControlMode
+        from slmcore import SLMSectionAddress
+
         if not isinstance(state, dict) or not isinstance(state.get('slms', {}), dict):
             raise ValueError('Saved SLM state must contain a dictionary of SLMs')
         bridge = self.slm_host_bridge
@@ -582,28 +685,13 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             if slm_key not in self._slm_display_names:
                 errors.append(f'SLM {saved_key} is unavailable')
                 continue
-            session = self._slm_qt_session(slm_key)
             if any(key in entry for key in ('configPath', 'configName', 'config')):
                 path = self._resolve_setup_mode_config_path(slm_key, entry)
                 if path is None:
                     errors.append(f'SLM {slm_key}: configuration unavailable')
                     continue
                 try:
-                    ok = (session.activate_compiled_config(path)
-                          if bridge.control_mode is SLMControlMode.FAST_CONFIG
-                          else session.load_config(
-                              path, confirm_layout_change=False,
-                              calibration_mismatch_policy='reject',
-                              correction_mismatch_policy='reject', show_error=False,
-                              require_complete=True))
-                    if not ok:
-                        raise RuntimeError('configuration load failed')
-                    loaded = (session.fast_config_path
-                              if bridge.control_mode is SLMControlMode.FAST_CONFIG
-                              else session.current_config_path)
-                    if (not loaded or os.path.normcase(os.path.abspath(str(loaded)))
-                            != os.path.normcase(os.path.abspath(str(path)))):
-                        raise RuntimeError('loaded config path could not be verified')
+                    self._load_slm_configuration(slm_key, path)
                 except Exception as error:
                     errors.append(f'SLM {slm_key}: {error}')
                     continue
@@ -628,6 +716,28 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         if 'observationPlane' in state:
             bridge.set_measurement_plane(state['observationPlane'])
         return warnings
+
+    def _load_slm_configuration(self, slm_key: str, path: str) -> str:
+        """Shared strict load for scripting and Setup Modes.
+
+        Setup Mode upload verification remains in its observed-state readback;
+        scripting additionally checks the session's last upload error.
+        """
+        from slmcore.qt import SLMControlMode
+
+        session = self._slm_qt_session(slm_key)
+        fast = self.slm_host_bridge.control_mode is SLMControlMode.FAST_CONFIG
+        ok = (session.activate_compiled_config(path) if fast else session.load_config(
+            path, confirm_layout_change=False,
+            calibration_mismatch_policy='reject', correction_mismatch_policy='reject',
+            show_error=False, require_complete=True))
+        if not ok:
+            raise RuntimeError('configuration load failed')
+        loaded = session.fast_config_path if fast else session.current_config_path
+        if (not loaded or os.path.normcase(os.path.abspath(str(loaded)))
+                != os.path.normcase(os.path.abspath(str(path)))):
+            raise RuntimeError('loaded config path could not be verified')
+        return str(loaded)
 
     def _resolve_setup_mode_config_path(
         self,slm_key: str,slm_state: Mapping[str,Any],
@@ -658,11 +768,11 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
     # Construction / host adapters
     # ------------------------------------------------------------------
 
-    def _initialize_storage(self) -> None:
+    def _initialize_storage(self, workspace_type) -> None:
         # ImSwitch owns only the root. slmcore owns the standard workspace
         # layout below it (configs/, corrections/, calibrations/).
         self._slm_dir = os.path.join(dirtools.UserFileDirs.Root,"imcontrol_slm")
-        self._workspace = SLMWorkspace(self._slm_dir)
+        self._workspace = workspace_type(self._slm_dir)
 
     def _initialize_slms(self) -> None:
         # The ImSwitch setup key is the canonical logical SLM key. It is not
@@ -670,6 +780,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         for slm_key,slm_manager in self._master.slmsManager:
             try:
                 self._initialize_slm(str(slm_key),slm_manager)
+            except ImportError:
+                raise
             except Exception as error:
                 self.__logger.error(traceback.format_exc())
                 self._widget.show_error(
@@ -780,6 +892,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             self._widget.set_control_mode(self._slm_qt_group.control_mode)
 
     def on_workspace_requested(self) -> None:
+        from slmcore import SLMSectionAddress
+
         coordinator=self._slm_workspace_coordinator
         slm_key=self._widget.current_slm_key()
         if slm_key and self._slm_qt_group.contains(slm_key):
@@ -798,11 +912,14 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         slm_key: str,
         slm_manager: Any,
     ) -> SLMHostServices:
+        from slmcore.host import SLMHostServices
+
         return SLMHostServices(
             host_name="ImSwitch",
             device=self._create_device_provider(slm_key,slm_manager),
             measurement_provider=_SlmMeasurementProvider(
                 master=self._master,comm_channel=self._commChannel,
+                measurement_factory=self._measurement_factory,
             ),
         )
 
@@ -818,6 +935,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
                 "python tools/migrate_slmcore.py --dry-run, then --apply "
                 "from the ImSwitch repository. See docs/slmcore-migration.md."
             )
+
+        from slmcore import SLMDefinition, SLMStartupPreferences
 
         definition = SLMDefinition.from_dict(definition_data, key=slm_key)
 
@@ -858,6 +977,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         fallback: Any,
         preferences: SLMStartupPreferences,
     ) -> None:
+        from slmcore import SLMStartupPreferences
+
         if not isinstance(preferences,SLMStartupPreferences):
             raise TypeError("preferences must be an SLMStartupPreferences")
         slm_info = self._get_setup_slm_info(slm_key,fallback)
@@ -897,6 +1018,8 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
     def _create_device_provider(
         self,slm_key: str,slm_manager: Any,
     ) -> SLMDeviceProvider:
+        from slmcore.host import SLMDeviceProvider
+
         requires_connection = bool(
             getattr(slm_manager,"requires_device_connection",False)
         )
@@ -956,12 +1079,14 @@ class _SlmMeasurementProvider:
         *,
         master: Any,
         comm_channel: Any,
+        measurement_factory: Callable[..., Any],
         additional_sources: Callable[[],Sequence[str]] | None=None,
         preferred_fallback: Callable[[str,Sequence[str]],str | None] | None=None,
         timeout_ms: int=1000,
     ) -> None:
         self._master = master
         self._comm_channel = comm_channel
+        self._measurement_factory = measurement_factory
         self._additional_sources = additional_sources
         self._preferred_fallback = preferred_fallback
         self._timeout_ms = int(timeout_ms)
@@ -1067,7 +1192,7 @@ class _SlmMeasurementProvider:
                 return False
             try:
                 emitted_name = self._detector_name(detector)
-                measurement = create_image_measurement(
+                measurement = self._measurement_factory(
                     image,
                     source="detector",
                     detector=(
