@@ -157,7 +157,7 @@ selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*.
+toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
