@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- **Time Tagger: a stop or scan start can no longer freeze the window for good.** When a stopped FLIM worker was just ending as the next stop or start tidied it away, the window could wait on it forever.
 - An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
 - ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.
 - Drawn annotations follow the mouse throughout a drag, preserving the chosen size and direction.
