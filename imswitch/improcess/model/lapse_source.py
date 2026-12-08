@@ -54,6 +54,7 @@ import re
 import threading
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -226,12 +227,15 @@ def is_time_lapse_item(attrs: Mapping[str, Any]) -> bool:
 def discover_time_lapse(
     path: str | Path,
     dataset: str | None = None,
+    *,
+    container=None,
 ) -> TimeLapseIndex:
     """Resolve any one item of a time lapse to the whole lapse.
 
     Raises :class:`NotATimeLapse` with the reason when ``path`` is readable
     but is a single recording, a tiling run, or a lapse whose points were
-    positioned rather than timed.
+    positioned rather than timed. An optional read-only container for the
+    resolved path is borrowed for this call and is never closed here.
     """
     source = resolve_dataset_source(path, allowed_specs=SOURCE_SPECS)
     root = Path(source.path)
@@ -246,8 +250,8 @@ def discover_time_lapse(
             "reconstructor reassembles it."
         )
 
-    container = _open_container(root)
-    try:
+    source_context = open_source_container(root) if container is None else nullcontext(container)
+    with source_context as container:
         groups = _lapse_groups(container)
         if dataset is None:
             dataset = _default_dataset(container, groups)
@@ -280,8 +284,6 @@ def discover_time_lapse(
             storage = STORAGE_ONE_FILE_PER_ITEM
             anchor = LapseItemRef(anchor_index, root, dataset)
             anchor_detector = _channel_for(channels, anchor).detector
-    finally:
-        _close_container(container)
 
     return TimeLapseIndex(
         anchor=anchor,
@@ -359,6 +361,16 @@ def _close_container(container) -> None:
             closer()
         except Exception:
             pass
+
+
+@contextmanager
+def open_source_container(path: str | Path):
+    """Own one read-only image container for a bounded metadata inspection."""
+    container = _open_container(Path(path))
+    try:
+        yield container
+    finally:
+        _close_container(container)
 
 
 def _lapse_groups(container) -> list[tuple[int, str]]:

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 import tifffile
 
-from imswitch.improcess.model.DataObj import DataObj
+from imswitch.improcess.model import processing_session as session_module
 from imswitch.improcess.model.acquisition_folders import auto_source_supported, walk_sources
 from imswitch.improcess.model.processing_session import ProcessingSession, SavedReconstruction
 from imswitch.improcess.model.tiling_source import open_tiling_source
@@ -53,7 +53,7 @@ def test_441_tiles_are_one_metadata_only_entry(tmp_path, monkeypatch):
     # No image reader (including metadata header inspection) should touch tiles.
     def forbidden(*args, **kwargs):
         pytest.fail('A tile payload was opened during Session discovery')
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    monkeypatch.setattr(session_module, 'open_source_container', forbidden)
     monkeypatch.setattr(tifffile, 'imread', forbidden)
     session = ProcessingSession(raw, raw / 'results')
     session.refresh()
@@ -241,7 +241,7 @@ def test_monitor_catchup_updates_tiling_readiness_without_reopening_other_source
 
     def forbidden(*args, **kwargs):
         pytest.fail('unrelated image metadata was reopened')
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    monkeypatch.setattr(session_module, 'open_source_container', forbidden)
     assert not session.reconcile_since_refresh()
     payload = manifest.parent / 'tile_001.ome.tiff'
     payload.unlink()

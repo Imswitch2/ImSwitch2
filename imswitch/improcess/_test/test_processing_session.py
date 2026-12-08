@@ -10,6 +10,7 @@ import pytest
 
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.array_result import ArrayProcessingResult
+from imswitch.improcess.model import processing_session as session_module
 from imswitch.improcess.model.processing_session import ProcessingSession, SessionDataset
 from imswitch.improcess.model.session_discovery_snapshot import acquisition_family
 from imswitch.improcess.model.provenance import PROVENANCE_KEY, record_reconstruction
@@ -953,9 +954,8 @@ def test_monitor_catchup_unchanged_opens_no_metadata_and_does_not_save(tmp_path,
     def forbidden(*args, **kwargs):
         pytest.fail('unchanged Session was rediscovered or written')
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
-    from imswitch.improcess.model import processing_session as module
-    monkeypatch.setattr(module, 'read_provenance', forbidden)
+    monkeypatch.setattr(session_module, 'open_source_container', forbidden)
+    monkeypatch.setattr(session_module, 'read_provenance', forbidden)
     monkeypatch.setattr(session, 'save_manifest', forbidden)
     assert session.reconcile_since_refresh() is False
     assert session.datasets is before
@@ -985,20 +985,19 @@ def test_monitor_catchup_only_reads_changed_sources(tmp_path, monkeypatch):
     new_result = _saved_reconstruction(new, results, 'new')
     reads = []
     provenance_reads = []
-    original_names = DataObj.getDatasetNames
-    from imswitch.improcess.model import processing_session as module
-    original_provenance = module.read_provenance
+    original_open = session_module.open_source_container
+    original_provenance = session_module.read_provenance
 
-    def names(path):
+    def open_container(path):
         reads.append(Path(path))
-        return original_names(path)
+        return original_open(path)
 
     def provenance(path):
         provenance_reads.append(Path(path))
         return original_provenance(path)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
-    monkeypatch.setattr(module, 'read_provenance', provenance)
+    monkeypatch.setattr(session_module, 'open_source_container', open_container)
+    monkeypatch.setattr(session_module, 'read_provenance', provenance)
     assert session.reconcile_since_refresh()
     assert set(reads) == {changed, new}
     assert provenance_reads == [new_result]
@@ -1026,13 +1025,13 @@ def test_monitor_catchup_reconciles_only_affected_lapse_family(tmp_path, monkeyp
     session.set_favorite([lapse.id], True)
     points[0].unlink()
     reads = []
-    original_names = DataObj.getDatasetNames
+    original_open = session_module.open_source_container
 
-    def names(path):
+    def open_container(path):
         reads.append(Path(path))
-        return original_names(path)
+        return original_open(path)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(session_module, 'open_source_container', open_container)
     assert session.reconcile_since_refresh()
     assert set(reads) == set(points[1:])
     refreshed = session.dataset_by_id(lapse.id)
@@ -1050,7 +1049,7 @@ def test_monitor_catchup_retries_unreadable_source_without_stat_change(tmp_path,
     with monkeypatch.context() as m:
         def inaccessible(*args, **kwargs):
             raise OSError('temporary access conflict')
-        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        m.setattr(session_module, 'open_source_container', inaccessible)
         session.refresh()
         assert not session.datasets
     assert session.reconcile_since_refresh()
@@ -1072,20 +1071,20 @@ def test_monitor_catchup_preserves_existing_dataset_on_transient_metadata_failur
         raise OSError('temporary access conflict')
 
     with monkeypatch.context() as m:
-        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        m.setattr(session_module, 'open_source_container', inaccessible)
         assert session.reconcile_since_refresh()
         preserved = session.dataset_by_id(dataset.id)
         assert preserved is not None and preserved.favorite
         assert session._transient_raw_families == {acquisition_family(path)}
 
     reads = []
-    original_names = DataObj.getDatasetNames
+    original_open = session_module.open_source_container
 
-    def names(source):
+    def open_container(source):
         reads.append(Path(source))
-        return original_names(source)
+        return original_open(source)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(session_module, 'open_source_container', open_container)
     assert not session.reconcile_since_refresh()
     assert reads == [path]
     refreshed = session.dataset_by_id(dataset.id)
@@ -1108,9 +1107,8 @@ def test_monitor_catchup_reuses_hot_path_metadata_but_associates_existing_result
 
     def forbidden(*args, **kwargs):
         pytest.fail('known source/result metadata reopened')
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
-    from imswitch.improcess.model import processing_session as module
-    monkeypatch.setattr(module, 'read_provenance', forbidden)
+    monkeypatch.setattr(session_module, 'open_source_container', forbidden)
+    monkeypatch.setattr(session_module, 'read_provenance', forbidden)
     assert session.reconcile_since_refresh()
     assert Path(session.datasets[0].saved_reconstructions[0].path) == result
     assert not session.reconcile_since_refresh()
