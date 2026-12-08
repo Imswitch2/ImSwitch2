@@ -87,10 +87,11 @@ def test_a_slow_daq_does_not_hold_the_gui_thread(rig, daq, rest, spent):
     assert rig.widget.scanButton.isEnabled() and rig.widget.stopButton.text() == 'Stop'
 
 
-def test_the_daq_is_stopped_in_the_order_it_always_was(rig):
-    """Only the thread changed: the driver sees the same calls in the same
-    order -- every task stopped and closed (timer, digital, analog), then the
-    scanners' rest write -- and the run ends stopped, then done."""
+def test_the_daq_is_stopped_outputs_first_and_put_to_rest_before_the_timer(rig):
+    """The driver sees the output tasks stopped and closed (digital, analog),
+    at once the rest write, and only then the timer -- the detectors' clock,
+    last, so a detector read in flight still ends -- and the run ends
+    stopped, then done."""
     log, signals = [], []
     nidaq = rig.master.nidaqManager
     nidaq.sigScanStopped.connect(lambda: signals.append('stopped'))
@@ -102,11 +103,11 @@ def test_the_daq_is_stopped_in_the_order_it_always_was(rig):
     log = [call for call in log
            if not (call[1] == 'wait_until_done' and call[0] in ('timer', 'do', 'ao'))]
     assert log == [
-        ('timer', 'stop'), ('timer', 'close'),
         ('do', 'stop'), ('do', 'close'),
         ('ao', 'stop'), ('ao', 'close'),
         ('stopAnalogTask', 'write'), ('stopAnalogTask', 'wait_until_done'),
         ('stopAnalogTask', 'stop'), ('stopAnalogTask', 'close'),
+        ('timer', 'stop'), ('timer', 'close'),
     ]
     assert signals == ['stopped', 'done']
 
