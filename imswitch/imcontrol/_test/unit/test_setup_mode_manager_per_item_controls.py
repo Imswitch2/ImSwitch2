@@ -82,6 +82,11 @@ def test_manager_removes_only_one_camera_roi_and_exposes_direct_port_editor(qtbo
         assert widget._managerDraft['pendingItemValues'][('LeicaStand', 'stand/port')] == 'Right'
         dialog.reject()
 
+    monkeypatch.setattr(
+        QtWidgets.QMessageBox,
+        'question',
+        lambda *args, **kwargs: QtWidgets.QMessageBox.Yes,
+    )
     monkeypatch.setattr(widget, '_execDialog', inspect)
     widget.showSetupModeManagerDialog(
         [details], groups=[{'id': 'plane', 'label': 'Observation plane', 'order': 0}],
