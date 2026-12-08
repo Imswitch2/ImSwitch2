@@ -1,22 +1,31 @@
 # MoNaLISA timelapse with bleaching compensation
 
 `monalisa_bleach_compensated_timelapse.py` is a Script Runner script. It runs a
-MoNaLISA timelapse and sets the 405 (ON) power between timepoints so the
-reconstructed intensity stays at a fixed target while the sample bleaches,
-up to a cap (`MAX_POWER_ACT`). The docstring at the top of the script
-explains the control law and every setting.
+MoNaLISA timelapse and sets the 405 (ON) power between timepoints to hold
+the reconstructed intensity against bleaching. It is never worse than the
+naive timelapse at a constant `START_POWER_ACT`, whatever the length. The
+docstring at the top of the script explains the control law and every
+setting.
 
 ## The current version
 
+- **Never worse than a constant 405 (the payback limit).** More 405 gives
+  more signal at once, but it bleaches faster, and that loss stays for every
+  later timepoint. The 405 goes above `START_POWER_ACT` only as far as it
+  pays back by the last timepoint, for a sample no better than
+  `WORST_RESPONSE_EXPONENT` (0.15) and `WORST_BLEACH_PER_POWER` (0.0016 per
+  mW per timepoint). Those are the pessimistic ends of what the HeLa runs
+  showed. Where the limit stops the 405, the target comes down to the
+  measured level, so the signal never climbs back up. `TIMEPOINTS` must be
+  the real length of the run.
 - **The response is a power law**, `I ~ P ** RESPONSE_EXPONENT`, with a
   default of 0.4. On HeLa OMP25-rsEGFP2 (see below) the exponent was about
   0.15–0.25 between 10 and 50 mW and was not measured below 10 mW. In
   `simulate.py`, 0.4 held the target best across true exponents from 0.2 to
   1. The exponent only sets how fast a gap to the target closes. The steady
   compensation follows the measured bleaching whatever its value.
-- **`MAX_POWER_ACT` is the only ceiling**, 30 by default, with
-  `START_POWER_ACT` at 5. More 405 adds little signal there and bleaches
-  faster.
+- **`MAX_POWER_ACT` caps the 405** at 30 by default, with `START_POWER_ACT`
+  at 5. The 405 never goes below the start.
 - **Fractional 405 powers.** With separate Live and Scan powers the 405 is
   set to `POWER_DECIMALS` (2) decimals, whatever the Laser widget shows. The
   scan uses the Scan setting as written; the Cobolt 06-01 driver sends it in
@@ -48,6 +57,9 @@ first timepoint after settling.
   1.6 % per timepoint against 2.8 % at a fixed 10 mW. Before the ramp both
   fell alike.
 - At the 50 mW cap it fell 5 % per timepoint, twice as fast as at 10 mW.
+  From about t35 the compensated runs were darker than the fixed ones: the
+  405 spent early was paid for at the end. The payback limit now prevents
+  that.
 - The SNR stayed above 70 % of t5 for 25 timepoints against 18. It stayed
   above 50 % for 32 against 31, and above 30 % for 45 against about 50.
 - The response was weak (exponent about 0.15–0.25 over 10–50 mW), and the
@@ -81,15 +93,31 @@ model. The calibration worked in the demo but not on the microscope.
    the units the Laser widget shows.
 2. Set `START_POWER_ACT` and `MAX_POWER_ACT` (default 5 and 30), `NAME` and
    `TIMEPOINTS`, and run.
-3. Watch the `outlook:` line. Once the fit spans its window, it says how
-   much more signal the 405 can still give up to `MAX_POWER_ACT`, and for at
-   most how many timepoints that holds the target.
+3. Each correction line shows `limit`, the most 405 the payback allows
+   for the next timepoint, and the log has it as `act_power_limit`.
 
-What to expect from 5 to 30 (`simulate.py --plant hela`, 5 runs). If the
-exponent below 10 mW is about 0.2, as above it, the 405 reaches 30 at about
-t19, and the signal then falls to about 20 % of the target by t29. If it is
-0.4, the cap comes at about t28. Either way, the timepoint at which the
-script reaches the cap shows how far 30 carries on that sample.
+What to expect from 5 to 30 (`simulate.py`, HeLa sample, 30 runs each).
+Against the naive run at 5, for 30, 50 and 100 timepoints alike:
+
+| true response exponent | 0.2 | 0.4 | 1.0 |
+|---|---|---|---|
+| lowest timepoint / naive | 0.99 | 0.99 | 0.99 |
+| last timepoint / naive | 1.2 | 1.55 | 1.6 |
+
+In a run of 50 the 405 stays at 5 until about t30, so up to there the run
+is the naive one. From there the level stays at about 50 % of the start
+(exponent 0.4 or 1.0) or falls more slowly (0.2), while the naive run falls
+on to about 32 %. With a sample worse than the two worst-case numbers
+(exponent 0.1, or 0.0025 per mW), the last timepoint came out at 0.92–0.98
+of the naive run, at any length.
+
+The guarantee is against a constant `START_POWER_ACT`. Holding the starting
+level for 50 timepoints is out of reach on this sample unless the exponent
+below 10 mW is near 1. From 5 to 30 mW the signal rises only `6 ** exponent`
+times (1.4x at 0.2, 2.0x at 0.4), while 44 timepoints of bleaching at 2.6 %
+or more cost at least 3.2x. If your runs show that the sample answers the
+405 better, or bleaches less from it, raise `WORST_RESPONSE_EXPONENT` or
+lower `WORST_BLEACH_PER_POWER`; the 405 then starts to rise earlier.
 
 The script needs `DetectorResult.openRecording()`, which is on `dev` and
 `feat/virtual-sample-improvements` but not on `main`.
@@ -102,12 +130,16 @@ Offline, in seconds (the sample models are in the docstring of `simulate.py`):
 python simulate.py
 ```
 
-```bash
-python simulate.py --plant-set m=0.5 --hold-until 30
-```
+The table above, one cell per run (`m` is the sample's true exponent):
 
 ```bash
-python simulate.py --exponent 1.0 --plant-set m=0.2
+python simulate.py --plant-set m=0.4 --set TIMEPOINTS=100
+```
+
+A sample worse than the worst-case numbers:
+
+```bash
+python simulate.py --plant-set m=0.1 k2=0.0016
 ```
 
 Headless in the demo, with a copy of the script set to `CAMERA = 'Camera'`,

@@ -1,4 +1,4 @@
-"""MoNaLISA timelapse that holds the reconstructed intensity against bleaching.
+"""MoNaLISA timelapse that spends the 405 against bleaching, never worse than a constant 405.
 
 What it does
   Runs the scan the Scan widget holds once per timepoint, records it into
@@ -10,7 +10,7 @@ What it does
   START_POWER_ACT and are recorded, shown and logged, but the correction
   never sees them. After them the script sets the power of the activation
   laser ACT_LASER every CORRECT_EVERY timepoints (every timepoint by
-  default) so the reconstructed intensity stays at a fixed target:
+  default) so the reconstructed intensity follows a target:
 
       P_next = P * ((1/B) ** AHEAD * (target / level) ** GAIN) ** (1 / RESPONSE_EXPONENT)
 
@@ -23,13 +23,13 @@ What it does
   bleaching. AHEAD = (CORRECT_EVERY + 1) / 2 timepoints from now is the
   middle of the next stretch at one power, so the first factor makes up in
   advance for the bleaching until then; the second pulls the level back to
-  the target, GAIN of the gap per correction. The target is TARGET_FRACTION
-  of the mean of the first REFERENCE_TIMEPOINTS after the settling, and it
-  never moves: a drop that is not corrected at once is corrected later. The
-  power stays between MIN_POWER_ACT and MAX_POWER_ACT and changes by at most
-  a factor MAX_STEP_FACTOR per correction. Once the target needs more than
-  MAX_POWER_ACT, the script says so, holds MAX_POWER_ACT and lets the level
-  fall.
+  the target, GAIN of the gap per correction. The target starts at
+  TARGET_FRACTION of the mean of the first REFERENCE_TIMEPOINTS after the
+  settling. The power changes by at most a factor MAX_STEP_FACTOR per
+  correction, and it stays between START_POWER_ACT and the payback limit
+  (below), which never exceeds MAX_POWER_ACT. Where the limit stops it, the
+  target comes down to the level the script measures: the level then falls
+  as it would at a constant 405, and the signal never climbs back up later.
 
   Correcting every timepoint keeps the level within about one timepoint's
   bleaching (and one timepoint's noise) of the target; blocks of
@@ -51,11 +51,44 @@ The response, and the cap
   signal went as about P ** 0.15-0.25 between 10 and 50 mW of 405, while the
   bleaching per timepoint grew from about 2.5 % at 5-10 mW to 4.5-6 % at
   30 mW and 6-9 % at 50 mW: there, every mW above the start bought little
-  signal and cost a lot of sample. MAX_POWER_ACT caps that. Once the fit
-  spans BLEACH_WINDOW timepoints the script prints how much more signal the
-  405 can still give up to MAX_POWER_ACT and, at the bleaching it measures
-  then, for at most how many timepoints that holds the target (fewer in
-  practice: more 405 bleaches faster).
+  signal and cost a lot of sample. MAX_POWER_ACT caps that; the payback
+  limit below decides how much of it a timelapse may use, and when.
+
+Payback: never worse than a constant 405
+  The naive timelapse runs at START_POWER_ACT throughout. More 405 gives
+  more signal at once, but it also bleaches faster, and that loss stays for
+  every later timepoint. Raised early in a long timelapse, the 405 holds the
+  level for a while and then leaves the last part darker than the naive
+  run. So the 405 goes above START_POWER_ACT only as far as it pays back:
+  the script allows a power P for the next timepoint only if, held from
+  there to the last timepoint, the last timepoint is still at least as
+  bright as in the naive run:
+
+      WORST_RESPONSE_EXPONENT * ln(P / P0)
+          >= WORST_BLEACH_PER_POWER * (sum over the timepoints so far of (P_t - P0)
+                                       + (P - P0) * timepoints left)
+
+  (P0 = START_POWER_ACT). The left side is what P gives, the right side what
+  the 405 above P0 costs. A timepoint that satisfies this is never darker
+  than its naive counterpart either. The two WORST numbers should be
+  pessimistic -- a sample that answers the 405 more, or bleaches less from
+  it, only does better. With TIMEPOINTS set to the length of the run, the
+  limit starts at P0 and rises towards MAX_POWER_ACT as the end comes
+  closer: early in a long run the script runs exactly the naive timelapse,
+  and it holds the level from when raising the 405 starts to pay back.
+
+  In simulate.py (HeLa sample, 5 to 30; the exponent below 10 mW is not
+  known), against the naive run at 5, for 30, 50 and 100 timepoints alike:
+      true response exponent              0.2    0.4    1.0
+      lowest timepoint / naive            0.99   0.99   0.99
+      last timepoint / naive              1.2    1.55   1.6
+  In a run of 50 the 405 stays at 5 until about timepoint 30; from there
+  the level stays at about 50 % of the start (exponents 0.4 and 1.0) or
+  falls more slowly (0.2), where the naive run falls on to about 32 %.
+  With a sample worse than the WORST numbers (exponent 0.1, or 0.0025 per
+  mW) the last timepoint was at 0.92-0.98 of the naive run, whatever the
+  length. The naive run at another power is not covered: at a higher
+  START_POWER_ACT the script may raise less, and a lower one may give more.
 
 The grid
   The first timepoint is reconstructed with Auto localization and Auto scan
@@ -90,8 +123,9 @@ Output
   the whole timelapse as a stack ("MoNaLISA timelapse").
   In the recording folder:
     <NAME>_log.csv             per timepoint: time, 405 power, intensity,
-                               fitted level, bleaching per timepoint, next
-                               power; written as the timelapse runs
+                               target, fitted level, bleaching per
+                               timepoint, the payback limit, next power;
+                               written as the timelapse runs
     <NAME>_raw/ (SAVE_RAW)     each scan's raw recording, HDF5
     <NAME>_timelapse.tif (SAVE_RECONSTRUCTIONS)   the reconstructed stack
 
@@ -125,7 +159,6 @@ OFF_LASER = '488 (OFF)'
 OFF_POWER = 100.0            # laser units; fixed
 ACT_LASER = '405 (ON)'
 START_POWER_ACT = 5.0        # laser units
-MIN_POWER_ACT = 1.0          # laser units; never set lower than this
 MAX_POWER_ACT = 30.0         # laser units; never set higher than this
 POWER_DECIMALS = 2           # the 405 is set in steps of 10 ** -POWER_DECIMALS (separate
                              # Live/Scan powers; else the Laser widget's decimals apply)
@@ -139,6 +172,12 @@ INTERVAL_S = 0.0             # from the start of one timepoint to the next;
 # --- The response ------------------------------------------------------------
 RESPONSE_EXPONENT = 0.4      # I ~ P_act ** exponent; HeLa OMP25-rsEGFP2: about 0.15-0.25
                              # at 10-50 mW, likely more below 10 mW (see The response)
+
+# --- Never worse than a constant 405 (see Payback) ----------------------------
+WORST_RESPONSE_EXPONENT = 0.15   # the least the signal answers the 405 (I ~ P ** this);
+                                 # HeLa OMP25-rsEGFP2: 0.15-0.25 at 10-50 mW
+WORST_BLEACH_PER_POWER = 0.0016  # the most one laser unit of 405 above START_POWER_ACT adds
+                                 # to the bleaching per timepoint; HeLa: 0.0008-0.0016 per mW
 
 # --- Compensation ------------------------------------------------------------
 SETTLE_TIMEPOINTS = 5        # first timepoints, at START_POWER_ACT, left out of the correction
@@ -187,11 +226,12 @@ class Response:
 
 
 class Decision:
-    def __init__(self, phase, next_power=None, level=None, bleach=None, note=''):
+    def __init__(self, phase, next_power=None, level=None, bleach=None, limit=None, note=''):
         self.phase = phase
         self.next_power = next_power
         self.level = level
         self.bleach = bleach
+        self.limit = limit       # the most 405 the payback allowed for the next timepoint
         self.note = note
 
 
@@ -204,20 +244,22 @@ class Planner:
                              'SETTLE_TIMEPOINTS at least 0')
         if BLEACH_WINDOW < 3:
             raise ValueError('BLEACH_WINDOW must be at least 3 timepoints')
-        if START_POWER_ACT <= 0 or MIN_POWER_ACT <= 0:
-            raise ValueError('START_POWER_ACT and MIN_POWER_ACT must be positive')
-        if MAX_POWER_ACT < MIN_POWER_ACT:
-            raise ValueError('MAX_POWER_ACT is below MIN_POWER_ACT')
+        if START_POWER_ACT <= 0:
+            raise ValueError('START_POWER_ACT must be positive')
+        if MAX_POWER_ACT < START_POWER_ACT:
+            raise ValueError('MAX_POWER_ACT is below START_POWER_ACT')
+        if WORST_RESPONSE_EXPONENT <= 0 or WORST_BLEACH_PER_POWER < 0:
+            raise ValueError('WORST_RESPONSE_EXPONENT must be positive and '
+                             'WORST_BLEACH_PER_POWER not negative')
         self.response = Response(RESPONSE_EXPONENT)
         self.ceiling = MAX_POWER_ACT
         self.intensities, self.powers = [], []
-        self.target = None
-        self.lostAt = None       # first timepoint the power was held at the ceiling
-        self.bleachRate = None   # -log of the fraction surviving a timepoint, last fit
-        self.fitPoints = 0       # timepoints that fit was made on
+        self.target = None       # the target now; it only ever comes down (see Payback)
+        self.targets = []        # the target at each timepoint (None before the reference)
+        self.lostAt = None       # first timepoint the power was held at MAX_POWER_ACT
 
     def start(self):
-        return min(max(START_POWER_ACT, MIN_POWER_ACT), MAX_POWER_ACT)
+        return START_POWER_ACT
 
     def record(self, t, power, intensity):
         """Takes timepoint t (its power and intensity); returns the Decision for the next."""
@@ -227,6 +269,7 @@ class Planner:
         if self.target is None and measured >= REFERENCE_TIMEPOINTS:
             reference = self.intensities[SETTLE_TIMEPOINTS:SETTLE_TIMEPOINTS + REFERENCE_TIMEPOINTS]
             self.target = TARGET_FRACTION * float(np.mean(reference))
+        self.targets.append(self.target)
         if measured <= 0:
             return Decision('settle')
         if self.target is None:
@@ -248,35 +291,54 @@ class Planner:
         slope, intercept = np.polyfit(np.arange(k), atPower, 1)
         level = math.exp(intercept + slope * (k - 1))
         bleach = max(-slope, 0.0)       # a rising fit is noise, not negative bleaching
-        self.bleachRate, self.fitPoints = bleach, k
         ahead = (CORRECT_EVERY + 1) / 2.0
         wantedLog = f.log(power) + bleach * ahead + GAIN * math.log(self.target / level)
         wanted = f.powerFor(wantedLog)
         new = min(max(wanted, power / MAX_STEP_FACTOR), power * MAX_STEP_FACTOR)
-        new = max(new, MIN_POWER_ACT)
+        low, high = self.payback()
         note = ''
-        if new >= self.ceiling and wanted > self.ceiling:
-            new = self.ceiling
-            note = f'at MAX_POWER_ACT (wanted {wanted:.4g})'
-            if self.lostAt is None:
+        if new > high:
+            new = high
+            # the 405 cannot hold the target and still pay back by the end: the target
+            # comes down to the level, so the signal never climbs back up later
+            self.target = min(self.target, level)
+            where = 'MAX_POWER_ACT' if high >= self.ceiling else 'the payback limit'
+            note = f'at {where} (wanted {wanted:.4g})'
+            if high >= self.ceiling and self.lostAt is None:
                 self.lostAt = len(self.intensities) - 1
-        elif new <= MIN_POWER_ACT and wanted < MIN_POWER_ACT:
-            note = f'at MIN_POWER_ACT (wanted {wanted:.4g})'
+        elif new < low:
+            new = low
+            note = f'at the payback floor (wanted {wanted:.4g})'
         elif new != wanted:
             note = f'step limited (wanted {wanted:.4g})'
         return Decision('correct', next_power=new, level=level, bleach=1.0 - math.exp(-bleach),
-                        note=note)
+                        limit=high, note=note)
 
-    def outlook(self):
-        """(how much more signal the 405 can still give up to MAX_POWER_ACT, about
-        how many timepoints that holds the target at the last fitted bleaching);
-        None before a fit on a full BLEACH_WINDOW."""
-        if self.bleachRate is None or self.fitPoints < BLEACH_WINDOW:
-            return None
-        power = self.powers[-1]
-        room = math.exp(self.response.log(max(self.ceiling, power)) - self.response.log(power))
-        timepoints = math.log(room) / self.bleachRate if self.bleachRate > 0 else math.inf
-        return room, timepoints
+    def payback(self):
+        """(lowest, highest) 405 power for the next timepoint: held from then to the end,
+        the last timepoint is no darker than with START_POWER_ACT throughout, for a sample
+        no better than WORST_RESPONSE_EXPONENT and WORST_BLEACH_PER_POWER."""
+        start, top = self.start(), self.ceiling
+        left = TIMEPOINTS - len(self.intensities)     # timepoints still to come
+        spent = sum(p - start for p in self.powers)   # 405 above the start so far
+        m, k = WORST_RESPONSE_EXPONENT, WORST_BLEACH_PER_POWER
+
+        def end(p):   # log of (last timepoint / the same with START_POWER_ACT throughout)
+            return m * math.log(p / start) - k * (spent + (p - start) * left)
+
+        best = top if k * left <= 0 else min(max(m / (k * left), start), top)
+        if end(best) < 0:          # nothing pays back any more: the best is the least bad
+            return best, best
+
+        def edge(inside, outside):
+            if end(outside) >= 0:
+                return outside
+            for _ in range(50):
+                middle = (inside + outside) / 2.0
+                inside, outside = (middle, outside) if end(middle) >= 0 else (inside, middle)
+            return inside
+
+        return edge(best, start), edge(best, top)
 
 
 # --- Laser powers ------------------------------------------------------------
@@ -499,12 +561,15 @@ def runTimelapse(csvLog):
     if SETTLE_TIMEPOINTS + REFERENCE_TIMEPOINTS + 2 >= TIMEPOINTS:
         log.warning('TIMEPOINTS ends before the first correction: the 405 power never changes')
     print(f'response: signal ~ 405 power ** {response.m:g}; 405 from {planner.start():g}, '
-          f'raised no further than MAX_POWER_ACT {planner.ceiling:g}')
+          f'raised no further than MAX_POWER_ACT {planner.ceiling:g}, and only as far as it pays '
+          f'back by timepoint {TIMEPOINTS - 1} (worst case: signal ~ 405 power ** '
+          f'{WORST_RESPONSE_EXPONENT:g}, {WORST_BLEACH_PER_POWER:g} more bleaching per timepoint '
+          f'per unit of 405)')
     if planner.start() >= planner.ceiling:
         log.warning(f'START_POWER_ACT {START_POWER_ACT} is at MAX_POWER_ACT {MAX_POWER_ACT}: '
                     f'there is no room to compensate the bleaching')
     power = setScanPower(ACT_LASER, planner.start())
-    late, announced, foreseen = False, False, False
+    late, announced = False, False
     t0 = time.monotonic()
     for t in range(TIMEPOINTS):
         late = waitForSlot(t, t0, late)
@@ -512,16 +577,19 @@ def runTimelapse(csvLog):
         power = checkScanPower(ACT_LASER, power)
         intensity = measure(f'{NAME}_t{t:03d}')
         decision = planner.record(t, power, intensity)
-        if planner.target is not None and not announced:
-            print(f'target intensity {planner.target:.4g}')
+        target = planner.targets[-1]       # the target this timepoint was measured against
+        if target is not None and not announced:
+            print(f'target intensity {target:.4g}')
             announced = True
         row = {'timepoint': t, 'time_s': round(tStart, 2), 'phase': decision.phase,
                'act_power': power, 'intensity': intensity,
-               'of_target': '' if planner.target is None else intensity / planner.target,
-               'level': '', 'bleach_per_timepoint': '', 'next_act_power': '', 'note': ''}
+               'target': '' if target is None else target,
+               'of_target': '' if target is None else intensity / target,
+               'level': '', 'bleach_per_timepoint': '', 'act_power_limit': '',
+               'next_act_power': '', 'note': ''}
         text = f't={t:3d}  {tStart:7.1f} s  405 {power:.4g}  intensity {intensity:.4g}'
-        if planner.target is not None:
-            text += f' ({intensity / planner.target:6.1%})'
+        if target is not None:
+            text += f' ({intensity / target:6.1%})'
         if decision.phase == 'settle':
             text += '  (settling)'
         if decision.next_power is not None and decision.next_power != power:
@@ -529,20 +597,15 @@ def runTimelapse(csvLog):
         if decision.phase == 'correct':
             row.update(next_act_power=power, note=decision.note)
             if decision.level is not None:
-                row.update(level=decision.level, bleach_per_timepoint=decision.bleach)
-                text += (f'  level {decision.level / planner.target:6.1%}  '
-                         f'bleach {decision.bleach:5.1%}/tp  -> 405 {power:.4g}')
+                row.update(level=decision.level, bleach_per_timepoint=decision.bleach,
+                           act_power_limit=decision.limit)
+                text += (f'  level {decision.level / target:6.1%}  '
+                         f'bleach {decision.bleach:5.1%}/tp  limit {decision.limit:.4g}'
+                         f'  -> 405 {power:.4g}')
             if decision.note:
                 text += f'  ({decision.note})'
         print(text)
         csvLog.write(row)
-        if not foreseen and planner.outlook() is not None:
-            room, timepoints = planner.outlook()
-            print(f'outlook: the 405 can raise the signal {room:.2f}x more (up to '
-                  f'MAX_POWER_ACT {planner.ceiling:g}); at {1 - math.exp(-planner.bleachRate):.1%} bleaching '
-                  f'per timepoint that holds the target for at most about {timepoints:.0f} more '
-                  f'timepoints (fewer, as more 405 bleaches faster)')
-            foreseen = True
     summarize(planner)
 
 
@@ -551,14 +614,20 @@ def summarize(planner):
     start = SETTLE_TIMEPOINTS + REFERENCE_TIMEPOINTS
     if planner.target is None or len(planner.intensities) <= start:
         return
-    rel = np.asarray(planner.intensities[start:]) / planner.target - 1.0
+    rel = np.asarray(planner.intensities[start:]) / np.asarray(planner.targets[start:]) - 1.0
     print(f'after the reference: {np.mean(np.abs(rel) <= 0.05):.0%} of the timepoints within '
           f'5 % of the target, rms deviation {np.sqrt(np.mean(rel ** 2)):.1%}; 405 power '
           f'{planner.powers[0]:.4g} -> {planner.powers[-1]:.4g}')
+    raised = [t for t, p in enumerate(planner.powers) if p > planner.start()]
+    if raised:
+        print(f'the 405 first went above START_POWER_ACT at timepoint {raised[0]}')
+    first = planner.targets[start - 1]
+    if planner.target < first:
+        print(f'the target came down to {planner.target / first:.0%} of its start, where the '
+              f'405 could not hold it and still pay back')
     if planner.lostAt is not None:
-        log.warning(f'from timepoint {planner.lostAt} the target needed more 405 than '
-                    f'MAX_POWER_ACT {planner.ceiling:g}: the level was let fall from there '
-                    f'(last timepoint {rel[-1] + 1:.0%} of the target)')
+        print(f'the 405 was held at MAX_POWER_ACT {planner.ceiling:g} from timepoint '
+              f'{planner.lostAt}')
 
 
 # --- Run (the Script Runner runs this file top to bottom) ---------------------

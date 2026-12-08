@@ -6,8 +6,10 @@
 Runs the script's own controller -- its constants and its Planner class,
 taken from the file with ast, nothing that touches a microscope -- against a
 model of the sample, many times with different noise, and prints how well it
-held the target. Seconds instead of a quarter of an hour per timelapse, so
-settings can be compared before a sample is spent on them.
+held the target and how it compares with the naive timelapse, the same
+sample at a constant START_POWER_ACT. Seconds instead of a quarter of an
+hour per timelapse, so settings can be compared before a sample is spent
+on them.
 
 The sample model:
 
@@ -133,20 +135,35 @@ def main():
     namespace = loadController(args.script, **overrides)
     first = namespace['SETTLE_TIMEPOINTS'] + namespace['REFERENCE_TIMEPOINTS']
     end = min(args.hold_until, namespace['TIMEPOINTS'])
-    rms, within, lost, final = [], [], [], []
+    rms, within, lost, final, floor, curves = [], [], [], [], [], []
     for seed in range(args.seeds):
         planner = timelapse(namespace, Sample(np.random.default_rng(seed), **plant))
-        rel = np.asarray(planner.intensities) / planner.target - 1.0
-        rms.append(np.sqrt(np.mean(rel[first:end] ** 2)))
-        within.append(np.mean(np.abs(rel[first:]) <= 0.05))
+        curves.append(planner.intensities)
+        rel = (np.asarray(planner.intensities[first:])
+               / np.asarray(planner.targets[first:], dtype=float) - 1.0)
+        rms.append(np.sqrt(np.mean(rel[:end - first] ** 2)))
+        within.append(np.mean(np.abs(rel) <= 0.05))
         lost.append(planner.lostAt if planner.lostAt is not None else namespace['TIMEPOINTS'])
-        final.append(rel[-1] + 1.0)
+        level = planner.targets[first - 1] / namespace['TARGET_FRACTION']   # the starting level
+        final.append(planner.intensities[-1] / level)
+        floor.append(min(planner.intensities[first:]) / level)
     print(f'{os.path.basename(args.script)} on the {args.plant} sample {plant}, '
           f'{args.seeds} runs, settings {overrides or "as in the script"}:')
-    print(f'  rms deviation from the target, timepoints {first}-{end - 1}: {np.mean(rms):.1%}')
-    print(f'  timepoints within 5 % of the target (from {first} on):  {np.mean(within):.0%}')
+    print(f'  rms deviation from the (moving) target, timepoints {first}-{end - 1}: '
+          f'{np.mean(rms):.1%}')
+    print(f'  timepoints within 5 % of the (moving) target (from {first} on):  '
+          f'{np.mean(within):.0%}')
     print(f'  405 reached its ceiling at timepoint:          {np.mean(lost):.1f}')
-    print(f'  last timepoint, of the target:                 {np.mean(final):.0%}')
+    print(f'  last timepoint, of the starting level:         {np.mean(final):.0%}')
+    print(f'  lowest timepoint, of the starting level:       {np.mean(floor):.0%}')
+    # against the naive timelapse: START_POWER_ACT throughout, same sample, no noise
+    sample = Sample(np.random.default_rng(0), **dict(plant, noise=0.0))
+    naive = np.array([sample.scan(namespace['START_POWER_ACT'])
+                      for _ in range(namespace['TIMEPOINTS'])])
+    ratio = np.mean(curves, axis=0)[first:] / naive[first:]
+    print(f'  against START_POWER_ACT throughout (mean of the runs / naive), from timepoint '
+          f'{first} on:')
+    print(f'    lowest {ratio.min():.2f}  last {ratio[-1]:.2f}  mean {ratio.mean():.2f}')
 
 
 if __name__ == '__main__':
