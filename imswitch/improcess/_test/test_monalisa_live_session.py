@@ -1353,7 +1353,7 @@ def test_every_live_session_localizes_the_pattern_afresh_on_its_own_stack(
     stale = {"row_offset": 1.0, "col_offset": 1.0, "row_period": 20.0, "col_period": 20.0}
     runs = []
     for name, data in (("run1", stack), ("run2", np.roll(stack, 3, axis=-1))):
-        session = MonalisaReconstructor().make_session()
+        session = MonalisaReconstructor().make_legacy_live_session()
         session.begin(
             StreamInit(name=name, dataset_name="CAM", data=data, attrs=attrs),
             {"use_gpu": False, **stale},
@@ -1371,7 +1371,7 @@ def test_every_live_session_localizes_the_pattern_afresh_on_its_own_stack(
 def test_an_explicit_pattern_is_the_offline_route_and_says_so(synthetic_stack):
     stack, attrs, *_ = synthetic_stack
     pattern = {"row_offset": 3.0, "col_offset": 4.0, "row_period": 20.0, "col_period": 25.0}
-    session = MonalisaReconstructor().make_session()
+    session = MonalisaReconstructor().make_legacy_live_session()
 
     session.begin(
         StreamInit(name="offline", dataset_name="CAM", data=stack, attrs=attrs),
