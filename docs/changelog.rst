@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- **ImProcess: finishing a processor or workflow run can no longer freeze the window for good.** The run's thread was let go as soon as it reported finishing, while it could still be tidying its worker away, and the window could wait on it forever.
 - **Time Tagger: a stop or scan start can no longer freeze the window for good.** When a stopped FLIM worker was just ending as the next stop or start tidied it away, the window could wait on it forever.
 - An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
 - ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.

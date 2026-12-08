@@ -19,6 +19,7 @@ from imswitch.imcommon.model import (
     CancelToken, OperationCancelled, clearCurrentCancelToken, initLogger, interruptThread,
     setCurrentCancelToken,
 )
+from imswitch.improcess.controller.thread_release import afterThreadEnded
 from imswitch.improcess.workflows.steps import Process
 
 
@@ -1071,13 +1072,23 @@ class WorkflowController(QtCore.QObject):
         if self._cancelTimer is not None:
             self._cancelTimer.stop()
         self._cancelRequestedAt = self._lastInterruptAt = None
-        entry = (self._thread, self._worker)
+        thread, worker = self._thread, self._worker
+        entry = (thread, worker)
         if entry in _ORPHANED_RUNS:
             _ORPHANED_RUNS.remove(entry)
-        if self._worker is not None:
-            self._worker.deleteLater()
-        if self._thread is not None:
-            self._thread.deleteLater()
+
+        def release():
+            if worker is not None:
+                worker.deleteLater()
+            if thread is not None:
+                thread.deleteLater()
+
+        # ``finished`` is emitted at the start of the thread's finish phase;
+        # the last references go only once that phase has ended.
+        if thread is not None:
+            afterThreadEnded(thread, release)
+        else:
+            release()
         self._thread = None
         self._worker = None
         if self._editor is not None:
