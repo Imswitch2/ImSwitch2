@@ -191,6 +191,21 @@ def test_the_native_capture_is_capped_and_can_be_turned_off(tmp_path):
     off.stop()
 
 
+def test_no_native_capture_is_spent_on_start_up(qtbot, tmp_path):
+    launched = []
+    watchdog = gd.startGuiStallWatchdog(0.3, str(tmp_path))
+    try:
+        watchdog.nativeSupported = True
+        watchdog._launch = launched.append
+        assert watchdog._captureNative(7.6) is None and launched == []
+        gd.armNativeCaptureOnceRunning()
+        assert watchdog._captureNative(7.6) is None     # the loop has not run yet
+        QtTest.QTest.qWait(50)
+        assert watchdog._captureNative(5.6) is not None and len(launched) == 1
+    finally:
+        watchdog.stop()
+
+
 def test_a_failing_launch_is_logged_not_raised(tmp_path):
     def fail(_command):
         raise OSError('no such interpreter')
