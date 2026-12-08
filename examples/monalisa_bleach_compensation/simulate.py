@@ -1,7 +1,7 @@
 """Offline closed-loop test of the bleaching-compensated MoNaLISA timelapse.
 
-    python simulate.py [SCRIPT] [--start 5] [--exponent 0.84] [--saturation 13.1]
-                       [--plant demo|slow|steep] [--seeds 40] [--set NAME=VALUE ...]
+    python simulate.py [SCRIPT] [--start 5] [--max 30] [--exponent 0.4]
+                       [--plant hela|demo|slow|steep] [--seeds 40] [--set NAME=VALUE ...]
 
 Runs the script's own controller -- its constants and its Planner class,
 taken from the file with ast, nothing that touches a microscope -- against a
@@ -9,18 +9,21 @@ model of the sample, many times with different noise, and prints how well it
 held the target. Seconds instead of a quarter of an hour per timelapse, so
 settings can be compared before a sample is spent on them.
 
-The sample model (fitted to the MoNaLISA demo: its rsEGFP2 virtual sample at
-EXC 10 %, OFF 15 %, a 324-frame scan):
+The sample model:
 
     intensity   I_t = N_t * f(P_t) * exp(noise)
-    response    f(P) = 1 - exp(-(P / psat) ** m)
+    response    f(P) = 1 - exp(-(P / psat) ** m)      (a power law P ** m for psat >> P)
     bleaching   N_{t+1} = N_t * exp(-(k0 + k1 * f(P_t) + k2 * P_t))
 
-The demo gives m = 0.9, psat = 11.6 %, k0 = 1.6 %, k1 = 1.2 %, k2 = 0.11 % per
-% of 405, and 1.3 % noise per timepoint; it reproduces the demo's intensity
-and power traces of the original script to a few %. 'slow' bleaches about 1 %
-per timepoint (holdable for the whole run), 'steep' answers with exponent 2
-and saturates at 40 %. Put your own sample's numbers in with --plant-set.
+'hela' (the default) is fitted to seven timelapses of HeLa OMP25-rsEGFP2
+(OFF 125 mW, EXC 100 mW, 405 1 ms; 405 fixed at 10 mW, or compensated from
+10 mW up to 50 mW): signal ~ P ** 0.2 between 10 and 50 mW, bleaching
+2 % + 0.12 % per mW of 405 per timepoint, 3 % noise per timepoint. Below
+10 mW it was not measured: try --plant-set m=0.5 and m=1 as well. 'demo' is
+the MoNaLISA demo's rsEGFP2 virtual sample (EXC 10 %, OFF 15 %: m = 0.9,
+psat = 11.6 %, 1.3 % noise); 'slow' bleaches about 1 % per timepoint,
+'steep' answers with exponent 2 and saturates at 40. Put your own sample's
+numbers in with --plant-set.
 """
 import argparse
 import ast
@@ -30,14 +33,16 @@ import os
 import numpy as np
 
 PLANTS = {
+    'hela': dict(psat=1e9, m=0.2, k0=0.02, k1=0.0, k2=0.0012, noise=0.03),
     'demo': dict(psat=11.6, m=0.9, k0=0.016, k1=0.012, k2=0.0011, noise=0.013),
     'slow': dict(psat=11.6, m=0.9, k0=0.004, k1=0.004, k2=0.0004, noise=0.013),
     'steep': dict(psat=40.0, m=2.0, k0=0.016, k1=0.012, k2=0.0011, noise=0.013),
 }
 
-_MICROSCOPE = {'scanState', 'settable', 'describe', 'checkLasers', 'setScanPower', 'switchOff',
-               'recordScan', 'pixelSizeNm', 'lockCalibration', 'reconstruct', 'measure',
-               'waitForSlot', 'runTimelapse', 'runCalibration', 'summarize'}
+_MICROSCOPE = {'scanState', 'settable', 'describe', 'checkLasers', 'powerDecimals',
+               'setScanPower', 'checkScanPower', 'switchOff', 'recordScan', 'pixelSizeNm',
+               'lockGrid', 'reconstruct', 'measure', 'waitForSlot', 'runTimelapse',
+               'summarize'}
 
 
 def loadController(path, **overrides):
@@ -80,8 +85,9 @@ class Sample:
         return value
 
 
-def timelapse(namespace, sample, decimals=1):
-    """runTimelapse() with the sample for the microscope; powers rounded as the widget does."""
+def timelapse(namespace, sample):
+    """runTimelapse() with the sample for the microscope; powers rounded as the script does."""
+    decimals = namespace['POWER_DECIMALS']
     planner = namespace['Planner']()
     power = round(planner.start(), decimals)
     for t in range(namespace['TIMEPOINTS']):
@@ -97,11 +103,11 @@ def main():
     parser.add_argument('script', nargs='?',
                         default=os.path.join(here, 'monalisa_bleach_compensated_timelapse.py'))
     parser.add_argument('--start', type=float, help='START_POWER_ACT')
+    parser.add_argument('--max', type=float, help='MAX_POWER_ACT')
     parser.add_argument('--exponent', type=float, help='RESPONSE_EXPONENT')
-    parser.add_argument('--saturation', type=float, help='SATURATION_POWER (0 = None)')
     parser.add_argument('--set', nargs='*', default=[], metavar='NAME=VALUE',
                         help='any other constant of the script, e.g. GAIN=0.7 CORRECT_EVERY=5')
-    parser.add_argument('--plant', choices=sorted(PLANTS), default='demo')
+    parser.add_argument('--plant', choices=sorted(PLANTS), default='hela')
     parser.add_argument('--plant-set', nargs='*', default=[], metavar='NAME=VALUE',
                         help='sample model numbers, e.g. k0=0.005 m=2 psat=40')
     parser.add_argument('--seeds', type=int, default=40)
@@ -112,10 +118,10 @@ def main():
     overrides = {}
     if args.start is not None:
         overrides['START_POWER_ACT'] = args.start
+    if args.max is not None:
+        overrides['MAX_POWER_ACT'] = args.max
     if args.exponent is not None:
         overrides['RESPONSE_EXPONENT'] = args.exponent
-    if args.saturation is not None:
-        overrides['SATURATION_POWER'] = args.saturation or None
     for item in args.set:
         name, value = item.split('=', 1)
         overrides[name] = ast.literal_eval(value)
