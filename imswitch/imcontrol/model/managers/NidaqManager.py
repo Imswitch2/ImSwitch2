@@ -2830,19 +2830,6 @@ class NidaqManager(SignalInterface):
     def runContinuous(self, digital_targets, digital_signals):
         pass
 
-#: How long a task waiter stays inside NI-DAQmx at a time, and how long it
-#: stays out before going back in (see WaitThread.run).
-_WAITER_SLICE_S = 0.1
-_WAITER_GAP_S = 0.01
-#: DAQmxErrorWaitUntilDoneDoesNotIndicateTaskDone: the wait's timeout passed
-#: and the task is still running.
-_WAIT_TIMEOUT_ERROR_CODE = -200560
-
-
-def _isWaitTimeout(error):
-    return getattr(error, 'error_code', None) == _WAIT_TIMEOUT_ERROR_CODE
-
-
 class WaitThread(Thread):
     sigWaitDone = Signal()
 
@@ -2859,19 +2846,10 @@ class WaitThread(Thread):
 
     def run(self):
         try:
-            # In slices, not one infinite wait: NI-DAQmx lets one thread at a
-            # time into a task, so a waiter parked in an infinite wait keeps
-            # every other call on that task -- the Stop button's among them --
-            # out until the task ends by itself. Between slices the task is
-            # free for the gap.
-            while self.running:
-                try:
-                    self.task.wait_until_done(_WAITER_SLICE_S)
-                    break
-                except Exception as error:
-                    if not _isWaitTimeout(error):
-                        raise
-                time.sleep(_WAITER_GAP_S)
+            if self.running:
+                self.task.wait_until_done(
+                    nidaqmx.constants.WAIT_INFINITELY
+                )
         except Exception as error:
             # An exception escaping a Qt worker slot can terminate the
             # process. Preserve it for the transaction-level failure path.
