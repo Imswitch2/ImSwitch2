@@ -18,7 +18,7 @@
       "type": "integer",
       "minimum": 1,
       "default": 256,
-      "description": "Bound on retained undrained frames. Oldest are dropped past this, with a single warning."
+      "description": "Bound on frames retained for a registered chunk consumer (e.g. a recording). Oldest are dropped past this, with a warning at most every 10 s. With no consumer only the newest frame is kept."
     },
     "pixelFormat": {
       "type": ["string", "null"],

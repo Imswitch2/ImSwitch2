@@ -2,6 +2,13 @@
 Changelog
 *********
 
+v0.4.1 (Unreleased)
+===================
+
+**Changes**
+
+- **TIS (IC4) camera: only the newest frame is kept while nothing reads the queue.** The camera plugin kept every frame in a 256-frame queue, copying each delivered frame, although a camera used for the focus lock or live view only ever reads the newest one. With a microsecond exposure the queue overflowed in every session and the window stalled for seconds. Frames are now kept (up to ``maxQueuedFrames``) only while a chunk consumer is registered (a recording, BeadRec, live reconstruction, a workflow); with none, each frame replaces the one before and the camera callback copies only the newest frame of a burst. A consumer that registers starts at fresh frames. A real overflow while recording is logged at most once every 10 s, with the number of frames lost, instead of once per session. The memory of that queue (256 full frames per camera, about 1.3 GB for a 5 megapixel 8-bit camera) is also no longer held after a recording or scan ends. Simulated with the mock camera; not checked at kHz frame rates.
+
 v0.4.0 (2026-12-14)
 ===================
 
