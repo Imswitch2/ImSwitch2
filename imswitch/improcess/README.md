@@ -360,6 +360,16 @@ owns the **Session Monitor**: it discovers logical acquisitions, including
 multi-timepoint recordings, and admits *new* acquisitions to Auto according
 to the operator's current monitoring policy. It does not reconstruct them.
 
+Opening a Session, explicit Review-mode refresh and starting Monitor reconcile
+a detached `ProcessingSession` in a cancellable background task. The Data workspace is
+locked and the shared queue cannot advance until the task ends. Only the GUI
+owner may publish the manifest and adopt the completed catalog; a stale,
+failed or cancelled task leaves the active catalog intact. Switch off Monitor
+and finish running reconstructions/saves before starting discovery. Monitor
+startup captures the pre-catch-up filesystem baseline and reuses unchanged
+catalog metadata; Auto remains off until explicitly enabled. Incremental
+observation and cleanup-triggered reconciliation retain their synchronous paths.
+
 [`ProcessingQueueController`](controller/ProcessingQueueController.py) owns the
 shared serial execution lane for Session manual/Auto jobs and Quick Load jobs.
 The choice of execution engine is independent of the Auto/manual origin:

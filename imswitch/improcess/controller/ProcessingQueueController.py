@@ -577,6 +577,10 @@ class ProcessingQueueController(ImProcessWidgetController):
         self._emit_changed()
         self._process_next()
 
+    def sessionReconciliationFinished(self) -> None:
+        """Re-evaluate waiting jobs without changing the user pause state."""
+        self._process_next()
+
     def canCloseSession(self) -> bool:
         """Only a running Session-owned job blocks closing the Session."""
         current = self.queue.current
@@ -800,8 +804,10 @@ class ProcessingQueueController(ImProcessWidgetController):
     def _process_next(self) -> None:
         reconstructor_manager = getattr(self, "_reconstructorManager", None)
         direct_running = getattr(reconstructor_manager, "isReconstructionRunning", None)
+        reconciling = getattr(getattr(self, "_sessionController", None), "isReconciling", None)
         if (
             self._closing
+            or (callable(reconciling) and reconciling())
             or self.queue.paused
             or self.queue.current is not None
             or self._offlineThread is not None

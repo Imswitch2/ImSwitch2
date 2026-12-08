@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 
 class DataWorkspaceFrame(QtWidgets.QFrame):
     """Unified data-management area plus one shared processing footer."""
+
+    sigCancelReconciliation = QtCore.Signal()
 
     LOADED = 0
     SESSION = 1
@@ -36,6 +38,21 @@ class DataWorkspaceFrame(QtWidgets.QFrame):
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self.reconciliationRow = QtWidgets.QWidget()
+        progress = QtWidgets.QHBoxLayout(self.reconciliationRow)
+        progress.setContentsMargins(4, 4, 4, 4)
+        self.reconciliationLabel = QtWidgets.QLabel()
+        self.reconciliationLabel.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.reconciliationBar = QtWidgets.QProgressBar()
+        self.reconciliationBar.setMinimumWidth(60)
+        self.reconciliationCancel = QtWidgets.QPushButton("Cancel")
+        self.reconciliationCancel.clicked.connect(self.sigCancelReconciliation)
+        progress.addWidget(self.reconciliationLabel, 1)
+        progress.addWidget(self.reconciliationBar, 1)
+        progress.addWidget(self.reconciliationCancel)
+        layout.addWidget(self.reconciliationRow, 0)
+        self.reconciliationRow.hide()
+        self._reconciliationEnabledState = None
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.setMinimumHeight(0)
@@ -70,6 +87,39 @@ class DataWorkspaceFrame(QtWidgets.QFrame):
         self._tabChanged(self.tabs.currentIndex())
 
 
+    def setReconciliationActive(self, active: bool) -> None:
+        """Lock the workspace, not the application; keep Cancel accessible."""
+        if active and self._reconciliationEnabledState is None:
+            self._reconciliationEnabledState = (
+                self.tabs.isEnabled(), self.actionsFrame.isEnabled(),
+            )
+            self.tabs.setEnabled(False)
+            self.actionsFrame.setEnabled(False)
+            self.reconciliationCancel.setEnabled(True)
+            self.setReconciliationProgress("Enumerating recordings", 0, None)
+            self.reconciliationRow.show()
+        elif not active and self._reconciliationEnabledState is not None:
+            tabs, actions = self._reconciliationEnabledState
+            self._reconciliationEnabledState = None
+            self.reconciliationRow.hide()
+            self.tabs.setEnabled(tabs)
+            self.actionsFrame.setEnabled(actions)
+
+    def setReconciliationProgress(self, stage, completed, total) -> None:
+        self.reconciliationLabel.setText(str(stage))
+        self.reconciliationLabel.setToolTip(str(stage))
+        if total is None:
+            self.reconciliationBar.setRange(0, 0)
+            self.reconciliationBar.setFormat("%p%")
+        else:
+            self.reconciliationBar.setRange(0, max(1, int(total)))
+            self.reconciliationBar.setValue(int(completed) if total else 1)
+            self.reconciliationBar.setFormat(f"{completed} / {total}")
+
+    def setReconciliationCancelling(self) -> None:
+        self.setReconciliationProgress("Cancelling…", 0, None)
+        self.reconciliationCancel.setEnabled(False)
+
     def _loadedSelectionChanged(self, count: int) -> None:
         self.actionsFrame.setSelectionCount('loaded', count)
         getter = getattr(self.loadedFrame, 'selectedTimeLapseDescriptor', None)
@@ -92,7 +142,8 @@ class DataWorkspaceFrame(QtWidgets.QFrame):
         # Allow the DATA dock to collapse to a compact Quick Load workflow:
         # toolbar + roughly one catalog row + shared reconstruction footer.
         footer_h = max(0, int(self.actionsFrame.minimumSizeHint().height()))
-        hint.setHeight(max(82, footer_h + 46))
+        busy_h = 0 if self.reconciliationRow.isHidden() else self.reconciliationRow.sizeHint().height()
+        hint.setHeight(max(82, footer_h + 46) + busy_h)
         return hint
 
     def _tabChanged(self, index: int) -> None:

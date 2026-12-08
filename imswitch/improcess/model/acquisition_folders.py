@@ -32,8 +32,10 @@ def _series_name(folder: Path) -> bool:
 
 
 def walk_sources(entry: Path, root: Path, results: Path, folders: set[Path], *,
-                 known=None, auxiliary_suffixes=(), strict=False):
+                 known=None, auxiliary_suffixes=(), strict=False, checkpoint=None):
     """Yield source paths; descend only into ordinary organizational folders."""
+    if checkpoint is not None:
+        checkpoint()
     try:
         # Do not resolve a symlink/junction loop before rejecting it.
         if entry.is_symlink() or getattr(entry, 'is_junction', lambda: False)():
@@ -57,7 +59,8 @@ def walk_sources(entry: Path, root: Path, results: Path, folders: set[Path], *,
             folders.add(entry)
             for child in sorted(entry.iterdir(), key=lambda p: p.name.lower()):
                 yield from walk_sources(child, root, results, folders, known=known,
-                                        auxiliary_suffixes=auxiliary_suffixes, strict=strict)
+                                        auxiliary_suffixes=auxiliary_suffixes, strict=strict,
+                                        checkpoint=checkpoint)
         elif stat.S_ISREG(mode) and entry.name.lower().endswith(_RAW_SUFFIXES + tuple(auxiliary_suffixes)):
             yield entry
     except FileNotFoundError:

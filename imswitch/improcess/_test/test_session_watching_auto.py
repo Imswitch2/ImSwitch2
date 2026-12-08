@@ -135,18 +135,19 @@ def test_old_auto_exclusion_not_shown_in_session_list(qtbot):
     assert frame.refreshBtn.isHidden()
 
 
-def test_open_session_starts_passive_without_startup_choice(tmp_path):
-    candidate = SimpleNamespace(raw_root=tmp_path, results_root=tmp_path / "results")
-    activated = []
+def test_open_session_requests_background_discovery_without_startup_choice(tmp_path):
+    requested = []
     fake = SimpleNamespace(
         _session=None,
-        _prepare_session=lambda *_args: candidate,
-        _activate_session=lambda session: activated.append(session),
+        _begin_reconciliation=lambda *args, **kwargs: requested.append((args, kwargs)) or True,
         # A legacy UI prompt must never be required to open a Session.
         _widget=SimpleNamespace(requestSessionWatchingChoice=lambda: pytest.fail("unexpected startup prompt")),
     )
     assert ProcessingSessionController.openSession(fake, tmp_path, tmp_path / "results")
-    assert activated == [candidate]
+    assert requested == [((tmp_path, tmp_path / "results"), {
+        "opening": True, "settings": None, "restore_mode": "none",
+    })]
+    assert fake._session is None  # activation happens only on completion
 
 
 def test_auto_availability_refreshes_without_dataset_selection(qtbot):

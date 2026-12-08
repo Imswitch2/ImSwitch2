@@ -43,6 +43,7 @@ class ImProcessMainViewController(ImProcessWidgetController):
             mainController=self,
             fileIOController=self.fileIOController,
             reconstructionController=self.reconstructionController,
+            dataWorkspace=getattr(self._widget, "dataWorkspaceFrame", None),
         )
         set_session_controller = getattr(self.liveModeController, "setSessionController", None)
         if callable(set_session_controller):

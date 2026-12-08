@@ -15,6 +15,8 @@ single-file and multi-file time-lapse metadata through ``discover_time_lapse``.
 from __future__ import annotations
 
 from contextlib import ExitStack
+from copy import deepcopy
+from functools import partial
 from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
@@ -307,6 +309,7 @@ class ProcessingSession:
         self._tiling_payload_paths: dict[Path, set[Path]] = {}
         self._result_associations_dirty = False
         self._transient_raw_families: set[tuple] = set()
+        self._catalog_revision = 0
 
     @property
     def manifest_path(self) -> Path:
@@ -320,13 +323,19 @@ class ProcessingSession:
         """Compatibility wrapper for :meth:`reconcile_all`."""
         self.reconcile_all()
 
-    def reconcile_all(self) -> None:
+    def reconcile_all(self, *, save_manifest: bool = True, on_progress=None) -> None:
         """Reconcile the complete lightweight catalog with disk.
 
         This remains the correctness fallback used on Session open/manual refresh.
         Incremental watcher updates use :meth:`reconcile_path`, but both paths feed
         the same discovery and result-association logic.
+
+        Detached background candidates use ``save_manifest=False``. The
+        optional callback receives (stage, completed, total); total=None
+        indicates indeterminate work. It may raise to cancel discovery.
         """
+        if on_progress is not None:
+            on_progress("Enumerating recordings", 0, None)
         payload = self._read_manifest_payload()
         remembered_favorites = self._favorite_ids_from_payload(payload)
         remembered_favorite_keys = self._favorite_source_keys_from_payload(payload)
@@ -351,10 +360,11 @@ class ProcessingSession:
                 continue
             name = "tiles.json" if entry["kind"] == "tiling" else "timelapse.json"
             self._remembered_folder_manifests[root] = root / name
-        candidates = list(self._candidate_raw_sources())
+        checkpoint = None if on_progress is None else partial(on_progress, "Enumerating recordings", 0, None)
+        candidates = list(self._candidate_raw_sources(checkpoint=checkpoint))
         self._raw_snapshot = None
-        snapshot = self._try_capture_raw_snapshot(candidates)
-        self.datasets = self._discover_raw_datasets(candidates)
+        snapshot = self._try_capture_raw_snapshot(candidates, checkpoint=checkpoint)
+        self.datasets = self._discover_raw_datasets(candidates, on_progress=on_progress)
         candidate_set = set(candidates)
         self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
                                       if path in candidate_set}
@@ -374,10 +384,46 @@ class ProcessingSession:
         self.datasets.extend(
             dataset for dataset in remembered_deleted if dataset.id not in discovered_ids
         )
-        self._discover_saved_reconstructions()
-        self.save_manifest()
+        if on_progress is not None:
+            on_progress("Enumerating saved results", 0, None)
+        self._discover_saved_reconstructions(on_progress=on_progress)
+        if save_manifest:
+            self.save_manifest()
         self._transient_raw_families.clear()
-        self._raw_snapshot = self._try_complete_raw_snapshot(snapshot)
+        if on_progress is not None:
+            on_progress("Finalizing catalog", 0, None)
+        checkpoint = None if on_progress is None else partial(on_progress, "Finalizing catalog", 0, None)
+        self._raw_snapshot = self._try_complete_raw_snapshot(snapshot, checkpoint=checkpoint)
+        if on_progress is not None:
+            on_progress("Finalizing catalog", 1, 1)
+
+    @property
+    def catalog_revision(self) -> int:
+        """Runtime revision of persisted catalog edits, for exclusive refresh."""
+        return self._catalog_revision
+
+    def detached_copy(self) -> "ProcessingSession":
+        """Copy catalog metadata and runtime caches, never raw image handles."""
+        return deepcopy(self)
+
+    def adopt_reconciled(self, candidate: "ProcessingSession", *, save_manifest=True) -> None:
+        """Commit a detached full reconcile without changing Session identity.
+
+        Called only by the GUI owner after checking that the live catalog has
+        not changed. Persist first, so a failed manifest write cannot replace
+        the active in-memory catalog.
+        """
+        if (self.raw_root, self.results_root) != (candidate.raw_root, candidate.results_root):
+            raise ValueError("Cannot adopt a different Session's catalog")
+        if save_manifest:
+            candidate.save_manifest()
+        for name in (
+            "datasets", "organizational_folders", "_remembered_folder_manifests",
+            "_raw_snapshot", "_result_documents", "_tiling_payload_paths",
+            "_result_associations_dirty", "_transient_raw_families",
+        ):
+            setattr(self, name, getattr(candidate, name))
+        self._catalog_revision += 1
 
     def _zarr_details_by_source(self, candidates) -> dict[Path, set[Path]]:
         details: dict[Path, set[Path]] = {}
@@ -391,39 +437,48 @@ class ProcessingSession:
                     details.setdefault(path, set()).update(zarr_details(path, ref.dataset))
         return details
 
-    def _capture_raw_snapshot(self, candidates) -> dict[Path, tuple]:
+    def _capture_raw_snapshot(self, candidates, *, checkpoint=None) -> dict[Path, tuple]:
         details = self._zarr_details_by_source(candidates)
-        return {path: source_stamp(path, details.get(path, ()),
-                                  presence=self._tiling_payload_paths.get(path, ()))
-                for path in candidates}
+        snapshot = {}
+        for path in candidates:
+            if checkpoint is not None:
+                checkpoint()
+            snapshot[path] = source_stamp(path, details.get(path, ()),
+                                          presence=self._tiling_payload_paths.get(path, ()))
+        return snapshot
 
-    def _try_capture_raw_snapshot(self, candidates) -> dict[Path, tuple] | None:
+    def _try_capture_raw_snapshot(self, candidates, *, checkpoint=None) -> dict[Path, tuple] | None:
         try:
-            return self._capture_raw_snapshot(candidates)
+            return self._capture_raw_snapshot(candidates, checkpoint=checkpoint)
         except OSError:
             # Keep full/manual discovery's existing tolerance for an unreadable
             # individual recording. Do not retain an incomplete baseline.
             return None
 
-    def _complete_raw_snapshot(self, snapshot: dict[Path, tuple]) -> dict[Path, tuple]:
+    def _complete_raw_snapshot(self, snapshot: dict[Path, tuple], *, checkpoint=None) -> dict[Path, tuple]:
         # Learn detail paths for newly discovered Zarr datasets. Never replace
         # an already observed stamp with a later one: a write concurrent with
         # discovery must still be visible on the next catch-up.
         details = self._zarr_details_by_source(snapshot)
-        return {path: source_stamp(path, details.get(path, ()),
-                                   presence=self._tiling_payload_paths.get(path, ()), previous=stamp)
-                if path.suffix.lower() == ".zarr" or path.name in {"tiles.json", "timelapse.json"} else stamp
-                for path, stamp in snapshot.items()}
+        completed = {}
+        for path, stamp in snapshot.items():
+            if checkpoint is not None:
+                checkpoint()
+            if path.suffix.lower() == ".zarr" or path.name in {"tiles.json", "timelapse.json"}:
+                stamp = source_stamp(path, details.get(path, ()),
+                                     presence=self._tiling_payload_paths.get(path, ()), previous=stamp)
+            completed[path] = stamp
+        return completed
 
-    def _try_complete_raw_snapshot(self, snapshot) -> dict[Path, tuple] | None:
+    def _try_complete_raw_snapshot(self, snapshot, *, checkpoint=None) -> dict[Path, tuple] | None:
         if snapshot is None:
             return None
         try:
-            return self._complete_raw_snapshot(snapshot)
+            return self._complete_raw_snapshot(snapshot, checkpoint=checkpoint)
         except OSError:
             return None
 
-    def reconcile_since_refresh(self) -> bool:
+    def reconcile_since_refresh(self, *, save_manifest=True, on_progress=None) -> bool:
         """Catch up after Review, reusing unchanged acquisition metadata.
 
         Only changed physical acquisition families are rediscovered. A lapse
@@ -433,15 +488,18 @@ class ProcessingSession:
         Returns whether the catalog or its organizational folders changed.
         """
         if self._raw_snapshot is None:
-            self.reconcile_all()
+            self.reconcile_all(save_manifest=save_manifest, on_progress=on_progress)
             return True
 
+        checkpoint = None if on_progress is None else partial(on_progress, "Checking recordings", 0, None)
+        if checkpoint is not None:
+            checkpoint()
         previous_folders = self.organizational_folders
         folders: set[Path] = set()
         candidates = list(walk_sources(self.raw_root, self.raw_root, self.results_root,
                                        folders, known=self._known_folder_boundaries(),
-                                       strict=True))
-        current = self._capture_raw_snapshot(candidates)
+                                       strict=True, checkpoint=checkpoint))
+        current = self._capture_raw_snapshot(candidates, checkpoint=checkpoint)
         previous = self._raw_snapshot
         changed_paths = {path for path in current.keys() | previous.keys()
                          if current.get(path) != previous.get(path)}
@@ -458,7 +516,10 @@ class ProcessingSession:
                      if not ds.raw_deleted and ds.kind in FOLDER_KINDS
                      and ds.acquisition_state not in {"ready", "unsupported"})
 
-        result_stamps = self._result_snapshot(strict=True)
+        result_checkpoint = None if on_progress is None else partial(on_progress, "Checking saved results", 0, None)
+        if result_checkpoint is not None:
+            result_checkpoint()
+        result_stamps = self._result_snapshot(strict=True, checkpoint=result_checkpoint)
         results_changed = (self._result_associations_dirty
                            or result_stamps.keys() != self._result_documents.keys()
                            or any(self._result_documents[path][0] != stamp
@@ -476,7 +537,7 @@ class ProcessingSession:
         if dirty:
             dirty_candidates = [path for path in candidates if acquisition_family(path) in dirty]
             discovered, failed_families = self._discover_raw_datasets(
-                dirty_candidates, include_failures=True
+                dirty_candidates, include_failures=True, on_progress=on_progress
             )
             failed_families &= current_families
             self._transient_raw_families.difference_update(dirty)
@@ -504,12 +565,13 @@ class ProcessingSession:
         self.datasets = [replace(ds, saved_reconstructions=[]) for ds in retained]
         self.datasets.sort(key=lambda ds: (ds.label.lower(), ds.id))
         try:
-            self._discover_saved_reconstructions(result_stamps, reuse=True)
+            self._discover_saved_reconstructions(result_stamps, reuse=True, on_progress=on_progress)
             # Full discovery and incremental discovery may enumerate in a
             # different order; ordering alone is not a catalog change.
             changed = ({ds.id: ds for ds in before} != {ds.id: ds for ds in self.datasets})
             if changed:
-                self.save_manifest()
+                if save_manifest:
+                    self.save_manifest()
             else:
                 self.datasets = before
         except Exception:
@@ -518,7 +580,8 @@ class ProcessingSession:
             self._result_associations_dirty = associations_dirty
             raise
         self.organizational_folders = folders
-        self._raw_snapshot = self._try_complete_raw_snapshot(current)
+        checkpoint = None if on_progress is None else partial(on_progress, "Finalizing catalog", 0, None)
+        self._raw_snapshot = self._try_complete_raw_snapshot(current, checkpoint=checkpoint)
         # Drop deleted manifests' payload lists; never retain an unbounded
         # runtime cache of acquisitions removed from the Session.
         self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
@@ -581,10 +644,10 @@ class ProcessingSession:
                 **{ds.acquisition_root: Path(ds.primary_path) for ds in self.datasets
                    if ds.acquisition_root is not None}}
 
-    def _candidate_raw_sources(self) -> Iterable[Path]:
+    def _candidate_raw_sources(self, *, checkpoint=None) -> Iterable[Path]:
         folders: set[Path] = set()
         candidates = list(walk_sources(self.raw_root, self.raw_root, self.results_root,
-                                       folders, known=self._known_folder_boundaries()))
+                                       folders, known=self._known_folder_boundaries(), checkpoint=checkpoint))
         self.organizational_folders = folders
         return candidates
 
@@ -692,14 +755,17 @@ class ProcessingSession:
                 pass
 
     def _discover_raw_datasets(
-        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False
+        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False,
+        on_progress=None,
     ) -> list[SessionDataset] | tuple[list[SessionDataset], set[tuple]]:
         datasets: list[SessionDataset] = []
         seen_logical: set[str] = set()
         failed_families: set[tuple] = set()
         candidates = list(self._candidate_raw_sources() if candidates is None else candidates)
 
-        for path in candidates:
+        for index, path in enumerate(candidates):
+            if on_progress is not None:
+                on_progress("Inspecting recordings", index, len(candidates))
             family = acquisition_family(path)
             if path.name in {"tiles.json", "timelapse.json"}:
                 dataset = self._folder_dataset(path)
@@ -815,6 +881,9 @@ class ProcessingSession:
                         scan_label=scan_label,
                         decoded_bytes=decoded_bytes,
                     ))
+
+        if on_progress is not None:
+            on_progress("Inspecting recordings", len(candidates), len(candidates))
 
         # An ImControl multi-file TIFF can appear as an otherwise readable
         # generic single-series scan before its final OME lapse annotations.
@@ -965,9 +1034,11 @@ class ProcessingSession:
                 descriptions.append(source)
         return descriptions
 
-    def _result_snapshot(self, *, strict=False) -> dict[Path, tuple]:
+    def _result_snapshot(self, *, strict=False, checkpoint=None) -> dict[Path, tuple]:
         stamps = {}
         for path in self._result_candidates(strict=strict):
+            if checkpoint is not None:
+                checkpoint()
             try:
                 stamps[path] = source_stamp(path)
             except OSError:
@@ -975,14 +1046,17 @@ class ProcessingSession:
                     raise
         return stamps
 
-    def _discover_saved_reconstructions(self, stamps=None, *, reuse=False) -> None:
-        stamps = self._result_snapshot() if stamps is None else stamps
+    def _discover_saved_reconstructions(self, stamps=None, *, reuse=False, on_progress=None) -> None:
+        checkpoint = None if on_progress is None else partial(on_progress, "Enumerating saved results", 0, None)
+        stamps = self._result_snapshot(checkpoint=checkpoint) if stamps is None else stamps
         documents = {}
         by_source: dict[str, list[SessionDataset]] = {}
         for dataset in self.datasets:
             for path in {ref.normalized_path for ref in dataset.source_refs}:
                 by_source.setdefault(path, []).append(dataset)
-        for path, stamp in stamps.items():
+        for index, (path, stamp) in enumerate(stamps.items()):
+            if on_progress is not None:
+                on_progress("Inspecting saved results", index, len(stamps))
             cached = self._result_documents.get(path) if reuse else None
             if cached is not None and cached[0] == stamp:
                 document = cached[1]
@@ -1011,6 +1085,8 @@ class ProcessingSession:
                 recipe_ids=recipe_ids_from_graph(graph),
                 timepoint_scope=scope_payload_from_graph(graph),
             ))
+        if on_progress is not None:
+            on_progress("Inspecting saved results", len(stamps), len(stamps))
         self._result_documents = documents
         self._result_associations_dirty = False
 
@@ -1437,6 +1513,9 @@ class ProcessingSession:
             shutil.rmtree(self.trash_root)
 
     def save_manifest(self) -> None:
+        # Mutations generally precede persistence. Invalidate detached refresh
+        # candidates even if this save subsequently fails.
+        self._catalog_revision += 1
         self.results_root.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema": self.schema,
