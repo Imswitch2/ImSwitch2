@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
 import tempfile
@@ -588,11 +589,19 @@ def build_plan(workspace, stage):
     # Setup Modes store names/paths plus synthetic legacy widget keys. Rewrite
     # only the SLM component and its item scopes; preserve all other components.
     if devices:
+        # The old widget used cleaned device names for its semantic IDs. Seed
+        # this mapping even for groups that do not yet contain any presets.
+        aliases = {}
+        for key in by_key:
+            cleaned = re.sub(r'_+', '_', re.sub(r'[^0-9a-zA-Z_ \-]', '', key)
+                             .replace(' ', '_').replace('-', '_')).lower()
+            aliases.setdefault(f'slm/{cleaned}/config', set()).add(f'slm/{key}/config')
+            aliases.setdefault(f'slm/{key}/config', set()).add(f'slm/{key}/config')
         directory = workspace / 'imcontrol_setup_modes'
         if directory.is_dir():
             for path in sorted(directory.glob('*.json')):
                 data = read_json(path)
-                if migrate_mode(data, by_key, config_names, workspace):
+                if migrate_mode(data, by_key, config_names, workspace, aliases=aliases):
                     plan.json(path, data)
         # WidgetStatePersistence saves each named snapshot in a component-specific
         # directory, with the SLM component directly under the envelope's state.
@@ -603,15 +612,44 @@ def build_plan(workspace, stage):
                 data = read_json(path)
                 changed, _ = migrate_slm_references(
                     data.get('state'), by_key, config_names, workspace,
-                    label=f'SLM widget state {path.name}',
+                    label=f'SLM widget state {path.name}', aliases=aliases,
                 )
                 if changed:
                     plan.json(path, data)
+        path = workspace / 'imcontrol_setup_mode_groups.json'
+        if path.is_file():
+            safe_path(workspace, path.relative_to(workspace))
+            data = read_json(path)
+            if migrate_group_ownership(data, aliases):
+                plan.json(path, data)
     return plan
 
 
-def migrate_slm_references(component, by_key, config_names, workspace, *, label):
-    """Convert the pre-SLMCore component shared by presets and widget snapshots."""
+def migrate_group_ownership(data, aliases):
+    """Keep group permissions aligned with the canonical preset item IDs."""
+    changed = False
+    for group in data.get('groups', []):
+        scope = (group.get('ownedState') or {}).get('SLMs')
+        if not isinstance(scope, dict) or scope.get('kind') != 'items':
+            continue
+        items = scope.get('items')
+        if not isinstance(items, list):
+            continue
+        converted = []
+        for item in items:
+            candidates = aliases.get(item, {item})
+            if len(candidates) != 1:
+                raise ValueError(f'Setup Mode group {group.get("id")}: '
+                                 f'ambiguous SLM item {item}: {sorted(candidates)}')
+            converted.append(next(iter(candidates)))
+        if converted != items:
+            scope['items'] = list(dict.fromkeys(converted))
+            changed = True
+    return changed
+
+
+def migrate_slm_references(component, by_key, config_names, workspace, *, label, aliases=None):
+    """Convert legacy references; map empty configuration items to None."""
     if not isinstance(component, dict) or not isinstance(component.get('slms'), dict):
         return False, {}
     changed = False
@@ -624,12 +662,15 @@ def migrate_slm_references(component, by_key, config_names, workspace, *, label)
         if key not in by_key:
             continue
         name = entry.get('configName') or _basename(entry.get('configPath') or '')
-        serials = by_key[key]
-        matches = [serial for serial in serials if name in config_names[serial]] if name else list(serials)
-        if len(matches) != 1:
-            raise ValueError(f'{label}: ambiguous or missing SLM config for {key}/{name}')
-        serial = matches[0]
+        old_item = f'slm/{old_key}/config'
+        new_item = f'slm/{key}/config'
+        if aliases is not None:
+            aliases.setdefault(old_item, set()).add(new_item)
         if name:
+            matches = [serial for serial in by_key[key] if name in config_names[serial]]
+            if len(matches) != 1:
+                raise ValueError(f'{label}: ambiguous or missing SLM config for {key}/{name}')
+            serial = matches[0]
             old_path = entry.get('configPath')
             expected = workspace / 'imcontrol_slm' / 'configs' / serial / name
             if old_path and (_basename(old_path) != name or
@@ -640,25 +681,52 @@ def migrate_slm_references(component, by_key, config_names, workspace, *, label)
             if entry.get('configName') != new_name or entry.get('configPath') != new_path:
                 entry.update(configName=new_name, configPath=new_path)
                 changed = True
+        elif 'configName' in entry or 'configPath' in entry:
+            # The legacy Setup Mode treated a null reference as a no-op. The
+            # new controller interprets the presence of either key as a load.
+            entry.pop('configName', None)
+            entry.pop('configPath', None)
+            remap[old_item] = None
+            remap[new_item] = None
+            changed = True
         if old_key != key:
             if key in entries:
                 raise ValueError(f'{label}: conflicting SLM key {key}')
             entries[key] = entries.pop(old_key)
-            remap[f'slm/{old_key}/config'] = f'slm/{key}/config'
+            remap.setdefault(old_item, new_item)
             changed = True
     return changed, remap
 
 
-def migrate_mode(data, by_key, config_names, workspace):
+def migrate_mode(data, by_key, config_names, workspace, *, aliases=None):
     component = (data.get('state') or {}).get('SLMs')
     changed, remap = migrate_slm_references(
         component, by_key, config_names, workspace,
-        label=f'Setup Mode {data.get("name")}',
+        label=f'Setup Mode {data.get("name")}', aliases=aliases,
     )
     if remap:
-        scope = (data.get('controlScopes') or {}).get('SLMs')
-        if isinstance(scope, dict) and isinstance(scope.get('items'), list):
-            scope['items'] = [remap.get(item, item) for item in scope['items']]
+        scopes = data.get('controlScopes') or {}
+        scope = scopes.get('SLMs')
+        if isinstance(scope, dict) and scope.get('kind') == 'items' and isinstance(scope.get('items'), list):
+            items = [remap.get(item, item) for item in scope['items']]
+        elif None in remap.values():
+            # Whole-component presets inherit explicit group permissions. A
+            # null reference must not turn into a missing selected value when
+            # the group owns that SLM. Pre-SLMCore only captured config items.
+            items = [f'slm/{key}/config' for key, entry in component['slms'].items()
+                     if isinstance(entry, dict) and (entry.get('configName') or entry.get('configPath'))]
+        else:
+            return changed
+        items = list(dict.fromkeys(item for item in items if item is not None))
+        if items:
+            scopes['SLMs'] = {**(scope or {}), 'kind': 'items', 'items': items}
+            data['controlScopes'] = scopes
+        else:
+            # No selected SLM control remains. Keep dormant payload metadata,
+            # but do not fall back to group-wide ownership.
+            included = data.get('includedComponents', list((data.get('state') or {})))
+            data['includedComponents'] = [name for name in included or [] if name != 'SLMs']
+            scopes.pop('SLMs', None)
     return changed
 
 

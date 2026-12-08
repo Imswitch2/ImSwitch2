@@ -33,7 +33,18 @@ Legacy HDF5 configuration filenames are retained; recognized JSON optical
 configurations are converted to HDF5 and their startup, Setup Mode and saved
 SLM widget-state references updated. All named snapshots in
 `imcontrol_widget_states/SLMs/` are included, with metadata preserved; other
-widgets are untouched. Ambiguous or missing references for migrated SLMs stop
+widgets are untouched. Explicit SLM item ownership in
+`imcontrol_setup_mode_groups.json` is converted to the same canonical device
+keys as the presets, even for groups with no presets. Whole-component and
+inferred ownership remain unchanged. Ambiguous legacy item identifiers stop
+migration; ownership unrelated to migrated devices is left unchanged.
+Empty legacy configuration references are removed from presets and snapshots
+(they did not request a configuration load). Their selected preset items are
+removed without revoking group permissions. A whole-component or implicitly
+scoped preset with empty references is narrowed to the actual saved SLM
+configuration items. If no selected SLM item remains,
+the preset's SLM component is excluded from application while its metadata
+is retained. These JSON changes are included in backup and restoration. Ambiguous or missing references for migrated SLMs stop
 the migration before any writes, including in saved widget states. Legacy UI
 widget layout options and inactive CGH settings are not
 transferred. The original files remain available in the backup.

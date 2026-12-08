@@ -316,7 +316,7 @@ def test_widget_snapshots_migrate_and_restore(workspace, tmp_path):
         'configPath': str(legacy.with_suffix('.h5')),
     }}
     assert migration.read_json(named) == named_original
-    empty_original['state']['slms']['pupil'] = empty_original['state']['slms'].pop('slm_0')
+    empty_original['state']['slms'] = {'pupil': {'slmName': 'pupil'}}
     assert migration.read_json(empty) == empty_original
     manifest = migration.read_json(backup / 'manifest.json')
     assert {default.relative_to(workspace).as_posix(), named.relative_to(workspace).as_posix(),
@@ -359,3 +359,109 @@ def test_widget_state_untouched_without_legacy_slms(workspace, tmp_path):
     before = _tree(workspace)
     assert not migration.build_plan(workspace, tmp_path / 'stage').files
     assert _tree(workspace) == before
+
+
+def test_group_ownership_and_empty_preset_references(workspace, tmp_path):
+    setup = _setup(workspace)
+    h5 = _h5(workspace)
+    data = migration.read_json(setup)
+    data['slms']['SLM B'] = _legacy_device(serial_number='S124', managerProperties={})
+    data['slms']['SLM A'] = data['slms'].pop('pupil')
+    migration.write_json(setup, data)
+    groups = workspace / 'imcontrol_setup_mode_groups.json'
+    original_groups = {'schemaVersion': 1, 'groups': [
+        {'id': 'general', 'ownedState': {
+            'SLMs': {'kind': 'items', 'items': ['slm/slm_a/config', 'slm/slm_b/config']},
+            'Laser': {'kind': 'all'}}},
+        {'id': 'unused', 'ownedState': {'SLMs': {'kind': 'items', 'items': ['slm/slm_b/config']}}},
+        {'id': 'inferred'},
+        {'id': 'whole', 'ownedState': {'SLMs': {'kind': 'all'}}},
+    ]}
+    migration.write_json(groups, original_groups)
+    slms = {'slm_a': {'slmName': 'SLM A', 'configPath': str(h5), 'configName': h5.name},
+            'slm_b': {'slmName': 'SLM B', 'configPath': None, 'configName': None,
+                      'info': 'Preserve metadata'}}
+    mode_dir = workspace / 'imcontrol_setup_modes'
+    mode = mode_dir / 'mixed.json'
+    migration.write_json(mode, {'schemaVersion': 2, 'name': 'Mixed', 'groupId': 'general',
+        'state': {'SLMs': {'slms': slms}, 'Laser': {'power': 3}},
+        'controlScopes': {'SLMs': {'kind': 'items', 'items': ['slm/slm_a/config', 'slm/slm_b/config']},
+                          'Laser': {'kind': 'all'}}})
+    empty = mode_dir / 'empty.json'
+    migration.write_json(empty, {'schemaVersion': 2, 'name': 'Empty', 'groupId': 'general',
+        'state': {'SLMs': {'slms': {'slm_b': slms['slm_b']}}, 'Laser': {'power': 4}},
+        'controlScopes': {'SLMs': {'kind': 'items', 'items': ['slm/slm_b/config']},
+                          'Laser': {'kind': 'all'}}})
+    whole = mode_dir / 'whole.json'
+    migration.write_json(whole, {'name': 'Whole', 'groupId': 'whole',
+        'state': {'SLMs': {'slms': slms}}, 'controlScopes': {'SLMs': {'kind': 'all'}}})
+    inherited = mode_dir / 'inherited.json'
+    migration.write_json(inherited, {'name': 'Inherited', 'groupId': 'general',
+        'state': {'SLMs': {'slms': slms}}})
+    all_empty = mode_dir / 'all-empty.json'
+    migration.write_json(all_empty, {'name': 'All empty', 'groupId': 'general',
+        'state': {'SLMs': {'slms': {'slm_b': slms['slm_b']}}}, 'includedComponents': ['SLMs']})
+    before = _tree(workspace)
+    plan = migration.build_plan(workspace, tmp_path / 'stage')
+    assert _tree(workspace) == before
+    backup = migration.apply_plan(plan)
+    migrated = migration.read_json(groups)['groups']
+    assert migrated[0]['ownedState']['SLMs']['items'] == ['slm/SLM A/config', 'slm/SLM B/config']
+    assert migrated[0]['ownedState']['Laser'] == {'kind': 'all'}
+    assert migrated[1]['ownedState']['SLMs']['items'] == ['slm/SLM B/config']
+    assert migrated[2:] == original_groups['groups'][2:]
+    result = migration.read_json(mode)
+    selected = result['controlScopes']['SLMs']['items']
+    assert selected == ['slm/SLM A/config']
+    assert set(selected) & set(migrated[0]['ownedState']['SLMs']['items']) == set(selected)
+    assert result['state']['SLMs']['slms']['SLM B'] == {'slmName': 'SLM B', 'info': 'Preserve metadata'}
+    assert result['state']['Laser'] == {'power': 3}
+    result = migration.read_json(empty)
+    assert result['includedComponents'] == ['Laser']
+    assert result['controlScopes'] == {'Laser': {'kind': 'all'}}
+    assert result['state']['Laser'] == {'power': 4}
+    result = migration.read_json(whole)
+    assert result['controlScopes']['SLMs'] == {'kind': 'items', 'items': ['slm/SLM A/config']}
+    assert 'configPath' not in result['state']['SLMs']['slms']['SLM B']
+    result = migration.read_json(inherited)
+    assert result['controlScopes']['SLMs']['items'] == ['slm/SLM A/config']
+    assert migration.read_json(all_empty)['includedComponents'] == []
+    assert not migration.build_plan(workspace, tmp_path / 'stage2').files
+    assert groups.relative_to(workspace).as_posix() in {
+        item['path'] for item in migration.read_json(backup / 'manifest.json')['files']}
+    migration.restore_backup(workspace, backup)
+    assert _tree(workspace) == before
+
+
+def test_ambiguous_group_ownership_blocks_migration(workspace, tmp_path):
+    setup = _setup(workspace)
+    data = migration.read_json(setup)
+    data['slms'] = {
+        'SLM A': _legacy_device(managerProperties={}),
+        'SLM-A': _legacy_device(serial_number='S124', managerProperties={}),
+    }
+    migration.write_json(setup, data)
+    groups = workspace / 'imcontrol_setup_mode_groups.json'
+    migration.write_json(groups, {'schemaVersion': 1, 'groups': [
+        {'id': 'general', 'ownedState': {'SLMs': {'kind': 'items', 'items': ['slm/slm_a/config']}}},
+    ]})
+    before = _tree(workspace)
+    with pytest.raises(ValueError, match='Setup Mode group general: ambiguous SLM item'):
+        migration.build_plan(workspace, tmp_path / 'stage')
+    assert _tree(workspace) == before
+    assert not (workspace / migration.BACKUPS).exists()
+
+
+def test_group_ownership_uses_saved_aliases(workspace, tmp_path):
+    _setup(workspace)
+    h5 = _h5(workspace)
+    _widget_snapshot(workspace, 'default.json', {
+        'slm_0': {'slmName': 'pupil', 'configPath': str(h5), 'configName': h5.name},
+    })
+    groups = workspace / 'imcontrol_setup_mode_groups.json'
+    migration.write_json(groups, {'groups': [{'id': 'general', 'ownedState': {
+        'SLMs': {'kind': 'items', 'items': ['slm/slm_0/config', 'slm/pupil/config', 'slm/unrelated/config']}}}]})
+    backup = migration.apply_plan(migration.build_plan(workspace, tmp_path / 'stage'))
+    assert migration.read_json(groups)['groups'][0]['ownedState']['SLMs']['items'] == [
+        'slm/pupil/config', 'slm/unrelated/config']
+    migration.restore_backup(workspace, backup)
