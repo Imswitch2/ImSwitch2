@@ -153,6 +153,13 @@ class MasterController:
         self.nidaqManager.setScanSimulationDetectorStateProvider(
             self.detectorsManager.isDetectorLeased
         )
+        # A detector's NI-DAQ input task (named after it) stuck in the driver
+        # keeps that detector out of scans until the driver lets go of it.
+        if hasattr(self.nidaqManager, 'sigTaskTeardownStuck'):
+            self.nidaqManager.sigTaskTeardownStuck.connect(
+                self.detectorsManager.quarantineDetector)
+            self.nidaqManager.sigTaskTeardownResolved.connect(
+                self.detectorsManager.releaseQuarantine)
         self.scanExecutionCoordinator = getSharedScanExecutionCoordinator(
             self.detectorsManager,
             self.nidaqManager,

@@ -466,7 +466,10 @@ class ScanExecutionCoordinator:
 
         ``(selected scan-driven) | (scan-driven held by an override purpose)``,
         minus faulted ones — a detector whose stop failed must never rejoin a
-        scan, whatever anybody asked for.
+        scan, whatever anybody asked for, until its fault is cleared: here
+        ``recoverDetector`` retries its stop when that is safe (no earlier
+        stop of it still running, no stuck NI-DAQ task), and a detector whose
+        stop then succeeds takes part again.
 
         Selection changes deferred while the previous iteration owned a
         detector are applied here, which is the one point where a new selection
@@ -490,11 +493,36 @@ class ScanExecutionCoordinator:
             self.OVERRIDE_PURPOSES
         ) if hasattr(detectorsManager, 'leasedDetectorNames') else set()
 
-        return [
-            name for name in scanDriven
-            if (name in selected or name in overridden)
-            and not detectorsManager.isDetectorFaulted(name)
-        ]
+        wanted = [name for name in scanDriven
+                  if name in selected or name in overridden]
+        # A detector quarantined by a stop that was only slow comes back by
+        # itself here (it was left out of every later scan until restart);
+        # one that stays out is named once, with why.
+        recover = getattr(detectorsManager, 'recoverDetector', None)
+        excluded = []
+        for name in wanted:
+            if not detectorsManager.isDetectorFaulted(name):
+                continue
+            if callable(recover):
+                try:
+                    if recover(name):
+                        continue
+                except Exception:
+                    if self._logger is not None:
+                        self._logger.warning('Recovering detector %s failed', name,
+                                             exc_info=True)
+            excluded.append(name)
+        reported = self.__dict__.setdefault('_reportedExcluded', set())
+        reason = getattr(detectorsManager, 'faultReason', None)
+        for name in excluded:
+            if name not in reported and self._logger is not None:
+                why = reason(name) if callable(reason) else None
+                self._logger.warning(
+                    '%s is left out of this scan: it is quarantined (%s).',
+                    name, why or 'a failed hardware stop')
+        reported.intersection_update(excluded)
+        reported.update(excluded)
+        return [name for name in wanted if name not in excluded]
 
     # ------------------------------------------------------------------ #
     # Arm / resolve                                                      #

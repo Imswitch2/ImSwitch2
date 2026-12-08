@@ -16,7 +16,12 @@ driver does none of that, and Stop went wrong exactly there. These tasks:
   with the clock stopped, a read in flight gets none and fails with -200284 at
   its timeout;
 * every call on a closed task fails with -200088 (nidaqmx drops the handle on
-  close), and is recorded so a test can say no such call was made.
+  close), and is recorded so a test can say no such call was made;
+* any native call can stall (``Driver.stall``): it holds its task for that
+  long, or until ``Driver.releaseStalls`` -- as one stop did for 3.5 to 6.5 s
+  on the rig, now and then, with no other call on the task;
+* and ``stallThreadStarts`` makes starting a thread stall, as
+  ``Thread.start`` did on the rig at the same moments.
 
 ``Driver.log`` lists ``(thread, task, call, outcome, seconds waited for the
 task, seconds inside)`` for every call.
@@ -44,6 +49,31 @@ class Driver:
         self.log = []
         self.tasks = {}
         self._logLock = threading.Lock()
+        self._stalls = []                   # [task, call prefix, seconds, times left]
+        self._released = threading.Event()
+
+    def stall(self, task, call, seconds=None, *, times=1):
+        """The next ``times`` calls on ``task`` whose name starts with
+        ``call`` stay inside the driver ``seconds`` (None: until
+        :meth:`releaseStalls`), holding the task as a real call does."""
+        with self._logLock:
+            self._stalls.append([task, call, seconds, times])
+
+    def releaseStalls(self):
+        self._released.set()
+
+    def _stallFor(self, task, call):
+        with self._logLock:
+            for rule in self._stalls:
+                if rule[0] == task and call.startswith(rule[1]) and rule[3] > 0:
+                    rule[3] -= 1
+                    return True, rule[2]
+        return False, None
+
+    def stallIn(self, task, call):
+        stalls, seconds = self._stallFor(task, call)
+        if stalls:
+            self._released.wait(seconds)
 
     def record(self, *entry):
         with self._logLock:
@@ -100,6 +130,7 @@ class FakeTask:
             try:
                 if self.closed:
                     raise FakeDaqError(f'{self.name}: the task is not valid', INVALID_TASK)
+                self.driver.stallIn(self.name, call)
                 result = fn()
             except FakeDaqError as error:
                 self.driver.record(self.name, call, error.error_code, entered - start,
@@ -183,3 +214,20 @@ class FakeTask:
             self.consumed += count
             return np.arange(first, first + count, dtype=float)
         return self._call(f'read({count})', read)
+
+
+def stallThreadStarts(monkeypatch, seconds, prefix=''):
+    """From now on, starting a thread whose name starts with ``prefix`` takes
+    ``seconds`` before the thread runs, and ``Thread.start`` waits for it --
+    what the rig showed: ``Thread.start`` on the GUI thread waiting 4-6 s for
+    a teardown thread to begin. Returns the names of the threads it held."""
+    realStart = threading.Thread.start
+    held = []
+
+    def start(thread):
+        if thread.name.startswith(prefix):
+            held.append(thread.name)
+            time.sleep(seconds)
+        return realStart(thread)
+    monkeypatch.setattr(threading.Thread, 'start', start)
+    return held

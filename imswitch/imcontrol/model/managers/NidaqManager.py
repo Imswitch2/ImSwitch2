@@ -61,9 +61,12 @@ except Exception as error:  # ImportError, or the NI driver library failing to l
 
 import contextlib
 import copy
+import logging
 import math
+import queue
 
 import numpy as np
+from qtpy import QtCore
 
 from imswitch.imcontrol.model.scan_parameters import (
     GRID_RELATIVE_ERROR, lag_report, lag_samples_for,
@@ -92,6 +95,57 @@ _OUTPUT_TASK_NAMES = ('do', 'ao')
 #: Torn down last: the detectors' sample clock. Stopping it first left a
 #: detector's read in flight waiting for samples that no longer come.
 _DETECTOR_CLOCK_TASK_NAME = 'timer'
+#: A task's stop/close at the natural end of a run, or a detector's close of
+#: its input task, is handed to that task's teardown worker and not waited
+#: for: on the rig one native stop -- or the start of the thread that was to
+#: make it -- now and then took 3.5 to 6.5 s, the GUI froze for that long,
+#: and past 2 s the run was failed and its detector quarantined. A teardown
+#: still pending after ``_TEARDOWN_SLOW_S`` is reported (and the run's outputs
+#: are put to rest); the run completes when it ends. Only one that has not
+#: ended after ``_TEARDOWN_GIVE_UP_S`` fails the run: its task is then set
+#: aside as stuck (a new task of that name is refused until the driver lets
+#: go of it) and the rest of the DAQ is usable again.
+_TEARDOWN_SLOW_S = 2.0
+_TEARDOWN_GIVE_UP_S = 60.0
+#: The worker that writes a run's rest levels while one of its tasks is
+#: still in a slow teardown (not a task name).
+_REST_WORKER_NAME = 'rest writes'
+
+
+class _TaskTeardownWorker:
+    """The thread that stops and closes the NI-DAQ tasks of one name, for
+    every run of the session: started once, then fed through a queue, so no
+    thread is started when a task is to be stopped (on the rig, starting one
+    there stalled the GUI for seconds). One per task name, so a stop that
+    hangs in the driver holds up nothing but its own task."""
+
+    def __init__(self, taskName):
+        self.taskName = taskName
+        self._jobs = queue.SimpleQueue()
+        self._thread = threading.Thread(
+            target=self._run, name=f'NidaqTaskTeardown-{taskName}', daemon=True)
+        self._thread.start()
+
+    def submit(self, job):
+        self._jobs.put(job)
+
+    def stop(self):
+        self._jobs.put(None)
+
+    def isAlive(self):
+        return self._thread.is_alive()
+
+    def _run(self):
+        while True:
+            job = self._jobs.get()
+            if job is None:
+                return
+            try:
+                job()
+            except BaseException:  # the worker outlives any one teardown
+                logging.getLogger('imswitch').error(
+                    'NI-DAQ teardown of task "%s" raised', self.taskName,
+                    exc_info=True)
 
 
 #: The board's free-running 100 kHz timebase, and the rate every setup ran
@@ -286,6 +340,18 @@ class NidaqManager(SignalInterface):
     # is over (stopScan(background=True)).
     _sigStopHardwareDone = Signal()
 
+    # A task teardown that is not waited for (stopTask(wait=False)):
+    # handed to its worker, and ended there -> this manager's thread.
+    _sigTeardownSubmitted = Signal(str, object)
+    _sigTeardownSettled = Signal(str, object)
+
+    # A task's stop/close has not returned after _TEARDOWN_GIVE_UP_S: the
+    # task is set aside as stuck (taskName, message for the user), and later
+    # the driver let go of it after all (taskName). A detector's input task
+    # is named after the detector.
+    sigTaskTeardownStuck = Signal(str, str)
+    sigTaskTeardownResolved = Signal(str)
+
     def __init__(self, setupInfo):
         super().__init__()
         self.__logger = initLogger(self)
@@ -343,6 +409,10 @@ class NidaqManager(SignalInterface):
         # can wait with a deadline without starting concurrent close attempts
         # against the same native handle.
         self._taskTeardownOperations = {}
+        # Stuck teardowns set aside past _TEARDOWN_GIVE_UP_S, and the
+        # long-lived teardown worker of each task name.
+        self._abandonedTeardowns = {}
+        self._teardownWorkers = {}
         # One-shot outputs between their reservation and their teardown: what
         # is registered while this is non-zero belongs to a live caller.
         self._oneShotActive = 0
@@ -367,6 +437,8 @@ class NidaqManager(SignalInterface):
         self._stopInFlight = False
         self._stopThread = None
         self._sigStopHardwareDone.connect(self._onStopHardwareDone)
+        self._sigTeardownSubmitted.connect(self._onTeardownSubmitted)
+        self._sigTeardownSettled.connect(self._onTeardownSettled)
         self.__timerCounterChannel = setupInfo.nidaq.getTimerCounterChannel()
         self.__startTrigger = setupInfo.nidaq.startTrigger
         self.__scanSimulator = None
@@ -577,10 +649,14 @@ class NidaqManager(SignalInterface):
                         state.get('_taskTeardownOperations', {})
                     )
                 )
+                stuck = sorted(state.get('_abandonedTeardowns', {}))
+                success = success and not stuck
                 self._finalizeResult = success
                 if success:
                     self._finalized = True
                     self.busy = False
+                    for worker in state.get('_teardownWorkers', {}).values():
+                        worker.stop()
 
             if not success:
                 logger = state.get('_NidaqManager__logger')
@@ -600,7 +676,12 @@ class NidaqManager(SignalInterface):
             self._finalizeLock = finalizeLock
         return finalizeLock
 
-    def _assertResourceCreationAllowed(self):
+    def _assertResourceCreationAllowed(self, *, restWrite=False):
+        """Refuse new NI-DAQ resources while shutting down or while a native
+        teardown is unresolved. ``restWrite``: a run's rest write, made only
+        on output channels whose task is closed (_outputChannelsFree), is
+        allowed while another task -- a detector's, the timer -- is still in
+        its teardown: a laser line must not wait for those."""
         state = object.__getattribute__(self, '__dict__')
         stateLock = state.get('_scanStateLock')
         if stateLock is None:
@@ -612,7 +693,7 @@ class NidaqManager(SignalInterface):
                     'Cannot create NI-DAQ resources: the manager is '
                     'shutting down'
                 )
-            if state.get('_taskTeardownOperations', {}):
+            if state.get('_taskTeardownOperations', {}) and not restWrite:
                 raise NidaqManagerError(
                     'Cannot create NI-DAQ resources while a previous native '
                     'task teardown is unresolved: '
@@ -824,10 +905,14 @@ class NidaqManager(SignalInterface):
             self._requireHardwareBackend(
                 f'create NI-DAQ input task "{taskName}"'
             )
-            if taskName in self.tasks:
-                raise NidaqManagerError(
-                    f'NI-DAQ task "{taskName}" is already registered'
-                )
+            with self._scanStateLock:
+                self._refuseStuckTask(taskName)
+                if (taskName in self.tasks
+                        or taskName in self.__dict__.get('_taskTeardownOperations', {})):
+                    raise NidaqManagerError(
+                        f'NI-DAQ task "{taskName}" is already registered'
+                    )
+            self._prepareTeardownWorker(taskName)
             if taskType == 'ai':
                 task = self.__createChanAITask(taskName, *args)
             elif taskType == 'ci':
@@ -1104,10 +1189,45 @@ class NidaqManager(SignalInterface):
             raise failureError from error
         raise failureError
 
+    def _refuseStuckTask(self, taskName):
+        """Refuse a new task of a name whose earlier task is still stuck in
+        the driver (caller holds ``_scanStateLock``)."""
+        stuck = self.__dict__.get('_abandonedTeardowns', {}).get(taskName)
+        if stuck is not None:
+            raise NidaqManagerError(
+                f'NI-DAQ task "{taskName}" of an earlier run is still stuck in '
+                'the driver (its stop has not returned for '
+                f'{time.monotonic() - stuck["startedAt"]:.0f} s). It is used '
+                'again as soon as the driver lets go of it; if it never does, '
+                'restart ImSwitch.')
+
+    def _teardownWorkerFor(self, taskName):
+        """The long-lived teardown worker of ``taskName``, started on first
+        use. Started when the task is registered (on arming), so the end of
+        a run starts no thread."""
+        with self._scanStateLock:
+            workers = self.__dict__.setdefault('_teardownWorkers', {})
+            worker = workers.get(taskName)
+            if worker is None or not worker.isAlive():
+                worker = _TaskTeardownWorker(taskName)
+                workers[taskName] = worker
+            return worker
+
+    def _prepareTeardownWorker(self, taskName):
+        try:
+            self._teardownWorkerFor(taskName)
+        except Exception:
+            # Retried by stopTask, which reports a failure to start it.
+            self.__logger.warning(
+                'Could not start the teardown worker of NI-DAQ task "%s" yet',
+                taskName, exc_info=True)
+
     def _registerScanTask(self, taskName, task, waiter, generation):
+        self._prepareTeardownWorker(taskName)
         with self._getFinalizeLock():
             self._assertResourceCreationAllowed()
             with self._scanStateLock:
+                self._refuseStuckTask(taskName)
                 if (
                     taskName in self.tasks
                     or taskName in self.__dict__.get(
@@ -1191,7 +1311,8 @@ class NidaqManager(SignalInterface):
         with self._scanStateLock:
             operation['errors'] = tuple(errors)
             operation['closeFailed'] = closeFailed
-            if closeFailed and taskName not in self.tasks:
+            abandoned = operation.get('abandoned', False)
+            if closeFailed and taskName not in self.tasks and not abandoned:
                 # Preserve the exact unresolved native handle.  A later
                 # explicit retry is allowed only after this operation has
                 # finished and been reaped.
@@ -1202,16 +1323,42 @@ class NidaqManager(SignalInterface):
                 taskWaiter = operation.get('taskWaiter')
                 if taskWaiter is not None:
                     self._taskWaiters[taskName] = taskWaiter
+            settle = (operation.get('async', False)
+                      or operation.get('watched', False) or abandoned)
+            if operation.get('async', False) and not abandoned:
+                # Nobody waits for it: reaped here, so the registry says the
+                # truth at once whether or not an event loop runs.
+                operations = self.__dict__.get('_taskTeardownOperations', {})
+                if operations.get(taskName) is operation:
+                    operations.pop(taskName, None)
             operation['event'].set()
+        if settle:
+            try:
+                self._sigTeardownSettled.emit(taskName, operation)
+            except Exception:
+                if logger is not None:
+                    logger.exception(
+                        'Could not report the end of NI-DAQ task "%s"', taskName)
 
     def _awaitTaskTeardown(
         self, taskName, operation, *, timeoutMs, strict
     ):
         """Wait for and reap one exact native teardown operation."""
         timeoutMs = max(0, int(timeoutMs))
+        if operation.get('abandoned', False) and not operation['event'].is_set():
+            # Set aside as stuck: waiting again would only stall the caller.
+            timeoutMs = 0
         if not operation['event'].wait(timeoutMs / 1000):
             with self._scanStateLock:
                 self.busy = True
+                # Nobody waits for it from now on: when it ends, it is reaped
+                # and the manager goes idle by itself (_onTeardownSettled).
+                watch = not (operation['event'].is_set() or operation.get('async')
+                             or operation.get('watched') or operation.get('abandoned'))
+                if watch:
+                    operation['watched'] = True
+            if watch:
+                self._watchTeardown(taskName, operation)
             message = (
                 f'Timed out after {timeoutMs / 1000:.3f} s tearing down '
                 f'NI-DAQ task "{taskName}"; the native operation remains '
@@ -1560,6 +1707,9 @@ class NidaqManager(SignalInterface):
                 text += f'; open tasks: {", ".join(tasks)}'
             if pending:
                 text += f'; native teardown unresolved: {", ".join(pending)}'
+            stuck = sorted(self.__dict__.get('_abandonedTeardowns', {}))
+            if stuck:
+                text += f'; stuck in the driver: {", ".join(stuck)}'
             return text + ')'
 
     def resetDaq(self):
@@ -1687,10 +1837,11 @@ class NidaqManager(SignalInterface):
 
         ``whileBusy``: the rest write of a run that is still being torn down
         (stop, failure): the manager is busy with that very run, which the
-        write is part of, so busy does not refuse it.
+        write is part of, so busy does not refuse it, nor does a teardown of
+        that run's other tasks still in the driver.
         """
         with self._getFinalizeLock():
-            self._assertResourceCreationAllowed()
+            self._assertResourceCreationAllowed(restWrite=whileBusy)
             with self._scanStateLock:
                 if self.busy and not whileBusy:
                     holder = self.describeBusy()
@@ -2184,7 +2335,7 @@ class NidaqManager(SignalInterface):
                         lambda waiter=self.timerTaskWaiter,
                                generation=scanGeneration:
                             self._taskWaiterDone(
-                                'timer', waiter, generation
+                                'timer', waiter, generation, wait=False
                             )
                     )
                     self._registerScanTask(
@@ -2224,7 +2375,8 @@ class NidaqManager(SignalInterface):
                     self.aoTaskWaiter.sigWaitDone.connect(
                         lambda waiter=self.aoTaskWaiter,
                                generation=scanGeneration:
-                            self._taskWaiterDone('ao', waiter, generation)
+                            self._taskWaiterDone('ao', waiter, generation,
+                                                 wait=False)
                     )
                     clockDO = r'ao/SampleClock'
                 if len(DOsignals) > 0:
@@ -2252,7 +2404,8 @@ class NidaqManager(SignalInterface):
                     self.doTaskWaiter.sigWaitDone.connect(
                         lambda waiter=self.doTaskWaiter,
                                generation=scanGeneration:
-                            self._taskWaiterDone('do', waiter, generation)
+                            self._taskWaiterDone('do', waiter, generation,
+                                                 wait=False)
                     )
 
             self.sigScanBuilt.emit(scanInfoDict, signalDic, AOdevices + DOdevices)
@@ -2317,6 +2470,7 @@ class NidaqManager(SignalInterface):
         *,
         strict=False,
         teardownTimeoutMs=_TASK_DRIVER_TEARDOWN_TIMEOUT_MS,
+        wait=True,
     ):
         """Stop and close one exact task generation.
 
@@ -2333,6 +2487,13 @@ class NidaqManager(SignalInterface):
         ``strict=True`` propagates a :class:`NidaqManagerError`.  Input
         detectors use this contract so APD/PMT teardown can avoid an unbounded
         worker-thread join when closing the NI task did not unblock the read.
+
+        The native calls run on the task name's long-lived teardown worker
+        (:class:`_TaskTeardownWorker`), never on a thread started for them.
+        ``wait=False`` returns at once (True: the teardown is under way); the
+        run then completes, or fails, when it ends -- see
+        :meth:`_onTeardownSettled` -- and a teardown that takes long is
+        reported, and given up on only after ``_TEARDOWN_GIVE_UP_S``.
         """
         with self._scanStateLock:
             operations = self.__dict__.setdefault(
@@ -2371,20 +2532,16 @@ class NidaqManager(SignalInterface):
                     'event': threading.Event(),
                     'errors': (),
                     'closeFailed': False,
+                    'startedAt': time.monotonic(),
+                    'async': not wait,
                 }
                 operations[taskName] = operation
                 startOperation = True
 
         if startOperation:
-            teardownThread = threading.Thread(
-                target=self._runTaskTeardown,
-                args=(taskName, operation),
-                name=f'NidaqTaskTeardown-{taskName}',
-                daemon=True,
-            )
-            operation['thread'] = teardownThread
             try:
-                teardownThread.start()
+                self._teardownWorkerFor(taskName).submit(
+                    lambda: self._runTaskTeardown(taskName, operation))
             except BaseException as error:
                 # Thread creation can fail under resource pressure. Restore the
                 # exact detached state atomically so this attempt reports a
@@ -2408,14 +2565,182 @@ class NidaqManager(SignalInterface):
                                 self._taskWaiters[taskName] = taskWaiter
                     operation['errors'] = (error,)
                     operation['closeFailed'] = True
+                    operation['async'] = False
                     operation['event'].set()
 
+        if not wait and not operation['event'].is_set():
+            self._watchTeardown(taskName, operation)
+            return True
         return self._awaitTaskTeardown(
             taskName,
             operation,
             timeoutMs=teardownTimeoutMs,
             strict=strict,
         )
+
+    def _watchTeardown(self, taskName, operation):
+        """Have this manager's thread time a teardown nobody waits for."""
+        try:
+            self._sigTeardownSubmitted.emit(taskName, operation)
+        except Exception:
+            logger = self.__dict__.get('_NidaqManager__logger')
+            if logger is not None:
+                logger.exception(
+                    'Could not watch the teardown of NI-DAQ task "%s"', taskName)
+
+    def _onTeardownSubmitted(self, taskName, operation):
+        self._checkTeardownAt(_TEARDOWN_SLOW_S, self._onTeardownSlow, taskName, operation)
+
+    def _checkTeardownAt(self, afterS, check, taskName, operation):
+        """Run ``check`` on this manager's thread ``afterS`` after the
+        teardown started (a single-shot timer: no thread)."""
+        startedAt = operation.get('startedAt', time.monotonic())
+        remainingMs = max(0, int((startedAt + afterS - time.monotonic()) * 1000))
+        QtCore.QTimer.singleShot(remainingMs, lambda: check(taskName, operation))
+
+    def teardownsPending(self):
+        """``{taskName: seconds}`` of every teardown that is slow (pending
+        past ``_TEARDOWN_SLOW_S``) or stuck (set aside), for a status line."""
+        now = time.monotonic()
+        with self._scanStateLock:
+            operations = list(self.__dict__.get('_taskTeardownOperations', {}).items())
+            operations += list(self.__dict__.get('_abandonedTeardowns', {}).items())
+            return {name: now - op.get('startedAt', now) for name, op in operations
+                    if op.get('slow') or op.get('abandoned')}
+
+    def _onTeardownSlow(self, taskName, operation):
+        """A teardown nobody waits for is still in the driver after
+        ``_TEARDOWN_SLOW_S``: say so, and put the run's outputs to rest now
+        rather than when it ends -- a laser gate must not wait for a
+        detector's task."""
+        with self._scanStateLock:
+            if operation['event'].is_set() or operation.get('slow'):
+                return
+            operation['slow'] = True
+            self._checkTeardownAt(_TEARDOWN_GIVE_UP_S, self._onTeardownGiveUp,
+                                  taskName, operation)
+            restNow = not (
+                self._shutdownRequested or self._scanTransactionActive
+                or self._oneShotActive > 0)
+            snapshot = self._outputSnapshot()
+        self.__logger.warning(
+            'NI-DAQ task "%s" has not stopped after %.1f s (the driver call has '
+            'not returned). Waiting for it off the GUI thread, up to %.0f s; '
+            'the run completes when it does.', taskName,
+            time.monotonic() - operation.get('startedAt', time.monotonic()),
+            _TEARDOWN_GIVE_UP_S)
+        if not restNow:
+            return
+        free = self._outputChannelsFree()
+        if not (free['digital'] or free['analog']):
+            return
+        rest = self._failedRunRest(snapshot)
+
+        def restOutputs():
+            try:
+                rest(free)
+            except Exception:
+                self.__logger.error('The run\'s outputs could not be put to '
+                                    'rest: a laser may still be on.', exc_info=True)
+        # Written by a worker too: the write waits on the driver, and this is
+        # the GUI thread.
+        try:
+            self._teardownWorkerFor(_REST_WORKER_NAME).submit(restOutputs)
+        except Exception:
+            self.__logger.error('The run\'s outputs could not be put to rest: '
+                                'a laser may still be on.', exc_info=True)
+
+    def _onTeardownGiveUp(self, taskName, operation):
+        """A teardown still in the driver after ``_TEARDOWN_GIVE_UP_S``: set
+        its task aside as stuck, so the rest of the DAQ is usable, fail the
+        run if it is still open, and tell the user. If the driver lets go of
+        it later, :meth:`_onTeardownSettled` brings it back."""
+        with self._scanStateLock:
+            if operation['event'].is_set() or operation.get('abandoned'):
+                return
+            operations = self.__dict__.get('_taskTeardownOperations', {})
+            if operations.get(taskName) is not operation:
+                return
+            operations.pop(taskName, None)
+            operation['abandoned'] = True
+            self.__dict__.setdefault('_abandonedTeardowns', {})[taskName] = operation
+            scanOpen = (not self.signalSent
+                        and operation.get('generation') == self._scanGeneration)
+        message = (
+            f'NI-DAQ task "{taskName}" did not stop: its driver call has not '
+            f'returned after {_TEARDOWN_GIVE_UP_S:.0f} s. It is set aside, and '
+            f'no new "{taskName}" task can be made until the driver lets go of '
+            'it -- ImSwitch then uses it again by itself. If that does not '
+            'happen, restart ImSwitch (and check the NI-DAQ device in NI MAX).')
+        self.__logger.error(message)
+        try:
+            self.sigTaskTeardownStuck.emit(taskName, message)
+        except Exception:
+            self.__logger.exception('A stuck-task listener failed')
+        if scanOpen:
+            self._terminalScanFailure(NidaqManagerError(message))
+        else:
+            self._recoverStaleDaqState()
+
+    def _onTeardownSettled(self, taskName, operation):
+        """A teardown nobody waited for has ended (on this manager's thread).
+        Complete the run if it was the last of its tasks, fail it on an
+        error, or -- if the run is already over -- let the manager go idle.
+        A task set aside as stuck that the driver has now let go of is
+        announced (sigTaskTeardownResolved), so its detector comes back."""
+        with self._scanStateLock:
+            if operation.get('settled'):
+                return
+            operation['settled'] = True
+            abandoned = self.__dict__.get('_abandonedTeardowns', {}).get(taskName) is operation
+            if abandoned:
+                self._abandonedTeardowns.pop(taskName, None)
+            elif operation.get('watched'):
+                # Its waiter gave up; reaped now, unless a retry already did
+                # (and so owns the outcome).
+                operations = self.__dict__.get('_taskTeardownOperations', {})
+                if operations.get(taskName) is not operation:
+                    return
+                operations.pop(taskName, None)
+            errors = tuple(operation.get('errors', ()))
+            closeFailed = operation.get('closeFailed', False)
+            # Only the run the task belonged to is completed or failed here.
+            scanOpen = (not self.signalSent
+                        and operation.get('generation') == self._scanGeneration)
+        ageS = time.monotonic() - operation.get('startedAt', time.monotonic())
+        if abandoned:
+            if closeFailed:
+                self.__logger.error(
+                    'NI-DAQ task "%s" came back from the driver after %.1f s but '
+                    'could not be closed: %s. Restart ImSwitch to use it again.',
+                    taskName, ageS, '; '.join(str(e) for e in errors))
+                return
+            self.__logger.warning(
+                'NI-DAQ task "%s" was released by the driver after %.1f s; it '
+                'can be used again.', taskName, ageS)
+            try:
+                self.sigTaskTeardownResolved.emit(taskName)
+            except Exception:
+                self.__logger.exception('A task-released listener failed')
+            self._recoverStaleDaqState()
+            return
+        if operation.get('slow'):
+            self.__logger.warning(
+                'NI-DAQ task "%s" stopped after %.1f s.', taskName, ageS)
+        if errors:
+            error = NidaqManagerError(
+                f'Failed to tear down NI-DAQ task "{taskName}": '
+                + '; '.join(str(e) or type(e).__name__ for e in errors))
+            if scanOpen:
+                self._terminalScanFailure(error)
+            else:
+                self.__logger.error('%s', error)
+                self._recoverStaleDaqState()
+            return
+        if scanOpen:
+            self.completeScanIfIdle()
+        elif self.busy:
+            self._recoverStaleDaqState()
 
     def inputTaskDone(self, taskName, generation=None, completeScan=True):
         """Close a detector's input task; the last task closed completes the
@@ -2427,6 +2752,12 @@ class NidaqManager(SignalInterface):
         the teardown -- and the final one releases the detector leases,
         whose bounded stop then waits on the very teardown it interrupted
         until both time out and the detector is quarantined.
+
+        That close is not waited for either: it is handed to the task's
+        teardown worker (``stopTask(wait=False)``) and the run completes when
+        it has ended -- a slow native stop on the rig (3.5-6.5 s) otherwise
+        froze the GUI, failed the run and quarantined the detector. An error
+        it ends with fails the run then.
         """
         with self._scanStateLock:
             if taskName in self._taskGenerations and generation is None:
@@ -2438,7 +2769,8 @@ class NidaqManager(SignalInterface):
                     self._taskGenerations.get(taskName) != generation):
                 return False
         try:
-            if not self.stopTask(taskName, generation, strict=True):
+            if not self.stopTask(taskName, generation, strict=True,
+                                 wait=completeScan):
                 return False
         except Exception as error:
             # A failed input-task close can leave APD/PMT blocked in a driver
@@ -2465,7 +2797,7 @@ class NidaqManager(SignalInterface):
             self.scanDone()
         return complete
 
-    def taskDone(self, taskName, taskWaiter, generation=None):
+    def taskDone(self, taskName, taskWaiter, generation=None, *, wait=True):
         with self._scanStateLock:
             if self.signalSent:
                 return False
@@ -2481,8 +2813,10 @@ class NidaqManager(SignalInterface):
                 return False
         except RuntimeError:
             return False
-        if not self.stopTask(taskName, generation, strict=True):
+        if not self.stopTask(taskName, generation, strict=True, wait=wait):
             return False
+        if not wait:
+            return True  # completed by _onTeardownSettled
         with self._scanStateLock:
             complete = (
                 not self.tasks
@@ -2495,13 +2829,15 @@ class NidaqManager(SignalInterface):
             self.scanDone()
         return True
 
-    def _taskWaiterDone(self, taskName, taskWaiter, generation):
-        """Route one output waiter completion, including driver failures."""
+    def _taskWaiterDone(self, taskName, taskWaiter, generation, *, wait=True):
+        """Route one output waiter completion, including driver failures.
+        The run's own waiters pass ``wait=False``: the task's stop/close is
+        then not waited for on this (the GUI) thread."""
         failure = getattr(taskWaiter, 'failure', None)
         validatedTaskFailure = False
         if failure is None:
             try:
-                return self.taskDone(taskName, taskWaiter, generation)
+                return self.taskDone(taskName, taskWaiter, generation, wait=wait)
             except Exception as error:
                 failure = error
                 # taskDone validated waiter identity and generation before
