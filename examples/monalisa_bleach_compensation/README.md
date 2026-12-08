@@ -88,7 +88,7 @@ model. The calibration worked in the demo but not on the microscope.
 What to expect from 5 to 30 (`simulate.py --plant hela`, 5 runs). If the
 exponent below 10 mW is about 0.2, as above it, the 405 reaches 30 at about
 t19, and the signal then falls to about 20 % of the target by t29. If it is
-0.4, the cap comes at about t28. Either way, the 405 power at which the
+0.4, the cap comes at about t28. Either way, the timepoint at which the
 script reaches the cap shows how far 30 carries on that sample.
 
 The script needs `DetectorResult.openRecording()`, which is on `dev` and
