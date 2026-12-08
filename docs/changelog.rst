@@ -197,6 +197,7 @@ Unreleased
 
 **Bug Fixes**
 
+- An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
 - Drawn annotations follow the mouse throughout a drag, preserving the chosen size and direction.
 
 - **Expert scan panel: the Simple | Expert switch stays under the cursor with a wider font.** *Change template values…* sat beside the scan's title, above the switch, and the Simple view hides it beside the template's own form; with a wider typeface (DejaVu Sans, as on a system without the bundled font) the title row wrapped in Expert only, so switching view moved the switch 35 px. The button is now the last of the tools after the switch, where the other buttons a view hides are, and it is shown before Undo, Redo and Tables so the header does not change height twice in one switch. Fixes the CI failure of ``test_the_panel_opens_in_expert_and_simple_hides_what_adds_or_restructures``.
