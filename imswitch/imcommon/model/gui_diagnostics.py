@@ -153,6 +153,10 @@ class GuiStallWatchdog:
         self.nativeMaxCount = NATIVE_MAX_COUNT
         self.nativeMaxBytes = NATIVE_MAX_BYTES
         self._launch = launcher or _launchDetached
+        #: False while the app is still starting: building the windows keeps
+        #: the GUI thread busy for seconds, and a capture spent there would
+        #: use up the rate limit before the first real stall.
+        self.nativeArmed = True
         self._lastNative = None
         #: The native captures started (their commands), for tests.
         self.nativeCaptures = []
@@ -246,7 +250,7 @@ class GuiStallWatchdog:
         process (64-bit Windows; rate- and size-limited). Never raises and
         never waits for it."""
         try:
-            if not self.nativeSupported:
+            if not self.nativeSupported or not self.nativeArmed:
                 return None
             now = time.monotonic()
             if len(self.nativeCaptures) >= self.nativeMaxCount:
@@ -307,4 +311,25 @@ def startGuiStallWatchdog(thresholdS, logFolder):
     ``thresholdS`` is not a positive number."""
     if thresholdS is None or thresholdS <= 0:
         return None
-    return GuiStallWatchdog(thresholdS, os.path.join(logFolder, STALL_LOG_NAME)).start()
+    global _startupWatchdog
+    watchdog = GuiStallWatchdog(thresholdS, os.path.join(logFolder, STALL_LOG_NAME))
+    watchdog.nativeArmed = False
+    _startupWatchdog = watchdog
+    return watchdog.start()
+
+
+_startupWatchdog = None
+
+
+def armNativeCaptureOnceRunning():
+    """Call right before the application's event loop starts: native
+    captures of the watchdog armed by :func:`startGuiStallWatchdog` begin
+    with the first event the loop handles, so the busy seconds of start-up
+    (which the stall log still records) do not use one up."""
+    watchdog = _startupWatchdog
+    if watchdog is None:
+        return
+
+    def arm():
+        watchdog.nativeArmed = True
+    QtCore.QTimer.singleShot(0, arm)
