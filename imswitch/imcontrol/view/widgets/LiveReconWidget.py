@@ -6,6 +6,8 @@ the result) and hosts the reconstructor's own parameter widget. The simple
 in-panel image view is the fallback for when the main viewer is not wanted.
 """
 
+import os
+
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
@@ -374,6 +376,15 @@ class LiveReconWidget(Widget):
         return dialogtools.askForFilePath(
             self, 'Save raw data and reconstruction', defaultFolder=suggestedPath,
             nameFilter='HDF5 recording (*.h5)', isSaving=True,
+        )
+
+    def askOverwrite(self, paths):
+        """Ask whether the files in ``paths``, which already exist, may be replaced."""
+        names = '\n'.join(os.path.basename(str(path)) for path in paths)
+        return dialogtools.askYesNoQuestion(
+            self, 'Replace existing files?',
+            f'These files already exist in {os.path.dirname(str(paths[0])) or "."}'
+            f' and would be replaced:\n\n{names}\n\nReplace them?',
         )
 
     def isLiveChecked(self):
