@@ -206,6 +206,35 @@ def test_the_run_path_still_targets_the_selected_detector(two, qtbot, monkeypatc
     assert controller._lastProducts is not None and controller._cache['A']['_lastProducts'] is None
 
 
+def test_a_run_finishing_after_the_selection_changed_files_its_result_under_its_detector(
+        two, qtbot, monkeypatch):
+    widget, controller, comm = two.widget, two.controller, two.comm
+    assert controller._detectorName == 'A' and not widget.keepHistogramsCheck.isChecked()
+    release = threading.Event()
+
+    class _Workflow:
+        def __init__(self, facade, params):
+            pass
+
+        def run(self):
+            release.wait(5)
+            return SimpleNamespace(products=_run_products())
+    monkeypatch.setattr('imswitch.imcontrol.model.workflows.time_resolved.TimeResolvedScanWorkflow',
+                        _Workflow)
+    monkeypatch.setattr(controller, '_buildFacade', lambda name: object())
+    widget.runButton.click()                      # on A
+    widget.detectorCombo.setCurrentText('B')      # B selected before A's run completes
+    release.set()
+    qtbot.waitUntil(lambda: widget.runButton.isEnabled(), timeout=5000)
+
+    assert controller._detectorName == 'B' and controller._lastProducts is None
+    assert 'B › lifetime' not in comm.layers
+    widget.detectorCombo.setCurrentText('A')
+    qtbot.waitUntil(lambda: 'A › lifetime' in comm.layers, timeout=2000)
+    assert controller._lastProducts is not None
+    assert float(comm.layers['A › lifetime'][0].max()) == pytest.approx(2.5)
+
+
 def _run_products():
     from imswitch.imcontrol._test.unit.test_lifetime_controller import _products
     return _products()
