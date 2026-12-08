@@ -1620,10 +1620,12 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                             except Exception as e:
                                 warnings.append(refusal(f'Could not restore ROI for {detectorName}: {e}',
                                                         device=detectorName, operation="roi"))
-                        else:
+                        elif (applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+                              or roiSource is not None):
                             warnings.append(f'{detectorName} does not support ROI cropping')
                         # Non-croppable detectors (APD/PMT/TimeTagger) derive their
-                        # shape from the scan; there is no ROI to restore.
+                        # shape from the scan. Ignore obsolete raw geometry in
+                        # startup snapshots, but report explicit ROI requests.
 
                     # 3. Editable parameters only. Read-only ones ('Real exposure
                     # time', 'Readout time', ...) are camera readings, not
@@ -1668,7 +1670,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                                  else ('Custom' if roiSource is not None and roiWasApplied
                                        else (None if roiSource is not None else
                                              detector_state.get('frame_mode'))))
-                    if frameMode is not None and frameRefusal is None:
+                    if detector.croppable and frameMode is not None and frameRefusal is None:
                         try:
                             with self._writebackSuppressed():
                                 params.frameMode.setValue(frameMode)

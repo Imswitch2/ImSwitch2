@@ -140,6 +140,10 @@ def slms_controller(mock_master, mock_widget, mock_comm_channel, mock_setup_info
         controller, state, applyMode=applyMode, context=context
     )
     
+    controller.selectSetupModeStateItems = lambda state, **kwargs: SLMsController.selectSetupModeStateItems(
+        controller, state, **kwargs
+    )
+
     # Bind helper methods
     controller._fmt = lambda value: SLMsController._fmt(controller, value)
     

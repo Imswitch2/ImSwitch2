@@ -513,6 +513,19 @@ def test_non_croppable_detector_is_not_cropped(qapp):
     assert apd.binning == 2
 
 
+def test_named_legacy_roi_on_non_croppable_detector_reports_warning(qapp):
+    apd = FakeDetector('APD', croppable=False)
+    controller = makeController([apd])
+    apd.calls.clear()
+
+    warnings = controller.applyComponentState(
+        savedState('APD'), applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+
+    assert any('does not support ROI cropping' in warning for warning in warnings)
+    assert apd.cropCalls() == []
+    assert apd.binning == 2
+
+
 def test_apply_component_state_missing_detector_warning(settings_controller):
     """A detector absent from the current setup is reported, not fatal."""
     warnings = settings_controller.applyComponentState(
@@ -788,7 +801,8 @@ if __name__ == '__main__':
 
 
 def test_setup_mode_items_include_current_detector_and_individual_trigger(cameras):
-    controller, _, _ = cameras
+    controller, camera1, _ = cameras
+    camera1.configOwnedParameters = frozenset({CAMERA_PIXEL_SIZE_PARAM})
     item_ids = {item.id for item in controller.getSetupModeStateItems()}
 
     assert 'current_detector' in item_ids

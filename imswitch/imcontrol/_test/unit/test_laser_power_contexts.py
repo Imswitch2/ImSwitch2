@@ -133,6 +133,7 @@ def _controller(*, live=5.0, setup=None, mode='separated'):
         LaserPowerContext.SCAN: None,
     }
     ctrl._selectedCoupledPreset = None
+    ctrl._setupModeController = None
     return ctrl
 
 
