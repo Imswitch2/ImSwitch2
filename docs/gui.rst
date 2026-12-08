@@ -1650,6 +1650,42 @@ its header switches between the two, on the same scan.
 simulated APDs image a synthetic sample, so the region drawn on the overview
 is visibly the region acquired.
 
+.. _scan-phase-delay-calibration:
+
+**If the acquired region is shifted along the fast axis from the one drawn**,
+the phase delay does not match the galvo's lag. A galvo that trails its
+command by a time τ shows every feature displaced along the fast axis, in the
+scan direction, by *beam speed × τ*, where the beam speed is pixel size /
+dwell. The overview is fast (0.2 µm pixels at 10 µs: 20 000 µm/s) and the
+acquisition slow (0.02 µm at 50 µs: 400 µm/s), so with τ = 100 µs and a phase
+delay of 0 the overview is displaced by 2 µm and the acquisition by 0.04 µm:
+the region drawn on the overview is scanned 1.96 µm off. A phase delay equal
+to τ removes both displacements, whatever the pixel size and dwell.
+
+The Simple page has no field for it. It scans with the **Phase delay D2
+(µs)** of the Advanced page (**Simple / Advanced** in the header; the
+overview uses the same value), which starts from ``phase_delay`` in
+``scan.scanDesignerParams`` and is then saved with the panel, so a value
+typed there is the one in force, and a later change of the setup file does
+not replace it. To measure τ:
+
+1. Set D2 to 0 and scan the same bead (or any sharp feature) twice with the
+   same centre: once fast, once slow -- for instance the same field and pixel
+   size at the shortest dwell and at a ten times longer one. The detector
+   panel or the recording gives the two scans' pixel size and dwell.
+2. Measure the feature's displacement Δx (µm) along the fast axis between
+   the two images. Then τ = Δx / (v\ :sub:`fast` − v\ :sub:`slow`), with
+   v = pixel size / dwell in µm/s; in µs, multiply by 10\ :sup:`6`.
+3. Type τ as D2, repeat the two scans, and check that the feature stays put.
+   Write the value as ``phase_delay`` (µs) in ``scan.scanDesignerParams`` so
+   new panels and other users start from it.
+
+The recording keeps what was played: ``ScanStage:phase_delay`` (µs) and
+``ScanStage:lag`` (the delay realized on the digital lines and on the
+detectors, in seconds). The delay is rounded to whole samples of each clock:
+with a 100 kHz scan clock the laser gates move in 10 µs steps, the detectors
+in steps of their timer.
+
 ``SimpleMoNaLISA`` is the profile-driven MoNaLISA cloak over Advanced. Its
 profile selector chooses an ordered illumination recipe while the mode selector
 enables a subset of that recipe (for example RESOLFT versus Confocal). Sequence
@@ -1803,7 +1839,10 @@ so you can see how much of each pixel is not being used.
 **Phase delay D2 (µs)** is the galvo's response lag: the detectors read, and the
 laser and camera lines play, that much after the command, so a gate follows
 the beam (the dark first or last pixel of fast scans was the gate closing on
-command time). It changes with the scan speed, so it stays a field, and starts from
+command time). It is a time, converted to samples of each clock for every
+scan, so one value serves every pixel size and dwell as long as the mirror
+trails by a fixed time; it stays a field because it is found by trying (see
+:ref:`measuring the lag <scan-phase-delay-calibration>`), and starts from
 ``phase_delay`` in ``scan.scanDesignerParams`` of the setup file. There is no
 D3 field: the pause before every slice of a 3-D scan is what the slice
 positioner declares it needs to settle, ``settleTimeS`` in its
