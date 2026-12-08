@@ -10,7 +10,7 @@ from ..display_transform import (
     sum_axes_for_display,
 )
 from imswitch.imcontrol.model.scan_frame import (
-    DisplayedScanGeometry, frame_geometry_of, live_plane_of,
+    DisplayedScanGeometry, LINE_STEPS_AXIS, frame_geometry_of, live_plane_of,
 )
 from imswitch.imcontrol.model.live_layers import DEFAULT_SNAPSHOT_WARN_MB, LiveLayerModel
 from imswitch.imcommon.model import APIExport
@@ -162,7 +162,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             im, scale = sum_axes_for_display(
                 im, scale, self._summedAxesOf(detectorName, im, scale, isCurrentDetector))
             transform = self._getDisplayTransform(detectorName)
-            plane = self._livePlaneOf(detectorName, published, published_shape, im)
+            plane, fastAxes = self._livePlaneOf(detectorName, published, published_shape, im)
             # A stack being filled transforms only the planes written since
             # the last frame (TransformedVolume); anything else as before.
             volumes = self.__dict__.setdefault('_transformedVolumes', {})
@@ -181,7 +181,7 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             model = self.__dict__.get('_liveLayers')
             if model is not None:
                 actions = model.frame(detectorName, shape=np.shape(display_im),
-                                      scale=display_scale, plane=plane, geometry=shown)
+                                      scale=display_scale, plane=plane, fast=fastAxes, geometry=shown)
                 self._applyLayerActions(actions)
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
@@ -211,25 +211,32 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
     # -- scans: the plane being written, the first frame's levels --------------
 
     def _livePlaneOf(self, detectorName, published, publishedShape, shownImage):
-        """Where the scan writes in the shown image's leading axes (the index
-        the frame was published with, ``scan_frame.live_plane_of``), with the
-        summed axes taken out; None when there is nothing to follow."""
+        """``(plane, fast)``: where the scan writes in the shown image's
+        leading axes (the index the frame was published with,
+        ``scan_frame.live_plane_of``), with the summed axes taken out, and per
+        axis whether it advances faster than an image is completed (line
+        steps: every line); ``(None, ())`` when there is nothing to follow."""
         plane = live_plane_of(published)
         if plane is None:
-            return None
+            return None, ()
         try:
             plane = tuple(int(v) for v in plane)
         except (TypeError, ValueError):
-            return None
+            return None, ()
         if len(plane) != max(0, len(publishedShape) - 2):
-            return None
+            return None, ()
         told = self.__dict__.get('_toldAxes', {}).get(detectorName)
         labels, summed = told if told is not None else ([], ())
         if summed:
-            plane = tuple(i for i, label in zip(plane, labels) if label not in summed)
+            kept = [(i, label) for i, label in zip(plane, labels) if label not in summed]
+            plane = tuple(i for i, _label in kept)
+            labels = [label for _i, label in kept]
         if len(plane) != max(0, np.ndim(shownImage) - 2):
-            return None
-        return plane
+            return None, ()
+        fast = tuple(label == LINE_STEPS_AXIS for label in labels)
+        if len(fast) != len(plane):
+            fast = (False,) * len(plane)
+        return plane, fast
 
     def _levelFirstRealFrame(self, detectorName, image, plane):
         """Level a scan-driven detector once per run, on the first frame with

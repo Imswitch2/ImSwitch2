@@ -90,6 +90,9 @@ class DetectorRecord:
     shape: Optional[tuple] = None
     scale: Optional[tuple] = None
     plane: Optional[tuple] = None
+    #: Per axis of ``plane``: it advances faster than an image is completed
+    #: (line steps) and is never followed.
+    fast: tuple = ()
     geometry: Any = None
     #: Display properties to give the layer when it is created again after a
     #: removal (colormap, contrast_limits, gamma, opacity, blending, visible).
@@ -166,7 +169,7 @@ class LiveLayerModel:
 
     # -- events ----------------------------------------------------------------
 
-    def frame(self, name, *, shape=None, scale=None, plane=None, geometry=None) -> list:
+    def frame(self, name, *, shape=None, scale=None, plane=None, fast=(), geometry=None) -> list:
         """A frame of ``name`` reached the viewer."""
         record = self.record(name)
         actions = []
@@ -181,6 +184,7 @@ class LiveLayerModel:
         record.shape = None if shape is None else tuple(int(v) for v in shape)
         record.scale = None if scale is None else tuple(float(v) for v in scale)
         record.plane = None if plane is None else tuple(int(v) for v in plane)
+        record.fast = tuple(bool(v) for v in fast) if record.plane is not None else ()
         record.geometry = geometry
         return actions
 
@@ -274,10 +278,16 @@ class LiveLayerModel:
 
     def followPlane(self, name) -> Optional[tuple]:
         """The plane the sliders should show for ``name``'s frame, or None
-        (not following, no plane)."""
+        (not following, no plane). An axis that advances faster than an
+        image is completed (line steps) is None in it: its slider is left
+        where it is."""
         if not self.follow.on:
             return None
-        return self.record(name).plane
+        record = self.record(name)
+        if record.plane is None:
+            return None
+        fast = record.fast if len(record.fast) == len(record.plane) else ()
+        return tuple(None if fast and fast[k] else i for k, i in enumerate(record.plane))
 
     def userMovedSlider(self) -> bool:
         """A slider the view follows was moved by the user. Returns whether
