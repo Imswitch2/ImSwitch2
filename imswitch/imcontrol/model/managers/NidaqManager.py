@@ -84,6 +84,14 @@ _ONE_SHOT_WAIT_TIMEOUT_S = 2.0
 #: have always written, one level held for that many clock periods.
 _ONE_SHOT_DIGITAL_SAMPLES = 100
 _ONE_SHOT_ANALOG_SAMPLES = 10
+#: The run's output tasks: the lines and the analog channels a stop puts to
+#: rest. They are torn down first, and the rest is written as soon as they are
+#: closed (the channels are free again), before the timer and the detectors'
+#: input tasks, whatever those then do.
+_OUTPUT_TASK_NAMES = ('do', 'ao')
+#: Torn down last: the detectors' sample clock. Stopping it first left a
+#: detector's read in flight waiting for samples that no longer come.
+_DETECTOR_CLOCK_TASK_NAME = 'timer'
 
 
 #: The board's free-running 100 kHz timebase, and the rate every setup ran
@@ -1148,6 +1156,20 @@ class NidaqManager(SignalInterface):
         closeFailed = False
         task = operation['task']
         logger = self.__dict__.get('_NidaqManager__logger')
+        # The task's waiter first: it waits on the task in short slices, and
+        # once released it makes no further call on a task being closed.
+        releaseTask = getattr(operation.get('taskWaiter'), 'releaseTask', None)
+        if callable(releaseTask):
+            try:
+                if not releaseTask() and logger is not None:
+                    logger.warning(
+                        'The waiter of NI-DAQ task "%s" was still inside the '
+                        'driver; stopping the task anyway', taskName)
+            except Exception:
+                if logger is not None:
+                    logger.exception(
+                        'Failed to release the waiter of NI-DAQ task "%s"',
+                        taskName)
         try:
             task.stop()
         except Exception as error:
@@ -1376,11 +1398,30 @@ class NidaqManager(SignalInterface):
             if taskName not in remaining and attrName in state:
                 setattr(self, attrName, None)
 
+    def _outputChannelsFree(self):
+        """Which of the run's outputs are free for a rest write: its output
+        task is neither registered nor still in a native teardown."""
+        with self._scanStateLock:
+            operations = self.__dict__.get('_taskTeardownOperations', {})
+            tasks = self.__dict__.get('tasks', {})
+
+            def free(name):
+                return name not in tasks and name not in operations
+            return {'digital': free('do'), 'analog': free('ao')}
+
     def _cleanupScanResources(
         self, *, skipWaiter=None,
-        waiterTimeoutMs=_TASK_WAITER_JOIN_TIMEOUT_MS
+        waiterTimeoutMs=_TASK_WAITER_JOIN_TIMEOUT_MS, rest=None
     ):
-        """Best-effort rollback for every resource a scan may have acquired."""
+        """Best-effort rollback for every resource a scan may have acquired.
+
+        The output tasks are torn down first, then ``rest(free)`` -- the rest
+        write -- is called with :meth:`_outputChannelsFree`, before anything
+        else is torn down: what the detectors' input tasks and the timer do
+        afterwards (a read in flight, a close that fails or does not return)
+        can no longer keep a laser line where the run left it. The timer goes
+        last, so a detector read in flight still gets its samples and returns.
+        """
         # Completion callbacks can run while a stopped task/waiter unwinds.
         # Mark the transaction terminal before touching those resources so a
         # stale callback cannot emit sigScanDone during rollback.
@@ -1392,9 +1433,27 @@ class NidaqManager(SignalInterface):
                     '_taskTeardownOperations', {}
                 ).items()
             )
+        outputs = [name for name in _OUTPUT_TASK_NAMES if name in taskNames]
+        others = ([name for name in taskNames
+                   if name not in _OUTPUT_TASK_NAMES
+                   and name != _DETECTOR_CLOCK_TASK_NAME]
+                  + [name for name in taskNames if name == _DETECTOR_CLOCK_TASK_NAME])
 
         success = True
-        for taskName in taskNames:
+        for taskName in outputs:
+            if not self.stopTask(
+                taskName,
+                teardownTimeoutMs=waiterTimeoutMs,
+            ):
+                success = False
+        if rest is not None:
+            try:
+                rest(self._outputChannelsFree())
+            except Exception:
+                self.__logger.error(
+                    'The run\'s outputs could not be put to rest: a laser may '
+                    'still be on.', exc_info=True)
+        for taskName in others:
             if not self.stopTask(
                 taskName,
                 teardownTimeoutMs=waiterTimeoutMs,
@@ -1618,18 +1677,22 @@ class NidaqManager(SignalInterface):
             )
             return False
 
-    def _reserveOneShotTask(self, taskName, createTask):
+    def _reserveOneShotTask(self, taskName, createTask, *, whileBusy=False):
         """Create and register one short output task before native I/O.
 
         Resource creation is serialized with ``finalize`` only until the exact
         task is visible in the registry. Native write/wait calls happen after
         this method releases the lifecycle lock, so shutdown can close the task
         to unblock a wedged caller.
+
+        ``whileBusy``: the rest write of a run that is still being torn down
+        (stop, failure): the manager is busy with that very run, which the
+        write is part of, so busy does not refuse it.
         """
         with self._getFinalizeLock():
             self._assertResourceCreationAllowed()
             with self._scanStateLock:
-                if self.busy:
+                if self.busy and not whileBusy:
                     holder = self.describeBusy()
                     self.__logger.warning(
                         'NI-DAQ task "%s" refused: busy with %s',
@@ -1649,7 +1712,8 @@ class NidaqManager(SignalInterface):
                         f'NI-DAQ task "{taskName}" is already registered'
                     )
                 self.busy = True
-                self._markBusyHolder(f'one-shot "{taskName}"')
+                if not whileBusy:
+                    self._markBusyHolder(f'one-shot "{taskName}"')
                 self._oneShotActive += 1
                 self._oneShotGeneration = (
                     getattr(self, '_oneShotGeneration', 0) + 1
@@ -1661,7 +1725,7 @@ class NidaqManager(SignalInterface):
             except BaseException:
                 with self._scanStateLock:
                     self._oneShotActive -= 1
-                    if not self._shutdownRequested:
+                    if not self._shutdownRequested and not whileBusy:
                         self.busy = False
                 raise
 
@@ -1671,8 +1735,9 @@ class NidaqManager(SignalInterface):
                     self._taskGenerations[taskName] = generation
             return task, generation
 
-    def _finishOneShotTaskState(self, taskName, generation):
-        """Release coarse busy state only after this exact task is gone."""
+    def _finishOneShotTaskState(self, taskName, generation, *, keepBusy=False):
+        """Release coarse busy state only after this exact task is gone
+        (``keepBusy``: never -- the caller's teardown still owns it)."""
         with self._scanStateLock:
             # This caller is done with the DAQ; whatever it leaves registered
             # below is residue that _recoverStaleDaqState may retry closing.
@@ -1690,7 +1755,8 @@ class NidaqManager(SignalInterface):
             if exactOutstanding:
                 self.busy = True
             elif (
-                not self._shutdownRequested
+                not keepBusy
+                and not self._shutdownRequested
                 and not self._scanTransactionActive
                 and not self.tasks
                 and not self.__dict__.get(
@@ -1700,13 +1766,15 @@ class NidaqManager(SignalInterface):
                 self.busy = False
 
     def _runOneShotOutput(self, taskName, createTask, signal,
-                          waitTimeoutS=_ONE_SHOT_WAIT_TIMEOUT_S):
-        """Write one finite output and close it through bounded teardown."""
-        task, generation = self._reserveOneShotTask(taskName, createTask)
+                          waitTimeoutS=_ONE_SHOT_WAIT_TIMEOUT_S, *, whileBusy=False):
+        """Write one finite output and close it through bounded teardown
+        (``whileBusy``: see :meth:`_reserveOneShotTask`)."""
+        task, generation = self._reserveOneShotTask(
+            taskName, createTask, whileBusy=whileBusy)
         if task is None:
             # Simulation creates no native task, but follows the same busy-state
             # transition as hardware.
-            self._finishOneShotTaskState(taskName, generation)
+            self._finishOneShotTaskState(taskName, generation, keepBusy=whileBusy)
             return
 
         operationError = None
@@ -1741,7 +1809,8 @@ class NidaqManager(SignalInterface):
             except BaseException as error:
                 teardownError = error
             finally:
-                self._finishOneShotTaskState(taskName, generation)
+                self._finishOneShotTaskState(
+                    taskName, generation, keepBusy=whileBusy)
 
         if teardownError is not None:
             if operationError is not None:
@@ -2224,7 +2293,8 @@ class NidaqManager(SignalInterface):
             with self._scanStateLock:
                 self._scanTransactionActive = False
                 snapshot = self._outputSnapshot()
-            cleanupSucceeded = self._cleanupScanResources()
+            cleanupSucceeded = self._cleanupScanResources(
+                rest=self._failedRunRest(snapshot) if outputsPlanned else None)
             with self._scanStateLock:
                 # A driver that refused to stop/close remains registered and
                 # keeps the manager fail-closed. A waiter or simulator that
@@ -2233,8 +2303,6 @@ class NidaqManager(SignalInterface):
                 self.busy = not cleanupSucceeded
                 emitFailure = not self._scanBuildFailureEmitted
                 self._scanBuildFailureEmitted = True
-            if outputsPlanned:
-                self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
             if emitFailure:
                 self.sigScanBuildFailed.emit()
             # runScan is a synchronous arm API.  Its caller must not report
@@ -2467,14 +2535,13 @@ class NidaqManager(SignalInterface):
             ),
         )
         cleanupSucceeded = self._cleanupScanResources(
-            skipWaiter=taskWaiter
+            skipWaiter=taskWaiter, rest=self._failedRunRest(snapshot)
         )
         with self._scanStateLock:
             # Keep busy asserted until all stop/close and bounded waiter joins
             # have returned. Unresolved tasks, waiters, or simulator workers
             # keep it asserted permanently.
             self.busy = not cleanupSucceeded
-        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True
@@ -2488,31 +2555,24 @@ class NidaqManager(SignalInterface):
             'channels': list(self.__dict__.get('_lastAnalogChannels') or ()),
         }
 
-    def _restOutputsAfterFailedRun(self, snapshot, cleanupSucceeded):
-        """A failed run's outputs to rest, by the rule a Stop follows: once
-        its tasks are closed, every digital line to its off level and each
-        laser's analog power to its off; scanners stay where they are (their
-        position is not known). NI-DAQ outputs hold their last value after
-        their task is closed, so without this a laser gate the waveform had
-        high stays high. If the tasks did not all close, nothing is
-        written."""
-        if self.__dict__.get('_shutdownRequested', False):
-            return  # no new task may be created; shutdown owns the outputs
-        if not cleanupSucceeded:
-            self.__logger.error(
-                'The failed scan\'s tasks did not all close; its outputs were not '
-                'put to rest: a laser may still be on (use Reset NI-DAQ in the '
-                'Hardware status window).')
-            return
-        stop = {'found': {}, 'left': {}, 'held': {}, 'errors': []}
-        try:
+    def _failedRunRest(self, snapshot):
+        """The rest write of a failed run, for :meth:`_cleanupScanResources`,
+        by the rule a Stop follows: as soon as its output tasks are closed,
+        every digital line to its off level and each laser's analog power to
+        its off; scanners stay where they are (their position is not known).
+        NI-DAQ outputs hold their last value after their task is closed, so
+        without this a laser gate the waveform had high stays high. Written
+        whatever the timer and the detectors' tasks do afterwards; an output
+        whose task did not close is not written (its channels are still
+        reserved), and the log says a laser may still be on."""
+        def rest(free):
+            if self.__dict__.get('_shutdownRequested', False):
+                return  # no new task may be created; shutdown owns the outputs
+            stop = {'found': {}, 'left': {}, 'held': {}, 'errors': []}
             self._writeStoppedOutputs(
                 snapshot['digital'], snapshot['lines'], snapshot['analog'],
-                snapshot['channels'], {}, stop)
-        except Exception:
-            self.__logger.error(
-                'The failed scan\'s outputs could not be put to rest: a laser may '
-                'still be on.', exc_info=True)
+                snapshot['channels'], {}, stop, free=free, whileBusy=True)
+        return rest
 
     def _terminalScanFailure(self, error, *, skipWaiter=None):
         """Fail an active scan after a runtime resource error."""
@@ -2531,11 +2591,10 @@ class NidaqManager(SignalInterface):
             exc_info=(type(error), error, error.__traceback__),
         )
         cleanupSucceeded = self._cleanupScanResources(
-            skipWaiter=skipWaiter
+            skipWaiter=skipWaiter, rest=self._failedRunRest(snapshot)
         )
         with self._scanStateLock:
             self.busy = not cleanupSucceeded
-        self._restOutputsAfterFailedRun(snapshot, cleanupSucceeded)
         if emitFailure:
             self.sigScanBuildFailed.emit()
         return True
@@ -2559,11 +2618,11 @@ class NidaqManager(SignalInterface):
         """Stop the run in progress now (plan scan-stop-now, Lenny 2026-10-18).
 
         Every task of the run stops and closes -- the rollback a failed run
-        takes, the detectors' input tasks with it -- and then, once nothing
-        plays: every digital line of the run goes to its off level (the
-        lasers first), a laser's analog power to the level its waveform
-        started at, and each scanner ramps from where it stopped back to its
-        waveform's first sample -- where the scan started, and where a
+        takes, the detectors' input tasks with it. The output tasks go first,
+        and as soon as they are closed: every digital line of the run goes to
+        its off level (the lasers first), a laser's analog power to the level
+        its waveform started at, and each scanner ramps from where it stopped
+        back to its waveform's first sample -- where the scan started, and where a
         finished scan ends -- no faster than its positioner's ``vel_max`` and
         ``acc_max``. A scanner that declares no limits, or whose position the
         driver does not report, stays where it is, and the log says so. The
@@ -2642,25 +2701,30 @@ class NidaqManager(SignalInterface):
             self._sigStopHardwareDone.emit()
 
     def _runScanStop(self, snapshot):
-        """The hardware part of a stop, in the order it has always had."""
+        """The hardware part of a stop: where the scanners are, then the
+        output tasks stopped and closed and at once the outputs put to rest
+        (lines off, lasers' power off, scanners ramped back), and only then
+        the detectors' input tasks and the timer (_cleanupScanResources).
+        A laser line is never left waiting on a detector's task."""
         analog, channels = snapshot['analog'], snapshot['channels']
         digital, lines = snapshot['digital'], snapshot['lines']
         with timedStep('scan stop', 'where the outputs were'):
             found = self._outputPositionsAtStop(
                 snapshot['aoTask'], analog, snapshot['simulator'])
+        stop = {'found': dict(found), 'left': {}, 'held': {}, 'errors': []}
+
+        def rest(free):
+            with timedStep('scan stop', 'lines off and scanners to rest'):
+                self._writeStoppedOutputs(digital, lines, analog, channels, found, stop,
+                                          free=free, whileBusy=True)
         with timedStep('scan stop', 'stop and close the run\'s tasks'):
-            cleanupSucceeded = self._cleanupScanResources()
+            cleanupSucceeded = self._cleanupScanResources(rest=rest)
         with self._scanStateLock:
             self._scanTransactionActive = False
-            # Free for the safe-state writes below; a run whose tasks did not
-            # all close keeps the manager busy, and nothing more is written.
+            # A run whose tasks did not all close keeps the manager busy.
             self.busy = not cleanupSucceeded
-        stop = {'found': dict(found), 'left': {}, 'held': {}, 'errors': []}
-        if cleanupSucceeded:
-            with timedStep('scan stop', 'lines off and scanners to rest'):
-                self._writeStoppedOutputs(digital, lines, analog, channels, found, stop)
-        else:
-            stop['errors'].append('the run\'s tasks did not all close; no output was written '
+        if not cleanupSucceeded:
+            stop['errors'].append('the run\'s tasks did not all close; the NI-DAQ stays busy '
                                   '(use Reset NI-DAQ in the Hardware status window)')
         self._lastStop = stop
         self._logStop(stop)
@@ -2706,10 +2770,24 @@ class NidaqManager(SignalInterface):
             found[device] = float(signal[min(max(generated, 1), signal.size) - 1])
         return found
 
-    def _writeStoppedOutputs(self, digital, lines, analog, channels, found, stop):
-        """The stopped run's outputs to rest, as one-shot writes (stopScan)."""
+    def _writeStoppedOutputs(self, digital, lines, analog, channels, found, stop, *,
+                             free=None, whileBusy=False):
+        """The stopped run's outputs to rest, as one-shot writes (stopScan).
+
+        ``free`` (``{'digital': bool, 'analog': bool}``, default both): which
+        outputs' task is closed, so that their channels can be written; one
+        that is not is reported in ``stop['errors']`` and the log. The lines
+        go first. ``whileBusy``: written as part of the run's own teardown."""
+        free = {'digital': True, 'analog': True} if free is None else free
         devices, _signals, _shift = digital
-        if devices and lines:
+        if devices and lines and not free.get('digital', False):
+            stop['errors'].append('the digital output task did not close, so the lines were '
+                                  'not put to their off level')
+            self.__logger.error(
+                'The scan\'s digital output task did not close; its lines were not put to '
+                'their off level: a laser may still be on (use Reset NI-DAQ in the Hardware '
+                'status window).')
+        elif devices and lines:
             levels = idle_levels(devices, self.__setupInfo.getDevice)
             signal = np.array([[bool(level)] * _ONE_SHOT_DIGITAL_SAMPLES for level in levels],
                               dtype=bool).squeeze()
@@ -2720,7 +2798,7 @@ class NidaqManager(SignalInterface):
                         'stopLinesTask', lines, nidaqmx.constants.AcquisitionType.FINITE,
                         SCAN_CLOCK_TERMINAL, SCAN_CLOCK_RATE_HZ,
                         _ONE_SHOT_DIGITAL_SAMPLES, False),
-                    signal)
+                    signal, whileBusy=whileBusy)
             except Exception as error:
                 stop['errors'].append(f'the digital lines did not take their off level: {error}')
                 self.__logger.error(
@@ -2728,6 +2806,14 @@ class NidaqManager(SignalInterface):
                     f'may still be on ({error}).', exc_info=True)
 
         aoDevices, aoSignals, _ = analog
+        if aoDevices and not free.get('analog', False):
+            stop['errors'].append('the analog output task did not close, so the lasers\' '
+                                  'power and the scanners were not put to rest')
+            self.__logger.error(
+                'The scan\'s analog output task did not close; the lasers\' analog power '
+                'was not put to its off: a laser may still be on (use Reset NI-DAQ in the '
+                'Hardware status window).')
+            return
         lasers = getattr(self.__setupInfo, 'lasers', None) or {}
         positioners = getattr(self.__setupInfo, 'positioners', None) or {}
         written, waveforms = [], []
@@ -2769,7 +2855,7 @@ class NidaqManager(SignalInterface):
                 # as a read is bounded: by its own clock, with the margin, never
                 # under nidaqmx's own default
                 waitTimeoutS=READ_TIMEOUT_MARGIN * length / SCAN_CLOCK_RATE_HZ
-                + READ_TIMEOUT_FLOOR_S)
+                + READ_TIMEOUT_FLOOR_S, whileBusy=whileBusy)
         except Exception as error:
             stop['errors'].append(f'the analog outputs did not take their rest: {error}')
             self.__logger.error(
@@ -2787,7 +2873,10 @@ class NidaqManager(SignalInterface):
         if stop['held']:
             parts.append('not ramped: ' + '; '.join(f'{device} ({why})'
                                                     for device, why in sorted(stop['held'].items())))
-        self.__logger.info('Scan stopped: digital lines at their off level'
+        linesOff = not any('digital' in error for error in stop['errors'])
+        self.__logger.info('Scan stopped: '
+                           + ('digital lines at their off level' if linesOff
+                              else 'digital lines NOT at their off level')
                            + ('; ' + '; '.join(parts) if parts else '') + '.')
         for error in stop['errors']:
             self.__logger.error(f'Scan stopped, but {error}.')
@@ -2830,6 +2919,22 @@ class NidaqManager(SignalInterface):
     def runContinuous(self, digital_targets, digital_signals):
         pass
 
+#: How long a task waiter stays inside NI-DAQmx at a time, and how long it
+#: stays out before going back in (see WaitThread.run).
+_WAITER_SLICE_S = 0.1
+_WAITER_GAP_S = 0.01
+#: How long a teardown waits for the waiter to leave its task before it stops
+#: the task anyway (WaitThread.releaseTask); a slice lasts _WAITER_SLICE_S.
+_WAITER_RELEASE_TIMEOUT_S = 0.5
+#: DAQmxErrorWaitUntilDoneDoesNotIndicateTaskDone: the wait's timeout passed
+#: and the task is still running.
+_WAIT_TIMEOUT_ERROR_CODE = -200560
+
+
+def _isWaitTimeout(error):
+    return getattr(error, 'error_code', None) == _WAIT_TIMEOUT_ERROR_CODE
+
+
 class WaitThread(Thread):
     sigWaitDone = Signal()
 
@@ -2838,18 +2943,47 @@ class WaitThread(Thread):
         self.task = None
         self.running = False
         self.failure = None
+        # Held while this waiter is inside a call on its task; a teardown
+        # takes it to keep the waiter out before it stops and closes the task.
+        self._taskGuard = threading.Lock()
 
     def connect(self, task):
         self.task = task
         self.running = True
         self.failure = None
 
+    def releaseTask(self, timeoutS=_WAITER_RELEASE_TIMEOUT_S):
+        """Keep this waiter out of its task from now on: it makes no further
+        call on it (the task is about to be stopped and closed). Waits for a
+        wait in progress to end, at most ``timeoutS``; returns whether it did."""
+        acquired = self._taskGuard.acquire(timeout=max(0.0, float(timeoutS)))
+        try:
+            self.running = False
+        finally:
+            if acquired:
+                self._taskGuard.release()
+        return acquired
+
     def run(self):
         try:
-            if self.running:
-                self.task.wait_until_done(
-                    nidaqmx.constants.WAIT_INFINITELY
-                )
+            # In slices, not one infinite wait: NI-DAQmx lets one thread at a
+            # time into a task, so a waiter parked in an infinite wait kept
+            # every other call on that task -- the Stop's among them -- out
+            # until the task ended by itself. Between slices the task is free.
+            # Each slice is entered only while the waiter is still wanted, under
+            # the guard releaseTask takes: no call is made on a task a teardown
+            # has started to stop or close.
+            while True:
+                with self._taskGuard:
+                    if not self.running:
+                        break
+                    try:
+                        self.task.wait_until_done(_WAITER_SLICE_S)
+                        break
+                    except Exception as error:
+                        if not _isWaitTimeout(error):
+                            raise
+                time.sleep(_WAITER_GAP_S)
         except Exception as error:
             # An exception escaping a Qt worker slot can terminate the
             # process. Preserve it for the transaction-level failure path.

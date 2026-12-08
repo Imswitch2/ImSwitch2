@@ -100,6 +100,11 @@ def slow(obj, name, seconds):
     return lambda: setattr(obj, name, original)
 
 
+class _WaitTimeout(Exception):
+    """The driver's 'wait until done' timeout: the task is still running."""
+    error_code = -200560
+
+
 class FakeDaqTask:
     """A driver task with the timing of the real one.
 
@@ -107,7 +112,8 @@ class FakeDaqTask:
     waits for the buffer in flight is ``stopS`` of the rest of the scan).
     ``playS``: how long ``wait_until_done`` blocks before the waveform ends on
     its own (it returns at once when the task is stopped or closed -- the
-    driver aborts a wait on stop).
+    driver aborts a wait on stop). A wait with a shorter timeout raises the
+    driver's -200560 when it passes with the waveform still playing.
     """
 
     def __init__(self, name='task', *, stopS=0.0, closeS=0.0, playS=3600.0,
@@ -128,6 +134,10 @@ class FakeDaqTask:
 
     def wait_until_done(self, timeout=None):
         self.calls.append(('wait_until_done', timeout))
+        if timeout is not None and 0 <= timeout < self.playS:
+            if not self._ended.wait(timeout):
+                raise _WaitTimeout()
+            return
         self._ended.wait(self.playS)
 
     def stop(self):
