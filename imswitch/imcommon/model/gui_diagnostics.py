@@ -18,14 +18,25 @@ Enable the watchdog with ``IMSWITCH_GUI_STALL_SECONDS=2`` in the environment or
 ``imswitch --gui-stall-seconds 2``; dumps land in
 ``<ImSwitch user folder>/logs/gui_stall.log`` and each stall also logs a
 WARNING line to the normal log.
+
+On 64-bit Windows the armed watchdog also captures the *native* stacks of
+every thread once a stall has lasted ``IMSWITCH_GUI_STALL_NATIVE_SECONDS``
+(2 s by default; 0 turns it off): which DLL each thread is in and who holds
+the loader lock -- what a Python stack cannot show when the GUI sits in a
+driver or in the start of a thread. The capture runs in a separate process
+(:mod:`.native_stacks`), at most once every 5 minutes and 10 times per
+session, and stops when ``logs/native_stalls`` holds 300 MB; it writes a
+``.txt`` report, its ``.json`` and a small ``.dmp`` there.
 """
 import contextlib
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
 import traceback
+import json
 from datetime import datetime
 
 from qtpy import QtCore
@@ -34,6 +45,14 @@ _logger = logging.getLogger('imswitch.gui_diagnostics')
 
 ENV_STALL_SECONDS = 'IMSWITCH_GUI_STALL_SECONDS'
 STALL_LOG_NAME = 'gui_stall.log'
+ENV_NATIVE_SECONDS = 'IMSWITCH_GUI_STALL_NATIVE_SECONDS'
+NATIVE_FOLDER_NAME = 'native_stalls'
+NATIVE_AFTER_S = 2.0
+NATIVE_MIN_INTERVAL_S = 300.0
+NATIVE_MAX_COUNT = 10
+NATIVE_MAX_BYTES = 300 * 1024 * 1024
+_NATIVE_STACKS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                     'native_stacks.py')
 
 #: Steps shorter than this are logged at DEBUG, not INFO: the INFO log of a
 #: sequence that went well stays short, and the one that did not shows every
@@ -80,6 +99,20 @@ def stallThresholdFromEnvironment(environ=None):
     return value if value > 0 else None
 
 
+def nativeAfterFromEnvironment(environ=None):
+    """Seconds of stall after which native stacks are captured
+    (``IMSWITCH_GUI_STALL_NATIVE_SECONDS``, default 2); None when it is 0 or
+    not a number."""
+    raw = (environ if environ is not None else os.environ).get(ENV_NATIVE_SECONDS)
+    if raw is None or raw == '':
+        return NATIVE_AFTER_S
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def _formatStack(frame):
     return ''.join(traceback.format_stack(frame))
 
@@ -91,7 +124,8 @@ class GuiStallWatchdog:
     :meth:`start`.  ``dumpPath`` is appended to, never truncated.
     """
 
-    def __init__(self, thresholdS, dumpPath, *, heartbeatMs=None, pollS=None):
+    def __init__(self, thresholdS, dumpPath, *, heartbeatMs=None, pollS=None,
+                 nativeAfterS='environment', nativeFolder=None, launcher=None):
         self.thresholdS = float(thresholdS)
         if self.thresholdS <= 0:
             raise ValueError('The stall threshold must be positive.')
@@ -108,6 +142,21 @@ class GuiStallWatchdog:
         #: Stall durations seen so far (seconds), for tests and diagnostics.
         self.stalls = []
         self.dumpCount = 0
+        # Native capture (64-bit Windows): after how long a stall, where,
+        # how (the helper process is started by ``launcher``), and when last.
+        self.nativeAfterS = (nativeAfterFromEnvironment() if nativeAfterS == 'environment'
+                             else nativeAfterS)
+        self.nativeFolder = nativeFolder or os.path.join(
+            os.path.dirname(os.path.abspath(dumpPath)), NATIVE_FOLDER_NAME)
+        self.nativeSupported = sys.platform == 'win32' and sys.maxsize > 2 ** 32
+        self.nativeMinIntervalS = NATIVE_MIN_INTERVAL_S
+        self.nativeMaxCount = NATIVE_MAX_COUNT
+        self.nativeMaxBytes = NATIVE_MAX_BYTES
+        self._launch = launcher or _launchDetached
+        self._lastNative = None
+        #: The native captures started (their commands), for tests.
+        self.nativeCaptures = []
+        self._mainNativeId = threading.get_native_id()
 
     def _beat(self):
         self._lastBeat = time.monotonic()
@@ -137,6 +186,7 @@ class GuiStallWatchdog:
     def _watch(self):
         stallStart = None
         nextDump = None
+        nativeTried = False
         while not self._stop.wait(self._pollS):
             now = time.monotonic()
             idle = now - self._lastBeat
@@ -144,9 +194,14 @@ class GuiStallWatchdog:
                 if stallStart is None:
                     stallStart = self._lastBeat
                     nextDump = now
+                    nativeTried = False
                 if now >= nextDump:
                     self._dump(now - stallStart)
                     nextDump = now + self.thresholdS
+                if (not nativeTried and self.nativeAfterS is not None
+                        and now - stallStart >= self.nativeAfterS):
+                    nativeTried = True
+                    self._captureNative(now - stallStart)
             elif stallStart is not None:
                 duration = now - stallStart
                 self.stalls.append(duration)
@@ -176,6 +231,57 @@ class GuiStallWatchdog:
                         self.dumpPath)
         self._write(''.join(parts))
 
+    def _nativeBytes(self):
+        total = 0
+        try:
+            for entry in os.scandir(self.nativeFolder):
+                if entry.is_file():
+                    total += entry.stat().st_size
+        except OSError:
+            pass
+        return total
+
+    def _captureNative(self, stalledS):
+        """Start the helper process that captures the native stacks of this
+        process (64-bit Windows; rate- and size-limited). Never raises and
+        never waits for it."""
+        try:
+            if not self.nativeSupported:
+                return None
+            now = time.monotonic()
+            if len(self.nativeCaptures) >= self.nativeMaxCount:
+                return None
+            if (self._lastNative is not None
+                    and now - self._lastNative < self.nativeMinIntervalS):
+                return None
+            if self._nativeBytes() >= self.nativeMaxBytes:
+                return None
+            self._lastNative = now
+            os.makedirs(self.nativeFolder, exist_ok=True)
+            names = {}
+            for thread in threading.enumerate():
+                nativeId = getattr(thread, 'native_id', None)
+                if nativeId is not None:
+                    names[str(nativeId)] = thread.name
+            names[str(self._mainNativeId)] = 'MainThread (GUI)'
+            namesPath = os.path.join(
+                self.nativeFolder,
+                f'threads-{datetime.now().strftime("%Y%m%d-%H%M%S")}-{os.getpid()}.json')
+            with open(namesPath, 'w', encoding='utf-8') as handle:
+                json.dump(names, handle)
+            command = [sys.executable, '-I', _NATIVE_STACKS_SCRIPT, 'capture',
+                       str(os.getpid()), self.nativeFolder, namesPath, f'{stalledS:.1f}']
+            self._launch(command)
+            self.nativeCaptures.append(command)
+            _logger.warning('GUI stalled %.1f s: capturing the native stacks of every '
+                            'thread to %s (%d of at most %d this session)', stalledS,
+                            self.nativeFolder, len(self.nativeCaptures),
+                            self.nativeMaxCount)
+            return command
+        except Exception:
+            _logger.error('Could not start the native stack capture', exc_info=True)
+            return None
+
     def _write(self, text):
         try:
             os.makedirs(os.path.dirname(self.dumpPath), exist_ok=True)
@@ -184,6 +290,16 @@ class GuiStallWatchdog:
         except OSError:
             _logger.error('Could not write the GUI stall dump to %s', self.dumpPath,
                           exc_info=True)
+
+
+def _launchDetached(command):
+    """Start the capture helper without a window, without waiting for it and
+    without symbol-server settings (no network waits in it)."""
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in ('_NT_SYMBOL_PATH', '_NT_ALT_SYMBOL_PATH')}
+    subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, env=environment,
+                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
 def startGuiStallWatchdog(thresholdS, logFolder):
