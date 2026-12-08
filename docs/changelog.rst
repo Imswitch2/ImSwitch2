@@ -159,6 +159,9 @@ Unreleased
 
 **Fixes**
 
+- **Live Recon: a failed save no longer deletes the previous recording.** The raw frames are written to a temporary file beside the chosen one, which replaces it only once the write has finished; a failed write leaves the earlier file as it was and removes the temporary one.
+- **Live Recon asks before replacing a reconstruction.** The save dialog's overwrite question covers only the HDF5 file it names; when the ``_recon`` file next to it (or the ``.h5`` added to a name typed without it) already exists, ImSwitch now names those files and replaces them only if you agree, otherwise nothing is saved.
+
 - **The NI-DAQ can no longer stay "busy" until ImSwitch is restarted.**  A
   task that failed to close (after a failed scan, a Stop, or a stage/Z move)
   kept the DAQ busy for good: nothing retried the close, and Stop had no run
