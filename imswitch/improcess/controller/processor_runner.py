@@ -31,6 +31,7 @@ import time
 from qtpy import QtCore
 
 from imswitch.imcommon.model import CancelToken, OperationCancelled, interruptThread
+from imswitch.improcess.controller.thread_release import afterThreadEnded, threadEnded
 from imswitch.improcess.processors.execution import RunOutcome, execute_run
 
 #: Seconds after cancellation was requested before the thread is interrupted.
@@ -189,11 +190,20 @@ class ProcessorRunner(QtCore.QObject):
 
     def _onThreadFinished(self) -> None:
         thread = self.sender()
-        for entry in list(_ORPHANED):
-            if entry[0] is thread:
-                _ORPHANED.remove(entry)
-                entry[1].deleteLater()
-                thread.deleteLater()
+        entries = [entry for entry in _ORPHANED if entry[0] is thread]
+        if not entries:
+            return
+
+        def release():
+            for entry in entries:
+                if entry in _ORPHANED:
+                    _ORPHANED.remove(entry)
+                    entry[1].deleteLater()
+                    thread.deleteLater()
+
+        # ``finished`` is emitted at the start of the thread's finish phase;
+        # the references go only once that phase has ended.
+        afterThreadEnded(thread, release)
 
     # -- stopping ----------------------------------------------------------------
 
@@ -239,11 +249,11 @@ class ProcessorRunner(QtCore.QObject):
         thread.quit()
         deadline = time.monotonic() + wait_ms / 1000
         escalateAt = time.monotonic() + min(self._escalateAfterS, wait_ms / 2000)
-        while thread.isRunning() and time.monotonic() < deadline:
+        while not threadEnded(thread) and time.monotonic() < deadline:
             if not self._cooperativeOnly and time.monotonic() >= escalateAt:
                 worker.interrupt()
             thread.wait(50)
-        finished = not thread.isRunning()
+        finished = threadEnded(thread)
         if finished:
             self._thread = self._worker = self._token = None
             worker.deleteLater()
