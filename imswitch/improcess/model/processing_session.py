@@ -349,12 +349,17 @@ class ProcessingSession:
         """Compatibility wrapper for :meth:`reconcile_all`."""
         self.reconcile_all()
 
-    def reconcile_all(self) -> None:
+    def reconcile_all(self, *, save_manifest: bool = True, progress=None) -> None:
         """Reconcile the complete lightweight catalog with disk.
 
         This remains the correctness fallback used on Session open/manual refresh.
         Incremental watcher updates use :meth:`reconcile_path`, but both paths feed
         the same discovery and result-association logic.
+
+        ``save_manifest=False`` leaves the manifest on disk untouched, for a
+        candidate Session that is not opened yet. ``progress(done, total)`` is
+        called before each raw source and once at the end; an exception it
+        raises stops discovery and leaves this object half reconciled.
         """
         payload = self._read_manifest_payload()
         remembered_favorites = self._favorite_ids_from_payload(payload)
@@ -383,7 +388,7 @@ class ProcessingSession:
         candidates = list(self._candidate_raw_sources())
         self._raw_snapshot = None
         snapshot = self._try_capture_raw_snapshot(candidates)
-        self.datasets = self._discover_raw_datasets(candidates)
+        self.datasets = self._discover_raw_datasets(candidates, progress=progress)
         candidate_set = set(candidates)
         self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
                                       if path in candidate_set}
@@ -404,7 +409,8 @@ class ProcessingSession:
             dataset for dataset in remembered_deleted if dataset.id not in discovered_ids
         )
         self._discover_saved_reconstructions()
-        self.save_manifest()
+        if save_manifest:
+            self.save_manifest()
         self._transient_raw_families.clear()
         self._raw_snapshot = self._try_complete_raw_snapshot(snapshot)
 
@@ -721,14 +727,17 @@ class ProcessingSession:
                 pass
 
     def _discover_raw_datasets(
-        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False
+        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False,
+        progress=None,
     ) -> list[SessionDataset] | tuple[list[SessionDataset], set[tuple]]:
         datasets: list[SessionDataset] = []
         seen_logical: set[str] = set()
         failed_families: set[tuple] = set()
         candidates = list(self._candidate_raw_sources() if candidates is None else candidates)
 
-        for path in candidates:
+        for done, path in enumerate(candidates):
+            if progress is not None:
+                progress(done, len(candidates))
             family = acquisition_family(path)
             if path.name in {"tiles.json", "timelapse.json"}:
                 dataset = self._folder_dataset(path)
@@ -845,6 +854,9 @@ class ProcessingSession:
                     ))
             finally:
                 _close_source(container)
+
+        if progress is not None:
+            progress(len(candidates), len(candidates))
 
         # An ImControl multi-file TIFF can appear as an otherwise readable
         # generic single-series scan before its final OME lapse annotations.

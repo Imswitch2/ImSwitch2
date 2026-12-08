@@ -359,6 +359,9 @@ ResultProcessorController (one per runtime-loaded processor)
 owns the **Session Monitor**: it discovers logical acquisitions, including
 multi-timepoint recordings, and admits *new* acquisitions to Auto according
 to the operator's current monitoring policy. It does not reconstruct them.
+Opening a Session from the panel (`openSessionAsync`) builds and reconciles the
+candidate on a worker thread and switches on the GUI thread; `openSession` is
+the synchronous form for scripts and tests.
 
 [`ProcessingQueueController`](controller/ProcessingQueueController.py) owns the
 shared serial execution lane for Session manual/Auto jobs and Quick Load jobs.

@@ -603,6 +603,7 @@ Unreleased
   the positioner's reference prompt and the setup choice stay dialogs.  Every
   message is still logged as before.  See :doc:`gui` (*The empty viewer*).
 
+- **Opening a Session no longer freezes the window.** *Start session…* and the Session settings scan the folder on a worker thread, with a progress bar in the Session panel (busy while the folder is listed, then *N / M* sources) and a *Cancel* button; the Session open so far stays active and usable until the new one is ready, and a target that fails to open leaves it in place as before. A second open while one is scanning is refused with a notice; closing ImProcess cancels the scan at the next source. The new Session's ``session.improcess.json`` is first written when it becomes the Session, so a switch you cancel at the close prompt leaves the target's manifest untouched. Discovery also opens each raw HDF5/TIFF/Zarr source once instead of three times (600 small HDF5 files: about 2.2 s to 1.7 s on a local disk; fewer round trips on a network share). *Rescan folder* still runs on the GUI thread. ``ProcessingSessionController.openSession`` stays synchronous for scripts and tests; ``openSessionAsync`` is the background form.
 - **SNOUTY takes camera pixel, scan step, cycles and planes from the input when a workflow does not
   write them.**  A ``snouty`` or ``snouty-projections`` step that left out
   ``c_px``, ``dy``, ``cycles`` or ``planes_in_cycle`` used the plugin
