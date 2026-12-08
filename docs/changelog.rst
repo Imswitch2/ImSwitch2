@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
 - ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.
 - Drawn annotations follow the mouse throughout a drag, preserving the chosen size and direction.
 - **Point scans no longer freeze the window while the detectors read.** An APD or PMT read its samples from the NI-DAQ as a Python list, one object per sample, and made an array of it again -- about a quarter of a second per million samples during which nothing else in ImSwitch could run, for each detector. With three detectors in a scan the window stalled for seconds at a time (native stacks from a rig: two scan workers converting samples while the GUI thread waited). The samples are now read straight into an array inside the driver call. Not yet tried on a rig.

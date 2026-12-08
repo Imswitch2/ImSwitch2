@@ -238,7 +238,15 @@ def test_model_is_drawn_into_the_shapes_layer(synced):
     viewer.dims.set_current_step(0, 3)
     assert "line" in list(layer.shape_type)
     details = viewer.layers[DETAILS_LAYER_NAME]
-    assert len(details.data) == 1  # the arrowhead (the bar label is off)
+    assert list(details.shape_type) == ["line", "polygon"]
+    shaft, head = details.data
+    tail, tip = annotations.items[1].points
+    np.testing.assert_allclose(shaft[0], tail)
+    np.testing.assert_allclose(shaft[1], head[1:].mean(axis=0))
+    np.testing.assert_allclose(head[0], tip)
+    arrow_index = list(layer.features["annotation_id"]).index(annotations.items[1].id)
+    assert layer.edge_color[arrow_index, 3] == 0
+    np.testing.assert_allclose(layer.data[arrow_index], [tail, tip])
 
 
 def test_drawing_in_napari_adds_to_the_model(synced):
