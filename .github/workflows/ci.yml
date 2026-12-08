@@ -37,6 +37,9 @@ jobs:
     # were in neither the old list nor the split, so their tests -- the API
     # layer, the framework wrappers and the whole scripting module -- had never
     # run in CI at all.
+    # The `slm` lane deliberately overlaps the unit/core lanes: it checks the
+    # same ImSwitch integration with the released optional SLMCore package.
+    # Keep unit/core free of SLMCore to catch accidental hard dependencies.
     # Still excluded from every lane (run in the manual `imswitch-test` workflow,
     # which has a real display via xvfb): imswitch/imcontrol/_test/ui (napari GUI
     # tests) — a dedicated `ui` lane with a proven offscreen/xvfb strategy is the
@@ -65,6 +68,16 @@ jobs:
               imswitch/imcommon/_test
               imswitch/imscripting/_test
             extra: ""
+          - lane: slm
+            # All SLM-specific unit files (including migration and Setup Modes),
+            # plus the shared panel lifecycle and scripting API discovery tests.
+            # The overlap with unit/core is intentional; the glob also picks up
+            # future SLM-specific files following the same naming convention.
+            paths: >-
+              imswitch/imcontrol/_test/unit/test_*slm*.py
+              imswitch/imcontrol/_test/unit/test_runtime_panels.py
+              imswitch/imscripting/_test/test_scripting_api_docs.py
+            extra: "-rs"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -81,6 +94,33 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -e ".[test]"
+      - name: Install released SLMCore (SLM lane only)
+        if: matrix.lane == 'slm'
+        # Match the hardware extra in setup.cfg, without pulling in unrelated
+        # vendor libraries. Require a published wheel, not an editable checkout.
+        run: |
+          python -m pip install --only-binary=slmcore-microscopy "slmcore-microscopy[qt]==0.2.0"
+          python -m pip check
+      - name: Verify SLMCore integration dependency
+        if: matrix.lane == 'slm'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLBACKEND: Agg
+        # Some tests use importorskip so they can also run in the base lanes.
+        # Fail explicitly here if the release or required public imports are
+        # broken instead of letting those integration tests silently skip.
+        run: |
+          python - <<'PYCODE'
+          from importlib.metadata import version
+          import slmcore
+          from slmcore import SLMDefinition, SLMSectionAddress, SLMStartupPreferences, SLMWorkspace
+          from slmcore.host import SLMDeviceProvider, SLMHostServices, create_image_measurement
+          from slmcore.qt import (DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS,
+                                  SLMPanel, SLMControlMode, SLMControlModeSelector,
+                                  SLMQtSessionFactory, SLMQtSessionGroup, SLMWorkspaceCoordinator)
+          print(f"SLMCore {version('slmcore-microscopy')}: {slmcore.__file__}")
+          assert version('slmcore-microscopy') == '0.2.0'
+          PYCODE
       - name: Run no-hardware test lane
         env:
           QT_QPA_PLATFORM: offscreen

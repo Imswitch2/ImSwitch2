@@ -119,5 +119,9 @@ python -c "import slmcore; print(slmcore.__version__, slmcore.__file__)"
 
 Use a clean Python environment for release validation to rule out an editable
 SLMCore checkout shadowing the wheel. The dedicated alignment workflows and
-full upstream Qt regression suite are separate follow-up work. CI configuration
-is unchanged by this integration; these checks can be run manually.
+full upstream Qt regression suite are separate follow-up work. The dedicated
+`slm` lane in the existing CI matrix tests the released wheel and mock-based
+integration, without installing other hardware extras. See
+[No-Hardware Validation](no-hardware-validation.rst) for the exact lane
+command, required public import checks and how to reproduce it locally.
+CI does not replace the microscope acceptance checks above.
