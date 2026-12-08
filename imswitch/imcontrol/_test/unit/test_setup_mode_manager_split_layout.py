@@ -47,7 +47,7 @@ def test_manager_uses_resizable_inspector_and_inline_edit_actions(qtbot, monkeyp
         assert controls["groupLabel"].text() == "Mode"
         assert controls["requirementsLabel"].text() == "Imaging path: ML"
         assert controls["requirementsLabel"].y() > controls["groupLabel"].y()
-        assert controls["controlsTable"].header().sectionSize(3) <= 24
+        assert controls["controlsTable"].isColumnHidden(3)
 
         # Editing uses the same header action row; the remove column has no
         # raised grey button and is narrower than a normal table control.
@@ -67,6 +67,7 @@ def test_manager_uses_resizable_inspector_and_inline_edit_actions(qtbot, monkeyp
         assert isinstance(remove, QtWidgets.QToolButton)
         assert remove.width() == 18
         assert "background: transparent" in remove.styleSheet()
+        assert not table.isColumnHidden(3)
         assert table.columnWidth(3) <= 24
 
         widget._discardManagerDraft()
