@@ -149,6 +149,12 @@ class Rig:
         self.moves.append(float(dz))
         self.z += float(dz)
 
+    def startMoveWorker(self):
+        """The Z-command thread ``__init__`` creates (without it, as in most
+        tests, moves run inline). The caller closes it."""
+        self.ctrl._moveWorker = flc_module._FocusMoveWorker()
+        return self.ctrl._moveWorker
+
     # -- frames ----------------------------------------------------------
     def spotRow(self):
         return self.row0 + self.pxPerUm * (self.z - self.zFocus)

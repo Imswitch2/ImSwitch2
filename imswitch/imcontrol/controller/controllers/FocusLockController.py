@@ -1,9 +1,11 @@
 import dataclasses
+import functools
 import threading
 import time
 import sip
 
 import numpy as np
+from collections import deque
 from time import perf_counter
 from typing import Optional
 import scipy.ndimage as ndi
@@ -53,6 +55,92 @@ _SAFETY_STEP_UM = 3.0
 _REASON_LOG_INTERVAL_S = 2.0
 #: Serialises the lazy creation of the cross-thread resume synchroniser.
 _SYNC_CREATE_LOCK = threading.Lock()
+
+# Longest wait for a Z command already on its way where a caller needs the
+# axis quiet (pause, unlock, a scan starting, the end of a relock). Longer
+# than a serial timeout (about 3 s), so a command that times out is waited out.
+_MOVE_FLUSH_TIMEOUT_S = 5.0
+# Corrections the actuator may fail in a row (each one holds and retries)
+# before the lock is given up as lost.
+_MAX_MOVE_FAILURES = 3
+
+
+class _FocusMoveWorker:
+    """Runs the focus lock's Z commands in order on one thread of its own.
+
+    A serial piezo can take seconds to answer (or to time out); sent from
+    the controller's timer that froze the whole window. The thread lives as
+    long as the controller. It touches no Qt object: the controller polls
+    the results from its timer.
+    """
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._queue = deque()
+        self._results = []
+        self._outstanding = 0          # queued or executing
+        self._closed = False
+        self._thread = threading.Thread(target=self._run, name='FocusLockMoves',
+                                        daemon=True)
+        self._thread.start()
+
+    def submit(self, call, tag) -> bool:
+        """Queue ``call``; returns at once. False after :meth:`close`."""
+        with self._cond:
+            if self._closed:
+                return False
+            self._queue.append((call, tag))
+            self._outstanding += 1
+            self._cond.notify_all()
+        return True
+
+    def poll(self):
+        """``(results, busy)`` in one step: the ``(tag, error, finishedAt)``
+        of every command finished since the last poll, and whether one is
+        still queued or executing."""
+        with self._cond:
+            results, self._results = self._results, []
+            return results, self._outstanding > 0
+
+    def busy(self) -> bool:
+        with self._cond:
+            return self._outstanding > 0
+
+    def waitIdle(self, timeoutS) -> bool:
+        with self._cond:
+            return self._cond.wait_for(lambda: self._outstanding == 0, timeoutS)
+
+    def close(self, timeoutS) -> bool:
+        """No command starts after this. Returns whether the thread ended
+        within ``timeoutS`` (a command already executing cannot be cut)."""
+        with self._cond:
+            self._closed = True
+            self._outstanding -= len(self._queue)
+            self._queue.clear()
+            self._cond.notify_all()
+        self._thread.join(timeoutS)
+        return not self._thread.is_alive()
+
+    def isRunning(self) -> bool:
+        return self._thread.is_alive()
+
+    def _run(self):
+        while True:
+            with self._cond:
+                while not self._queue and not self._closed:
+                    self._cond.wait()
+                if self._closed:
+                    return
+                call, tag = self._queue.popleft()
+            error = None
+            try:
+                call()
+            except Exception as e:      # reported to the controller, never fatal here
+                error = e
+            with self._cond:
+                self._results.append((tag, error, perf_counter()))
+                self._outstanding -= 1
+                self._cond.notify_all()
 
 
 class FocusLockController(ImConWidgetController):
@@ -117,6 +205,9 @@ class FocusLockController(ImConWidgetController):
         self._reacquireDone = threading.Event()
         self._reacquireDone.set()
         self._pendingMove = 0.0
+        self._moveWorker = None
+        self._moveDoneAt = None
+        self._moveFailures = 0
         self._flEngine = flq.FocusLockEngine()
         self._resumeSyncState()
         try:
@@ -229,6 +320,7 @@ class FocusLockController(ImConWidgetController):
 
         self._loadFocusPreferences()
         self._loadStoredLockSettings()
+        self._moveWorker = _FocusMoveWorker()
         self.timer = Timer()
         self.timer.timeout.connect(self.update)
         self.startTime = perf_counter()
@@ -306,6 +398,16 @@ class FocusLockController(ImConWidgetController):
                     timer.stop()
                 except Exception:
                     pass
+
+        # After this no Z command starts; one already executing is given a
+        # bounded time to return.
+        moveWorker = self.__dict__.get('_moveWorker')
+        if moveWorker is not None and not moveWorker.close(
+                _CLOSE_WAIT_TIMEOUT_MS / 1000.0):
+            self._logger.warning(
+                'A focus-lock Z command is still in flight after focus-lock '
+                'close; shutdown will complete when it returns.'
+            )
 
         processThread = self.__dict__.get(
             '_FocusLockController__processDataThread'
@@ -387,6 +489,7 @@ class FocusLockController(ImConWidgetController):
                 )
             )
             and self.__dict__.get('_focusAcqHandle') is None
+            and not self._threadIsRunning(self.__dict__.get('_moveWorker'))
         )
 
     @staticmethod
@@ -1354,6 +1457,14 @@ class FocusLockController(ImConWidgetController):
         self.aboutToLock = False
         self._lastPIUpdate = None
         self._endReacquire(notify=False)
+        # A correction already on its way to the actuator must land before
+        # the scan takes the axis, as it did when it was sent from here.
+        # Bounded for the same reason as the calibration wait below.
+        if not self.waitForFocusMoves():
+            self._logger.error(
+                'A focus-lock Z command did not finish before the scan '
+                'started; the two may briefly drive the axis together.'
+            )
         self._cancelCalibrationForScan()
         self._publishFocusLockState()
 
@@ -1777,12 +1888,39 @@ class FocusLockController(ImConWidgetController):
         e.g. for an XY move. Returns the state afterwards: ``'paused'``, or
         ``'unlocked'`` / ``'lost'`` / a scan state when there was no active
         lock to pause. Safe from any thread; waits at most 2 s for the
-        focus lock's thread. Follow with resumeFocusLock. """
+        focus lock's thread, then at most 5 s for a Z correction already on
+        its way to the actuator, so none arrives after this returns. Follow
+        with resumeFocusLock. """
         ran, state = self._runOnControllerThread(self._pauseNow)
         if not ran:
             self._logger.warning('Focus lock did not acknowledge pause within 2 s')
             return 'no-answer'
+        if not self.waitForFocusMoves():
+            self._logger.warning(
+                f'Focus lock paused, but a Z command already sent has not '
+                f'finished after {_MOVE_FLUSH_TIMEOUT_S:g} s; it may still arrive.')
         return state
+
+    def waitForFocusMoves(self, timeoutS: float = _MOVE_FLUSH_TIMEOUT_S) -> bool:
+        """Wait until no focus-lock Z command is queued or executing.
+
+        Corrections and relock steps are sent from a worker thread, so they
+        can still be on their way when the loop has already stopped issuing
+        them. Callers that need the axis quiet (pause, unlock, a scan
+        starting, the end of a relock) wait here, at most ``timeoutS``.
+        Returns whether the axis is quiet. Safe from any thread.
+        """
+        worker = self.__dict__.get('_moveWorker')
+        if worker is None:
+            return True           # moves ran inline: nothing can be pending
+        idle = worker.waitIdle(max(0.0, float(timeoutS)))
+        if idle and self._onControllerThread():
+            self._settleMoves()
+        return idle
+
+    def _moveBusy(self) -> bool:
+        worker = self.__dict__.get('_moveWorker')
+        return worker is not None and worker.busy()
 
     def _beginResume(self, settleS, timeoutS, token):
         """Controller thread: start a relock toward the kept setpoint."""
@@ -1856,7 +1994,7 @@ class FocusLockController(ImConWidgetController):
         deadline = perf_counter() + settleS + timeoutS + 2.0
         while True:
             if sync['done'].wait(0.02):
-                return sync['result'] or 'failed'
+                break
             if sync['cancel'].is_set() or perf_counter() > deadline:
                 why = 'cancelled' if sync['cancel'].is_set() else 'no answer in time'
                 with sync['lock']:
@@ -1866,7 +2004,15 @@ class FocusLockController(ImConWidgetController):
                         sync['reason'] = why
                         sync['done'].set()
                 self._invokeOnControllerThreadIfNeeded(lambda: self._abortRelock(why))
-                return sync['result'] or 'failed'
+                break
+        result = sync['result'] or 'failed'
+        # The last relock step, or the move back to the last good Z after a
+        # failed relock, may still be on its way: the caller acquires next.
+        if not self.waitForFocusMoves():
+            self._logger.warning(
+                f'Focus lock relock ended ({result}), but its last Z command '
+                f'has not finished after {_MOVE_FLUSH_TIMEOUT_S:g} s.')
+        return result
 
     @APIExport()
     def cancelFocusLockResume(self) -> None:
@@ -2425,6 +2571,12 @@ class FocusLockController(ImConWidgetController):
         self._endReacquire()
         if forget:
             self._publishRobustness()
+        # Unlocked means the axis is free for others (calibration, an actuator
+        # reset, tilt compensation): a correction already sent lands first.
+        if not self.waitForFocusMoves():
+            self._logger.warning(
+                f'Focus lock released, but a Z command already sent has not '
+                f'finished after {_MOVE_FLUSH_TIMEOUT_S:g} s; it may still arrive.')
 
     def toggleFocus(self):
         if (not self.focusCameraAcquisitionActive()
@@ -2497,6 +2649,11 @@ class FocusLockController(ImConWidgetController):
             return
         if not self._preferenceChangesAllowed():
             self._logger.warning('Unlock focus and finish other operations before calibration.')
+            return
+        if self._moveBusy():
+            # Calibration reads its start position and sweeps from there.
+            self._logger.warning('Focus calibration cannot start while a focus-lock '
+                                 'Z command is still finishing; try again.')
             return
         if self.__focusCalibThread.isRunning():
             self._logger.warning(
@@ -2571,6 +2728,10 @@ class FocusLockController(ImConWidgetController):
         if self.__dict__.get('_shutdownComplete', False):
             return
 
+        # Z commands run on their own thread. Take in what has finished, and
+        # issue nothing new while one is still on its way.
+        moveBusy = self._settleMoves()
+
         processThread = self.__dict__.get(
             '_FocusLockController__processDataThread'
         )
@@ -2585,7 +2746,8 @@ class FocusLockController(ImConWidgetController):
                 # Non-blocking (widget and automatic) relocks must also time
                 # out when the camera stops delivering estimates. Never pace
                 # a recovery move with a synthetic frame before the deadline.
-                if self.locked and not self._focusCalibrationActive and engine.relockOverdue(perf_counter()):
+                if (self.locked and not self._focusCalibrationActive and not moveBusy
+                        and engine.relockOverdue(perf_counter())):
                     self._relockTick(None, float('nan'))
                     self._publishRobustness()
             # No estimate has completed since the last tick — either the camera
@@ -2602,13 +2764,20 @@ class FocusLockController(ImConWidgetController):
 
         img, setPointSignal, timestamp = result[:3]
         features = result[3] if len(result) > 3 else None
+        # While a Z command is in flight, and for an estimate finished before
+        # the last one returned, the loop neither corrects nor steps a relock:
+        # that frame shows the spot before the move, and acting on it would
+        # correct the same error twice. The frame is still shown and plotted.
+        moveDoneAt = self.__dict__.get('_moveDoneAt')
+        awaitingMove = moveBusy or (
+            moveDoneAt is not None and timestamp is not None and timestamp < moveDoneAt)
         if setPointSignal is None or not np.isfinite(setPointSignal):
             # Invalid estimates still advance hold/relock, but never replace
             # the last finite signal or feed the PI, plot or tilt snapshot.
             self._lastTiltFocusMeasurement = None
             engine = self._lockEngine()
             engine.observe(features, float('nan'))
-            if not self._focusCalibrationActive and self.locked:
+            if not self._focusCalibrationActive and self.locked and not awaitingMove:
                 if engine.mode == flq.RELOCKING:
                     self._relockTick(features, float('nan'))
                 elif engine.mode != flq.PAUSED:
@@ -2629,6 +2798,8 @@ class FocusLockController(ImConWidgetController):
             mode = engine.mode
             if mode == flq.PAUSED:
                 pass            # an orchestrator is moving XY: measurement ignored
+            elif awaitingMove:
+                pass
             elif mode == flq.RELOCKING:
                 self._relockTick(features, setPointSignal)
             else:
@@ -2756,26 +2927,17 @@ class FocusLockController(ImConWidgetController):
             self._finishRelock(False, f'error: {error}', exc=True)
             return
         if decision.action == 'move':
-            try:
-                self.movePositioner(decision.stepUm)
-            except Exception as error:
-                # Leave Z wherever the failed command left it; report.
-                engine.abortRelock(f'move failed: {error}')
-                self._finishRelock(False, f'move failed: {error}', exc=True)
-                return
-            engine.noteRelockMove(decision.stepUm)
+            # The engine is told (noteRelockMove) when the step has been
+            # executed; no further step is planned before that.
+            self._submitMove(decision.stepUm, 'relock')
         elif decision.action == 'success':
             self._restartLoop(engine.setPoint)
             self._finishRelock(True, decision.reason)
         elif decision.action == 'fail':
             if decision.stepUm:
-                try:
-                    self.movePositioner(decision.stepUm)   # restore requested by the engine
-                    engine.noteRestored(decision.stepUm)
-                except Exception as error:
-                    engine._relockTraceMeta['restoreError'] = str(error)
-                    self._logger.error(f'Focus lock: could not restore '
-                                       f'Z after a failed relock: {error}')
+                # Restore requested by the engine. resumeFocusLock waits for
+                # it before it returns the failure to its caller.
+                self._submitMove(decision.stepUm, 'restore')
             self._finishRelock(False, decision.reason)
         self._publishFocusLockState()
 
@@ -2835,10 +2997,98 @@ class FocusLockController(ImConWidgetController):
             return
         move = self._pendingMove
         self._pendingMove = 0.0
-        self.movePositioner(move)
+        self._submitMove(move, 'correction')
+
+    # ------------------------------------------------------------------
+    # Z commands (off the GUI thread)
+    # ------------------------------------------------------------------
+
+    def _submitMove(self, stepUm, kind):
+        """Send one relative Z move without waiting for the actuator.
+
+        ``kind`` is ``'correction'``, ``'relock'`` or ``'restore'``. The moves
+        are relative increments, so each one is executed, in order, and none
+        is merged or dropped. No backlog can build up all the same: ``update``
+        issues nothing while a move is in flight, so at most one is pending.
+        The outcome arrives in :meth:`_moveFinished` on the controller thread.
+        """
+        if self.__dict__.get('_shutdownComplete', False):
+            return
+        tag = (kind, float(stepUm))
+        worker = self.__dict__.get('_moveWorker')
+        if worker is not None:
+            worker.submit(functools.partial(self.movePositioner, stepUm), tag)
+            return
+        # A controller built without __init__ (test doubles) has no worker:
+        # the move runs here, with the same outcome handling.
+        error = None
+        try:
+            self.movePositioner(stepUm)
+        except Exception as e:
+            error = e
+        self._moveFinished(tag, error)
+
+    def _settleMoves(self) -> bool:
+        """Controller thread: act on the Z commands finished since the last
+        call. Returns whether one is still queued or executing."""
+        worker = self.__dict__.get('_moveWorker')
+        if worker is None:
+            return False
+        results, busy = worker.poll()
+        for tag, error, finishedAt in results:
+            self._moveDoneAt = finishedAt
+            self._moveFinished(tag, error)
+        return busy
+
+    def _correcting(self) -> bool:
         engine = self.__dict__.get('_flEngine')
-        if engine is not None:
-            engine.noteApplied(move)
+        return bool(self.locked and engine is not None and engine.mode == flq.LOCKED
+                    and engine.supervisor.state == flq.LOCKED)
+
+    def _moveFinished(self, tag, error):
+        """One Z command has been executed (``error`` None) or has failed."""
+        kind, stepUm = tag
+        engine = self._lockEngine()
+        if error is None:
+            self._moveFailures = 0
+            if kind == 'relock':
+                engine.noteRelockMove(stepUm)
+            elif kind == 'restore':
+                engine.noteRestored(stepUm)
+            elif self._correcting():
+                engine.noteApplied(stepUm)
+            return
+        if kind == 'restore':
+            engine._relockTraceMeta['restoreError'] = str(error)
+            self._logger.error(f'Focus lock: could not restore '
+                               f'Z after a failed relock: {error}')
+            return
+        if kind == 'relock' and engine.mode == flq.RELOCKING:
+            # Leave Z wherever the failed command left it; report.
+            engine.abortRelock(f'move failed: {error}')
+            self._finishRelock(False, f'move failed: {error}', exc=True)
+            return
+        failures = self.__dict__.get('_moveFailures', 0) + 1
+        self._moveFailures = failures
+        if not self._correcting():
+            # The lock was paused, released or lost while the command was on
+            # its way: nothing to hold, but the failure is not silent.
+            self._logger.warning(f'Focus lock: a Z move of {stepUm:+.3f} µm failed: {error}')
+            return
+        if failures >= _MAX_MOVE_FAILURES:
+            self._enterLost(f'the focus actuator failed {failures} corrections '
+                            f'in a row: {error}')
+            return
+        # Whether the actuator moved is unknown. Hold like any other doubt:
+        # Z frozen, setpoint kept, a fresh loop once frames are trusted again.
+        now = perf_counter()
+        engine.holdFor(now, 'actuator')
+        self._lastPIUpdate = None
+        self._clearPendingCorrection()
+        self._lastReasonLog = (('actuator',), now)
+        self._logger.warning(f'Focus lock: a Z correction of {stepUm:+.3f} µm failed '
+                             f'({error}); holding Z, setpoint kept.')
+        self._publishFocusLockState()
 
     def _clearPendingCorrection(self):
         """Drop any carried-forward correction.
@@ -3045,6 +3295,7 @@ class FocusLockController(ImConWidgetController):
         if (self.focusLockState() not in (STATE_UNLOCKED, STATE_LOST)
                 or self.__dict__.get('_scanSuspendDepth', 0)
                 or self._actuatorScanActive()
+                or self._moveBusy()
                 or self.__dict__.get('_focusCalibrationActive', False)
                 or bool(getattr(self.__focusCalibThread, 'isRunning', lambda: False)())
                 or getattr(self._commChannel, '_tilingActive', False)):

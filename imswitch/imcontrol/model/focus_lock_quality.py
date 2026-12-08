@@ -1008,14 +1008,17 @@ class FocusLockEngine:
             features, self.setPoint - features.centroid)
 
     def holdForSafety(self, now, stepUm):
-        reason = 'safety: step %.3f µm' % stepUm
+        self.holdFor(now, 'safety')
+        return 'safety: step %.3f µm' % stepUm
+
+    def holdFor(self, now, reason):
+        """Hold for a cause that is not a frame (``reason`` names it)."""
         if self.supervisor.state == LOCKED:
-            self.supervisor.enterHolding(now, ('safety',))
+            self.supervisor.enterHolding(now, (reason,))
         else:
             self.supervisor.goodCount = 0
-            self.supervisor.lastReasons = ('safety',)
+            self.supervisor.lastReasons = (reason,)
         self.mode = HOLDING
-        return reason
 
     def noteApplied(self, moveUm: float):
         self.lastAppliedUm += float(moveUm)

@@ -804,7 +804,9 @@ api.imcontrol
       e.g. for an XY move. Returns the state afterwards: ``'paused'``, or
       ``'unlocked'`` / ``'lost'`` / a scan state when there was no active
       lock to pause. Safe from any thread; waits at most 2 s for the
-      focus lock's thread. Follow with resumeFocusLock.
+      focus lock's thread, then at most 5 s for a Z correction already on
+      its way to the actuator, so none arrives after this returns. Follow
+      with resumeFocusLock.
 
       Needs *FocusLock* in ``availableWidgets``.
 
