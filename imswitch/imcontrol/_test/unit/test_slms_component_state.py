@@ -6,6 +6,7 @@ import pytest
 
 pytest.importorskip("slmcore.qt")
 from slmcore.qt import SLMControlMode
+from imswitch.imcommon.framework import SignalInterface
 from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
 from imswitch.imcontrol.controller.controllers.SLMsController import SLMsController
 
@@ -22,6 +23,8 @@ def rig(tmp_path):
     session.load_config.return_value = True
     session.activate_compiled_config.return_value = True
     controller = SLMsController.__new__(SLMsController)
+    # Initialize the QObject, but not the hardware/session constructor.
+    SignalInterface.__init__(controller)
     controller._slm_display_names = {"left": "Left"}
     controller._slm_qt_sessions = {"left": session}
     bridge = SimpleNamespace(control_mode=SLMControlMode.EDITOR,

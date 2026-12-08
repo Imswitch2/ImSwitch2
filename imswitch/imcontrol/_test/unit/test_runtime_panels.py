@@ -838,7 +838,7 @@ def slmApp(imcontrolApp, monkeypatch, tmp_path):
     return app, slm, address
 
 
-def test_slm_manager_fixed_follow_round_trip(slmApp, monkeypatch, qtbot):
+def test_slm_manager_fixed_follow_round_trip(slmApp, monkeypatch):
     """Capture, edit through the actual editor/Manager, persist, reload, apply."""
     from qtpy import QtWidgets
 
@@ -870,25 +870,44 @@ def test_slm_manager_fixed_follow_round_trip(slmApp, monkeypatch, qtbot):
                 .get('focalLengths', {}).get(address.section_key))
 
     def edit(kind, focal=None):
-        row = next(row for row in backend.getSetupModePresetControls('Focal', includeInactive=True)
-                   if row['itemId'] == item)
-        assert row['value'] == saved_binding()
-        editor, getter = widget._managerValueEditor(row)
-        qtbot.addWidget(editor)
-        source, reference = editor.findChildren(QtWidgets.QComboBox)
-        source.setCurrentIndex(source.findData(kind))
-        if kind == 'fixed':
-            editor.findChild(QtWidgets.QDoubleSpinBox).setValue(focal)
-            assert getter() == {'kind': 'fixed', 'value': focal}
-        else:
-            reference.setCurrentIndex(reference.findData('configuration'))
-            assert getter() == {'kind': 'follow', 'reference': 'configuration'}
-        widget.sigManagerSaveDraft.emit('Focal', {
-            'name': 'Focal', 'description': '', 'shortcut': '', 'requires': {},
-            'includedComponents': ['SLMs'], 'selectedScopes': scope,
-            'itemValues': [{'componentName': 'SLMs', 'itemId': item, 'value': getter()}],
-            'expectedRevision': backend.getSetupModeRevision('Focal'),
-        })
+        def inspect(dialog):
+            assert widget.getSetupModeManagerSelectedName() == 'Focal'
+            widget._beginManagerEdit()
+            details = widget._setupModeManagerDetails['Focal']
+            row = next(row for row in details['controls'] if row['itemId'] == item)
+            assert row['value'] == saved_binding()
+            # Add the focal item to the new draft, as the Add settings menu
+            # would do. Reopening an existing preset already owns the item.
+            if 'SLMs' not in widget._managerDraft['selectedScopes']:
+                widget._managerDraft['selectedScopes']['SLMs'] = {
+                    'kind': 'items', 'items': [item],
+                }
+                widget._managerDraft['includedComponents'].append('SLMs')
+                widget._populateManagerControls(details['controls'])
+            table = widget._setupModeManagerWidgets['controlsTable']
+            assert table.rowCount() == 1
+            editor = table.cellWidget(0, 2)
+            assert editor is not None
+            source, reference = editor.findChildren(QtWidgets.QComboBox)
+            source.setCurrentIndex(source.findData(kind))
+            if kind == 'fixed':
+                editor.findChild(QtWidgets.QDoubleSpinBox).setValue(focal)
+            else:
+                reference.setCurrentIndex(reference.findData('configuration'))
+            _, getter = widget._managerDraftEditors[0]
+            expected = ({'kind': 'fixed', 'value': focal} if kind == 'fixed' else
+                        {'kind': 'follow', 'reference': 'configuration'})
+            assert getter() == expected
+            # Use the normal draft serialization, signal and save handler.
+            widget._saveManagerDraft()
+            assert widget._managerDraft is None
+            dialog.reject()
+
+        monkeypatch.setattr(widget, '_execDialog', inspect)
+        widget.showSetupModeManagerDialog(
+            manager._collectModeDetails(), groups=backend.listSetupModeGroups(),
+            selectedName='Focal',
+        )
 
     assert saved_binding() is None
     edit('fixed', 180.0)
