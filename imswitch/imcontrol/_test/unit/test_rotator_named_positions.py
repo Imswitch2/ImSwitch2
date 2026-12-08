@@ -524,8 +524,12 @@ def test_focused_readback_stays_name_only_during_resize(qtbot):
     for width, expected_rows in ((4 * widest + 3 * flow.spacing(), 1),
                                  (2 * widest + flow.spacing(), 2)):
         flow.setGeometry(QtCore.QRect(0, 0, width, flow.heightForWidth(width)))
-        assert len({flow.itemAt(i).geometry().y()
-                    for i in range(flow.count())}) == expected_rows
+        # Fixed-height buttons may be vertically centered within the same row
+        # at different y coordinates. A new flow row starts when x resets.
+        geometries = [flow.itemAt(i).geometry() for i in range(flow.count())]
+        row_count = 1 + sum(current.x() <= previous.x()
+                            for previous, current in zip(geometries, geometries[1:]))
+        assert row_count == expected_rows
     widget.setFullView(True)
     assert not row.readButton.isHidden() and not controls['Position'].isHidden()
     assert row.readbackPanel.layout().direction() == QtWidgets.QBoxLayout.TopToBottom

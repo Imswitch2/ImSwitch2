@@ -13,7 +13,11 @@ def _make_controller(widget, backend):
     controller._widget = widget
     controller._setupModeController = backend
     controller._logger = Mock()
+    # This lightweight fixture bypasses the controller constructor. Supply
+    # the state used by its real selection and preset-editing methods.
+    controller._setupInfo = None
     controller._activeModeNames = {}
+    controller._selectedModeNames = {}
     controller._activeModeName = None
     controller.refreshModes = Mock()
     controller._refreshModeManager = Mock()
