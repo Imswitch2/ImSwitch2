@@ -839,7 +839,7 @@ when an older setup file loads, with a log line asking for the edit.
     detector's, one set of files each, named
     ``<name>_<detector>_<HHMMSS>.h5`` with a common run id, exactly what a
     script's run of several detectors writes (see
-    :ref:`timetagger-what-is-saved`).
+    :ref:`What is saved where <timetagger-what-is-saved>`).
 
 .. image:: ./images/auto/LifetimeWidget.png
    :align: center
@@ -2329,7 +2329,7 @@ detector selected; the panel refuses to arm otherwise.
 .. _etsted-first-run:
 
 etSTED first run on the mock setup
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``mock/point_scanning/etsted_advanced_mock_setup.json`` (``python -m
 imswitch.demo etsted``) is an etSTED microscope without hardware, on a
@@ -2360,7 +2360,7 @@ by two arms:
    *Beads*, and save as ``cam_to_scan``: it finds the rotation and shift of
    the camera (about 30 beads pair up).  A transform fitted against the
    APD's live image instead ends in APD pixels and cannot drive a scan; see
-   *Which transform does a scan need?* under :ref:`transform-calibration`.
+   *Which transform does a scan need?* under :ref:`Transform Calibration panel <transform-calibration>`.
 #. **The cell.**  The confocal recording is also the overview the pipeline
    segments the cell from (smoothed until the filaments merge into the cell's
    area, thresholded, holes filled, beads dropped by size).
@@ -2777,7 +2777,7 @@ triggered cell only) → gates ``triggered`` (at least one row), ``rest``
 #. Have a calibration record in ``calibrations/`` that connects camera (row,
    column) and scan micrometres (``detector:<camera>`` ⇄ ``scanner:galvo``,
    one calibration, used from either side) -- made in the Transform
-   Calibration panel (:ref:`transform-calibration`). Put its id in step
+   Calibration panel (:ref:`Transform Calibration panel <transform-calibration>`). Put its id in step
    ``tf`` (the shipped id is ``cam_to_scan``). A box is mapped through the same transform by its
    four corners; the scan rectangle is their axis-aligned bounding box, so with
    a rotation or shear it is larger than the cell's own box, never smaller.
