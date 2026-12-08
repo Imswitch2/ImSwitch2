@@ -1129,3 +1129,108 @@ def test_monitor_zarr_snapshot_detects_nested_metadata_not_pixel_chunks(tmp_path
     assert source_stamp(store, paths) == first
     metadata.write_text('{"shape": [1, 2, 3]}')
     assert source_stamp(store, paths) != first
+
+
+# -- A manifest this version cannot use is set aside, never overwritten --------
+
+
+def _kept_manifests(results: Path) -> list[Path]:
+    return sorted(results.glob("session.improcess.json.*.unreadable"))
+
+
+def _session_with_a_favorite(tmp_path):
+    raw = tmp_path / "raw"
+    results = tmp_path / "results"
+    raw.mkdir()
+    _h5_image(raw / "scan.hdf5")
+    session = ProcessingSession(raw, results)
+    session.refresh()
+    session.set_favorite([session.datasets[0].id], True)
+    return raw, results, session
+
+
+def test_a_corrupt_manifest_is_kept_aside_before_a_fresh_one_is_written(tmp_path, caplog):
+    raw, results, session = _session_with_a_favorite(tmp_path)
+    damaged = session.manifest_path.read_text(encoding="utf-8")[:-40]
+    session.manifest_path.write_text(damaged, encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        reopened = ProcessingSession(raw, results)
+        reopened.refresh()
+
+    kept = _kept_manifests(results)
+    assert len(kept) == 1
+    assert kept[0].read_text(encoding="utf-8") == damaged
+    assert json.loads(reopened.manifest_path.read_text(encoding="utf-8"))["schema"] == reopened.schema
+    assert len(reopened.datasets) == 1          # the set-aside file is not a dataset or a result
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any(str(session.manifest_path) in text and kept[0].name in text for text in warnings)
+
+
+@pytest.mark.parametrize("schema", [ProcessingSession.schema + 1, "six", None])
+def test_a_manifest_of_an_unknown_or_newer_schema_is_kept_aside(tmp_path, caplog, schema):
+    raw, results, session = _session_with_a_favorite(tmp_path)
+    payload = json.loads(session.manifest_path.read_text(encoding="utf-8"))
+    if schema is None:
+        payload.pop("schema")
+    else:
+        payload["schema"] = schema
+    payload["from_a_later_version"] = {"kept": True}
+    foreign = json.dumps(payload)
+    session.manifest_path.write_text(foreign, encoding="utf-8")
+
+    with caplog.at_level("WARNING"):
+        reopened = ProcessingSession(raw, results)
+        reopened.refresh()
+
+    kept = _kept_manifests(results)
+    assert len(kept) == 1
+    assert kept[0].read_text(encoding="utf-8") == foreign
+    assert any(r.levelname == "WARNING" and kept[0].name in r.getMessage() for r in caplog.records)
+
+
+def test_a_non_object_manifest_is_kept_aside(tmp_path):
+    raw, results, session = _session_with_a_favorite(tmp_path)
+    session.manifest_path.write_text("[]", encoding="utf-8")
+
+    reopened = ProcessingSession(raw, results)
+    reopened.refresh()
+
+    assert [path.read_text(encoding="utf-8") for path in _kept_manifests(results)] == ["[]"]
+
+
+def test_a_readable_manifest_of_this_or_an_older_schema_is_used_in_place(tmp_path):
+    raw, results, session = _session_with_a_favorite(tmp_path)
+    payload = json.loads(session.manifest_path.read_text(encoding="utf-8"))
+    payload["schema"] = ProcessingSession.schema - 1
+    session.manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    reopened = ProcessingSession(raw, results)
+    reopened.refresh()
+    reopened.save_manifest()
+
+    assert _kept_manifests(results) == []
+    assert reopened.datasets[0].favorite is True
+
+
+def test_a_manifest_that_cannot_be_set_aside_is_not_written_over(tmp_path, monkeypatch, caplog):
+    import imswitch.improcess.model.processing_session as module
+
+    raw, results, session = _session_with_a_favorite(tmp_path)
+    session.manifest_path.write_text("{ not json", encoding="utf-8")
+    real_replace = module.os.replace
+
+    def replace(src, dst):
+        if str(dst).endswith(".unreadable"):
+            raise PermissionError("locked")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(module.os, "replace", replace)
+    with caplog.at_level("ERROR"):
+        reopened = ProcessingSession(raw, results)
+        reopened.refresh()
+
+    assert reopened.manifest_path.read_text(encoding="utf-8") == "{ not json"
+    assert _kept_manifests(results) == []
+    assert len(reopened.datasets) == 1          # the Session still works in memory
+    assert any(r.levelname == "ERROR" and "left untouched" in r.getMessage() for r in caplog.records)
