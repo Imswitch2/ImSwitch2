@@ -117,6 +117,8 @@ class _SaveJob:
     rawRun: Optional[_LiveRun]
     reconPath: Optional[Path]
     result: Any
+    #: The user agreed to replace the reconstruction files that already exist.
+    reconOverwrite: bool = False
 
 
 def _safeFileName(text: str) -> str:
@@ -1107,8 +1109,9 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         with the same attribute block a recording of the scan would carry),
         at the path chosen; the reconstruction is saved next to it with a
         ``_recon`` suffix in the first format the result supports (OME-TIFF
-        when it does). Writing runs on a worker thread; the status line
-        reports the outcome.
+        when it does). Files that already exist, other than the one the save
+        dialog itself asked about, are replaced only after the user agrees.
+        Writing runs on a worker thread; the status line reports the outcome.
         """
         if self._run is not None:
             self._widget.setStatusText('Wait for the run to finish before saving')
@@ -1127,11 +1130,22 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         if not rawPath.lower().endswith(('.h5', '.hdf5')):
             rawPath += '.h5'
         stem = os.path.splitext(rawPath)[0]
+        reconPath = Path(f'{stem}_recon') if result is not None else None
+        # The save dialog asked about the path it returned and nothing else:
+        # every other file this save would replace needs its own yes.
+        rawTargets = [rawPath] if stack is not None else []
+        reconTargets = self._resultFiles(result, reconPath) if result is not None else []
+        asked = os.path.abspath(str(path))
+        unconfirmed = [target for target in rawTargets + reconTargets
+                       if os.path.exists(target) and os.path.abspath(target) != asked]
+        if unconfirmed and not self._widget.askOverwrite(unconfirmed):
+            self._widget.setStatusText('Save cancelled: nothing was overwritten')
+            return False
         job = _SaveJob(
             rawPath=rawPath if stack is not None else None,
             rawStack=stack, rawRun=self._rawRun,
-            reconPath=Path(f'{stem}_recon') if result is not None else None,
-            result=result,
+            reconPath=reconPath, result=result,
+            reconOverwrite=any(os.path.exists(target) for target in reconTargets),
         )
         self._saveThread = threading.Thread(
             target=self._runSave, args=(job,), name='LiveReconSave', daemon=True,
@@ -1154,7 +1168,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
                 errors.append(f'raw frames: {exc}')
         if job.reconPath is not None and job.result is not None:
             try:
-                written.append(self._writeResult(job.result, job.reconPath))
+                written.append(self._writeResult(job.result, job.reconPath, job.reconOverwrite))
             except Exception as exc:
                 self._logger.error(f'Could not save the reconstruction: {exc}', exc_info=True)
                 errors.append(f'reconstruction: {exc}')
@@ -1180,10 +1194,19 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
         omeMeta = self._omeMetaFor(run, detectorName, stack.frames, annotationsFromAttrs(attrs))
         if omeMeta is not None:
             storer.omeMeta = {detectorName: omeMeta}
-        if os.path.exists(rawPath):
-            # The file dialog already asked about overwriting.
-            os.remove(rawPath)
-        storer.writeStack(rawPath, detectorName, stack.data, attrs)
+        # Write beside the destination and replace it only once the new file
+        # is complete and closed: a failed write keeps the previous recording.
+        folder, name = os.path.split(rawPath)
+        tmpPath = os.path.join(folder, f'.{name}.saving-{os.getpid()}-{threading.get_ident()}')
+        try:
+            storer.writeStack(tmpPath, detectorName, stack.data, attrs)
+            os.replace(tmpPath, rawPath)
+        finally:
+            for leftover in (tmpPath, tmpPath + '.tmp'):    # the storer's own staging name
+                try:
+                    os.remove(leftover)
+                except OSError:
+                    pass
 
     def _omeMetaFor(self, run: Optional[_LiveRun], detectorName: str, nFrames: int, annotations):
         """The recorder's OME description of the stack, or None when it cannot be built."""
@@ -1204,11 +1227,25 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
             return None
 
     @staticmethod
-    def _writeResult(result, reconPath: Path) -> str:
+    def _resultFormat(result) -> str:
         formats = tuple(getattr(result, 'supported_formats', ()) or ('tiff',))
-        fmt = 'tiff' if 'tiff' in formats else formats[0]
+        return 'tiff' if 'tiff' in formats else formats[0]
+
+    @classmethod
+    def _resultFiles(cls, result, reconPath: Path) -> list:
+        """Every file saving ``result`` at ``reconPath`` writes, as path strings."""
         try:
-            receipt = result.save(reconPath, fmt, overwrite=True)
+            from imswitch.improcess.model.save_protocol import normalize_format
+            plan = result.plan_save(reconPath, normalize_format(cls._resultFormat(result)))
+            return [str(target) for target in plan.files]
+        except Exception:
+            return [str(reconPath)]
+
+    @classmethod
+    def _writeResult(cls, result, reconPath: Path, overwrite: bool = False) -> str:
+        fmt = cls._resultFormat(result)
+        try:
+            receipt = result.save(reconPath, fmt, overwrite=overwrite)
         except TypeError:
             receipt = result.save(reconPath, fmt)
         primary = getattr(receipt, 'primary', None)

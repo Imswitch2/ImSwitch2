@@ -54,6 +54,8 @@ def test_441_tiles_are_one_metadata_only_entry(tmp_path, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail('A tile payload was opened during Session discovery')
     monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    from imswitch.improcess.model import processing_session as module
+    monkeypatch.setattr(module, '_open_raw_source', forbidden)
     monkeypatch.setattr(tifffile, 'imread', forbidden)
     session = ProcessingSession(raw, raw / 'results')
     session.refresh()
@@ -242,6 +244,8 @@ def test_monitor_catchup_updates_tiling_readiness_without_reopening_other_source
     def forbidden(*args, **kwargs):
         pytest.fail('unrelated image metadata was reopened')
     monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    from imswitch.improcess.model import processing_session as module
+    monkeypatch.setattr(module, '_open_raw_source', forbidden)
     assert not session.reconcile_since_refresh()
     payload = manifest.parent / 'tile_001.ome.tiff'
     payload.unlink()

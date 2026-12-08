@@ -136,7 +136,9 @@ def test_old_auto_exclusion_not_shown_in_session_list(qtbot):
 
 
 def test_open_session_starts_passive_without_startup_choice(tmp_path):
-    candidate = SimpleNamespace(raw_root=tmp_path, results_root=tmp_path / "results")
+    saved = []
+    candidate = SimpleNamespace(raw_root=tmp_path, results_root=tmp_path / "results",
+                                save_manifest=lambda: saved.append(True))
     activated = []
     fake = SimpleNamespace(
         _session=None,
@@ -147,6 +149,8 @@ def test_open_session_starts_passive_without_startup_choice(tmp_path):
     )
     assert ProcessingSessionController.openSession(fake, tmp_path, tmp_path / "results")
     assert activated == [candidate]
+    # The candidate's manifest is written only once the switch goes ahead.
+    assert saved == [True]
 
 
 def test_auto_availability_refreshes_without_dataset_selection(qtbot):

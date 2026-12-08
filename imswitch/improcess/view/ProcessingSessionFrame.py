@@ -804,6 +804,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     sigDeleteSelectedDatasetReconstructionsRequested = QtCore.Signal()
     sigFollowActiveReconstructionChanged = QtCore.Signal(bool)
     sigCancelAddingRequested = QtCore.Signal()
+    sigCancelOpeningRequested = QtCore.Signal()
     sigCloseSessionReconstructionsRequested = QtCore.Signal()
     sigCloseNonFavoriteReconstructionsRequested = QtCore.Signal()
     sigCleanupNonFavoritesRequested = QtCore.Signal()
@@ -1001,6 +1002,27 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         adding_layout.addWidget(self.cancelAddingBtn)
         self.addingRow.setVisible(False)
         root.addWidget(self.addingRow)
+
+        # Opening a Session scans its folder on a worker thread; the Session
+        # shown so far stays usable until the new one replaces it.
+        self.openingRow = QtWidgets.QWidget()
+        opening_layout = QtWidgets.QHBoxLayout(self.openingRow)
+        opening_layout.setContentsMargins(0, 0, 0, 0)
+        opening_layout.setSpacing(4)
+        self.openingLabel = _ElidingLabel("Opening Session…")
+        self.openingProgress = QtWidgets.QProgressBar()
+        self.openingProgress.setTextVisible(True)
+        self.openingProgress.setMinimumWidth(80)
+        self.openingProgress.setSizePolicy(
+            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
+        )
+        self.cancelOpeningBtn = QtWidgets.QPushButton("Cancel")
+        self.cancelOpeningBtn.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
+        opening_layout.addWidget(self.openingLabel)
+        opening_layout.addWidget(self.openingProgress, 1)
+        opening_layout.addWidget(self.cancelOpeningBtn)
+        self.openingRow.setVisible(False)
+        root.addWidget(self.openingRow)
 
         # Keep the dataset browser visually flat inside the Session tab.  The
         # DATA tab already provides the enclosing context; an additional
@@ -1265,6 +1287,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.rescanFolderAction.triggered.connect(self.sigRefresh)
         self.settingsBtn.clicked.connect(self.sigSettingsRequested)
         self.cancelAddingBtn.clicked.connect(self.sigCancelAddingRequested)
+        self.cancelOpeningBtn.clicked.connect(self.sigCancelOpeningRequested)
         self.followActiveReconstructionAction.toggled.connect(
             self.sigFollowActiveReconstructionChanged
         )
@@ -1648,6 +1671,27 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             self.addingProgress.setValue(current)
             self.addingProgress.setFormat(f"{current} / {total}")
             self.cancelAddingBtn.setEnabled(True)
+
+    def setOpeningProgress(
+        self, active: bool, current: int = 0, total: int = 0, name: str = ""
+    ) -> None:
+        """Show a Session folder scan: busy until its sources are listed, then N of M."""
+        active = bool(active)
+        self.openingRow.setVisible(active)
+        self.startSessionBtn.setEnabled(not active)
+        if not active:
+            return
+        self.openingLabel.setText(f"Opening {name}…" if name else "Opening Session…")
+        total = max(0, int(total or 0))
+        if total:
+            self.openingProgress.setRange(0, total)
+            self.openingProgress.setValue(max(0, min(int(current or 0), total)))
+            self.openingProgress.setFormat(f"{self.openingProgress.value()} / {total}")
+        else:
+            # Range (0, 0) is Qt's busy indicator.
+            self.openingProgress.setRange(0, 0)
+            self.openingProgress.setFormat("")
+        self.cancelOpeningBtn.setEnabled(True)
 
     def setStatus(self, text: str) -> None:
         """Keep actionable notices readable *below* the Session name row.

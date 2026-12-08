@@ -74,15 +74,14 @@ def main():
     app = prepareApp(scale=args.scale)
 
     if args.demo is not None:
-        # After prepareApp, like --setup below, and turned into it: a restart
-        # then comes back on the same setup without placing it again.
+        # After prepareApp, like --setup below: the shipped setup, copied
+        # afresh, for this run only (a restart places it again).
         from imswitch import demo
         try:
-            args.setup = demo.placeSetup(args.demo)
+            demo.useForThisRun(args.demo)
         except ValueError as e:
             logger.error(f'--demo: {e}')
             parser.error(f'--demo: {e}')
-        sys.argv[1:] = demo.withSetupInsteadOfDemo(sys.argv[1:], args.setup)
     stallSeconds = (args.gui_stall_seconds if args.gui_stall_seconds is not None
                     else stallThresholdFromEnvironment())
     if stallSeconds:

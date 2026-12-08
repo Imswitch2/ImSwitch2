@@ -6,6 +6,7 @@ consumer fan-out, the scan lifecycle signals and geometry accessors); the
 reconstructors, the live runtime and its worker threads are the real ones.
 """
 
+import os
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -695,6 +696,48 @@ def test_kept_raw_frames_and_the_result_are_saved_as_a_recording_and_a_result(ri
     assert len(recon) == 1 and recon[0].stat().st_size > 0
     assert widget.statusText() == f'Saved run_CAM.h5, {recon[0].name}'
     assert widget.saveButton.isEnabled()
+
+
+def test_a_failed_raw_write_leaves_the_previous_recording_in_place(rig, qtbot, tmp_path, monkeypatch):
+    from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer
+    controller, widget = rig.controller, rig.widget
+    widget.setKeepRaw(True)
+    _run_one_scan(rig, qtbot)
+    target = tmp_path / 'run_CAM.h5'
+    target.write_bytes(b'the previous recording')
+
+    def failingGroup(*args, **kwargs):
+        raise OSError('disk full')
+    monkeypatch.setattr(HDF5Storer, '_createDetectorGroup', failingGroup)
+    widget.askForSavePath = lambda suggested: str(target)   # the dialog's own overwrite question
+    assert controller.saveRawAndResult() is True
+    qtbot.waitUntil(lambda: controller._saveThread is None, timeout=20000)
+
+    assert target.read_bytes() == b'the previous recording'
+    assert 'not saved: raw frames: disk full' in widget.statusText()
+    assert sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith('run_CAM_recon')) \
+        == ['run_CAM.h5']                                   # no temporary file left behind
+
+
+def test_an_existing_reconstruction_is_replaced_only_when_the_user_agrees(rig, qtbot, tmp_path):
+    controller, widget = rig.controller, rig.widget
+    _run_one_scan(rig, qtbot)
+    widget.askForSavePath = lambda suggested: str(tmp_path / 'run_CAM.h5')
+    assert controller.saveRawAndResult() is True
+    qtbot.waitUntil(lambda: controller._saveThread is None, timeout=20000)
+    (recon,) = tmp_path.glob('run_CAM_recon*')
+    recon.write_bytes(b'an earlier reconstruction')       # the chosen .h5 path itself is unused
+    asked = []
+    widget.askOverwrite = lambda paths: asked.append([os.path.basename(p) for p in paths]) or False
+
+    assert controller.saveRawAndResult() is False
+    assert asked == [[recon.name]]
+    assert recon.read_bytes() == b'an earlier reconstruction'
+
+    widget.askOverwrite = lambda paths: True
+    assert controller.saveRawAndResult() is True
+    qtbot.waitUntil(lambda: controller._saveThread is None, timeout=20000)
+    assert recon.read_bytes() != b'an earlier reconstruction'
 
 
 def test_save_waits_for_the_run_and_a_cancelled_dialog_saves_nothing(rig, qtbot, tmp_path):

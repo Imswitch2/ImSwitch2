@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
@@ -121,6 +123,57 @@ class _AcquisitionProbeWorker(QtCore.QObject):
         self.sigFinished.emit(results)
 
 
+class _SessionOpenCancelled(Exception):
+    """Raised between sources to stop a candidate Session's discovery."""
+
+
+class _SessionOpenWorker(QtCore.QObject):
+    """Build and reconcile one candidate Session off the GUI thread.
+
+    The candidate is a fresh object no other thread sees until ``sigFinished``
+    hands it to the GUI thread; the active Session is never touched here.
+    """
+
+    sigProgress = QtCore.Signal(int, int)
+    # (candidate or None, exception or None); both None means cancelled.
+    sigFinished = QtCore.Signal(object, object)
+
+    def __init__(self, raw_root, results_root):
+        super().__init__()
+        self._raw_root = raw_root
+        self._results_root = results_root
+        self._cancelled = threading.Event()
+        self._lastProgress = 0.0
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def isCancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+    def _progress(self, done: int, total: int) -> None:
+        if self._cancelled.is_set():
+            raise _SessionOpenCancelled()
+        now = time.monotonic()
+        # A large folder would otherwise queue one GUI event per file.
+        if done == 0 or done == total or now - self._lastProgress >= 0.05:
+            self._lastProgress = now
+            self.sigProgress.emit(int(done), int(total))
+
+    @QtCore.Slot()
+    def run(self) -> None:
+        try:
+            session = ProcessingSessionController._build_session(
+                self._raw_root, self._results_root, progress=self._progress
+            )
+        except _SessionOpenCancelled:
+            self.sigFinished.emit(None, None)
+        except Exception as exc:
+            self.sigFinished.emit(None, exc)
+        else:
+            self.sigFinished.emit(None if self._cancelled.is_set() else session, None)
+
+
 def _same_path(a, b) -> bool:
     try:
         return Path(a).resolve() == Path(b).resolve()
@@ -216,6 +269,12 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._watchReconcileTimer.setSingleShot(True)
         self._watchReconcileTimer.setInterval(150)
         self._watchReconcileTimer.timeout.connect(self._flushWatcherReconcile)
+        # A GUI-requested open scans on a worker (openSessionAsync); one at a time.
+        self._openThread = None
+        self._openWorker = None
+        self._openName = ""
+        self._openContinuation = None
+        self._closing = False
         self._addQueue: list[tuple[object, object]] | None = None
         self._addTotal = 0
         self._addProcessed = 0
@@ -271,6 +330,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             self.setFollowActiveReconstruction
         )
         self._widget.sigCancelAddingRequested.connect(self.cancelAddingReconstructions)
+        self._widget.sigCancelOpeningRequested.connect(self.cancelOpeningSession)
         self._widget.sigCloseSessionReconstructionsRequested.connect(self.closeSessionReconstructions)
         self._widget.sigCloseNonFavoriteReconstructionsRequested.connect(
             self.closeNonFavoriteReconstructions
@@ -640,14 +700,29 @@ class ProcessingSessionController(ImProcessWidgetController):
         ):
             self._widget.setStatus("Session settings updated")
             return
-        if not self.openSession(raw, results):
-            return
-        if restore_mode == "all":
-            self._start_add_reconstructions(list(self._session.datasets))
-        elif restore_mode == "favorites":
-            self._start_add_reconstructions(
-                [dataset for dataset in self._session.datasets if dataset.favorite]
-            )
+
+        def restore() -> None:
+            if restore_mode == "all":
+                self._start_add_reconstructions(list(self._session.datasets))
+            elif restore_mode == "favorites":
+                self._start_add_reconstructions(
+                    [dataset for dataset in self._session.datasets if dataset.favorite]
+                )
+
+        self.openSessionAsync(raw, results, onOpened=restore)
+
+    @staticmethod
+    def _build_session(raw_root, results_root, *, progress=None) -> ProcessingSession:
+        """Construct and reconcile a candidate Session without writing its manifest.
+
+        The results folder is created, as opening always did, so a folder that
+        cannot be created still refuses the open before any switch. The
+        manifest is first written when the candidate becomes the Session.
+        """
+        session = ProcessingSession(raw_root, results_root)
+        session.results_root.mkdir(parents=True, exist_ok=True)
+        session.reconcile_all(save_manifest=False, progress=progress)
+        return session
 
     def _prepare_session(self, raw_root, results_root) -> ProcessingSession | None:
         raw = Path(raw_root).expanduser()
@@ -655,8 +730,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._widget.setStatus(f"Raw-data folder does not exist: {raw}")
             return None
         try:
-            session = ProcessingSession(raw, results_root)
-            session.refresh()
+            session = ProcessingSessionController._build_session(raw, results_root)
         except Exception as exc:
             self._logger.exception("Could not open processing session")
             self._widget.setStatus(f"Could not open session: {exc}")
@@ -1753,12 +1827,23 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._admit_resolved_arrivals(sorted(admitted))
 
     def openSession(self, raw_root, results_root) -> bool:
+        """Open a Session synchronously; True when it is now the active Session.
+
+        Discovery runs on the calling thread. The Session panel uses
+        :meth:`openSessionAsync` instead; this blocking form stays for tests
+        and scripting, and refuses while a background open is running.
+        """
+        if getattr(self, "_openThread", None) is not None:
+            self._widget.setStatus("Already opening a Session; wait for it or cancel it.")
+            return False
         # Build/refresh the candidate before touching the active Session. A bad
         # target path therefore cannot close a perfectly usable current Session.
         candidate = self._prepare_session(raw_root, results_root)
         if candidate is None:
             return False
+        return ProcessingSessionController._switch_to_session(self, candidate)
 
+    def _switch_to_session(self, candidate: ProcessingSession) -> bool:
         current = self._session
         changing = bool(
             current is not None
@@ -1770,8 +1855,107 @@ class ProcessingSessionController(ImProcessWidgetController):
         if changing and not self.closeSession(for_switch=True):
             return False
 
+        # The candidate was reconciled without writing: a switch the user
+        # cancelled leaves the target's manifest as it was.
+        failure = None
+        try:
+            candidate.save_manifest()
+        except OSError as exc:
+            self._logger.exception("Could not write the Session manifest")
+            failure = exc
         self._activate_session(candidate)
+        if failure is not None:
+            self._widget.setStatus(f"Could not save the Session manifest: {failure}")
         return True
+
+    def openSessionAsync(self, raw_root, results_root, *, onOpened=None) -> bool:
+        """Open a Session with its folder scanned on a worker thread.
+
+        Returns whether the scan started. The current Session stays active and
+        usable meanwhile; the switch (and any close prompt it needs) happens
+        on the GUI thread once the candidate is ready, exactly as in
+        :meth:`openSession`, and ``onOpened()`` is called only if it succeeds.
+        A second open while one is scanning is refused with a status message:
+        the scan in progress can be cancelled from the panel instead.
+        """
+        if self._openThread is not None:
+            self._widget.setStatus("Already opening a Session; wait for it or cancel it.")
+            return False
+        raw = Path(raw_root).expanduser()
+        if not raw.is_dir():
+            self._widget.setStatus(f"Raw-data folder does not exist: {raw}")
+            return False
+        thread = QtCore.QThread()
+        worker = _SessionOpenWorker(raw, results_root)
+        worker.moveToThread(thread)
+        worker.sigProgress.connect(self._sessionOpenProgress)
+        worker.sigFinished.connect(self._sessionOpenFinished)
+        worker.sigFinished.connect(thread.quit)
+        thread.started.connect(worker.run)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        # The lambda holds both: dropping the last reference to a thread that
+        # is still finishing would destroy (and wait on) it from the GUI thread
+        # while that thread waits for the GIL.
+        thread.finished.connect(
+            lambda thread=thread, worker=worker: self._sessionOpenThreadFinished(thread)
+        )
+        self._openThread = thread
+        self._openWorker = worker
+        self._openName = raw.name
+        self._openContinuation = onOpened
+        self._widget.setOpeningProgress(True, name=raw.name)
+        thread.start()
+        return True
+
+    def isOpeningSession(self) -> bool:
+        """Whether a Session folder is being scanned for :meth:`openSessionAsync`."""
+        return self._openThread is not None
+
+    def cancelOpeningSession(self) -> None:
+        """Stop a background open at the next source; the current Session stays."""
+        if self._openWorker is not None:
+            self._openWorker.cancel()
+
+    @QtCore.Slot(int, int)
+    def _sessionOpenProgress(self, done: int, total: int) -> None:
+        if self._openWorker is None or self._openWorker.isCancelled():
+            return
+        self._widget.setOpeningProgress(True, done, total, name=self._openName)
+
+    @QtCore.Slot(object, object)
+    def _sessionOpenFinished(self, candidate, error) -> None:
+        worker = self._openWorker
+        continuation = self._openContinuation
+        self._openContinuation = None
+        self._widget.setOpeningProgress(False)
+        if worker is None or worker.isCancelled():
+            # Cancelled from the panel, or the application is closing.
+            if worker is not None and not self._closing:
+                self._widget.setStatus("No Session opened: the folder scan was cancelled.")
+            return
+        if error is not None:
+            self._logger.error("Could not open processing session", exc_info=error)
+            self._widget.setStatus(f"Could not open session: {error}")
+            return
+        if candidate is None:
+            return
+        if ProcessingSessionController._switch_to_session(self, candidate) and callable(continuation):
+            continuation()
+
+    def _sessionOpenThreadFinished(self, thread) -> None:
+        if self._openThread is not thread:
+            return
+        self._openThread = None
+        self._openWorker = None
+
+    def shutdownComplete(self) -> bool:
+        """Whether no Session open or auto-save is still running (the close barrier waits)."""
+        return (
+            self._openThread is None
+            and self._saveThread is None
+            and not self._saveRequests
+        )
 
     def closeSession(self, *, for_switch: bool = False) -> bool:
         session = self._session
@@ -4027,6 +4211,10 @@ class ProcessingSessionController(ImProcessWidgetController):
             )
 
     def closeEvent(self):
+        # A background open is cancelled at its next source and its candidate
+        # discarded; shutdownComplete() lets the close barrier wait for it.
+        self._closing = True
+        self.cancelOpeningSession()
         if self._saveThread is not None or self._saveRequests:
             return False
         self._stopDirectoryWatcher()

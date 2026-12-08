@@ -10,6 +10,7 @@ import pytest
 
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.array_result import ArrayProcessingResult
+from imswitch.improcess.model import processing_session as session_module
 from imswitch.improcess.model.processing_session import ProcessingSession, SessionDataset
 from imswitch.improcess.model.session_discovery_snapshot import acquisition_family
 from imswitch.improcess.model.provenance import PROVENANCE_KEY, record_reconstruction
@@ -953,7 +954,7 @@ def test_monitor_catchup_unchanged_opens_no_metadata_and_does_not_save(tmp_path,
     def forbidden(*args, **kwargs):
         pytest.fail('unchanged Session was rediscovered or written')
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    monkeypatch.setattr(session_module, '_open_raw_source', forbidden)
     from imswitch.improcess.model import processing_session as module
     monkeypatch.setattr(module, 'read_provenance', forbidden)
     monkeypatch.setattr(session, 'save_manifest', forbidden)
@@ -985,7 +986,7 @@ def test_monitor_catchup_only_reads_changed_sources(tmp_path, monkeypatch):
     new_result = _saved_reconstruction(new, results, 'new')
     reads = []
     provenance_reads = []
-    original_names = DataObj.getDatasetNames
+    original_names = session_module._open_raw_source
     from imswitch.improcess.model import processing_session as module
     original_provenance = module.read_provenance
 
@@ -997,7 +998,7 @@ def test_monitor_catchup_only_reads_changed_sources(tmp_path, monkeypatch):
         provenance_reads.append(Path(path))
         return original_provenance(path)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(session_module, '_open_raw_source', names)
     monkeypatch.setattr(module, 'read_provenance', provenance)
     assert session.reconcile_since_refresh()
     assert set(reads) == {changed, new}
@@ -1026,13 +1027,13 @@ def test_monitor_catchup_reconciles_only_affected_lapse_family(tmp_path, monkeyp
     session.set_favorite([lapse.id], True)
     points[0].unlink()
     reads = []
-    original_names = DataObj.getDatasetNames
+    original_names = session_module._open_raw_source
 
     def names(path):
         reads.append(Path(path))
         return original_names(path)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(session_module, '_open_raw_source', names)
     assert session.reconcile_since_refresh()
     assert set(reads) == set(points[1:])
     refreshed = session.dataset_by_id(lapse.id)
@@ -1050,7 +1051,7 @@ def test_monitor_catchup_retries_unreadable_source_without_stat_change(tmp_path,
     with monkeypatch.context() as m:
         def inaccessible(*args, **kwargs):
             raise OSError('temporary access conflict')
-        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        m.setattr(session_module, '_open_raw_source', inaccessible)
         session.refresh()
         assert not session.datasets
     assert session.reconcile_since_refresh()
@@ -1072,20 +1073,20 @@ def test_monitor_catchup_preserves_existing_dataset_on_transient_metadata_failur
         raise OSError('temporary access conflict')
 
     with monkeypatch.context() as m:
-        m.setattr(DataObj, 'getDatasetNames', inaccessible)
+        m.setattr(session_module, '_open_raw_source', inaccessible)
         assert session.reconcile_since_refresh()
         preserved = session.dataset_by_id(dataset.id)
         assert preserved is not None and preserved.favorite
         assert session._transient_raw_families == {acquisition_family(path)}
 
     reads = []
-    original_names = DataObj.getDatasetNames
+    original_names = session_module._open_raw_source
 
     def names(source):
         reads.append(Path(source))
         return original_names(source)
 
-    monkeypatch.setattr(DataObj, 'getDatasetNames', staticmethod(names))
+    monkeypatch.setattr(session_module, '_open_raw_source', names)
     assert not session.reconcile_since_refresh()
     assert reads == [path]
     refreshed = session.dataset_by_id(dataset.id)
@@ -1108,7 +1109,7 @@ def test_monitor_catchup_reuses_hot_path_metadata_but_associates_existing_result
 
     def forbidden(*args, **kwargs):
         pytest.fail('known source/result metadata reopened')
-    monkeypatch.setattr(DataObj, 'getDatasetNames', forbidden)
+    monkeypatch.setattr(session_module, '_open_raw_source', forbidden)
     from imswitch.improcess.model import processing_session as module
     monkeypatch.setattr(module, 'read_provenance', forbidden)
     assert session.reconcile_since_refresh()
@@ -1236,3 +1237,54 @@ def test_a_manifest_that_cannot_be_set_aside_is_not_written_over(tmp_path, monke
     assert _kept_manifests(results) == []
     assert len(reopened.datasets) == 1          # the Session still works in memory
     assert any(r.levelname == "ERROR" and "left untouched" in r.getMessage() for r in caplog.records)
+
+
+def test_discovery_opens_each_raw_source_once_with_the_same_catalog(tmp_path, monkeypatch):
+    import tifffile
+
+    from imswitch.improcess._test._lapse_recordings import record_lapse
+    from imswitch.improcess.model import lapse_source
+    from imswitch.improcess.model.hdf5_access import raw_hdf5_open_handle_count
+
+    raw = tmp_path / "raw"
+    _h5_image(raw / "scan.h5")
+    with h5py.File(_h5_image(raw / "multi.h5"), "a") as handle:
+        handle.create_dataset("Other", data=np.ones((4, 5), np.uint16))
+    _multi_file_lapse(raw / "lapse")
+    _single_file_lapse(raw / "single_lapse.h5")
+    record_lapse(raw / "scan_lapse", 3, fmt="hdf5", frames=2, layout_kind="time")
+    record_lapse(raw / "tiff_lapse", 2, fmt="ome.tiff", frames=2)
+    tifffile.imwrite(raw / "plain.tif", np.zeros((2, 4, 5), np.uint16))
+    sources = [path for path in raw.rglob("*") if path.is_file()]
+
+    opens = []
+    real_open = DataObj._open
+    monkeypatch.setattr(DataObj, "_open", staticmethod(
+        lambda path, *args, **kwargs: opens.append(Path(path)) or real_open(path, *args, **kwargs)
+    ))
+    monkeypatch.setattr(lapse_source, "_open_container", lambda path: pytest.fail(
+        f"{path} reopened for the lapse check"
+    ))
+    session = ProcessingSession(raw, tmp_path / "results")
+    session.refresh()
+    monkeypatch.undo()
+
+    assert sorted(opens) == sorted(sources)
+    assert not any(raw_hdf5_open_handle_count(path) for path in sources if path.suffix == ".h5")
+    # The catalog is what each step finds when it opens the source itself.
+    kinds = {}
+    for dataset in session.datasets:
+        kinds[dataset.kind] = kinds.get(dataset.kind, 0) + 1
+        lapse = dataset.kind == "time-lapse"
+        if lapse:
+            index = lapse_source.discover_time_lapse(dataset.primary_path, dataset.primary_dataset)
+            channel = index.channel(index.anchor_detector)
+            assert [(str(ref.path), ref.dataset) for ref in dataset.source_refs] == [
+                (str(item.path), item.dataset) for item in channel.candidates
+            ]
+        assert (dataset.scan_label, dataset.decoded_bytes) == ProcessingSession._source_metadata(
+            Path(dataset.primary_path), dataset.primary_dataset,
+            timepoints=dataset.planned_timepoints if lapse else None,
+        )
+    assert kinds == {"scan": 4, "time-lapse": 4}
+    assert any(dataset.scan_label for dataset in session.datasets)

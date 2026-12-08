@@ -554,12 +554,16 @@ left.
 Following the acquisition
 -------------------------
 
-While a scan fills a z stack, a time series or line steps, the sliders follow
-the plane being written.  **Follow acquisition**, under the levels tool with
-the Sum boxes, is ticked by default.  Moving a slider during a scan unticks it,
-so the view stays where you put it; it is ticked again when the next scan run
-starts.  Untick it by hand to keep it off across runs.  A summed dimension has
-no slider and is not followed.
+While a scan fills a z stack or a time series, the sliders follow the plane
+being written: a slider moves once when the scan goes on to the next plane,
+never within a plane.  **Line steps** are not followed: they change with every
+scanned line, so their slider starts on the first step and stays where you put
+it while the plane you are looking at fills in line by line.  **Follow
+acquisition**, under the levels tool with the Sum boxes, is ticked by default.
+Moving a followed slider during a scan unticks it, so the view stays where you
+put it for the rest of that scan; it is ticked again when the next scan run
+starts.  The end of a scan moves nothing.  Untick it by hand to keep it off
+across runs.  A summed dimension has no slider and is not followed.
 
 Which detectors have a live layer
 ---------------------------------

@@ -140,6 +140,7 @@ class NapariLiveLayers(QtCore.QObject):
         self._snapshots = {}              # layer name -> weakref to layer
         self._programmaticDims = 0
         self._followedAxes = set()
+        self._seeded = {}                 # layer name -> (layer, shape) its fast axes were put at 0 for
         self._lastDims = None
         self._adoptingMarkers = 0
         self._markerSizes = naparitools.ScreenSizedPoints(self.viewer)
@@ -316,6 +317,7 @@ class NapariLiveLayers(QtCore.QObject):
         """Delete ``name``'s live layer; its display properties are
         remembered for when it is created again. Returns them."""
         layer = self.layers.pop(name, None)
+        self._seeded.pop(name, None)
         if layer is None:
             return {}
         props = display_of(layer)
@@ -378,7 +380,13 @@ class NapariLiveLayers(QtCore.QObject):
             self.sigUserMovedSlider.emit()
 
     def showPlane(self, name, index):
-        """Put the sliders of ``name``'s leading axes on ``index``."""
+        """Put the sliders of ``name``'s leading axes on ``index``.
+
+        An entry that is None is an axis that advances faster than an image
+        is completed (line steps): it is never followed. Its slider goes to
+        the first step once per layer and shape (napari opens a new axis on
+        its middle) and is the user's after that. A slider already on its
+        plane is not set again."""
         if index is None:
             return
         layer = self.layers.get(name)
@@ -386,7 +394,7 @@ class NapariLiveLayers(QtCore.QObject):
             return
         ndim = int(np.ndim(layer.data))
         lead = ndim - 2
-        index = tuple(int(i) for i in index)
+        index = tuple(None if i is None else int(i) for i in index)
         if len(index) > lead:
             return
         index = (0,) * (lead - len(index)) + index          # padded for 3D display
@@ -397,10 +405,18 @@ class NapariLiveLayers(QtCore.QObject):
         scale = tuple(float(v) for v in layer.scale)
         translate = tuple(float(v) for v in getattr(layer, 'translate', (0.0,) * ndim))
         displayed = set(dims.displayed)
+        seedKey = (layer, tuple(np.shape(layer.data)))
+        seed = self._seeded.get(name)
+        seeding = seed is None or seed[0] is not seedKey[0] or seed[1] != seedKey[1]
+        self._seeded[name] = seedKey
         with self.programmatic():
             for k, i in enumerate(index):
                 axis = offset + k
                 if axis < 0 or axis in displayed:
+                    continue
+                if i is None:
+                    if seeding and not np.isclose(dims.point[axis], translate[k]):
+                        dims.set_point(axis, translate[k])
                     continue
                 self._followedAxes.add(axis)
                 world = translate[k] + i * scale[k]

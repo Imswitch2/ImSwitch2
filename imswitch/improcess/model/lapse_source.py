@@ -253,12 +253,19 @@ def is_time_lapse_item(attrs: Mapping[str, Any]) -> bool:
 def discover_time_lapse(
     path: str | Path,
     dataset: str | None = None,
+    *,
+    container=None,
 ) -> TimeLapseIndex:
     """Resolve any one item of a time lapse to the whole lapse.
 
     Raises :class:`NotATimeLapse` with the reason when ``path`` is readable
     but is a single recording, a tiling run, or a lapse whose points were
     positioned rather than timed.
+
+    ``container`` is an already open read-only handle of ``path`` (as
+    ``DataObj`` opens it), which Session discovery passes so one file is not
+    opened again for each step; it is left open. Without it the item is
+    opened here and closed before returning.
     """
     source = resolve_dataset_source(path, allowed_specs=SOURCE_SPECS)
     root = Path(source.path)
@@ -273,7 +280,9 @@ def discover_time_lapse(
             "reconstructor reassembles it."
         )
 
-    container = _open_container(root)
+    owned = container is None
+    if owned:
+        container = _open_container(root)
     try:
         groups = _lapse_groups(container)
         if dataset is None:
@@ -308,7 +317,8 @@ def discover_time_lapse(
             anchor = LapseItemRef(anchor_index, root, dataset)
             anchor_detector = _channel_for(channels, anchor).detector
     finally:
-        _close_container(container)
+        if owned:
+            _close_container(container)
 
     return TimeLapseIndex(
         anchor=anchor,

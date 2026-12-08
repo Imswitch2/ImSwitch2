@@ -24,9 +24,13 @@ import shutil
 import time
 from typing import Iterable
 
+import h5py
+import tifffile
+
 from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, walk_sources, acquisition_manifest
+from imswitch.improcess.model.image_sources import dataset_names
 from imswitch.improcess.model.lapse_source import NotATimeLapse, discover_time_lapse
 from imswitch.improcess.model.provenance_io import ProvenanceReadError, read_provenance
 from imswitch.improcess.model.session_discovery_snapshot import (
@@ -107,6 +111,29 @@ def _tiff_member_of_lapse(path: str | Path, lapse: "SessionDataset") -> bool:
         and family(Path(ref.path).name) == candidate_family
         for ref in getattr(lapse, "source_refs", ())
     )
+
+
+def _open_raw_source(path: Path):
+    """Open one raw source read-only for discovery; return it and its dataset names.
+
+    The same handle then serves the lapse check and the header metadata of
+    every dataset in it. Close it with :func:`_close_source`.
+    """
+    container, _ = DataObj._open(str(path), allowMultipleDatasets=True)
+    try:
+        return container, list(dataset_names(container))
+    except BaseException:
+        _close_source(container)
+        raise
+
+
+def _close_source(container) -> None:
+    """Close a raw source opened for discovery, as ``DataObj.getDatasetNames`` does."""
+    if isinstance(container, (h5py.File, tifffile.TiffFile)):
+        try:
+            container.close()
+        except Exception:
+            pass
 
 
 def _is_supported_result(path: Path) -> bool:
@@ -322,12 +349,17 @@ class ProcessingSession:
         """Compatibility wrapper for :meth:`reconcile_all`."""
         self.reconcile_all()
 
-    def reconcile_all(self) -> None:
+    def reconcile_all(self, *, save_manifest: bool = True, progress=None) -> None:
         """Reconcile the complete lightweight catalog with disk.
 
         This remains the correctness fallback used on Session open/manual refresh.
         Incremental watcher updates use :meth:`reconcile_path`, but both paths feed
         the same discovery and result-association logic.
+
+        ``save_manifest=False`` leaves the manifest on disk untouched, for a
+        candidate Session that is not opened yet. ``progress(done, total)`` is
+        called before each raw source and once at the end; an exception it
+        raises stops discovery and leaves this object half reconciled.
         """
         payload = self._read_manifest_payload()
         remembered_favorites = self._favorite_ids_from_payload(payload)
@@ -356,7 +388,7 @@ class ProcessingSession:
         candidates = list(self._candidate_raw_sources())
         self._raw_snapshot = None
         snapshot = self._try_capture_raw_snapshot(candidates)
-        self.datasets = self._discover_raw_datasets(candidates)
+        self.datasets = self._discover_raw_datasets(candidates, progress=progress)
         candidate_set = set(candidates)
         self._tiling_payload_paths = {path: paths for path, paths in self._tiling_payload_paths.items()
                                       if path in candidate_set}
@@ -377,7 +409,8 @@ class ProcessingSession:
             dataset for dataset in remembered_deleted if dataset.id not in discovered_ids
         )
         self._discover_saved_reconstructions()
-        self.save_manifest()
+        if save_manifest:
+            self.save_manifest()
         self._transient_raw_families.clear()
         self._raw_snapshot = self._try_complete_raw_snapshot(snapshot)
 
@@ -666,10 +699,15 @@ class ProcessingSession:
 
     @classmethod
     def _source_metadata(
-        cls, path: Path, dataset_name: str | None, *, timepoints: int | None = None
+        cls, path: Path, dataset_name: str | None, *, timepoints: int | None = None,
+        container=None,
     ) -> tuple[str, int | None]:
-        """Read compact scan semantics/decoded size without loading image pixels."""
-        data_obj = DataObj(path.name, dataset_name, path=str(path))
+        """Read compact scan semantics/decoded size without loading image pixels.
+
+        ``container`` is the source's already open read-only handle; it is
+        borrowed, not closed here.
+        """
+        data_obj = DataObj(path.name, dataset_name, path=str(path), file=container)
         try:
             data_obj.checkAndOpenData()
             decoded = data_obj.decodedBytes()
@@ -689,14 +727,17 @@ class ProcessingSession:
                 pass
 
     def _discover_raw_datasets(
-        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False
+        self, candidates: Iterable[Path] | None = None, *, include_failures: bool = False,
+        progress=None,
     ) -> list[SessionDataset] | tuple[list[SessionDataset], set[tuple]]:
         datasets: list[SessionDataset] = []
         seen_logical: set[str] = set()
         failed_families: set[tuple] = set()
         candidates = list(self._candidate_raw_sources() if candidates is None else candidates)
 
-        for path in candidates:
+        for done, path in enumerate(candidates):
+            if progress is not None:
+                progress(done, len(candidates))
             family = acquisition_family(path)
             if path.name in {"tiles.json", "timelapse.json"}:
                 dataset = self._folder_dataset(path)
@@ -704,105 +745,118 @@ class ProcessingSession:
                     seen_logical.add(dataset.id)
                     datasets.append(dataset)
                 continue
+            # One read-only handle serves this source's dataset names, lapse
+            # check and header metadata, and is closed before the next source,
+            # so a recording still being written is never held open for long.
             try:
-                names = list(DataObj.getDatasetNames(str(path)))
+                container, names = _open_raw_source(path)
             except (OSError, RuntimeError):
                 failed_families.add(family)
                 continue
             except Exception:
                 continue
-            for dataset_name in names:
-                # Prefer the existing time-lapse resolver.  It reads headers
-                # and sibling names, not image pixels.
-                try:
-                    lapse = discover_time_lapse(path, dataset_name)
-                except (NotATimeLapse, ValueError):
-                    lapse = None
-                except (RuntimeError, OSError):
-                    failed_families.add(family)
-                    lapse = None
-                except Exception:
-                    lapse = None
+            try:
+                for dataset_name in names:
+                    # Prefer the existing time-lapse resolver.  It reads headers
+                    # and sibling names, not image pixels.
+                    try:
+                        lapse = discover_time_lapse(path, dataset_name, container=container)
+                    except (NotATimeLapse, ValueError):
+                        lapse = None
+                    except (RuntimeError, OSError):
+                        failed_families.add(family)
+                        lapse = None
+                    except Exception:
+                        lapse = None
 
-                if lapse is not None:
-                    channel = lapse.channel(lapse.anchor_detector)
-                    relative_root = self._relative_source_path(lapse.root)
-                    source_key = "|".join((
-                        "lapse",
-                        relative_root,
-                        str(lapse.name),
-                        str(lapse.anchor_detector),
-                    ))
-                    logical = "|".join((
-                        "lapse",
-                        _norm_path(lapse.root),
-                        str(lapse.name),
-                        str(lapse.anchor_detector),
-                    ))
+                    if lapse is not None:
+                        channel = lapse.channel(lapse.anchor_detector)
+                        relative_root = self._relative_source_path(lapse.root)
+                        source_key = "|".join((
+                            "lapse",
+                            relative_root,
+                            str(lapse.name),
+                            str(lapse.anchor_detector),
+                        ))
+                        logical = "|".join((
+                            "lapse",
+                            _norm_path(lapse.root),
+                            str(lapse.name),
+                            str(lapse.anchor_detector),
+                        ))
+                        if logical in seen_logical:
+                            continue
+                        seen_logical.add(logical)
+                        refs = [
+                            self._source_ref(
+                                item.path,
+                                item.dataset,
+                                timepoint_index=(
+                                    int(item.ordinal) - int(lapse.anchor.ordinal)
+                                    + int(lapse.anchor_index)
+                                ),
+                            )
+                            for item in channel.candidates
+                        ]
+                        label = str(lapse.name)
+                        if lapse.anchor_detector and lapse.anchor_detector not in label:
+                            label = f"{label} · {lapse.anchor_detector}"
+                        anchor_path = Path(lapse.anchor.path)
+                        scan_label, decoded_bytes = self._source_metadata(
+                            anchor_path,
+                            lapse.anchor.dataset,
+                            timepoints=int(lapse.planned_count),
+                            container=container if anchor_path == path else None,
+                        )
+                        datasets.append(SessionDataset(
+                            id=_stable_id(logical),
+                            label=label,
+                            kind="time-lapse",
+                            primary_path=str(lapse.anchor.path),
+                            primary_dataset=lapse.anchor.dataset,
+                            source_key=source_key,
+                            source_refs=refs,
+                            planned_timepoints=int(lapse.planned_count),
+                            timepoint_origin=max(0, int(lapse.anchor.ordinal) - int(lapse.anchor_index)),
+                            scan_label=scan_label,
+                            decoded_bytes=decoded_bytes,
+                        ))
+                        continue
+
+                    relative_path = self._relative_source_path(path)
+                    # An ImControl streamed TIFF starts with generic series names
+                    # and receives its detector/OME name only on finalization.
+                    # A single-series TIFF is identified by its *file*, so its
+                    # Session ID (and an already-waiting Auto job) stays stable.
+                    identity = (
+                        "single-tiff" if path.suffix.lower() in {".tif", ".tiff"}
+                        and len(names) == 1 else str(dataset_name)
+                    )
+                    source_key = f"scan|{relative_path}|{identity}"
+                    logical = f"scan|{_norm_path(path)}|{identity}"
                     if logical in seen_logical:
                         continue
                     seen_logical.add(logical)
-                    refs = [
-                        self._source_ref(
-                            item.path,
-                            item.dataset,
-                            timepoint_index=(
-                                int(item.ordinal) - int(lapse.anchor.ordinal)
-                                + int(lapse.anchor_index)
-                            ),
-                        )
-                        for item in channel.candidates
-                    ]
-                    label = str(lapse.name)
-                    if lapse.anchor_detector and lapse.anchor_detector not in label:
-                        label = f"{label} · {lapse.anchor_detector}"
+                    label = path.name if len(names) == 1 else f"{path.name}::{dataset_name}"
                     scan_label, decoded_bytes = self._source_metadata(
-                        Path(lapse.anchor.path),
-                        lapse.anchor.dataset,
-                        timepoints=int(lapse.planned_count),
+                        path, str(dataset_name), container=container
                     )
                     datasets.append(SessionDataset(
                         id=_stable_id(logical),
                         label=label,
-                        kind="time-lapse",
-                        primary_path=str(lapse.anchor.path),
-                        primary_dataset=lapse.anchor.dataset,
+                        kind="scan",
+                        primary_path=str(path),
+                        primary_dataset=str(dataset_name),
                         source_key=source_key,
-                        source_refs=refs,
-                        planned_timepoints=int(lapse.planned_count),
-                        timepoint_origin=max(0, int(lapse.anchor.ordinal) - int(lapse.anchor_index)),
+                        source_refs=[self._source_ref(path, str(dataset_name))],
                         scan_label=scan_label,
                         decoded_bytes=decoded_bytes,
                     ))
-                    continue
+            finally:
+                _close_source(container)
 
-                relative_path = self._relative_source_path(path)
-                # An ImControl streamed TIFF starts with generic series names
-                # and receives its detector/OME name only on finalization.
-                # A single-series TIFF is identified by its *file*, so its
-                # Session ID (and an already-waiting Auto job) stays stable.
-                identity = (
-                    "single-tiff" if path.suffix.lower() in {".tif", ".tiff"}
-                    and len(names) == 1 else str(dataset_name)
-                )
-                source_key = f"scan|{relative_path}|{identity}"
-                logical = f"scan|{_norm_path(path)}|{identity}"
-                if logical in seen_logical:
-                    continue
-                seen_logical.add(logical)
-                label = path.name if len(names) == 1 else f"{path.name}::{dataset_name}"
-                scan_label, decoded_bytes = self._source_metadata(path, str(dataset_name))
-                datasets.append(SessionDataset(
-                    id=_stable_id(logical),
-                    label=label,
-                    kind="scan",
-                    primary_path=str(path),
-                    primary_dataset=str(dataset_name),
-                    source_key=source_key,
-                    source_refs=[self._source_ref(path, str(dataset_name))],
-                    scan_label=scan_label,
-                    decoded_bytes=decoded_bytes,
-                ))
+        if progress is not None:
+            progress(len(candidates), len(candidates))
 
         # An ImControl multi-file TIFF can appear as an otherwise readable
         # generic single-series scan before its final OME lapse annotations.
