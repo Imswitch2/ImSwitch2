@@ -47,24 +47,45 @@ def test_the_name_is_told_apart_from_the_options_of_imswitch(argv, expected):
     assert demo.splitArguments(argv) == expected
 
 
-def test_demo_is_replaced_by_setup_for_a_restart():
-    assert demo.withSetupInsteadOfDemo(['--debug', '--demo', 'sted', '--scale', '1'], 'mock/x.json') \
-        == ['--debug', '--setup', 'mock/x.json', '--scale', '1']
-    assert demo.withSetupInsteadOfDemo(['--demo=sted'], 'mock/x.json') == ['--setup', 'mock/x.json']
+def test_a_demo_runs_the_shipped_setup_not_a_same_named_one_the_user_edited(tmp_path, monkeypatch):
+    folder = tmp_path / 'setups'
+    monkeypatch.setattr(configfiletools, 'getSetupFilesDir', lambda options=None: str(folder))
+    relName, shippedPath = demo.shippedSetupOf(demo.findDemo('monalisa'))
+    users = folder / relName
+    users.parent.mkdir(parents=True)
+    users.write_text('{"edited": true, "names": "a physical laser"}', encoding='utf-8')
+    shipped = open(shippedPath, 'rb').read()
+
+    name = demo.placeSetup('monalisa')
+    placed = configfiletools.getSetupFilePath(name)
+    assert open(placed, 'rb').read() == shipped
+    assert users.read_text(encoding='utf-8').startswith('{"edited": true')   # left alone
+    assert name not in configfiletools.getSetupList(str(folder))            # not offered as a setup
+
+    with open(placed, 'w', encoding='utf-8') as f:                           # saved during a demo
+        f.write('{"saved": "during the last demo"}')
+    assert demo.placeSetup('monalisa') == name
+    assert open(placed, 'rb').read() == shipped                              # every launch afresh
 
 
-def test_a_setup_folder_without_the_file_gets_a_copy_and_an_existing_one_is_kept(
-        tmp_path, monkeypatch):
-    monkeypatch.setattr(configfiletools, 'getSetupFilePath',
-                        lambda name, options=None: os.path.join(str(tmp_path), name))
-    relName = demo.placeSetup('monalisa')
-    target = tmp_path / relName
-    shipped = setupfolder.shippedSetupPath(os.path.basename(relName))
-    assert target.read_bytes() == shipped.read_bytes()
+def test_a_demo_run_leaves_the_usual_setup_and_a_setup_choice_restarts_without_it(monkeypatch):
+    import sys
+    monkeypatch.setattr(configfiletools, '_setupForThisRun', None)
+    saved = []
+    monkeypatch.setattr(configfiletools, '_writeOptionsFile', saved.append)
+    monkeypatch.setattr(demo, 'placeSetup', lambda name: '.demo/mock/x.json')
+    usual = configfiletools.loadOptions()[0].setupFileName
 
-    target.write_text('{"edited": true}', encoding='utf-8')
-    assert demo.placeSetup('monalisa') == relName
-    assert target.read_text(encoding='utf-8') == '{"edited": true}'
+    demo.useForThisRun('sted')
+    options = configfiletools.loadOptions()[0]
+    assert options.setupFileName == '.demo/mock/x.json'
+    configfiletools.saveOptions(options)
+    assert [o.setupFileName for o in saved] == [usual]
+
+    monkeypatch.setattr(sys, 'argv', ['imswitch', '--debug', '--demo', 'sted', '--scale', '1'])
+    assert configfiletools.restartArgumentsForSetupChoice() == ['--debug', '--scale', '1']
+    monkeypatch.setattr(sys, 'argv', ['imswitch', '--demo=sted'])
+    assert configfiletools.restartArgumentsForSetupChoice() == []
 
 
 def test_no_name_lists_the_demos_and_an_unknown_one_is_refused_before_anything_starts(

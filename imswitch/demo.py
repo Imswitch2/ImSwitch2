@@ -9,7 +9,6 @@ setup: it runs without hardware, for this run only, and leaves the setup
 ImSwitch normally starts with alone.
 Arguments other than the demo's name go to ``imswitch`` unchanged. """
 import os
-import shutil
 import sys
 from dataclasses import dataclass
 
@@ -98,38 +97,40 @@ def findDemo(name):
     return demo
 
 
+#: Where a demo's setup is copied, inside the setup folder: a hidden folder,
+#: which the setup lists, the setup picker and name lookups all skip.
+DEMO_FOLDER = '.demo'
+
+
 def placeSetup(name):
-    """ The setup of the demo ``name`` as ``--setup`` takes it: its name in
-    the setup folder in use. A folder that does not hold the file (another
-    folder was chosen in Preferences, or the examples were removed) gets a
-    copy; a file that is there is used as it is and never overwritten.
+    """ The setup of the demo ``name``, freshly copied from the one ImSwitch
+    ships, as the setup folder names it: ``.demo/<shipped name>``. The copy
+    is replaced at every launch, so a demo always runs the shipped setup --
+    never a file of the same name the user edited in the setup folder, which
+    is left alone -- and what a demo saves to its setup lasts until the next.
 
     Imports ImControl, so call it once the application is prepared. """
-    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.model import configfiletools, setup_patch
 
     relName, shippedPath = shippedSetupOf(findDemo(name))
-    target = configfiletools.getSetupFilePath(relName)
-    if not os.path.isfile(target):
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copyfile(shippedPath, target)
-    return relName
+    demoName = f'{DEMO_FOLDER}/{relName}'.replace('\\', '/')
+    target = configfiletools.getSetupFilePath(demoName)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(shippedPath, encoding='utf-8') as shipped:
+        setup_patch.writeTextAtomically(target, shipped.read())
+    return demoName
 
 
-def withSetupInsteadOfDemo(argv, setupName):
-    """ ``argv`` with ``--demo NAME`` (or ``--demo=NAME``) replaced by
-    ``--setup setupName``. """
-    out, skip = [], False
-    for arg in argv:
-        if skip:
-            skip = False
-        elif arg == '--demo':
-            out += ['--setup', setupName]
-            skip = True
-        elif arg.startswith('--demo='):
-            out += ['--setup', setupName]
-        else:
-            out.append(arg)
-    return out
+def useForThisRun(name):
+    """ Run on the demo ``name`` (``imswitch --demo``): its setup is placed
+    (see placeSetup) and used as ``--setup`` would, for this run only; the
+    setup ImSwitch normally starts with is not changed. The command line
+    keeps ``--demo``, so a restart places the shipped setup again. """
+    from imswitch.imcontrol.model import configfiletools
+
+    setupName = placeSetup(name)
+    configfiletools.useSetupForThisRun(setupName)
+    return setupName
 
 
 def main(argv=None):
