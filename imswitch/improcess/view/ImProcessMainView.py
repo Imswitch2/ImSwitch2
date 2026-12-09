@@ -511,11 +511,12 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             if showMulticolorPanel
             else None
         )
+        # The plot controls are there whether or not the Graph panel was opened
+        # at startup (``graphPanel`` is off by default): Plot opens the panel.
         self.resultsTableWidget = ResultsTableWidget(
-            show_filter=True, show_csv=True, show_plot=self.graphWidget is not None
+            show_filter=True, show_csv=True, show_plot=True
         )
-        if self.graphWidget is not None:
-            self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
+        self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
 
         self.parTree = ReconParTree()
         self.showPatBool = self.parTree.p.param('Show pattern')
@@ -1686,7 +1687,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def _onTablePlotRequested(self, spec):
         """Render a results-table plot request into the shared Graph panel."""
-        if self.graphWidget is None:
+        if getattr(self, 'graphWidget', None) is None:
+            # The Graph is a runtime panel; open it the way a pushed plot does.
+            self.sigLoadProcessorRequested.emit('graph')
+        if getattr(self, 'graphWidget', None) is None:
+            self._showStatusMessage("Could not open the Graph panel; see log.")
             return
         try:
             from imswitch.improcess.model.table_plots import build_plot_payloads

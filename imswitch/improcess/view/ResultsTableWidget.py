@@ -173,15 +173,17 @@ class ResultsTableWidget(QtWidgets.QWidget):
         if show_filter or show_copy or show_csv:
             layout.addLayout(toolbar)
 
-        self.table = self._make_result_table()
-        self.table.horizontalHeader().sectionClicked.connect(self._sort_on_header_clicked)
-        layout.addWidget(self.table)
-
+        # The plot controls sit above the table: below it they fall out of
+        # sight in a short dock, and a long table pushes them away.
         if show_plot:
             self.plotRow = self._make_plot_controls()
             # Nothing to plot until there is a table.
             self.plotRow.setVisible(False)
             layout.addWidget(self.plotRow)
+
+        self.table = self._make_result_table()
+        self.table.horizontalHeader().sectionClicked.connect(self._sort_on_header_clicked)
+        layout.addWidget(self.table)
 
         # Ctrl+C copies even where the button is left out.
         QtWidgets.QShortcut(
