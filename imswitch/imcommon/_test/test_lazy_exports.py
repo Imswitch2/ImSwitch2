@@ -59,6 +59,8 @@ def test_exported_class_leaves_anything_else_alone():
 
 
 def test_the_widget_factory_accepts_the_module(qtbot):
+    from qtpy import QtCore
+
     from imswitch.imcontrol.view.widgets import basewidgets
     import importlib
 
@@ -69,8 +71,18 @@ def test_the_widget_factory_accepts_the_module(qtbot):
     factory = basewidgets.WidgetFactory(SimpleNamespace())
     widget = factory.createWidget(module)
     qtbot.addWidget(widget)
-
-    assert isinstance(widget, module.LiveReconWidget)
+    try:
+        assert isinstance(widget, module.LiveReconWidget)
+    finally:
+        # pytest-qt only holds a weak reference. A parentless widget that is
+        # merely dropped is destroyed by the garbage collector with its
+        # pyqtgraph scene's view boxes first, and the next event pass asks the
+        # histogram's InfiniteLines for their bounds (a segmentation fault).
+        # Close it and delete it while the event loop can still settle it.
+        widget.close()
+        widget.deleteLater()
+        qtbot.wait(0)
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
 
 
 def test_the_controller_factory_accepts_the_module():
