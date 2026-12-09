@@ -82,7 +82,7 @@ from imswitch.imcontrol.view.configeditor.section_form import (  # noqa: F401  (
     _field_option_label, _json_to_display, _option_label, _parse_freeform_value,
     _parse_number, _multiselect_item_text, _CHOICE_OTHER, _CHOICE_NOT_KNOWN,
     _grouped_choices, _ChoiceList, _collect_section_result, _SectionFieldWidgets,
-    _CustomRowsMixin, _f, WRITE_AS_WRITTEN, _writes_as_written,
+    _CustomRowsMixin, _f, WRITE_AS_WRITTEN, _writes_as_written, field_errors,
     PRIMARY_CHOICE_LABEL, PRIMARY_CHOICE_TOOLTIP, is_dark_mode,
 )
 
@@ -994,6 +994,9 @@ def _new_section_seed(schema: dict) -> dict:
     required = {f["key"] for f in schema.get("fields", []) if f.get("req")}
     return {k: v for k, v in seed.items() if k in required}
 
+
+#: The key of the JSON field that holds an object's undeclared keys.
+_EXTRA_KEY = "__other__"
 
 #: The ImProcess block of a setup. It is edited on the centre canvas, in its
 #: own dialog, and is therefore not offered in the System card.
@@ -2965,6 +2968,16 @@ class PropertyEditor(QWidget):
         for nest_key, nest_fields in schema.get("nested", {}).items():
             for f in nest_fields:
                 all_fields.append((f"nested:{nest_key}", f))
+            extra = (schema.get("nested_meta", {}).get(nest_key) or {}).get("extra")
+            if extra:
+                # The keys the schema does not declare for this object, as JSON.
+                all_fields.append((f"nested_extra:{nest_key}", {
+                    "key": _EXTRA_KEY, "label": "Other keys", "type": "json",
+                    "default": {}, "req": False, "grp": extra["group"],
+                    "expects": "object",
+                    "tip": f"Further keys of '{nest_key}' the schema does not list, "
+                           f'as JSON, e.g. {{"key": value}}.',
+                }))
 
         for section, f in all_fields:
             grp = f["grp"]
@@ -2997,6 +3010,12 @@ class PropertyEditor(QWidget):
                             if alias in props:
                                 current, spelling = props[alias], alias
                                 break
+                elif section.startswith("nested_extra:"):
+                    nest_key = section.split(":", 1)[1]
+                    declared = {c["key"] for c in schema["nested"].get(nest_key, [])}
+                    container = props.get(nest_key)
+                    current = ({k: v for k, v in container.items() if k not in declared}
+                               if isinstance(container, dict) else {})
                 else:
                     nest_key = section.split(":", 1)[1]
                     container = props.get(nest_key)
@@ -3170,6 +3189,15 @@ class PropertyEditor(QWidget):
             mgr = self._custom_mgr_edit.text().strip() or self._device.get("managerName", "")
         else:
             mgr = raw_mgr or self._device.get("managerName", "")
+        problems = field_errors(self._field_widgets)
+        if problems:
+            # Nothing is applied: the device keeps what it had until the
+            # text is valid JSON of the expected kind.
+            self._val_lbl.setStyleSheet("color:#C00000; font-size:8pt;")
+            self._val_lbl.setText("\n".join(problems))
+            self._val_lbl.setVisible(True)
+            return
+        self._val_lbl.setStyleSheet("color:#C06000; font-size:8pt;")
         schema = _schema_for_manager(mgr)
         new_device: dict = {"managerName": mgr, "managerProperties": {}}
         props = new_device["managerProperties"]
@@ -3186,8 +3214,12 @@ class PropertyEditor(QWidget):
         edited_containers = {
             section.split(":", 1)[1]
             for (section, _key), fw in self._field_widgets.items()
-            if section.startswith("nested:") and fw.is_touched()
+            if section.startswith(("nested:", "nested_extra:")) and fw.is_touched()
         }
+        # Objects whose undeclared keys the operator edited as JSON: what that
+        # field holds is all there is, so the merge below must not restore a
+        # key the operator removed from it.
+        extras_edited: dict[str, dict] = {}
 
         def container_exists(nest_key: str) -> bool:
             """The dict will be in what Apply writes: the file has it, the code
@@ -3220,6 +3252,10 @@ class PropertyEditor(QWidget):
                     props[key] = value
                 else:
                     new_device[key] = value
+                continue
+            if section.startswith("nested_extra:"):
+                if fw.is_touched() and isinstance(fw.get_value(), (dict, type(None))):
+                    extras_edited[section.split(":", 1)[1]] = fw.get_value() or {}
                 continue
             val = fw.get_value()
             field = self._field_defs.get((section, key), {})
@@ -3257,6 +3293,11 @@ class PropertyEditor(QWidget):
                 nest_key = section.split(":", 1)[1]
                 nested_keys[nest_key][key] = val
 
+        for nest_key, extra_vals in extras_edited.items():
+            declared = {c["key"] for c in schema["nested"].get(nest_key, [])}
+            for k, v in extra_vals.items():
+                if k not in declared:
+                    nested_keys[nest_key].setdefault(k, v)
         for nest_key, nest_vals in nested_keys.items():
             original = props_on_load.get(nest_key, _MISSING)
             if nest_vals:
@@ -3318,6 +3359,10 @@ class PropertyEditor(QWidget):
                 nest_key: {f["key"] for f in fields}
                 for nest_key, fields in schema.get("nested", {}).items()
             }
+            for nest_key in extras_edited:
+                original_nested = props_on_load.get(nest_key)
+                if isinstance(original_nested, dict):
+                    schema_nested_prop_keys[nest_key] |= set(original_nested)
             
             # Merge to restore unknown fields
             new_device = merge_preserving_unknown(
@@ -4898,6 +4943,10 @@ class ImProcessSectionDialog(_CustomRowsMixin, QDialog):
                 )
                 self._err_lbl.setText(problem)
                 return
+        problems = field_errors(self._field_widgets)
+        if problems:
+            self._err_lbl.setText("\n".join(problems))
+            return
         out, missing = _collect_section_result(
             self._schema, self._received, self._field_widgets, self._custom_widgets
         )

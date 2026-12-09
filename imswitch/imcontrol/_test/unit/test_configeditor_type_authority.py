@@ -219,13 +219,16 @@ class TestMaterialize:
         props = {f["key"]: f for f in form["props"]}
         assert {k: f["type"] for k, f in props.items()} == {
             # A number since example_no_hardware's mock TSI camera declares one.
-            "cameraPixelSizeUm": "float", "cameraSerial": "text", "defaults": "json",
+            "cameraPixelSizeUm": "float", "cameraSerial": "text",
             "dllLocation": "text", "flushFrameLimit": "int",
             # The SDK ring depth, declared when the audit made it settable.
             "frameBufferDepth": "int",
             # Reconnect 2.0: the fallback mock is an explicit (here: default) opt-in.
             "useMockOnFailure": "bool",
         }
+        # ``defaults`` is an object with declared members: a field per member.
+        assert {f["key"] for f in form["nested"]["defaults"]} == {
+            "exposure_us", "frame_rate", "gain", "operation_mode", "trigger_polarity"}
         assert props["cameraSerial"]["nullable"] is True
         assert props["cameraSerial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
@@ -341,7 +344,8 @@ def test_every_untemplated_manager_shows_typed_fields_not_a_raw_tab(property_edi
             continue
         form = editor._schema_for_manager(name)
         canonical = {k for k, p in info.properties_schema["properties"].items() if "x-imswitch-alias-of" not in p}
-        assert {f["key"] for f in form["props"]} == canonical, name
+        # An object with declared members is laid out member by member.
+        assert {f["key"] for f in form["props"]} | set(form["nested"]) == canonical, name
         assert all(f["type"] != "" for f in form["props"]), name
         [(section, device_name, device)] = [(s, n, d) for s, entries in fixtures[name].items() for n, d in entries.items()]
         property_editor.load_device(section, device_name, copy.deepcopy(device))
