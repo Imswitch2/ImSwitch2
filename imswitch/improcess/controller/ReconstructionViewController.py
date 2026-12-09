@@ -168,6 +168,15 @@ class ReconstructionViewController(ImProcessWidgetController):
         self._commChannel.sigResultsChanged.emit()
         return True
 
+    def setGallery(self, tiles: int) -> bool:
+        """Show ``tiles`` consecutive slices side by side (1: the single
+        slice). Only the embedded viewer has a gallery; False in window mode."""
+        setter = getattr(self._widget, "setGallery", None)
+        if _window_manager(self) is not None or not callable(setter):
+            return False
+        setter(int(tiles))
+        return True
+
     def showPlane(self, axisLabel: str, index: int) -> bool:
         """Move the slider of the displayed axis labelled ``axisLabel`` to
         ``index``; False when the result on screen has no such slider."""
