@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- ``--scale`` **works on every launcher.** ``python -m imswitch.improcess``, ``python -m imswitch.imcontrol`` and the Config Studio ignored ``--scale FACTOR``; only ``imswitch`` took it. The Config Studio now also follows the ``IMSWITCH_UI_SCALE`` environment variable.
 - **ImProcess Results table: a Clear button.** Removes the selected rows, or every row when none are selected (Delete removes the selected rows). Only the table changes; no result or file is touched. Rows added by a measurement now also sort by their number when a header is clicked, like rows loaded from a CSV.
 - **ImProcess Results table: the plot controls are always there, and at the top.** The row that plots a column (histogram, line, scatter, 2D histogram) was only built when the Graph panel was switched on at startup (``graphPanel``, off by default), so a table of ROI measurements could not be plotted. The row is now always shown once the table has rows, sits above the table, and **Plot** opens the Graph panel when it is not open yet.
 - **The SLM managers are part of the installed package again.** Their folder had no ``__init__.py``, so they loaded from a source checkout but were missing from the wheel and from the installers: a setup with an SLM reported *Could not resolve slm manager* there. A test now refuses any source folder that is not a package.
