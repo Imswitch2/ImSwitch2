@@ -145,13 +145,13 @@ explicit about, because each one looks like a bug when you hit it:
     :func:`~imswitch.imcontrol.model.plugins.discovery.discover_contributions`
     enumerates the ``imswitch.manifest`` entry point group through
     ``importlib.metadata``.  In a bundle, only distributions whose metadata was
-    copied in at build time exist.  A bundled ImSwitch2 therefore supports
-    exactly the device plugins that were installed in the build environment.
+    copied in at build time exist -- plus those installed into the user
+    packages folder (`Adding Python packages to a bundle`_).
 
 **Scripts can only import what was bundled.**
     ``imscripting`` executes arbitrary user Python.  In a source install a user
     can ``pip install`` anything and use it from a script; in a bundle the
-    module set is fixed.
+    module set is fixed, except for the user packages folder.
 
 **The hardware Python packages are bundled; vendor drivers are not.**
     See `Hardware support`_.  The bundle carries the ``hardware`` extra
@@ -222,6 +222,63 @@ Hamamatsu DCAM, the Thorlabs Kinesis / ThorCam software and FTDI driver, The
 Imaging Source's IC4 runtime, ... -- and the vendor Python packages that are
 not on PyPI (``thorlabs_tsi_sdk``, ``imagingcontrol4``).  NI-DAQmx has no
 macOS driver at all, so on macOS ``nidaqmx`` imports but cannot open a device.
+
+
+Adding Python packages to a bundle
+==================================
+
+A bundle adds one folder to its import path at start-up:
+``ImSwitchConfig/python_packages`` (``%USERPROFILE%\Documents\ImSwitchConfig``
+on Windows, ``~/ImSwitchConfig`` elsewhere).  It is for what the bundle does
+not contain -- vendor wrappers that are not on PyPI (``thorlabs_tsi_sdk``,
+``imagingcontrol4``), a device plugin, a module a script needs -- and it needs
+no rebuild.  ImSwitch2 never creates it.  Fill it from any Python on the
+machine, which only downloads and unpacks:
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: <package>
+
+and for an SDK's local wheel or source folder (as the vendor's instructions
+name it, e.g. the ``thorlabs_tsi_camera_python_sdk_package.zip`` of ThorCam):
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: --no-deps path/to/sdk.whl
+   pip install --target "<ImSwitchConfig>/python_packages" --no-deps path/to/sdk_folder_or.zip
+
+The second form builds a pure-Python source package with the Python that runs
+pip, which is fine for pure Python; a compiled one must come as a wheel for
+3.12.  ``--no-deps`` keeps pip from putting a second numpy and friends into
+the folder; leave it out when the package needs dependencies the bundle does
+not have.  Then restart ImSwitch2.
+
+How it behaves (``imswitch/imcommon/model/userpackages.py``, called by
+``release/pyinstaller/imswitch_bundle_entry.py`` before anything else of
+ImSwitch2 is loaded, for all three applications; a pip or source install
+ignores the folder):
+
+* **The bundle wins.**  The folder is appended to ``sys.path``, after the
+  bundle's own entries, so a package the bundle contains is always the
+  bundle's; one that the folder holds too is named in a warning in the log.
+  A package the bundle carries only part of is not completed from the folder.
+* ``.pth`` files are processed (the folder is added with
+  ``site.addsitedir``), as in a site-packages: some packages need them.  A
+  broken one is reported on the console and skipped.
+* Packages there carry their ``.dist-info``, so device plugins installed there
+  are discovered through their entry points like pip-installed ones.
+* On Windows the folder is also a DLL directory, for wrappers whose DLLs sit
+  at its top level.
+* The log says at start-up which folder was added and what it holds
+  (``User packages folder ...: N top-level package(s) ... (Python 3.12, ...)``,
+  or that it is not present); the ``Python 3.12.x, Qt ...`` line after
+  ``Starting ImSwitch`` gives the bundle's full Python version.  Both are in
+  **View > Log** and ``ImSwitchConfig/logs/imswitch.log``.
+
+Limits: packages must be built for the bundle's Python (3.12) and platform
+(``win_amd64`` or ``macosx_*_arm64``); a compiled package built against
+another numpy than the bundled one may fail to import; and vendor drivers
+still have to be installed as usual.
 
 
 Building on Windows
@@ -361,6 +418,7 @@ A passing run::
    ok    module packages (imcontrol, improcess, imscripting)
    ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
    ok    hardware packages (nidaqmx 1.7.0, pyvisa 1.16.2 with @py, pylablib 1.4.5, microscope, numba 0.68.1)
+   ok    user packages folder (.../ImSwitchConfig/python_packages: not added, no such folder)
    ok    launch mode (ImSwitch2 -> imswitch)
    ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)
    ok    Config Studio application (ImSwitch Config Studio — [new])
@@ -490,7 +548,11 @@ a launcher; and the start-up on the newest macOS that 3.12 is for.
 
 The hardware packages (`Hardware support`_) are checked by the self-test's
 imports only.  Not yet tried from a bundle: an NI-DAQ, VISA, Kinesis or
-python-microscope device on a rig with its driver installed.
+python-microscope device on a rig with its driver installed.  Nor the user
+packages folder (`Adding Python packages to a bundle`_), whose hook is unit
+tested with the frozen flag simulated: a package installed there with ``pip
+install --target`` imported from a script, and a device plugin installed there
+found by a setup.
 
 
 Code signing

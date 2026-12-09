@@ -13,8 +13,9 @@ editable install breaks the bundle's distribution metadata):
     pyinstaller imswitch.spec --noconfirm
 
 See ``docs/packaging.rst`` for the full procedure and for what a bundle can and
-cannot do (a frozen app has no site-packages, so pip-installed device plugins
-and arbitrary imports in user scripts are not available).
+cannot do (a frozen app has no site-packages: pip-installed device plugins and
+arbitrary imports in user scripts are available only through the folder
+ImSwitchConfig/python_packages, which the bundle appends to its import path).
 
 The installed artifacts are named ``ImSwitch2``, not ``ImSwitch``, so they can
 sit beside a bundle of the upstream project without fighting it over the
@@ -231,6 +232,9 @@ hiddenimports += [
     'matplotlib.backends.backend_qt5agg',
     'PyQt5.Qsci',          # imscripting's editor; imported through qtpy
     'Pyro5.serializers',   # picked by name from the Pyro5 config
+    # imcommon/model/userpackages adds ImSwitchConfig/python_packages with
+    # site.addsitedir, for its .pth handling; it imports `site` lazily.
+    'site',
 ]
 
 # ---------------------------------------------------------------------------
