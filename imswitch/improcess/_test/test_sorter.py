@@ -123,6 +123,7 @@ class _Pane(QtWidgets.QWidget):
     _takeRows = ReconstructionView._takeRows
     getAllItemDatas = ReconstructionView.getAllItemDatas
     getCurrentItemData = ReconstructionView.getCurrentItemData
+    selectData = ReconstructionView.selectData
 
     def __init__(self):
         super().__init__()
