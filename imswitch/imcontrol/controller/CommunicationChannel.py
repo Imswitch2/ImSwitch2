@@ -116,6 +116,10 @@ class CommunicationChannel(SignalInterface):
     # Lifetime widget's lifetime / intensity / overlay images).
     sigUpsertStaticLayer = Signal(str, np.ndarray, object, object)  # (name, image, scale, options: colormap/rgb/contrast_limits)
     sigRemoveStaticLayer = Signal(str)  # (name)
+    # Result layers a controller keeps in the main viewer, updated in place:
+    # (jobName, [(data, layerKwargs, layerType), ...]) as napari LayerData.
+    sigResultLayersUpdated = Signal(str, object)
+    sigResultLayersRemoved = Signal(str)  # (jobName)
 
     # Recording events.
     sigRecordingStarted = Signal()
@@ -244,6 +248,13 @@ class CommunicationChannel(SignalInterface):
         if getattr(self, '_focusLock', None) is controller:
             self._focusLock = None
 
+    def getTiltCalibrationSnapshot(self) -> dict:
+        """Read the registered focus lock without polling any hardware."""
+        controller = self._focusLock
+        if controller is None:
+            raise RuntimeError('No focus lock is configured for tilt calibration')
+        return controller.getTiltCalibrationSnapshot()
+
     def waitForFocusReacquired(self, timeoutS: float = 10.0) -> bool:
         """ Block until the focus lock is holding again, or gives up.
 
@@ -279,6 +290,23 @@ class CommunicationChannel(SignalInterface):
         """Return whether a generic 'Scan' widget is registered in this setup."""
         controllers = getattr(self.__main, 'controllers', None) or {}
         return 'Scan' in controllers
+
+    def getRecordingMode(self):
+        """The Recording widget's current mode (a ``RecMode``), or None when
+        there is no Recording widget or it cannot say."""
+        controllers = getattr(self.__main, 'controllers', None) or {}
+        return getattr(controllers.get('Recording'), 'recMode', None)
+
+    def getSnapSaveFormat(self):
+        """The Recording widget's snapshot file format (a ``SaveFormat``), or
+        None when there is no Recording widget."""
+        controllers = getattr(self.__main, 'controllers', None) or {}
+        widget = getattr(controllers.get('Recording'), '_widget', None)
+        getter = getattr(widget, 'getSaveSnapFormat', None)
+        if not callable(getter):
+            return None
+        from imswitch.imcontrol.model import SaveFormat
+        return SaveFormat(getter())
 
     def getRecordingScanSourceNames(self):
         """Widget keys of every controller a scan recording could drive.

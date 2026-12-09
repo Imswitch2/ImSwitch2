@@ -652,8 +652,8 @@ def _vector_overlay_svg(shape: VectorShape, mapper: _Mapper) -> str:
             f'stroke-linecap="round" stroke-linejoin="round"/>')
 
 
-def arrow_geometry(tail, head, line_width_pt: float):
-    """Shaft end and arrowhead triangle for an arrow in figure points.
+def arrow_geometry(tail, head, line_width_pt: float, *, units_per_pt: float = 1.0):
+    """Shaft end and triangle in the input coordinates (figure points by default).
 
     The shaft stops where the head begins, so a thick line never pokes
     through the tip. Returns ``(shaft_end, triangle)``; ``triangle`` is three
@@ -666,10 +666,10 @@ def arrow_geometry(tail, head, line_width_pt: float):
     head_length = max(ARROW_HEAD_MIN_LENGTH_PT, ARROW_HEAD_LENGTH_PER_LINE_WIDTH * line_width_pt)
     if length <= 0:
         return tuple(head), [tuple(head)] * 3
-    head_length = min(head_length, length)
+    head_length = min(head_length * units_per_pt, length)
     unit = direction / length
     normal = np.array([-unit[1], unit[0]])
-    base = head - unit * head_length
+    base = tail if head_length == length else head - unit * head_length
     half = head_length * ARROW_HEAD_HALF_WIDTH_FRACTION
     triangle = [tuple(head), tuple(base + normal * half), tuple(base - normal * half)]
     return tuple(base), triangle

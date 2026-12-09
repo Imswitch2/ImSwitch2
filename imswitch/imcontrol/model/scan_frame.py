@@ -162,9 +162,18 @@ class ScanFrame(np.ndarray):
     """
 
     geometry: Optional[FrameGeometry]
+    #: Where the scan is writing in this frame: the index of the plane being
+    #: filled in its leading axes (z, t, line steps), or None.
+    live_plane: Optional[tuple]
 
     def __array_finalize__(self, obj):
         self.geometry = None
+        self.live_plane = None
+
+
+#: What a point detector calls the axis that advances every scanned line
+#: (``displayAxisNames``): faster than a whole image is completed.
+LINE_STEPS_AXIS = 'line steps'
 
 
 def with_frame_geometry(array: np.ndarray, geometry: Optional[FrameGeometry]) -> np.ndarray:
@@ -178,6 +187,30 @@ def with_frame_geometry(array: np.ndarray, geometry: Optional[FrameGeometry]) ->
     frame = np.asarray(array).view(ScanFrame)
     frame.geometry = geometry
     return frame
+
+
+def with_live_plane(array: np.ndarray, plane: Optional[tuple]) -> np.ndarray:
+    """``array`` carrying the index of the plane a scan is writing in it.
+
+    Published with the frame rather than kept on the detector, so the viewer
+    reads the plane of exactly this frame. A :class:`ScanFrame` keeps its
+    geometry; with no plane the array is returned unchanged. No pixels are
+    copied.
+    """
+    if plane is None:
+        return array
+    geometry = frame_geometry_of(array)
+    frame = np.asarray(array).view(ScanFrame)
+    frame.geometry = geometry
+    frame.live_plane = tuple(int(v) for v in plane)
+    return frame
+
+
+def live_plane_of(obj: Any) -> Optional[tuple]:
+    """The plane a frame was published as being written, or ``None``."""
+    if isinstance(obj, ScanFrame):
+        return obj.live_plane
+    return None
 
 
 def frame_geometry_of(obj: Any) -> Optional[FrameGeometry]:
@@ -205,10 +238,13 @@ __all__ = [
     'DisplayedScanGeometry',
     'FRAME_GEOMETRY_KEY',
     'FrameGeometry',
+    'LINE_STEPS_AXIS',
     'SCAN_GEOMETRY_METADATA_KEY',
     'ScanFrame',
     'frame_geometry_from_scan',
     'frame_geometry_from_scan_info',
     'frame_geometry_of',
+    'live_plane_of',
     'with_frame_geometry',
+    'with_live_plane',
 ]

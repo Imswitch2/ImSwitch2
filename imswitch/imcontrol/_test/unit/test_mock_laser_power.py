@@ -9,6 +9,8 @@ its own step: ON fraction, OFF dose (resolution), readout signal.
 """
 from types import SimpleNamespace
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -109,6 +111,55 @@ def test_the_published_state_and_range_make_a_power_fraction():
     assert states.get('binary').fraction is None                   # no power: full
     assert states.get('unknown') == states.get('unknown').__class__()
     assert LaserStates().get('488').enabled is None                # no controller
+
+
+def test_the_drive_a_laser_was_last_sent_wins_over_its_published_value():
+    """With separated Live/Scan powers the published value is the Live
+    setpoint while a scan drives the laser at its Scan setpoint: where the
+    manager records the drive it sent (``appliedDrive``), that is what the
+    laser gives -- through the calibration's own inverse where it runs on
+    one."""
+    attributes = {('Laser', name, 'Value'): value
+                  for name, value in (('raw', 1.0), ('lut', 3.0), ('quiet', 1.0))}
+    table = SimpleNamespace(percent_for_drive=lambda drive: 20.0 * drive)
+    managers = {
+        'raw': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                               usesCalibrationLookup=lambda: False,
+                               appliedDrive=lambda: 2.5),
+        'lut': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                               usesCalibrationLookup=lambda: True,
+                               powerCalibration=table, appliedDrive=lambda: 0.5),
+        'quiet': SimpleNamespace(isBinary=False, valueRangeMin=0, valueRangeMax=5,
+                                 usesCalibrationLookup=lambda: False,
+                                 appliedDrive=lambda: None),
+    }
+    states = LaserStates(attributes, managers)
+    assert states.get('raw').fraction == pytest.approx(0.5)        # 2.5 of 0-5 V
+    assert states.get('lut').fraction == pytest.approx(0.1)        # 0.5 V = 10 %
+    assert states.get('quiet').fraction == pytest.approx(0.2)      # none sent: as published
+
+
+def test_a_nidaq_laser_records_the_drive_it_sent():
+    from imswitch.imcontrol.model.managers.lasers.NidaqLaserManager import (
+        NidaqLaserManager,
+    )
+    sent = []
+    daq = SimpleNamespace(isSimulated=True,
+                          setAnalog=lambda **kw: sent.append(kw['voltage']) or True)
+    info = SimpleNamespace(getAnalogChannel=lambda: 0, getDigitalLine=lambda: 1,
+                           managerProperties={}, valueRangeMin=0, valueRangeMax=5,
+                           valueRangeStep=0.1, wavelength=488, freqRangeMin=0,
+                           freqRangeMax=0, freqRangeInit=0)
+    try:
+        laser = NidaqLaserManager(info, '488', nidaqManager=daq)
+    except (AttributeError, TypeError) as exc:      # pragma: no cover - fixture drift
+        pytest.skip(f'LaserInfo stand-in no longer enough: {exc}')
+    assert laser.appliedDrive() is None
+    laser.setValue(1.5)
+    assert sent == [1.5] and laser.appliedDrive() == 1.5
+    daq.setAnalog = lambda **kw: False                # refused: still what it was
+    laser.setValue(4.0)
+    assert laser.appliedDrive() == 1.5
 
 
 def test_a_laser_is_lit_by_its_ttl_else_its_set_state_at_its_power():
@@ -249,8 +300,11 @@ def test_the_paths_agree_on_the_same_sample(bead):
     lattice = MockLattice.from_property(prop)
     for fraction in (0.1, 0.6):
         point = _point_signal(bead, fraction, prop)[0]
-        focus, *_ = lattice.foci([bead[0]], [bead[1]], FrameConditions(readout=fraction))
-        assert focus[0] == pytest.approx(point, rel=0.02)
+        conditions = FrameConditions(readout=fraction)
+        focus, *_ = lattice.foci([bead[0]], [bead[1]], conditions)
+        # The focus's background is the frame's flat haze; the point scan
+        # collects it under the beam.
+        assert focus[0] + lattice.background(conditions) == pytest.approx(point, rel=0.02)
 
 
 def test_the_live_camera_shows_the_readout_laser_as_set():
@@ -281,20 +335,31 @@ def test_each_monalisa_laser_acts_on_its_own_step():
     # ON power: how many emitters are on.
     on = [_frame(lattice, **{'405 (ON)': f}).on_fraction for f in (0.02, 0.1, 1.0)]
     assert on[0] < on[1] < on[2]
-    # Readout power: the emitters it switches off while reading saturate the
-    # signal, while the background keeps growing -- SNR peaks in between.
+    # Readout power: an RSFP's readout does not saturate its excitation (its
+    # I_sat is MW/cm^2, a readout kW/cm^2) -- the focus keeps its width -- but
+    # it switches the emitters off as it reads them: the signal levels off
+    # at the photon budget of a cycle while the background keeps growing.
+    assert lattice.effective_sigma_um(_frame(lattice, **{'488 (EXC)': 1.0, '488 (OFF)': 0.0}))[0] == \
+        pytest.approx(lattice.excitation_sigma_um)
     fx, fy = lattice.foci_um((128, 128), 0.075)
 
-    def snr(fraction):
+    def counts(fraction):
         frame = _frame(lattice, **{'488 (EXC)': fraction})
         brightness, *_ = lattice.foci(fx, fy, frame)
         background = float(lattice.physics.background(frame.readout))
-        signal = lattice.peak_counts * (brightness.max() - background)
-        noise = lattice.peak_counts * brightness.max() + lattice.read_noise_counts ** 2
-        return signal / np.sqrt(noise)
+        return brightness.max() - background, background
 
-    values = [snr(f) for f in (0.02, 0.3, 1.0)]
-    assert values[1] > values[0] and values[1] > values[2]
+    fast = replace(lattice, switching=replace(lattice.switching, readout_per_ms=3.0))
+
+    def fastCounts(fraction):
+        frame = _frame(fast, **{'488 (EXC)': fraction})
+        brightness, *_ = fast.foci(fx, fy, frame)
+        return brightness.max() - float(fast.physics.background(frame.readout))
+
+    (low, bgLow), (high, bgHigh) = counts(0.25), counts(1.0)
+    assert bgHigh == pytest.approx(4 * bgLow)                   # linear
+    assert high < 4 * low                                        # switched off while read
+    assert fastCounts(1.0) < 1.5 * fastCounts(0.5)               # nearly the whole budget
 
 
 def test_the_laser_widget_reaches_the_shipped_monalisa_camera(qtbot):
@@ -325,6 +390,49 @@ def test_the_laser_widget_reaches_the_shipped_monalisa_camera(qtbot):
         assert 0 < low < level()
         lasers.toggleLaser('488 (EXC)', False)
         assert level() == 0
+    finally:
+        rig.close()
+
+
+def test_a_monalisa_scan_runs_at_the_scan_powers_and_live_at_the_live_ones(qtbot):
+    """The shipped demo keeps two powers per laser (powerMode: separated):
+    an acquisition drives the lasers at their Scan setpoints, the live view
+    at their Live ones. The mock reads the drive each laser was last sent --
+    reading the published (Live) value, a scan ran at the dim screening
+    powers, and with one coupled power the live view at the scan's
+    (reported 2026-12-01)."""
+    from .test_scan_cloak_contract import CloakRig, _controllerClass
+    from imswitch.imcontrol._test import optionsBasic
+    from imswitch.imcontrol.view import widgets
+
+    rig = CloakRig('SimpleMoNaLISA')
+    try:
+        lasers = rig.factory.createController(
+            _controllerClass('LaserController'), widgets.LaserWidget(optionsBasic))
+        rig.main.controllers['Laser'] = lasers
+        assert lasers._isSeparatedPowerMode()
+        source = rig.master.detectorsManager['Camera']._mockFrames
+        names = ('405 (ON)', '488 (OFF)', '488 (EXC)')
+
+        def fractions():
+            return tuple(round(source.states.get(name).fraction or 0.0, 3) for name in names)
+
+        for name, live, scan in (('405 (ON)', 0.3, 0.3), ('488 (OFF)', 0.0, 0.15),
+                                 ('488 (EXC)', 0.03, 0.1)):
+            # In percent where the laser runs on its simulated calibration,
+            # else in volts (0-5 V; a test home without the calibration store).
+            full = 100.0 if rig.master.lasersManager[name].usesCalibrationLookup() else 5.0
+            lasers.setLaserPowerSetting(name, live * full, 'live')
+            lasers.setLaserPowerSetting(name, scan * full, 'scan')
+        assert fractions() == (0.3, 0.0, 0.03)
+        seen = []
+        rig.master.nidaqManager.sigScanBuilt.connect(lambda *a: seen.append(fractions()))
+        rig.scan.setScanPage('advanced')
+        rig.panel.backend.setRepeatEnabled(False)
+        rig.panel.backend.scanButton.click()
+        assert rig.waitForEnd(60.0)
+        assert seen and seen[0] == (0.3, 0.15, 0.1)
+        assert fractions() == (0.3, 0.0, 0.03)
     finally:
         rig.close()
 

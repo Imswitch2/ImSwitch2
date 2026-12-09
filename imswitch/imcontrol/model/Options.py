@@ -61,6 +61,11 @@ class MemoryOptions:
     #: so a re-run starts from them. MiB, a positive whole number. Least
     #: recently used results go first; evicting one only costs a re-run.
     workflowCacheMB: Any = 4096
+    #: The per-pixel TCSPC histograms the Lifetime panel keeps from its last
+    #: run ("Keep histograms"), all detectors together. MiB, a positive whole
+    #: number. A run whose histograms would exceed it is refused before it
+    #: starts, saying the size and this limit.
+    keptHistogramsMB: Any = 2048
     #: What recordings kept only in memory ("Save in memory") may hold in
     #: all, the ones still held included. MiB, a positive whole number;
     #: unset (None), a recording may fill half of the memory available when

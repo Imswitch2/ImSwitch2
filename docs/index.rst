@@ -189,6 +189,7 @@ start-up, managers, signal buses, the recording path — see
     scan-lifecycle
     adding-device-support
     mock-infrastructure
+    virtual-microscope
     no-hardware-validation
     packaging
     agent-task-templates

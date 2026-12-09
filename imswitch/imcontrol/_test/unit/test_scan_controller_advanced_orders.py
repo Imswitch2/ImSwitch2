@@ -228,15 +228,59 @@ def test_a_file_naming_an_unknown_timing_policy_is_not_applied(rig):
     assert rig.scan._analogParameterDict['axis_length'][:2] == [3.0, 3.0]
 
 
-def test_a_swept_designer_greys_the_order_column_with_the_reason(qtbot):
+def test_a_swept_designer_hides_the_order_column(qtbot):
     rig = AdvancedRig(designer='GalvoScanDesigner')
     try:
-        combo = rig.widget.scanPar['orderX']
-        assert not combo.isEnabled()
-        assert 'GalvoScanDesigner, which sweeps its fast axis' in combo.toolTip()
-        assert rig.widget.getScanAxisOrder('X') == 'forward'
+        assert rig.widget.orderLabel.isHidden()
+        for name in 'XYZ':
+            assert rig.widget.scanPar['order' + name].isHidden()
+            assert rig.widget.getScanAxisOrder(name) == 'forward'
+        assert 'GalvoScanDesigner, which sweeps its fast axis' in \
+            rig.widget.scanPar['orderX'].toolTip()
     finally:
         rig.close()
+
+
+def test_the_order_column_is_shown_where_the_designer_plays_it(rig):
+    assert not rig.widget.orderLabel.isHidden()
+    for name in 'XYZ':
+        assert not rig.widget.scanPar['order' + name].isHidden()
+        assert rig.widget.scanPar['order' + name].isEnabled()
+
+
+def test_a_saved_order_falls_back_to_forward_with_one_line_on_a_swept_designer(qtbot, caplog):
+    rig = AdvancedRig(designer='GalvoScanDesigner')
+    try:
+        with caplog.at_level('INFO'):
+            rig.load(lengths=[3.0, 6.0, 0.0], steps=[0.5, 0.5, 1.0],
+                     orders=['forward', 'interleave:3', 'forward'])
+        lines = [r.getMessage() for r in caplog.records if 'scanning it forward' in r.getMessage()]
+        assert len(lines) == 1 and 'interleave:3' in lines[0] and 'Y' in lines[0]
+        assert [rig.widget.getScanAxisOrder(n) for n in 'XYZ'] == ['forward'] * 3
+        assert rig.widget.scanPar['orderY'].currentData() == 'forward'
+        # Column-dependent code still works with the column hidden: the
+        # parameters carry no order and the state round-trips.
+        rig.scan.getParameters()
+        assert 'axis_order' not in rig.scan._analogParameterDict
+        state = rig.scan.getComponentState()
+        assert 'axis_order' not in state['analogParameterDict']
+        assert state['timingPolicy'] == 'advanced-compatible-v1'
+        rig.scan.getParameters()
+        assert rig.scan._analogParameterDict['axis_length'][:2] == [3.0, 6.0]
+    finally:
+        rig.close()
+
+
+def test_column_dependent_behaviour_is_unchanged_with_the_column_shown(rig):
+    rig.load(lengths=[3.0, 6.0, 0.0], steps=[0.5, 0.5, 1.0],
+             orders=['serpentine', 'interleave:3', 'forward'])
+    rig.scan.getParameters()
+    assert rig.scan._analogParameterDict['axis_order'] == ['serpentine', 'interleave:3', 'forward']
+    # The scan-dimension and size columns sit where they did.
+    grid = rig.widget.grid
+    row, col, _, _ = grid.getItemPosition(grid.indexOf(rig.widget.scanPar['sizeX']))
+    assert col == 1
+    assert grid.getItemPosition(grid.indexOf(rig.widget.scanPar['orderX']))[1] == 8
 
 
 # ---------------------------------------------------------------------------

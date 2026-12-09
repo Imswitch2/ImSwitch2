@@ -17,25 +17,27 @@ The module therefore never touches ``QApplication`` state outside :func:`main`.
 import ast
 import colorsys
 import copy
+import inspect
 import json
 import math
 import os
 import re
 import shutil
 import sys
+from dataclasses import dataclass, field as dc_field
 from pathlib import Path, PurePosixPath
 import glob
 from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
-from PyQt5.QtGui import QFont, QPalette, QColor
+from PyQt5.QtGui import QFont, QFontDatabase, QPalette, QColor
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialogButtonBox,
-    QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QFileDialog, QFormLayout, QGridLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSplitter, QStatusBar, QTabWidget, QToolBar, QHeaderView,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAction,
-    QDialog, QTextEdit, QLayout, QLayoutItem,
+    QDialog, QTextEdit, QLayout, QLayoutItem, QStyle, QPlainTextEdit, QStackedWidget,
 )
 
 # Try to import the manager catalog (Phase 1: registry-backed discovery)
@@ -49,6 +51,7 @@ _resources_module = None
 _roles_module = None
 _disabled_devices_module = None
 _comparison_module = None
+_improcess_presets_module = None
 _setup_kind_metadata = ()
 try:
     from imswitch.imcontrol.model.configeditor.catalog import build_catalog
@@ -60,6 +63,7 @@ try:
     from imswitch.imcontrol.model.configeditor import roles as _roles_module
     from imswitch.imcontrol.model.configeditor import disabled_devices as _disabled_devices_module
     from imswitch.imcontrol.model.configeditor import comparison as _comparison_module
+    from imswitch.imcontrol.model.configeditor import improcess_presets as _improcess_presets_module
     from imswitch.imcontrol.model.plugins.setup_metadata import setup_kinds
     _setup_kind_metadata = setup_kinds()
 except ImportError as e:
@@ -76,7 +80,10 @@ from imswitch.imcontrol.view.configeditor.section_form import (  # noqa: F401  (
     _MISSING, _INTEGER_TEXT, _NUMBER_TEXT, _OPTION_ESCAPES, FieldWidget,
     _build_default_section, _display_to_json, _field_default,
     _field_option_label, _json_to_display, _option_label, _parse_freeform_value,
-    _parse_number,
+    _parse_number, _multiselect_item_text, _CHOICE_OTHER, _CHOICE_NOT_KNOWN,
+    _grouped_choices, _ChoiceList, _collect_section_result, _SectionFieldWidgets,
+    _CustomRowsMixin, _f, WRITE_AS_WRITTEN, _writes_as_written,
+    PRIMARY_CHOICE_LABEL, PRIMARY_CHOICE_TOOLTIP, is_dark_mode,
 )
 
 
@@ -359,9 +366,11 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "deconvolve-rl",
     "denoise",
     "drift-correct",
+    "etsted-pipeline",
     "filter",
     "frc",
     "image-calculator",
+    "in-mask",
     "label-morphology",
     "make-composite",
     "make-rgb",
@@ -375,6 +384,7 @@ IMPROCESS_PROCESSOR_FALLBACK = [
     "python",
     "regionprops",
     "resize",
+    "roi-dff",
     "segmentation",
     "smlm-drift",
     "smlm-drift-comet",
@@ -394,6 +404,19 @@ IMPROCESS_PROCESSOR_FALLBACK = [
 
 #: Why the live registries could not be read, or None when they were.
 PLUGIN_DISCOVERY_ERROR = None
+
+
+def _plugin_description(plugin_cls) -> str:
+    """One line saying what a registered plugin does.
+
+    The class's own ``description`` when it has one (every built-in
+    reconstructor does), else the first line of its docstring.
+    """
+    text = str(getattr(plugin_cls, "description", "") or "").strip()
+    if not text:
+        doc = inspect.getdoc(plugin_cls) or ""
+        text = doc.strip().splitlines()[0].strip() if doc.strip() else ""
+    return text
 
 
 def _resolve_section_dynamic_options(schema: dict) -> None:
@@ -428,10 +451,51 @@ def _resolve_section_dynamic_options(schema: dict) -> None:
             )
         PLUGIN_DISCOVERY_ERROR = str(exc)
 
+    # Display names (and, for processors, categories) from the same live
+    # registries. Without them the options stay bare ids.
+    labels = {"__improcess_reconstructors__": {}, "__improcess_processors__": {}}
+    groups = {"__improcess_processors__": {}}
+    descriptions = None     # None = the registries could not be read
+    if PLUGIN_DISCOVERY_ERROR is None:
+        try:
+            from imswitch.improcess.reconstructors import _all_reconstructor_classes
+            from imswitch.improcess.processors import (
+                _all_processor_classes, available_processor_specs,
+            )
+
+            found = {"__improcess_reconstructors__": {}, "__improcess_processors__": {}}
+            for plugin_id, plugin_cls in _all_reconstructor_classes().items():
+                name = str(getattr(plugin_cls, "name", "") or "")
+                if name:
+                    labels["__improcess_reconstructors__"][plugin_id] = name
+                found["__improcess_reconstructors__"][plugin_id] = _plugin_description(plugin_cls)
+            for plugin_id, name, category in available_processor_specs(origin="all"):
+                if name:
+                    labels["__improcess_processors__"][plugin_id] = str(name)
+                if category:
+                    groups["__improcess_processors__"][plugin_id] = str(category)
+            for plugin_id, plugin_cls in _all_processor_classes().items():
+                found["__improcess_processors__"][plugin_id] = _plugin_description(plugin_cls)
+            descriptions = found
+        except Exception:
+            labels = {"__improcess_reconstructors__": {}, "__improcess_processors__": {}}
+            groups = {"__improcess_processors__": {}}
+            descriptions = None
+
     for field in schema.get("fields", []):
         opts = field.get("opts") or []
         if len(opts) == 1 and opts[0] in resolved:
-            field["opts"] = resolved[opts[0]]
+            placeholder = opts[0]
+            field["opts"] = resolved[placeholder]
+            if labels.get(placeholder):
+                field["option_labels"] = dict(labels[placeholder])
+            if groups.get(placeholder):
+                field["option_groups"] = dict(groups[placeholder])
+            if descriptions is not None:
+                field["option_descriptions"] = {
+                    plugin_id: text
+                    for plugin_id, text in descriptions.get(placeholder, {}).items() if text
+                }
 
 
 def _hsv_palette(n: int, saturation: float = 0.60, value: float = 0.78) -> list:
@@ -465,10 +529,6 @@ def _build_cat_palette() -> tuple:
 # Field helper: (key, label, type, default, required, group, tooltip, options)
 # Types: text | int | float | bool | select | path
 # =============================================================================
-def _f(key, label, tp="text", default="", req=False,
-       grp="Basic", tip="", opts=None):
-    return dict(key=key, label=label, type=tp, default=default,
-                req=req, grp=grp, tip=tip, opts=opts or [])
 
 
 SCHEMAS = _load_schemas()
@@ -919,6 +979,225 @@ def _build_default_device(manager_name: str) -> dict:
 # _build_default_section lives in section_form.py.
 
 
+def _new_section_seed(schema: dict) -> dict:
+    """What a brand-new section starts from when the operator adds it.
+
+    A schema that writes "as written" is seeded with its required fields only
+    (empty: Apply refuses until each is filled in): seeding the optional ones
+    would make Apply write a key per field for a section the operator never
+    asked to spell out. Any other schema starts from every field's default, so
+    the dialog opens fully populated.
+    """
+    seed = _build_default_section(schema)
+    if not _writes_as_written(schema):
+        return seed
+    required = {f["key"] for f in schema.get("fields", []) if f.get("req")}
+    return {k: v for k, v in seed.items() if k in required}
+
+
+#: The ImProcess block of a setup. It is edited on the centre canvas, in its
+#: own dialog, and is therefore not offered in the System card.
+IMPROCESS_SECTION_KEY = "processing"
+
+#: Sections that have their own place on the canvas instead of a System row.
+_CANVAS_SECTIONS = frozenset({IMPROCESS_SECTION_KEY})
+
+#: The button that starts the ImProcess section from a shipped preset.
+IMPROCESS_PRESET_BUTTON = "Start from preset\u2026"
+#: The drop-in page's button that scans the plugins folder again.
+DROPIN_RESCAN_BUTTON = "Rescan"
+IMPROCESS_PRESET_TOOLTIP = (
+    "Start the ImProcess section from one of the processor setups ImSwitch ships"
+)
+#: What marks the first reconstructor of a setup's list on the card and in the
+#: preset picker: it is the one ImProcess has selected when it opens.
+IMPROCESS_STARTS_ACTIVE = "starts active"
+
+
+def _shipped_improcess_presets() -> list:
+    """The shipped ImProcess presets (see ``improcess_presets``); none when unavailable."""
+    if _improcess_presets_module is None:
+        return []
+    try:
+        return _improcess_presets_module.shipped_improcess_presets()
+    except Exception:
+        return []
+
+
+def _improcess_block_is_set(data: dict) -> bool:
+    """Whether the document already has a ``processing`` block worth asking about."""
+    return data.get(IMPROCESS_SECTION_KEY) not in (None, {}, [])
+
+
+def _confirm_improcess_preset_replace(parent, title: str) -> bool:
+    """Ask before a preset replaces the ImProcess settings; the default is No."""
+    answer = QMessageBox.question(
+        parent, "Start from preset",
+        f"Replace the current ImProcess settings with '{title}'?",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+    )
+    return answer == QMessageBox.Yes
+
+
+def _schema_fields(schema: dict) -> dict:
+    return {f["key"]: f for f in schema.get("fields", [])}
+
+
+def _improcess_choice_names(field_def: dict, ids, *, with_ids: bool,
+                            mark_first: bool = False) -> str:
+    """``MoNaLISA, View only`` -- or ``MoNaLISA (monalisa), ...`` with ``with_ids``.
+
+    ``mark_first`` says of the first one that it ``starts active``.
+    """
+    labels = field_def.get("option_labels") or {}
+    names = []
+    for n, i in enumerate(ids):
+        name = str(labels.get(str(i)) or i)
+        text = f"{name} ({i})" if with_ids and name != str(i) else name
+        if mark_first and n == 0:
+            text += f" ({IMPROCESS_STARTS_ACTIVE})"
+        names.append(text)
+    return ", ".join(names) if names else "none"
+
+
+def _improcess_not_configured_text(schema: dict) -> str:
+    """What ImProcess does with no ``processing`` block, from the schema's own defaults."""
+    fields = _schema_fields(schema)
+    parts = []
+    for key, noun in (("reconstructors", "reconstructors"), ("processors", "processors")):
+        field_def = fields.get(key)
+        if field_def is not None:
+            parts.append(
+                f"{noun} {_improcess_choice_names(field_def, _field_default(field_def) or [], with_ids=True)}"
+            )
+    return (
+        "Not configured \u2014 ImProcess starts with its standalone defaults: "
+        + " + ".join(parts)
+    )
+
+
+def _improcess_summary_lines(schema: dict, block: dict) -> list[str]:
+    """The card of a configured ImProcess section, one line per fact."""
+    fields = _schema_fields(schema)
+    lines = []
+    recon = fields.get("reconstructors")
+    if recon is not None:
+        listed = block.get("reconstructors")
+        shown = listed if isinstance(listed, list) else (_field_default(recon) or [])
+        suffix = "" if isinstance(listed, list) else " (default)"
+        # ImProcess opens on the first one the setup lists; the standalone
+        # default is not a list the setup wrote, so it is not marked.
+        names = _improcess_choice_names(recon, shown, with_ids=False,
+                                        mark_first=isinstance(listed, list))
+        lines.append(f"Reconstructors: {names}{suffix}")
+    proc = fields.get("processors")
+    if proc is not None:
+        listed = block.get("processors")
+        if isinstance(listed, list):
+            lines.append(f"Processors: {len(listed)}")
+        else:
+            lines.append(f"Processors: {len(_field_default(proc) or [])} (default)")
+    panels = [
+        f["label"].removeprefix("Show ").removesuffix(" panel")
+        for f in schema.get("fields", [])
+        if f.get("grp") == "Analysis panels" and block.get(f["key"]) is True
+    ]
+    if panels:
+        lines.append("Analysis panels: " + ", ".join(panels))
+    live = []
+    for f in schema.get("fields", []):
+        if f.get("grp") != "Live mode" or f["key"] not in block:
+            continue
+        default = _field_default(f)
+        default = None if default == "null" else default
+        if block[f["key"]] != default:
+            live.append(f"{f['label']} = {json.dumps(block[f['key']])}")
+    if live:
+        lines.append("Live mode: " + "; ".join(live))
+    custom = [k for k in block if k not in fields]
+    if custom:
+        lines.append(f"{len(custom)} custom key{'s' if len(custom) != 1 else ''}")
+    return lines
+
+
+def _improcess_option_label(label: str) -> str:
+    """A flag's schema label as the name of the thing it shows: no "Show " lead."""
+    text = str(label).removeprefix("Show ").strip()
+    return text[:1].upper() + text[1:]
+
+
+def _improcess_value_in_words(value) -> str:
+    """A setting's value as a reader would say it; never JSON."""
+    if value is None:
+        return "not set"
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if isinstance(value, (list, dict)):
+        count = len(value)
+        return f"{count} {'entry' if count == 1 else 'entries'}"
+    return str(value)
+
+
+def _improcess_preset_summary(block: dict, schema: dict) -> dict:
+    """What a preset's ``processing`` block sets, in the editor's own words.
+
+    Only what differs from the schema's default is said: a part the block
+    leaves alone, or sets to its default, is not listed.
+
+    ``reconstructors``  ``[(name, id, description), ...]`` in the block's order,
+                        or ``None`` when the block does not set them.
+    ``processors``      ``[(category, [(name, id), ...]), ...]``, categories as
+                        the processor list reads them, or ``None``; an empty
+                        list (the block registers none) is ``[]``.
+    ``opens``           labels of the flags the block switches on that default off.
+    ``hidden``          labels of the flags the block switches off that default on.
+    ``other``           ``[(label, value in words), ...]`` for every other key.
+    """
+    fields = _schema_fields(schema)
+    out: dict = {"reconstructors": None, "processors": None,
+                 "opens": [], "hidden": [], "other": []}
+
+    def names_of(key):
+        field_def = fields.get(key) or {}
+        return (field_def.get("option_labels") or {},
+                field_def.get("option_descriptions") or {},
+                field_def.get("option_groups") or {})
+
+    listed = block.get("reconstructors")
+    if isinstance(listed, list):
+        labels, descriptions, _ = names_of("reconstructors")
+        out["reconstructors"] = [
+            (str(labels.get(str(i)) or i), str(i), str(descriptions.get(str(i), "")))
+            for i in listed
+        ]
+    listed = block.get("processors")
+    if isinstance(listed, list):
+        labels, _, groups = names_of("processors")
+        offered = {str(o) for o in (fields.get("processors") or {}).get("opts", [])}
+        unknown = [i for i in listed if str(i) not in offered] if offered else []
+        out["processors"] = [
+            (category, [(str(labels.get(str(i)) or i), str(i)) for i in members])
+            for category, members in _grouped_choices(list(listed), unknown, groups)
+        ]
+
+    for key, value in block.items():
+        if key in ("reconstructors", "processors"):
+            continue
+        field_def = fields.get(key)
+        if field_def is None:
+            out["other"].append((str(key), _improcess_value_in_words(value)))
+            continue
+        default = _field_default(field_def)
+        default = None if default == "null" else default
+        if value == default:
+            continue
+        label = _improcess_option_label(field_def.get("label", key))
+        if field_def.get("type") == "bool" and isinstance(value, bool):
+            out["opens" if value else "hidden"].append(label)
+        else:
+            out["other"].append((label, _improcess_value_in_words(value)))
+    return out
+
 
 # Maps each widget in availableWidgets that needs a section to the section key.
 # Built from section schemas' requires_widget field (single source of truth).
@@ -982,16 +1261,9 @@ def _collect_xref_issues(data: dict) -> list[tuple[str, str]]:
     """
     try:
         from imswitch.imcontrol.model.plugins.registry import build_default_registry
-        from imswitch.imcontrol.model.plugins.validation import (
-            ValidationContext,
-            validate_setup_data,
-        )
+        from imswitch.imcontrol.model.plugins.validation import validate_setup_data
 
-        context = ValidationContext(
-            widget_requires_section=_WIDGET_REQUIRES_SECTION,
-            known_reconstructor_ids=tuple(_section_option_values("processing", "reconstructors")),
-            known_processor_ids=tuple(_section_option_values("processing", "processors")),
-        )
+        context = _improcess_validation_context(data)
         report = validate_setup_data(
             data,
             build_default_registry(discover=True),
@@ -1019,25 +1291,6 @@ def _collect_xref_issues(data: dict) -> list[tuple[str, str]]:
 # =============================================================================
 # Theme helpers
 # =============================================================================
-def is_dark_mode() -> bool:
-    """Whether widgets in this application are drawn on a dark background.
-
-    The application palette is not enough: ImSwitch darkens itself with an
-    application style sheet (qdarkstyle) and leaves the palette light, so
-    inside ImSwitch the palette alone picked the light card colours -- white
-    cards with light text. A widget polished under the style sheet carries
-    the background it will really be drawn with, so that is asked as well.
-    """
-    app = QApplication.instance()
-    if app is None:
-        return False
-    if app.palette().window().color().lightness() < 128:
-        return True
-    if not app.styleSheet():
-        return False
-    probe = QWidget()
-    probe.ensurePolished()
-    return probe.palette().window().color().lightness() < 128
 
 
 def get_themed_colors(is_dark: bool):
@@ -1432,6 +1685,9 @@ class DeviceCanvas(QScrollArea):
     sig_copy_to_other   = pyqtSignal(str, str)
     sig_device_enabled_changed = pyqtSignal(str, str, bool)
     sig_category_settings = pyqtSignal(str)
+    sig_improcess_edit = pyqtSignal()
+    sig_improcess_remove = pyqtSignal()
+    sig_improcess_preset = pyqtSignal()
 
     def __init__(self, parent=None, *, compact: bool = False):
         super().__init__(parent)
@@ -1449,6 +1705,10 @@ class DeviceCanvas(QScrollArea):
         self._cards: dict[tuple, DeviceCard] = {}   # (cat, name) → card
         self._selected: object = None
         self._section_grids: dict[str, QLayout] = {}
+        self._section_order: list[str] = []   # "improcess" and category keys, top to bottom
+        self._improcess_box: QWidget | None = None
+        self._improcess_lay: QVBoxLayout | None = None
+        self._improcess_lines: list[QLabel] = []   # the card's text, for tests
 
     def load(
         self,
@@ -1461,18 +1721,34 @@ class DeviceCanvas(QScrollArea):
         self._comparison_states = comparison_states or {}
         self._compare_side = compare_side if self._comparison_states else None
         self._clear()
+        show_improcess = IMPROCESS_SECTION_KEY in SECTION_SCHEMAS
+        # A setup with no device in any category (the processor-only presets)
+        # is about ImProcess: it leads. Otherwise it follows the devices.
+        has_devices = any(
+            (data.get(cat) or {})
+            or (cat in DISABLEABLE_DEVICE_CATS and _device_section(data, cat, enabled=False))
+            for cat in DEVICE_CATS
+        )
+        if show_improcess and not has_devices:
+            self._add_improcess_section()
         for cat in DEVICE_CATS:
             devices = data.get(cat) or {}
             disabled = _device_section(data, cat, enabled=False) if cat in DISABLEABLE_DEVICE_CATS else {}
             # Always show categories from the registry, even if empty
             if cat in _CATEGORY_REGISTRY or cat == "others":
+                self._section_order.append(cat)
                 self._add_section(cat, devices, disabled, data)
+        if show_improcess and has_devices:
+            self._add_improcess_section()
         self._layout.addStretch()
 
     def _clear(self):
         self._cards.clear()
         self._selected = None
         self._section_grids.clear()
+        self._section_order.clear()
+        self._improcess_box = None
+        self._improcess_lay = None
         while self._layout.count():
             item = self._layout.takeAt(0)
             if item.widget():
@@ -1622,6 +1898,108 @@ class DeviceCanvas(QScrollArea):
             self._cards[(cat, name)] = card
 
         self._layout.addWidget(grid_widget)
+
+    # ── ImProcess section ──────────────────────────────────────────────────
+    def _add_improcess_section(self) -> None:
+        """The ImProcess section: always shown, one summary card."""
+        self._section_order.append("improcess")
+        self._improcess_box = QWidget()
+        self._improcess_lay = QVBoxLayout(self._improcess_box)
+        self._improcess_lay.setContentsMargins(0, 0, 0, 0)
+        self._improcess_lay.setSpacing(self._layout.spacing())
+        self._layout.addWidget(self._improcess_box)
+        self._fill_improcess_section()
+
+    def refresh_improcess(self) -> None:
+        """Redraw only the ImProcess section, keeping the device selection."""
+        if self._improcess_box is not None:
+            self._fill_improcess_section()
+
+    def _fill_improcess_section(self) -> None:
+        lay = self._improcess_lay
+        while lay.count():
+            item = lay.takeAt(0)
+            old = item.widget()
+            if old is not None:
+                old.setParent(None)
+                old.deleteLater()
+        schema = SECTION_SCHEMAS[IMPROCESS_SECTION_KEY]
+        raw = self._data.get(IMPROCESS_SECTION_KEY)
+        configured = raw not in (None, {}, [])
+        block = raw if isinstance(raw, dict) else {}
+        colors = get_themed_colors(is_dark_mode())
+        read_only = self._compact or bool(self._compare_side)
+        display = schema.get("display", "ImProcess")
+
+        # Header: like a device category's, in theme colours.
+        header = QWidget()
+        hlay = QHBoxLayout(header)
+        hlay.setContentsMargins(0, 0, 0, 4)
+        dot = QLabel("●")
+        dot.setStyleSheet(f"color:{colors['chip_border']}; font-size:14px;")
+        hlay.addWidget(dot)
+        state = "configured" if configured else "not configured"
+        lbl = QLabel(f"<b>{display}</b>  <span style='color:#999;font-size:9pt;'>({state})</span>")
+        lbl.setTextFormat(Qt.RichText)
+        hlay.addWidget(lbl)
+        hlay.addStretch()
+        lay.addWidget(header)
+
+        card = QFrame()
+        card.setObjectName("improcessCard")
+        card.setStyleSheet(
+            f"QFrame#improcessCard {{ background:{colors['card_bg']}; "
+            f"border:1px solid {colors['card_border']}; border-radius:6px; }}"
+        )
+        card.setToolTip(schema.get("summary", ""))
+        clay = QVBoxLayout(card)
+        clay.setContentsMargins(10, 8, 10, 8)
+        clay.setSpacing(2)
+        if not configured:
+            lines = [_improcess_not_configured_text(schema)]
+        elif not isinstance(raw, dict):
+            lines = [f"The {IMPROCESS_SECTION_KEY} entry is not an object; Edit\u2026 replaces it."]
+        else:
+            lines = _improcess_summary_lines(schema, block)
+        self._improcess_lines = []
+        for line in lines:
+            text = QLabel(line)
+            text.setTextFormat(Qt.PlainText)
+            text.setWordWrap(True)
+            text.setStyleSheet("font-size:9pt; border:none; background:transparent;")
+            clay.addWidget(text)
+            self._improcess_lines.append(text)
+
+        if not read_only:
+            buttons = QHBoxLayout()
+            buttons.setContentsMargins(0, 6, 0, 0)
+            buttons.addStretch()
+            button_style = (
+                f"QPushButton {{ font-size:8pt; padding:0 8px; border:1px solid {colors['chip_border']}; "
+                f"border-radius:3px; background:{colors['button_bg']}; }}"
+                f"QPushButton:hover {{ background:{colors['button_bg_hover']}; }}"
+            )
+            preset = QPushButton(IMPROCESS_PRESET_BUTTON)
+            preset.setFixedHeight(22)
+            preset.setStyleSheet(button_style)
+            preset.setToolTip(IMPROCESS_PRESET_TOOLTIP)
+            preset.clicked.connect(self.sig_improcess_preset.emit)
+            buttons.addWidget(preset)
+            edit = QPushButton("Edit…" if configured else "Configure…")
+            edit.setFixedHeight(22)
+            edit.setStyleSheet(button_style)
+            edit.setToolTip(f"Edit the {display} section of this setup")
+            edit.clicked.connect(self.sig_improcess_edit.emit)
+            buttons.addWidget(edit)
+            if configured:
+                remove = QPushButton("Remove")
+                remove.setFixedHeight(22)
+                remove.setStyleSheet(button_style)
+                remove.setToolTip(f"Remove the {display} section from this setup")
+                remove.clicked.connect(self.sig_improcess_remove.emit)
+                buttons.addWidget(remove)
+            clay.addLayout(buttons)
+        lay.addWidget(card)
 
     def _on_card_clicked(self, cat: str, name: str):
         self.select_device(cat, name, emit=True)
@@ -2419,7 +2797,7 @@ class PropertyEditor(QWidget):
         sys_lay.setContentsMargins(10, 10, 10, 10)
         sys_lay.setSpacing(8)
 
-        sys_hdr = QLabel("<b>System</b> <span style='color:#888;font-size:8pt;'>— processing, scan, focusLock, nidaq, …</span>")
+        sys_hdr = QLabel("<b>System</b> <span style='color:#888;font-size:8pt;'>— scan, focusLock, nidaq, …</span>")
         sys_hdr.setTextFormat(Qt.RichText)
         sys_hdr.setToolTip(
             "Integral system sections referenced by detector/positioner flags "
@@ -3048,10 +3426,15 @@ class PropertyEditor(QWidget):
                         QMessageBox.Yes
                     )
                     if reply == QMessageBox.Yes:
-                        defaults = _build_default_section(schema)
-                        editor = SectionEditorDialog(section_key, schema, defaults, self._data, self)
-                        if editor.exec_() == QDialog.Accepted:
-                            self._data[section_key] = editor.result_data
+                        if section_key == IMPROCESS_SECTION_KEY:
+                            applied = _edit_improcess_section(self._data, self)
+                        else:
+                            defaults = _new_section_seed(schema)
+                            editor = SectionEditorDialog(section_key, schema, defaults, self._data, self)
+                            applied = editor.exec_() == QDialog.Accepted
+                            if applied:
+                                self._data[section_key] = editor.result_data
+                        if applied:
                             self._refresh_sections()
                             self.sig_modified.emit()
 
@@ -3109,8 +3492,10 @@ class PropertyEditor(QWidget):
         )
 
         # ── System: only configured sections, sorted; + Add at the end ──
+        # Sections with their own place on the canvas (ImProcess) are not here.
+        system_keys = [k for k in sorted(SECTION_SCHEMAS.keys()) if k not in _CANVAS_SECTIONS]
         configured = [
-            k for k in sorted(SECTION_SCHEMAS.keys())
+            k for k in system_keys
             if k in self._data and self._data[k] not in (None, {}, [])
         ]
         if configured:
@@ -3126,7 +3511,7 @@ class PropertyEditor(QWidget):
             empty.setTextFormat(Qt.RichText)
             self._sys_sections_lay.addWidget(empty)
 
-        unconfigured = [k for k in sorted(SECTION_SCHEMAS.keys()) if k not in configured]
+        unconfigured = [k for k in system_keys if k not in configured]
         if unconfigured:
             add_sys_btn = QPushButton("＋ Add System Section…", icon=instrumentIcon('add'))
             add_sys_btn.setFixedHeight(26)
@@ -3229,6 +3614,11 @@ class PropertyEditor(QWidget):
         if schema is None:
             self._open_section_raw(key)
             return
+        if key == IMPROCESS_SECTION_KEY:
+            if _edit_improcess_section(self._data, self):
+                self._refresh_sections()
+                self.sig_modified.emit()
+            return
         current = self._data.get(key) if isinstance(self._data.get(key), dict) else None
         dlg = SectionEditorDialog(key, schema, current, self._data, self)
         if dlg.exec_() == QDialog.Accepted:
@@ -3246,7 +3636,8 @@ class PropertyEditor(QWidget):
         """Open the picker for adding a new system section."""
         candidates = [
             (k, SECTION_SCHEMAS[k]) for k in sorted(SECTION_SCHEMAS.keys())
-            if k not in self._data or self._data[k] in (None, {}, [])
+            if k not in _CANVAS_SECTIONS
+            and (k not in self._data or self._data[k] in (None, {}, []))
         ]
         if not candidates:
             return
@@ -3259,7 +3650,7 @@ class PropertyEditor(QWidget):
         schema = SECTION_SCHEMAS[key]
         # Pre-populate with schema defaults so the editor opens with sensible
         # values that the user can then refine.
-        defaults = _build_default_section(schema)
+        defaults = _new_section_seed(schema)
         dlg = SectionEditorDialog(key, schema, defaults, self._data, self)
         if dlg.exec_() == QDialog.Accepted:
             self._data[key] = dlg.result_data
@@ -3487,14 +3878,17 @@ def _load_widget_registry() -> dict:
         "FFT": "Analysis",
         "Lifetime": "Analysis",
         "BeadRec": "Analysis",
+        "LiveRecon": "Analysis",
         "AlignAverage": "Analysis",
         "AlignXY": "Analysis",
         "AlignmentLine": "Analysis",
         "ULenses": "Analysis",      # Code uses ULenses (capital U)
         "uLenses": "Analysis",      # Docstring uses uLenses (lowercase u)
+        "TransformCalibration": "Analysis",
         "BFTimelapse": "Analysis",
         # Advanced
         "SLMs": "Advanced",
+        "SmartPipeline": "Advanced",
         "EtSTED": "Advanced",
         "EtMonalisa": "Advanced",
         "Tiling": "Advanced",
@@ -3531,13 +3925,16 @@ def _load_widget_registry() -> dict:
             ("FFT",            "Live FFT tool"),
             ("Lifetime",       "Lifetime: FLIM, tau-STED and the Time Tagger's signals (needs a FLIM detector)"),
             ("BeadRec",        "Bead reconstruction"),
+            ("LiveRecon",      "Live reconstruction with ImProcess reconstructors"),
             ("AlignAverage",   "Axial alignment tool"),
             ("AlignXY",        "Rotational alignment tool"),
             ("AlignmentLine",  "Line alignment overlay"),
             ("ULenses",        "uLenses tool"),
+            ("TransformCalibration", "Transform calibration: beads (camera → scan), foci grid, clicked point pairs"),
             ("BFTimelapse",    "Brightfield timelapse"),
         ],
         "Advanced": [
+            ("SmartPipeline", "Arm and run a smart-microscopy pipeline"),
             ("SLMs",       "SLM control (multi)"),
             ("EtSTED",     "EtSTED widget"),
             ("EtMonalisa", "EtMonalisa widget"),
@@ -3702,6 +4099,12 @@ class SectionPickerDialog(QDialog):
         return self._chosen
 
 
+
+
+
+
+
+
 # =============================================================================
 # SectionEditorDialog – schema-driven editor for singleton sections
 # =============================================================================
@@ -3713,6 +4116,824 @@ class SectionEditorDialog(_section_form.SectionEditorDialog):
         kwargs.setdefault("device_categories", DEVICE_CATS)
         super().__init__(*args, **kwargs)
 
+
+
+# =============================================================================
+# ImProcessSectionDialog – the dedicated, explained editor of the ImProcess block
+# =============================================================================
+@dataclass
+class _DropIns:
+    """What discovery found in the drop-in plugins folder, for display only."""
+
+    directory: str = ""
+    #: ``(id, kind, display name, file)`` per discovered plugin class.
+    entries: list = dc_field(default_factory=list)
+    #: ``(file, message)`` per file that failed to load.
+    errors: list = dc_field(default_factory=list)
+    #: Why discovery could not run at all, or "".
+    unavailable: str = ""
+
+
+def _discover_dropins(directory: str | None = None) -> _DropIns:
+    """Scan the drop-in plugins folder; install nothing.
+
+    Runs only when the ImProcess dialog opens. ``discover_plugins`` imports
+    each plugin file (they are Python), so this is deliberately not done at
+    editor import time; it never calls ``load_user_plugins``, so the plugin
+    registries are left as they were. Any failure -- ImProcess not importable
+    included -- is reported in ``unavailable`` instead of raised.
+    """
+    found = _DropIns(directory=directory or "")
+    try:
+        from imswitch.improcess.plugins.user_plugins import (
+            discover_plugins, user_plugins_directory,
+        )
+
+        found.directory = directory or user_plugins_directory(create=False)
+        discovered = discover_plugins(found.directory)
+    except Exception as exc:
+        found.unavailable = f"{type(exc).__name__}: {exc}"
+        return found
+
+    def source_file(plugin_cls) -> str:
+        module = sys.modules.get(getattr(plugin_cls, "__module__", ""))
+        return str(getattr(module, "__file__", "") or "")
+
+    for kind, classes in (("reconstructor", discovered.reconstructors),
+                          ("processor", discovered.processors)):
+        for plugin_id, plugin_cls in classes.items():
+            found.entries.append((
+                plugin_id, kind,
+                str(getattr(plugin_cls, "name", "") or plugin_id),
+                source_file(plugin_cls),
+            ))
+    found.errors = [(err.path, err.message) for err in discovered.errors]
+    return found
+
+
+#: What drop-in discovery found, per folder (None = the default plugins
+#: folder), for the whole editor session. Discovery imports the plugin files,
+#: so it runs the first time it is needed and not on every validation pass.
+_DROPIN_CACHE: dict = {}
+
+
+def _cached_dropins(directory: str | None = None, *, refresh: bool = False) -> _DropIns:
+    """The drop-in plugins of ``directory``, discovered once and kept."""
+    if refresh or directory not in _DROPIN_CACHE:
+        _DROPIN_CACHE[directory] = _discover_dropins(directory)
+    return _DROPIN_CACHE[directory]
+
+
+def _improcess_builtin_ids() -> tuple[tuple, tuple]:
+    """``(reconstructor ids, processor ids)`` of the built-in plugins only.
+
+    From ImProcess's own tables, not from the editor's option lists, which also
+    carry any drop-in already loaded in this process. When ImProcess cannot be
+    imported the offline lists stand in; a test pins them to the real ones.
+    """
+    try:
+        from imswitch.improcess.processors import available_processor_specs
+        from imswitch.improcess.reconstructors import builtin_reconstructor_ids
+
+        return (
+            tuple(builtin_reconstructor_ids()),
+            tuple(spec[0] for spec in available_processor_specs(origin="builtin")),
+        )
+    except Exception:
+        return tuple(IMPROCESS_RECONSTRUCTOR_FALLBACK), tuple(IMPROCESS_PROCESSOR_FALLBACK)
+
+
+def _improcess_validation_context(data: dict):
+    """The ``ValidationContext`` for ``data``: widget map, built-in ids, drop-in ids.
+
+    The drop-in folder is discovered (once per session) only when the
+    ``processing`` block lists an id that is not built-in; a setup that lists
+    only built-ins never causes a plugin file to be imported. When discovery is
+    unavailable the drop-in ids are empty.
+    """
+    from imswitch.imcontrol.model.plugins.validation import ValidationContext
+
+    reconstructors, processors = _improcess_builtin_ids()
+    block = data.get(IMPROCESS_SECTION_KEY)
+    block = block if isinstance(block, dict) else {}
+    listed_r = block.get("reconstructors") if isinstance(block.get("reconstructors"), list) else []
+    listed_p = block.get("processors") if isinstance(block.get("processors"), list) else []
+    dropin_r: tuple = ()
+    dropin_p: tuple = ()
+    if any(i not in reconstructors for i in listed_r) or any(i not in processors for i in listed_p):
+        found = _cached_dropins()
+        dropin_r = tuple(e[0] for e in found.entries if e[1] == "reconstructor")
+        dropin_p = tuple(e[0] for e in found.entries if e[1] == "processor")
+    return ValidationContext(
+        widget_requires_section=_WIDGET_REQUIRES_SECTION,
+        known_reconstructor_ids=reconstructors,
+        known_processor_ids=processors,
+        dropin_reconstructor_ids=dropin_r,
+        dropin_processor_ids=dropin_p,
+    )
+
+
+class _EndpointsEditor(QWidget):
+    """The napari endpoints list as pretty-printed JSON in a multi-line box.
+
+    Quacks like :class:`FieldWidget` for :func:`_collect_section_result`:
+    untouched it answers the value the file had, byte for byte.
+    """
+
+    def __init__(self, field_def: dict, value, parent=None):
+        super().__init__(parent)
+        self._def = field_def
+        self._original = value
+        self._touched = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self._w = QPlainTextEdit(json.dumps(value, indent=2))
+        self._w.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self._w.setMinimumHeight(self._w.sizeHint().height())
+        if field_def.get("tip"):
+            self._w.setToolTip(field_def["tip"])
+        # Connected after the text is in place: construction is not an edit.
+        self._w.textChanged.connect(self._on_changed)
+        lay.addWidget(self._w)
+
+    def _on_changed(self) -> None:
+        self._touched = True
+
+    def is_touched(self) -> bool:
+        return self._touched
+
+    def _text(self) -> str:
+        return self._w.toPlainText().strip()
+
+    def get_value(self):
+        if not self._touched:
+            return self._original
+        text = self._text()
+        if not text:
+            return []
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return text
+
+    def validation_error(self) -> str:
+        """Why the edited text cannot be written, or "" when it can."""
+        if not self._touched or not self._text():
+            return ""
+        label = self._def.get("label", "Napari endpoints")
+        try:
+            value = json.loads(self._text())
+        except json.JSONDecodeError as exc:
+            return f"{label}: not valid JSON ({exc.msg}, line {exc.lineno}, column {exc.colno})."
+        if not isinstance(value, list):
+            return f"{label}: must be a list of objects, one per endpoint."
+        try:
+            from imswitch.improcess.model.napari_endpoints import endpoint_from_dict
+        except Exception:
+            endpoint_from_dict = None
+        problems = []
+        for number, item in enumerate(value, 1):
+            if not isinstance(item, dict):
+                problems.append(f"entry {number} is not an object")
+            elif endpoint_from_dict is not None:
+                try:
+                    endpoint_from_dict(item)
+                except Exception as exc:
+                    problems.append(f"entry {number}: {exc}")
+            elif not str(item.get("id") or "").strip():
+                problems.append(f"entry {number} has no id")
+        if problems:
+            return f"{label}: " + "; ".join(problems) + "."
+        return ""
+
+
+class ImProcessPresetDialog(QDialog):
+    """Pick one of the shipped ImProcess presets.
+
+    The titles on the left; for the selected one, on the right, what it is
+    for and what it sets -- the reconstructors and processors by name, what
+    opens and what stays hidden at startup, and any other setting -- read
+    from the block with the editor's own labels. Nothing of the file's JSON
+    is shown.
+    """
+
+    def __init__(self, presets: list, parent=None, schema: dict | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Start from preset")
+        # by the name a person reads, not by file name
+        self._presets = sorted(presets, key=lambda preset: preset.title.casefold())
+        self._schema = schema if schema is not None else (
+            SECTION_SCHEMAS.get(IMPROCESS_SECTION_KEY) or {})
+        self._chosen = None
+        self._muted = "#AAAAAA" if is_dark_mode() else "#666666"
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+        intro = QLabel(
+            "These are the processor setups ImSwitch ships. The chosen one's "
+            "ImProcess settings are copied into this setup; the preset file "
+            "itself is not changed."
+        )
+        intro.setWordWrap(True)
+        intro.setStyleSheet(f"color:{self._muted}; font-size:9pt;")
+        lay.addWidget(intro)
+
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        self._list = QListWidget()
+        for preset in self._presets:
+            item = QListWidgetItem(preset.title)
+            block = preset.processing if isinstance(preset.processing, dict) else {}
+            names = self._summary(block)["reconstructors"]
+            if names:
+                item.setToolTip("Reconstructors: " + ", ".join(
+                    f"{name} ({IMPROCESS_STARTS_ACTIVE})" if n == 0 else name
+                    for n, (name, _, _) in enumerate(names)))
+            self._list.addItem(item)
+        self._list.setFixedWidth(self._list.sizeHintForColumn(0) + 2 * self._list.frameWidth() + 8)
+        body.addWidget(self._list)
+
+        self._detail = QWidget()
+        self._detail_lay = QVBoxLayout(self._detail)
+        self._detail_lay.setContentsMargins(8, 4, 8, 4)
+        self._detail_lay.setSpacing(6)
+        self._title = QLabel()
+        self._title.setTextFormat(Qt.PlainText)
+        self._title.setWordWrap(True)
+        font = self._title.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        self._title.setFont(font)
+        self._description = QLabel()
+        self._description.setTextFormat(Qt.PlainText)
+        self._description.setWordWrap(True)
+        self._detail_lay.addWidget(self._title)
+        self._detail_lay.addWidget(self._description)
+        self._sections: list[QWidget] = []     # rebuilt for every preset
+        self._detail_lay.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(self._detail)
+        body.addWidget(scroll, 1)
+        lay.addLayout(body, 1)
+
+        if not self._presets:
+            self._description.setText("No shipped presets were found.")
+
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.reject)
+        self._use = QPushButton("Use preset")
+        self._use.setDefault(True)
+        self._use.clicked.connect(self._accept_selected)
+        row.addWidget(cancel)
+        row.addWidget(self._use)
+        lay.addLayout(row)
+
+        self._list.currentRowChanged.connect(self._show_row)
+        self._use.setEnabled(False)
+        self.resize(780, 580)
+        if self._presets:
+            self._list.setCurrentRow(0)
+
+    def _summary(self, block: dict) -> dict:
+        return _improcess_preset_summary(block, self._schema)
+
+    # ── the right-hand side ────────────────────────────────────────────────
+    def _clear_sections(self) -> None:
+        for widget in self._sections:
+            self._detail_lay.removeWidget(widget)
+            widget.setParent(None)
+            widget.deleteLater()
+        self._sections = []
+
+    def _add_section(self, heading: str, content: QWidget) -> None:
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 6, 0, 0)
+        col.setSpacing(3)
+        title = QLabel(heading)
+        title.setTextFormat(Qt.PlainText)
+        font = title.font()
+        font.setBold(True)
+        title.setFont(font)
+        col.addWidget(title)
+        col.addWidget(content)
+        # above the stretch that keeps the sections at the top
+        self._detail_lay.insertWidget(self._detail_lay.count() - 1, box)
+        self._sections.append(box)
+
+    def _plain(self, text: str, *, muted: bool = False) -> QLabel:
+        label = QLabel(text)
+        label.setTextFormat(Qt.PlainText)
+        label.setWordWrap(True)
+        if muted:
+            label.setStyleSheet(f"color:{self._muted};")
+        return label
+
+    def _reconstructor_rows(self, rows: list) -> QWidget:
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        for n, (name, ident, description) in enumerate(rows):
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(8)
+            line.addWidget(self._plain(name))
+            if name != ident:
+                muted = self._plain(ident, muted=True)
+                muted.setWordWrap(False)
+                line.addWidget(muted)
+            if n == 0:
+                # ImProcess opens on the first one the preset lists
+                starts = self._plain(f"({IMPROCESS_STARTS_ACTIVE})", muted=True)
+                starts.setWordWrap(False)
+                line.addWidget(starts)
+            line.addStretch()
+            col.addLayout(line)
+            if description:
+                col.addWidget(self._plain(description, muted=True))
+        return box
+
+    def _processor_rows(self, groups: list) -> QWidget:
+        box = QWidget()
+        grid = QGridLayout(box)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(3)
+        for row, (category, members) in enumerate(groups):
+            head = self._plain(category, muted=True)
+            head.setWordWrap(False)
+            grid.addWidget(head, row, 0, Qt.AlignTop)
+            grid.addWidget(self._plain(", ".join(name for name, _ in members)), row, 1)
+        grid.setColumnStretch(1, 1)
+        return box
+
+    def _show_row(self, row: int) -> None:
+        self._clear_sections()
+        if not 0 <= row < len(self._presets):
+            self._title.setText("")
+            self._description.setText("")
+            self._use.setEnabled(False)
+            return
+        preset = self._presets[row]
+        self._title.setText(preset.title)
+        self._description.setText(preset.description or "(no description)")
+        block = preset.processing if isinstance(preset.processing, dict) else {}
+        summary = self._summary(block)
+        if summary["reconstructors"]:
+            self._add_section("Reconstructors", self._reconstructor_rows(summary["reconstructors"]))
+        if summary["processors"] is not None:
+            if summary["processors"]:
+                self._add_section("Processors", self._processor_rows(summary["processors"]))
+            else:
+                self._add_section("Processors", self._plain(
+                    "None at startup; tools can still be loaded from the Tools toolbar."))
+        if summary["opens"]:
+            self._add_section("Opens at startup", self._plain(", ".join(summary["opens"])))
+        if summary["hidden"]:
+            self._add_section("Hidden at startup", self._plain(", ".join(summary["hidden"])))
+        if summary["other"]:
+            self._add_section("Other settings", self._plain(
+                "\n".join(f"{label}: {text}" for label, text in summary["other"])))
+        self._use.setEnabled(True)
+
+    def _accept_selected(self) -> None:
+        row = self._list.currentRow()
+        if 0 <= row < len(self._presets):
+            self._chosen = self._presets[row]
+            self.accept()
+
+    @property
+    def chosen(self):
+        """The preset picked with "Use preset", or None."""
+        return self._chosen
+
+
+def _pick_improcess_preset(parent=None):
+    """Let the operator pick a shipped preset; None when cancelled or none exist."""
+    presets = _shipped_improcess_presets()
+    if not presets:
+        QMessageBox.information(
+            parent, "Start from preset", "No shipped ImProcess presets were found.",
+        )
+        return None
+    dlg = ImProcessPresetDialog(presets, parent)
+    if dlg.exec_() != QDialog.Accepted:
+        return None
+    return dlg.chosen
+
+
+class ImProcessSectionDialog(_CustomRowsMixin, QDialog):
+    """Modal editor of the setup's ``processing`` block.
+
+    Pages on the left (the schema's groups, Drop-in plugins right after the
+    Processors, then Custom and Set on this computer), the page on the right,
+    and under every option its one-sentence explanation in plain view. Writes follow the schema's
+    ``as_written`` policy through :func:`_collect_section_result`, exactly as
+    :class:`SectionEditorDialog` does: open, Apply untouched, and the block is
+    what it was.
+    """
+
+    #: Field types that sit on one line with their label; the rest (lists,
+    #: the endpoints box) get the width of the page below it.
+    _INLINE_TYPES = frozenset(
+        {"bool", "bool_auto", "int", "float", "select", "text", "path", "ref"}
+    )
+
+    #: The drop-in plugins page, and the schema group it follows.
+    _DROPIN_PAGE = "Drop-in plugins"
+    _DROPIN_AFTER = "Processors"
+
+    def __init__(self, schema: dict, current: dict | None, data: dict, parent=None, *,
+                 dropin_directory: str | None = None):
+        super().__init__(parent)
+        self._key = IMPROCESS_SECTION_KEY
+        self._schema = schema
+        self._data = data
+        self._result: dict = {}
+        self._received = list(current) if isinstance(current, dict) else []
+        self._allow_custom = True
+        self._custom_widgets: dict = {}
+        self._field_widgets: dict = {}
+        self._endpoints: _EndpointsEditor | None = None
+        self._page_titles: list[str] = []
+        self._muted = "#AAAAAA" if is_dark_mode() else "#666666"
+        self._dropin_directory = dropin_directory
+        self._dropins = _cached_dropins(dropin_directory)
+        self.setWindowTitle(f"Edit section: {schema.get('display', self._key)}")
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
+
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        summary = schema.get("summary", "")
+        if summary:
+            hint = QLabel(summary)
+            hint.setTextFormat(Qt.PlainText)
+            hint.setWordWrap(True)
+            hint.setStyleSheet(f"color:{self._muted}; font-size:9pt;")
+            header.addWidget(hint, 1)
+        else:
+            header.addStretch()
+        preset_btn = QPushButton(IMPROCESS_PRESET_BUTTON)
+        preset_btn.setToolTip(IMPROCESS_PRESET_TOOLTIP)
+        preset_btn.clicked.connect(self._start_from_preset)
+        header.addWidget(preset_btn, 0, Qt.AlignTop)
+        lay.addLayout(header)
+
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        self._page_list = QListWidget()
+        self._stack = QStackedWidget()
+        body.addWidget(self._page_list)
+        body.addWidget(self._stack, 1)
+        lay.addLayout(body, 1)
+
+        self._build_pages(current)
+        self._page_list.currentRowChanged.connect(self._stack.setCurrentIndex)
+        self._page_list.setCurrentRow(0)
+        self.resize(560 + self._page_list.width(), 560)
+
+        self._err_lbl = QLabel()
+        self._err_lbl.setStyleSheet("color:#C04000; font-size:8pt;")
+        self._err_lbl.setWordWrap(True)
+        lay.addWidget(self._err_lbl)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton("Apply")
+        ok_btn.setDefault(True)
+        ok_btn.setStyleSheet(
+            "QPushButton { background:#3A7FC1; color:white; padding:4px 16px; }"
+            "QPushButton:hover { background:#2A6FAF; }"
+        )
+        ok_btn.clicked.connect(self._try_apply)
+        btns.addWidget(cancel_btn)
+        btns.addWidget(ok_btn)
+        lay.addLayout(btns)
+
+    # ── pages ───────────────────────────────────────────────────────────────
+    def _build_pages(self, current: dict | None) -> None:
+        """(Re)build every page from ``current``; the drop-in scan is reused."""
+        self._loaded = copy.deepcopy(current) if isinstance(current, dict) else {}
+        self._received = list(current) if isinstance(current, dict) else []
+        self._field_widgets = {}
+        self._custom_widgets = {}
+        self._endpoints = None
+        groups: dict[str, list] = {}
+        for f in self._schema.get("fields", []):
+            groups.setdefault(f.get("grp", "Basic"), []).append(f)
+        for grp, fields in groups.items():
+            self._add_page(grp, self._build_group_page(fields, current))
+            if grp == self._DROPIN_AFTER:
+                # About the reconstructors and processors, so right behind them.
+                self._add_page(self._DROPIN_PAGE, self._build_dropin_page(current))
+        if self._DROPIN_PAGE not in self._page_titles:
+            self._add_page(self._DROPIN_PAGE, self._build_dropin_page(current))
+        self._add_page("Custom", self._build_custom_tab(current))
+        self._add_page("Set on this computer", self._build_computer_page())
+        # The list is as wide as its longest page title, no wider.
+        self._page_list.setFixedWidth(
+            self._page_list.sizeHintForColumn(0) + 2 * self._page_list.frameWidth() + 8
+        )
+
+    def _clear_pages(self) -> None:
+        self._page_list.blockSignals(True)
+        self._page_list.clear()
+        self._page_list.blockSignals(False)
+        while self._stack.count():
+            page = self._stack.widget(0)
+            self._stack.removeWidget(page)
+            page.setParent(None)
+            page.deleteLater()
+        self._page_titles = []
+
+    def _has_unapplied_edits(self) -> bool:
+        """Whether the pages hold something other than the block they were built from."""
+        out, missing = _collect_section_result(
+            self._schema, self._received, self._field_widgets, self._custom_widgets
+        )
+        return bool(missing) or out != self._loaded
+
+    def _start_from_preset(self) -> None:
+        """Replace the dialog's settings with a shipped preset (Apply writes them)."""
+        preset = _pick_improcess_preset(self)
+        if preset is None:
+            return
+        if (_improcess_block_is_set(self._data) or self._has_unapplied_edits()) \
+                and not _confirm_improcess_preset_replace(self, preset.title):
+            return
+        row = max(self._page_list.currentRow(), 0)
+        self._err_lbl.setText("")
+        self._clear_pages()
+        self._build_pages(copy.deepcopy(preset.processing))
+        self._page_list.setCurrentRow(min(row, self._page_list.count() - 1))
+
+    def _add_page(self, title: str, widget: QWidget) -> None:
+        self._page_titles.append(title)
+        self._page_list.addItem(title)
+        self._stack.addWidget(widget)
+
+    def _show_page(self, title: str) -> None:
+        self._page_list.setCurrentRow(self._page_titles.index(title))
+
+    def _show_custom_page(self) -> None:
+        self._show_page("Custom")
+
+    def _scrolling(self, inner: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(inner)
+        return scroll
+
+    def _note(self, text: str, *, rich: bool = False) -> QLabel:
+        label = QLabel(text)
+        label.setTextFormat(Qt.RichText if rich else Qt.PlainText)
+        label.setWordWrap(True)
+        label.setStyleSheet(f"color:{self._muted}; font-size:8pt;")
+        return label
+
+    def _build_group_page(self, fields: list, current: dict | None) -> QScrollArea:
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(12)
+        for f in fields:
+            if f.get("type") == "multiselect" and "option_descriptions" in f:
+                # A page of its own rows: what the list does is said once, on
+                # top, and the page title already names the list.
+                if f.get("tip"):
+                    lay.addWidget(self._note(f["tip"]))
+                lay.addWidget(self._field_row(f, current, announced=True))
+            else:
+                lay.addWidget(self._field_row(f, current))
+        lay.addStretch()
+        return self._scrolling(inner)
+
+    def _field_row(self, f: dict, current: dict | None, *, announced: bool = False) -> QWidget:
+        """One field. ``announced``: its label and tip are already on the page."""
+        cur = (current or {}).get(f["key"], _MISSING)
+        if cur is _MISSING:
+            cur = _field_default(f)
+            if cur == "null":
+                cur = None
+        if f["key"] == "napariEndpoints":
+            fw = _EndpointsEditor(f, cur)
+            self._endpoints = fw
+        else:
+            fw = FieldWidget(f, cur)
+            fw.fit_to_contents()
+        self._field_widgets[f["key"]] = fw
+
+        if announced:
+            return fw
+        label = QLabel(f"<b>{f['label']}</b> *" if f.get("req") else f["label"])
+        label.setTextFormat(Qt.RichText)
+        label.setWordWrap(True)
+        label.setToolTip(f.get("tip", ""))
+
+        row = QWidget()
+        col = QVBoxLayout(row)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(2)
+        if f["type"] in self._INLINE_TYPES:
+            line = QHBoxLayout()
+            line.setSpacing(8)
+            if f["type"] == "bool":
+                line.addWidget(fw)
+                line.addWidget(label, 1)
+            else:
+                line.addWidget(label, 2)
+                line.addWidget(fw, 3)
+            col.addLayout(line)
+        else:
+            col.addWidget(label)
+            col.addWidget(fw)
+        if f.get("tip"):
+            col.addWidget(self._note(f["tip"]))
+        return row
+
+    def _build_dropin_page(self, current: dict | None) -> QScrollArea:
+        found = self._dropins
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
+        lay.addWidget(self._note(
+            "Drop-in plugins are active on this computer whenever their file is "
+            "in the plugins folder, so they are not listed in the setup file."
+        ))
+        folder_row = QHBoxLayout()
+        folder = QLabel(f"Folder: {found.directory or 'unknown'}")
+        folder.setTextFormat(Qt.PlainText)
+        folder.setWordWrap(True)
+        folder.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        folder_row.addWidget(folder, 1)
+        rescan = QPushButton(DROPIN_RESCAN_BUTTON)
+        rescan.setToolTip(
+            "Look in the plugins folder again (this imports the plugin files). "
+            "The editor otherwise scans once per session."
+        )
+        rescan.clicked.connect(self._rescan_dropins)
+        folder_row.addWidget(rescan, 0, Qt.AlignTop)
+        lay.addLayout(folder_row)
+
+        self._dropin_tree = QTreeWidget()
+        self._dropin_tree.setRootIsDecorated(False)
+        self._dropin_tree.setHeaderLabels(["Id", "Kind", "Name", "File", ""])
+        self._dropin_tree.setEditTriggers(QTreeWidget.NoEditTriggers)
+        lay.addWidget(self._dropin_tree)
+
+        self._dropin_notice = None
+        if found.unavailable:
+            self._dropin_notice = (
+                f"Drop-in discovery is unavailable: {found.unavailable}"
+            )
+        elif not found.entries and not found.errors:
+            self._dropin_notice = "No drop-in plugin files found in this folder."
+        if self._dropin_notice:
+            notice = QLabel(self._dropin_notice)
+            notice.setTextFormat(Qt.PlainText)
+            notice.setWordWrap(True)
+            lay.addWidget(notice)
+
+        listed = set()
+        for key in ("reconstructors", "processors"):
+            value = (current or {}).get(key)
+            if isinstance(value, list):
+                listed.update(str(v) for v in value)
+        for plugin_id, kind, name, path in found.entries:
+            note = (
+                "listed in this setup — not portable to computers without the file"
+                if plugin_id in listed else ""
+            )
+            item = QTreeWidgetItem([plugin_id, kind, name, os.path.basename(path), note])
+            item.setToolTip(3, path)
+            self._dropin_tree.addTopLevelItem(item)
+        for column in range(self._dropin_tree.columnCount()):
+            self._dropin_tree.resizeColumnToContents(column)
+        self._dropin_tree.setVisible(bool(found.entries))
+
+        for path, message in found.errors:
+            last = next((ln for ln in reversed(message.splitlines()) if ln.strip()), message)
+            err = QLabel(f"Could not load {os.path.basename(path)}: {last.strip()}")
+            err.setTextFormat(Qt.PlainText)
+            err.setWordWrap(True)
+            err.setToolTip(message)
+            err.setStyleSheet("color:#C04000;")
+            lay.addWidget(err)
+        lay.addStretch()
+        return self._scrolling(inner)
+
+    def _rescan_dropins(self) -> None:
+        """Discover the drop-in folder again and redraw the page."""
+        self._dropins = _cached_dropins(self._dropin_directory, refresh=True)
+        index = self._page_titles.index(self._DROPIN_PAGE)
+        was_current = self._page_list.currentRow() == index
+        old = self._stack.widget(index)
+        self._stack.removeWidget(old)
+        old.setParent(None)
+        old.deleteLater()
+        self._stack.insertWidget(index, self._build_dropin_page(self._loaded))
+        if was_current:
+            self._stack.setCurrentIndex(index)
+
+    def _build_custom_tab(self, current: dict | None) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
+        lay.addWidget(self._note(
+            "Keys in the block that this editor has no field for. They are kept "
+            "as written; add your own here."
+        ))
+        known = {f["key"] for f in self._schema.get("fields", [])}
+        lay.addWidget(self._build_custom_page(current, known), 1)
+        row = QHBoxLayout()
+        row.addWidget(self._add_property_button())
+        row.addStretch()
+        lay.addLayout(row)
+        return page
+
+    def _build_computer_page(self) -> QWidget:
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
+        text = QLabel(
+            "<p>Some ImProcess settings belong to a computer, not to a setup, so "
+            "they are not in this editor and not in the setup file. They are set "
+            "inside ImProcess and stored in "
+            "<b>ImSwitchConfig/config/improcess_options.json</b>:</p>"
+            "<ul>"
+            "<li><b>Fiji location</b> — Plugins → Fiji → Fiji location…</li>"
+            "<li><b>Image display</b> (napari or separate windows) — "
+            "Preferences → Image display</li>"
+            "<li><b>Default folders</b> — Preferences → Default folders…</li>"
+            "</ul>"
+        )
+        text.setTextFormat(Qt.RichText)
+        text.setWordWrap(True)
+        lay.addWidget(text)
+        lay.addStretch()
+        return self._scrolling(inner)
+
+    # ── Apply ───────────────────────────────────────────────────────────────
+    def _try_apply(self):
+        if self._endpoints is not None:
+            problem = self._endpoints.validation_error()
+            if problem:
+                self._show_page(
+                    self._schema_fields_group("napariEndpoints") or self._page_titles[0]
+                )
+                self._err_lbl.setText(problem)
+                return
+        out, missing = _collect_section_result(
+            self._schema, self._received, self._field_widgets, self._custom_widgets
+        )
+        if missing:
+            self._err_lbl.setText("Missing required: " + ", ".join(missing))
+            return
+        self._result = out
+        self.accept()
+
+    def _schema_fields_group(self, key: str) -> str:
+        field_def = _schema_fields(self._schema).get(key) or {}
+        return field_def.get("grp", "")
+
+    @property
+    def result_data(self) -> dict:
+        return self._result
+
+
+def _edit_improcess_section(data: dict, parent=None) -> bool:
+    """Open the ImProcess dialog on ``data``'s block; write it back on Apply.
+
+    A missing or empty block opens on the new-section seed. Returns whether
+    the operator applied; the caller refreshes what shows the block and
+    marks the document modified.
+    """
+    schema = SECTION_SCHEMAS.get(IMPROCESS_SECTION_KEY)
+    if schema is None:
+        return False
+    current = data.get(IMPROCESS_SECTION_KEY)
+    if not isinstance(current, dict) or not current:
+        current = _new_section_seed(schema)
+    dlg = ImProcessSectionDialog(schema, current, data, parent)
+    if dlg.exec_() != QDialog.Accepted:
+        return False
+    data[IMPROCESS_SECTION_KEY] = dlg.result_data
+    return True
 
 
 class WidgetPickerDialog(QDialog):
@@ -4651,20 +5872,13 @@ class ValidationPanel(QFrame):
         # Try to use model validation service (Phase 4)
         try:
             from imswitch.imcontrol.model.plugins.registry import build_default_registry
-            from imswitch.imcontrol.model.plugins.validation import (
-                validate_setup_data,
-                ValidationContext,
-            )
+            from imswitch.imcontrol.model.plugins.validation import validate_setup_data
             
             # Build registry
             registry = build_default_registry(discover=True)
             
             # Build context with editor-supplied inputs
-            context = ValidationContext(
-                widget_requires_section=_WIDGET_REQUIRES_SECTION,
-                known_reconstructor_ids=tuple(_section_option_values("processing", "reconstructors")),
-                known_processor_ids=tuple(_section_option_values("processing", "processors")),
-            )
+            context = _improcess_validation_context(data)
             
             # Validate using model
             report = validate_setup_data(data, registry, context=context)
@@ -5089,6 +6303,10 @@ class MainWindow(QMainWindow):
         canvas.sig_category_settings.connect(
             lambda cat, p=pane: self._on_category_settings(cat, p)
         )
+        if pane == "primary":
+            canvas.sig_improcess_edit.connect(self._on_improcess_edit)
+            canvas.sig_improcess_remove.connect(self._on_improcess_remove)
+            canvas.sig_improcess_preset.connect(self._on_improcess_preset)
 
     def _pane_data(self, pane: str) -> dict:
         return self._compare_data if pane == "compare" else self._data
@@ -6157,16 +7375,60 @@ class MainWindow(QMainWindow):
     def _on_extras_modified(self):
         pane = self._editor_pane if self._compare_mode else "primary"
         self._mark_pane_modified(pane)
+        # An edit made in the System card or from a validation link can
+        # change the ImProcess block; its card on the canvas follows.
+        self._pane_canvas(pane).refresh_improcess()
         self._validate_pane(pane)
+
+    def _on_improcess_edit(self):
+        """Configure / Edit on the canvas's ImProcess card."""
+        if _edit_improcess_section(self._data, self):
+            self._after_improcess_change()
+
+    def _on_improcess_preset(self):
+        """Start from preset on the canvas's ImProcess card."""
+        preset = _pick_improcess_preset(self)
+        if preset is None:
+            return
+        if _improcess_block_is_set(self._data) \
+                and not _confirm_improcess_preset_replace(self, preset.title):
+            return
+        self._data[IMPROCESS_SECTION_KEY] = copy.deepcopy(preset.processing)
+        self._after_improcess_change()
+
+    def _after_improcess_change(self):
+        # The canvas's card belongs to the primary pane, whichever pane the
+        # inspector follows.
+        self._editor._refresh_sections()
+        self._mark_pane_modified("primary")
+        self._canvas.refresh_improcess()
+        self._validate_pane("primary")
+
+    def _on_improcess_remove(self):
+        """Remove on the canvas's ImProcess card, after confirmation."""
+        r = QMessageBox.question(
+            self, "Remove section",
+            f"Remove the '{IMPROCESS_SECTION_KEY}' section from this config?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if r != QMessageBox.Yes:
+            return
+        self._data.pop(IMPROCESS_SECTION_KEY, None)
+        self._after_improcess_change()
 
     def _on_fix_section_from_validation(self, section_key: str):
         """Handle 'Configure…' link clicks from validation warnings."""
         schema = SECTION_SCHEMAS.get(section_key)
         if not schema:
             return
+        if section_key == IMPROCESS_SECTION_KEY:
+            if _edit_improcess_section(self._data, self):
+                self._editor._refresh_sections()
+                self._on_extras_modified()
+            return
         current = self._data.get(section_key)
         if current in (None, {}, []):
-            current = _build_default_section(schema)
+            current = _new_section_seed(schema)
         dlg = SectionEditorDialog(section_key, schema, current, self._data, self)
         if dlg.exec_() == QDialog.Accepted:
             self._data[section_key] = dlg.result_data

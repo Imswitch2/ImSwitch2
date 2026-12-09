@@ -361,7 +361,7 @@ def test_a_binding_on_a_bypassed_step_is_refused_when_planning(catalog, registry
     document = _diamond(catalog, bypass=("smooth",))
     session = RunSession(registry)
     session.result_bindings["smooth"] = SimpleNamespace(data=None, name="x", result_uid="u")
-    from imswitch.improcess.workflows import runner
+    from imswitch.imcommon.model.workflow import prepare as runner  # where is_result_binding lives now
 
     original = runner._is_result
     runner._is_result = lambda value: isinstance(value, SimpleNamespace) or original(value)

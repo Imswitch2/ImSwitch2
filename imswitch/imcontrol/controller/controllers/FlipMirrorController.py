@@ -305,15 +305,27 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
         try:
             state = self._manager[name].get_state()
             self._widget.setState(name, state)
+            self._publishState(name, state)
             return state
         except Exception as e:
             self.__logger.error(f"Failed to read flip mirror {name}: {e}")
             return None
 
+    def _publishState(self, name, state):
+        """Record the mirror position with every recording
+        (FlipMirror:<name>:State). Nothing listens for the key: writing it
+        never moves a mirror, and replay shows it without applying it."""
+        try:
+            self._commChannel.sharedAttrs[('FlipMirror', name, 'State')] = (
+                None if state is None else int(state))
+        except Exception:  # noqa: BLE001 - metadata must not break a move
+            pass
+
     def _safe_move_one(self, name, state):
         try:
             self._manager[name].move_to(state)
             self._widget.setState(name, state)
+            self._publishState(name, state)
             return True
         except Exception as e:
             self.__logger.error(f"Failed to move flip mirror {name} to {state}: {e}")
@@ -407,17 +419,21 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def move_flip(self, name, state):
-        """Move one flip mirror and all linked followers to state 0 or 1."""
+        """Move one flip mirror and all linked followers to state 0 or 1.
+
+        Returns True when every mirror moved, False otherwise (a follower, an
+        unknown name, a device error): the smart pipeline's flip-mirror action
+        reads it."""
         state = int(state)
 
         if name in self._master_by_follower:
             self.__logger.warning(f"Ignoring manual move for follower flip mirror {name}")
             self._refresh_link_ui()
-            return
+            return False
 
         if name not in self._names:
             self.__logger.error(f"Unknown flip mirror: {name}")
-            return
+            return False
 
         ok = self._safe_move_one(name, state)
 

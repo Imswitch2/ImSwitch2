@@ -54,13 +54,6 @@ from .icons import improcessIcon
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
 
 
-def _annotationWidget(viewer):
-    """The Annotations panel, imported when first opened."""
-    from .AnnotationWidget import AnnotationWidget
-
-    return AnnotationWidget(viewer)
-
-
 # Opening sizes of the docks, as pyqtgraph stretch factors (it divides a
 # column or row in proportion to them), in pixels of a 1920x1080 window:
 # side columns of about this width ...
@@ -114,6 +107,13 @@ def _restrict_panel_for_window_mode(view, tool) -> None:
     if action is not None:
         action.setToolTip(UNSUPPORTED_TOOLTIP)
         action.setStatusTip(UNSUPPORTED_TOOLTIP)
+
+
+def _annotationWidget(viewer):
+    """The Annotations panel, imported when first opened."""
+    from .AnnotationWidget import AnnotationWidget
+
+    return AnnotationWidget(viewer)
 
 
 class ImProcessMainView(QtWidgets.QMainWindow):
@@ -414,6 +414,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
             self._windowViewer = ActiveWindowViewer()
         self.graphWidget = GraphWidget() if showGraphPanel else None
+        if self.graphWidget is not None:
+            self._fileToolbar.addAction(self.graphWidget.exportImageAction)
         self.profileWidget = (
             ProfileWidget(self.roiToolViewer())
             if showProfilePanel
@@ -538,6 +540,13 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         )
         self.sourceInspectionLabel.hide()
         parameterGrid.addWidget(self.sourceInspectionLabel, 2, 0)
+        # Which timepoints of a series to reconstruct: the same box for every
+        # reconstructor that supports series (shown only for a source that is
+        # one timepoint of one). Its values ride along with the plugin's own.
+        from imswitch.improcess.view.SeriesOptionsBox import SeriesOptionsBox
+
+        self.seriesBox = SeriesOptionsBox()
+        parameterGrid.addWidget(self.seriesBox, 3, 0)
         self.parameterGrid = parameterGrid
 
         # Single DockArea backs the central widget so every panel is a
@@ -1267,6 +1276,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 # pushed its rows nowhere.
                 self._connectResultPusher(widget)
             if spec.widget_kind == 'graph':
+                self._fileToolbar.addAction(widget.exportImageAction)
                 self._wireGraphToDependentWidgets()
             self._addDockVisibilityAction(title, dock)
             dock.show()
@@ -2291,9 +2301,19 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.setParameterWidget(ReconParTree())
 
     def getReconstructionParams(self):
-        if hasattr(self.parTree, "get_values"):
-            return self.parTree.get_values()
-        return {}
+        params = dict(self.parTree.get_values()) if hasattr(self.parTree, "get_values") else {}
+        box = getattr(self, "seriesBox", None)
+        if box is not None:
+            # Empty while the box is hidden: a source that is not part of a
+            # series reconstructs exactly as before.
+            params.update(box.get_values())
+        return params
+
+    def setSeriesInfo(self, info, default: str = "this") -> None:
+        """Offer this timepoint / all / a range for ``info``, or hide the box."""
+        box = getattr(self, "seriesBox", None)
+        if box is not None:
+            box.set_series(info, default)
 
     def getMultiDatas(self):
         dataList = self.multiDataFrame.dataList

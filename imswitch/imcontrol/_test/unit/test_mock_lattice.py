@@ -6,6 +6,7 @@ waveforms give at that frame's camera trigger. A scan over one lattice period
 then holds the whole sample, which the pinhole assembly below shows.
 """
 import json
+import math
 import time
 
 import numpy as np
@@ -16,6 +17,7 @@ from imswitch.imcontrol.model import DetectorInfo, SetupInfo
 from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
 from imswitch.imcontrol.model.managers.NidaqManager import NidaqManager
 from imswitch.imcontrol.model.managers.detectors.HamamatsuManager import HamamatsuManager
+from imswitch.imcontrol.model.virtual_microscope.specimen import BACKGROUND
 from imswitch.imcontrol.model.managers.detectors._mock_lattice import (
     FrameConditions,
     MockLattice,
@@ -108,15 +110,44 @@ def test_focus_brightness_follows_the_stage():
         pytest.approx(lattice.spot_sigma_um)
     sigma_px = spot_um / PIXEL_UM
     spot = np.exp(-0.5 * ((col - cx) ** 2 + (row - cy) ** 2) / sigma_px ** 2)
-    seen = frame[row, col] / (lattice.peak_counts * spot)
+    # The background is flat, under the spots (the foci's haze).
+    flat = lattice.background_photons(PIXEL_UM, FrameConditions())
+    seen = (frame[row, col] - flat) / (lattice.peak_counts * spot)
     # In focus, in the confocal readout, a focus collects the sample under
-    # the excitation PSF -- the point-scan view of the sample.
+    # the excitation PSF -- the point-scan view of the sample, without its
+    # background.
     expected = lattice.sample.brightness(fx - stage[0], fy - stage[1],
-                                         sigma_um=lattice.excitation_sigma_um)
+                                         sigma_um=lattice.excitation_sigma_um) - BACKGROUND
     assert brightness == pytest.approx(expected, rel=1e-6)
     assert seen == pytest.approx(expected, rel=1e-3, abs=1e-4)
     assert np.abs(dx).max() > 0.005           # the spots move with the specimen
     assert not np.allclose(frame, lattice.expected_counts(SHAPE, PIXEL_UM, (0.0, 0.0)))
+
+
+def test_the_background_is_flat_and_the_lattice_shows_only_on_structure():
+    """Out of focus the foci's light overlaps into a haze: the background is
+    flat on the camera, with the photons a background spot at every focus
+    would have had, and an empty region shows no lattice (reported
+    2026-12-01: spots everywhere, even where there is no structure)."""
+    lattice = _lattice(offsetCounts=0.0, preset='beads')
+    conditions = FrameConditions(stage_um=(0.0, 0.0), readout=1.0)
+    frame = lattice.expected_photons((240, 240), PIXEL_UM, conditions)
+    flat = lattice.background_photons(PIXEL_UM, conditions)
+    assert flat > 0 and frame.min() == pytest.approx(flat, rel=1e-6)
+    # Where nothing is under the foci the frame is the flat background.
+    fx, fy = lattice.foci_um((240, 240), PIXEL_UM)
+    brightness, *_ = lattice.foci(fx, fy, conditions)
+    empty = brightness < 1e-6
+    assert empty.any()
+    cols = np.rint(fx[empty] / PIXEL_UM + 119.5).astype(int)
+    rows = np.rint(fy[empty] / PIXEL_UM + 119.5).astype(int)
+    assert np.allclose(frame[rows, cols], flat, rtol=1e-3)
+    # The background's photons per lattice cell: a spot of peakCounts times
+    # the background at its peak.
+    reference = math.hypot(lattice.detection_sigma_um, lattice.excitation_sigma_um)
+    per_focus = lattice.peak_counts * lattice.background(conditions) * 2 * math.pi \
+        * (reference / PIXEL_UM) ** 2
+    assert flat * (lattice.period_um / PIXEL_UM) ** 2 == pytest.approx(per_focus)
 
 
 def test_trigger_positions_come_from_the_waveforms_at_each_rising_edge():
@@ -159,6 +190,80 @@ def test_mock_camera_draws_triggered_frames_in_scan_order():
     live = camera.getLast()
     expected = lattice.expected_counts(SHAPE, PIXEL_UM, (0.36, 0.0))
     assert np.corrcoef(live.ravel(), expected.ravel())[0, 1] > 0.9
+
+
+def test_a_triggered_camera_shows_its_newest_triggered_frame():
+    """The camera's latest frame during a scan is the newest frame its
+    triggers exposed, lit by the scan's pulses -- not a look at the sample
+    between them, where the lasers are off (a MoNaLISA scan looked dark in
+    the live view; reported 2026-12-01). Looking does not take the frames."""
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', SHAPE[1])
+    camera.setPropertyValue('subarray_vsize', SHAPE[0])
+    lattice = _lattice(excitation=['488'])
+    source = MockLatticeFrames(lattice, PIXEL_UM, seed=1)
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 2)
+    lit = FrameConditions(stage_um=(0.36, 0.0), readout=1.0)
+    source.setScan([], conditions=[FrameConditions(stage_um=(0.0, 0.0), readout=1.0), lit])
+    assert source.latestFrame(SHAPE) is None          # before any trigger: none
+    camera.mockTrigger(2)
+    latest = camera.getLast()
+    expected = lattice.expected_counts(SHAPE, PIXEL_UM, conditions=lit)
+    assert np.corrcoef(latest.ravel(), expected.ravel())[0, 1] > 0.9
+    frames, _ = camera.getFrames()                      # every frame, in order
+    assert len(frames) == 2
+    first = lattice.expected_counts(SHAPE, PIXEL_UM, conditions=source._conditions[0])
+    assert np.corrcoef(frames[0].ravel(), first.ravel())[0, 1] > 0.9
+    # Taken: the newest is still the last one exposed.
+    assert np.corrcoef(camera.getLast().ravel(), expected.ravel())[0, 1] > 0.9
+
+
+def test_the_camera_counts_photoelectrons_in_its_own_units():
+    """An sCMOS counts photoelectrons at ``electronsPerCount`` (an
+    ORCA-Flash4.0: ~0.46): the same light makes more counts, and its shot
+    noise grows with them -- the signal-to-noise ratio stays the light's."""
+    conditions = FrameConditions(stage_um=(0.0, 0.0), readout=1.0)
+    orca = _lattice(electronsPerCount=0.5, readNoiseCounts=0.0)
+    photons = orca.expected_photons(SHAPE, PIXEL_UM, conditions)
+    assert np.allclose(orca.expected_counts(SHAPE, PIXEL_UM, conditions=conditions),
+                       2 * photons + orca.offset_counts)
+    frames = np.stack([MockLatticeFrames(orca, PIXEL_UM, seed=k)._render(SHAPE, conditions)
+                       for k in range(40)]).astype(float) - orca.offset_counts
+    mean, var = frames.mean(axis=0), frames.var(axis=0)
+    bright = photons > np.percentile(photons, 99)
+    # Counts = electrons / 0.5: the variance is twice the mean (Poisson x 2).
+    assert np.median(var[bright] / mean[bright]) == pytest.approx(2.0, rel=0.2)
+    with pytest.raises(ValueError):
+        _lattice(electronsPerCount=0)
+
+
+def test_a_camera_waiting_for_triggers_takes_no_frame():
+    """In an external trigger mode the camera exposes a frame per trigger and
+    nothing in between: with no scan running its latest frame stays the last
+    one it took -- it showed a fresh look at the sample, which changed with
+    the lasers (reported 2026-12-01)."""
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', SHAPE[1])
+    camera.setPropertyValue('subarray_vsize', SHAPE[0])
+    source = MockLatticeFrames(_lattice(excitation=['488']), PIXEL_UM, seed=1)
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 2)
+    assert not camera.getLast().any()                   # nothing taken yet
+    camera.setPropertyValue('trigger_source', 1)
+    free = camera.getLast()                             # free-running
+    camera.setPropertyValue('trigger_source', 2)
+    assert camera.getLast() is free and camera.getLast() is free   # waits
+    lit = FrameConditions(stage_um=(0.36, 0.0), readout=1.0)
+    source.setScan([], conditions=[lit])
+    camera.mockTrigger(1)
+    shown = camera.getLast()
+    assert shown is not free and camera.getLast() is shown
+    frames, _ = camera.getFrames()
+    assert camera.getLast() is frames[-1]               # the frame it took (as recorded)
+    assert camera.getLast() is frames[-1]
 
 
 def test_mock_readout_time_is_seconds_and_follows_the_roi_height():
@@ -212,6 +317,11 @@ def test_simulated_scan_over_one_period_holds_the_sample():
     camera['managerProperties']['hamamatsu'].update(
         subarray_hsize=SHAPE[1], subarray_vsize=SHAPE[0],
         image_width=SHAPE[1], image_height=SHAPE[0])
+    # This scan exposes the camera for 10 us a frame, 1 % of the 1 ms readout
+    # peakCounts is given for: as many more counts per photon-second, so the
+    # frames are as well exposed as a real readout's (this checks geometry).
+    camera['managerProperties']['mockSample'] = dict(
+        camera['managerProperties']['mockSample'], peakCounts=200000)
     manager = HamamatsuManager(DetectorInfo(**camera), 'Camera', nidaqManager=nidaq)
     manager.setParameter('Trigger source', 'External "frame-trigger"')
     manager.startAcquisition()

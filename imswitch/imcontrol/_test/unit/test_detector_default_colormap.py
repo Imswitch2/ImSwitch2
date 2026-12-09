@@ -55,14 +55,24 @@ class _Logger:
         self.warnings.append(message)
 
 
+_APP = []
+
+
 def _new_widget():
-    return SimpleNamespace(napariViewer=_Viewer(), imgLayers={}, _logger=_Logger(),
-                           _removeProtectedLayer=lambda layer: None)
+    """The shipping image widget on a model-only napari viewer (dev's layer
+    manager makes the layers), with the layer manager's log captured."""
+    from qtpy import QtWidgets
+    _APP.append(QtWidgets.QApplication.instance() or QtWidgets.QApplication([]))
+    from imswitch.imcontrol._test.unit._napari_model_viewer import HeadlessImageWidget
+    from imswitch.imcontrol.view.widgets import _napari_live_layers
+
+    widget = HeadlessImageWidget()
+    widget._logger = _napari_live_layers._logger = _Logger()
+    return widget
 
 
 def _start(widget, names, colormaps=None):
-    from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
-    ImageWidget.setLiveViewLayers(widget, names, colormaps)
+    widget.setLiveViewLayers(names, colormaps)
     return {name: widget.imgLayers[name].colormap.name for name in names}
 
 
@@ -96,7 +106,7 @@ def _case_an_unknown_colormap_warns_once_naming_detector_and_value_and_falls_bac
 def _case_an_existing_layer_keeps_the_colormap_the_user_gave_it():
     widget = _new_widget()
     _start(widget, ['Cam'], {'Cam': 'hot'})
-    widget.imgLayers['Cam'].colormap = SimpleNamespace(name='viridis')  # changed in the viewer
+    widget.imgLayers['Cam'].colormap = 'viridis'  # changed in the viewer
     _start(widget, ['Cam'], {'Cam': 'hot'})
     assert widget.imgLayers['Cam'].colormap.name == 'viridis'
 

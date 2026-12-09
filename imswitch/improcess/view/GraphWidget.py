@@ -90,7 +90,13 @@ class GraphWidget(QtWidgets.QWidget):
             "Export image…",
             "Save the plot as it is shown as a PNG picture or an SVG vector drawing",
         )
-        self.exportImageButton.clicked.connect(self._onExportImage)
+        self.exportImageAction = QtWidgets.QAction(
+            self.exportImageButton.icon(), "Export graph…", self
+        )
+        self.exportImageAction.setIconText(self.exportImageButton.text())
+        self.exportImageAction.setToolTip(self.exportImageButton.toolTip())
+        self.exportImageAction.triggered.connect(self._onExportImage)
+        self.exportImageButton.setDefaultAction(self.exportImageAction)
 
         self.exportWhiteButton = iconButton(
             "mdi6.invert-colors",
@@ -204,7 +210,7 @@ class GraphWidget(QtWidgets.QWidget):
         # Pushing reports the plot itself, so it no longer waits for a manual
         # Δx measurement to exist.
         self.pushMeasurementButton.setEnabled(has_payloads)
-        self.exportImageButton.setEnabled(has_payloads)
+        self.exportImageAction.setEnabled(has_payloads)
         self.exportWhiteButton.setEnabled(has_payloads)
         self.logYButton.setEnabled(has_payloads)
         self.overlayButton.setEnabled(len(payloads) > 1)
@@ -241,7 +247,7 @@ class GraphWidget(QtWidgets.QWidget):
         self._measurementRegion = None
         self.measurementLabel.clear()
         self.pushMeasurementButton.setEnabled(False)
-        self.exportImageButton.setEnabled(False)
+        self.exportImageAction.setEnabled(False)
         self.exportWhiteButton.setEnabled(False)
         self.logYButton.setEnabled(False)
         self.stack.setCurrentWidget(self.emptyLabel)

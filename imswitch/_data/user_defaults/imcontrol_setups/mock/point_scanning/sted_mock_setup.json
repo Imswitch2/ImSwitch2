@@ -1,0 +1,159 @@
+{
+  "__comment__": "Hardware-free STED: a point-scanning microscope with galvos and an APD, everything simulated, imaging the shipped 'vimentin' virtual sample (antibody-labelled vimentin of a polarized fibroblast, ATTO 647N). The APD's mockSample uses the STED modality (virtual_microscope/sted.py, after pySTED): the 640 nm laser excites (up to 20 uW at the sample at full range), the 775 nm laser depletes through a vortex donut (up to 350 mW): raise its power in the Laser widget, or give it channel power in the scan, and the image sharpens from about 205 nm (confocal) to about 60 nm, at the cost of signal, and the donut bleaches what it scans (stedBleaching: false turns that off). (A widefield camera beside the STED: the etSTED demo.) X/Y are galvo axes reaching 100 um (5 um/V over +-10 V); the sample spans 44 x 35 um around the origin. Like a real instrument the lasers start off and at 0 V: raise the 640 nm laser before the first overview, or it shows dark counts only (the log says so). Use a pixel of 20-30 nm and a dwell of 10-50 us for STED. The lasers are 0-5 V analog lines with simulated power calibrations (calibrationId: the records in ImSwitchConfig/calibrations/sim, offered for these simulated lasers in Hardware > Calibrations and never for real ones): 0-20 uW at the sample for the 640 nm laser, 0-350 mW for the 775 nm one. The virtual microscope takes its powers from them, and every STED scan logs each laser's power and the resolution they give.",
+  "detectors": {
+    "APD": {
+      "managerName": "APDManager",
+      "managerProperties": {
+        "ctrInputLine": "Dev1/ctr0",
+        "terminal": "PFI0",
+        "displayRotation": "0",
+        "displayFlipX": "False",
+        "displayFlipY": "False",
+        "mockSample": {
+          "axes": {
+            "X": 5.0,
+            "Y": 5.0
+          },
+          "image": "vimentin",
+          "modality": "sted",
+          "excitation": [
+            "640 (EXC)"
+          ],
+          "depletion": [
+            "775 (STED)"
+          ],
+          "darkCountRate": 250
+        }
+      },
+      "analogChannel": null,
+      "digitalLine": null,
+      "forAcquisition": true,
+      "forFocusLock": false
+    }
+  },
+  "lasers": {
+    "640 (EXC)": {
+      "analogChannel": "Dev1/ao4",
+      "digitalLine": "Dev1/port0/line1",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-640exc-sted-demo"
+      },
+      "wavelength": 640,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    },
+    "775 (STED)": {
+      "analogChannel": "Dev1/ao5",
+      "digitalLine": "Dev1/port0/line3",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-775sted-sted-demo"
+      },
+      "wavelength": 775,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    }
+  },
+  "positioners": {
+    "X": {
+      "analogChannel": "Dev1/ao0",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 5.0,
+        "minVolt": -10,
+        "maxVolt": 10,
+        "vel_max": 0.1,
+        "acc_max": 0.0001
+      },
+      "axes": [
+        "X"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    },
+    "Y": {
+      "analogChannel": "Dev1/ao1",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 5.0,
+        "minVolt": -10,
+        "maxVolt": 10,
+        "vel_max": 0.1,
+        "acc_max": 0.0001
+      },
+      "axes": [
+        "Y"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    },
+    "Z": {
+      "analogChannel": "Dev1/ao2",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 1.0,
+        "minVolt": 0,
+        "maxVolt": 10,
+        "vel_max": 1000.0,
+        "acc_max": 1000.0,
+        "smoothScan": false
+      },
+      "axes": [
+        "Z"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    }
+  },
+  "scan": {
+    "scanWidgetType": "Advanced",
+    "cloak": "SimplePointScan",
+    "scanDesigner": "GalvoScanDesigner",
+    "scanDesignerParams": {},
+    "TTLCycleDesigner": "AdvancedScanTTLCycleDesigner",
+    "TTLCycleDesignerParams": {},
+    "sampleRate": 100000,
+    "maxScanTimeMin": 0,
+    "lineClockLine": null,
+    "frameStartClockLine": null,
+    "frameEndClockLine": null,
+    "simplePointScan": {
+      "objectiveNA": 1.4,
+      "overviewFrameTimeS": 1.0
+    }
+  },
+  "nidaq": {
+    "timerCounterChannel": null,
+    "startTrigger": false,
+    "simulation": true
+  },
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "Laser",
+    "Scan"
+  ],
+  "processing": {
+    "graphPanel": false,
+    "profilePanel": false,
+    "frcPanel": false,
+    "projectionPanel": false,
+    "roiStatsPanel": false,
+    "roiManagerPanel": false,
+    "segmentationPanel": false,
+    "psfResolutionPanel": false,
+    "colocalizationPanel": false,
+    "multicolorPanel": false,
+    "reconstructors": [
+      "monalisa",
+      "view-only"
+    ],
+    "processors": []
+  }
+}

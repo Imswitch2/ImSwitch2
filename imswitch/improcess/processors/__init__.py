@@ -17,6 +17,7 @@ from .combine import StackCombineProcessor
 from .deconvolution import RichardsonLucyProcessor
 from .denoise import DenoiseProcessor
 from .drift_correct import DriftCorrectProcessor
+from .etsted_pipeline import EtstedPipelineProcessor
 from .filters import FilterProcessor
 from .frc import FRCProcessor
 from .image_calculator import ImageCalculatorProcessor
@@ -26,13 +27,15 @@ from .make_rgb import MakeRGBProcessor
 from .math_ops import MathProcessor
 from .multicolor_apply import MulticolorApplyProcessor
 from .multicolor_registration import MulticolorRegistrationProcessor
+from .in_mask import InMaskProcessor
 from .pick import PickProcessor
 from .projection import ProjectionProcessor
 from .psf_bead_select import PSFBeadSelectProcessor
 from .python_step import PythonStepProcessor
 from .psf_resolution import PSFResolutionProcessor
-from .bead_fwhm import BeadFwhmProcessor
 from .regionprops import RegionPropsProcessor
+from .roi_dff import RoiDffProcessor
+from .bead_fwhm import BeadFwhmProcessor
 from .scale_type import ConvertTypeProcessor, ResizeProcessor
 from .segmentation import SegmentationProcessor
 from .threshold import ThresholdProcessor
@@ -56,9 +59,11 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'colocalization': ColocalizationProcessor,
     'convert-type': ConvertTypeProcessor,
     'drift-correct': DriftCorrectProcessor,
+    'etsted-pipeline': EtstedPipelineProcessor,
     'filter': FilterProcessor,
     'frc': FRCProcessor,
     'image-calculator': ImageCalculatorProcessor,
+    'in-mask': InMaskProcessor,
     'label-morphology': LabelMorphologyProcessor,
     'make-composite': MakeCompositeProcessor,
     'make-rgb': MakeRGBProcessor,
@@ -72,9 +77,10 @@ _AVAILABLE_PROCESSOR_CLASSES = {
     'psf-bead-select': PSFBeadSelectProcessor,
     'python': PythonStepProcessor,
     'psf-resolution': PSFResolutionProcessor,
-    'bead-fwhm': BeadFwhmProcessor,
     'regionprops': RegionPropsProcessor,
+    'bead-fwhm': BeadFwhmProcessor,
     'resize': ResizeProcessor,
+    'roi-dff': RoiDffProcessor,
     'segmentation': SegmentationProcessor,
     'subtract-background': SubtractBackgroundProcessor,
     'threshold': ThresholdProcessor,
@@ -286,6 +292,7 @@ __all__ = [
     "ColocalizationProcessor",
     "ConvertTypeProcessor",
     "DriftCorrectProcessor",
+    "EtstedPipelineProcessor",
     "FilterProcessor",
     "FRCProcessor",
     "ImageCalculatorProcessor",
@@ -297,6 +304,7 @@ __all__ = [
     "MulticolorRegistrationProcessor",
     "DenoiseProcessor",
     "RichardsonLucyProcessor",
+    "InMaskProcessor",
     "PickProcessor",
     "ProjectionProcessor",
     "PSFBeadSelectProcessor",

@@ -123,7 +123,14 @@ CONFIG_DEFAULTS: Dict[str, Any] = {
     'cameraReadoutUnoptimizedThresholdMs': 0.3,
     'sliderRanges': DEFAULT_SLIDER_RANGES,
     'recordingNaming': DEFAULT_RECORDING_NAMING,
+    'laserPower': 'full',
 }
+#: Where a scan's laser power comes from (``laserPower``): ``full`` -- a laser
+#: on an analog channel at the top of its range, driven by the scan (as
+#: before); ``widget`` -- every laser at the power the Laser widget sets, the
+#: scan only switching it (as a laser set over its own interface, a Cobolt,
+#: is anyway).
+LASER_POWER_SOURCES = ('full', 'widget')
 
 def _configured_tuple(value, *, default=(40.0, 40.0)) -> Tuple[float, float]:
     if value is None:
@@ -394,6 +401,7 @@ class MoNaLISALimits:
     default_z_step_um: float
     slider_ranges: Mapping[str, Tuple[float, float]]
     recording_naming: MoNaLISARecordingNaming
+    laser_power: str = 'full'
 
     @classmethod
     def from_setup(cls, setupInfo) -> 'MoNaLISALimits':
@@ -481,6 +489,9 @@ class MoNaLISALimits:
             recording_naming=MoNaLISARecordingNaming.from_config(
                 raw.get('recordingNaming')
             ),
+            laser_power=(str(raw.get('laserPower') or 'full').lower()
+                         if str(raw.get('laserPower') or 'full').lower() in LASER_POWER_SOURCES
+                         else 'full'),
         )
 
     def resolve_ulens_period(
@@ -1060,8 +1071,11 @@ def plan_to_dicts(plan: MoNaLISAScanPlan, limits: MoNaLISALimits) -> Tuple[dict,
         # Full power on every device, no sequence rows and no device locks:
         # the values the Advanced panel's serializer writes back for a scan
         # that sets none of them, so the dicts compare equal after a mirror.
+        # With ``laserPower: widget`` the scan drives no laser's power: each
+        # stays at its Laser-widget setpoint.
         'linestep_power_percent': {name: [100.0] for name in limits.ttl_devices},
-        'linestep_power_enabled': {name: True for name in limits.ttl_devices},
+        'linestep_power_enabled': {name: limits.laser_power != 'widget'
+                                   for name in limits.ttl_devices},
         'intra_pixel_positioner_movement': False,
         'positioner_target_device': [],
         'positioner_linestep_enable': {},
@@ -1170,7 +1184,7 @@ class MoNaLISAScanCloak(ScanCloak):
 
 
 __all__ = [
-    'CONFIG_DEFAULTS', 'DEFAULT_RECORDING_NAMING',
+    'CONFIG_DEFAULTS', 'DEFAULT_RECORDING_NAMING', 'LASER_POWER_SOURCES',
     'RECORDING_NAMING_TEMPLATE_FIELDS', 'SCAN_TYPES',
     'ULENS_PERIOD_POLICIES', 'MoNaLISALimits', 'MoNaLISARecordingNaming',
     'MoNaLISAScanCloak', 'MoNaLISAScanPlan', 'RecordingNamingTemplateError',

@@ -1,5 +1,6 @@
 import dataclasses
 import warnings
+import weakref
 from abc import abstractmethod
 
 import napari
@@ -83,6 +84,70 @@ def worldEdgeWidth(viewer, screenPixels: float) -> float:
     return max(floor, width)
 
 
+#: On-screen diameter of a marker point, in screen pixels.
+MARKER_SCREEN_PIXELS = 8
+
+
+def screenPointSize(viewer, layer, screenPixels=MARKER_SCREEN_PIXELS) -> float:
+    """The ``size`` (in ``layer``'s data units) that draws a point about
+    ``screenPixels`` across at the viewer's current zoom.
+
+    napari sizes points in data units, so a layer at scale 1 in a µm world
+    drew napari's default size 10 as 10 µm -- a third of a typical field of
+    view -- and a layer at the camera's 0.065 µm/px drew it as 0.65 µm.
+    """
+    world = worldEdgeWidth(viewer, screenPixels)
+    try:
+        scale = abs(float(tuple(layer.scale)[-1])) or 1.0
+    except (AttributeError, IndexError, TypeError, ValueError):
+        scale = 1.0
+    return world / scale
+
+
+class _UnitScale:
+    scale = (1.0, 1.0)
+
+
+class ScreenSizedPoints:
+    """Keeps the points of registered Points layers a fixed number of screen
+    pixels across, whatever the zoom: markers are pointers, not objects of a
+    physical size. Holds the layers weakly; a layer removed from the viewer
+    is simply no longer resized."""
+
+    def __init__(self, viewer, screenPixels=MARKER_SCREEN_PIXELS):
+        self._viewer = viewer
+        self._screenPixels = screenPixels
+        self._layers = []
+        try:
+            viewer.camera.events.zoom.connect(self._resize)
+        except Exception:
+            pass
+
+    def add(self, layer):
+        if not any(ref() is layer for ref in self._layers):
+            self._layers.append(weakref.ref(layer))
+        self._apply(layer)
+
+    def _apply(self, layer):
+        size = screenPointSize(self._viewer, layer, self._screenPixels)
+        try:
+            layer.current_size = size
+            if len(layer.data):
+                layer.size = size
+        except Exception:
+            pass
+
+    def _resize(self, event=None):
+        alive = []
+        for ref in self._layers:
+            layer = ref()
+            if layer is None:
+                continue
+            alive.append(ref)
+            self._apply(layer)
+        self._layers = alive
+
+
 def _addNapariCustomColormaps():
     """Register the maps defined in ``imcommon.model.colormaps`` with napari."""
     from imswitch.imcommon.model.colormaps import CUSTOM_COLORMAP_POINTS, colormap_table
@@ -138,27 +203,17 @@ def removeUnprotectedLayers(layers):
             layers.remove(layer)
 
 
-class EmbeddedNapari(napari.Viewer):
-    """ Napari viewer to be embedded in non-napari windows. Also includes a
-    feature to protect certain layers from being removed when added using
-    the add_image method. """
+class ProtectedLayersMixin:
+    """Layers added with ``add_image(..., protected=True)`` cannot be removed
+    from the layer list by the user (napari's delete button, ``del``,
+    ``clear()``); ImSwitch removes them by clearing the flag first.
 
-    @staticmethod
-    def _keepApplicationIcon():
-        """Put the ImSwitch icon back: napari's window made its own logo the
-        application icon while it was built (see applyApplicationIcon)."""
-        from .stylesheet import applyApplicationIcon
-        applyApplicationIcon()
+    A mixin rather than part of :class:`EmbeddedNapari` so that a canvas-less
+    ``napari.components.ViewerModel`` -- what the headless tests drive the
+    image viewer with -- protects layers exactly as the real viewer does.
+    """
 
-    def __init__(self, *args, show=False, setupSummary=None, **kwargs):
-        super().__init__(*args, show=show, **kwargs)
-
-        from .viewer_theme import midnightViewerTheme, styleViewerWelcome
-        self.theme = midnightViewerTheme()
-        styleViewerWelcome(self.window, setupSummary)
-        self._keepApplicationIcon()
-
-        # Monkeypatch layer removal methods
+    def _installLayerProtection(self):
         oldDelitemIndices = self.layers._delitem_indices
 
         def newDelitemIndices(key):
@@ -183,6 +238,64 @@ class EmbeddedNapari(napari.Viewer):
 
         self.layers.clear = newClear
 
+    # napari 0.7's new points/shapes buttons pass the viewer's units (one
+    # per viewer dimension) with the *selected* layer's ndim; with a 2-D layer
+    # selected beside a 3-D one the layer refuses them and the button fails
+    # (ValueError: units must have length ndim). The trailing units are the
+    # selected layer's own axes.
+    @staticmethod
+    def _fitUnits(kwargs):
+        units, ndim = kwargs.get('units'), kwargs.get('ndim')
+        if units is None or ndim is None or isinstance(units, str):
+            return kwargs
+        try:
+            if len(units) > int(ndim):
+                kwargs = dict(kwargs, units=tuple(units)[-int(ndim):])
+        except TypeError:
+            pass
+        return kwargs
+
+    def add_points(self, *args, **kwargs):
+        return super().add_points(*args, **self._fitUnits(kwargs))
+
+    def add_shapes(self, *args, **kwargs):
+        return super().add_shapes(*args, **self._fitUnits(kwargs))
+
+    def add_image(self, *args, protected=False, **kwargs):
+        result = super().add_image(*args, **kwargs)
+
+        if isinstance(result, list):
+            for layer in result:
+                layer.protected = protected
+        else:
+            result.protected = protected
+
+        return result
+
+
+class EmbeddedNapari(ProtectedLayersMixin, napari.Viewer):
+    """ Napari viewer to be embedded in non-napari windows. Also includes a
+    feature to protect certain layers from being removed when added using
+    the add_image method. """
+
+    @staticmethod
+    def _keepApplicationIcon():
+        """Put the ImSwitch icon back: napari's window made its own logo the
+        application icon while it was built (see applyApplicationIcon)."""
+        from .stylesheet import applyApplicationIcon
+        applyApplicationIcon()
+
+    def __init__(self, *args, show=False, setupSummary=None, **kwargs):
+        super().__init__(*args, show=show, **kwargs)
+
+        from .viewer_theme import midnightViewerTheme, styleViewerWelcome
+        self.theme = midnightViewerTheme()
+        styleViewerWelcome(self.window, setupSummary)
+        self._keepApplicationIcon()
+
+        # Monkeypatch layer removal methods
+        self._installLayerProtection()
+
         # Make menu bar not native
         self.window._qt_window.menuBar().setNativeMenuBar(False)
 
@@ -198,16 +311,12 @@ class EmbeddedNapari(napari.Viewer):
         self.scale_bar.visible = True
         self.scale_bar.unit = 'µm'
 
-    def add_image(self, *args, protected=False, **kwargs):
-        result = super().add_image(*args, **kwargs)
-
-        if isinstance(result, list):
-            for layer in result:
-                layer.protected = protected
-        else:
-            result.protected = protected
-
-        return result
+    def setStartupMessages(self, rows, onOpen=None):
+        """Show ``rows`` (``(level, title, text, detail)``) under the setup
+        summary on the empty viewer; returns whether this napari could
+        (see :func:`viewer_theme.setViewerStartupMessages`). Never raises."""
+        from .viewer_theme import setViewerStartupMessages
+        return setViewerStartupMessages(self.window, rows, onOpen)
 
     def get_widget(self):
         return self.window._qt_window
@@ -423,6 +532,8 @@ class NapariSumAxesWidget(NapariBaseWidget):
     (``sigSumAxesChanged``)."""
 
     sigSumAxesChanged = QtCore.Signal(tuple)
+    #: The user ticked or unticked *Follow acquisition* (True: follow).
+    sigFollowToggled = QtCore.Signal(bool)
 
     @property
     def name(self):
@@ -453,6 +564,24 @@ class NapariSumAxesWidget(NapariBaseWidget):
         self.layout().setContentsMargins(4, 4, 4, 4)
         self.setSizePolicy(QtWidgets.QSizePolicy(QtWidgets.QSizePolicy.Expanding,
                                                  QtWidgets.QSizePolicy.Maximum))
+        # Shown with the Sum boxes: it matters exactly when a live frame has
+        # a dimension beyond its image. The image widget owns the state.
+        self.followCheck = QtWidgets.QCheckBox('Follow acquisition')
+        self.followCheck.setChecked(True)
+        self.followCheck.setToolTip(
+            'During a scan, keep the sliders on the plane being written. Moving '
+            'a slider turns this off until the next scan starts; unticked by '
+            'hand, it stays off.'
+        )
+        self.followCheck.toggled.connect(self.sigFollowToggled)
+        self.layout().addWidget(self.followCheck)
+
+    def setFollowChecked(self, on):
+        """Show the follow state without reporting it as the user's choice."""
+        if self.followCheck.isChecked() != bool(on):
+            self.followCheck.blockSignals(True)
+            self.followCheck.setChecked(bool(on))
+            self.followCheck.blockSignals(False)
 
     def setAxes(self, source, labels, summed=None):
         """The dimensions ``source``'s frames have beyond their image,
@@ -586,6 +715,8 @@ class NapariSumImageWidget(NapariBaseWidget):
         self.__plot_num = 0
 
     def _plot_sum(self):
+        if self.detector.text() not in self.viewer.layers:
+            return                 # no such layer (yet): a live layer appears with its first frame
         self.ydata = np.sum(self.viewer.layers[self.detector.text()].data[0],(-1,-2))
         if self.ydata.ndim > 1:
             self.ydata = np.swapaxes(self.ydata, 0, 1)
@@ -777,6 +908,21 @@ class VispyBaseVisual(QtCore.QObject):
     def hide(self):
         self.setVisible(False)
 
+    def _showOnlyInTwoDims(self):
+        """Hide the nodes while the viewer displays three dims; True when it shows two.
+
+        These overlays are flat scene nodes with nothing to say in 3D. They
+        used to raise from the ``ndisplay`` callback instead, which aborted
+        the callbacks queued after them -- napari's own layer update among
+        them -- so switching the viewer to 3D with a grid, crosshair or ROI
+        showing left it half-switched. Now the overlay steps aside and comes
+        back when the viewer returns to 2D.
+        """
+        flat = len(self._viewer.dims.displayed) == 2
+        for node in self._nodes:
+            node.visible = flat and self._visible
+        return flat
+
     def _get_center_line_p1(self, pos, line_length, vertical):
         if vertical:
             return [pos[0], pos[1] - line_length / 2, 0]
@@ -933,10 +1079,8 @@ class VispyROIVisual(VispyBaseVisual):
         if not self._attached or not self._visible:
             return
 
-        # Actual number of displayed dims
-        ndisplay = len(self._viewer.dims.displayed)
-        if ndisplay != 2:
-            raise ValueError('ndisplay not supported')
+        if not self._showOnlyInTwoDims():
+            return
 
         self.rect_node._subvisuals[0].set_data(self._rect_line_data2D, self._rect_color)
         self.handle_node._subvisuals[0].set_data(self._handle_line_data2D, self._handle_color)
@@ -1107,10 +1251,8 @@ class VispyLineVisual(VispyBaseVisual):
         if not self._attached or not self._visible:
             return
 
-        # Actual number of displayed dims
-        ndisplay = len(self._viewer.dims.displayed)
-        if ndisplay != 2:
-            raise ValueError('ndisplay not supported')
+        if not self._showOnlyInTwoDims():
+            return
 
         self.node._subvisuals[0].set_data(self._line_data2D, self._color)
 
@@ -1239,10 +1381,8 @@ class VispyGridVisual(VispyBaseVisual):
         if not self._attached or not self._visible or self._line_data2D is None:
             return
 
-        # Actual number of displayed dims
-        ndisplay = len(self._viewer.dims.displayed)
-        if ndisplay != 2:
-            raise ValueError('ndisplay not supported')
+        if not self._showOnlyInTwoDims():
+            return
 
         self.node._subvisuals[0].set_data(self._line_data2D, self._color)
 
@@ -1305,10 +1445,8 @@ class VispyCrosshairVisual(VispyBaseVisual):
         if not self._attached or not self._visible or self._line_data2D is None:
             return
 
-        # Actual number of displayed dims
-        ndisplay = len(self._viewer.dims.displayed)
-        if ndisplay != 2:
-            raise ValueError('ndisplay not supported')
+        if not self._showOnlyInTwoDims():
+            return
 
         self.node._subvisuals[0].set_data(self._line_data2D, self._color)
 
@@ -1350,6 +1488,7 @@ class VispyScatterVisual(VispyBaseVisual):
         self._symbol = symbol
         self._markers_data = -1e8 * np.ones((1, 2))
         self._pixel_scale = (1.0, 1.0)
+        self._world_coordinates = False
 
     def attach(self, viewer, view, canvas, parent=None, order=0):
         super().attach(viewer, view, canvas, parent, order)
@@ -1377,7 +1516,7 @@ class VispyScatterVisual(VispyBaseVisual):
             return
         self._pixel_scale = (sx, sy)
         node = getattr(self, 'node', None)
-        if node is not None:
+        if node is not None and not self._world_coordinates:
             node.transform.scale = [sx, sy, 1, 1]
 
     def setVisible(self, value):
@@ -1385,6 +1524,21 @@ class VispyScatterVisual(VispyBaseVisual):
         self._on_data_change(None)
 
     def setData(self, x, y):
+        """Show positions in data pixels (normal detector-overlay mode)."""
+        self._world_coordinates = False
+        node = getattr(self, 'node', None)
+        if node is not None:
+            sx, sy = self._pixel_scale
+            node.transform.scale = [sx, sy, 1, 1]
+        self._markers_data = np.column_stack((x, y))
+        self._on_data_change(None)
+
+    def setWorldData(self, x, y):
+        """Show already-transformed world positions, ignoring pixel-scale updates."""
+        self._world_coordinates = True
+        node = getattr(self, 'node', None)
+        if node is not None:
+            node.transform.scale = [1.0, 1.0, 1, 1]
         self._markers_data = np.column_stack((x, y))
         self._on_data_change(None)
 
@@ -1392,10 +1546,8 @@ class VispyScatterVisual(VispyBaseVisual):
         if not self._attached or not self._visible:
             return
 
-        # Actual number of displayed dims
-        ndisplay = len(self._viewer.dims.displayed)
-        if ndisplay != 2:
-            raise ValueError('ndisplay not supported')
+        if not self._showOnlyInTwoDims():
+            return
 
         self.node.set_data(self._markers_data, edge_color=self._color, face_color=self._color,
                            symbol=self._symbol)
@@ -1463,6 +1615,31 @@ class ViewerToolManager(QtCore.QObject):
             self._viewer.camera.events.zoom.connect(self._on_zoom_changed)
         except Exception:
             pass
+        # A tools layer the user deletes is forgotten at once, so the next
+        # tool adopts or creates a layer in the viewer instead of drawing
+        # into the deleted one (see _ensure_shapes_layer).
+        try:
+            self._viewer.layers.events.removed.connect(self._on_layer_removed)
+        except Exception:
+            pass
+
+    def _on_layer_removed(self, event):
+        layer = getattr(event, 'value', None)
+        if layer is None:
+            return
+        if layer is self._shapes_layer:
+            self._release_layer(layer, (
+                ('data', self._on_shapes_data_changed),
+                ('mode', self._on_mode_changed),
+            ))
+            self._shapes_layer = None
+            self.sigShapesChanged.emit()
+        elif layer is getattr(self, '_points_layer', None):
+            self._release_layer(layer, (
+                ('data', getattr(self, '_points_data_slot', None)),
+            ))
+            self._points_layer = None
+            self.sigShapesChanged.emit()
 
     def _get_edge_width(self):
         """Edge width in world units that renders to ~PIXEL_WIDTH screen pixels."""
@@ -1500,7 +1677,16 @@ class ViewerToolManager(QtCore.QObject):
         the layer this viewer already has keeps them on one.
         """
         if self._shapes_layer is not None:
-            return
+            if self._inViewer(self._shapes_layer):
+                return
+            # Deleted from the layer list by the user: drawing into the
+            # orphan showed nothing and reported nothing. Let it go and
+            # adopt or create one again.
+            self._release_layer(self._shapes_layer, (
+                ('data', self._on_shapes_data_changed),
+                ('mode', self._on_mode_changed),
+            ))
+            self._shapes_layer = None
 
         adopted = None
         try:
@@ -1599,7 +1785,12 @@ class ViewerToolManager(QtCore.QObject):
         each of them its own duplicate.
         """
         if getattr(self, '_points_layer', None) is not None:
-            return
+            if self._inViewer(self._points_layer):
+                return
+            self._release_layer(self._points_layer, (
+                ('data', getattr(self, '_points_data_slot', None)),
+            ))
+            self._points_layer = None
 
         adopted = None
         try:
@@ -1616,20 +1807,52 @@ class ViewerToolManager(QtCore.QObject):
             # napari renamed Points' `edge_color` to `border_color` in 0.5;
             # the kwarg is built rather than passed as None, because passing
             # an unknown keyword is a TypeError whatever its value.
+            # World coordinates (scale 1), like the tools' Shapes layer: the
+            # panels read the points as world positions. Their size is kept
+            # a few screen pixels across (ScreenSizedPoints) -- a fixed 8
+            # here was 8 µm.
             options = {
                 'name': self.POINTS_LAYER_NAME,
                 'face_color': 'yellow',
-                'size': 8,
+                'size': screenPointSize(self._viewer, _UnitScale),
                 'ndim': 2,
             }
             options[
                 'border_color' if self._supports_border_color() else 'edge_color'
             ] = 'black'
             self._points_layer = self._viewer.add_points(**options)
+        if getattr(self, '_screenSizedPoints', None) is None:
+            self._screenSizedPoints = ScreenSizedPoints(self._viewer)
+        self._screenSizedPoints.add(self._points_layer)
+        self._points_data_slot = lambda _event=None: self.sigShapesChanged.emit()
         try:
-            self._points_layer.events.data.connect(
-                lambda _event=None: self.sigShapesChanged.emit()
-            )
+            self._points_layer.events.data.connect(self._points_data_slot)
+        except Exception:
+            pass
+
+    def _inViewer(self, layer):
+        try:
+            return any(item is layer for item in self._viewer.layers)
+        except Exception:
+            return True       # cannot tell: keep using it, as before
+
+    @staticmethod
+    def _release_layer(layer, connections):
+        for event_name, slot in connections:
+            if slot is None:
+                continue
+            try:
+                getattr(layer.events, event_name).disconnect(slot)
+            except Exception:
+                pass
+
+    def _select(self, layer):
+        """Make ``layer`` napari's active layer: napari sends mouse events to
+        the active layer only, so a layer in an add mode that is not active
+        draws nothing -- what switching rectangle -> line on an existing tools
+        layer did while another layer was selected."""
+        try:
+            self._viewer.layers.selection.active = layer
         except Exception:
             pass
 
@@ -1685,10 +1908,7 @@ class ViewerToolManager(QtCore.QObject):
             if self._shapes_layer is not None:
                 self._shapes_layer.mode = 'pan_zoom'
             self._points_layer.mode = 'add'
-            try:
-                self._viewer.layers.selection.active = self._points_layer
-            except Exception:
-                pass
+            self._select(self._points_layer)
             self._current_mode = mode
             self.sigModeChanged.emit(mode)
             return
@@ -1711,6 +1931,11 @@ class ViewerToolManager(QtCore.QObject):
         
         napari_mode = mode_map.get(mode, mode)
         self._shapes_layer.mode = napari_mode
+        if mode != 'pan':
+            # Every drawing (and the select) mode acts on this layer only
+            # while it is the active one. Pan leaves the selection alone:
+            # it is how the user goes back to working on an image layer.
+            self._select(self._shapes_layer)
         self._current_mode = mode
         self.sigModeChanged.emit(mode)
     

@@ -27,7 +27,51 @@ GATE_COLOURS = ((255, 90, 90), (90, 160, 255), (90, 210, 120), (240, 190, 60),
                 (200, 110, 230), (90, 220, 220))
 GATE_COLORMAPS = ('red', 'blue', 'green', 'yellow', 'magenta', 'cyan')
 FIT_METHODS = ('moment', 'phasor', 'exp1')
-DISPLAYS = (('lifetime', 'Lifetime image'), ('intensity', 'Intensity image'),
+KEEP_HISTOGRAMS_TOOLTIP = (
+    'Keep the per-pixel TCSPC histograms (the cube) of the last Run once / Live\n'
+    'scan in RAM, for every time-resolved detector that takes part, so Save\n'
+    'writes them too (HDF5 time_resolved/cube_counts). Each Run replaces them;\n'
+    'unticking frees them. Only the runs of this panel: a scan started from\n'
+    'the Scan panel is not kept (that would need a product session left armed).')
+#: "Show all detectors": a colour-blind-friendly cycle (Okabe-Ito) for the
+#: detectors that have no usable default colormap, and the pen colour of the
+#: simple colormap names a detector may carry (``detectorsManager[name].colormap``).
+OVERLAY_CYCLE = ((230, 159, 0), (86, 180, 233), (0, 158, 115), (240, 228, 66),
+                 (0, 114, 178), (213, 94, 0), (204, 121, 167), (120, 120, 120))
+OVERLAY_COLORMAP_PENS = {'green': (0, 158, 115), 'red': (213, 94, 0), 'blue': (0, 114, 178),
+                         'cyan': (86, 180, 233), 'magenta': (204, 121, 167),
+                         'yellow': (240, 228, 66)}
+
+
+def overlayColours(colormaps: dict) -> dict:
+    """``{detector: (r, g, b)}`` for "Show all detectors", from ``{detector:
+    colormap name or None}`` in the combo's order: a detector whose colormap is
+    one of ``OVERLAY_COLORMAP_PENS`` (and not already taken by an earlier one)
+    gets that colour, the others the first free colour of ``OVERLAY_CYCLE``
+    from their own position on. Depends on the setup only, never on which
+    detector is selected."""
+    colours, taken = {}, set()
+    for name, colormap in colormaps.items():
+        pen = OVERLAY_COLORMAP_PENS.get(colormap.strip().lower()) if isinstance(colormap, str) else None
+        if pen is not None and pen not in taken:
+            colours[name] = pen
+            taken.add(pen)
+    for index, name in enumerate(colormaps):
+        if name in colours:
+            continue
+        for step in range(len(OVERLAY_CYCLE)):
+            pen = OVERLAY_CYCLE[(index + step) % len(OVERLAY_CYCLE)]
+            if pen not in taken:
+                break
+        colours[name] = pen
+        taken.add(pen)
+    return colours
+
+
+#: What the panel shows of a frame; the first is the default: the photons
+#: (the intensity image), which every frame has, before the lifetime a fit
+#: makes of them.
+DISPLAYS = (('intensity', 'Intensity image'), ('lifetime', 'Lifetime image'),
             ('overlay', 'Intensity-weighted lifetime overlay'), ('none', 'No layer'))
 #: The fields of the settings group, in the order they are laid out, with
 #: their detector parameter (None: widget-only) and spin-box setup.
@@ -52,6 +96,7 @@ class LifetimeWidget(Widget):
     initialMode = 'FLIM'
 
     sigDetectorChanged = QtCore.Signal(str)
+    sigShowAllToggled = QtCore.Signal(bool)  # "Show all detectors"
     sigModeChanged = QtCore.Signal(str)
     sigSettingChanged = QtCore.Signal(str, object)  # (key, value)
     sigDisplayChanged = QtCore.Signal(str)
@@ -61,6 +106,9 @@ class LifetimeWidget(Widget):
     sigLiveToggled = QtCore.Signal(bool)
     sigStop = QtCore.Signal()
     sigSave = QtCore.Signal()
+    #: "Keep histograms (per-pixel)": keep the last Run's per-pixel TCSPC
+    #: histograms of every detector in RAM for Save.
+    sigKeepHistogramsToggled = QtCore.Signal(bool)
     sigPileupMapToggled = QtCore.Signal(bool)
     sigTriggerLevelEdited = QtCore.Signal(str, float)  # (role, volts)
     sigGatesChanged = QtCore.Signal()
@@ -80,6 +128,11 @@ class LifetimeWidget(Widget):
         self._regions = []
         self._peakNs = None
         self._syncingGates = False
+        self._detectorColours = {}
+        self._overlayDecay = {}   # detector -> its decay curve ("Show all detectors")
+        self._overlayHist = {}    # detector -> its lifetime-histogram curve
+        self._overlaySelected = None
+        self._legends = {}        # 'decay' / 'hist' -> LegendItem
         self._buildTop()
         self._buildDecay()
         self._buildSettings()
@@ -109,6 +162,14 @@ class LifetimeWidget(Widget):
         self.detectorCombo = QtWidgets.QComboBox()
         self.detectorCombo.currentTextChanged.connect(self.sigDetectorChanged)
         self._topRow.addWidget(self.detectorCombo)
+        # Only with more than one time-resolved detector (setDetectors).
+        self.showAllCheck = QtWidgets.QCheckBox('Show all detectors')
+        self.showAllCheck.setToolTip(
+            'Draw the decay and the lifetime histogram of every time-resolved detector, '
+            'one colour each; everything else stays on the selected detector')
+        self.showAllCheck.setVisible(False)
+        self.showAllCheck.toggled.connect(self._onShowAllToggled)
+        self._topRow.addWidget(self.showAllCheck)
         self._topRow.addSpacing(12)
         self._topRow.addWidget(QtWidgets.QLabel('Mode:'))
         self.modeButtons = {}
@@ -385,6 +446,15 @@ class LifetimeWidget(Widget):
         self.saveButton.setToolTip("Save the last products into the Recording widget's folder")
         self.saveButton.clicked.connect(self.sigSave)
         self._footer.addWidget(self.saveButton)
+        self.keepHistogramsCheck = QtWidgets.QCheckBox('Keep histograms (per-pixel)')
+        self.keepHistogramsCheck.setChecked(False)
+        self.keepHistogramsCheck.setToolTip(KEEP_HISTOGRAMS_TOOLTIP)
+        self.keepHistogramsCheck.toggled.connect(self.sigKeepHistogramsToggled)
+        self._footer.addWidget(self.keepHistogramsCheck)
+        #: What the kept histograms hold ("histograms kept: 2 detectors, 12 MiB").
+        self.keptStatusLabel = QtWidgets.QLabel('')
+        self.keptStatusLabel.setStyleSheet('color: grey;')
+        self._footer.addWidget(self.keptStatusLabel)
         self._footer.addStretch()
         self.footerStatus = QtWidgets.QLabel('')
         self.footerStatus.setStyleSheet('color: grey;')
@@ -422,6 +492,7 @@ class LifetimeWidget(Widget):
             self.detectorCombo.setCurrentText(current)
         self.detectorCombo.blockSignals(False)
         self.detectorCombo.setEnabled(len(names) > 1)
+        self.showAllCheck.setVisible(len(names) > 1)
 
     def getDetector(self) -> str:
         return self.detectorCombo.currentText()
@@ -445,7 +516,7 @@ class LifetimeWidget(Widget):
         return {key: self.getSetting(key) for key in self.settingFields}
 
     def getDisplay(self) -> str:
-        return str(self.displayCombo.currentData() or 'lifetime')
+        return str(self.displayCombo.currentData() or 'intensity')
 
     def setDisplay(self, key: str):
         index = self.displayCombo.findData(key)
@@ -459,11 +530,17 @@ class LifetimeWidget(Widget):
     def _onLogToggled(self, enabled):
         self._decayPlot.setLogMode(x=False, y=bool(enabled))
 
+    def setStopState(self, state, message=''):
+        """The common Stop's stage on Stop (docs/gui.rst, "Stop")."""
+        from imswitch.imcontrol.view.stop_button import showStopStateOn
+        showStopStateOn(self.stopButton, state, message)
+
     def setRunning(self, running: bool, live: bool = False):
         self.runButton.setEnabled(not running)
         self.stopButton.setEnabled(running)
         self.saveButton.setEnabled(not running)
         self.accumulateSpin.setEnabled(not running)
+        self.keepHistogramsCheck.setEnabled(not running)
         if not running and self.liveButton.isChecked():
             self.liveButton.blockSignals(True)
             self.liveButton.setChecked(False)
@@ -474,6 +551,16 @@ class LifetimeWidget(Widget):
         self.footerStatus.setText(text)
         self.footerStatus.setStyleSheet('color: #c33;' if error else 'color: grey;')
 
+    def setKeepHistogramsHint(self, detail: str):
+        """The checkbox's tooltip: what it does, then ``detail`` (the memory
+        it costs for the current scan)."""
+        self.keepHistogramsCheck.setToolTip(
+            KEEP_HISTOGRAMS_TOOLTIP + (f'\n\n{detail}' if detail else ''))
+
+    def setKeptStatus(self, text: str, error: bool = False):
+        self.keptStatusLabel.setText(text)
+        self.keptStatusLabel.setStyleSheet('color: #c33;' if error else 'color: grey;')
+
     def setStatusStrip(self, text: str, warn: bool = False):
         self._statusStrip.setText(text)
         self._statusStrip.setStyleSheet('color: #c60;' if warn else 'color: grey;')
@@ -483,15 +570,17 @@ class LifetimeWidget(Widget):
     # ------------------------------------------------------------------ #
 
     def updateDecay(self, t_axis_ns, counts, *, peak_ns=None, background_per_bin=0.0,
-                    direction='forward', tau_ns=0.0, sted_ns=None, binwidth_ps=None):
+                    direction='forward', tau_ns=0.0, sted_ns=None, binwidth_ps=None,
+                    detector=None):
         t = np.asarray(t_axis_ns, dtype=float)
         c = np.asarray(counts, dtype=float)
         if t.size == 0 or c.size != t.size:
-            self._decayCurve.setData([], [])
-            self._decayInfo.setText('decay: no frame yet')
+            self.clearDecay(detector)
             return
         shown = np.maximum(c, 0.5) if self.logCheck.isChecked() else c
         self._decayCurve.setData(t, shown)
+        if detector is not None:
+            self.updateOverlayDecay(detector, t, c)
         if peak_ns is not None:
             self._peakLine.setValue(float(peak_ns))
             self._peakNs = float(peak_ns)
@@ -509,7 +598,16 @@ class LifetimeWidget(Widget):
             if peak_ns is not None else f'{direction} · {int(c.sum()):,} photons · {bins}')
         self._decayInfo.setStyleSheet('')
 
-    def updateLifetimeHistogram(self, lifetimes_ns):
+    def clearDecay(self, detector=None):
+        """The decay plot's empty state: no curve, no markers, no frame yet."""
+        self._decayCurve.setData([], [])
+        for line in (self._peakLine, self._backgroundLine):
+            line.setVisible(False)
+        self._decayInfo.setText('decay: no frame yet')
+        if detector is not None:
+            self.updateOverlayDecay(detector, [], [])
+
+    def updateLifetimeHistogram(self, lifetimes_ns, detector=None):
         values = np.asarray(lifetimes_ns, dtype=float).ravel()
         values = values[np.isfinite(values) & (values > 0)]
         lo, hi = self.getColourRange()
@@ -517,8 +615,12 @@ class LifetimeWidget(Widget):
             self._histBars.setOpts(x=[], height=[], width=0.1)
             self._histMean.setVisible(False)
             self.histStatLabel.setText('Valid pixels: 0   Mean: — ns')
+            if detector is not None:
+                self.updateOverlayHistogram(detector, [])
             return
         counts, edges = np.histogram(values, bins=int(self.histBinsSpin.value()), range=(lo, hi))
+        if detector is not None:
+            self._setOverlayHist(detector, edges, counts)
         centres = 0.5 * (edges[:-1] + edges[1:])
         self._histBars.setOpts(x=centres, height=counts.astype(float), width=(edges[1] - edges[0]) * 0.85)
         self._histPlot.setXRange(lo, hi, padding=0.02)
@@ -527,6 +629,131 @@ class LifetimeWidget(Widget):
         self._histMean.setVisible(True)
         self.histStatLabel.setText(f'Valid pixels: {values.size}   Mean: {mean:.2f} ns')
         self.histStatLabel.setStyleSheet('')
+
+    # "Show all detectors": one curve per detector on the decay and the
+    # lifetime-histogram plots, each on its own time axis and in its own colour.
+
+    def isShowAll(self) -> bool:
+        return self.showAllCheck.isVisibleTo(self) and self.showAllCheck.isChecked()
+
+    def setDetectorColours(self, colours: dict):
+        """``{detector: (r, g, b)}`` (see ``overlayColours``)."""
+        self._detectorColours = dict(colours)
+        self._restyleOverlay()
+
+    def setOverlaySelected(self, name):
+        """The selected detector's curve is the thick one, drawn on top."""
+        self._overlaySelected = name
+        self._restyleOverlay()
+
+    def overlayDetectors(self) -> list:
+        """The detectors that have a curve on the decay plot now."""
+        return list(self._overlayDecay)
+
+    def overlayLegendNames(self) -> list:
+        legend = self._legends.get('decay')
+        return [] if legend is None else [label.text for _sample, label in legend.items]
+
+    def overlayColour(self, name):
+        return self._overlayColour(name)
+
+    def _overlayColour(self, name):
+        colour = self._detectorColours.get(name)
+        return colour if colour is not None else OVERLAY_CYCLE[len(self._detectorColours) % len(OVERLAY_CYCLE)]
+
+    def _overlayPen(self, name):
+        selected = name == self._overlaySelected
+        return pg.mkPen(self._overlayColour(name), width=3.0 if selected else 1.5)
+
+    def _restyleOverlay(self):
+        for curves in (self._overlayDecay, self._overlayHist):
+            for name, curve in curves.items():
+                curve.setPen(self._overlayPen(name))
+                curve.setZValue(10 if name == self._overlaySelected else 0)
+        for legend in self._legends.values():
+            for sample, _label in legend.items:
+                sample.update()
+
+    def _legendFor(self, key, plot):
+        legend = self._legends.get(key)
+        if legend is None:
+            legend = pg.LegendItem(offset=(-10, 10))
+            legend.setParentItem(plot.getPlotItem().getViewBox())
+            self._legends[key] = legend
+        return legend
+
+    def _overlayCurve(self, store, key, plot, name, **options):
+        curve = store.get(name)
+        if curve is None:
+            # A step curve has one more x than y: empty is one edge and no count.
+            empty = ([0.0], []) if options.get('stepMode') else ([], [])
+            curve = pg.PlotCurveItem(*empty, pen=self._overlayPen(name), **options)
+            curve.setZValue(10 if name == self._overlaySelected else 0)
+            plot.addItem(curve)
+            self._legendFor(key, plot).addItem(curve, name)
+            store[name] = curve
+        return curve
+
+    def ensureOverlayCurves(self, names):
+        """A (maybe empty) curve and legend entry per detector, in this order."""
+        if not self.isShowAll():
+            return
+        for name in names:
+            self._overlayCurve(self._overlayDecay, 'decay', self._decayPlot, name)
+            self._overlayCurve(self._overlayHist, 'hist', self._histPlot, name, stepMode='center')
+
+    def updateOverlayDecay(self, name, t_axis_ns, counts):
+        """One detector's curve on the decay plot, on its own time axis (the
+        arrays may differ in bin width and range from the other detectors').
+        A no-op unless "Show all detectors" is on."""
+        if not self.isShowAll():
+            return
+        t = np.asarray(t_axis_ns, dtype=float)
+        c = np.asarray(counts, dtype=float)
+        curve = self._overlayCurve(self._overlayDecay, 'decay', self._decayPlot, name)
+        if t.size == 0 or c.size != t.size:
+            curve.setData([], [])
+            return
+        curve.setData(t, np.maximum(c, 0.5) if self.logCheck.isChecked() else c)
+
+    def updateOverlayHistogram(self, name, lifetimes_ns):
+        """One detector's lifetime histogram as a step curve over the same bins
+        as the selected one's. A no-op unless "Show all detectors" is on."""
+        if not self.isShowAll():
+            return
+        values = np.asarray(lifetimes_ns, dtype=float).ravel()
+        values = values[np.isfinite(values) & (values > 0)]
+        if values.size == 0:
+            self._overlayCurve(self._overlayHist, 'hist', self._histPlot, name,
+                               stepMode='center').setData([0.0], [])
+            return
+        lo, hi = self.getColourRange()
+        counts, edges = np.histogram(values, bins=int(self.histBinsSpin.value()), range=(lo, hi))
+        self._setOverlayHist(name, edges, counts)
+
+    def _setOverlayHist(self, name, edges, counts):
+        if not self.isShowAll():
+            return
+        curve = self._overlayCurve(self._overlayHist, 'hist', self._histPlot, name, stepMode='center')
+        curve.setData(edges, counts.astype(float))
+
+    def _onShowAllToggled(self, checked):
+        # The single-detector curve and bars are replaced by the overlay's.
+        self._decayCurve.setVisible(not checked)
+        self._histBars.setVisible(not checked)
+        if not checked:
+            self._clearOverlay()
+        self.sigShowAllToggled.emit(bool(checked))
+
+    def _clearOverlay(self):
+        for store, key, plot in ((self._overlayDecay, 'decay', self._decayPlot),
+                                 (self._overlayHist, 'hist', self._histPlot)):
+            legend = self._legends.get(key)
+            for curve in store.values():
+                if legend is not None:
+                    legend.removeItem(curve)
+                plot.removeItem(curve)
+            store.clear()
 
     def updatePhasor(self, g, s):
         if g is None:

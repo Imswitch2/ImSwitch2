@@ -238,7 +238,15 @@ def test_model_is_drawn_into_the_shapes_layer(synced):
     viewer.dims.set_current_step(0, 3)
     assert "line" in list(layer.shape_type)
     details = viewer.layers[DETAILS_LAYER_NAME]
-    assert len(details.data) == 1  # the arrowhead (the bar label is off)
+    assert list(details.shape_type) == ["line", "polygon"]
+    shaft, head = details.data
+    tail, tip = annotations.items[1].points
+    np.testing.assert_allclose(shaft[0], tail)
+    np.testing.assert_allclose(shaft[1], head[1:].mean(axis=0))
+    np.testing.assert_allclose(head[0], tip)
+    arrow_index = list(layer.features["annotation_id"]).index(annotations.items[1].id)
+    assert layer.edge_color[arrow_index, 3] == 0
+    np.testing.assert_allclose(layer.data[arrow_index], [tail, tip])
 
 
 def test_drawing_in_napari_adds_to_the_model(synced):
@@ -338,6 +346,32 @@ def panel(qtbot):
     result = _result()
     widget.setCurrentResult(result)
     return viewer, widget, result
+
+
+@pytest.mark.parametrize("kind", [LINE, ARROW, RECTANGLE, ELLIPSE])
+def test_panel_drag_tracks_the_mouse(panel, kind):
+    from types import SimpleNamespace
+    from napari.layers.shapes import _shapes_mouse_bindings as mouse
+
+    _, widget, result = panel
+    widget.toolButtons[kind].click()
+    layer = widget.sync.items_layer
+    event = SimpleNamespace(type="mouse_press", position=(10., 20.))
+    drag = getattr(mouse, layer.mode)(layer, event)
+    next(drag)
+    assert set(layer.selected_data) == {0}
+    event.type = "mouse_move"
+    for position in [(12., 22.), (45., 110.)]:
+        event.position = position
+        next(drag)
+    expected = np.asarray(layer.data[0]).copy()
+    assert np.ptp(expected[:, 1]) > 2 * np.ptp(expected[:, 0]) > 40
+    event.type = "mouse_release"
+    with pytest.raises(StopIteration):
+        next(drag)
+    item, = annotations_of(result).items
+    assert item.kind == kind
+    np.testing.assert_allclose(item.points, expected)
 
 
 def test_panel_fits_a_340_px_dock(panel):
