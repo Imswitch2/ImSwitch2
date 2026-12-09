@@ -291,7 +291,7 @@ Optional:
 rotators
 --------
 
-Optional map of rotator mount names to :class:`DeviceInfo` objects, for
+Optional map of rotator mount names to :class:`RotatorInfo` objects, for
 motorized rotation mounts (Standa, Thorlabs Kinesis and Thorlabs Elliptec
 managers).  Required by the ``Rotator`` and ``RotationScan`` panels.
 
@@ -312,6 +312,9 @@ managers).  Required by the ``Rotator`` and ``RotationScan`` panels.
    }
 
 All four ``StandaRotatorManager`` properties are required.
+Optional top-level per-rotator fields ``namedPositions`` (stable IDs mapped
+to ``{label, angleDeg}``) and ``positionToleranceDeg`` (default 0.1) support
+calibrated optical states.
 
 **See also**: :doc:`devices/rotators`
 

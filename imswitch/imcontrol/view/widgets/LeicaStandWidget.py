@@ -10,6 +10,7 @@ class LeicaStandWidget(Widget):
     sigModeChanged = QtCore.Signal(str)
     sigCubeChanged = QtCore.Signal(str)
     sigPortSideChanged = QtCore.Signal(str)
+    sigSettlingSettingsRequested = QtCore.Signal()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -27,6 +28,16 @@ class LeicaStandWidget(Widget):
         font.setPointSize(font.pointSize() + 4)
         title.setFont(font)
         title.setContentsMargins(0, 6, 0, 2)
+
+        self.settingsButton = QtWidgets.QToolButton()
+        self.settingsButton.setText('⚙')
+        self.settingsButton.setToolTip('Leica movement settling settings…')
+        self.settingsButton.setAutoRaise(True)
+        titleRow = QtWidgets.QHBoxLayout()
+        titleRow.setContentsMargins(0, 0, 0, 0)
+        titleRow.addWidget(title)
+        titleRow.addStretch(1)
+        titleRow.addWidget(self.settingsButton)
 
         # Thin separator
         separator = QtWidgets.QFrame()
@@ -155,22 +166,27 @@ class LeicaStandWidget(Widget):
 
         controlsWidget = QtWidgets.QWidget()
         controlsWidget.setLayout(controlsLayout)
+        self._standControls = controlsWidget
 
         # Root layout
         mainLayout = QtWidgets.QVBoxLayout()
         mainLayout.setContentsMargins(6, 6, 6, 6)
         mainLayout.setSpacing(6)
 
-        mainLayout.addWidget(title)
+        mainLayout.addLayout(titleRow)
         mainLayout.addWidget(separator)
         mainLayout.addWidget(controlsWidget)
+        self.settleStatus = QtWidgets.QLabel('')
+        self.settleStatus.setWordWrap(True)
+        self.settleStatus.hide()
+        mainLayout.addWidget(self.settleStatus)
         mainLayout.addStretch(1)
 
         self.setLayout(mainLayout)
 
         # Important: wide but compact vertically
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Maximum)
-        self.setMaximumHeight(95)
+        self.setMaximumHeight(125)
 
         self.setConnected(False)
 
@@ -180,9 +196,11 @@ class LeicaStandWidget(Widget):
 
         self.cubeCombo.currentTextChanged.connect(self.sigCubeChanged)
         self.portCombo.currentTextChanged.connect(self.sigPortSideChanged)
+        self.settingsButton.clicked.connect(lambda *_: self.sigSettlingSettingsRequested.emit())
 
     def setConnected(self, connected):
-        self.setEnabled(bool(connected))
+        # Settling preferences remain accessible even while the stand is disconnected.
+        self._standControls.setEnabled(bool(connected))
 
     # def setMode(self, mode):
     #     self.modeCombo.blockSignals(True)
@@ -233,3 +251,40 @@ class LeicaStandWidget(Widget):
         if idx >= 0:
             self.portCombo.setCurrentIndex(idx)
         self.portCombo.blockSignals(False)
+    def setSettlingStatus(self, message: str = '', *, error: bool = False):
+        self.settleStatus.setText(message)
+        self.settleStatus.setVisible(bool(message))
+        self.settleStatus.setToolTip(message)
+        self.settleStatus.setStyleSheet('color: #dc8348;' if error else '')
+
+    def editSettlingPreferences(self, current):
+        """Edit the fixed settling delay used by Leica stand movements."""
+        from imswitch.imcontrol.model.workflows.leica_settling_preferences import LeicaSettlingPreferences
+
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle('Leica stand — movement settling')
+        form = QtWidgets.QFormLayout(dialog)
+
+        delay = QtWidgets.QSpinBox(dialog)
+        delay.setRange(0, 10000)
+        delay.setSuffix(' ms')
+        delay.setValue(current.delay_ms)
+        form.addRow('Settling delay:', delay)
+
+        explanation = QtWidgets.QLabel(
+            'Wait this long after a Leica cube, port or mode change before '
+            'restoring fluorescence illumination. Changes take effect on the next movement.',
+            dialog,
+        )
+        explanation.setWordWrap(True)
+        form.addRow(explanation)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel, dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        execute = getattr(dialog, 'exec', None) or dialog.exec_
+        if execute() != QtWidgets.QDialog.Accepted:
+            return None
+        return LeicaSettlingPreferences(delay_ms=delay.value()).validated()

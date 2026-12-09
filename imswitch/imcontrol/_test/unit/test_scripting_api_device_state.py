@@ -3,6 +3,7 @@ script can read back (rotators, lasers, positioners, detector pixel size,
 the live frame, the focus lock) and the scan parameters as a dict. Each
 controller is built without Qt around fakes of its widget and managers."""
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -33,15 +34,29 @@ def _bare(cls, **attrs):
 
 # --- rotators ---------------------------------------------------------------
 
+from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
+
+
 class _Rotator:
+    capabilities = RotatorCapabilities(positionReadback=True)
+    isSimulated = False
+    isContinuouslyRotating = False
+    isUsable = True
+
     def __init__(self, position=0.0):
         self.position = position
+        self.readback = position
+
+    def readPosition(self):
+        return self.readback
 
     def move_rel(self, degrees):
         self.position += degrees
+        self.readback = self.position
 
     def move_abs(self, degrees):
         self.position = degrees
+        self.readback = degrees
 
 
 class _Rotators(dict):
@@ -51,9 +66,10 @@ class _Rotators(dict):
 
 def _rotator_controller():
     shown = {}
-    widget = SimpleNamespace(updatePosition=lambda name, pos: shown.__setitem__(name, pos))
+    widget = SimpleNamespace(updatePosition=lambda name, pos, **kwargs: shown.__setitem__(name, pos))
     ctrl = _bare(RotatorController, _widget=widget,
                  _master=SimpleNamespace(rotatorsManager=_Rotators(HWP=_Rotator(10.0), QWP=_Rotator())))
+    ctrl._RotatorController__logger = Mock()
     return ctrl, shown
 
 
@@ -68,6 +84,25 @@ def test_rotator_names_position_and_moves():
     ctrl.moveAbs('QWP', 90.0)                      # the older name still turns
     assert ctrl.getRotatorPosition('QWP') == 90.0
     assert shown == {'HWP': 45.0, 'QWP': 90.0}     # the widget follows every call
+
+
+def test_rotator_readback_is_fresh_and_continuous_motion_is_unknown():
+    ctrl, shown = _rotator_controller()
+    manager = ctrl._master.rotatorsManager['HWP']
+    manager.readback = 12.3  # hardware changed without updating the cache
+    assert ctrl.getRotatorPosition('HWP') == 12.3
+    assert shown['HWP'] == 12.3
+    manager.isContinuouslyRotating = True
+    manager.readPosition = Mock(side_effect=AssertionError('must not poll'))
+    assert ctrl.getRotatorPosition('HWP') is None
+    assert shown['HWP'] is None
+    manager.readPosition.assert_not_called()
+
+
+def test_rotator_unsupported_sync_fails_explicitly():
+    ctrl, _ = _rotator_controller()
+    with pytest.raises(NotImplementedError, match='syncInMovement'):
+        ctrl.setSyncInMovement('HWP', 10, False, True)
 
 
 # --- lasers -----------------------------------------------------------------

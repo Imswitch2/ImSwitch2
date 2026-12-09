@@ -1,5 +1,7 @@
 import dataclasses
 from dataclasses import dataclass, field
+import math
+from collections.abc import Mapping
 from typing import Any, Dict, List, Optional, Union
 
 from dataclasses_json import dataclass_json, Undefined, CatchAll
@@ -66,6 +68,51 @@ class DeviceInfo:
             return f'Dev1/port0/line{self.digitalLine}'  # for backwards compatibility
         else:
             return self.digitalLine
+
+
+@dataclass(frozen=True, kw_only=True)
+class RotatorNamedPositionInfo:
+    label: str
+    angleDeg: float
+
+    def __post_init__(self):
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError('Named position label must not be empty')
+        if isinstance(self.angleDeg, bool) or not isinstance(self.angleDeg, (int, float)) or not math.isfinite(self.angleDeg):
+            raise ValueError('Named position angle must be finite')
+
+
+@dataclass(frozen=True, kw_only=True)
+class RotatorInfo(DeviceInfo):
+    positionToleranceDeg: float = 0.1
+    """Maximum absolute readback error in degrees for a named position."""
+
+    namedPositions: Optional[Dict[str, RotatorNamedPositionInfo]] = None
+    """Stable position IDs mapped to labels and calibrated angles; null means no named positions."""
+
+    def __post_init__(self):
+        validateRotatorPositions(self.namedPositions, self.positionToleranceDeg)
+
+
+def validateRotatorPositions(positions, tolerance):
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError('Position tolerance must be finite and positive')
+    if positions is None:
+        return
+    if not isinstance(positions, dict):
+        raise ValueError('Named positions must be a mapping')
+    labels = set()
+    angles = []
+    for key, position in positions.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(position, RotatorNamedPositionInfo):
+            raise ValueError('Invalid named position ID or definition')
+        label = position.label.strip().casefold()
+        if label in labels:
+            raise ValueError('Named position labels must be unique')
+        labels.add(label)
+        if any(abs(position.angleDeg - angle) <= 2 * tolerance for angle in angles):
+            raise ValueError('Named position tolerance ranges overlap')
+        angles.append(position.angleDeg)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1280,7 +1327,7 @@ class SetupInfo:
     scan: Optional[ScanInfo] = field(default_factory=lambda: None)
     """ Scan settings. Required to be defined to use scan functionality. """
 
-    rotators: Optional[Dict[str, DeviceInfo]] = field(default_factory=lambda: None)
+    rotators: Optional[Dict[str, RotatorInfo]] = field(default_factory=lambda: None)
     """ Standa motorized rotator mounts settings. Required to be defined to use rotator functionality. """
 
     flipMirrors: Optional[Dict[str, FlipMirrorInfo]] = field(default_factory=lambda: None)

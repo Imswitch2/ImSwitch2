@@ -102,3 +102,53 @@ def test_image_controller_alias_resolves_to_canonical_image():
     assert registry.isRegistered('Image')
     assert registry.isRegistered('ImageController')
     assert registry.getRegisteredControllers() == ['Image']
+
+
+def test_image_widget_does_not_save_live_layers_twice():
+    from types import SimpleNamespace
+    from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
+
+    cam = SimpleNamespace(name='Live: CAM', visible=True)
+    interm = SimpleNamespace(name='Live: IntermPlaneCam', visible=False)
+    extra = SimpleNamespace(name='Overlay', visible=True)
+    layers = [cam, interm, extra]
+    viewer = SimpleNamespace(layers=layers)
+    layers_selection = SimpleNamespace(active=interm)
+    class Layers(list):
+        selection = layers_selection
+    viewer.layers = Layers(layers)
+    widget = SimpleNamespace(
+        napariViewer=viewer, imgLayers={'CAM': cam, 'IntermPlaneCam': interm},
+    )
+    state = ImageWidget.getLayerVisibilityState(widget)
+    assert state == {
+        'layers': {'Overlay': True},
+        'liveLayers': {'CAM': True, 'IntermPlaneCam': False},
+        'activeLayer': 'Live: IntermPlaneCam',
+    }
+    assert ImageWidget.getSelectableLayerNames(widget) == [
+        'Live: CAM', 'Live: IntermPlaneCam', 'Overlay',
+    ]
+
+
+def test_legacy_duplicate_live_visibility_cannot_override_detector_value():
+    from types import SimpleNamespace
+    from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
+
+    cam = SimpleNamespace(name='Live: CAM', visible=True)
+    static = SimpleNamespace(name='Overlay', visible=False)
+    layers = [cam, static]
+    widget = SimpleNamespace(
+        imgLayers={'CAM': cam},
+        _findLayerByName=lambda name: next(
+            (layer for layer in layers if layer.name == name), None
+        ),
+        _setLayerVisible=ImageWidget._setLayerVisible,
+    )
+    warnings = ImageWidget.applyLayerVisibilityState(widget, {
+        'liveLayers': {'CAM': False},
+        'layers': {'Live: CAM': True, 'Overlay': True},
+    })
+    assert warnings == []
+    assert cam.visible is False
+    assert static.visible is True

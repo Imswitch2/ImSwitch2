@@ -179,8 +179,11 @@ class TestRotatorController:
         """Create RotatorController mock with bound methods."""
         from imswitch.imcontrol.controller.controllers.RotatorController import RotatorController
         
+        from imswitch.imcontrol.model.managers.rotators.RotatorManager import RotatorCapabilities
+
         # Create rotator mock
         rotator_mock = MagicMock(
+            capabilities=RotatorCapabilities(positionReadback=True, setSpeed=True),
             position=0.0,
             move_abs=MagicMock(),
             move_rel=MagicMock(),
@@ -189,8 +192,10 @@ class TestRotatorController:
         
         # Create manager that supports both iteration and getitem
         mock_master.rotatorsManager = MagicMock()
-        mock_master.rotatorsManager.__iter__ = MagicMock(return_value=iter([('Rotator1', rotator_mock)]))
+        mock_master.rotatorsManager.__iter__ = MagicMock(side_effect=lambda: iter([('Rotator1', rotator_mock)]))
         mock_master.rotatorsManager.__getitem__ = MagicMock(return_value=rotator_mock)
+        mock_master.rotatorsManager.keys = MagicMock(return_value=['Rotator1'])
+        rotator_mock.readVerifiedAngle.return_value = 0.0
         
         widget = MagicMock()
         widget.getSpeed = MagicMock(return_value=100)
@@ -237,7 +242,9 @@ class TestRotatorController:
             state,
             applyMode=ComponentStateApplyMode.STARTUP_RESTORE
         )
-        assert isinstance(warnings, list)
+        assert warnings == []
+        controller._widget.setRelStepSize.assert_called_once_with('Rotator1', '5.0')
+        controller._widget.setSpeed.assert_called_once_with('Rotator1', 100)
     
     def test_no_rotation_startup_restore(self, controller):
         """Verify NO physical rotation in STARTUP_RESTORE mode."""

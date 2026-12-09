@@ -17,14 +17,23 @@ from imswitch.imcontrol.model import (
     laserPowerModeFromSetup,
     normalizeLaserScanState,
 )
+from copy import deepcopy
 from imswitch.imcontrol.view import guitools
 from imswitch.imcontrol.model.devices.status import (
     DeviceNotConnectedError, device_usable, not_connected_reason,
 )
+from ..setup_mode_bindings import (
+    BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
+    normalizeBinding, resolveBinding,
+)
+from ..setup_mode_diff import describe_state_changes
+from ..setup_mode_apply_refusal import ComponentStateRefusal
+from ..setup_mode_value_fields import formatCompoundValue
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
 from ._laser_calibration import LaserCalibrationMixin
@@ -104,6 +113,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             LaserPowerContext.SCAN: None,
         }
         self._selectedCoupledPreset = None
+        self._setupModeController = None
         # Lasers this scan armed, so teardown touches exactly those and no
         # others (see scanDevicesResolved / _disarmScanLasers).
         self._scanArmedLasers = []
@@ -127,6 +137,9 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         self._failedLasers = {}
         # Subset whose switch-off failed: their emission state is unknown.
         self._laserStateUnknown = set()
+        # Runtime command acceptance, separate from the startup failure latch.
+        self._lastAcceptedLaserEnabled = {}
+        self._laserEnableUnverified = set()
 
         # Set up lasers
         for lName, lManager in self._master.lasersManager:
@@ -221,6 +234,10 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         
         # Register for unified state persistence (canonical name)
         getWidgetStatePersistence().register('Laser', self)
+
+    def setSetupModeController(self, setupModeController):
+        """Inject setup-mode storage services without coupling Laser to files."""
+        self._setupModeController = setupModeController
 
     def closeEvent(self):
         lifecycleService = getattr(self._master, 'deviceLifecycleService', None)
@@ -336,12 +353,34 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             self._widget.setLaserUsable(name, usable, reason)
 
     def _refuseNotConnected(self, laserName, exc):
-        """A command reached a laser that is not connected: keep the panel
-        dark, say why, and grey the row."""
-        self._logger.warning(str(exc))
-        self._widget.setLaserActive(laserName, False, emitSignal=False)
-        self.setSharedAttr(laserName, _enabledAttr, False)
+        """Grey the row without claiming that a disconnected laser is OFF."""
+        self._markLaserEnableUnverified(laserName, str(exc))
         self._refreshLaserUsability((laserName,))
+
+    def _markLaserEnableUnverified(self, laserName, reason):
+        # The widget has already been toggled by the time its signal arrives.
+        # Shared attributes can also be edited externally before attrChanged
+        # runs. Prefer the last value published by the controller itself.
+        accepted = self.__dict__.get('_lastAcceptedLaserEnabled')
+        previous = accepted.get(laserName) if accepted is not None else None
+        if accepted is None:
+            try:
+                previous = self._commChannel.sharedAttrs[(_attrCategory, laserName, _enabledAttr)]
+            except KeyError:
+                pass
+        self.__dict__.setdefault('_laserEnableUnverified', set()).add(laserName)
+        if isinstance(previous, bool):
+            self._widget.setLaserActive(laserName, previous, emitSignal=False)
+            self.setSharedAttr(laserName, _enabledAttr, previous, confirmed=False)
+        self._showLaserEnableUnverified(laserName, True)
+        self._logger.warning(
+            f'Laser {laserName}: {reason}; emission state is unverified. '
+            'Keeping the last accepted ON/OFF state, if known.')
+
+    def _showLaserEnableUnverified(self, laserName, unverified):
+        setter = getattr(self._widget, 'setLaserEnableUnverified', None)
+        if callable(setter):
+            setter(laserName, unverified)
 
     def _deviceLifecycleChanged(self, result):
         deactivated = tuple(
@@ -442,20 +481,24 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         # restoration. Power/preset/context edits deliberately do not.
         self._invalidateResumeLive()
         if self._refuseFailedLaser(laserName, 'switch on/off'):
+            self._noteSetupModeLaserRefusal(laserName, 'Laser is unavailable')
             return
         try:
             applied = self._master.lasersManager[laserName].setEnabled(enabled)
         except DeviceNotConnectedError as exc:
+            self._noteSetupModeLaserRefusal(laserName, str(exc))
             self._refuseNotConnected(laserName, exc)
             return
-        # Managers may explicitly reject an unsafe enable (for example an MPB
-        # laser with no positive setpoint). Keep the toggle and shared state
-        # fail-closed instead of displaying ON while the hardware remains dark.
+        except Exception as exc:
+            self._markLaserEnableUnverified(laserName, str(exc))
+            raise
+        # False means the command was not accepted, not that emission is OFF.
         if applied is False:
-            enabled = False
-            self._widget.setLaserActive(
-                laserName, False, emitSignal=False
-            )
+            self._noteSetupModeLaserRefusal(laserName, "ON/OFF command was refused")
+            self._markLaserEnableUnverified(laserName, 'ON/OFF command was refused')
+            self._refreshLaserRow(laserName, updatePrimary=False)
+            return
+        self._widget.setLaserActive(laserName, enabled, emitSignal=False)
         self.setSharedAttr(laserName, _enabledAttr, enabled)
         self._refreshLaserRow(laserName, updatePrimary=False)
 
@@ -700,9 +743,19 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         oldName = self._selectedPresetName(self._currentPowerContext)
         if not oldName:
             return
-        newName = guitools.askForTextInput(
-            self._widget, 'Rename laser preset', f'Enter a new name for "{oldName}":'
-        )
+        references = self._setupModePresetReferences(oldName)
+        dialog = getattr(self._widget, 'showPresetRenameDialog', None)
+        if callable(dialog):
+            result = dialog(oldName, references)
+            if result is None:
+                return
+            newName = result.get('name')
+            updateReferences = bool(result.get('updateSetupModeReferences', True))
+        else:
+            newName = guitools.askForTextInput(
+                self._widget, 'Rename laser preset', f'Enter a new name for "{oldName}":'
+            )
+            updateReferences = True
         if not newName or newName == oldName:
             return
         if newName in getattr(self._setupInfo, 'laserPresets', {}):
@@ -713,18 +766,26 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             )
             if not overwrite:
                 return
-        self.renameLaserPreset(oldName, newName, self._currentPowerContext)
+        self.renameLaserPreset(
+            oldName, newName, self._currentPowerContext,
+            updateSetupModeReferences=updateReferences,
+        )
 
     def deletePreset(self):
         self._requireLaserEditsAllowed()
         presetToDelete = self._selectedPresetName(self._currentPowerContext)
         if not presetToDelete:
             return
-        confirmationResult = guitools.askYesNoQuestion(
-            self._widget,
-            'Delete laser preset?',
-            f'Are you sure you want to delete the preset "{presetToDelete}"?'
-        )
+        references = self._setupModePresetReferences(presetToDelete)
+        confirm = getattr(self._widget, 'confirmPresetDelete', None)
+        if callable(confirm):
+            confirmationResult = confirm(presetToDelete, references)
+        else:
+            confirmationResult = guitools.askYesNoQuestion(
+                self._widget,
+                'Delete laser preset?',
+                f'Are you sure you want to delete the preset "{presetToDelete}"?'
+            )
         if confirmationResult:
             self.deleteLaserPreset(presetToDelete, self._currentPowerContext)
 
@@ -811,7 +872,10 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         return True
 
     @APIExport(runOnUIThread=True)
-    def renameLaserPreset(self, oldName: str, newName: str, context=LaserPowerContext.LIVE.value) -> bool:
+    def renameLaserPreset(
+        self, oldName: str, newName: str, context=LaserPowerContext.LIVE.value,
+        updateSetupModeReferences: bool = True,
+    ) -> bool:
         """ Renames the laser preset ``oldName`` to ``newName`` in the setup
         file; a preset already called ``newName`` is replaced. Returns False
         when there is no preset ``oldName`` or ``newName`` is empty. """
@@ -828,6 +892,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         for presetContext in (LaserPowerContext.LIVE, LaserPowerContext.SCAN):
             if self._selectedPresetByContext.get(presetContext) == oldName:
                 self._selectedPresetByContext[presetContext] = newName
+        if updateSetupModeReferences and newName != oldName:
+            self._rewriteSetupModePresetReferences(oldName, newName)
         configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo,
                                       sections=['laserPresets'])
         self._emitLaserPresetListChanged(context)
@@ -1227,7 +1293,8 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         failures = []
 
         for name in owned:
-            if not snapshot.get(name, False):
+            if (not snapshot.get(name, False)
+                    and name not in self.__dict__.get('_laserEnableUnverified', ())):
                 continue
             manager = self._master.lasersManager[name]
             try:
@@ -1808,16 +1875,12 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                 continue
             try:
                 self.setLaserActive(name, True)
-                if not self._widget.isLaserActive(name):
+                if (name in self.__dict__.get('_laserEnableUnverified', ())
+                        or not self._widget.isLaserActive(name)):
                     raise RuntimeError('manager rejected Live enable request')
                 resumed.append(name)
             except Exception as e:
                 failures.append(f'{name}: {e}')
-                try:
-                    self._widget.setLaserActive(name, False, emitSignal=False)
-                    self.setSharedAttr(name, _enabledAttr, False)
-                except Exception:
-                    pass
                 self._logger.error(
                     f'Failed to Resume Live illumination for laser "{name}": {e}',
                     exc_info=True,
@@ -1849,7 +1912,13 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         # ScanValue, ScanValueFollowsLive and ScanPowerControl are published
         # read-only metadata: an external write is ignored, never applied.
 
-    def setSharedAttr(self, laserName, attr, value):
+    def setSharedAttr(self, laserName, attr, value, *, confirmed=True):
+        if attr == _enabledAttr and confirmed:
+            self.__dict__.setdefault('_lastAcceptedLaserEnabled', {})[laserName] = value
+            unverified = self.__dict__.get('_laserEnableUnverified', set())
+            if laserName in unverified:
+                unverified.discard(laserName)
+                self._showLaserEnableUnverified(laserName, False)
         self.settingAttr = True
         try:
             self._commChannel.sharedAttrs[(_attrCategory, laserName, attr)] = value
@@ -1951,6 +2020,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         make every later file claim a power that was never set."""
         self._requireLaserEditsAllowed()
         if self._refuseFailedLaser(laserName, 'set power'):
+            self._noteSetupModeLaserRefusal(laserName, 'Laser is unavailable')
             return
         refusal = _laserValueRefusal(
             laserName, self._master.lasersManager[laserName], value)
@@ -1960,6 +2030,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         try:
             applied = manager.setValue(value)
         except DeviceNotConnectedError as exc:
+            self._noteSetupModeLaserRefusal(laserName, str(exc))
             self._refuseNotConnected(laserName, exc)
             return False
         livePanel = (getattr(self, '_currentPowerContext', LaserPowerContext.LIVE)
@@ -1969,6 +2040,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             # Zero power also switches emission off. Only show OFF when the
             # manager did not report the switch-off as not applied.
             if manager.setEnabled(False) is False:
+                self._noteSetupModeLaserRefusal(laserName, 'Switch-off for zero power was refused')
                 self._logger.warning(
                     f'Laser {laserName}: switch-off for zero power was not applied.')
                 return
@@ -1981,6 +2053,7 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         # applied value then, so the panel and the shared attributes that
         # scripts read do not claim a power the laser is not at.
         if applied is False:
+            self._noteSetupModeLaserRefusal(laserName, f'Power {value} was refused')
             self._logger.warning(
                 f'Laser {laserName}: power {value} was not applied; '
                 'keeping the last applied value.')
@@ -2104,7 +2177,14 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
     def setLaserActive(self, laserName: str, active: bool) -> None:
         """ Sets whether the specified laser is powered on. """
         self._requireLaserEditsAllowed()
-        self._widget.setLaserActive(laserName, active)
+        capture = self.__dict__.get('_setupModeLaserCommand')
+        if ((capture is not None and capture[0] == laserName)
+                or laserName in self.__dict__.get('_laserEnableUnverified', ())):
+            # Explicitly retry even if the checkbox already shows the target.
+            self._widget.setLaserActive(laserName, active, emitSignal=False)
+            self.toggleLaser(laserName, active)
+        else:
+            self._widget.setLaserActive(laserName, active)
 
     @APIExport(runOnUIThread=True)
     def setLaserValue(self, laserName: str, value: Union[int, float]) -> bool:
@@ -2213,6 +2293,1163 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
 
         return returnmessage
     
+    # Setup-mode-specific Laser capture/apply contract (v2)
+
+    laserSetupModeStateVersion = 2
+    granularLaserSetupModeVersion = 1
+
+    # Setup Mode controls are compound items, not independently owned lasers.
+    # The Scan ID also represents Powers in coupled mode: this preserves the
+    # existing Scan-biased cross-mode mapping without alias ownership.
+    groupedLaserSetupModeVersion = 3
+    setupModeEditsRequireCapturedItems = True
+    setupModePresetItemsOnly = True
+    _LIVE_ITEM = 'laser/live'
+    _SCAN_ITEM = 'laser/scan'
+    _ENABLE_ITEM = 'laser/enabled'
+
+    def _setupModePowerMode(self):
+        return normalizeLaserPowerMode(getattr(self, '_powerMode', LaserPowerMode.COUPLED))
+
+    def _setupModeItemLabel(self, item, mode=None):
+        mode = normalizeLaserPowerMode(mode) if mode is not None else self._setupModePowerMode()
+        return {self._LIVE_ITEM: 'Live powers',
+                self._SCAN_ITEM: 'Powers' if mode is LaserPowerMode.COUPLED else 'Scan powers',
+                self._ENABLE_ITEM: 'Live ON/OFF'}[item]
+
+    def _setupModePresetChoices(self, item, mode=None):
+        mode = normalizeLaserPowerMode(mode) if mode is not None else self._setupModePowerMode()
+        context = LaserPowerContext.LIVE if item == self._LIVE_ITEM else LaserPowerContext.SCAN
+        names = []
+        for name in getattr(self._setupInfo, 'laserPresets', {}):
+            presetContext, powers = self._presetDefinition(name)
+            if powers is not None and (mode is LaserPowerMode.COUPLED or presetContext is context or
+                    (context is LaserPowerContext.SCAN and presetContext is None)):
+                names.append(name)
+        return [{'label': name, 'value': name} for name in names]
+
+    def _setupModeCompoundEditor(self, *, enabled=False):
+        fields = []
+        for name, laser in self._master.lasersManager:
+            if enabled:
+                fields.append({'key': name, 'label': name, 'kind': 'bool'})
+            elif not laser.isBinary:
+                units = str(laser.valueUnits or '')
+                fields.append({'key': name, 'label': name, 'kind': 'float',
+                               'unit': f' {units}' if units else '', 'decimals': 9,
+                               'minimum': float(laser.valueRangeMin),
+                               'maximum': float(laser.valueRangeMax)})
+        return {'kind': 'fields', 'presentation': 'dialog', 'fields': fields,
+                'countLabel': 'lasers', **({'summary': 'on_off'} if enabled else {})}
+
+    def getSetupModeStateItems(self):
+        mode = self._setupModePowerMode()
+        items = []
+        if any(not laser.isBinary for _, laser in self._master.lasersManager):
+            for item in ((self._SCAN_ITEM,) if mode is LaserPowerMode.COUPLED
+                         else (self._LIVE_ITEM, self._SCAN_ITEM)):
+                items.append(SetupModeStateItemSpec(
+                    id=item, label=self._setupModeItemLabel(item),
+                    description='All applicable power setpoints; fixed snapshot or Follow preset.',
+                    editor={'kind': 'compound_binding', 'binding': True,
+                            'choices': self._setupModePresetChoices(item),
+                            'fixedEditor': {**self._setupModeCompoundEditor(),
+                                            'title': f'Edit fixed {self._setupModeItemLabel(item).lower()}'}},
+                ))
+        if any(True for _ in self._master.lasersManager):
+            items.append(SetupModeStateItemSpec(
+                id=self._ENABLE_ITEM, label='Live ON/OFF',
+                description='Snapshot of all Live emission enable states; no power changes.',
+                editor=self._setupModeCompoundEditor(enabled=True),
+            ))
+        return items
+
+    def _emptyGroupedLaserState(self, mode=None):
+        return {'laserSetupModeStateVersion': self.groupedLaserSetupModeVersion,
+                'capturedPowerMode': (mode or self._setupModePowerMode()).value,
+                'items': {}, 'binaryCapabilities': {}}
+
+    def _groupedLaserState(self, state):
+        """Adapt historical whole-component snapshots without expanding ownership.
+
+        Old per-laser scopes cannot be translated to a global snapshot safely.
+        They are deliberately not promoted to group controls.
+        """
+        state = state or {}
+        if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion:
+            return deepcopy(state)
+        if not state or state.get('granularLaserSetupModeVersion'):
+            return self._emptyGroupedLaserState()
+        normalized, _ = self._normalizeSetupModeState(state, warnAmbiguous=False)
+        mode = normalizeLaserPowerMode(normalized.get('capturedPowerMode'))
+        result = self._emptyGroupedLaserState(mode)
+        sections = ((self._SCAN_ITEM, 'coupled'),) if mode is LaserPowerMode.COUPLED else (
+            (self._LIVE_ITEM, 'live'), (self._SCAN_ITEM, 'scan'))
+        for item, key in sections:
+            section = normalized.get(key) or {}
+            if key != 'coupled' and not section.get('included'):
+                continue
+            if 'powerBinding' in section:
+                result['items'][item] = self._canonicalPowerBinding(section['powerBinding'])
+            if key != 'scan':
+                lasers = section.get('lasers') or {}
+                enabled = {name: meta['enabled'] for name, meta in lasers.items()
+                           if isinstance(meta, dict) and isinstance(meta.get('enabled'), bool)}
+                if enabled:
+                    result['items'][self._ENABLE_ITEM] = enabled
+                    result['binaryCapabilities'] = {name: meta['isBinary'] for name, meta in lasers.items()
+                        if name in enabled and isinstance(meta.get('isBinary'), bool)}
+        return result
+
+    def getSetupModeStateItemValues(self, state):
+        return self._groupedLaserState(state)['items']
+
+    def getSetupModeExplicitItemScope(self, state):
+        # Version-2 whole-component presets already apply through the grouped
+        # adapter. Expose that same ownership in the Manager without rewriting
+        # the file. Never promote obsolete per-laser or raw startup scopes.
+        if (state or {}).get('laserSetupModeStateVersion') not in (
+                self.laserSetupModeStateVersion, self.groupedLaserSetupModeVersion):
+            return None
+        return list(self.getSetupModeStateItemValues(state))
+
+    def _groupedPowerBindingItem(self, binding, item):
+        binding = self._canonicalPowerBinding(binding)
+        # Reuse the per-laser resolver: partial presets use only missing entries'
+        # fallbacks. For comparison, carry the *effective* mixed map as an
+        # ephemeral fallback so the shared core marks it Unverified, not Match.
+        # The saved binding is never changed by this projection.
+        try:
+            powers, warnings = self._resolveSetupModePowerBinding(binding)
+            if item == self._LIVE_ITEM and self._setupModePowerMode() is LaserPowerMode.COUPLED:
+                raise ValueError('Separated Live powers are not applied in coupled mode')
+            if warnings and binding['kind'] == 'follow':
+                binding = {**binding, 'fallback': powers}
+            def resolve(_reference):
+                if warnings:
+                    raise ReferenceUnavailable('; '.join(warnings))
+                return powers
+            return BindingItem(binding, BindingSpec(resolve, self._normalizeSetupModePowers))
+        except Exception as exc:
+            reason = str(exc)
+            def unavailable(_):
+                raise ValueError(reason)
+            return BindingItem(binding, BindingSpec(unavailable, unavailable))
+
+    def getSetupModeBindingItems(self, state):
+        return {item: self._groupedPowerBindingItem(binding, item)
+                for item, binding in self.getSetupModeStateItemValues(state).items()
+                if item in (self._LIVE_ITEM, self._SCAN_ITEM)}
+
+    def requiresSetupModeRevalidation(self, state, *, selectedItems=None):
+        return (self._ENABLE_ITEM in self.getSetupModeStateItemValues(state) and
+                (selectedItems is None or self._ENABLE_ITEM in selectedItems))
+
+    def getSetupModeExpectedItemValues(self, state):
+        values = self.getSetupModeStateItemValues(state)
+        return {self._ENABLE_ITEM: values[self._ENABLE_ITEM]} if self._ENABLE_ITEM in values else {}
+
+    def getSetupModeUnavailableExpectedItems(self, state):
+        """An enable snapshot cannot verify a changed binary capability."""
+        grouped = self._groupedLaserState(state)
+        captured = grouped.get('binaryCapabilities', {})
+        known = dict(self._master.lasersManager)
+        for name in grouped['items'].get(self._ENABLE_ITEM, {}):
+            if name in captured and name in known and captured[name] != known[name].isBinary:
+                return {self._ENABLE_ITEM: f'Laser {name!r} has changed binary capability'}
+        return {}
+
+    def getSetupModeObservedItemValues(self, rawState):
+        """Do not certify hardware-backed groups from stale cached readback.
+
+        Separated Scan powers are software setpoints; they remain observable
+        even when a device is disconnected. Capture still uses the configured
+        snapshot, so this check does not alter startup or capture semantics.
+        """
+        values = self._setupModeCapturedItemValues(rawState)
+        unavailable = {name for name, laser in self._master.lasersManager
+                       if not device_usable(laser)}
+        # Main's startup failure latch can outlive a manager's availability
+        # report. The widget and cached values are not reliable in this case.
+        unavailable.update(self.__dict__.get('_failedLasers', {}))
+        unavailable.update(self.__dict__.get('_laserStateUnknown', ()))
+        powerItem = (self._SCAN_ITEM if self._setupModePowerMode() is LaserPowerMode.COUPLED
+                     else self._LIVE_ITEM)
+        for item in (powerItem, self._ENABLE_ITEM):
+            if unavailable.intersection(values.get(item, {})):
+                values.pop(item, None)
+        if set(self.__dict__.get('_laserEnableUnverified', ())).intersection(
+                values.get(self._ENABLE_ITEM, {})):
+            values.pop(self._ENABLE_ITEM, None)
+        return values
+
+    def _setupModeCapturedItemValues(self, rawState):
+        lasers = rawState.get('lasers') or {}
+        live = {name: row['value'] for name, row in lasers.items()
+                if not row.get('isBinary') and row.get('value') is not None}
+        enabled = {name: row['enabled'] for name, row in lasers.items()
+                   if isinstance(row.get('enabled'), bool)}
+        result = {self._ENABLE_ITEM: enabled}
+        if self._setupModePowerMode() is LaserPowerMode.COUPLED:
+            result[self._SCAN_ITEM] = live
+        else:
+            result[self._LIVE_ITEM] = live
+            result[self._SCAN_ITEM] = self._capturedEffectiveScanPowers(rawState, live)
+        return result
+
+    def selectSetupModeStateItems(self, state, *, selectedItems, previousState=None):
+        grouped = self._groupedLaserState(state)
+        selected = set(selectedItems)
+        if selected - {self._LIVE_ITEM, self._SCAN_ITEM, self._ENABLE_ITEM}:
+            raise ValueError('Obsolete per-laser Setup Mode controls; select grouped Laser controls instead.')
+        grouped['items'] = {key: value for key, value in grouped['items'].items() if key in selected}
+        if self._ENABLE_ITEM not in grouped['items']:
+            grouped['binaryCapabilities'] = {}
+        return grouped
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        warnings = []
+        if selectedItems is not None:
+            available = {item.id for item in self.getSetupModeStateItems()}
+            missing = set(selectedItems) - available
+            previous = self.getSetupModeStateItemValues(previousState) if previousState else {}
+            if missing - set(previous):
+                raise ValueError('Unavailable Laser controls; update group/preset ownership first.')
+            if missing:
+                warnings.append('Some saved Laser controls are unavailable in the current power mode; retained unchanged.')
+            selectedItems = [item for item in selectedItems if item in available]
+        if selectedItems is None and captureOptions is None:
+            captureOptions = self.getSetupModeCaptureOptions(previousState)
+        state = self.prepareSetupModeState(fullState, captureOptions=captureOptions,
+                                           previousState=previousState, selectedItems=selectedItems)
+        return state, warnings
+
+    def prepareSetupModeItemDraft(self, state, *, selectedItems):
+        return self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+
+    def patchSetupModeStateItemValues(self, state, values):
+        grouped = self._groupedLaserState(state)
+        for item, value in values.items():
+            if item not in grouped['items']:
+                raise ValueError(f'Laser control {item!r} is not captured')
+            prior = grouped['items'][item]
+            if item == self._ENABLE_ITEM:
+                if (not isinstance(value, dict) or set(value) != set(prior) or
+                        any(not isinstance(active, bool) for active in value.values())):
+                    raise ValueError('ON/OFF must contain a boolean for every captured laser')
+                grouped['items'][item] = deepcopy(value)
+                continue
+            target = normalizeBinding(value)
+            if target == prior:
+                continue
+            if target['kind'] == 'fixed':
+                powers = self._normalizeSetupModePowers(target['value'])
+                expected, _ = self._resolveSetupModePowerBinding(prior)
+                if set(powers) != set(expected):
+                    raise ValueError('Fixed powers must retain all captured laser keys')
+                for name, power in powers.items():
+                    self._validateSetupModeDevicePower(name, power)
+                grouped['items'][item] = target
+            else:
+                reference = target['reference']
+                if prior['kind'] == 'follow' and prior['reference'] == reference:
+                    continue
+                # Validate against the same choices as the Manager's current
+                # editor. The saved power mode can differ from today's mode.
+                if reference not in {c['value'] for c in self._setupModePresetChoices(item)}:
+                    raise ValueError(f'Unavailable Laser preset {reference!r}')
+                try:
+                    expected, _ = self._resolveSetupModePowerBinding(prior)
+                except Exception:
+                    expected = prior.get('fallback') or prior.get('value') or {}
+                context = LaserPowerContext.LIVE if item == self._LIVE_ITEM else LaserPowerContext.SCAN
+                grouped['items'][item] = self._makeSetupModePowerBinding(
+                    {'bindingKind': 'preset', 'presetName': reference}, expected, context)
+        return grouped
+
+    def getSetupModeCaptureOptions(self, previousState=None):
+        return self._buildSetupModeCaptureOptions(previousState, forUpdate=False)
+
+    def getSetupModeUpdateCaptureOptions(self, previousState=None):
+        return self._buildSetupModeCaptureOptions(previousState, forUpdate=True)
+
+    def _buildSetupModeCaptureOptions(self, previousState, *, forUpdate):
+        previous = self.getSetupModeStateItemValues(previousState) if previousState else {}
+        sections = []
+        for spec in self.getSetupModeStateItems():
+            item = spec.id
+            if forUpdate and item not in previous:
+                continue
+            row = {'id': item, 'label': spec.label, 'checkable': True,
+                   'included': True, 'updateSelected': True}
+            if item == self._ENABLE_ITEM:
+                row['snapshotOnly'] = True
+            else:
+                binding = self._legacyPowerBindingView(previous.get(item))
+                row.update(bindingKind=binding['kind'], presetName=binding.get('presetName'),
+                           fallbackPowers=binding.get('fallbackPowers', {}),
+                           presetNames=[c['value'] for c in self._setupModePresetChoices(item)])
+            sections.append(row)
+        # Each grouped item has its own capture/update checkbox. Power items
+        # reuse the common binding selector; ON/OFF is a snapshot only.
+        return {'kind': 'power_bindings', 'itemScoped': True,
+                'powerMode': self._setupModePowerMode().value, 'sections': sections}
+
+    def prepareSetupModeState(self, fullState, *, captureOptions=None, previousState=None,
+                              selectedItems=None):
+        mode = self._setupModePowerMode()
+        previous = self.getSetupModeStateItemValues(previousState) if previousState else {}
+        available = {item.id for item in self.getSetupModeStateItems()}
+        selected = set(selectedItems) if selectedItems is not None else available
+        if selected - available:
+            raise ValueError('Unavailable Laser controls; update group/preset ownership first.')
+        options = captureOptions
+        if options is None:
+            # Manager Add captures newly selected controls Fixed; existing ones
+            # preserve their binding. Update never acquires unowned items.
+            options = self._buildSetupModeCaptureOptions(previousState, forUpdate=bool(previousState))
+        rows = {row['id']: row for row in options.get('sections', [])}
+        # Read older API callers' section IDs without reintroducing old ownership.
+        aliases = {'live': self._LIVE_ITEM, 'scan': self._SCAN_ITEM,
+                   'coupled': self._SCAN_ITEM, 'enabled': self._ENABLE_ITEM}
+        rows = {aliases.get(key, key): row for key, row in rows.items()}
+        if 'sections' in options and (selectedItems is None or captureOptions is not None):
+            selected.intersection_update(rows)
+        raw = self._setupModeCapturedItemValues(fullState)
+        result = self._emptyGroupedLaserState(mode)
+        for item in self.getSetupModeStateItems():
+            key = item.id
+            if key not in selected or not rows.get(key, {}).get('included', True):
+                continue
+            if key not in raw or not raw[key]:
+                raise ValueError(f'No runtime value for {item.label}')
+            if key == self._ENABLE_ITEM:
+                result['items'][key] = deepcopy(raw[key])
+                result['binaryCapabilities'] = {name: bool(meta['isBinary'])
+                    for name, meta in fullState['lasers'].items() if name in raw[key]}
+                continue
+            prior = self._legacyPowerBindingView(previous.get(key))
+            row = dict(rows.get(key) or {'bindingKind': prior['kind'],
+                       'presetName': prior.get('presetName')})
+            if (prior['kind'] == 'preset' and row.get('bindingKind') == 'preset' and
+                    row.get('presetName') == prior.get('presetName')):
+                row['fallbackPowers'] = prior.get('fallbackPowers', {})
+            else:
+                row.pop('fallbackPowers', None)
+                if row.get('bindingKind') == 'preset' and row.get('presetName') not in {
+                        choice['value'] for choice in self._setupModePresetChoices(key)}:
+                    raise ValueError(f'Unavailable Laser preset {row.get("presetName")!r} for {item.label}')
+            context = LaserPowerContext.LIVE if key == self._LIVE_ITEM or mode is LaserPowerMode.COUPLED else LaserPowerContext.SCAN
+            result['items'][key] = self._makeSetupModePowerBinding(row, raw[key], context)
+        return result
+
+    def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
+        old = self._groupedLaserState(oldState)
+        candidate = self._groupedLaserState(candidateState)
+        if selectedParts is None:
+            return candidate
+        selected = set(selectedParts)
+        # Keep the original semantics of untouched power controls. The stable
+        # Scan/Powers ID maps across modes; a saved separated Live item remains
+        # dormant when it cannot be captured in coupled mode.
+        for item in selected:
+            if item not in candidate['items']:
+                continue
+            old['items'][item] = deepcopy(candidate['items'][item])
+            if item == self._ENABLE_ITEM:
+                old['binaryCapabilities'] = deepcopy(candidate['binaryCapabilities'])
+        if (not (oldState or {}) or self._LIVE_ITEM in selected and self._LIVE_ITEM in candidate['items']
+                or (self._SCAN_ITEM in selected and self._SCAN_ITEM in candidate['items']
+                    and self._LIVE_ITEM not in old['items'])):
+            old['capturedPowerMode'] = candidate['capturedPowerMode']
+        return old
+
+    def getSetupModeUpdateBindingSection(self, itemId):
+        return itemId
+
+    def _describeGroupedLaserItem(self, item, value, mode):
+        label = self._setupModeItemLabel(item, mode)
+        if item == self._ENABLE_ITEM:
+            return [f'{label}:', *(f'  {name}: {self._onOff(active)}' for name, active in value.items())]
+        binding = self._canonicalPowerBinding(value)
+        title = f'{label}: ' + ('Fixed' if binding['kind'] == 'fixed' else f'Follow {binding["reference"]}')
+        try:
+            powers, warnings = self._resolveSetupModePowerBinding(binding)
+        except Exception as exc:
+            return [title, f'  Unavailable: {exc}']
+        editor = self._setupModeCompoundEditor()
+        return [title, *(f'  {formatCompoundValue({name: power}, editor)}'
+                         for name, power in powers.items()),
+                *(f'  Warning: {warning}' for warning in warnings)]
+
+    def describeSetupModeUpdate(self, oldState, candidateState):
+        old, new = self._groupedLaserState(oldState), self._groupedLaserState(candidateState)
+        sections = []
+        mode = self._setupModePowerMode()
+        available = {spec.id for spec in self.getSetupModeStateItems()}
+        for item in dict.fromkeys([*old['items'], *new['items']]):
+            # Dormant controls cannot be updated in the current power mode.
+            # Compare using a single presentation context: Scan -> Powers is
+            # a label change, not a change to the stored power values.
+            if item not in available:
+                continue
+            before, after = old['items'].get(item), new['items'].get(item)
+            if before == after:
+                lines = []
+            else:
+                oldLines = self._describeGroupedLaserItem(item, before, mode) if before is not None else []
+                newLines = self._describeGroupedLaserItem(item, after, mode) if after is not None else []
+                lines = self._orderedSetupModeLineDiff(oldLines, newLines)
+            # A refreshed fallback alone is not a runtime change. Follow
+            # mismatches are added centrally from the raw runtime snapshot.
+            sections.append({'id': item, 'label': self._setupModeItemLabel(item),
+                             'changed': bool(lines), 'lines': lines})
+        return {'changed': any(s['changed'] for s in sections), 'lines': [],
+                'sections': sections, 'notice': None}
+
+    def _groupedLaserApplyTargets(self, state):
+        """Return the effective application plan, without hardware writes."""
+        grouped = self._groupedLaserState(state)
+        items = grouped['items']
+        captured = normalizeLaserPowerMode(grouped['capturedPowerMode'])
+        current = self._setupModePowerMode()
+        live = items.get(self._LIVE_ITEM)
+        scan = items.get(self._SCAN_ITEM)
+        enabled = deepcopy(items.get(self._ENABLE_ITEM, {}))
+        if not isinstance(enabled, dict) or any(not isinstance(active, bool) for active in enabled.values()):
+            raise ValueError('Invalid saved Live ON/OFF snapshot')
+        warnings = []
+        forceOff = False
+        if current is LaserPowerMode.COUPLED:
+            if live is not None:
+                warnings.append('Separated Live powers are not applied in coupled mode.')
+            live, scan = scan, None
+            forceOff = captured is LaserPowerMode.SEPARATED and live is not None
+            if forceOff:
+                warnings.append('Separated Scan powers applied to coupled setpoints; affected lasers kept OFF.')
+        elif captured is LaserPowerMode.COUPLED and scan is not None:
+            warnings.append('Coupled powers applied to Scan only.')
+        return grouped, live, scan, enabled, forceOff, warnings
+
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+        if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY:
+            return ['Grouped Laser state is supported for named setup modes only.']
+        self._requireLaserEditsAllowed()
+        if (state or {}).get('granularLaserSetupModeVersion') or (selectedItems is not None and
+                set(selectedItems) - {self._LIVE_ITEM, self._SCAN_ITEM, self._ENABLE_ITEM}):
+            return [ComponentStateRefusal('Obsolete per-laser Laser controls were not applied; recreate the controls.')]
+        if selectedItems is not None:
+            state = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+        return self._applyGroupedLaserState(state)
+
+    def _noteSetupModeLaserRefusal(self, name, message):
+        capture = self.__dict__.get('_setupModeLaserCommand')
+        if capture is not None and capture[0] == name:
+            capture[1].append(message)
+
+    def _runSetupModeLaserCommand(self, name, command, *args):
+        # Qt's direct same-thread toggle signal does not propagate the return
+        # from toggleLaser. Capture explicit refusals just for this command.
+        previous = self.__dict__.get('_setupModeLaserCommand')
+        refusals = []
+        self._setupModeLaserCommand = (name, refusals)
+        try:
+            result = command(name, *args)
+            if refusals or result is False:
+                raise RuntimeError('; '.join(refusals) or 'Command was refused')
+        finally:
+            if previous is None:
+                self.__dict__.pop('_setupModeLaserCommand', None)
+            else:
+                self._setupModeLaserCommand = previous
+
+    def _restoreSetupModeLaserActive(self, name, active):
+        self._runSetupModeLaserCommand(name, self.setLaserActive, active)
+        if self.isLaserActive(name) != active:
+            raise ValueError(f'{"ON" if active else "OFF"} state was not accepted')
+
+    def _restoreSetupModeLaserPower(self, name, value):
+        value = self._validateSetupModeDevicePower(name, value)
+        self._runSetupModeLaserCommand(name, self.setLaserValue, value)
+        if self.getLaserPowerSetting(name, LaserPowerContext.LIVE) != value:
+            raise ValueError('Live power setpoint was not accepted')
+
+    def _applyGroupedLaserState(self, state):
+        grouped, liveBinding, scanBinding, enabled, forceOff, warnings = self._groupedLaserApplyTargets(state)
+        known = dict(self._master.lasersManager)
+        failed = set()
+        if liveBinding is None and scanBinding is None and self._ENABLE_ITEM not in grouped['items']:
+            # A separated Live-only snapshot cannot establish coupled powers.
+            if grouped['items']:
+                warnings = [ComponentStateRefusal(w) for w in warnings] or [
+                    ComponentStateRefusal('No saved Laser controls can be applied in the current power mode.')]
+        def resolve(binding, operation):
+            if binding is None:
+                return {}
+            try:
+                powers, notices = self._resolveSetupModePowerBinding(binding)
+                warnings.extend(notices)
+                return powers
+            except Exception as exc:
+                warnings.append(ComponentStateRefusal(f'Cannot resolve Laser powers: {exc}',
+                                                       operation=operation))
+                return None
+        live, scan = resolve(liveBinding, "live_power"), resolve(scanBinding, "scan_power")
+        applicablePowers = {name for name, laser in known.items() if not laser.isBinary}
+        for label, binding, powers in (('Live', liveBinding, live), ('Scan', scanBinding, scan)):
+            if binding is not None and powers is not None:
+                missing = applicablePowers - set(powers)
+                if missing:
+                    warnings.append(f'{label} powers have no saved value for: {", ".join(sorted(missing))}; left unchanged.')
+        if self._ENABLE_ITEM in grouped['items']:
+            missing = set(known) - set(enabled)
+            if missing:
+                warnings.append(f'Live ON/OFF has no saved state for: {", ".join(sorted(missing))}; not enabled by this mode.')
+        # Disable before writing a controlled Live power when also controlling
+        # emission. Power-only changes preserve enable except forced-dark
+        # cross-mode conversion and invalid targets (existing safety policy).
+        liveNames = set(live or {})
+        if liveBinding is not None and live is None:
+            failed.update(name for name, laser in known.items() if not laser.isBinary)
+        for name in dict.fromkeys([*enabled, *(live or {}), *sorted(failed)]):
+            if name not in known:
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} unavailable; skipped.',
+                                                       device=name, operation='live', code='device_unavailable'))
+                continue
+            laser = known[name]
+            startupFailure = self.__dict__.get('_failedLasers', {}).get(name)
+            if (startupFailure is not None or name in self.__dict__.get('_laserStateUnknown', ())
+                    or not device_usable(laser)):
+                failed.add(name)
+                detail = f': {startupFailure}' if startupFailure else ''
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} is unavailable{detail}; skipped.',
+                                                       device=name, operation='live', code='device_unavailable'))
+                continue
+            incompatible = (name in grouped['binaryCapabilities'] and
+                            grouped['binaryCapabilities'][name] != laser.isBinary)
+            if incompatible:
+                failed.add(name)
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} has changed binary capability; keeping it OFF.',
+                                                       device=name, operation='live', code='capability_changed'))
+            # Validate before a write; an invalid power must never re-enable.
+            if name in liveNames:
+                try:
+                    self._validateSetupModeDevicePower(name, live[name])
+                except Exception as exc:
+                    failed.add(name)
+                    warnings.append(ComponentStateRefusal(f'Cannot set {name!r} Live power: {exc}',
+                                                       device=name, operation='live_power'))
+            if ((name in enabled and (not enabled[name] or liveBinding is not None)) or
+                    (forceOff and (name in liveNames or name in enabled)) or name in failed):
+                try:
+                    self._restoreSetupModeLaserActive(name, False)
+                except Exception as exc:
+                    failed.add(name)
+                    warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {exc}',
+                                                       device=name, operation='disable'))
+            if name in liveNames and name not in failed:
+                try:
+                    self._restoreSetupModeLaserPower(name, live[name])
+                except Exception as exc:
+                    failed.add(name)
+                    warnings.append(ComponentStateRefusal(f'Cannot set {name!r} Live power: {exc}',
+                                                       device=name, operation='live_power'))
+                    try:
+                        self._restoreSetupModeLaserActive(name, False)
+                    except Exception as disableError:
+                        warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {disableError}',
+                                                       device=name, operation='disable'))
+        if scan is not None and scanBinding is not None:
+            warnings.extend(self._applySetupModeScanPowers(scan))
+            self._setSetupModePresetSelection(LaserPowerContext.SCAN, scanBinding)
+        if live is not None and liveBinding is not None:
+            self._setSetupModePresetSelection(LaserPowerContext.LIVE, liveBinding)
+        for name, active in enabled.items():
+            if not active or name not in known or forceOff or name in failed:
+                continue
+            try:
+                if not known[name].isBinary:
+                    if liveBinding is not None and name not in liveNames:
+                        raise ValueError('No resolved Live power')
+                    power = self._validateSetupModeDevicePower(name,
+                        live[name] if name in liveNames else self.getLaserPowerSetting(name, LaserPowerContext.LIVE))
+                    if power <= 0:
+                        raise ValueError('Zero is not an emission target')
+                self._restoreSetupModeLaserActive(name, True)
+            except Exception as exc:
+                warnings.append(ComponentStateRefusal(f'Laser {name!r} kept OFF: {exc}',
+                                                       device=name, operation='enable'))
+                try:
+                    self._restoreSetupModeLaserActive(name, False)
+                except Exception as disableError:
+                    warnings.append(ComponentStateRefusal(f'Cannot disable laser {name!r}: {disableError}',
+                                                       device=name, operation='disable'))
+        self._refreshPresetControls()
+        self._refreshAllLaserRows()
+        return warnings
+
+    def _groupedLaserHazards(self, state, context):
+        grouped, liveBinding, _, enabled, forceOff, _ = self._groupedLaserApplyTargets(state)
+        # For a sequence, later modes may enable a laser whose power was set
+        # while it was OFF. Warn conservatively about such Live targets.
+        sequence = bool((context or {}).get('setupModeSequence') or
+                        (context or {}).get('applySource') == 'smart_microscopy')
+        if forceOff and not sequence:
+            return []
+        powers = {}
+        if liveBinding is not None:
+            try:
+                powers, _ = self._resolveSetupModePowerBinding(liveBinding)
+            except Exception:
+                return []  # application will not enable an unresolved analog target
+        threshold = float((context or {}).get('laserPowerThresholdMw', 50.0))
+        known = dict(self._master.lasersManager)
+        result = []
+        for name in set(powers) | set(enabled):
+            laser = known.get(name)
+            if laser is None or laser.isBinary or not self._isMilliwattUnit(laser.valueUnits):
+                continue
+            try:
+                active = (enabled[name] if name in enabled else
+                          (name in self.__dict__.get('_laserEnableUnverified', ())
+                           or self.isLaserActive(name)))
+            except Exception:
+                active = True  # conservative when current emission state is unavailable
+            if not active and not (sequence and name in powers):
+                continue
+            try:
+                power = self._validateSetupModeDevicePower(name, powers[name] if name in powers
+                    else self.getLaserPowerSetting(name, LaserPowerContext.LIVE))
+            except Exception:
+                continue
+            if power > threshold:
+                result.append({'severity': 'warning', 'kind': 'high_laser_power',
+                    'message': f'Laser {name}: {power} mW exceeds {threshold} mW threshold',
+                    'details': {'laserName': name, 'value': power, 'units': 'mW', 'threshold': threshold}})
+        return result
+
+    @staticmethod
+    def _capturedEffectiveScanPowers(fullState, livePowers):
+        """Resolve effective Scan powers using only the captured runtime state."""
+        overrides = dict((fullState or {}).get('scanPowers') or {})
+        powers = {}
+        for laserName, liveValue in dict(livePowers or {}).items():
+            if laserName in overrides and overrides[laserName] is not None:
+                powers[laserName] = overrides[laserName]
+            else:
+                powers[laserName] = liveValue
+        return powers
+
+    @staticmethod
+    def _canonicalPowerBinding(binding):
+        binding = binding or {'kind': 'snapshot', 'powers': {}}
+        if binding.get('kind') == 'snapshot':
+            binding = {'kind': 'fixed', 'value': binding.get('powers') or {}}
+        elif binding.get('kind') == 'preset':
+            result = {'kind': 'follow', 'reference': binding.get('presetName')}
+            if 'fallbackPowers' in binding:
+                result['fallback'] = binding['fallbackPowers'] or {}
+            binding = result
+        return normalizeBinding(binding)
+
+    @staticmethod
+    def _normalizeSetupModePower(value):
+        if isinstance(value, bool) or not isinstance(value, numbers.Real) or not math.isfinite(value):
+            raise ValueError('Laser power must be a finite number')
+        return value if isinstance(value, (int, float)) else float(value)
+
+    def _validateSetupModeDevicePower(self, name, value):
+        """Validate against today's device, including values from saved fallbacks."""
+        value = self._normalizeSetupModePower(value)
+        manager = self._master.lasersManager[name]
+        if manager.isBinary:
+            raise ValueError(f'Laser {name!r} is binary and has no power setpoint')
+        refusal = _laserValueRefusal(name, manager, value)
+        if refusal:
+            raise ValueError(refusal)
+        return value
+
+    def _normalizeSetupModePowers(self, powers):
+        if not isinstance(powers, dict):
+            raise ValueError('Expected a mapping of laser powers')
+        return {name: self._normalizeSetupModePower(value) for name, value in powers.items()}
+
+    def _setupModePresetPowers(self, name):
+        _context, preset = self._presetDefinition(name)
+        if preset is None:
+            raise ReferenceUnavailable(f'Laser preset "{name}" is unavailable')
+        return {laserName: info.value for laserName, info in preset.items()
+                if hasattr(info, 'value') and info.value is not None}
+
+    def _makeSetupModePowerBinding(self, options, currentPowers, context):
+        # Keep the existing Laser capture UI schema until the shared editor is
+        # introduced. Saved values now use the same envelope as other bindings.
+        options = options or {}
+        kind = options.get('bindingKind', 'snapshot')
+        if kind == 'snapshot':
+            return captureBinding(currentPowers, BindingSpec(self._setupModePresetPowers,
+                                                               self._normalizeSetupModePowers))
+        if kind != 'preset':
+            raise ValueError(f'Unsupported laser binding kind {kind!r}')
+        name = options.get('presetName')
+        prior = None
+        if 'fallbackPowers' in options:
+            # prepareSetupModeState retains this field only for the same saved
+            # reference. An empty legacy fallback must not turn an existing
+            # unresolved binding into a new reference or invent a power.
+            prior = {'kind': 'follow', 'reference': name}
+            if options['fallbackPowers']:
+                prior['fallback'] = options['fallbackPowers']
+
+        def reference(key):
+            values = self._setupModePresetPowers(key)
+            # Existing Laser presets may be partial. Fill unsupplied laser
+            # entries from a previous fallback, or initially from the snapshot.
+            # Preset-provided values always win, never the live setpoint.
+            complete = dict(currentPowers or {})
+            if prior:
+                complete.update(prior.get('fallback', {}))
+            complete.update(values)
+            return complete
+        return captureBinding(currentPowers, BindingSpec(reference, self._normalizeSetupModePowers),
+                              previousBinding=prior, kind='follow', reference=name)
+
+    def _setupModePowerItems(self, binding):
+        """Project a compound binding into per-laser comparisons/resolution.
+
+        A partially edited preset can lose an individual laser; treat that
+        entry as a missing reference and retain its own saved fallback.
+        """
+        binding = self._canonicalPowerBinding(binding)
+        if binding['kind'] == 'fixed':
+            values = self._normalizeSetupModePowers(binding['value'])
+            return {name: BindingItem({'kind': 'fixed', 'value': value},
+                        BindingSpec(self._setupModePresetPowers, self._normalizeSetupModePower))
+                    for name, value in values.items()}
+        # Validate individual fallback values only when actually used. A stale
+        # fallback must not mask a valid, currently available reference value.
+        fallback = binding.get('fallback', {})
+        if not isinstance(fallback, dict):
+            raise ValueError('Expected a mapping of fallback laser powers')
+        reference = binding['reference']
+        try:
+            preset = self._setupModePresetPowers(reference)
+            missing_reason = None
+        except ReferenceUnavailable as exc:
+            preset = {}
+            missing_reason = str(exc)
+            if not fallback:
+                raise
+        items = {}
+        for name in dict.fromkeys([*fallback, *preset]):
+            def resolve(key, laserName=name):
+                if missing_reason is not None:
+                    raise ReferenceUnavailable(missing_reason)
+                if laserName not in preset:
+                    raise ReferenceUnavailable(f'Laser preset "{key}" has no value for {laserName}')
+                return preset[laserName]
+            source = {'kind': 'follow', 'reference': reference}
+            if name in fallback:
+                source['fallback'] = fallback[name]
+            items[name] = BindingItem(source, BindingSpec(resolve, self._normalizeSetupModePower))
+        return items
+
+    def _resolveSetupModePowerBinding(self, binding):
+        powers, warnings = {}, []
+        for name, item in self._setupModePowerItems(binding).items():
+            effective = resolveBinding(item.binding, item.spec)
+            if not effective.available:
+                raise ValueError(f'Laser {name}: {effective.reason}')
+            powers[name] = effective.value
+            warnings.extend(effective.warnings)
+        return powers, list(dict.fromkeys(warnings))
+
+    @staticmethod
+    def _legacyPowerBindingView(binding):
+        """Project canonical persisted data to the existing UI/summary schema."""
+        binding = LaserController._canonicalPowerBinding(binding)
+        if binding['kind'] == 'fixed':
+            return {'kind': 'snapshot', 'powers': binding['value']}
+        return {'kind': 'preset', 'presetName': binding['reference'],
+                'fallbackPowers': binding.get('fallback', {})}
+
+    def _normalizeSetupModeState(self, state, *, warnAmbiguous=True):
+        """Normalize v2 and historical Laser setup-mode payloads."""
+        state = state or {}
+        if state.get('laserSetupModeStateVersion') == self.laserSetupModeStateVersion:
+            return deepcopy(state), []
+
+        warnings = []
+        lasers = deepcopy(state.get('lasers') or {})
+        modulation = deepcopy(state.get('modulation') or {})
+        livePowers = {
+            name: item.get('value')
+            for name, item in lasers.items()
+            if isinstance(item, dict) and not item.get('isBinary') and item.get('value') is not None
+        }
+        scanPowers = dict(state.get('scanPowers') or {})
+        scanPreset = state.get('scanDefaultPreset') or state.get('scanPreset')
+        meaningfulScan = bool(scanPowers) or bool(scanPreset)
+
+        if meaningfulScan:
+            normalized = {
+                'laserSetupModeStateVersion': self.laserSetupModeStateVersion,
+                'capturedPowerMode': 'separated',
+                'laserOrder': list(state.get('laserOrder') or lasers.keys()),
+                'live': {
+                    'included': True,
+                    'powerBinding': {'kind': 'snapshot', 'powers': livePowers},
+                    'lasers': lasers,
+                    'modulation': modulation,
+                },
+                'scan': {'included': True},
+            }
+            if scanPreset:
+                fallback = dict(livePowers)
+                fallback.update(scanPowers)
+                normalized['scan']['powerBinding'] = {
+                    'kind': 'preset',
+                    'presetName': scanPreset,
+                    'presetContextAtCapture': 'scan',
+                    'fallbackPowers': fallback,
+                }
+            else:
+                effective = dict(livePowers)
+                effective.update(scanPowers)
+                normalized['scan']['powerBinding'] = {
+                    'kind': 'snapshot', 'powers': effective
+                }
+            return normalized, warnings
+
+        if warnAmbiguous and any(
+            key in state for key in ('livePreset', 'scanPreset', 'scanPowers')
+        ):
+            warnings.append(
+                'Historical Laser setup-mode state did not record its power policy; '
+                'it was interpreted as coupled because no explicit Scan state was saved.'
+            )
+        normalized = {
+            'laserSetupModeStateVersion': self.laserSetupModeStateVersion,
+            'capturedPowerMode': 'coupled',
+            'laserOrder': list(state.get('laserOrder') or lasers.keys()),
+            'coupled': {
+                'powerBinding': {'kind': 'snapshot', 'powers': livePowers},
+                'lasers': lasers,
+                'modulation': modulation,
+            },
+        }
+        return normalized, warnings
+
+    def _setupModeApplyPlan(self, state):
+        """Compute cross-mode semantics before any hardware is touched."""
+        normalized, warnings = self._normalizeSetupModeState(state)
+        captured = normalizeLaserPowerMode(normalized.get('capturedPowerMode'))
+        current = normalizeLaserPowerMode(getattr(self, '_powerMode', LaserPowerMode.COUPLED))
+        plan = {
+            'state': normalized,
+            'captured': captured,
+            'current': current,
+            'applyLive': False,
+            'applyScan': False,
+            'applyCoupled': False,
+            'coupledMustRemainOff': False,
+            'warnings': list(warnings),
+        }
+
+        if captured is current:
+            if current is LaserPowerMode.COUPLED:
+                plan['applyCoupled'] = True
+            else:
+                plan['applyLive'] = bool((normalized.get('live') or {}).get('included'))
+                plan['applyScan'] = bool((normalized.get('scan') or {}).get('included'))
+            return plan
+
+        if captured is LaserPowerMode.COUPLED and current is LaserPowerMode.SEPARATED:
+            plan['applyScan'] = True
+            plan['warnings'].append(
+                'Laser setup mode was saved with coupled power; its power was applied '
+                'to Scan only and current Live illumination was left unchanged.'
+            )
+            return plan
+
+        # Separated saved -> coupled current: Scan wins; Live is never promoted.
+        scanIncluded = bool((normalized.get('scan') or {}).get('included'))
+        liveIncluded = bool((normalized.get('live') or {}).get('included'))
+        if scanIncluded:
+            plan['applyCoupled'] = True
+            plan['coupledMustRemainOff'] = True
+            if liveIncluded:
+                plan['warnings'].append(
+                    'Laser setup mode was saved with separated power. Scan power was '
+                    'applied to the coupled setpoint while lasers were kept OFF; '
+                    'saved Live state was not applied.'
+                )
+            else:
+                plan['warnings'].append(
+                    'Separated Scan power was applied to the coupled setpoint while '
+                    'lasers were kept OFF.'
+                )
+        else:
+            plan['warnings'].append(
+                'This setup mode contains only separated Live laser state, but the '
+                'current setup uses coupled laser power. Laser state was not applied.'
+            )
+        return plan
+
+    def _applySetupModeLiveSection(self, section, powers, *, forceOff=False):
+        warnings = []
+        knownLasers = {name for name, _ in self._master.lasersManager}
+        lasers = section.get('lasers') or {}
+        modulationByLaser = section.get('modulation') or {}
+
+        # Include power-only entries (for example Scan -> coupled conversion)
+        # even when the saved section intentionally has no Live metadata.
+        names = list(lasers.keys())
+        for name in powers:
+            if name not in names:
+                names.append(name)
+
+        for laserName in names:
+            if laserName not in knownLasers:
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" not present in current setup; skipped.',
+                                                       device=laserName, operation='live', code='device_unavailable'))
+                continue
+            manager = self._master.lasersManager[laserName]
+            if (laserName in self.__dict__.get('_failedLasers', {})
+                    or laserName in self.__dict__.get('_laserStateUnknown', ())
+                    or not device_usable(manager)):
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" is unavailable; skipped.',
+                                                       device=laserName, operation='live', code='device_unavailable'))
+                continue
+            laserState = lasers.get(laserName) or {}
+            savedBinary = bool(laserState.get('isBinary', manager.isBinary))
+            binary = manager.isBinary
+            incompatible = savedBinary != binary
+            targetEnabled = bool(laserState.get('enabled', False)) and not forceOff
+            value = powers.get(laserName)
+            if targetEnabled and not binary:
+                numericValue = self._asFloat(value)
+                if numericValue is not None and numericValue <= 0:
+                    targetEnabled = False
+
+            restoreFailed = bool(targetEnabled and not binary and value is None)
+            if restoreFailed:
+                warnings.append(ComponentStateRefusal(f'No resolved power for laser "{laserName}"; keeping it OFF.',
+                                                       device=laserName, operation='live_power'))
+            try:
+                self._restoreSetupModeLaserActive(laserName, False)
+            except Exception as e:
+                warnings.append(ComponentStateRefusal(f'Failed to disable laser "{laserName}" before restore: {e}',
+                                                       device=laserName, operation='disable'))
+                continue
+
+            if incompatible:
+                warnings.append(ComponentStateRefusal(f'Laser "{laserName}" has changed binary capability; keeping it OFF.',
+                                                       device=laserName, operation='live', code='capability_changed'))
+                continue
+
+            if not binary and value is not None:
+                try:
+                    self._restoreSetupModeLaserPower(laserName, value)
+                except Exception as e:
+                    restoreFailed = True
+                    warnings.append(ComponentStateRefusal(f'Failed to restore value for laser "{laserName}": {e}',
+                                                       device=laserName, operation='live_power'))
+
+            modulation = modulationByLaser.get(laserName) or {}
+            if modulation and not forceOff:
+                module = self._widget.laserModules.get(laserName)
+                if not self._laserModuleSupportsModulation(module):
+                    restoreFailed = True
+                    warnings.append(ComponentStateRefusal(
+                        f'Laser "{laserName}" has no modulation controls; modulation state was not applied.', device=laserName, operation="modulation"))
+                else:
+                    freq = modulation.get('frequency')
+                    if freq is not None:
+                        try:
+                            self.frequencyChanged(laserName, freq)
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation frequency for laser "{laserName}": {e}', device=laserName, operation="modulation"))
+                    duty = modulation.get('dutyCycle')
+                    if duty is not None:
+                        try:
+                            self.dutyCycleChanged(laserName, duty)
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation duty cycle for laser "{laserName}": {e}', device=laserName, operation="modulation"))
+                    if 'enabled' in modulation:
+                        try:
+                            enabled = bool(modulation.get('enabled'))
+                            self.toggleModulation(laserName, enabled)
+                            self._widget.setModulationEnabled(
+                                laserName, enabled, emitSignal=False
+                            )
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(ComponentStateRefusal(
+                                f'Failed to restore modulation enable state for laser "{laserName}": {e}', device=laserName, operation="modulation"))
+
+            if targetEnabled and not restoreFailed:
+                try:
+                    self._restoreSetupModeLaserActive(laserName, True)
+                except Exception as e:
+                    warnings.append(ComponentStateRefusal(f'Failed to enable laser "{laserName}" after restore: {e}',
+                                                       device=laserName, operation='enable'))
+        return warnings
+
+    def _applySetupModeScanPowers(self, powers):
+        warnings = []
+        knownLasers = {name for name, _ in self._master.lasersManager}
+        for laserName, value in dict(powers or {}).items():
+            if laserName not in knownLasers:
+                warnings.append(ComponentStateRefusal(
+                    f'Scan power references laser "{laserName}" not present in current setup; skipped.',
+                    device=laserName, operation='scan_power', code='device_unavailable'))
+                continue
+            if self._master.lasersManager[laserName].isBinary:
+                warnings.append(ComponentStateRefusal(f'Scan power references binary laser "{laserName}"; skipped.',
+                                                       device=laserName, operation='scan_power', code='capability_changed'))
+                continue
+            try:
+                self._setScanPowerValue(laserName, self._validateSetupModeDevicePower(laserName, value))
+            except Exception as e:
+                warnings.append(ComponentStateRefusal(f'Failed to restore Scan power for laser "{laserName}": {e}',
+                                                       device=laserName, operation='scan_power'))
+        return warnings
+
+    def _applySetupModeStateV2(self, state):
+        plan = self._setupModeApplyPlan(state)
+        normalized = plan['state']
+        warnings = list(plan['warnings'])
+        captured = plan['captured']
+        if warnings and not any(plan[key] for key in ('applyLive', 'applyScan', 'applyCoupled')):
+            warnings = [ComponentStateRefusal(w) for w in warnings]
+
+        if plan['applyLive']:
+            section = normalized.get('live') or {}
+            powers, bindingWarnings = self._resolveSetupModePowerBinding(
+                section.get('powerBinding')
+            )
+            warnings.extend(bindingWarnings)
+            warnings.extend(self._applySetupModeLiveSection(section, powers))
+            self._setSetupModePresetSelection(LaserPowerContext.LIVE, section.get('powerBinding'))
+
+        if plan['applyScan']:
+            section = (
+                normalized.get('scan') or {}
+                if captured is LaserPowerMode.SEPARATED
+                else normalized.get('coupled') or {}
+            )
+            powers, bindingWarnings = self._resolveSetupModePowerBinding(
+                section.get('powerBinding')
+            )
+            warnings.extend(bindingWarnings)
+            warnings.extend(self._applySetupModeScanPowers(powers))
+            self._setSetupModePresetSelection(LaserPowerContext.SCAN, section.get('powerBinding'))
+
+        if plan['applyCoupled']:
+            if captured is LaserPowerMode.COUPLED:
+                section = normalized.get('coupled') or {}
+            else:
+                section = normalized.get('scan') or {}
+            powers, bindingWarnings = self._resolveSetupModePowerBinding(
+                section.get('powerBinding')
+            )
+            warnings.extend(bindingWarnings)
+            if plan['coupledMustRemainOff']:
+                warnings.extend(self._applySetupModeLiveSection({}, powers, forceOff=True))
+            else:
+                warnings.extend(self._applySetupModeLiveSection(section, powers))
+            self._setSetupModePresetSelection(LaserPowerContext.LIVE, section.get('powerBinding'))
+
+        self._refreshPresetControls()
+        self._refreshAllLaserRows()
+        return warnings
+
+    def _setSetupModePresetSelection(self, context, binding):
+        binding = self._legacyPowerBindingView(binding)
+        presetName = binding.get('presetName') if binding.get('kind') == 'preset' else None
+        if self._isSeparatedPowerMode():
+            self._setSelectedPresetName(context, presetName)
+        else:
+            self._selectedCoupledPreset = presetName
+
+    def _setupModeHazardState(self, state):
+        """Return (laser metadata, resolved powers) only when apply can emit."""
+        plan = self._setupModeApplyPlan(state)
+        normalized = plan['state']
+        if plan['current'] is LaserPowerMode.COUPLED:
+            if not plan['applyCoupled'] or plan['coupledMustRemainOff']:
+                return {}, {}, []
+            section = normalized.get('coupled') or {}
+        else:
+            if not plan['applyLive']:
+                return {}, {}, []
+            section = normalized.get('live') or {}
+        powers, warnings = self._resolveSetupModePowerBinding(section.get('powerBinding'))
+        return section.get('lasers') or {}, powers, warnings
+
+    def _setupModePresetReferences(self, presetName):
+        backend = getattr(self, '_setupModeController', None)
+        if backend is None:
+            return []
+        references = []
+        for record in backend.getSetupModeComponentStates(self.componentName):
+            if self._stateReferencesPreset(record.get('state'), presetName):
+                references.append(record.get('modeName'))
+        return references
+
+    def _stateReferencesPreset(self, state, presetName):
+        state = state or {}
+        if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion:
+            return any(binding.get('kind') == 'follow' and binding.get('reference') == presetName
+                       for item, binding in state['items'].items() if item in (self._LIVE_ITEM, self._SCAN_ITEM))
+        if state.get('laserSetupModeStateVersion') == self.laserSetupModeStateVersion:
+            for sectionName in ('coupled', 'live', 'scan'):
+                binding = (state.get(sectionName) or {}).get('powerBinding') or {}
+                if self._legacyPowerBindingView(binding).get('presetName') == presetName:
+                    return True
+            return False
+        return any(
+            state.get(key) == presetName
+            for key in ('scanDefaultPreset', 'currentPreset', 'livePreset', 'scanPreset')
+        )
+
+    def _rewriteSetupModePresetReferences(self, oldName, newName):
+        backend = getattr(self, '_setupModeController', None)
+        if backend is None:
+            return []
+        updated = []
+        for record in backend.getSetupModeComponentStates(self.componentName):
+            modeName = record.get('modeName')
+            state = deepcopy(record.get('state') or {})
+            changed = False
+            if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion:
+                for item, binding in state['items'].items():
+                    if (item in (self._LIVE_ITEM, self._SCAN_ITEM) and binding.get('kind') == 'follow'
+                            and binding.get('reference') == oldName):
+                        binding['reference'] = newName
+                        changed = True
+            elif state.get('laserSetupModeStateVersion') == self.laserSetupModeStateVersion:
+                for sectionName in ('coupled', 'live', 'scan'):
+                    binding = (state.get(sectionName) or {}).get('powerBinding') or {}
+                    if self._legacyPowerBindingView(binding).get('presetName') == oldName:
+                        binding['reference' if binding.get('kind') == 'follow' else 'presetName'] = newName
+                        changed = True
+            else:
+                for key in ('scanDefaultPreset', 'currentPreset', 'livePreset', 'scanPreset'):
+                    if state.get(key) == oldName:
+                        state[key] = newName
+                        changed = True
+            if changed:
+                backend.replaceSetupModeComponentState(modeName, self.componentName, state)
+                updated.append(modeName)
+        return updated
+
     # Unified State Persistence Interface (StatefulComponentMixin)
     
     def getComponentState(self) -> dict:
@@ -2263,39 +3500,31 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                     LaserCalibrationMixin._calibrationIdentityFor(self, lName, value))
             
             module = self._widget.laserModules.get(lName)
-            if lManager.isModulated and module is not None:
-                modState = {}
-                if hasattr(module, 'getFrequency'):
-                    modState['frequency'] = module.getFrequency()
-                if hasattr(module, 'getDutyCycle'):
-                    modState['dutyCycle'] = module.getDutyCycle()
-                if modState:
-                    state['modulation'][lName] = modState
+            if self._laserModuleSupportsModulation(module):
+                state['modulation'][lName] = {
+                    'enabled': self._laserModuleModulationEnabled(module),
+                    'frequency': module.getFrequency(),
+                    'dutyCycle': module.getDutyCycle(),
+                }
         
         return state
     
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Restore laser state from a snapshot.
-        
-        ALWAYS (both modes):
-        - Set non-binary laser power values
-        - Set modulation frequency/duty cycle
-        - Restore selected-preset label in UI (does not apply it)
-        
-        ONLY in SETUP_MODE_APPLY:
-        - Enable/disable lasers per saved 'enabled' state
-        
-        NEVER in STARTUP_RESTORE:
-        - Enable lasers or emit light (append warning if saved state has enabled=True)
-        
-        Args:
-            state: Dict returned by getComponentState()
-            applyMode: ComponentStateApplyMode.STARTUP_RESTORE or SETUP_MODE_APPLY
-        
-        Returns:
-            List of warning strings (empty if fully successful)
+
+        Power and modulation values are restored in both persistence modes.
+        Setup-mode application additionally restores ON/OFF state, with OFF
+        targets made dark before any power write and ON targets enabled only
+        after their power/modulation state has been restored. Startup restore
+        never enables lasers.
         """
         self._requireLaserEditsAllowed()
+        if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+            return (self._applyGroupedLaserState(state)
+                    if state.get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion
+                    else ([ComponentStateRefusal('Obsolete per-laser Laser controls were not applied; recreate the controls.')]
+                          if state.get('granularLaserSetupModeVersion') else self._applySetupModeStateV2(state)))
+
         warnings = []
         known_lasers = {name for name, _ in self._master.lasersManager}
         lasers = state.get('lasers', {})
@@ -2314,6 +3543,9 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                     f'Scan power references binary laser "{lName}"; skipped.'
                 )
                 continue
+            # None means no override; zero is an explicit Scan power.
+            if value is None:
+                continue
             refusal = _laserValueRefusal(lName, self._master.lasersManager[lName], value)
             if refusal:
                 warnings.append(f'Saved Scan power: {refusal}; skipped.')
@@ -2322,62 +3554,114 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         self._scanPowerValues = restoredScanPowers
         self._publishAllScanPowers()
 
-        # Always restore Live power values and modulation for non-binary lasers
         for lName, laserState in lasers.items():
             if lName not in known_lasers:
                 warnings.append(f'Laser "{lName}" not present in current setup; skipped.')
                 continue
-            
+
             lManager = self._master.lasersManager[lName]
-            
-            # Set power value for non-binary lasers
-            if not laserState.get('isBinary', False):
-                value = laserState.get('value')
-                if value is not None:
-                    value, calibrationWarning = LaserCalibrationMixin._calibrationAdjustedValue(
-                        self, lName, value, laserState, what='Saved value')
-                    if calibrationWarning is not None:
-                        warnings.append(calibrationWarning)
-                if value is not None:
-                    try:
-                        self.setLaserValue(lName, value)
-                    except Exception as e:
-                        warnings.append(f'Failed to restore value for laser "{lName}": {e}')
-            
-            # Restore modulation settings
+            savedBinary = bool(laserState.get('isBinary', lManager.isBinary))
+            targetEnabled = bool(laserState.get('enabled', False))
+            value = laserState.get('value')
+
+            # A non-binary zero-power target is effectively OFF even if an old
+            # snapshot says enabled=True. Keep zero as a real value to restore.
+            if targetEnabled and not savedBinary:
+                numericValue = self._asFloat(value)
+                if numericValue is not None and numericValue <= 0:
+                    targetEnabled = False
+
+            restoreFailed = False
+
+            # Setup-mode application always makes the affected laser dark
+            # before changing its Live setpoint or modulation state. This makes
+            # OFF targets safe and gives ON targets a real "enable last"
+            # ordering rather than assuming the laser happened to be off.
+            if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+                try:
+                    self.setLaserActive(lName, False)
+                except Exception as e:
+                    warnings.append(f'Failed to disable laser "{lName}" before restore: {e}')
+                    # Do not write a new setpoint if darkness could not be
+                    # established first.
+                    continue
+
+            if not savedBinary and value is not None:
+                value, calibrationWarning = LaserCalibrationMixin._calibrationAdjustedValue(
+                    self, lName, value, laserState, what='Saved value')
+                if calibrationWarning is not None:
+                    warnings.append(calibrationWarning)
+                if value is None:
+                    # The saved value could not be carried over to the current
+                    # calibration: keep the laser fail-closed.
+                    restoreFailed = True
+            if not savedBinary and value is not None:
+                try:
+                    self.setLaserValue(lName, value)
+                except Exception as e:
+                    restoreFailed = True
+                    warnings.append(f'Failed to restore value for laser "{lName}": {e}')
+
             modulation = state.get('modulation', {}).get(lName, {})
             if modulation:
-                freq = modulation.get('frequency')
-                if freq is not None:
-                    try:
-                        self.frequencyChanged(lName, freq)
-                    except Exception as e:
-                        warnings.append(f'Failed to restore modulation frequency for laser "{lName}": {e}')
-                
-                dc = modulation.get('dutyCycle')
-                if dc is not None:
-                    try:
-                        self.dutyCycleChanged(lName, dc)
-                    except Exception as e:
-                        warnings.append(f'Failed to restore modulation duty cycle for laser "{lName}": {e}')
-        
-        # Enable/disable lasers ONLY in SETUP_MODE_APPLY
-        if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
-            for lName, laserState in lasers.items():
-                if lName not in known_lasers:
-                    continue
-                enabled = laserState.get('enabled', False)
-                if enabled and not laserState.get('isBinary', False):
-                    value = self._asFloat(laserState.get('value'))
-                    if value is not None and value <= 0:
-                        enabled = False
+                module = self._widget.laserModules.get(lName)
+                if not self._laserModuleSupportsModulation(module):
+                    restoreFailed = True
+                    warnings.append(
+                        f'Laser "{lName}" has no modulation controls; modulation state was not applied.'
+                    )
+                else:
+                    freq = modulation.get('frequency')
+                    if freq is not None:
+                        try:
+                            self.frequencyChanged(lName, freq)
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(
+                                f'Failed to restore modulation frequency for laser "{lName}": {e}'
+                            )
+
+                    dc = modulation.get('dutyCycle')
+                    if dc is not None:
+                        try:
+                            self.dutyCycleChanged(lName, dc)
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(
+                                f'Failed to restore modulation duty cycle for laser "{lName}": {e}'
+                            )
+
+                    if 'enabled' in modulation:
+                        try:
+                            modEnabled = bool(modulation.get('enabled'))
+                            self.toggleModulation(lName, modEnabled)
+                            self._widget.setModulationEnabled(
+                                lName, modEnabled, emitSignal=False
+                            )
+                        except Exception as e:
+                            restoreFailed = True
+                            warnings.append(
+                                f'Failed to restore modulation enable state for laser "{lName}": {e}'
+                            )
+
+            # ON is the final action and only happens after a complete restore.
+            # If a value/modulation step failed, the laser stays fail-closed.
+            if (
+                applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+                and targetEnabled
+                and not restoreFailed
+            ):
                 try:
-                    self.setLaserActive(lName, enabled)
+                    self.setLaserActive(lName, True)
                 except Exception as e:
-                    warnings.append(f'Failed to set enable state for laser "{lName}": {e}')
-        elif any(laserState.get('enabled', False) for laserState in lasers.values()):
+                    warnings.append(f'Failed to enable laser "{lName}" after restore: {e}')
+
+        if (
+            applyMode == ComponentStateApplyMode.STARTUP_RESTORE
+            and any(laserState.get('enabled', False) for laserState in lasers.values())
+        ):
             warnings.append('Laser enable states not restored in startup mode.')
-        
+
         # Restore preset selections without applying their powers. Selection
         # identities are independent so changing the configured laser power mode
         # does not lose the dormant separated selections.
@@ -2415,42 +3699,174 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         self._refreshPresetControls()
         self._refreshAllLaserRows()
         return warnings
-    
-    def describeComponentState(self, state: dict) -> list[str]:
-        """Generate human-readable summary of a saved laser state.
-        
-        Lifted from SetupModesController._summarizeSavedLaserState,
-        _savedLaserItemsInDisplayOrder, _currentLaserDisplayOrder.
-        
-        Args:
-            state: Dict returned by getComponentState()
-        
-        Returns:
-            List of formatted strings suitable for setup-mode inspector
-        """
-        state = state or {}
-        summaries = []
-        
-        if state.get("currentPreset") is not None:
-            summaries.append(f"  preset: {self._fmt(state.get('currentPreset'))}")
 
-        lasers = state.get("lasers") or {}
+    def _describeSetupModeStateV2(self, state):
+        summaries = []
+        mode = state.get('capturedPowerMode', 'coupled')
+
+        def binding_text(binding):
+            binding = self._legacyPowerBindingView(binding)
+            if binding.get('kind') == 'preset':
+                return f'Follow preset "{binding.get("presetName")}"'
+            return 'Snapshot current powers'
+
+        def append_powers(prefix, binding, laserMeta=None):
+            binding = self._legacyPowerBindingView(binding)
+            powers = (
+                binding.get('fallbackPowers')
+                if binding.get('kind') == 'preset'
+                else binding.get('powers')
+            ) or {}
+            summaries.append(f'{prefix} source: {binding_text(binding)}')
+            for laserName in state.get('laserOrder') or powers.keys():
+                if laserName not in powers:
+                    continue
+                units = ''
+                if laserMeta and isinstance(laserMeta.get(laserName), dict):
+                    units = laserMeta[laserName].get('valueUnits') or ''
+                unitText = f' {units}' if units else ''
+                summaries.append(
+                    f'  {laserName}: {self._fmt(powers[laserName])}{unitText}'
+                )
+
+        if mode == 'coupled':
+            section = state.get('coupled') or {}
+            append_powers('Power', section.get('powerBinding'), section.get('lasers') or {})
+            for laserName, laserState in self._savedLaserItemsInDisplayOrder(
+                section.get('lasers') or {}, state
+            ):
+                summaries.append(
+                    f'  {laserName}: {self._onOff(laserState.get("enabled"))}'
+                )
+            return summaries or ['no laser state']
+
+        live = state.get('live') or {}
+        scan = state.get('scan') or {}
+        if live.get('included'):
+            summaries.append('Live:')
+            append_powers('  Power', live.get('powerBinding'), live.get('lasers') or {})
+            for laserName, laserState in self._savedLaserItemsInDisplayOrder(
+                live.get('lasers') or {}, state
+            ):
+                summaries.append(
+                    f'  {laserName}: {self._onOff(laserState.get("enabled"))}'
+                )
+        else:
+            summaries.append('Live: not saved')
+
+        if scan.get('included'):
+            summaries.append('Scan:')
+            append_powers('  Power', scan.get('powerBinding'))
+        else:
+            summaries.append('Scan: not saved')
+        return summaries or ['no laser state']
+
+    @staticmethod
+    def _orderedSetupModeLineDiff(oldLines, newLines):
+        oldLines = list(oldLines or [])
+        newLines = list(newLines or [])
+        removed = [line for line in oldLines if line not in newLines]
+        added = [line for line in newLines if line not in oldLines]
+        return [*(f'- {line}' for line in removed), *(f'+ {line}' for line in added)]
+
+    def _describeSetupModeSection(self, state, sectionId):
+        state = state or {}
+        section = state.get(sectionId) or {}
+        if not section.get('included'):
+            return ['not saved']
+
+        binding = self._legacyPowerBindingView(section.get('powerBinding'))
+        if binding.get('kind') == 'preset':
+            lines = [f'Power source: Follow preset "{binding.get("presetName")}"']
+            powers = binding.get('fallbackPowers') or {}
+        else:
+            lines = ['Power source: Snapshot current powers']
+            powers = binding.get('powers') or {}
+
+        laserMeta = section.get('lasers') or {}
+        order = state.get('laserOrder') or list(powers.keys())
+        for laserName in order:
+            if laserName not in powers:
+                continue
+            units = ''
+            if isinstance(laserMeta.get(laserName), dict):
+                units = laserMeta[laserName].get('valueUnits') or ''
+            unitText = f' {units}' if units else ''
+            lines.append(
+                f'{laserName}: {self._fmt(powers[laserName])}{unitText}'
+            )
+
+        if sectionId == 'live':
+            for laserName, laserState in self._savedLaserItemsInDisplayOrder(
+                laserMeta, state
+            ):
+                lines.append(
+                    f'{laserName}: {self._onOff(laserState.get("enabled"))}'
+                )
+        return lines
+
+    def describeComponentState(self, state: dict) -> list[str]:
+        """Generate a human-readable Live/Scan summary of saved laser state."""
+        state = state or {}
+        if state.get('laserSetupModeStateVersion') in (self.laserSetupModeStateVersion,
+                                                      self.groupedLaserSetupModeVersion):
+            grouped = self._groupedLaserState(state)
+            return [line for item, value in grouped['items'].items()
+                    for line in self._describeGroupedLaserItem(item, value, grouped['capturedPowerMode'])]
+        if state.get('granularLaserSetupModeVersion') == self.granularLaserSetupModeVersion:
+            summaries = []
+            for name in sorted(state.get('livePowers') or {}):
+                summaries.append(f'  {name} Live: {self._fmt(state["livePowers"][name])}')
+            for name in sorted(state.get('scanPowers') or {}):
+                summaries.append(f'  {name} Scan: {self._fmt(state["scanPowers"][name])}')
+            for name in sorted(state.get('enabled') or {}):
+                summaries.append(f'  {name} enabled: {self._onOff(state["enabled"][name])}')
+            return summaries or ['  no granular Laser settings']
+        summaries = []
+
+        if state.get('currentPreset') is not None:
+            summaries.append(f"  preset: {self._fmt(state.get('currentPreset'))}")
+        if state.get('livePreset') is not None:
+            summaries.append(f"  Live preset: {self._fmt(state.get('livePreset'))}")
+        if state.get('scanPreset') is not None:
+            summaries.append(f"  Scan preset: {self._fmt(state.get('scanPreset'))}")
+
+        lasers = state.get('lasers') or {}
         if lasers:
-            summaries.append("  states:")
-        
-        for laserName, laserState in self._savedLaserItemsInDisplayOrder(lasers, state):
-            enabled = self._onOff(laserState.get("enabled"))
-            if laserState.get("isBinary"):
+            summaries.append('  Live:')
+
+        orderedLasers = self._savedLaserItemsInDisplayOrder(lasers, state)
+        for laserName, laserState in orderedLasers:
+            enabled = self._onOff(laserState.get('enabled'))
+            if laserState.get('isBinary'):
                 summaries.append(f"    {laserName}: {enabled}")
             else:
-                units = laserState.get("valueUnits") or ""
-                unitText = f" {units}" if units else ""
+                units = laserState.get('valueUnits') or ''
+                unitText = f' {units}' if units else ''
                 summaries.append(
                     f"    {laserName}: {enabled}, {self._fmt(laserState.get('value'))}{unitText}"
                 )
-        
-        return summaries or ["  no laser state"]
-    
+
+        # Current-format Scan values are explicit overrides only. Show both
+        # explicit values (including zero) and the absence of an override so
+        # setup-mode inspection does not hide that a laser follows Live.
+        if 'scanPowers' in state:
+            scanPowers = state.get('scanPowers') or {}
+            summaries.append('  Scan:')
+            for laserName, laserState in orderedLasers:
+                if laserState.get('isBinary'):
+                    continue
+                if laserName in scanPowers and scanPowers[laserName] is not None:
+                    units = laserState.get('valueUnits') or ''
+                    unitText = f' {units}' if units else ''
+                    summaries.append(
+                        f"    {laserName}: {self._fmt(scanPowers[laserName])}{unitText} (override)"
+                    )
+                else:
+                    summaries.append(f'    {laserName}: follows Live')
+
+        return summaries or ['  no laser state']
+
     def getComponentStateHazards(
         self,
         state: dict,
@@ -2458,65 +3874,80 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         applyMode: ComponentStateApplyMode,
         context: dict | None = None
     ) -> list[dict]:
-        """Identify high-power laser hazards in a saved state.
-        
-        Lifted from SetupModesController._getHighPowerLaserEntries,
-        _isMilliwattUnit, _laserPowerThresholdMw.
-        
-        Only reports hazards relevant to SETUP_MODE_APPLY (enabling lasers).
-        For STARTUP_RESTORE, returns empty list (no enable happens).
-        
-        Args:
-            state: Dict returned by getComponentState()
-            applyMode: The mode in which the state would be applied
-            context: Optional dict with 'laserPowerThresholdMw' (default 50.0)
-        
-        Returns:
-            List of hazard records per spec §5.3
-        """
-        # No hazards for STARTUP_RESTORE since we don't enable lasers
+        """Identify high-power hazards for the state that can actually emit."""
         if applyMode != ComponentStateApplyMode.SETUP_MODE_APPLY:
             return []
-        
+        if (state or {}).get('laserSetupModeStateVersion') == LaserController.groupedLaserSetupModeVersion:
+            return self._groupedLaserHazards(state, context)
+        if (state or {}).get('granularLaserSetupModeVersion'):
+            return []  # obsolete ownership is not applied
+
         context = context or {}
         thresholdMw = context.get('laserPowerThresholdMw', 50.0)
-        
-        lasers = state.get('lasers', {})
-        if not isinstance(lasers, dict):
-            return []
-        
+        lasers, powers, _warnings = self._setupModeHazardState(state)
         hazards = []
+
         for laserName, savedState in lasers.items():
             if not isinstance(savedState, dict):
                 continue
             if not savedState.get('enabled', False):
                 continue
-            if savedState.get('isBinary', False):
+            try:
+                manager = self._master.lasersManager[laserName]
+            except KeyError:
                 continue
-            
-            value = self._asFloat(savedState.get('value'))
+            if manager.isBinary:
+                continue
+
+            value = self._asFloat(powers.get(laserName))
             if value is None or value <= thresholdMw:
                 continue
-            
-            units = savedState.get('valueUnits')
+            units = manager.valueUnits
             if not self._isMilliwattUnit(units):
                 continue
-            
+
             hazards.append({
                 'kind': 'high_laser_power',
                 'severity': 'warning',
-                'message': f'Laser {laserName}: {value} mW exceeds {thresholdMw} mW threshold',
+                'message': (
+                    f'Laser {laserName}: {value} mW exceeds {thresholdMw} mW threshold'
+                ),
                 'details': {
                     'laserName': laserName,
                     'value': value,
                     'units': units or 'mW',
-                    'threshold': thresholdMw
-                }
+                    'threshold': thresholdMw,
+                },
             })
-        
         return hazards
-    
+
     # Helper methods (lifted from SetupModesController)
+
+    def _laserModuleSupportsModulation(self, module) -> bool:
+        """Return whether a laser row has usable frequency-modulation controls."""
+        if module is None:
+            return False
+
+        supports = getattr(module, 'supportsModulation', None)
+        if isinstance(supports, bool):
+            return supports
+
+        # Compatibility/defensive fallback for older widgets and lightweight
+        # test doubles: require the actual controls used by persistence.
+        return all(
+            hasattr(module, attr)
+            for attr in (
+                'modulationEnable',
+                'modulationFrequencyEdit',
+                'modulationDutyCycleEdit',
+            )
+        )
+
+    def _laserModuleModulationEnabled(self, module) -> bool:
+        getter = getattr(module, 'isModulationEnabled', None)
+        if callable(getter):
+            return bool(getter())
+        return bool(module.modulationEnable.isChecked())
     
     def _savedLaserItemsInDisplayOrder(self, lasers, state):
         """Order saved laser entries by saved order, current order, then keys."""

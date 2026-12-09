@@ -111,3 +111,26 @@ def test_the_manager_reads_the_position_at_start_up_without_waiting():
     constructor = inspect.getsource(StandaRotatorManager.__init__)
     assert 'self.get_pos(wait=False)' in constructor           # start-up
     assert 'self.get_pos()' not in constructor
+
+
+def test_verified_read_refuses_timeout_or_unknown_motion(motor):
+    moving = motor(_Ximc(movingFor=None))
+    with pytest.raises(TimeoutError):
+        moving.get_pos(timeout_s=0)
+    assert moving.get_pos_if_idle() is None
+    unreadable = motor(_Ximc(statusOk=False))
+    assert unreadable.get_pos_if_idle() is None
+    assert motor(_Ximc(movingFor=0)).get_pos_if_idle() == pytest.approx(180.0)
+
+
+def test_continuous_stop_requires_confirmation_before_releasing_hold(motor):
+    ximc = _Ximc(movingFor=None)
+    ximc.lib.command_sstp = lambda _device: 0
+    m = motor(ximc)
+    m.STOP_TIMEOUT_S = 0
+    with pytest.raises(TimeoutError):
+        m.stop_cont_rot()
+    assert ximc.blockingWaits == 0
+    stopped = _Ximc(movingFor=0)
+    stopped.lib.command_sstp = lambda _device: 0
+    motor(stopped).stop_cont_rot()
