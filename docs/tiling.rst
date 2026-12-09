@@ -230,8 +230,12 @@ Correcting uneven illumination
 ==============================
 
 ``Correct vignetting`` in the offline reconstructor estimates the illumination
-profile from the run itself and divides it out of every tile. It is off by
-default and costs one extra read pass.
+profile from the run itself and divides it out of every tile. It is on by
+default (in the reconstructor's *Advanced* tab) and costs one extra read pass;
+when the run cannot support an estimate it is skipped, never an error, and
+the result's provenance says so (``corrections: {shading: "skipped: <reason>"}``,
+or ``"applied"``). Parameter sets recorded before it was on by default keep it
+off when replayed.
 
 It works because shading is fixed to the *detector* — whatever the stage does,
 the same corner is dim in every tile — while the sample is not: the spiral
@@ -409,7 +413,13 @@ be undone offline, because the correlation windows are cropped from those very
 positions. Untick **Start from stage positions** to reassemble exactly the
 layout that was saved.
 
-Options:
+The parameters are on two tabs. **Basic** picks the output: the detector
+(*Output source*), the channel, *Project volumes to 2D* and, for a timelapse,
+how the tiles are aligned across time. **Advanced** holds every correction --
+all on by default -- and the resolution:
+
+``Start from stage positions``
+    As above.
 
 ``Refine alignment``
     Correlate every overlapping pair and solve the layout globally, as above.
@@ -420,12 +430,78 @@ Options:
     Average overlapping pixels. Unchecked, later tiles overwrite earlier ones,
     which leaves visible seams but no ghosting.
 
+``Correct vignetting``
+    Divide out the illumination profile estimated from the run; see
+    `Correcting uneven illumination`_.
+
 ``Max shift (px)``
     Reject corrections larger than this, which are usually false matches on
-    repeating structure. ``auto`` derives a limit from the tile size.
+    repeating structure. ``auto`` derives a limit from the tile size. Always in
+    pixels of the recorded tiles, whatever the downsampling.
+
+``Downsample before alignment``
+    *Auto* (the default), *Off* or a factor (2, 3, 4, 6, 8, 16; ``downsample``
+    0, 1 or the factor in a workflow). Every tile is reduced first and the
+    alignment and assembly run on the reduced tiles, which for a run of large
+    tiles is several times faster and needs about ``1/f²`` of the memory, at
+    some cost in precision (placement is good to about one *reduced* pixel).
+    The mosaic's pixel size is ``f`` times the camera's, so physical
+    coordinates stay right. See `Downsampling before alignment`_.
+
+On the Basic tab:
 
 ``Project volumes to 2D``
     Maximum-project a volumetric mosaic instead of keeping every plane.
+
+
+Downsampling before alignment
+-----------------------------
+
+**How a tile is reduced.** A Gaussian anti-alias filter (sigma ``(f-1)/2``
+pixels, scikit-image's default) and then bicubic interpolation (Keys, as in
+most image resamplers) at the centre of each ``f × f`` block -- plain bicubic
+decimation would alias. Both are folded into one separable kernel, so only the
+output pixels are computed. Only Y and X
+are reduced; channels, Z planes and timepoints are kept. A remainder narrower
+than a block is dropped, so every tile of one shape gets the same reduced
+shape. Integer data keeps its dtype (rounded, and clipped to its range, since a
+cubic can overshoot); each tile is read, reduced and released one at a time,
+so only one full-resolution tile is in memory.
+
+**What is rescaled.** Reduced pixel ``i`` is centred on recorded pixel
+``f·i + (f−1)/2``. Under that convention the stage positions convert to reduced
+pixels through the ``f``-times pixel size, saved positions are divided by ``f``,
+a detector's transform to the alignment grid is expressed between the reduced
+grids, ``Max shift`` and ``Max drift`` are divided by ``f``, and the overlap,
+correlation windows and smoothing widths -- all derived from the tile size --
+follow on their own. Shifts, positions and drift in the result are in its own
+(reduced) pixels.
+
+**Order of the corrections.** The channel selection and Z projection come
+first, then the reduction, so nothing is filtered that is about to be dropped
+and a projection is of the recorded planes. Stage positions, refinement and
+blending all run on the reduced tiles. The vignetting profile is estimated
+from the reduced tiles and divided out of them: it is far smoother than one
+reduced pixel (its width is 15 % of the tile), so estimating it before or
+after the reduction gives the same profile at a fraction of the cost.
+
+**Auto** keeps full resolution unless the mosaic's longest side would exceed
+8192 px or its float32 canvas (every channel, plane and timepoint) 2 GiB, and
+then picks the smallest integer factor that fits -- but never one that leaves
+the tiles' nominal overlap narrower than 32 reduced pixels when refining, so
+there is still something to correlate (16 is the least that is correlated at
+all). The rule reads only the manifest, not the machine's free memory, so a
+replay picks the same factor. The panel shows the factor and the resulting
+pixel size once a run is open; an explicit factor that leaves the overlap too
+narrow is flagged there and in the log.
+
+**What is recorded.** The result carries ``downsample`` in its provenance
+summary (saved in the file's description) and ``tiling_downsample`` in its
+metadata: the requested value (``"auto"`` or the factor), the factor used,
+whether Auto chose it and why, the rule, the method, the recorded and the
+resulting pixel size and the pixel-centre offset ``(f−1)/2``. The mosaic's name
+says ``(1/f resolution)``. Parameter sets recorded before the option existed
+replay at full resolution.
 
 
 A timelapse of tilings

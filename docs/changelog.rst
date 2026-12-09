@@ -9,6 +9,7 @@ The first release candidate, ``v0.4.0rc1``, was published on 2026-10-29 and was 
 
 **Changes**
 
+- **Tiling mosaic: an Advanced tab, corrections on by default, and downsampling before alignment.** The reconstructor's corrections (stage positions, refinement, mean overlaps, vignetting, max shift) moved to an *Advanced* tab and are all on by default -- *Correct vignetting* was off; it is skipped with the reason in the provenance when a run cannot support it. *Downsample before alignment* (Auto, off, or 2-16×) reduces every tile first (anti-aliased bicubic) and aligns and assembles the reduced tiles, with the pixel size scaled to match; Auto does so only for mosaics larger than 8192 px or 2 GiB. The factor is recorded with the result; parameter sets recorded earlier replay with vignetting off and at full resolution. See :doc:`tiling`.
 - **ImProcess: finishing a processor or workflow run can no longer freeze the window for good.** The run's thread was let go as soon as it reported finishing, while it could still be tidying its worker away, and the window could wait on it forever.
 - **Time Tagger: a stop or scan start can no longer freeze the window for good.** When a stopped FLIM worker was just ending as the next stop or start tidied it away, the window could wait on it forever.
 - An arrow’s visible shaft ends at the base of its head in the viewer, with the tip at the drawn endpoint.
