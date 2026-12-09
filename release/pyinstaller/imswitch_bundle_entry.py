@@ -61,6 +61,15 @@ if sys.stdout is None or sys.stderr is None:
 os.environ['IMSWITCH_IS_BUNDLE'] = '1'
 
 import imswitch  # noqa: E402  (must follow the env var)
+
+# Before the application is imported, so that packages a user installed into
+# ImSwitchConfig/python_packages are on the path before any module, device
+# plugin or script is loaded -- for all three applications, which all start
+# here.  Appended: bundled modules always win.  Never raises.
+from imswitch.imcommon.model.userpackages import addUserPackagesFolder  # noqa: E402
+
+_USER_PACKAGES = addUserPackagesFolder()
+
 import imswitch.__main__  # noqa: E402
 from imswitch.imcommon.model import launchmodes, modulesconfigtools  # noqa: E402
 
@@ -332,6 +341,17 @@ def _selftest(expected_mode=None):
         return (f'nidaqmx {nidaqmx.__version__}, pyvisa {pyvisa.__version__} with @py, '
                 f'pylablib {pylablib.__version__}, microscope, numba {numba.__version__}')
 
+    def _user_packages():
+        # The hook ran at import of this script.  Absent on a build machine:
+        # that is fine, and what is reported.  A bundle that left out `site`
+        # would add the folder without processing .pth files; catch that.
+        import site  # noqa: F401
+
+        report = _USER_PACKAGES
+        if report.added:
+            return f'{report.folder}: {len(report.packages)} package(s)'
+        return f'{report.folder}: not added, {report.reason}'
+
     def _launch_mode():
         mode = _launchModeOf(sys.argv)
         if expected_mode is not None and mode != expected_mode:
@@ -406,6 +426,7 @@ def _selftest(expected_mode=None):
     check('module packages', _module_packages)
     check('scipy.sparse.linalg', _scipy)
     check('hardware packages', _hardware_packages)
+    check('user packages folder', _user_packages)
     check('launch mode', _launch_mode)
     check('ImProcess application', _improcess_application)
     check('Config Studio application', _config_studio)

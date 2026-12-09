@@ -310,6 +310,14 @@ def getCalibrationsDir():
     return os.path.join(_baseUserFilesDir, 'calibrations')
 
 
+def getUserPackagesDir():
+    """ The folder a standalone bundle adds to its import path at start-up, for
+    Python packages the bundle does not contain
+    (:mod:`imswitch.imcommon.model.userpackages`). Never created by ImSwitch:
+    the user makes it with ``pip install --target``. """
+    return os.path.join(_baseUserFilesDir, 'python_packages')
+
+
 # Copyright (C) 2020-2021 ImSwitch developers
 # This file is part of ImSwitch.
 #
