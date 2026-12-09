@@ -157,6 +157,35 @@ class TISCameraIC4Manager(DetectorManager):
     """
 
     _TRIGGER_MODES = ('Off', 'Hardware')
+    _DEFAULT_KEYS = (
+        'exposure_us', 'gain', 'trigger_mode', 'trigger_source',
+        'trigger_activation',
+    )
+
+    def _readDefaults(self, props, name):
+        """The ``defaults`` property, checked: a dict whose keys are known.
+
+        A value that is not an object (the config editor once saved
+        ``{exposure: 25000}`` as text) would die later in ``defaults.get``
+        with an error that names neither the detector nor the field.
+        """
+        defaults = props.get('defaults', {})
+        if defaults is None:
+            return {}
+        if not isinstance(defaults, dict):
+            raise ValueError(
+                f"Detector '{name}': managerProperties.defaults must be an "
+                f"object such as {{\"exposure_us\": 25000, \"gain\": 0}}, "
+                f"not {type(defaults).__name__} {defaults!r}."
+            )
+        unknown = sorted(set(defaults) - set(self._DEFAULT_KEYS))
+        if unknown:
+            self.__logger.warning(
+                f"Detector '{name}': ignoring unknown key(s) in "
+                f"managerProperties.defaults: {', '.join(map(str, unknown))}. "
+                f"Known keys: {', '.join(self._DEFAULT_KEYS)}."
+            )
+        return defaults
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
@@ -169,7 +198,7 @@ class TISCameraIC4Manager(DetectorManager):
         self._cameraSerial = serial
         self._maxQueued = int(props.get('maxQueuedFrames', 256))
         self._pixelFormat = props.get('pixelFormat', None)
-        defaults = props.get('defaults', {})
+        defaults = self._readDefaults(props, name)
 
         self._detectorLifecycle = None
         # True while a reconnect swaps the backend; frame polls then answer

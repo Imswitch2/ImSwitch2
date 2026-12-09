@@ -352,3 +352,24 @@ def test_finalize_disposes_camera():
 
     assert camera.is_streaming is False
     assert mgr._camera is None
+
+
+def test_defaults_that_is_not_an_object_fails_clearly():
+    """The config editor once saved ``{exposure: 25000}`` as text."""
+    with pytest.raises(ValueError) as excinfo:
+        _makeManager(defaults='{exposure: 25000}')
+    message = str(excinfo.value)
+    assert "'TISCam'" in message and 'managerProperties.defaults' in message
+    assert '"exposure_us"' in message and '{exposure: 25000}' in message
+
+
+def test_unknown_defaults_keys_warn_once_and_are_ignored(caplog):
+    with caplog.at_level('WARNING'):
+        mgr = _makeManager(defaults={'exposure': 25000, 'exposure_us': 7000})
+    try:
+        warnings = [r.getMessage() for r in caplog.records if 'unknown key' in r.getMessage()]
+        assert len(warnings) == 1
+        assert 'exposure' in warnings[0] and 'exposure_us' in warnings[0] and 'trigger_mode' in warnings[0]
+        assert mgr.parameters['Exposure'].value == 7000
+    finally:
+        mgr.finalize()
