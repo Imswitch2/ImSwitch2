@@ -66,7 +66,7 @@ def _bind(fake, cls, *names):
 
 def _entry(ds, **_kwargs):
     return {"id": ds.id, "label": ds.label, "search": ds.label, "state": "raw",
-            "dimension": "XY", "info": "2D", "status": "No result", "timestamp": 1}
+            "acquisition_type": "XY", "info": "2D", "status": "No result", "timestamp": 1}
 
 
 def _projection_controller(root, widget):

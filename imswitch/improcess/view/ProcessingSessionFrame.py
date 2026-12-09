@@ -1055,7 +1055,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
         self.dimensionFilterCombo = QtWidgets.QComboBox()
         self.dimensionFilterCombo.addItem("All", "all")
-        self.dimensionFilterCombo.setToolTip("Filter by acquisition dimensions")
+        self.dimensionFilterCombo.setToolTip("Filter by acquisition type")
         self.dimensionFilterCombo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
@@ -2164,6 +2164,9 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
     @staticmethod
     def _dimension_sort_key(tag: str):
+        special = {"tiling": 100, "tiling-timelapse": 101, "other": 102}
+        if tag in special:
+            return (special[tag], 0, tag)
         tag = str(tag or "").upper()
         timed = tag.endswith("T")
         spatial = tag[:-1] if timed else tag
@@ -2177,13 +2180,13 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     def _refreshDimensionFilter(self) -> None:
         current = str(self.dimensionFilterCombo.currentData() or "all")
         dimension_labels = {
-            str(entry.get("dimension") or ""): str(
-                entry.get("dimension_label") or entry.get("dimension") or ""
+            str(entry.get("acquisition_type") or ""): str(
+                entry.get("acquisition_type_label") or entry.get("acquisition_type") or ""
             )
             for entry in self._datasetEntries
-            if str(entry.get("dimension") or "")
+            if str(entry.get("acquisition_type") or "")
         }
-        # Do not silently relax the user's dimension filter when navigating
+        # Do not silently relax the user's acquisition type filter when navigating
         # into a folder which currently has no acquisitions of that type.
         if current != "all" and current not in dimension_labels:
             dimension_labels[current] = self.dimensionFilterCombo.currentText() or current
@@ -2217,7 +2220,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         entries = [
             dict(entry) for entry in self._datasetEntries
             if (not query or query in str(entry.get("search", "")).casefold())
-            and (dimension == "all" or str(entry.get("dimension") or "") == dimension)
+            and (dimension == "all" or str(entry.get("acquisition_type") or "") == dimension)
             and (not favorites_only or bool(entry.get("favorite", False)))
             and self._dataset_state_visible(entry.get("state", "raw"), show_mode)
         ]
@@ -2345,11 +2348,18 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         replaced = False
         for index, existing in enumerate(self._datasetEntries):
             if str(existing.get("id") or "") == dataset_id:
+                type_changed = existing.get("acquisition_type") != entry.get("acquisition_type")
                 self._datasetEntries[index] = entry
                 replaced = True
                 break
         if not replaced:
             self._datasetEntries.append(entry)
+            self._refreshDimensionFilter()
+            self._applyDatasetView(preserve_scroll=True)
+            return
+
+        # A provisional acquisition may gain a type when its metadata arrives.
+        if type_changed:
             self._refreshDimensionFilter()
             self._applyDatasetView(preserve_scroll=True)
             return

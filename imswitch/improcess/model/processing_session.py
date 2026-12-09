@@ -248,7 +248,7 @@ class SessionDataset:
 
     @property
     def dimension_tag(self) -> str:
-        """Canonical acquisition tag used by the Session filter.
+        """Canonical dimensional tag for the acquisition.
 
         The persisted ``scan_label`` remains purely spatial.  A temporal ``T``
         suffix is added only when the acquisition actually contains more than
@@ -267,6 +267,28 @@ class SessionDataset:
     def dimension_filter_label(self) -> str:
         """Human-facing filter text while preserving ``dimension_tag`` as data."""
         return _dimension_filter_label(self.dimension_tag)
+
+    @property
+    def acquisition_filter_tag(self) -> str:
+        """Classify a catalog entry without opening its acquisition sources."""
+        if self.kind in FOLDER_KINDS:
+            return self.kind
+        tag = self.dimension_tag
+        spatial_tags = {"X", "Y", "Z", "XY", "XZ", "YZ", "XYZ"}
+        if tag in spatial_tags or tag == "T" or (
+            tag.endswith("T") and tag[:-1] in spatial_tags
+        ):
+            return tag
+        return "other"
+
+    @property
+    def acquisition_filter_label(self) -> str:
+        tag = self.acquisition_filter_tag
+        return {
+            "tiling": "Tiling",
+            "tiling-timelapse": "Tiled timelapse",
+            "other": "Other",
+        }.get(tag, _dimension_filter_label(tag))
 
     def matches_source(self, path: str | None, dataset: str | None = None) -> bool:
         if not path:

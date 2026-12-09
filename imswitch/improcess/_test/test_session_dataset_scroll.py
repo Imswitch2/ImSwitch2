@@ -21,8 +21,8 @@ def _entries(count=50):
             "status": "— No result",
             "state": "raw",
             "info": "XY",
-            "dimension": "XY",
-            "dimension_label": "XY",
+            "acquisition_type": "XY",
+            "acquisition_type_label": "XY",
         }
         for index in range(count)
     ]

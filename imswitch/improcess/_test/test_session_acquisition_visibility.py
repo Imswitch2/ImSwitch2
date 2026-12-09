@@ -214,6 +214,8 @@ def _render_fake(progress, *, queue_state=None, queue_progress=None, recon_entri
         dimension_tag="XYT",
         spatial_display_label="2D",
         dimension_filter_label="XYT",
+        acquisition_filter_tag="XYT",
+        acquisition_filter_label="XYT (2D)",
         decoded_bytes=None,
         timepoint_origin=4,
         favorite=False,
@@ -254,6 +256,8 @@ def test_running_reconstruction_has_priority_over_acquisition_status():
     entry = _render_fake(progress, queue_state="running",
                           queue_progress={"status": "Timepoint 2/5"})
 
+    assert entry["acquisition_type"] == "XYT"
+    assert entry["acquisition_type_label"] == "XYT (2D)"
     assert entry["status"] == "▶ Processing… 2/5"
     assert entry["state"] == "processing"
     assert "T=2/5" in entry["info"]
