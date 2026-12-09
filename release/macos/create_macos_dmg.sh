@@ -102,7 +102,10 @@ echo ">>> Building wheel"
 # belt and braces for whatever else may be sitting in there.
 rm -rf "$REPO_ROOT/build/lib" "$REPO_ROOT"/build/bdist.*
 python -m build --outdir "$BUILD_ROOT/wheel" "$REPO_ROOT"
-python -m pip install "$BUILD_ROOT/wheel/"*.whl
+# With the `hardware` extra (NI-DAQ, pylablib, pyVISA, python-microscope):
+# setup.cfg says what it holds, imswitch.spec collects what is installed.
+WHEEL="$(ls "$BUILD_ROOT/wheel/"*.whl)"
+python -m pip install "${WHEEL}[hardware]"
 
 # ---------------------------------------------------------------------------
 # Step 2: freeze.

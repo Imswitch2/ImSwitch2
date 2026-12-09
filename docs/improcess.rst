@@ -177,6 +177,20 @@ active result is displayed:
 * *Channels...* — show display-layer channel controls with per-layer
   visibility and LUT settings.
 * *Reset view* — restore the reconstruction viewer camera.
+* *Gallery* — show the slice on screen and the next ones beside it: 2 (2×1),
+  3 (3×1), 4 (2×2), 6 (3×2), 8 (4×2), 12 (4×3), 16 (4×4) or 25 (5×5) tiles,
+  left to right and top to bottom, each with its plane number. Tile 1, framed
+  in green, is always the slice on screen: moving the slider (or the Sorter
+  going to the next plane) moves the whole gallery by one, and past the end
+  of the stack the tiles stay empty. The gallery runs along the axis last
+  moved and shows the active image layer, with its contrast, LUT and gamma,
+  in place of the image layers (several channels: the active one only). Tile
+  1 is exactly where the image is, so the cursor coordinates, ROIs,
+  annotations and other overlays are right on it and only on it. Only the
+  shown planes are read, so a large lazy stack stays lazy; nothing about the
+  result changes. *Off* restores the single slice and the camera. It replaces
+  napari's grid button (which puts layers, not slices, side by side) and is
+  not available with separate image windows or in a 3-D or transposed view.
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
@@ -1935,6 +1949,59 @@ draw it exactly:
 - arrowheads and scale-bar labels are drawn on the locked *Annotation
   details* layer and scale with the zoom;
 - napari's own scale bar and the placed or exported scale bars are separate.
+
+.. _improcess-sorter:
+
+Sorter panel
+============
+
+*Tools → Exploration → Sorter* goes through items one at a time and files each
+under a category with one key press, for a quick clean-up or split.
+
+- **Sort: Data objects** shows the results of the list one after another.
+  **Sort: Current stack** steps through the planes of the result on screen
+  along a stack axis (the first one that is not Y/X; the *Axis* box picks
+  another when there are several).
+- **Categories** (2 to 9). Two are *Remove* (Left arrow or 1) and *Keep*
+  (Right arrow or 2); more are *Category 1..N* on the keys 1..N, with Left
+  and Right for the first and last. The names can be edited before Start.
+- **Start** shows the first item. Each key (or category button) records the
+  decision and shows the next item; **Back** (Backspace) steps back one so
+  its decision can be changed. The panel shows the progress (``12 / 80``) and
+  how many items each category has.
+- After the last item the pass stops at *All sorted*: the category keys do
+  nothing more, **Back** (Backspace) still changes the last decision, and
+  **Apply** (or Enter) carries the decisions out. Apply works at any time
+  before that too; **Cancel** forgets every decision. Nothing changes before
+  Apply. Items not yet sorted go to no category, and the line under the panel
+  says how many.
+
+What Apply does:
+
+- *Data objects*, with **First category removes** (on by default for two
+  categories): the first category's results leave the list, after one
+  confirmation for all of them, exactly as *Remove current* takes them out.
+  Files on disk are never touched. The results of the other categories (all
+  of them when the option is off) get their category after their name in the
+  list (``cells.0 [Category 2]``) and in their metadata (``sort_category``).
+- *Current stack*: every category that received planes becomes a new result,
+  ``<source> – <category>``, holding those planes in their original order,
+  with the axis labels, the calibration and the pixel grid of the source.
+  With **First category removes** its planes go to no substack (two
+  categories: only *Keep* is made). The source stays as it was. A lazily
+  loaded stack is read only where it is shown, and on Apply only the planes
+  that go into a substack are read.
+
+With the toolbar's *Gallery* on, the next planes are shown beside the one
+being sorted, which is always the first tile; a decision applies to that one
+only.
+
+The keys belong to the panel only while a pass runs, and only when the panel,
+the reconstruction viewer (docked or floated) or, with separate image windows,
+a window showing the data being sorted has the keyboard focus: then they sort
+and never also move a slider. Keys typed into a text field, a spin box or a
+combo box, in a dialog, or in any other panel or window do what they always
+do, as do all keys before Start and after the pass. A held key sorts one item.
 
 .. _improcess-python-step:
 

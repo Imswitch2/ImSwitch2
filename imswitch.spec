@@ -13,8 +13,9 @@ editable install breaks the bundle's distribution metadata):
     pyinstaller imswitch.spec --noconfirm
 
 See ``docs/packaging.rst`` for the full procedure and for what a bundle can and
-cannot do (a frozen app has no site-packages, so pip-installed device plugins
-and arbitrary imports in user scripts are not available).
+cannot do (a frozen app has no site-packages: pip-installed device plugins and
+arbitrary imports in user scripts are available only through the folder
+ImSwitchConfig/python_packages, which the bundle appends to its import path).
 
 The installed artifacts are named ``ImSwitch2``, not ``ImSwitch``, so they can
 sit beside a bundle of the upstream project without fighting it over the
@@ -183,10 +184,57 @@ except Exception as exc:  # pragma: no cover - build-time only
     print(f'[imswitch.spec] could not enumerate vispy backends: {exc}')
 
 hiddenimports += collect_submodules('pyqtgraph.console')
+
+# ---------------------------------------------------------------------------
+# The `hardware` extra
+# ---------------------------------------------------------------------------
+# The build scripts install the wheel with its `hardware` extra (setup.cfg:
+# nidaqmx, pylablib, pyvisa, pyvisa-py, microscope).  Everything here goes
+# through _optional, so a build environment without the extra still builds --
+# a bundle without hardware support, as before.  Vendor drivers (NI-DAQmx,
+# NI-VISA, Thorlabs Kinesis/FTDI, DCAM, ...) are NOT bundled: every package
+# below loads its native library at first use, not at import.
+#
+# Metadata: these read their own version through importlib.metadata at import.
+# For nidaqmx and nitypes (which nidaqmx.task imports) that call has no
+# fallback, so without the .dist-info `import nidaqmx` raises
+# PackageNotFoundError -- and NidaqManager would report NI-DAQ as missing.
+# pyvisa, pyvisa-py and pylablib fall back to "unknown"/None.
+for package in ('nidaqmx', 'nitypes', 'pyvisa', 'PyVISA-py', 'pylablib', 'microscope'):
+    datas += _optional(copy_metadata, package)
+
+# pyvisa loads a backend by name, import_module('pyvisa_' + backend), so the
+# pure-Python '@py' backend is invisible to static analysis.  Its sessions
+# (serial, tcpip, usb, gpib) are imported in try blocks and need no help.
+hiddenimports += _optional(collect_submodules, 'pyvisa_py',
+                           filter=lambda name: '.testsuite' not in name)
+# PyMicroscopeLaserManager imports 'microscope.lights.<driver>' by name from
+# the setup file; take every driver module (pure Python, small) so any of
+# them works.  Not the test suite, and not microscope.gui, which wants PySide2.
+hiddenimports += _optional(collect_submodules, 'microscope',
+                           filter=lambda name: not name.startswith(
+                               ('microscope.testsuite', 'microscope.gui')))
+# imswitch imports pylablib.devices.Thorlabs (Kinesis, Elliptec, MFF) inside
+# functions, which static analysis follows; the rest of pylablib's device
+# modules are collected so scripts can use them too (a few MB of Python and
+# nine small extension modules).  Not pylablib.legacy, the pre-1.0 API.
+# pylablib.devices.Thorlabs imports numba at module level (through its camera
+# colour utilities), so numba and llvmlite come along -- their hooks in
+# pyinstaller-hooks-contrib collect llvmlite's shared library.
+hiddenimports += _optional(collect_submodules, 'pylablib',
+                           filter=lambda name: not name.startswith('pylablib.legacy'))
+# nidaqmx picks its interpreter (the C library or gRPC) inside a function;
+# both are visible statically.  Skip the gRPC side: grpcio is not installed
+# (it is nidaqmx's own `grpc` extra) and its stubs would only add warnings.
+hiddenimports += _optional(collect_submodules, 'nidaqmx',
+                           filter=lambda name: '_grpc' not in name and '._stubs' not in name)
 hiddenimports += [
     'matplotlib.backends.backend_qt5agg',
     'PyQt5.Qsci',          # imscripting's editor; imported through qtpy
     'Pyro5.serializers',   # picked by name from the Pyro5 config
+    # imcommon/model/userpackages adds ImSwitchConfig/python_packages with
+    # site.addsitedir, for its .pth handling; it imports `site` lazily.
+    'site',
 ]
 
 # ---------------------------------------------------------------------------

@@ -133,6 +133,35 @@ def is_dark_mode() -> bool:
 
 
 
+_JSON_FORMS = {
+    "object": '{"key": value}',
+    "array": "[value, value]",
+}
+
+
+def _json_text_problem(text: str, expects: str, label: str) -> str:
+    """What is wrong with the text of a free-form JSON field, ``""`` if nothing."""
+    txt = text.strip()
+    if not txt or txt.lower() == "null":
+        return ""
+    form = _JSON_FORMS.get(expects, '{"key": value}, [1, 2], "text", 5 or null')
+    try:
+        value = json.loads(txt)
+    except json.JSONDecodeError as exc:
+        return (f"{label}: not valid JSON ({exc.msg}). Expected form: {form} "
+                f"-- keys and text in double quotes.")
+    kinds = {"object": dict, "array": list}
+    if expects in kinds and not isinstance(value, kinds[expects]):
+        return f"{label}: must be {'an object' if expects == 'object' else 'an array'}, written {form}."
+    return ""
+
+
+def field_errors(field_widgets) -> list:
+    """The problems of the edited free-form JSON fields among ``field_widgets``."""
+    return [e for e in (fw.validation_error() for fw in field_widgets.values()
+                        if hasattr(fw, "validation_error")) if e]
+
+
 def _json_to_display(value, field_type: str) -> str:
     """Convert a JSON value to a display string for a text/select widget."""
     if _coercion_module is not None:
@@ -792,6 +821,26 @@ class FieldWidget(QWidget):
             w.sig_edited.connect(touch)
         elif isinstance(w, QLineEdit):
             w.textEdited.connect(touch)
+            if self._def.get("type") == "json":
+                w.textEdited.connect(lambda *_: self.validation_error())
+
+    def validation_error(self) -> str:
+        """Why a free-form JSON field cannot be saved as typed; ``""`` if it can.
+
+        Text that is not JSON used to be handed back as a string, so an
+        object property typed ``{exposure: 25000}`` was saved as that text
+        and failed at startup. Empty and ``null`` mean "unset". A field the
+        schema says holds an object (or an array) refuses any other JSON
+        value as well. The field is outlined red and says why in its tool tip.
+        Only an edited field is checked: what the file held is not nagged.
+        """
+        if self._def.get("type") != "json" or not self._touched:
+            return ""
+        error = _json_text_problem(self._w.text(), self._def.get("expects", ""),
+                                   self._def.get("label", self._def.get("key", "")))
+        self._w.setStyleSheet("border: 1px solid #C00000;" if error else "")
+        self._w.setToolTip(error)
+        return error
 
     def is_touched(self) -> bool:
         """Whether the operator interacted with this field since it was built."""
@@ -1299,6 +1348,10 @@ class SectionEditorDialog(_CustomRowsMixin, QDialog):
             self._beta_timing_notice.hide()
 
     def _try_apply(self):
+        problems = field_errors(self._field_widgets)
+        if problems:
+            self._err_lbl.setText("\n".join(problems))
+            return
         fields = {key: fw for (section, key), fw in self._field_widgets.items()
                   if section == "field"}
         out, missing = _collect_section_result(
@@ -1358,6 +1411,10 @@ class SectionEditorDialog(_CustomRowsMixin, QDialog):
             self._err_lbl.setText(
                 "Missing required: " + ", ".join(missing)
             )
+            return
+        problems = field_errors(self._field_widgets)
+        if problems:
+            self._err_lbl.setText("\n".join(problems))
             return
         if self._validator is not None:
             errors = list(self._validator(copy.deepcopy(out)) or [])

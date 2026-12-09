@@ -116,6 +116,13 @@ camera still bound only to the legacy IC3 driver will not appear in
 }
 ```
 
+In the Config Studio the `defaults` members (`exposure_us`, `gain`,
+`trigger_mode`, `trigger_source`, `trigger_activation`) are fields of a
+**Defaults** tab; write them into the file as the JSON object shown above,
+keys in double quotes (`{"exposure_us": 25000}`, not `{exposure: 25000}`).
+`defaults` must be an object, and keys the manager does not know are ignored
+with a warning.
+
 `cameraSerial` identifies the camera by serial rather than by a positional list
 index (as the legacy `cameraListIndex` did), because an index silently rebinds to
 a different camera when USB enumeration order changes. `null` opens the first

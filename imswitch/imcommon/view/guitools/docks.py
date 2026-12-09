@@ -29,7 +29,7 @@ _PANEL_SYMBOLS = {
     'TriggerScope Raster Scan': 'panels/raster', 'TriggerScope pLS-RESOLFT': 'split-pattern',
     'TriggerScope Galvo Detection': 'panels/galvo', 'TriggerScope pLS-RESOLFT Multicolor': 'channels',
     'TriggerScope Scan': 'panels/trigger', 'TriggerScope LS-XY-RESOLFT': 'quad-pattern',
-    'Annotations': 'annotations', 'Graph': 'improcess/graph', 'Profile': 'improcess/profile', 'Metadata': 'metadata',
+    'Annotations': 'annotations', 'Sorter': 'sort', 'Graph': 'improcess/graph', 'Profile': 'improcess/profile', 'Metadata': 'metadata',
     'Results': 'improcess/results-table', 'ROI manager': 'improcess/roi-manager',
     'ROI stats': 'improcess/roi-stats', 'PSF resolution': 'panels/psf', 'PSF Bead Selection': 'beads',
     'Projection': 'improcess/projection', 'Segmentation': 'improcess/segmentation',
