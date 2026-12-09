@@ -164,7 +164,12 @@ def test_a_stop_that_never_returns_fails_the_run_late_with_the_lines_already_at_
     monkeypatch.setattr(nidaq_module, '_TEARDOWN_GIVE_UP_S', 2.0, raising=False)
     rig.driver.stall('PMT', 'stop', None)                     # until released
     rig.runAndListen()
-    qtbot.waitUntil(rig.linesAtRest, timeout=2000)             # at the slow mark
+    # At the slow mark the rest worker writes the digital lines, then the
+    # lasers' analog power, in that order: wait for both writes.
+    def atRest():
+        analog = rig.made.get('stopAnalogTask')
+        return rig.linesAtRest() and analog is not None and bool(analog.writes)
+    qtbot.waitUntil(atRest, timeout=2000)
     assert rig.ends == []                                      # the run still waits
     assert np.all(rig.made['stopAnalogTask'].writes[-1][1] == 0.0)   # STED power off
     qtbot.waitUntil(lambda: bool(rig.ends), timeout=4000)

@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# Build ImSwitch2.app and wrap it in a .dmg.
+# Build ImSwitch2.app and its two launcher apps, and wrap them in a .dmg.
+#
+# The disk image holds three applications and the Applications link:
+#   ImSwitch2.app                 everything (the ~400 MB bundle)
+#   ImSwitch2 ImProcess.app       launcher: ImSwitch2.app --modules improcess
+#   ImSwitch2 Config Studio.app   launcher: ImSwitch2.app --config-studio
+# See make_launcher_app.sh for why launchers rather than three app copies.
 #
 #   bash release/macos/create_macos_dmg.sh
 #
 # Requirements:
-#   * macOS 11+.  The build is not universal: it produces a bundle for the
+#   * macOS 14+.  The build is not universal: it produces a bundle for the
 #     architecture of the machine that builds it.
-#   * Python 3.10+.  Set PYTHON=/path/to/python3.x to choose which one; the
-#     default `python3` may well be older or newer than the project targets.
+#   * Python 3.12, the version the release bundles are built with (3.11 at
+#     the least: SciPy >= 1.16, which current macOS needs, has no wheels for
+#     3.10).  Set PYTHON=/path/to/python3.12 to choose it; the default is
+#     python3.12 when there is one, python3 otherwise.
 #   * Nothing else.  `create-dmg` (brew install create-dmg) is used for a nicer
 #     window layout when present, and `hdiutil` from the base system otherwise.
 #
 # Knobs:
-#   PYTHON=...            interpreter to build the venv from (default python3)
+#   PYTHON=...            interpreter to build the venv from (default python3.12)
 #   IMSWITCH_SKIP_DMG=1   stop after the .app, skip imaging it
 #
 # The resulting .dmg is ad-hoc signed only, so Gatekeeper refuses it on first
@@ -30,7 +38,9 @@ STAGING_DIR="$BUILD_ROOT/staging"
 
 APP_NAME="ImSwitch2"
 APP_PATH="$DIST_DIR/$APP_NAME.app"
-PYTHON="${PYTHON:-python3}"
+if [ -z "${PYTHON:-}" ]; then
+    if command -v python3.12 >/dev/null 2>&1; then PYTHON=python3.12; else PYTHON=python3; fi
+fi
 
 # ---------------------------------------------------------------------------
 # Step 0: check everything up front.
@@ -47,8 +57,12 @@ if ! command -v "$PYTHON" >/dev/null 2>&1; then
 fi
 "$PYTHON" - <<'EOF' || exit 1
 import sys
-if sys.version_info < (3, 10):
-    sys.exit(f'ERROR: Python 3.10+ required, got {sys.version.split()[0]}. Set PYTHON=...')
+if sys.version_info < (3, 11):
+    sys.exit(f'ERROR: Python 3.11+ required (3.12 recommended), got '
+             f'{sys.version.split()[0]}: SciPy for 3.10 stops at 1.15, whose '
+             f'_spropack current macOS refuses to load. Set PYTHON=...')
+if sys.version_info[:2] != (3, 12):
+    print('WARNING: the release bundles are built with Python 3.12')
 print(f'>>> Building with Python {sys.version.split()[0]}')
 EOF
 
@@ -135,6 +149,18 @@ if [ -n "$H5PY_DYLIBS" ] && [ -d "$H5PY_DYLIBS" ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# Step 4b: launcher apps.
+# ---------------------------------------------------------------------------
+IMPROCESS_APP="$DIST_DIR/$APP_NAME ImProcess.app"
+CONFIG_STUDIO_APP="$DIST_DIR/$APP_NAME Config Studio.app"
+bash "$SCRIPT_DIR/make_launcher_app.sh" "$DIST_DIR" "$APP_NAME ImProcess" \
+    "$APP_NAME-ImProcess" io.github.imswitch2.improcess \
+    "$SCRIPT_DIR/$APP_NAME-ImProcess.icns" "$VERSION" -- --modules improcess
+bash "$SCRIPT_DIR/make_launcher_app.sh" "$DIST_DIR" "$APP_NAME Config Studio" \
+    "$APP_NAME-ConfigStudio" io.github.imswitch2.configstudio \
+    "$SCRIPT_DIR/$APP_NAME-ConfigStudio.icns" "$VERSION" -- --config-studio
+
+# ---------------------------------------------------------------------------
 # Step 5: re-sign.
 # ---------------------------------------------------------------------------
 # PyInstaller signs the bundle as it builds it; the two steps above invalidate
@@ -142,6 +168,8 @@ fi
 # loader refuses the binary -- so this has to happen after every mutation.
 echo ">>> Re-signing (ad-hoc)"
 codesign --force --deep --sign - "$APP_PATH"
+codesign --force --deep --sign - "$IMPROCESS_APP"
+codesign --force --deep --sign - "$CONFIG_STUDIO_APP"
 
 # ---------------------------------------------------------------------------
 # Step 6: self-test.
@@ -151,6 +179,16 @@ codesign --force --deep --sign - "$APP_PATH"
 # itself skipped when this runs without a display.
 echo ">>> Self-testing the bundle"
 "$APP_PATH/Contents/MacOS/$APP_NAME" --bundle-selftest
+# The launchers only start ImSwitch2.app; check that they find it beside them.
+for launcher in "$IMPROCESS_APP/Contents/MacOS/$APP_NAME-ImProcess" \
+                "$CONFIG_STUDIO_APP/Contents/MacOS/$APP_NAME-ConfigStudio"; do
+    command="$(IMSWITCH_LAUNCHER_DRY_RUN=1 "$launcher")"
+    echo "    $(basename "$launcher") would run: $command"
+    case "$command" in
+        *"open -n -a "*"$APP_NAME.app --args"*) ;;
+        *) echo "ERROR: $launcher does not find $APP_PATH beside it" >&2; exit 1 ;;
+    esac
+done
 
 if [ "${IMSWITCH_SKIP_DMG:-0}" = "1" ]; then
     echo
@@ -167,6 +205,7 @@ DMG_PATH="$BUILD_ROOT/$DMG_BASENAME.dmg"
 rm -rf "$STAGING_DIR" "$DMG_PATH"
 mkdir -p "$STAGING_DIR"
 cp -R "$APP_PATH" "$STAGING_DIR/$APP_NAME.app"
+cp -R "$IMPROCESS_APP" "$CONFIG_STUDIO_APP" "$STAGING_DIR/"
 
 if command -v create-dmg >/dev/null 2>&1; then
     # Nicer: a sized window with the app and an Applications drop target.
@@ -174,10 +213,12 @@ if command -v create-dmg >/dev/null 2>&1; then
         --volname "$APP_NAME $VERSION" \
         --volicon "$SCRIPT_DIR/$APP_NAME.icns" \
         --window-pos 200 120 \
-        --window-size 640 400 \
+        --window-size 720 460 \
         --icon-size 96 \
-        --icon "$APP_NAME.app" 160 190 \
-        --app-drop-link 480 190 \
+        --icon "$APP_NAME.app" 140 150 \
+        --icon "$APP_NAME ImProcess.app" 140 320 \
+        --icon "$APP_NAME Config Studio.app" 320 320 \
+        --app-drop-link 540 150 \
         --no-internet-enable \
         "$DMG_PATH" \
         "$STAGING_DIR"
@@ -201,10 +242,12 @@ deactivate
 echo
 echo "============================================="
 echo " Build complete"
-echo " App: $APP_PATH"
-echo " DMG: $DMG_PATH"
+echo " Apps: $APP_PATH"
+echo "       $IMPROCESS_APP"
+echo "       $CONFIG_STUDIO_APP"
+echo " DMG:  $DMG_PATH"
 echo
 echo " The DMG is ad-hoc signed, not notarised.  On first launch users must"
-echo " right-click $APP_NAME.app -> Open, or run:"
-echo "   xattr -dr com.apple.quarantine /Applications/$APP_NAME.app"
+echo " right-click each app -> Open, or run:"
+echo "   xattr -dr com.apple.quarantine /Applications/$APP_NAME*.app"
 echo "============================================="
