@@ -1,3 +1,4 @@
+import weakref
 from typing import Dict, List, Optional, Union, Any, Callable
 from qtpy import QtCore, QtWidgets, QtGui
 
@@ -83,6 +84,10 @@ class ShortcutManager:
         # Multi-module isolation: each module gates its manager on its tab
         # visibility so only the visible module's shortcut set is live.
         self._bindingsEnabled = True
+        # Window the bindings belong to (set by build/addOrUpdateAction), and
+        # whether the floating-window follow-up is connected yet.
+        self._mainWindow = None
+        self._followingFocus = False
 
     def setBindingsEnabled(self, enabled: bool) -> None:
         """Enable/disable every built binding (module tab shown/hidden).
@@ -291,6 +296,7 @@ class ShortcutManager:
             mainWindow: The main window for Application-scoped shortcuts
         """
         self.dispose()  # Clear any existing shortcuts
+        self._mainWindow = mainWindow
         
         for actionId, keySeq in self._effectiveBindings.items():
             action = self._catalog.get(actionId)
@@ -302,6 +308,8 @@ class ShortcutManager:
             for seq in sequences:
                 self._createQtObject(action, seq, shortcutsMenu, mainWindow)
                 
+        self._followFloatingWindows()
+        self._syncFloatingWindows()
         self.__logger.debug(f'Built {sum(len(objs) for objs in self._qtObjects.values())} Qt shortcuts')
         
     def _createQtObject(self, action: ShortcutAction, keySeq: str, 
@@ -326,6 +334,10 @@ class ShortcutManager:
         qtAction.setShortcut(keySeq)
         qtAction.setEnabled(self._bindingsEnabled)
         qtAction.triggered.connect(lambda checked=False, callback=action.callback: callback())
+        # Application/Window bindings are live in the module's window and in
+        # the floating windows its docks are torn out into (_syncFloatingWindows).
+        qtAction.setProperty('imswitchFloatingWindows',
+                             action.scope in (ShortcutScope.Application, ShortcutScope.Window))
         
         # Add to menu
         shortcutsMenu.addAction(qtAction)
@@ -334,6 +346,78 @@ class ShortcutManager:
         if action.actionId not in self._qtObjects:
             self._qtObjects[action.actionId] = []
         self._qtObjects[action.actionId].append(qtAction)
+
+    def _isOwnFloatingWindow(self, window) -> bool:
+        """Whether ``window`` is a floating dock window of this module.
+
+        Positive identification only: a pyqtgraph ``TempAreaWindow`` (a
+        parentless top-level that holds a dock area whose ``home`` lives in
+        this module's window) or a floating ``QDockWidget`` child of it.
+        Menus, popups, tooltips, dialogs and every other top-level widget are
+        never matched, so no QAction gets appended to them.
+        """
+        main = self._mainWindow
+        if main is None or window is None:
+            return False
+        try:
+            if isinstance(window, (QtWidgets.QMenu, QtWidgets.QMenuBar,
+                                   QtWidgets.QToolBar, QtWidgets.QDialog)):
+                return False
+            if window.windowType() not in (QtCore.Qt.Window, QtCore.Qt.Tool):
+                return False
+            mainTop = main.window()
+            if window is mainTop or not window.isWindow():
+                return False
+            if isinstance(window, QtWidgets.QDockWidget):
+                if not window.isFloating():
+                    return False
+                parent = window.parentWidget()
+                while parent is not None:
+                    if parent is main or parent is mainTop:
+                        return True
+                    parent = parent.parentWidget()
+                return False
+            home = getattr(getattr(window, 'dockarea', None), 'home', None)
+            return home is not None and home.window() is mainTop
+        except RuntimeError:
+            return False  # A Qt object was already deleted
+
+    def _syncFloatingWindows(self) -> None:
+        """Make the module's bindings live in its floating windows too.
+
+        A QAction fires for any window it has been added to, so adding the
+        window-scoped actions to a floating window keeps the usual Window
+        context (no firing from other modules' windows, Config Studio, or
+        behind a modal dialog) while the floating window has focus.
+        """
+        if self._mainWindow is None:
+            return
+        for window in QtWidgets.QApplication.topLevelWidgets():
+            if not self._isOwnFloatingWindow(window):
+                continue
+            try:
+                present = set(window.actions())
+                for objs in self._qtObjects.values():
+                    for obj in objs:
+                        if obj.property('imswitchFloatingWindows') and obj not in present:
+                            window.addAction(obj)
+            except RuntimeError:
+                pass
+
+    def _followFloatingWindows(self) -> None:
+        """Pick up docks floated after the shortcuts were built."""
+        app = QtWidgets.QApplication.instance()
+        if app is None or self._followingFocus:
+            return
+        self._followingFocus = True
+        ref = weakref.ref(self)
+
+        def onFocusWindowChanged(_window=None):
+            manager = ref()
+            if manager is not None:
+                manager._syncFloatingWindows()
+
+        app.focusWindowChanged.connect(onFocusWindowChanged)
         
     def dispose(self) -> None:
         """Dispose all Qt shortcut objects correctly (no setParent(None) leak)."""
@@ -456,6 +540,9 @@ class ShortcutManager:
                 sequences = [keySequence] if isinstance(keySequence, str) else keySequence
                 for seq in sequences:
                     self._createQtObject(action, seq, shortcutsMenu, mainWindow)
+                self._mainWindow = mainWindow
+                self._followFloatingWindows()
+                self._syncFloatingWindows()
         
         self.__logger.debug(f'Added/updated action {actionId} with key {keySequence}')
         

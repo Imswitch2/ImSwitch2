@@ -116,6 +116,13 @@ def _annotationWidget(viewer):
     return AnnotationWidget(viewer)
 
 
+def _sorterWidget():
+    """The Sorter panel, imported when first opened."""
+    from .SorterWidget import SorterWidget
+
+    return SorterWidget()
+
+
 class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveReconstruction = QtCore.Signal()
     sigSaveReconstructionAll = QtCore.Signal()
@@ -169,6 +176,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     sigImageChannelControlsRequested = QtCore.Signal()
     sigImageLutChanged = QtCore.Signal(str)
     sigImageResetViewRequested = QtCore.Signal()
+    #: Slice gallery: how many consecutive slices to show (1 = off).
+    sigImageGalleryChanged = QtCore.Signal(int)
     sigImageDuplicateRequested = QtCore.Signal()
     sigImageUseAsDataRequested = QtCore.Signal()
     sigImageCropSubstackRequested = QtCore.Signal()
@@ -472,11 +481,12 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             if showMulticolorPanel
             else None
         )
+        # The plot controls are there whether or not the Graph panel was opened
+        # at startup (``graphPanel`` is off by default): Plot opens the panel.
         self.resultsTableWidget = ResultsTableWidget(
-            show_filter=True, show_csv=True, show_plot=self.graphWidget is not None
+            show_filter=True, show_csv=True, show_plot=True
         )
-        if self.graphWidget is not None:
-            self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
+        self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
 
         self.parTree = ReconParTree()
         self.showPatBool = self.parTree.p.param('Show pattern')
@@ -1358,6 +1368,28 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             improcessIcon('reset-view', self),
             self.sigImageResetViewRequested,
         )
+        self._addImageGallerySelector()
+
+    def _addImageGallerySelector(self) -> None:
+        """*Gallery*: the slice on screen and the next ones beside it."""
+        from imswitch.improcess.model.gallery import GALLERY_LAYOUTS, GALLERY_OFF
+
+        self._imageToolbar.addWidget(QtWidgets.QLabel(' Gallery: '))
+        self._imageGalleryCombo = QtWidgets.QComboBox()
+        self._imageGalleryCombo.setToolTip(
+            'Show the current slice and the next ones side by side, left to right '
+            'and top to bottom (2 = 2x1 ... 25 = 5x5). The first tile is the slice '
+            'on screen, the one the Sorter sorts.'
+        )
+        self._imageGalleryCombo.addItem('Off', GALLERY_OFF)
+        for tiles, (columns, rows) in GALLERY_LAYOUTS.items():
+            self._imageGalleryCombo.addItem(f'{tiles} ({columns}\u00d7{rows})', tiles)
+        self._imageGalleryCombo.activated.connect(
+            lambda _index: self.sigImageGalleryChanged.emit(
+                int(self._imageGalleryCombo.currentData())
+            )
+        )
+        self._imageToolbar.addWidget(self._imageGalleryCombo)
 
     def _buildImageOpsToolbar(self) -> None:
         """Result-producing operations: each publishes a new ProcessingResult."""
@@ -1627,7 +1659,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def _onTablePlotRequested(self, spec):
         """Render a results-table plot request into the shared Graph panel."""
-        if self.graphWidget is None:
+        if getattr(self, 'graphWidget', None) is None:
+            # The Graph is a runtime panel; open it the way a pushed plot does.
+            self.sigLoadProcessorRequested.emit('graph')
+        if getattr(self, 'graphWidget', None) is None:
+            self._showStatusMessage("Could not open the Graph panel; see log.")
             return
         try:
             from imswitch.improcess.model.table_plots import build_plot_payloads
@@ -1717,6 +1753,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'roi-manager': lambda: ROIManagerWidget(self.roiToolViewer()),
             'roi-stats': lambda: ROIStatsWidget(self.roiToolViewer()),
             'annotations': lambda: _annotationWidget(viewer),
+            'sorter': _sorterWidget,
         }
         try:
             return factories[spec.widget_kind]

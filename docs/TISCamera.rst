@@ -63,6 +63,12 @@ A detector entry, as in the plugin's README:
        }
    }
 
+In the Config Studio the ``defaults`` members are fields of a *Defaults* tab.
+In the file they are one JSON object with keys in double quotes
+(``{"exposure_us": 25000}``); ``defaults`` that is not an object stops the
+detector with a message naming it, and keys other than those shown are ignored
+with a warning.
+
 ``cameraSerial`` selects the camera by serial number (``null`` opens the
 first one found; a value starting with ``MOCK_`` loads a simulated camera).
 Set ``trigger_activation`` explicitly: at least some cameras ship set to

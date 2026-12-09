@@ -132,6 +132,9 @@ class _RecordingImageView:
     def _addImageLutSelector(self):
         self.added.append("lut-selector")
 
+    def _addImageGallerySelector(self):
+        self.added.append("gallery-selector")
+
 
 def test_image_toolbar_holds_display_only_actions(qapp):
     view = _RecordingImageView()
@@ -144,6 +147,7 @@ def test_image_toolbar_holds_display_only_actions(qapp):
         "lut-selector",
         "channels",
         "reset-view",
+        "gallery-selector",
     ]
 
 

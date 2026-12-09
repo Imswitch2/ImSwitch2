@@ -162,3 +162,22 @@ def test_header_click_sorts_numbers_by_value(qapp):
     w.table.sortItems(0, QtCore.Qt.DescendingOrder)
     assert [w.table.item(r, 0).text() for r in range(4)] == ["33", "10", "4", "2"]
     assert w.table.horizontalHeader().sectionsClickable()
+
+
+def test_the_plot_controls_sit_above_the_table(qtbot):
+    w = ResultsTableWidget(show_plot=True)
+    qtbot.addWidget(w)
+    layout = w.layout()
+    assert layout.indexOf(w.plotRow) < layout.indexOf(w.table)
+
+
+def test_the_main_results_table_offers_plotting_without_a_graph_panel():
+    """The Graph panel is off at startup by default; Plot has to open it."""
+    import inspect
+
+    from imswitch.improcess.view.ImProcessMainView import ImProcessMainView
+
+    source = inspect.getsource(ImProcessMainView)
+    assert "show_plot=self.graphWidget is not None" not in source
+    handler = inspect.getsource(ImProcessMainView._onTablePlotRequested)
+    assert "sigLoadProcessorRequested.emit('graph')" in handler

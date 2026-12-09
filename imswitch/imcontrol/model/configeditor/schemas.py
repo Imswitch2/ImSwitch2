@@ -77,6 +77,8 @@ class FieldSpec:
     widget: str = ""  # ``x-imswitch-widget`` as the schema states it
     ref_category: str = ""  # the category a ``ref`` names devices from
     required_by_schema: bool = False  # proven by the code, not a template hint
+    expects: str = ""  # a ``json`` field the schema says holds an "object" or an "array"
+    open_extra: bool = False  # a ``container`` that also takes keys the schema does not declare
 
 
 def normalized_fields(
@@ -150,7 +152,17 @@ def normalized_fields(
                 elif prop_key in nested_templates:
                     fields = _refine_container(fields, prop_key, prop_schema, required=required)
                 continue
-            fields.append(_schema_field_to_spec(prop_key, prop_schema, required=required))
+            spec = _schema_field_to_spec(prop_key, prop_schema, required=required)
+            if _declares_sub_properties(prop_schema):
+                # An object with declared members: one field per member,
+                # in a group of its own, instead of one free-form JSON box.
+                fields = _refine_container(
+                    fields, prop_key, prop_schema, required=required,
+                    group=_make_label(prop_key),
+                    open_extra=prop_schema.get("additionalProperties") is not False,
+                )
+                continue
+            fields.append(spec)
 
     # A template field with no type that no schema typed either is text.
     return [replace(field, type="text") if not field.type else field for field in fields]
@@ -203,6 +215,7 @@ def _schema_field_to_spec(key: str, prop: dict, *, required: bool) -> FieldSpec:
         widget=prop.get("x-imswitch-widget") or "",
         ref_category=prop.get("x-imswitch-ref-category") or "",
         required_by_schema=required,
+        expects=_expects_of(prop, field_type),
     )
 
 
@@ -227,10 +240,28 @@ def _refine(field: FieldSpec, prop: dict, *, required: bool, proven: bool = True
         widget=prop.get("x-imswitch-widget") or "",
         ref_category=prop.get("x-imswitch-ref-category") or "",
         required_by_schema=required and proven,
+        expects=_expects_of(prop, resolved),
     )
 
 
-def _refine_container(fields: list[FieldSpec], key: str, prop: dict, *, required: bool) -> list[FieldSpec]:
+def _declares_sub_properties(prop: dict) -> bool:
+    """Whether a property is an object (and only an object) with declared members."""
+    if _kinds_of(prop) != ["object"] or "enum" in prop:
+        return False
+    members = prop.get("properties")
+    return isinstance(members, dict) and any(
+        isinstance(sub, dict) and "x-imswitch-alias-of" not in sub for sub in members.values()
+    )
+
+
+def _expects_of(prop: dict, field_type: str) -> str:
+    """``object``/``array`` for a JSON field the schema says is exactly that."""
+    kinds = _kinds_of(prop) if field_type == "json" else None
+    return kinds[0] if kinds in (["object"], ["array"]) else ""
+
+
+def _refine_container(fields: list[FieldSpec], key: str, prop: dict, *, required: bool,
+                      group: str = "", open_extra: bool = False) -> list[FieldSpec]:
     """A template-laid-out dict and the schema's description of it.
 
     Each child the template lists is refined by the matching sub-property;
@@ -242,7 +273,7 @@ def _refine_container(fields: list[FieldSpec], key: str, prop: dict, *, required
     sub_required = set(prop.get("required") or [])
     fields = list(fields)
     listed: set[str] = set()
-    group = "Properties"
+    group = group or "Properties"
     for index, field in enumerate(fields):
         if field.location != "nested" or field.nested_key != key:
             continue
@@ -264,13 +295,14 @@ def _refine_container(fields: list[FieldSpec], key: str, prop: dict, *, required
         type="json",
         default={},
         required=required,
-        group="",
+        group=group,
         tooltip=prop.get("description", "") or "",
         options=(),
         location="container",
         nested_key=None,
         nullable=bool(prop.get("x-imswitch-nullable")),
         required_by_schema=required,
+        open_extra=open_extra,
     ))
     return fields
 
@@ -545,6 +577,9 @@ def materialize_device_schema(
         if field.location == "container":
             meta = result.setdefault("nested_meta", {}).setdefault(field.key, {})
             meta["schema_req"] = field.required_by_schema
+            if field.open_extra:
+                meta["extra"] = {"group": field.group, "label": field.label,
+                                 "tip": field.tooltip}
             continue
         if field.location != "nested":
             continue
@@ -585,3 +620,7 @@ def _annotate(field_dict: dict, field: FieldSpec) -> None:
         field_dict["schema_req"] = True
     else:
         field_dict.pop("schema_req", None)
+    if field.expects:
+        field_dict["expects"] = field.expects
+    else:
+        field_dict.pop("expects", None)

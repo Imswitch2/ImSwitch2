@@ -21,9 +21,23 @@ drag all three apps from the disk image into *Applications* -- the ImProcess
 and Config Studio apps are small launchers that start ``ImSwitch2.app``.
 
 They are unsigned, so Windows SmartScreen and macOS Gatekeeper both complain on
-first launch, and a bundle cannot load pip-installed device plugins or vendor
-SDKs — a ``pip`` install remains the right choice for a rig.  See
-:doc:`packaging`.
+first launch.  They include the Python packages of the ``hardware`` extra
+(NI-DAQ, pylablib, pyVISA, python-microscope) and pyserial, but not vendor
+drivers and SDKs: install NI-DAQmx, NI-VISA, DCAM, the Thorlabs or TIS software
+and so on as for a pip install (see `Vendor SDKs (not installed by pip)`_).
+Python packages the bundle lacks -- a vendor wrapper such as
+``thorlabs_tsi_sdk``, a device plugin, a module a script needs -- go into
+``ImSwitchConfig/python_packages``, which the installed applications add to
+their import path at start-up:
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: <package>
+
+from any Python on the machine; packages must be built for Python 3.12 and the
+bundle's platform, and the bundle's own copy of a package always wins.  A
+``pip`` install remains the simpler choice for a rig with many extra packages.
+See "Adding Python packages to a bundle" in :doc:`packaging`.
 
 Requirements
 ============
@@ -59,6 +73,7 @@ Then launch:
    imswitch                          # ImSwitch2: the modules modules.json names
    imswitch-improcess                # ImProcess alone, no hardware control
    imswitch-config-studio [FOLDER]   # the Config Studio alone, on FOLDER or the setup folder
+   python -m imswitch.config [FOLDER] # the same, without the installed command
 
 .. note::
 
