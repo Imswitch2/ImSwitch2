@@ -725,6 +725,101 @@ class TestRecordedScans:
         assert len(calls) == 1  # this synthetic recording is well below 256 MiB
         assert fast.diagnostics["fast execution"] == "batched amplitude-only extraction"
 
+    @pytest.mark.parametrize("source_kind", ("layout", "raster"))
+    @pytest.mark.parametrize("orientation, rank_expected", (
+        ("+x+y", False), ("auto", True),
+    ))
+    def test_resolved_fast_stack_ranking_only_for_auto_orientation(
+        self, monkeypatch, source_kind, orientation, rank_expected
+    ):
+        """Explicit orientation should never rank already-extracted T/Z stacks.
+
+        Auto orientation must still select the best-modulated stack. Both
+        recorded-layout and conventional raster Fast paths obey this rule.
+        """
+        from imswitch.improcess.reconstructors.monalisa.calibration import (
+            PatternLocalization,
+        )
+        import imswitch.improcess.reconstructors.monalisa_lattice.reconstructor as module
+
+        scan = make_scan(steps=(11, 11), background=20.0)
+        frames = _planes(scan, (1.0, 1.2, 0.8))
+        if source_kind == "layout":
+            source = _recorded(frames, [
+                _loop("scan_z", 3, 0.1),
+                _loop("scan_y", 11, 0.07), _loop("scan_x", 11, 0.07),
+            ])
+            rank_name = "_fast_stack_order"
+        else:
+            source = _recording(frames)
+            rank_name = "_fast_contiguous_stack_order"
+
+        rank = getattr(module, rank_name)
+        calls = []
+
+        def record_ranking(*args, **kwargs):
+            calls.append(True)
+            return rank(*args, **kwargs)
+
+        monkeypatch.setattr(module, rank_name, record_ranking)
+        params = _params(
+            **PLAIN,
+            orientation=orientation,
+            background="constant",
+            variance_weighting=False,
+            sharpen=False,
+            spot_sigma_px=2.0,
+            localization_refinement="fast",
+            _pattern_localization=PatternLocalization.manual_grid(
+                11.0, 11.0, 4.2, 5.7
+            ).to_dict(),
+            _fast_execution=True,
+        )
+        if source_kind == "raster":
+            params.update(scan_steps_fast=11, scan_steps_slow=11, scan_step_nm=70)
+        result = MonalisaLatticeReconstructor().process(source, params)
+        assert len(calls) == int(rank_expected)
+        if source_kind == "layout":
+            assert ("orientation stack" in result.diagnostics) is rank_expected
+        if not rank_expected:
+            assert result.diagnostics["resolved_orientation"] == "+x+y"
+
+    def test_locked_fast_yz_volume_skips_stack_ranking(self, monkeypatch):
+        """The user-facing YZ case: fixed orientation, multiple Z planes."""
+        from imswitch.improcess.reconstructors.monalisa.calibration import (
+            PatternLocalization,
+        )
+        import imswitch.improcess.reconstructors.monalisa_lattice.reconstructor as module
+
+        def ranking_not_needed(*_args, **_kwargs):
+            raise AssertionError("locked orientation must not rank Z planes")
+
+        monkeypatch.setattr(module, "_fast_stack_order", ranking_not_needed)
+        line = make_scan(steps=(1, 11), background=20.0)
+        frames = _planes(line, (1.0, 1.2, 0.8))
+        result = MonalisaLatticeReconstructor().process(
+            _recorded(frames, [
+                _loop("scan_z", 3, 0.1), _loop("scan_y", 11, 0.07),
+            ]),
+            _params(
+                **PLAIN,
+                orientation="+x+y",
+                background="constant",
+                variance_weighting=False,
+                sharpen=False,
+                spot_sigma_px=2.0,
+                localization_refinement="fast",
+                _pattern_localization=PatternLocalization.manual_grid(
+                    11.0, 11.0, 4.2, 5.7
+                ).to_dict(),
+                _fast_execution=True,
+            ),
+        )
+        assert result.axis_labels == ["Z", "Y", "X"]
+        assert result.data.shape[0] == 3
+        assert result.diagnostics["resolved_orientation"] == "+x+y"
+        assert "orientation stack" not in result.diagnostics
+
     def test_the_pinhole_stack_follows_the_planes(self):
         wide = make_physical_scan(cells=10, sigma_e=1.2, sigma_d=1.5, seed=3)
         frames = _planes(wide, (1.0, 1.0))

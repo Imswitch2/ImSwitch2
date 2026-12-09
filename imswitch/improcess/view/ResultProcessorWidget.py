@@ -188,9 +188,22 @@ class ResultProcessorWidget(QtWidgets.QWidget):
             self._connectParameterChanges()
 
         layout.addWidget(self.statusLabel)
+        self.progressBar = QtWidgets.QProgressBar(self)
+        self.progressBar.setRange(0, 0)
+        self.progressBar.hide()
+        self.progressLabel = QtWidgets.QLabel(self)
+        self.progressLabel.setWordWrap(True)
+        self.progressLabel.hide()
+        layout.addWidget(self.progressBar)
+        layout.addWidget(self.progressLabel)
         layout.addWidget(self.runButton)
         self._runState = RunState(self.runButton, layout, self.sigCancelRequested.emit)
         self.cancelButton = self._runState.cancelButton
+        if getattr(processor, "cooperative_cancel_only", False):
+            self.cancelButton.setToolTip(
+                "Stop after the current inference operation finishes. "
+                "Nothing from a cancelled run is published."
+            )
         layout.addStretch()
         self.setLayout(layout)
 
@@ -476,6 +489,43 @@ class ResultProcessorWidget(QtWidgets.QWidget):
     def setRunning(self, running: bool) -> None:
         """Show that a run is going (Run off, Cancel on) or that it ended."""
         self._runState.setRunning(running)
+        show_progress = bool(running and getattr(self.processor, "reports_progress", False))
+        self.progressBar.setVisible(show_progress)
+        self.progressLabel.setVisible(show_progress)
+        if show_progress:
+            self.progressBar.setRange(0, 0)
+            self.progressLabel.setText("Preparing inference…")
+
+    def setProgressEvent(self, event) -> None:
+        """Display the active worker's structured progress event."""
+        if not self._runState.running or not getattr(self.processor, "reports_progress", False):
+            return
+        stage = str(getattr(event, "stage", "inference"))
+        total = getattr(event, "total", None)
+        if total is None or total <= 0:
+            self.progressBar.setRange(0, 0)
+        else:
+            # QProgressBar uses signed 32-bit integers; a normalized range
+            # handles very large stacks without overflow.
+            self.progressBar.setRange(0, 1000)
+            self.progressBar.setValue(min(1000, max(0, round(1000 * event.completed / total))))
+        if stage == "inference":
+            parts = []
+            for label, field, total_field in (
+                ("Frame", "frame_index", "frame_total"),
+                ("Tile", "tile_index", "tile_total"),
+                ("HDN sample", "sample_index", "sample_total"),
+            ):
+                index = getattr(event, field, None)
+                n = getattr(event, total_field, None)
+                if index is not None and n is not None and (n > 1 or label == "Frame"):
+                    parts.append(f"{label} {index}/{n}")
+            self.progressLabel.setText(" · ".join(parts) if parts else "Inference running…")
+        else:
+            self.progressLabel.setText({
+                "loading": "Loading model…", "preparing": "Preparing input…",
+                "finalizing": "Finalizing prediction…", "done": "Inference complete",
+            }.get(stage, stage.replace("_", " ").capitalize()))
 
     def _setRunEnabled(self, allowed: bool) -> None:
         self._runState.setRunEnabled(allowed)

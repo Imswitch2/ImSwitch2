@@ -671,3 +671,33 @@ def test_the_whole_image_is_in_view_after_reset(qtbot):
     assert view.top() <= -0.5 * SCALE_Y + 1e-9 and view.bottom() >= (40 - 0.5) * SCALE_Y - 1e-9
     # padding=0: it is the image, not more than the aspect lock needs.
     assert view.left() == pytest.approx(-0.5 * SCALE_X) or view.top() == pytest.approx(-0.5 * SCALE_Y)
+
+
+
+def test_component_volume_named_view_and_live_overlay_preserve_result_identity(qtbot):
+    from imswitch.improcess.model.result import DisplayLayerSpec
+
+    class ComponentVolume(ArrayProcessingResult):
+        def display_layers(self):
+            return [DisplayLayerSpec("signal", self.data[:, 0], ["T", "Z", "Y", "X"],
+                                     display_levels=(0, 1000), metadata={"component": "signal"})]
+
+        def display_layer_data(self):
+            return [self.data[:, 0]]
+
+    data = np.arange(2 * 1 * 3 * 4 * 5, dtype=np.float32).reshape(2, 1, 3, 4, 5)
+    original = ComponentVolume("live", data, ["T", "Base", "Z", "Y", "X"])
+    window = _window(qtbot, original)
+    window.moveDimStep(0, 1)
+    window.setNamedView("Left")
+    assert window.axis_labels == ["T", "X", "Z", "Y"]
+    assert window.current_index()[0] == 1
+    assert np.array_equal(window.currentPlane(), data[1, 0, :, :, 0])
+
+    overlay = ComponentVolume("preview", data + 100, list(original.axis_labels))
+    assert window.tryFastLiveUpdate(overlay, None, display_only=True)
+    assert window.result is original
+    assert np.array_equal(window.currentPlane(), overlay.data[1, 0, :, :, 0])
+    assert np.array_equal(original.data, data)
+    window.setResult(overlay)
+    assert window.getViewName() == "Left" and window.current_index()[0] == 1

@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from imswitch.imcommon.model import CancelToken, OperationCancelled, checkpoint, currentCancelToken  # noqa: E402
 from imswitch.improcess.model.array_result import ArrayProcessingResult  # noqa: E402
-from imswitch.improcess.processors.execution import RunOutcome, execute_run  # noqa: E402
+from imswitch.improcess.processors.execution import RunOutcome, execute_preview, execute_run, report_progress  # noqa: E402
 
 
 def _input(name="in"):
@@ -210,3 +210,51 @@ def test_the_frameworks_own_failure_log_is_not_captured_into_the_streamed_output
     assert "".join(chunks) == "the processor's own line\n"         # the log line is not in it
     assert "LOG:" in capsys.readouterr().err                       # it went where logs go
     assert [m for _i, m in outcome.failures] == ["no good"]
+
+
+@pytest.mark.parametrize("ending", ["success", "failure", "cancelled"])
+def test_preview_accepts_progress_and_restores_the_callback(monkeypatch, ending):
+    import logging
+    from imswitch.improcess.processors import execution
+
+    previous, progress = [], []
+    monkeypatch.setattr(execution._progress_local, "callback", previous.append, raising=False)
+    token = CancelToken()
+    source = object()
+    result = object()
+
+    def apply(value, params):
+        assert value is source
+        report_progress("during preview")
+        if ending == "failure":
+            raise ValueError("preview failed")
+        if ending == "cancelled":
+            token.requestStop()
+            checkpoint()
+        return result
+
+    outcome = execute_preview(_Processor(apply), [source], {}, logging.getLogger(__name__),
+                              token=token, on_progress=progress.append)
+    assert progress == ["during preview"]
+    assert previous == []
+    assert currentCancelToken() is None
+    if ending == "success":
+        assert outcome == RunOutcome(results=[result])
+    elif ending == "failure":
+        assert outcome == RunOutcome(failures=[(source, "preview failed")])
+    else:
+        assert outcome == RunOutcome(cancelled=True)
+    report_progress("after preview")
+    assert previous == ["after preview"]
+
+    # An ordinary preview without a callback must not leak progress to the
+    # surrounding execution context, and must restore it afterwards too.
+    def silent(value, params):
+        report_progress("unobserved")
+        return result
+
+    outcome = execute_preview(_Processor(silent), [source], {}, logging.getLogger(__name__))
+    assert outcome == RunOutcome(results=[result])
+    assert previous == ["after preview"]
+    report_progress("restored")
+    assert previous == ["after preview", "restored"]

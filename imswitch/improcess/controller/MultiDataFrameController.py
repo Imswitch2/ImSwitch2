@@ -19,6 +19,7 @@ class MultiDataFrameController(ImProcessWidgetController):
 
         self._loadingData = False
         self._dataFolder = None
+        self._addDataDelegate = None
 
         self._moduleCommChannel.memoryRecordings.sigDataSet.connect(self.memoryDataSet)
         self._moduleCommChannel.memoryRecordings.sigDataSavedToDisk.connect(
@@ -156,17 +157,21 @@ class MultiDataFrameController(ImProcessWidgetController):
             if file is payload or getattr(file, 'filename', None) == expectedFilename:
                 yield dataObj
 
+    def addDataObj(self, dataObj):
+        """Reference an existing DataObj in Multi-data without copying it."""
+        for existingDataObj in self._widget.getAllDataObjs():
+            if dataObj is existingDataObj or dataObj.describesSameAs(existingDataObj):
+                return existingDataObj
+
+        self._widget.addDataObj(dataObj.name, dataObj.datasetName, dataObj)
+        self._widget.setDataObjMemoryFlag(dataObj, dataObj.dataPath is None)
+        self.updateInfo()
+        return dataObj
+
     def makeAndAddDataObj(self, name, datasetName, path=None, file=None):
         """Add a row for the dataset; returns its DataObj (the existing one if listed)."""
         dataObj = DataObj(name, datasetName, path=path, file=file)
-        for existingDataObj in self._widget.getAllDataObjs():
-            if dataObj.describesSameAs(existingDataObj):
-                return existingDataObj  # Already added
-
-        self._widget.addDataObj(name, datasetName, dataObj)
-        self._widget.setDataObjMemoryFlag(dataObj, path is None)
-        self.updateInfo()
-        return dataObj
+        return self.addDataObj(dataObj)
 
     def addResultsAsData(self, results):
         """List each image result as data a reconstructor can read; returns
@@ -208,7 +213,14 @@ class MultiDataFrameController(ImProcessWidgetController):
         normalized = str(source.path)
         return normalized, os.path.basename(normalized) or normalized
 
+    def setAddDataDelegate(self, callback) -> None:
+        """Let FileIO own the picker while preserving the Multi-data action."""
+        self._addDataDelegate = callback
+
     def addDataClicked(self):
+        if callable(self._addDataDelegate):
+            self._addDataDelegate()
+            return
         paths = self._widget.requestFilePathsFromUser(self._dataFolder)
         for path in paths:
             path, name = self._normalizedPathAndName(path)
