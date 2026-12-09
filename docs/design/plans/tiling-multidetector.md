@@ -7,7 +7,7 @@ dispatch, memory budget; durable documentation is `docs/tiling.rst`). The
 detailed phase 0/1/1a/2 specifications and the per-revision history were removed;
 git history has them.
 
-**OPEN - Phase 1b session entry (deferred until after 0.5.0).** The per-tile
+**OPEN - Phase 1b session entry (deferred until after 0.4.0).** The per-tile
 recording session is never opened and is now explicitly unreachable
 (`TilingController._payloadSessionsSupported`, `_startPayloadSession`): tiles are
 saved as snapshots, with the acquisition settings, and that is the supported

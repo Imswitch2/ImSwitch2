@@ -43,7 +43,9 @@ class MultiModuleWindowController(WidgetController):
         """ Let the user change which modules are active. """
 
         self.pickModulesController.setModules(modulesconfigtools.getAvailableModules())
-        self.pickModulesController.setSelectedModules(modulesconfigtools.getEnabledModuleIds())
+        # The modules ImSwitch normally starts with: that is what the choice
+        # changes, also in a run started with --modules.
+        self.pickModulesController.setSelectedModules(modulesconfigtools.getSavedModuleIds())
         if not self._widget.showPickModulesDialogBlocking():
             return
         moduleIds = self.pickModulesController.getSelectedModules()
@@ -57,8 +59,11 @@ class MultiModuleWindowController(WidgetController):
 
         modulesconfigtools.setEnabledModuleIds(moduleIds)
         # Close first, restart after: an immediate execv would leave every
-        # module's hardware exactly as it stood.
-        ostools.restartAfterShutdown(self._widget.close)
+        # module's hardware exactly as it stood. Without --modules, which
+        # would otherwise bring this run's modules back instead of the choice.
+        ostools.restartAfterShutdown(
+            self._widget.close,
+            arguments=modulesconfigtools.restartArgumentsForModuleChoice())
 
     def openUserDir(self):
         """ Shows the user files directory in system file explorer. """

@@ -8,7 +8,8 @@ ImSwitch copies imswitch/_data/user_defaults into the user folder
 the user edited (imcommon/model/dirtools.py, syncUserDefaults). Telling the
 two apart needs the hash of every version ImSwitch has shipped of every
 default file; this collects them from the git history of HEAD plus the
-working tree, and writes them.
+working tree, adds them to those the file already lists (a hash is never
+removed), and writes them.
 
 Run it after changing, adding, moving or removing a default file and commit
 the result. imcommon/_test/test_user_defaults_sync.py fails until you do.
@@ -74,7 +75,7 @@ def _blobContents(blobIds):
 def _rewrittenByImSwitch(relativePath, content):
     """The bytes ImSwitch itself wrote over a shipped default without a
     change by the user, so that such a copy is still recognised as
-    shipped. Before 0.5.0, modulesconfigtools rewrote modules.json as
+    shipped. Before 0.4.0, modulesconfigtools rewrote modules.json as
     ``json.dumps(..., indent=4)`` without the final newline at every start."""
     if relativePath != 'config/modules.json':
         return []
@@ -97,6 +98,21 @@ def main():
             for rewritten in _rewrittenByImSwitch(relativePath, contents[blobId]):
                 hashes[relativePath].add(dirtools.defaultContentHash(rewritten))
 
+    # Never drop a hash the file already lists. What "the history of HEAD"
+    # holds differs from branch to branch (a version that reached main only
+    # through another branch is not in every branch's history), and a dropped
+    # hash makes an untouched older copy in a user folder look edited, so it
+    # would never be updated again.
+    kept = 0
+    if OUTPUT.is_file():
+        try:
+            listed = json.loads(OUTPUT.read_text(encoding='utf-8')).get('files', {})
+        except ValueError:
+            listed = {}
+        for relativePath, known in listed.items():
+            kept += len(set(known) - hashes[relativePath])
+            hashes[relativePath].update(known)
+
     root = REPO / DEFAULTS
     for path in root.rglob('*'):
         relativePath = path.relative_to(root).as_posix()
@@ -110,7 +126,8 @@ def main():
         'files': {path: sorted(hashes[path]) for path in sorted(hashes)},
     }, indent=1) + '\n', encoding='utf-8')
     total = sum(len(v) for v in hashes.values())
-    print(f'{OUTPUT.relative_to(REPO)}: {len(hashes)} files, {total} versions')
+    print(f'{OUTPUT.relative_to(REPO)}: {len(hashes)} files, {total} versions'
+          + (f' ({kept} kept from the file, not in this history)' if kept else ''))
 
 
 if __name__ == '__main__':
