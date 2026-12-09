@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- **ImProcess: Sorter panel.** *Tools → Exploration → Sorter* goes through the results of the list, or the planes of the current stack, one at a time; a key per category (Left/Right for *Remove*/*Keep*, or 1..9 for up to nine categories) files the item and shows the next, Backspace goes back. *Apply* removes the *Remove* results from the list (after one confirmation; files are never touched) or labels them with their category, or splits a stack into one substack per category with its calibration kept. The keys act only while sorting and only in the panel or the viewer. See "Sorter panel" in :doc:`improcess`.
 - **ImProcess: finishing a processor or workflow run can no longer freeze the window for good.** The run's thread was let go as soon as it reported finishing, while it could still be tidying its worker away, and the window could wait on it forever.
 - **Time Tagger: a stop or scan start can no longer freeze the window for good.** When a stopped FLIM worker was just ending as the next stop or start tidied it away, the window could wait on it forever.
 - ImProcess adds *Export graph…* to the File tools toolbar when the Graph panel is loaded. It saves the current plot as PNG or SVG.

@@ -153,6 +153,9 @@ class ResultListPane(Protocol):
     def getCurrentItemData(self):
         """The current entry's result, or None."""
 
+    def removeResults(self, results) -> int:
+        """Remove the entries of ``results`` (by identity); returns how many were listed."""
+
     def getAllItemDatas(self) -> Iterable:
         """Yield ``(name, result)`` for every entry, in list order."""
 

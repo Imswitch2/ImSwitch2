@@ -1936,6 +1936,50 @@ draw it exactly:
   details* layer and scale with the zoom;
 - napari's own scale bar and the placed or exported scale bars are separate.
 
+.. _improcess-sorter:
+
+Sorter panel
+============
+
+*Tools → Exploration → Sorter* goes through items one at a time and files each
+under a category with one key press, for a quick clean-up or split.
+
+- **Sort: Data objects** shows the results of the list one after another.
+  **Sort: Current stack** steps through the planes of the result on screen
+  along a stack axis (the first one that is not Y/X; the *Axis* box picks
+  another when there are several).
+- **Categories** (2 to 9). Two are *Remove* (Left arrow or 1) and *Keep*
+  (Right arrow or 2); more are *Category 1..N* on the keys 1..N, with Left
+  and Right for the first and last. The names can be edited before Start.
+- **Start** shows the first item. Each key (or category button) records the
+  decision and shows the next item; **Back** (Backspace) steps back one so
+  its decision can be changed. The panel shows the progress (``12 / 80``) and
+  how many items each category has.
+- At the last item, or on **Apply** at any time, the decisions are carried
+  out; **Cancel** forgets them. Nothing changes before that. Items not yet
+  sorted go to no category, and the line under the panel says how many.
+
+What Apply does:
+
+- *Data objects*, with **First category removes** (on by default for two
+  categories): the first category's results leave the list, after one
+  confirmation for all of them, exactly as *Remove current* takes them out.
+  Files on disk are never touched. The results of the other categories (all
+  of them when the option is off) get their category after their name in the
+  list (``cells.0 [Category 2]``) and in their metadata (``sort_category``).
+- *Current stack*: every category that received planes becomes a new result,
+  ``<source> – <category>``, holding those planes in their original order,
+  with the axis labels, the calibration and the pixel grid of the source.
+  With **First category removes** its planes go to no substack (two
+  categories: only *Keep* is made). The source stays as it was. A lazily
+  loaded stack is read only where it is shown, and on Apply only the planes
+  that go into a substack are read.
+
+The keys belong to the panel only while a pass runs, and only when the panel
+or the reconstruction viewer has the keyboard focus: then they sort and never
+also move the viewer's sliders; elsewhere, and before Start and after the
+end, they do what they always do. A held key sorts one item.
+
 .. _improcess-python-step:
 
 Python step

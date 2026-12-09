@@ -1,0 +1,326 @@
+"""The Sorter panel: a key per category, the next item, nothing changed before Apply.
+
+The model (decisions, Back, the plans) is checked on its own; the panel and
+its controller with the real list-pane methods (``ReconstructionView``'s
+``removeResults``/``replaceData`` on a real ``QListWidget``) and the real
+``ReconstructionViewController`` list methods. No napari viewer is built (one
+cannot be offscreen); a plain widget stands in for it as a key target.
+"""
+
+import os
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from qtpy import QtCore, QtGui, QtWidgets  # noqa: E402
+
+from imswitch.improcess.controller.ReconstructionViewController import (  # noqa: E402
+    ReconstructionViewController,
+)
+from imswitch.improcess.controller.SorterController import SorterController  # noqa: E402
+from imswitch.improcess.model.array_result import ArrayProcessingResult  # noqa: E402
+from imswitch.improcess.model.sorter import (  # noqa: E402
+    MODE_STACK,
+    SortSession,
+    default_category_names,
+    key_bindings,
+    sortable_axes,
+)
+from imswitch.improcess.processors.stack_subset.processor import planes_result  # noqa: E402
+from imswitch.improcess.view.ReconstructionView import ReconstructionView  # noqa: E402
+from imswitch.improcess.view.SorterWidget import SorterWidget  # noqa: E402
+
+
+# -- model ---------------------------------------------------------------------
+
+
+def test_two_categories_are_remove_and_keep_on_left_and_right():
+    assert default_category_names(2) == ["Remove", "Keep"]
+    assert key_bindings(2) == {"1": 0, "2": 1, "Left": 0, "Right": 1}
+    assert default_category_names(3) == ["Category 1", "Category 2", "Category 3"]
+    assert key_bindings(3)["Right"] == 2 and key_bindings(3)["3"] == 2
+
+
+def test_decide_advances_and_back_lets_a_decision_be_changed():
+    session = SortSession(3, ["Remove", "Keep"])
+    session.decide(1)
+    session.decide(0)
+    assert session.position == 2 and session.progress_text() == "3 / 3"
+    assert session.back() and session.current == 1
+    session.decide(1)
+    assert session.decisions == [1, 1, None]
+    assert session.counts_text() == "Remove: 0 · Keep: 2 · not sorted: 1"
+
+
+def test_results_plan_with_two_categories_removes_only_remove():
+    session = SortSession(4, ["Remove", "Keep"])
+    for category in (0, 1, 0):
+        session.decide(category)
+    plan = session.results_plan(first_removes=True)
+    assert plan.remove == [0, 2] and plan.label == {} and plan.unsorted == [3]
+
+
+def test_results_plan_with_three_categories_labels_and_removes_only_when_asked():
+    session = SortSession(3, ["A", "B", "C"])
+    for category in (0, 2, 1):
+        session.decide(category)
+    assert session.results_plan(first_removes=False).remove == []
+    assert session.results_plan(first_removes=False).label == {0: "A", 1: "C", 2: "B"}
+    plan = session.results_plan(first_removes=True)
+    assert plan.remove == [0] and plan.label == {1: "C", 2: "B"}
+
+
+def test_stack_plan_keeps_original_order_and_reports_early_apply():
+    session = SortSession(6, ["A", "B", "C"])
+    for category in (2, 0, 2, 1):
+        session.decide(category)
+    plan = session.stack_plan(first_removes=False, source_name="cells")
+    assert [(s.name, s.planes) for s in plan.substacks] == [
+        ("cells – A", [1]), ("cells – B", [3]), ("cells – C", [0, 2]),
+    ]
+    assert plan.unsorted == [4, 5]
+    two = SortSession(3, ["Remove", "Keep"])
+    two.decide(1), two.decide(0), two.decide(1)
+    plan = two.stack_plan(first_removes=True, source_name="s")
+    assert [s.planes for s in plan.substacks] == [[0, 2]] and plan.discarded == [1]
+
+
+def test_sortable_axes_skip_the_image_plane_and_single_planes():
+    assert sortable_axes((4, 1, 8, 9), ["T", "C", "Y", "X"]) == [(0, "T")]
+    assert sortable_axes((8, 9), ["Y", "X"]) == []
+
+
+# -- panel and controller -------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+class _Pane(QtWidgets.QWidget):
+    """The results list with the shipping list methods of ReconstructionView."""
+
+    sigResultsRemoved = QtCore.Signal()
+    addNamedData = ReconstructionView.addNamedData
+    replaceData = ReconstructionView.replaceData
+    removeResults = ReconstructionView.removeResults
+    _takeRows = ReconstructionView._takeRows
+    getAllItemDatas = ReconstructionView.getAllItemDatas
+    getCurrentItemData = ReconstructionView.getCurrentItemData
+
+    def __init__(self):
+        super().__init__()
+        self.reconList = QtWidgets.QListWidget(self)
+        self.moves = []
+
+    def moveDimStep(self, axis, step):
+        self.moves.append((axis, step))
+
+
+class _Channel(QtCore.QObject):
+    sigCurrentResultChanged = QtCore.Signal(object)
+    sigResultProduced = QtCore.Signal(object, str)
+    sigResultsChanged = QtCore.Signal()
+
+
+class _Recon:
+    """The list methods of the real ReconstructionViewController on a pane."""
+
+    selectResult = ReconstructionViewController.selectResult
+    removeResults = ReconstructionViewController.removeResults
+    relabelResult = ReconstructionViewController.relabelResult
+    showPlane = ReconstructionViewController.showPlane
+    getAllResults = ReconstructionViewController.getAllResults
+    getActiveResult = ReconstructionViewController.getActiveResult
+
+    def __init__(self, pane, channel, displayedAxisLabels=()):
+        self._widget = pane
+        self._commChannel = channel
+        self._displayedAxisLabels = list(displayedAxisLabels)
+
+
+def _result(name, data, labels=("Z", "Y", "X"), scales=None):
+    return ArrayProcessingResult(
+        name, data, list(labels),
+        axis_scales=list(scales) if scales else None, scale_unit="um",
+    )
+
+
+def _rig(qapp, results, displayed=("Z", "Y", "X"), confirm=lambda *_: True):
+    pane, channel = _Pane(), _Channel()
+    for result in results:
+        pane.addNamedData(result, result.name)
+    viewer = QtWidgets.QWidget()
+    viewer.keys = []
+    viewer.keyPressEvent = lambda event: viewer.keys.append(event.key())
+    viewer.setFocusPolicy(QtCore.Qt.StrongFocus)
+    widget = SorterWidget()
+    recon = _Recon(pane, channel, displayed)
+    produced = []
+    channel.sigResultProduced.connect(lambda result, name: produced.append(result))
+    controller = SorterController(
+        channel, widget=widget, factory=None, moduleCommChannel=None,
+        reconstructionController=recon, keyScope=[viewer], confirm=confirm,
+    )
+    return SimpleNamespace(pane=pane, channel=channel, viewer=viewer, widget=widget,
+                           controller=controller, produced=produced)
+
+
+def _names(pane):
+    return [name for name, _result in pane.getAllItemDatas()]
+
+
+def test_keys_do_nothing_until_start(qapp, qtbot):
+    rig = _rig(qapp, [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(3)])
+    qtbot.addWidget(rig.widget)
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)
+    assert rig.controller.session is None
+    assert rig.viewer.keys == [QtCore.Qt.Key_Right]  # the viewer kept its key
+
+
+def test_a_key_sorts_once_advances_and_is_not_seen_by_the_viewer(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(3)]
+    rig = _rig(qapp, results)
+    qtbot.addWidget(rig.widget)
+    rig.widget.startButton.click()
+    assert rig.pane.getCurrentItemData() is results[0]
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)
+    assert rig.controller.session.decisions == [1, None, None]
+    assert rig.pane.getCurrentItemData() is results[1]
+    assert rig.viewer.keys == []
+    assert rig.widget.progressLabel.text() == "2 / 3"
+    # A held key (auto-repeat) does not sort the next item too.
+    held = QtGui.QKeyEvent(QtCore.QEvent.KeyPress, QtCore.Qt.Key_Left,
+                           QtCore.Qt.NoModifier, "", True)
+    QtWidgets.QApplication.sendEvent(rig.viewer, held)
+    assert rig.controller.session.decisions == [1, None, None]
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Backspace)
+    assert rig.controller.session.position == 0
+    rig.widget.cancelButton.click()
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)
+    assert rig.viewer.keys == [QtCore.Qt.Key_Right]  # filter gone after the pass
+    assert _names(rig.pane) == ["r0", "r1", "r2"]
+
+
+def test_a_key_aimed_elsewhere_is_left_alone_while_sorting(qapp, qtbot):
+    rig = _rig(qapp, [_result("r0", np.zeros((2, 4, 4)))])
+    other = QtWidgets.QLineEdit()
+    qtbot.addWidget(other)
+    rig.widget.startButton.click()
+    other.setText("ab")
+    other.setCursorPosition(2)
+    qtbot.keyClick(other, QtCore.Qt.Key_Left)
+    assert other.cursorPosition() == 1
+    assert rig.controller.session.decisions == [None]
+
+
+def test_data_object_apply_removes_only_remove_and_touches_no_file(qapp, qtbot, tmp_path):
+    files = [tmp_path / f"r{i}.tif" for i in range(4)]
+    for path in files:
+        path.write_bytes(b"x")
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(4)]
+    asked = []
+    rig = _rig(qapp, results, confirm=lambda _p, count, total: asked.append((count, total)) or True)
+    rig.widget.startButton.click()
+    for key in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right, QtCore.Qt.Key_1):
+        qtbot.keyClick(rig.widget, key)
+    rig.widget.applyButton.click()  # early: r3 is not sorted
+    assert asked == [(2, 4)]
+    assert _names(rig.pane) == ["r1", "r3"]
+    assert all(path.exists() for path in files)
+    assert "1 not sorted" in rig.widget.summaryLabel.text()
+    assert not rig.widget.isRunning()
+
+
+def test_a_refused_confirmation_changes_nothing_and_keeps_sorting(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(2)]
+    rig = _rig(qapp, results, confirm=lambda *_: False)
+    rig.widget.startButton.click()
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)  # the last: Apply, refused
+    assert _names(rig.pane) == ["r0", "r1"] and rig.widget.isRunning()
+    assert rig.controller.session.position == 1
+
+
+def test_three_categories_label_results_instead_of_removing(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(3)]
+    rig = _rig(qapp, results)
+    rig.widget.setCategoryCount(3)
+    assert not rig.widget.firstRemovesCheck.isChecked()
+    rig.widget.startButton.click()
+    for key in (QtCore.Qt.Key_3, QtCore.Qt.Key_Left, QtCore.Qt.Key_2):
+        qtbot.keyClick(rig.widget, key)
+    assert _names(rig.pane) == ["r0 [Category 3]", "r1 [Category 1]", "r2 [Category 2]"]
+    assert results[0].metadata["sort_category"] == "Category 3"
+
+
+def test_stack_split_keeps_order_and_calibration(qapp, qtbot):
+    data = np.arange(5 * 3 * 4, dtype=np.uint16).reshape(5, 3, 4)
+    source = _result("cells", data, scales=(0.5, 0.1, 0.1))
+    rig = _rig(qapp, [source])
+    rig.widget.setCategoryCount(3)
+    rig.widget.setMode(MODE_STACK)
+    rig.channel.sigCurrentResultChanged.emit(source)
+    rig.widget.startButton.click()
+    for key in (QtCore.Qt.Key_2, QtCore.Qt.Key_3, QtCore.Qt.Key_2):
+        qtbot.keyClick(rig.widget, key)
+    assert rig.pane.moves == [(0, 0), (0, 1), (0, 2), (0, 3)]
+    rig.widget.applyButton.click()
+    assert [r.name for r in rig.produced] == ["cells – Category 2", "cells – Category 3"]
+    first = rig.produced[0]
+    np.testing.assert_array_equal(first.data, data[[0, 2]])
+    assert first.axis_labels == ["Z", "Y", "X"]
+    assert list(first.axis_scales) == [0.5, 0.1, 0.1] and first.scale_unit == "um"
+    assert first.coordinate_space_uid == source.coordinate_space_uid
+    assert "2 of 5 Z planes not sorted" in rig.widget.summaryLabel.text()
+    assert _names(rig.pane) == ["cells"]  # the source is untouched
+    np.testing.assert_array_equal(source.data, data)
+
+
+def test_a_lazy_stack_reads_only_the_chosen_planes():
+    class Lazy:
+        def __init__(self, array):
+            self.array, self.shape, self.dtype, self.ndim = array, array.shape, array.dtype, array.ndim
+            self.reads = []
+
+        def __getitem__(self, key):
+            self.reads.append(key)
+            return self.array[key]
+
+    array = np.arange(6 * 2 * 2).reshape(6, 2, 2)
+    lazy = Lazy(array)
+    out = planes_result(_result("s", lazy), 0, [4, 1], name="s – B", operation="sorter")
+    np.testing.assert_array_equal(out.data, array[[4, 1]])
+    assert len(lazy.reads) == 2
+
+
+def test_screenshot_of_a_started_panel(qapp, qtbot):
+    path = os.environ.get("SORTER_SCREENSHOT")
+    if not path:
+        pytest.skip("set SORTER_SCREENSHOT to write the panel's picture")
+    rig = _rig(qapp, [_result(f"cell_{i:02d}", np.zeros((2, 4, 4))) for i in range(80)])
+    rig.widget.resize(340, 420)
+    rig.widget.startButton.click()
+    for key in (QtCore.Qt.Key_Right,) * 8 + (QtCore.Qt.Key_Left,) * 3:
+        qtbot.keyClick(rig.widget, key)
+    rig.widget.show()
+    qtbot.wait(50)
+    rig.widget.grab().save(path)
+
+
+def test_the_viewer_slider_reaches_every_plane_of_a_scaled_axis():
+    # napari's dims range is in world units (1.8 for ten planes 0.2 apart);
+    # the step must be clamped by the number of planes instead.
+    from napari.components import Dims
+
+    dims = Dims(ndim=3, range=((0, 1.8, 0.2), (0, 9, 1), (0, 9, 1)))
+    stand_in = SimpleNamespace(napariViewer=SimpleNamespace(dims=dims), _logger=None)
+    ReconstructionView.moveDimStep(stand_in, 0, 7)
+    assert dims.current_step[0] == 7
+    ReconstructionView.moveDimStep(stand_in, 0, 40)
+    assert dims.current_step[0] == 9

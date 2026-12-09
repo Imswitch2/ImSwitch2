@@ -121,6 +121,13 @@ def _annotationWidget(viewer):
     return AnnotationWidget(viewer)
 
 
+def _sorterWidget():
+    """The Sorter panel, imported when first opened."""
+    from .SorterWidget import SorterWidget
+
+    return SorterWidget()
+
+
 class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveReconstruction = QtCore.Signal()
     sigSaveReconstructionAll = QtCore.Signal()
@@ -1746,6 +1753,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'roi-manager': lambda: ROIManagerWidget(self.roiToolViewer()),
             'roi-stats': lambda: ROIStatsWidget(self.roiToolViewer()),
             'annotations': lambda: _annotationWidget(viewer),
+            'sorter': _sorterWidget,
         }
         try:
             return factories[spec.widget_kind]

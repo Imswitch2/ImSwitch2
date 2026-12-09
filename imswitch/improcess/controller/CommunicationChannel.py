@@ -161,10 +161,11 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: ImProcessMainController, ImageToolbarController,
         ProcessingQueueController, ReconstructionViewController,
-        ReconstructorManagerController, ResultProcessorController
+        ReconstructorManagerController, ResultProcessorController, SorterController
     Listeners: GraphController, ImProcessMainController, ImageToolbarController,
         MetadataController, ProcessingSessionController, PythonConsoleController,
-        ReconstructorManagerController, ResultProcessorController, SmlmRenderController
+        ReconstructorManagerController, ResultProcessorController, SmlmRenderController,
+        SorterController
     """
 
     sigResultProduced = Signal(object, str)
@@ -185,7 +186,7 @@ class CommunicationChannel(SignalInterface):
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
         NapariEndpointController, ProcessingSessionController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
-        WorkflowController
+        SorterController, WorkflowController
     Listeners: ImProcessMainController, ReconstructionViewController
     """
 

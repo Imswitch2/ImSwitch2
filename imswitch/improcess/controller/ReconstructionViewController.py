@@ -175,6 +175,35 @@ class ReconstructionViewController(ImProcessWidgetController):
         remover = getattr(self._widget, "removeData", None)
         return bool(remover(result)) if callable(remover) else False
 
+    def removeResults(self, results) -> int:
+        """Remove ``results`` from the list (the session only; no file is
+        touched); returns how many were listed."""
+        return self._widget.removeResults(list(results))
+
+    def relabelResult(self, result, name: str) -> bool:
+        """Show ``result`` under ``name`` in the list; False when not listed."""
+        if not self._widget.replaceData(result, result, name):
+            return False
+        self._commChannel.sigResultsChanged.emit()
+        return True
+
+    def showPlane(self, axisLabel: str, index: int) -> bool:
+        """Move the slider of the displayed axis labelled ``axisLabel`` to
+        ``index``; False when the result on screen has no such slider."""
+        manager = _window_manager(self)
+        if manager is not None:
+            window = manager.activeWindow()
+            labels = list(getattr(window, "axis_labels", []) or []) if window is not None else []
+            if axisLabel not in labels:
+                return False
+            window.moveDimStep(labels.index(axisLabel), int(index))
+            return True
+        labels = list(self._displayedAxisLabels)
+        if axisLabel not in labels:
+            return False
+        self._widget.moveDimStep(labels.index(axisLabel), int(index))
+        return True
+
     def getNapariViewer(self):
         """The embedded napari viewer, for code that adds layers of its own
         (napari endpoint sessions). ``None`` when the view has no viewer."""

@@ -97,6 +97,16 @@ _NON_PROCESSOR_TOOL_SPECS = {
         category="Visualization",
         description="Add text, arrows, shapes and scale bars to the image, and export it as a figure.",
     ),
+    "sorter": RuntimeAnalysisToolSpec(
+        id="sorter",
+        title="Sorter",
+        attribute="sorterWidget",
+        widget_kind="sorter",
+        processor_id=None,
+        category="Exploration",
+        description="Go through the results, or the planes of a stack, and sort each with a key: "
+        "remove unwanted results, or split a stack into substacks.",
+    ),
     "metadata": RuntimeAnalysisToolSpec(
         id="metadata",
         title="Metadata",

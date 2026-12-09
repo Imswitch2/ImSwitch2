@@ -728,7 +728,12 @@ class ReconstructionView(QtWidgets.QFrame):
         try:
             dims = self.napariViewer.dims
             if 0 <= axis < dims.ndim:
-                hi = max(0, int(dims.range[axis][1]))
+                # ``nsteps``, not ``range``: the range is in world units, so on
+                # an axis scaled by 0.2 µm its end is 1.8 for ten planes.
+                nsteps = getattr(dims, "nsteps", None)
+                hi = (int(nsteps[axis]) - 1 if nsteps is not None
+                      else int(dims.range[axis][1]))
+                hi = max(0, hi)
                 dims.set_current_step(axis, max(0, min(int(step), hi)))
         except Exception as exc:
             self._logger.debug("moveDimStep(%s, %s) failed: %s", axis, step, exc)
@@ -1234,6 +1239,23 @@ class ReconstructionView(QtWidgets.QFrame):
         )
         if not rows and self.reconList.currentRow() >= 0:
             rows = [self.reconList.currentRow()]
+        self._takeRows(rows)
+
+    def removeResults(self, results) -> int:
+        """Remove the entries of ``results`` (by identity) from the list, the
+        same way *Remove current* does; returns how many were listed. Only
+        the list changes: no file is touched."""
+        wanted = {id(result) for result in results}
+        rows = [
+            row for row in range(self.reconList.count())
+            if id(self.reconList.item(row).data(1)) in wanted
+        ]
+        if rows:
+            self._takeRows(sorted(rows, reverse=True))
+        return len(rows)
+
+    def _takeRows(self, rows) -> None:
+        """Take ``rows`` (highest first) out of the list and say so once."""
         for row in rows:
             self.reconList.takeItem(row)
         # Explicit rather than relying on the selection signal: consumers
