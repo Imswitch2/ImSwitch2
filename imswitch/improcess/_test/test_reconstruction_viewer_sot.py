@@ -815,3 +815,108 @@ def test_slice_memory_is_per_physical_view_within_one_result():
     controller._viewChanged()
     assert view.getDisplayedPlaneAxes() == ("Z", "Y")
     assert view.getDimensionStepState()["X"] == 5
+
+
+def test_shared_slice_is_clamped_for_smaller_compatible_result():
+    """Following a shared slice never addresses beyond a smaller stack."""
+    view = _FakeReconstructionView()
+    controller = _viewer_state_controller(view)
+    large = _orthogonal_volume_result("large", preferred="Left", shape=(5, 6, 10))
+    small = _orthogonal_volume_result("small", preferred="Left", shape=(5, 6, 4))
+    view._reconList = [large, small]
+
+    view._currentIndex = 0
+    controller.listItemChanged()
+    _move_spatial_step(controller, view, "X", 8)
+
+    view._currentIndex = 1
+    controller.listItemChanged()
+    assert view.getDimensionStepState()["X"] == 3
+
+# --------------------------------------------------------------------------
+# one-shot bulk view selection for the reconstruction list
+# --------------------------------------------------------------------------
+
+
+def test_apply_yz_view_to_selected_results_skips_incompatible_without_navigation():
+    view = _FakeReconstructionView()
+    controller = _viewer_state_controller(view)
+    first = _orthogonal_volume_result("first")
+    second = _orthogonal_volume_result("second")
+    flat = _FakeResult("flat", np.zeros((6, 8), dtype=np.float32))
+    unselected = _orthogonal_volume_result("unselected")
+    view._reconList = [first, second, flat, unselected]
+    view._currentIndex = 0
+    controller.listItemChanged()
+    view._viewName = "Left"
+    controller._viewChanged()
+    assert view.getDisplayedPlaneAxes() == ("Z", "Y")
+
+    view.getSelectedItemDatas = lambda: iter([
+        ("first", first), ("second", second), ("flat", flat),
+    ])
+    controller._viewerState(second)["dimension_order"] = (1, 2, 0)
+    messages = []
+    controller._commChannel.sigStatusMessage = SimpleNamespace(emit=messages.append)
+    controller._applyViewToSelected()
+
+    assert controller._viewerState(second)["view_mode"] == "Left"
+    assert "dimension_order" not in controller._viewerState(second)
+    assert "view_mode" not in controller._viewerState(flat)
+    assert "view_mode" not in controller._viewerState(unselected)
+    assert view._currentIndex == 0
+    assert "2 selected result(s)" in messages[-1]
+    assert "Skipped 1 incompatible" in messages[-1]
+
+    # A future navigation displays the assigned view; no eager rendering of B.
+    view._currentIndex = 1
+    controller.listItemChanged()
+    assert view.getDisplayedPlaneAxes() == ("Z", "Y")
+
+
+def test_apply_view_maps_monalisa_left_to_other_reconstructor_yz():
+    view = _FakeReconstructionView()
+    controller = _viewer_state_controller(view)
+    monalisa = _orthogonal_volume_result("monalisa", preferred="Left")
+    other = ProcessingResult(
+        name="other", data=np.zeros((3, 4, 5), dtype=np.float32),
+        axis_labels=["Z", "Y", "X"],
+        view_modes=[
+            SimpleNamespace(name="XY", transpose=(0, 1, 2)),
+            SimpleNamespace(name="XZ", transpose=(1, 0, 2)),
+            SimpleNamespace(name="YZ", transpose=(2, 0, 1)),
+        ],
+    )
+    view._reconList = [monalisa, other]
+    view._currentIndex = 0
+    controller.listItemChanged()
+    view.getSelectedItemDatas = lambda: iter([
+        ("monalisa", monalisa), ("other", other),
+    ])
+    controller._commChannel.sigStatusMessage = SimpleNamespace(emit=lambda _: None)
+
+    controller._applyViewToSelected()
+    assert controller._viewerState(other)["view_mode"] == "YZ"
+    view._currentIndex = 1
+    controller.listItemChanged()
+    assert view.getViewName() == "YZ"
+    assert view.getDisplayedPlaneAxes() == ("Z", "Y")
+
+
+def test_apply_named_view_clears_active_custom_napari_roll():
+    view = _FakeReconstructionView()
+    controller = _viewer_state_controller(view)
+    result = _orthogonal_volume_result("volume")
+    view._reconList = [result]
+    view._currentIndex = 0
+    controller.listItemChanged()
+    view.napariViewer.dims.order = (2, 0, 1)
+    assert view.getDisplayedPlaneAxes() == ("Z", "Y")
+    controller._viewerState(result)["dimension_order"] = (2, 0, 1)
+    view.getSelectedItemDatas = lambda: iter([("volume", result)])
+    controller._commChannel.sigStatusMessage = SimpleNamespace(emit=lambda _: None)
+
+    controller._applyViewToSelected()
+    assert view.getViewName() == "Standard"
+    assert view.getDimensionOrder() == (0, 1, 2)
+    assert view.getDisplayedPlaneAxes() == ("Y", "X")

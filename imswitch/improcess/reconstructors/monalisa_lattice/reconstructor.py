@@ -27,7 +27,7 @@ from imswitch.improcess.model.param_spec import ParamField
 from imswitch.improcess.reconstructors.base import DetectionPreview, Reconstructor, params_from_attrs
 
 from ..monalisa.calibration import PatternLocalization
-from ..monalisa.scan_overrides import scan_step_overrides
+from ..monalisa.scan_overrides import apply_scan_step_overrides, scan_step_overrides
 from ..monalisa.calibration_frames import modulation_score
 from ..monalisa.localization_settings import LocalizationSettings
 from ..monalisa.pipeline import (
@@ -47,7 +47,7 @@ from ..monalisa.scan_frame import (
     ORIENTATIONS, orient_recorded_index, orient_step_columns, raster_scan_index,
 )
 from .params_widget import AUTO, DEFAULT_PARAMS, MonalisaLatticeParamsWidget
-from .result import MonalisaLatticeResult
+from imswitch.improcess.reconstructors.monalisa.canonical_result import MonalisaResult
 from .scan import (
     LayoutScan, has_stage_count_override, layout_scan, override_layout_z,
     recorded_axis_step_nm, recorded_scan, stage_count_scan,
@@ -256,6 +256,37 @@ def pipeline_params(params: dict) -> PipelineParams:
     )
 
 
+def recorded_geometry_inputs(scan: LayoutScan, params: dict):
+    """Recorded layout, camera-space step, optional metric aspect and pixel size.
+
+    Shared by finite reconstruction and the incremental Fast session so scan
+    overrides and unknown pixel-size inference follow exactly the same path.
+    """
+    scan = apply_scan_step_overrides(scan, params)
+    pixel_nm = float(params["pixel_size_nm"])
+    step = None
+    step_aspect = None
+    if pixel_nm > 0:
+        if not any(scan.step_nm):
+            raise ValueError(
+                "A camera pixel size is set but the recording does not "
+                "say the size of its scan steps: set the step, or leave "
+                "the pixel size at 0"
+            )
+        # An axis the recording does not step, or whose step it does not
+        # say, is left to the lattice (a NaN column).
+        step = np.full((2, 2), np.nan)
+        for axis, step_nm in enumerate(scan.step_nm):
+            if step_nm:
+                step[:, axis] = 0.0
+                step[axis, axis] = step_nm / pixel_nm
+    elif all(scan.step_nm):
+        # No pixel size, but the recording says both steps: their ratio
+        # is known even if their size in pixels is not.
+        step_aspect = float(scan.step_nm[0]) / float(scan.step_nm[1])
+    return scan, step, step_aspect, pixel_nm
+
+
 class MonalisaLatticeReconstructor(Reconstructor):
     """MoNaLISA reconstruction for any illumination lattice, read from the data.
 
@@ -281,9 +312,19 @@ class MonalisaLatticeReconstructor(Reconstructor):
     execution_policy = "worker"
     output_kind = "image"
     requires_frame_stacks = True
+    supports_progressive_finite = True
     #: As MoNaLISA's: one scan ``(frames, rows, cols)`` per call, extra
     #: leading axes auto-indexed by the runner.
     core_dims_in = ("*", "Y", "X")
+
+    def iteration_params(self, params: dict) -> dict:
+        # The experimental plugin has a single reference cache, not one per
+        # indexed coordinate. Never share that cache across array indices.
+        return {**params, "reuse_localization": False}
+
+    def stack_results(self, results, match, *, loop_scales=None):
+        from ..monalisa.canonical_result import stack_indexed_images
+        return stack_indexed_images(results, match, loop_scales=loop_scales)
 
     def prepare_params(self, data_obj, params: dict | None) -> dict:
         """A default ``pixel_size_nm`` is taken from the input's attributes
@@ -462,7 +503,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
 
     def process(
         self, data_obj: "DataObj", params: dict, context=None
-    ) -> MonalisaLatticeResult:
+    ) -> MonalisaResult:
         started = time.perf_counter()
         params = {**DEFAULT_PARAMS, **dict(params or {})}
 
@@ -561,7 +602,8 @@ class MonalisaLatticeReconstructor(Reconstructor):
                     step[axis, axis] = value / pixel_nm
         elif explicit_xy and all(value is not None and value > 0 for value in axis_steps):
             aspect = float(axis_steps[0] / axis_steps[1])
-        orientation = None if params["orientation"] == AUTO else str(params["orientation"])
+        orientation = (None if str(params["orientation"]).casefold() in (str(AUTO).casefold(), "auto")
+                       else str(params["orientation"]))
         settings = pipeline_params(params)
         supplied_localization = params.get("_pattern_localization")
         if isinstance(supplied_localization, dict):
@@ -616,11 +658,15 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 frame_groups=groups,
             )
 
+        # With fixed orientation and resolved calibration, every stack shares
+        # the same geometry.  Modulation ranking is only useful to select a
+        # representative stack when orientation still needs detection.
         order = (
             _fast_contiguous_stack_order(
                 fast_extracted, scan.num_stacks, per_stack
             )
-            if fast_extracted is not None and fast_calibration_resolved
+            if (fast_extracted is not None and fast_calibration_resolved
+                and orientation is None)
             else list(range(scan.num_stacks))
         )
 
@@ -669,7 +715,6 @@ class MonalisaLatticeReconstructor(Reconstructor):
         ):
             # Cache only a localization whose whole reconstruction succeeded.
             self._remember_geometry(geometry, orientation, frames, data_obj.name)
-        record_stage("placement")
         record_stage("placement")
         report("finalize", 0, 1, "Assembling the result")
 
@@ -760,7 +805,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
         if num_planes > 1 and pinholes is not None:
             leading = ((num_time,) if num_time > 1 else ()) + (num_planes,)
             pinholes = pinholes.reshape((*leading, *pinholes.shape[1:]))
-        return MonalisaLatticeResult(
+        return MonalisaResult(
             name=f"{data_obj.name}_lattice",
             image=shaped(lambda result: result.amplitude.image),
             output_pixel_nm=output_pixel_nm,
@@ -781,7 +826,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
 
     def _process_recorded(
         self, data_obj, frames, scan: LayoutScan, params, started, report, check_cancelled
-    ) -> MonalisaLatticeResult:
+    ) -> MonalisaResult:
         """Reconstruct a recording whose acquisition layout places its frames.
 
         One stack per Z plane and timepoint, all on the raster of one
@@ -799,43 +844,8 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 now = time.perf_counter()
                 stage_times[name] = round(now - stage_t0, 6)
                 stage_t0 = now
-
-        typed_x, typed_y, typed_z = scan_step_overrides(params)
-        if any(value > 0 for value in (typed_x, typed_y, typed_z)):
-            scan = replace(
-                scan,
-                step_nm=tuple(
-                    (override or recorded) if count > 1 else None
-                    for override, recorded, count in zip(
-                        (typed_x, typed_y), scan.step_nm, scan.counts
-                    )
-                ),
-                plane_step_nm=(typed_z or scan.plane_step_nm)
-                              if scan.num_planes > 1 else None,
-                source=f"{scan.source}, step from the panel",
-            )
+        scan, step, step_aspect, pixel_nm = recorded_geometry_inputs(scan, params)
         self._logger.info(f"{data_obj.name}: scan of {scan.describe()}")
-        pixel_nm = float(params["pixel_size_nm"])
-        step = None
-        step_aspect = None
-        if pixel_nm > 0:
-            if not any(scan.step_nm):
-                raise ValueError(
-                    "A camera pixel size is set but the recording does not "
-                    "say the size of its scan steps: set the step, or leave "
-                    "the pixel size at 0"
-                )
-            # An axis the recording does not step, or whose step it does not
-            # say, is left to the lattice (a NaN column).
-            step = np.full((2, 2), np.nan)
-            for axis, step_nm in enumerate(scan.step_nm):
-                if step_nm:
-                    step[:, axis] = 0.0
-                    step[axis, axis] = step_nm / pixel_nm
-        elif all(scan.step_nm):
-            # No pixel size, but the recording says both steps: their ratio
-            # is known even if their size in pixels is not.
-            step_aspect = float(scan.step_nm[0]) / float(scan.step_nm[1])
         settings = pipeline_params(params)
         supplied_localization = params.get("_pattern_localization")
         if isinstance(supplied_localization, dict):
@@ -854,7 +864,8 @@ class MonalisaLatticeReconstructor(Reconstructor):
         # The layout says where every frame is along the stage axes; how the
         # stage lies against the camera (signs, a swap) is read from the data
         # unless it is set, as for a raster.
-        orientation = None if params["orientation"] == AUTO else str(params["orientation"])
+        orientation = (None if str(params["orientation"]).casefold() in (str(AUTO).casefold(), "auto")
+                       else str(params["orientation"]))
         reuse_localization = bool(params["reuse_localization"])
         reference_source = None
         reuse_note = None
@@ -917,7 +928,10 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 frame_groups=groups,
             )
             notes["fast execution"] = "batched amplitude-only extraction"
-            if fast_calibration_resolved:
+            # Only Auto orientation needs the best-modulated stack first.
+            # Locked/manual orientation uses acquisition order and avoids the
+            # unnecessary per-stack nanvar pass (and empty-slice warnings).
+            if fast_calibration_resolved and orientation is None:
                 order = _fast_stack_order(fast_extracted, scan)
                 if scan.num_stacks > 1:
                     notes["orientation stack"] = (
@@ -1026,7 +1040,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
             pinholes = planes(lambda result: result.pinholes.images)
             offsets = (first.pinholes.dx, first.pinholes.dy)
         report("finalize", 1, 1, "Done")
-        final = MonalisaLatticeResult(
+        final = MonalisaResult(
             name=f"{data_obj.name}_lattice",
             image=planes(lambda result: result.amplitude.image),
             output_pixel_nm=output_pixel_nm,
@@ -1065,7 +1079,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
                 )
         return final
 
-    def consolidate(self, results: list) -> MonalisaLatticeResult:
+    def consolidate(self, results: list) -> MonalisaResult:
         """The results of several recordings as one, along a ``T`` axis.
 
         A time lapse recorded one file per timepoint is reconstructed one
@@ -1100,7 +1114,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
         diagnostics["consolidated"] = f"{len(results)} results: " + ", ".join(
             result.name for result in results
         )
-        return MonalisaLatticeResult(
+        return MonalisaResult(
             name=first.name,
             image=along(lambda result: result.data),
             output_pixel_nm=first.output_pixel_size_nm,
@@ -1134,7 +1148,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
         return [first] + [stack for stack in range(scan.num_stacks) if stack != first]
 
     @staticmethod
-    def update_fast_placement(result: MonalisaLatticeResult, orientation: str) -> MonalisaLatticeResult:
+    def update_fast_placement(result: MonalisaResult, orientation: str) -> MonalisaResult:
         """Re-place a retained Fast result for another scan orientation.
 
         No localization, Gaussian solve or raw-frame processing is repeated.
@@ -1182,7 +1196,7 @@ class MonalisaLatticeReconstructor(Reconstructor):
             placement_residual_px=float(geometry.commensurate_residual),
             update="placement only (retained Fast extraction)",
         )
-        updated = MonalisaLatticeResult(
+        updated = MonalisaResult(
             name=result.name,
             image=_recorded_planes(cache.scan, rebuilt, lambda item: item.amplitude.image),
             output_pixel_nm=output_pixel_nm,

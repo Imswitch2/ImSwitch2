@@ -577,3 +577,42 @@ def test_close_all_survives_windows_qt_already_deleted(qtbot):
     assert manager.windows() == []
     assert sip.isdeleted(first) and (sip.isdeleted(second) or not second.isVisible())
     manager.closeAll()                     # and a second call is harmless
+
+
+
+def test_file_backing_is_released_after_the_window_is_disposed(windowed):
+    pane, controller, manager = windowed
+    result = _result("file")
+    pane.add(result)
+    window = manager.windowFor(result)
+    released = []
+    result._session_backing_data_obj = SimpleNamespace(
+        checkAndUnloadData=lambda: released.append((window.result, manager.windowFor(result)))
+    )
+    controller._resultsChanged()
+    pane.reconList.takeItem(0)
+    controller._resultsChanged()
+    assert released == [(None, None)]
+
+
+def test_live_window_user_scrub_pins_only_the_time_axis(windowed):
+    pane, controller, manager = windowed
+    result = _result("live", (4, 3, 8, 9), "TZYX")
+    pane.add(result)
+    controller._liveItem = pane.reconList.currentItem()
+    controller._liveFollowLatest = True
+    controller._livePinnedTimepoint = None
+    controller._liveLatestTimepoint = 3
+    controller._liveProgrammaticStep = False
+    window = manager.windowFor(result)
+    # The controller is constructed without QObject initialization in this
+    # fixture; connect these callbacks directly, as for window activation.
+    manager.sigWindowAxisChanged.connect(lambda w, a, i: controller._windowAxisChanged(w, a, i))
+    controller._advanceLiveTimeSlider()
+    assert window.current_index()[0] == 3 and controller._liveFollowLatest
+    window._sliders[1][0].setValue(1)
+    assert controller._liveFollowLatest
+    window._sliders[0][0].setValue(1)
+    assert not controller._liveFollowLatest and controller._livePinnedTimepoint == 1
+    controller._advanceLiveTimeSlider()
+    assert window.current_index()[0] == 1

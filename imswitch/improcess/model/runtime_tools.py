@@ -190,7 +190,26 @@ def runtime_analysis_tool_specs(origin: str = "all") -> dict[str, RuntimeAnalysi
         )
     if origin in ("all", "builtin"):
         specs.update(_NON_PROCESSOR_TOOL_SPECS)
+    if origin in ("all", "user"):
+        from imswitch.improcess.model.analysis_tools import available_user_analysis_tools
+
+        for tool_id, tool_cls in available_user_analysis_tools().items():
+            # Never allow a user plugin to replace a registered processor/panel.
+            if tool_id in specs:
+                continue
+            specs[tool_id] = RuntimeAnalysisToolSpec(
+                id=tool_id,
+                title=str(tool_cls.name or tool_id),
+                attribute=_generic_analysis_tool_attribute(tool_id),
+                widget_kind="analysis-tool",
+                category=str(tool_cls.category or "Other"),
+            )
     return specs
+
+
+def builtin_analysis_tool_ids() -> set[str]:
+    """Ids reserved by the built-in non-processor panels."""
+    return set(_NON_PROCESSOR_TOOL_SPECS)
 
 
 def runtime_analysis_tool_choices(origin: str = "all") -> list[tuple[str, str]]:
@@ -224,6 +243,9 @@ def runtime_result_processor_ids() -> list[str]:
     ]
 
 
+def _generic_analysis_tool_attribute(tool_id: str) -> str:
+    normalized = "".join(char if char.isalnum() else "_" for char in tool_id)
+    return f"runtimeAnalysisWidget_{normalized}"
 def sorted_tool_specs(specs) -> list[RuntimeAnalysisToolSpec]:
     """``specs`` in menu order: by category (:mod:`..processors.categories`
     order), then title, then id."""

@@ -152,6 +152,7 @@ class ResultProcessorController(ImProcessWidgetController):
         self._previewRunner = PreviewRunner()
         self._previewRunner.sigFinished.connect(self._previewFinished)
         self._runner.sigOutput.connect(self._runOutput)
+        self._runner.sigProgress.connect(self._runProgress)
         self._runner.sigFinished.connect(self._runFinished)
         self._commChannel.sigCurrentResultChanged.connect(self._widget.setCurrentResult)
         self._commChannel.sigResultsChanged.connect(self.resultsChanged)
@@ -311,6 +312,13 @@ class ResultProcessorController(ImProcessWidgetController):
 
     def _runOutput(self, text: str) -> None:
         call_param_hook(self._widget, "output_appended", text, logger=self._logger)
+
+    def _runProgress(self, event) -> None:
+        """Queued GUI-thread updates; the worker never touches QWidget."""
+        setter = getattr(self._widget, "setProgressEvent", None)
+        if callable(setter):
+            setter(event)
+        call_param_hook(self._widget, "on_progress", event, logger=self._logger)
 
     def _runFinished(self, outcome) -> None:
         inputs, self._runInputs = self._runInputs, None

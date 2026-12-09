@@ -70,6 +70,13 @@ def _reconstruct_one(reconstructor, source, requested: dict, context, progress, 
                 raise InputContractError(f"{getattr(reconstructor, 'name', '')}: {exc}") from exc
     extra = None
     if match is not None and match.iterates:
+        scope = getattr(source, "_improcess_timepoint_scope", None)
+        if scope is not None and any(str(label).casefold() in ("t", "time", "timepoint")
+                                     for label in match.loop_labels):
+            raise InputContractError(
+                "A resolved logical timepoint still has an outer time axis; "
+                "cannot auto-index it as another acquisition timepoint"
+            )
         result = iteration.reconstruct_each(
             reconstructor, source, params, match, context=context, progress=progress, cancel=cancel,
         )

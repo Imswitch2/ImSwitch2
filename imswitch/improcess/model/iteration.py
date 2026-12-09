@@ -287,7 +287,7 @@ def slice_input(data_obj, match: CoreMatch, index: tuple[int, ...], *, attrs: di
     piece = np.asarray(handle[tuple(index)])
     loops = len(match.loop_shape)
     name = f"{getattr(data_obj, 'name', 'data')} [{index_text(match, index)}]"
-    return ResultDataObj(
+    sliced = ResultDataObj(
         data_obj,
         name=name,
         data=piece,
@@ -297,6 +297,70 @@ def slice_input(data_obj, match: CoreMatch, index: tuple[int, ...], *, attrs: di
         attrs=attrs,
         parent=getattr(data_obj, "provenance_parent", None) or data_obj,
     )
+    scope = getattr(data_obj, "_improcess_timepoint_scope", None)
+    if scope is not None:
+        sliced._improcess_timepoint_scope = scope
+    return sliced
+
+
+def reconstruction_slice_attrs(data_obj, match: CoreMatch) -> dict:
+    """Keep a physical frame-stream layout only when it describes each core.
+
+    Derived image results retain main's normal slicing policy: their raw
+    layout is history, not the geometry of the new array. A physical recording
+    may instead depend on that layout to place its detector frames. Never
+    silently fall back to guessed scan geometry on such a recording.
+    """
+    from imswitch.improcess.model.result_source import slice_attrs
+    from imswitch.imcommon.model.acquisition_layout import (
+        PAYLOAD_DETECTOR_FRAME_STREAM, decode_acquisition_layout,
+        encode_acquisition_layout, validate_acquisition_layout,
+    )
+
+    attrs = dict(getattr(data_obj, "attrs", None) or {})
+    if getattr(data_obj, "provenance_parent", None) is not None:
+        return slice_attrs(attrs)
+    layout = getattr(data_obj, "_acquisitionLayoutOverride", None)
+    cached = getattr(data_obj, "_acquisitionLayoutResolution", None)
+    if layout is None and getattr(cached, "is_authoritative", False):
+        layout = cached.layout
+    encoded = attrs.get("AcquisitionLayout:json")
+    try:
+        if layout is not None:
+            pass
+        elif encoded is not None:
+            layout = decode_acquisition_layout(encoded)
+        elif attrs.get("AcquisitionLayout:schema") is not None:
+            raise ValueError("Missing acquisition layout JSON")
+        else:
+            resolved = getattr(data_obj, "acquisition_layout", None)
+            if getattr(resolved, "is_authoritative", False):
+                layout = resolved.layout
+    except (ValueError, TypeError) as exc:
+        raise IterationError(f"Cannot auto-index this recording layout: {exc}") from exc
+    if layout is None or layout.payload_kind != PAYLOAD_DETECTOR_FRAME_STREAM:
+        return slice_attrs(attrs)
+
+    handle = getattr(data_obj, "data_handle", None)
+    core_shape = tuple(handle.shape[len(match.loop_shape):])
+    issues = validate_acquisition_layout(layout, shape=core_shape)
+    # The same named physical dimension cannot simultaneously describe a
+    # recorded frame loop and a separate array index without a projection.
+    outer_kinds = {"t": "time", "time": "time", "timepoint": "time",
+                   "c": "condition", "channel": "condition", "condition": "condition"}
+    outer = {outer_kinds.get(str(label).casefold(), str(label).casefold())
+             for label in match.loop_labels}
+    overlap = any(loop.count > 1 and loop.kind in outer for loop in layout.event_loops)
+    if (len(core_shape) != 3 or len(layout.storage_axes) != 3 or overlap
+            or any(issue.severity == "error" for issue in issues)):
+        raise IterationError(
+            "Automatic indexing cannot project this recorded frame layout onto "
+            "the individual input slices; resolve the physical acquisition first"
+        )
+    kept = slice_attrs(attrs)
+    kept.update({"AcquisitionLayout:schema": layout.schema,
+                 "AcquisitionLayout:json": encode_acquisition_layout(layout)})
+    return kept
 
 
 def reconstruct_each(reconstructor, data_obj, params: dict, match: CoreMatch, *, context=None,
@@ -307,12 +371,7 @@ def reconstruct_each(reconstructor, data_obj, params: dict, match: CoreMatch, *,
     No provenance is recorded here: the caller records one node for the
     whole loop.
     """
-    from imswitch.improcess.model.result_source import slice_attrs
-
-    try:
-        attrs = slice_attrs(dict(getattr(data_obj, "attrs", None) or {}))
-    except Exception:
-        attrs = {}
+    attrs = reconstruction_slice_attrs(data_obj, match)
     scales = list(getattr(data_obj, "axis_scales", None) or [])
     total = match.count
     outputs = []
@@ -320,10 +379,12 @@ def reconstruct_each(reconstructor, data_obj, params: dict, match: CoreMatch, *,
     for number, index in enumerate(np.ndindex(*match.loop_shape)):
         check_cancelled(cancel, context)
         piece = slice_input(data_obj, match, index, attrs=attrs, scales=scales)
+        index_params = getattr(reconstructor, "iteration_params", None)
+        piece_params = index_params(params) if callable(index_params) else dict(params)
         if context is not None:
-            output = reconstructor.process(piece, dict(params), context=context)
+            output = reconstructor.process(piece, piece_params, context=context)
         else:
-            output = reconstructor.process(piece, dict(params))
+            output = reconstructor.process(piece, piece_params)
         if number == 0:
             guard_memory(output, total, str(what))
         outputs.append(output)
