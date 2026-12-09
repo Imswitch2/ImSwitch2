@@ -1969,9 +1969,12 @@ under a category with one key press, for a quick clean-up or split.
   decision and shows the next item; **Back** (Backspace) steps back one so
   its decision can be changed. The panel shows the progress (``12 / 80``) and
   how many items each category has.
-- At the last item, or on **Apply** at any time, the decisions are carried
-  out; **Cancel** forgets them. Nothing changes before that. Items not yet
-  sorted go to no category, and the line under the panel says how many.
+- After the last item the pass stops at *All sorted*: the category keys do
+  nothing more, **Back** (Backspace) still changes the last decision, and
+  **Apply** (or Enter) carries the decisions out. Apply works at any time
+  before that too; **Cancel** forgets every decision. Nothing changes before
+  Apply. Items not yet sorted go to no category, and the line under the panel
+  says how many.
 
 What Apply does:
 
@@ -1993,10 +1996,12 @@ With the toolbar's *Gallery* on, the next planes are shown beside the one
 being sorted, which is always the first tile; a decision applies to that one
 only.
 
-The keys belong to the panel only while a pass runs, and only when the panel
-or the reconstruction viewer has the keyboard focus: then they sort and never
-also move the viewer's sliders; elsewhere, and before Start and after the
-end, they do what they always do. A held key sorts one item.
+The keys belong to the panel only while a pass runs, and only when the panel,
+the reconstruction viewer (docked or floated) or, with separate image windows,
+a window showing the data being sorted has the keyboard focus: then they sort
+and never also move a slider. Keys typed into a text field, a spin box or a
+combo box, in a dialog, or in any other panel or window do what they always
+do, as do all keys before Start and after the pass. A held key sorts one item.
 
 .. _improcess-python-step:
 

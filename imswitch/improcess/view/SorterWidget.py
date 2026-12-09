@@ -7,9 +7,12 @@ shows the items.
 
 The keys are local. They are read by an event filter installed on the
 application only between Start and the end of the pass, and only for key
-presses aimed at this panel or at the *key scope* widgets (the reconstruction
-viewer), where they are consumed -- so napari's own Left/Right never also
-moves a slider, and no key is taken from any other panel, at any time.
+presses aimed at this panel, at the *key scope* widgets (the reconstruction
+viewer, docked or floated) or at a separate image window showing data being
+sorted, where they are consumed -- so napari's own Left/Right never also
+moves a slider, and no key is taken from any other panel, at any time. Keys
+typed into a text field, spin box or combo box, or in a dialog, are never
+taken. After the last decision the category keys do nothing; Enter applies.
 """
 
 from __future__ import annotations
@@ -35,6 +38,12 @@ PANEL_WIDTH_PX = 340
 
 _DIGIT_KEYS = {getattr(QtCore.Qt, f"Key_{digit}"): str(digit) for digit in range(1, 10)}
 _NAMED_KEYS = {QtCore.Qt.Key_Left: "Left", QtCore.Qt.Key_Right: "Right"}
+_APPLY_KEYS = (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter)
+#: Widgets whose keys are typing, never sorting.
+_TYPING_WIDGETS = (
+    QtWidgets.QLineEdit, QtWidgets.QAbstractSpinBox, QtWidgets.QComboBox,
+    QtWidgets.QTextEdit, QtWidgets.QPlainTextEdit,
+)
 #: Modifiers a sorting key may carry (the keypad's digits report this one).
 _ALLOWED_MODIFIERS = QtCore.Qt.KeypadModifier
 
@@ -62,6 +71,8 @@ class SorterWidget(QtWidgets.QWidget):
         self._filterInstalled = False
         self._scope: list[QtWidgets.QWidget] = []
         self._bindings: dict[str, int] = {}
+        self._awaitingApply = False
+        self._acceptsWindow = None
         self.setFocusPolicy(QtCore.Qt.StrongFocus)
 
         layout = QtWidgets.QVBoxLayout(self)
@@ -265,6 +276,7 @@ class SorterWidget(QtWidgets.QWidget):
             self.setFocus(QtCore.Qt.OtherFocusReason)
         else:
             self._removeFilter()
+            self.setAwaitingApply(False)
             self.progressLabel.setText("")
             self.itemLabel.setText("")
             self.countsLabel.setText("")
@@ -280,7 +292,7 @@ class SorterWidget(QtWidgets.QWidget):
         self.cancelButton.setEnabled(running)
         self.backButton.setEnabled(running)
         for button in self.categoryButtons:
-            button.setEnabled(running)
+            button.setEnabled(running and not self._awaitingApply)
 
     def showProgress(self, progress: str, item: str, counts: str, decided: int | None = None) -> None:
         """``12 / 80``, the item's name, the per-category counts; ``decided``
@@ -297,10 +309,23 @@ class SorterWidget(QtWidgets.QWidget):
 
     # -- keys -------------------------------------------------------------------
 
-    def setKeyScope(self, widgets) -> None:
+    def setKeyScope(self, widgets, acceptsWindow=None) -> None:
         """Widgets besides this panel whose key presses sort while running
-        (the reconstruction viewer)."""
+        (the reconstruction viewer), and ``acceptsWindow(window)``: whether a
+        separate image window (window mode) takes the keys too."""
         self._scope = [widget for widget in widgets if widget is not None]
+        self._acceptsWindow = acceptsWindow
+
+    def setAwaitingApply(self, awaiting: bool) -> None:
+        """Every item is decided: Apply (or Enter) is what comes next."""
+        self._awaitingApply = bool(awaiting)
+        self.applyButton.setDefault(self._awaitingApply)
+        self.applyButton.setStyleSheet("font-weight: bold;" if self._awaitingApply else "")
+        for button in self.categoryButtons:
+            button.setEnabled(self._running and not self._awaitingApply)
+
+    def isAwaitingApply(self) -> bool:
+        return self._awaitingApply
 
     def bindings(self) -> dict[str, int]:
         return dict(self._bindings)
@@ -323,11 +348,22 @@ class SorterWidget(QtWidgets.QWidget):
     def _inScope(self, obj) -> bool:
         if not isinstance(obj, QtWidgets.QWidget):
             return False
+        focus = QtWidgets.QApplication.focusWidget()
+        for widget in (obj, focus):
+            if isinstance(widget, _TYPING_WIDGETS):
+                return False
         roots = [self, *self._scope]
         widget = obj
         while widget is not None:
+            if isinstance(widget, QtWidgets.QDialog):
+                return False
             if any(widget is root for root in roots):
                 return True
+            if self._acceptsWindow is not None and _isImageWindow(widget):
+                try:
+                    return bool(self._acceptsWindow(widget))
+                except Exception:
+                    return False
             widget = widget.parentWidget()
         return False
 
@@ -339,6 +375,8 @@ class SorterWidget(QtWidgets.QWidget):
         key = event.key()
         if key == QtCore.Qt.Key_Backspace:
             return ("back", None)
+        if key in _APPLY_KEYS:
+            return ("apply", None) if self._awaitingApply else None
         name = _NAMED_KEYS.get(key) or _DIGIT_KEYS.get(key)
         if name is None or name not in self._bindings:
             return None
@@ -364,13 +402,25 @@ class SorterWidget(QtWidgets.QWidget):
             try:
                 if what == "back":
                     self.sigBackRequested.emit()
-                else:
+                elif what == "apply":
+                    self.sigApplyRequested.emit()
+                elif not self._awaitingApply:
                     self.sigCategoryChosen.emit(index)
             except Exception:
                 self._logger.exception("Sorting key failed")
         # Consumed: the viewer (napari's Left/Right) and the focused widget
         # never see a sorting key while a pass runs, and a held key sorts once.
         return True
+
+
+def _isImageWindow(widget) -> bool:
+    """A separate ImProcess image window (window mode), without importing
+    its pyqtgraph module when window mode is not in use."""
+    import sys
+
+    module = sys.modules.get("imswitch.improcess.view.image_window")
+    cls = getattr(module, "ImageWindow", None) if module is not None else None
+    return cls is not None and isinstance(widget, cls)
 
 
 __all__ = ["PANEL_WIDTH_PX", "SorterWidget"]

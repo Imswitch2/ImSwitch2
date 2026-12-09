@@ -101,6 +101,18 @@ def qapp():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+_PANELS = []
+
+
+@pytest.fixture(autouse=True)
+def _end_every_pass():
+    """A test that leaves a pass running must not leave its key filter on
+    the application for the tests after it."""
+    yield
+    while _PANELS:
+        _PANELS.pop().setRunning(False)
+
+
 class _Pane(QtWidgets.QWidget):
     """The results list with the shipping list methods of ReconstructionView."""
 
@@ -159,6 +171,7 @@ def _rig(qapp, results, displayed=("Z", "Y", "X"), confirm=lambda *_: True):
     viewer.keyPressEvent = lambda event: viewer.keys.append(event.key())
     viewer.setFocusPolicy(QtCore.Qt.StrongFocus)
     widget = SorterWidget()
+    _PANELS.append(widget)
     recon = _Recon(pane, channel, displayed)
     produced = []
     channel.sigResultProduced.connect(lambda result, name: produced.append(result))
@@ -242,9 +255,10 @@ def test_a_refused_confirmation_changes_nothing_and_keeps_sorting(qapp, qtbot):
     rig = _rig(qapp, results, confirm=lambda *_: False)
     rig.widget.startButton.click()
     qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)
-    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)  # the last: Apply, refused
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Left)
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Return)  # Apply, refused
     assert _names(rig.pane) == ["r0", "r1"] and rig.widget.isRunning()
-    assert rig.controller.session.position == 1
+    assert rig.widget.isAwaitingApply() and rig.controller.session.finished
 
 
 def test_three_categories_label_results_instead_of_removing(qapp, qtbot):
@@ -255,6 +269,8 @@ def test_three_categories_label_results_instead_of_removing(qapp, qtbot):
     rig.widget.startButton.click()
     for key in (QtCore.Qt.Key_3, QtCore.Qt.Key_Left, QtCore.Qt.Key_2):
         qtbot.keyClick(rig.widget, key)
+    assert _names(rig.pane) == ["r0", "r1", "r2"]  # nothing before Apply
+    rig.widget.applyButton.click()
     assert _names(rig.pane) == ["r0 [Category 3]", "r1 [Category 1]", "r2 [Category 2]"]
     assert results[0].metadata["sort_category"] == "Category 3"
 
@@ -324,3 +340,58 @@ def test_the_viewer_slider_reaches_every_plane_of_a_scaled_axis():
     assert dims.current_step[0] == 7
     ReconstructionView.moveDimStep(stand_in, 0, 40)
     assert dims.current_step[0] == 9
+
+
+def test_after_the_last_item_the_pass_waits_for_apply(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(2)]
+    rig = _rig(qapp, results)
+    rig.widget.startButton.click()
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Return)  # Enter does nothing yet
+    assert rig.controller.session.decisions == [None, None]
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Left)
+    assert rig.widget.isAwaitingApply() and rig.widget.applyButton.isDefault()
+    assert "All sorted" in rig.widget.itemLabel.text()
+    assert _names(rig.pane) == ["r0", "r1"]
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)  # no more deciding
+    assert rig.controller.session.decisions == [1, 0]
+    assert rig.viewer.keys == [QtCore.Qt.Key_Return]  # Enter was not taken before the end
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Backspace)  # change the last one
+    assert not rig.widget.isAwaitingApply()
+    qtbot.keyClick(rig.widget, QtCore.Qt.Key_Right)
+    assert rig.controller.session.decisions == [1, 1]
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Enter)
+    assert not rig.widget.isRunning() and _names(rig.pane) == ["r0", "r1"]
+    assert "Nothing to change" in rig.widget.summaryLabel.text()
+
+
+def test_keys_follow_the_viewer_floated_into_its_own_window(qapp, qtbot):
+    rig = _rig(qapp, [_result("r0", np.zeros((2, 4, 4))), _result("r1", np.zeros((2, 4, 4)))])
+    floating = QtWidgets.QWidget(None, QtCore.Qt.Tool)  # a floated dock's window
+    qtbot.addWidget(floating)
+    rig.viewer.setParent(floating)
+    rig.widget.startButton.click()
+    qtbot.keyClick(rig.viewer, QtCore.Qt.Key_Right)
+    assert rig.controller.session.decisions == [1, None] and rig.viewer.keys == []
+
+
+def test_an_image_window_of_the_sorted_data_takes_the_keys_typing_does_not(qapp, qtbot):
+    from imswitch.improcess.view.image_window import ImageWindow
+
+    stack = _result("stack", np.arange(4 * 4 * 4, dtype=float).reshape(4, 4, 4))
+    other = _result("other", np.zeros((4, 4, 4)))
+    rig = _rig(qapp, [other, stack])
+    mine, theirs = ImageWindow(stack), ImageWindow(other)
+    for window in (mine, theirs):
+        qtbot.addWidget(window)
+    field = QtWidgets.QSpinBox(mine)
+    rig.widget.setMode(MODE_STACK)
+    rig.widget.startButton.click()
+    assert rig.controller.session.count == 4
+    qtbot.keyClick(theirs, QtCore.Qt.Key_Right)  # another result's window
+    assert rig.controller.session.decisions[0] is None
+    field.setFocus()
+    qtbot.keyClick(field, QtCore.Qt.Key_2)  # typing into a spin box
+    assert rig.controller.session.decisions[0] is None
+    qtbot.keyClick(mine, QtCore.Qt.Key_Right)
+    assert rig.controller.session.decisions[0] == 1
