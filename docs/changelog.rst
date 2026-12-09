@@ -172,6 +172,7 @@ Unreleased
 
 **Fixes**
 
+- **Keyboard shortcuts work from a floating dock window.** A dock floated out of ImControl or ImProcess (the image viewer, for one) is a window of its own, and the module's shortcuts, the positioner jog keys among them, did nothing while it had focus until the main window was clicked. The shortcuts now also act in that module's floating windows, and still not in another module's windows, the Config Studio or behind a modal dialog.
 - **Live Recon: a failed save no longer deletes the previous recording.** The raw frames are written to a temporary file beside the chosen one, which replaces it only once the write has finished; a failed write leaves the earlier file as it was and removes the temporary one.
 - **Live Recon asks before replacing a reconstruction.** The save dialog's overwrite question covers only the HDF5 file it names; when the ``_recon`` file next to it (or the ``.h5`` added to a name typed without it) already exists, ImSwitch now names those files and replaces them only if you agree, otherwise nothing is saved.
 - **Lifetime: a run's result stays with the detector it was measured on.** Selecting another detector before a Run finished showed the result under the newly selected one and none under the measured one; it is now filed under the detector the run started on (Keep histograms off and on).
