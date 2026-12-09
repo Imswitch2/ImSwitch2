@@ -56,7 +56,7 @@ class SorterController(ImProcessWidgetController):
         self._axisLabel = ""
         self._firstRemoves = True
 
-        self._widget.setKeyScope(list(keyScope))
+        self._widget.setKeyScope(list(keyScope), acceptsWindow=self._acceptsWindow)
         self._widget.sigStartRequested.connect(self.start)
         self._widget.sigApplyRequested.connect(self.apply)
         self._widget.sigCancelRequested.connect(self.cancel)
@@ -126,17 +126,25 @@ class SorterController(ImProcessWidgetController):
         self._source, self._axis, self._axisLabel = result, int(axis), choices[axis]
         return int(data.shape[self._axis])
 
+    def _acceptsWindow(self, window) -> bool:
+        """A separate image window takes the sorting keys when it shows the
+        data being sorted: the stack, or one of the results of the pass."""
+        result = getattr(window, "result", None)
+        if self._session is None or result is None:
+            return False
+        if self._mode == MODE_STACK:
+            return result is self._source
+        return any(result is item for _name, item in self._items)
+
     def decide(self, category: int) -> None:
-        if self._session is None:
+        if self._session is None or self._session.finished:
             return
         self._session.decide(category)
-        if self._session.finished:
-            self.apply()
-        else:
-            self._show()
+        self._show()
 
     def back(self) -> None:
         if self._session is not None and self._session.back():
+            self._widget.setAwaitingApply(False)
             self._show()
 
     def cancel(self) -> None:
@@ -154,9 +162,15 @@ class SorterController(ImProcessWidgetController):
 
     def _show(self) -> None:
         session = self._session
+        if session.finished:
+            self._widget.showProgress(
+                f"{session.count} / {session.count}",
+                "All sorted — Apply (Enter), or Back to change.",
+                session.counts_text(),
+            )
+            self._widget.setAwaitingApply(True)
+            return
         index = session.current
-        if index is None:
-            index = session.count - 1
         if self._mode == MODE_STACK:
             if self._activeResult() is not self._source:
                 self._recon.selectResult(self._source)
@@ -180,9 +194,7 @@ class SorterController(ImProcessWidgetController):
             summary = self._applyStack(session)
         else:
             summary = self._applyResults(session)
-            if summary is None:  # the removal was not confirmed: keep sorting
-                if session.finished:
-                    session.back()
+            if summary is None:  # the removal was not confirmed: nothing changes
                 self._show()
                 return
         self._end()
