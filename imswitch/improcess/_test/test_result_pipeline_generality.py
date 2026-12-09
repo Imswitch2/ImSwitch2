@@ -105,6 +105,8 @@ def test_only_allowlisted_view_modules_create_napari_layers():
       - processor_preview: the processor panels' ephemeral single-plane
         preview layer only, removed by Clear, a plane or result change and a
         real run; the run publishes the processor's results.
+      - gallery_view: the slice gallery's montage image and tile frames,
+        a pure view of the shown result, removed when the gallery is off.
     """
     view_dir = Path(__file__).resolve().parent.parent / "view"
     markers = ("add_image(", "add_labels(", "add_points(", "add_shapes(")
@@ -115,6 +117,7 @@ def test_only_allowlisted_view_modules_create_napari_layers():
         "StackSubsetDialog.py": {"add_shapes("},
         "PSFResolutionWidget.py": {"add_points("},
         "processor_preview.py": {"add_image(", "add_labels("},
+        "gallery_view.py": {"add_image(", "add_shapes("},
     }
 
     offenders = []

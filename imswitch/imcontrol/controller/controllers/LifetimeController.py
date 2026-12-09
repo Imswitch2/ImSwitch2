@@ -2,8 +2,10 @@
 
 What it owns (Lifetime 2.0 plan, section 5.2):
 
-* the live views, fed by the detector's ``sigTimeResolvedProducts``
-  (queued from the worker thread) -- decay, lifetime histogram, phasor
+* the live views, fed by the ``sigTimeResolvedProducts`` of every
+  time-resolved detector (queued from the worker thread; the panel stays
+  subscribed to all of them, and what the unselected ones deliver is only
+  cached, per detector, so that selecting one redraws it at once) -- decay, lifetime histogram, phasor
   readout, scatter, and the viewer layers (lifetime, intensity, an
   intensity-weighted overlay, the pile-up map), created and updated in
   place through ``sigUpsertStaticLayer``;
@@ -17,8 +19,15 @@ What it owns (Lifetime 2.0 plan, section 5.2):
 * the Signals panel: the card's health sampler, trigger levels, sweeps,
   scope snapshots and the pre-flight checklist, every blocking call on the
   worker thread;
-* widget state (mode, display, colour range, accumulate, name) through
-  ``StatefulComponentMixin``. Device conditioning is setup-file state and
+* "Keep histograms (per-pixel)": with it ticked, Run once and Live run
+  every time-resolved detector that takes part in the scan (one product
+  session each, ``capture_cube=True``) and keep the last valid per-pixel
+  cube of each in RAM (``_kept``) for Save, within
+  ``memory.keptHistogramsMB``; scans started from the Scan panel are not
+  covered (that would need a product session armed outside this panel's
+  runs, see ``_onKeepHistogramsToggled``);
+* widget state (mode, display, colour range, accumulate, name, keep
+  histograms) through ``StatefulComponentMixin``. Device conditioning is setup-file state and
   is never restored from widget state.
 """
 
@@ -33,7 +42,7 @@ from typing import Optional
 
 import numpy as np
 
-from imswitch.imcommon.model import initLogger
+from imswitch.imcommon.model import initLogger, memory_limits
 from imswitch.imcommon.model.cancellation import (
     CancelToken,
     OperationCancelled,
@@ -48,7 +57,8 @@ from imswitch.imcontrol.model.timeresolved import (
     load_gate_preset,
     pileup_fraction,
 )
-from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS
+from imswitch.imcontrol.view.widgets.LifetimeWidget import GATE_COLORMAPS, overlayColours
+from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -79,6 +89,48 @@ ACCUMULATION_KEYS = ('binwidth_ps', 'n_bins', 'fit_method', 'laser_rep_rate_mhz'
 #: long accumulation neither grows without bound nor makes each render
 #: concatenate every scan so far on the GUI thread.
 POOL_MAX_VALUES = 1_000_000
+#: What the panel remembers per detector (the attributes of the selected one
+#: live on the controller; those of the others in ``_cache[name]``), each
+#: with its empty value. Only the last result is kept, never a history.
+DETECTOR_STATE = (
+    ('_lastLive', None), ('_lastProducts', None), ('_lastLifetime', None), ('_lastRender', None),
+    ('_lastDecay', None), ('_lastGateImages', None), ('_lastRunParams', None),
+    ('_stedPeakNs', None), ('_t0SourceId', None), ('_pooledLifetimes', list), ('_pooledSeen', 0),
+    ('_pileupMax', 0.0),
+)
+#: The kept histograms' limit when ``memory.keptHistogramsMB`` is not set.
+KEPT_HISTOGRAMS_DEFAULT_BYTES = 2048 * memory_limits.MIB
+#: Bytes per histogram bin of a kept cube: the card's counts as uint32.
+CUBE_BIN_BYTES = 4
+
+
+def add_cube(total, cube):
+    """``total + cube`` for summing per-pixel histograms over scans, in place
+    where it can be. Integer counts stay in their dtype (uint32 from the
+    card) unless a bin could exceed it: the sum is then promoted to uint64
+    first, so it never wraps silently. ``total`` None: ``cube`` itself."""
+    cube = np.asarray(cube)
+    if total is None:
+        return cube
+    if total.shape != cube.shape:
+        raise ValueError(f'histograms of {total.shape} and {cube.shape} cannot be summed')
+    dtype = np.promote_types(total.dtype, cube.dtype)
+    if np.issubdtype(dtype, np.integer):
+        top = int(total.max(initial=0)) + int(cube.max(initial=0))
+        if top > np.iinfo(dtype).max:
+            dtype = np.dtype(np.uint64)
+    if total.dtype != dtype:
+        total = total.astype(dtype)
+    np.add(total, cube, out=total, casting='unsafe')
+    return total
+
+
+def describe_cube(shape, nbytes) -> str:
+    """``64 × 64 × 391 bins: 6.1 MiB``."""
+    dims = ' × '.join(str(int(n)) for n in shape)
+    return f'{dims} bins: {memory_limits.describeBytes(nbytes)}'
+
+
 #: Trigger-level verdicts whose level may be applied from the widget.
 APPLICABLE_VERDICTS = ('good', 'too_small', 'needs_scan')
 #: Where the gate presets live, relative to the user's scripts folder (the
@@ -241,7 +293,10 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         self._logger = initLogger(self)
         self._detectors = self._findTimeResolvedDetectors()
         self._detectorName: Optional[str] = None
-        self._connectedDetector = None
+        #: The unselected detectors' state, by name (see ``DETECTOR_STATE``);
+        #: the selected one's lives in the attributes themselves.
+        self._cache = {name: self._emptyState() for name in self._detectors}
+        self._productSlots = {}
         self._lastLive = None
         self._lastProducts: Optional[TimeResolvedScanProducts] = None
         self._lastLifetime = None
@@ -261,9 +316,18 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         self._card = None
         self._tt = None
         self._closed = False
+        #: "Keep histograms": the last valid run's products of each detector
+        #: WITH its per-pixel cube, by detector: ``{name: dict(products,
+        #: params, run_id, nbytes)}``. Not per-detector panel state (switching
+        #: the detector keeps them); one entry per detector, never a history.
+        self._kept = {}
+        #: (nx, ny) of the last scan this panel saw, for the memory estimate
+        #: when the scan panel cannot say.
+        self._lastScanDims = None
 
         widget = self._widget
         widget.sigDetectorChanged.connect(self._onDetectorChanged)
+        widget.sigShowAllToggled.connect(self._onShowAllToggled)
         widget.sigModeChanged.connect(self._onModeChanged)
         widget.sigSettingChanged.connect(self._onSettingChanged)
         widget.sigDisplayChanged.connect(lambda _d: self._renderLast())
@@ -272,8 +336,21 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         widget.sigFindT0.connect(self._onFindT0)
         widget.sigRunOnce.connect(lambda: self._startRun(live=False))
         widget.sigLiveToggled.connect(self._onLiveToggled)
-        widget.sigStop.connect(self._onStop)
+        # The common Stop (docs/gui.rst, "Stop") while a Run or Live runs:
+        # graceful = the scan being acquired finishes and is shown, no further
+        # one starts (accumulate and Live stop there); now = this panel's Stop
+        # as it was (the stop event, the card call cancelled, sigAbortScan).
+        # A card diagnostic (sweep, scope, preflight) is not an acquisition:
+        # Stop cancels it as before.
+        self._runActive = False
+        self._commonStop = CommonStopMember(
+            self, 'Lifetime', unit='scan',
+            requestGraceful=self._stopAfterScan, requestNow=self._stopNowForCommonStop,
+            drives=True, alive=lambda: bool(self.__dict__.get('_runActive', False)),
+            show=getattr(widget, 'setStopState', None))
+        widget.sigStop.connect(self._onStopClicked)
         widget.sigSave.connect(self._onSave)
+        widget.sigKeepHistogramsToggled.connect(self._onKeepHistogramsToggled)
         widget.sigTriggerLevelEdited.connect(self._onTriggerLevelEdited)
         widget.sigFindLevel.connect(self._onFindLevel)
         widget.sigApplyLevel.connect(self._onApplyLevel)
@@ -302,6 +379,15 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
         names = list(self._detectors)
         widget.setDetectors(names, names[0] if names else None)
+        widget.setDetectorColours(overlayColours(
+            {name: getattr(self._detectors[name], 'colormap', None) for name in names}))
+        # Every detector's products, for the life of the panel: one slot each,
+        # told which detector it is. The signal is queued to this (GUI) thread
+        # like the single connection was.
+        for name, detector in self._detectors.items():
+            slot = partial(self._onDetectorProducts, name)
+            self._productSlots[name] = slot
+            detector.sigTimeResolvedProducts.connect(slot)
         if names:
             self._selectDetector(names[0])
         else:
@@ -310,6 +396,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             widget.liveButton.setEnabled(False)
         widget.setSetting('tau_min_ns', DEFAULT_TAU_RANGE[0])
         widget.setSetting('tau_max_ns', DEFAULT_TAU_RANGE[1])
+        self._refreshKeepHint()
         self._attachCard()
 
     # ------------------------------------------------------------------ #
@@ -348,31 +435,45 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     def detector(self):
         return self._detectors.get(self._detectorName)
 
+    @staticmethod
+    def _emptyState() -> dict:
+        return {key: (empty() if callable(empty) else empty) for key, empty in DETECTOR_STATE}
+
+    def _stateOf(self, name) -> dict:
+        """The state of one detector: the controller's own attributes for the
+        selected one, its cache for the others."""
+        return self.__dict__ if name == self._detectorName else self._cache[name]
+
     def _selectDetector(self, name: str):
         if name not in self._detectors:
             return
-        if self._connectedDetector is not None:
-            try:
-                self._connectedDetector.sigTimeResolvedProducts.disconnect(self._onLiveProducts)
-            except Exception:
-                pass
         self._removeAllLayers()
-        self._detectorName = name
-        detector = self._detectors[name]
-        detector.sigTimeResolvedProducts.connect(self._onLiveProducts)
-        self._connectedDetector = detector
+        if name != self._detectorName:
+            if self._detectorName is not None:
+                self._cache[self._detectorName] = {key: self.__dict__[key] for key, _e in DETECTOR_STATE}
+            self._detectorName = name
+            self.__dict__.update(self._cache[name])
+        else:
+            # Selected again (a state restore): start afresh, as before.
+            self.__dict__.update(self._emptyState())
+        self._cache[name] = {}
         self._loadSettingsFromDetector()
-        self._lastLive = None
-        self._lastProducts = None
-        self._lastLifetime = None
-        self._lastRender = None
-        self._lastGateImages = None
-        self._lastRunParams = None
-        self._stedPeakNs = None
-        self._t0SourceId = None
-        self._pooledLifetimes = []
-        self._pooledSeen = 0
-        self._widget.setStedMarker(None)
+        self._widget.setStedMarker(self._stedPeakNs)
+        self._widget.setOverlaySelected(name)
+        self._redrawSelected()
+
+    def _redrawSelected(self):
+        """Draw the selected detector from what is cached for it: the decay,
+        phasor, lifetime histogram, scatter and viewer layers of its last
+        products, or the empty panel when it has none. No analysis re-runs."""
+        widget = self._widget
+        self._drawDecay()
+        if self._lastRender is None:
+            widget.updateScatter(np.zeros(0), np.zeros(0))
+            self._renderHistogram()
+        else:
+            self._renderLast()
+        self._renderOverlayOthers()
 
     def _onDetectorChanged(self, name: str):
         if name and name != self._detectorName:
@@ -469,6 +570,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             self._logger.warning(f'{self._detectorName}.{param} = {value!r} refused: {error}')
             self._widget.setFooterStatus(f'{param}: {error}', error=True)
             self._loadSettingsFromDetector()
+        if param in ('n_bins', 'binwidth_ps', 'laser_rep_rate_mhz'):
+            self._refreshKeepHint()
 
     # ------------------------------------------------------------------ #
     # Gates                                                                #
@@ -528,6 +631,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             return
         rep = float(self._widget.getSetting('rep_rate_mhz'))
         t0_ns = float(self._widget.getSetting('t0_ps')) / 1000.0
+        detector = self._detectorName   # the marker belongs to this one, selected or not
 
         def body():
             hist = self._tt.sted_pulse_delay(duration_s=1.0, laser_rep_rate_mhz=rep)
@@ -536,8 +640,9 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             marker = float(hist.peak_ns) - t0_ns
 
             def show():
-                self._stedPeakNs = marker
-                self._widget.setStedMarker(marker)
+                self._stateOf(detector)['_stedPeakNs'] = marker
+                if detector == self._detectorName:
+                    self._widget.setStedMarker(marker)
                 self._widget.setGateStatus(f'STED pulse at {hist.peak_ns:.3f} ns after the sync '
                                            f'({marker:+.3f} ns on the decay axis)')
             self._invokeOnControllerThread(show)
@@ -545,11 +650,14 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
 
     def _onPoolToggled(self, enabled: bool):
         if not enabled:
-            self._pooledLifetimes = []
-            self._pooledSeen = 0
+            for name in self._detectors:
+                state = self._stateOf(name)
+                state['_pooledLifetimes'] = []
+                state['_pooledSeen'] = 0
         self._renderHistogram()
+        self._renderOverlayOthers()
 
-    def _poolLifetimes(self, lifetime_ns):
+    def _poolLifetimes(self, lifetime_ns, state=None):
         """Add one scan's valid lifetimes to the pooled histogram's sample.
 
         The pool is one array of at most ``POOL_MAX_VALUES``: below that every
@@ -557,10 +665,11 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         seen, so the histogram's shape is that of every scan pooled while
         memory and the per-render cost stay bounded.
         """
+        state = self.__dict__ if state is None else state   # a detector's own pool
         values = np.asarray(lifetime_ns, dtype=np.float32).ravel()
         values = values[np.isfinite(values) & (values > 0)]
-        pool = self._pooledLifetimes[0] if self._pooledLifetimes else np.zeros(0, np.float32)
-        seen = int(getattr(self, '_pooledSeen', pool.size))
+        pool = state['_pooledLifetimes'][0] if state['_pooledLifetimes'] else np.zeros(0, np.float32)
+        seen = int(state.get('_pooledSeen', pool.size))
         total = seen + values.size
         if pool.size + values.size <= POOL_MAX_VALUES:
             pool = np.concatenate([pool, values])
@@ -578,8 +687,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             if take:
                 slots = rng.choice(pool.size, size=min(take, pool.size), replace=False)
                 pool[slots] = rng.choice(values, size=slots.size, replace=False)
-        self._pooledLifetimes = [pool]
-        self._pooledSeen = total
+        state['_pooledLifetimes'] = [pool]
+        state['_pooledSeen'] = total
 
     def _onMeasureRepRate(self):
         if self._tt is None:
@@ -629,6 +738,46 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     # Live products                                                        #
     # ------------------------------------------------------------------ #
 
+    def _onDetectorProducts(self, name, live):
+        """One detector's products. The selected detector's are shown; the
+        others' are only cached (below), so this costs no more per frame than
+        a single detector did."""
+        if self._closed or live is None:
+            return
+        if name == self._detectorName:
+            self._onLiveProducts(live)
+        else:
+            self._cacheLiveProducts(name, live)
+
+    def _cacheLiveProducts(self, name, live):
+        """What a detector that is not selected delivered: kept as the
+        selected one's would be, nothing drawn and no layer touched. The fit is
+        the detector's own (upstream); the histogram, phasor and layers are
+        made when the detector is selected, from this. With "Show all
+        detectors" on, its curves are updated here."""
+        state = self._cache.get(name)
+        if state is None:
+            return
+        state['_lastLive'] = live
+        state['_pileupMax'] = float(getattr(live, 'pileup_max', 0.0) or 0.0)
+        state['_lastDecay'] = dict(
+            t=np.asarray(live.t_axis_ns, dtype=float), counts=live.decay_counts,
+            peak_ns=live.peak_time_ns, background_per_bin=live.background_per_bin,
+            direction=live.tcspc_direction, tau_ns=live.global_tau_ns)
+        if live.gate_images:
+            state['_lastGateImages'] = dict(live.gate_images)
+        if live.lifetime_ns is not None:
+            state['_lastLifetime'] = np.asarray(live.lifetime_ns, dtype=np.float32)
+        state['_lastRender'] = (live.intensity, state['_lastLifetime'], live.metadata)
+        pooled = (live.is_final and live.lifetime_ns is not None
+                  and self._widget.accumulateHistCheck.isChecked())
+        if pooled:
+            self._poolLifetimes(live.lifetime_ns, state)
+        if self._widget.isShowAll():
+            self._widget.updateOverlayDecay(name, state['_lastDecay']['t'], live.decay_counts)
+            if pooled or live.lifetime_ns is not None:
+                self._widget.updateOverlayHistogram(name, self._histogramValues(state))
+
     def _onLiveProducts(self, live):
         if self._closed or live is None:
             return
@@ -648,13 +797,12 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         widget = self._widget
         t = np.asarray(t_axis_ns, dtype=float)
         binwidth_ps = float(t[1] - t[0]) * 1000.0 if t.size > 1 else None
-        widget.updateDecay(t, decay_counts, peak_ns=peak_ns, background_per_bin=background_per_bin,
-                           direction=direction, tau_ns=tau_ns, binwidth_ps=binwidth_ps,
-                           sted_ns=self._stedPeakNs)
+        self._lastDecay = dict(t=t, counts=decay_counts, peak_ns=peak_ns,
+                               background_per_bin=background_per_bin, direction=direction,
+                               tau_ns=tau_ns, binwidth_ps=binwidth_ps)
+        self._drawDecay()
         if gate_images:
             self._lastGateImages = dict(gate_images)
-        g, s = phasor_point(t, decay_counts, float(widget.getSetting('rep_rate_mhz')), peak_ns or 0.0)
-        widget.updatePhasor(g, s)
         # An intensity-only preview (live_fit_period_s = 0, or between fits)
         # carries no lifetime: the views keep the last fitted one.
         if lifetime_ns is not None:
@@ -665,6 +813,28 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         if widget.getMode() == 'Tau STED' and lifetime_ns is not None:
             widget.updateScatter(intensity, lifetime_ns)
         self._renderLayers(intensity, lifetime_ns, metadata)
+
+    def _drawDecay(self):
+        """The selected detector's decay and phasor from ``_lastDecay`` (the
+        empty decay plot when it has none)."""
+        widget = self._widget
+        decay = self._lastDecay
+        if decay is None:
+            widget.clearDecay(self._detectorName)
+            widget.updatePhasor(None, None)
+            return
+        t = decay['t']
+        binwidth_ps = decay.get('binwidth_ps')
+        if binwidth_ps is None and t.size > 1:
+            binwidth_ps = float(t[1] - t[0]) * 1000.0
+        widget.updateDecay(t, decay['counts'], peak_ns=decay['peak_ns'],
+                           background_per_bin=decay['background_per_bin'],
+                           direction=decay['direction'], tau_ns=decay['tau_ns'],
+                           binwidth_ps=binwidth_ps, sted_ns=self._stedPeakNs,
+                           detector=self._detectorName)
+        g, s = phasor_point(t, decay['counts'], float(widget.getSetting('rep_rate_mhz')),
+                            decay['peak_ns'] or 0.0)
+        widget.updatePhasor(g, s)
 
     def _renderLast(self):
         render = getattr(self, '_lastRender', None)
@@ -695,16 +865,46 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                               colormap='inferno')
             wanted.add(self._layerName('gate ratio'))
 
-    def _renderHistogram(self):
-        widget = self._widget
-        if widget.accumulateHistCheck.isChecked() and self._pooledLifetimes:
-            widget.updateLifetimeHistogram(self._pooledLifetimes[0])
-            return
-        render = getattr(self, '_lastRender', None)
+    def _histogramValues(self, state=None):
+        """The lifetimes the histogram of a detector (default: the selected
+        one) shows: its pooled sample, or its last lifetime image."""
+        state = self.__dict__ if state is None else state
+        if self._widget.accumulateHistCheck.isChecked() and state['_pooledLifetimes']:
+            return state['_pooledLifetimes'][0]
+        render = state['_lastRender']
         if render is None or render[1] is None:
-            widget.updateLifetimeHistogram(np.zeros(0))
+            return np.zeros(0)
+        return np.asarray(render[1]).ravel()
+
+    def _renderHistogram(self):
+        self._widget.updateLifetimeHistogram(self._histogramValues(), detector=self._detectorName)
+
+    def _onShowAllToggled(self, on: bool):
+        """Show all detectors: draw the selected detector's curves (which
+        the widget now takes as overlay curves) and every other's from its
+        cache. Off: the widget has restored the single-detector plots; they
+        are drawn again from the same data."""
+        self._widget.ensureOverlayCurves(list(self._detectors))
+        self._drawDecay()
+        self._renderHistogram()
+        self._renderOverlayOthers()
+
+    def _renderOverlayOthers(self):
+        """The other detectors' decay and histogram curves, from their caches
+        (nothing unless "Show all detectors" is on)."""
+        widget = self._widget
+        if not widget.isShowAll():
             return
-        widget.updateLifetimeHistogram(np.asarray(render[1]).ravel())
+        for name in self._detectors:
+            if name == self._detectorName:
+                continue
+            state = self._cache[name]
+            decay = state['_lastDecay']
+            if decay is None:
+                widget.updateOverlayDecay(name, np.zeros(0), np.zeros(0))
+            else:
+                widget.updateOverlayDecay(name, decay['t'], decay['counts'])
+            widget.updateOverlayHistogram(name, self._histogramValues(state))
 
     # ------------------------------------------------------------------ #
     # Viewer layers                                                        #
@@ -773,11 +973,15 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     # The Run path (worker thread)                                         #
     # ------------------------------------------------------------------ #
 
-    def _buildFacade(self, detectorName: str):
+    def _buildFacade(self, detectorName):
+        """The workflow facade of one detector (a name), or of several (a
+        list: "Keep histograms" runs them all in one scan)."""
         from imswitch.imcontrol.model.workflows.facade import build_facade_from_master
+        several = not isinstance(detectorName, str)
         return build_facade_from_master(
             self._master,
-            time_resolved_detector_name=detectorName,
+            time_resolved_detector_name=None if several else detectorName,
+            time_resolved_detector_names=list(detectorName) if several else None,
             scan_workflow=getattr(self._commChannel, 'scanWorkflow', None),
             scan_done_signal=getattr(self._commChannel, 'sigScanDone', None),
         )
@@ -793,14 +997,193 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             laser_rep_rate_mhz=float(widget.getSetting('rep_rate_mhz')),
         )
 
-    def _runParams(self):
+    def _detectorFitConfig(self, name) -> Optional[LifetimeFitConfig]:
+        """A detector's own fit settings (method, threshold, rep rate) from
+        its parameters, for the detectors of a run that are not selected:
+        the widget's fields are the selected one's."""
+        try:
+            parameters = self._detectors[name].parameters
+            return LifetimeFitConfig(
+                method=str(parameters['fit_method'].value),
+                min_counts_per_pixel=int(parameters['min_counts_per_pixel'].value),
+                laser_rep_rate_mhz=float(parameters['laser_rep_rate_mhz'].value),
+            )
+        except Exception:
+            return None
+
+    def _runParams(self, keep: bool = False, detectors=()):
         from imswitch.imcontrol.model.workflows.time_resolved import TimeResolvedWorkflowParams
         gates = self._gateSpecs() if self._widget.getMode() == 'Gated STED' else ()
+        fits = {}
+        for name in detectors:
+            if name != self._detectorName:
+                fit = self._detectorFitConfig(name)
+                if fit is not None:
+                    fits[name] = fit
         return TimeResolvedWorkflowParams(
-            capture_cube=False, gates=gates, fit=self._fitConfig(), timeout_s=RUN_TIMEOUT_S,
+            capture_cube=bool(keep), gates=gates, fit=self._fitConfig(), timeout_s=RUN_TIMEOUT_S,
             measurement_name=str(self._widget.nameEdit.text() or 'lifetime'),
-            save_h5=False, save_npz=False, save_tiff=False,
+            save_h5=False, save_npz=False, save_tiff=False, fit_by_detector=fits,
         )
+
+    # ------------------------------------------------------------------ #
+    # Keep histograms                                                      #
+    # ------------------------------------------------------------------ #
+
+    def _keepHistograms(self) -> bool:
+        return bool(self._widget.keepHistogramsCheck.isChecked())
+
+    def _keepDetectorNames(self) -> list:
+        """The detectors a "Keep histograms" run covers: the selected one,
+        then every other that takes part in scans (``enabled``). A detector
+        switched off would never deliver its final frame."""
+        names = [self._detectorName] if self._detectorName is not None else []
+        for name, detector in self._detectors.items():
+            if name in names:
+                continue
+            try:
+                enabled = str(detector.parameters['enabled'].value).strip().lower() in (
+                    'true', '1', 'yes', 'on')
+            except Exception:
+                enabled = True
+            if enabled:
+                names.append(name)
+        return names
+
+    @staticmethod
+    def _keepLimitBytes() -> int:
+        return memory_limits.effectiveBytes('keptHistogramsBytes', KEPT_HISTOGRAMS_DEFAULT_BYTES)
+
+    def _scanDims(self):
+        """(nx, ny) of the scan the panel would run: the Scan panel's, else
+        the last scan this panel saw, else None."""
+        getter = getattr(self._commChannel, 'getDimsScan', None)
+        if callable(getter):
+            try:
+                dims = getter()
+                nx, ny = int(dims[0]), int(dims[1])
+                if nx > 0 and ny > 0:
+                    return nx, ny
+            except Exception:
+                pass
+        return self._lastScanDims
+
+    def _cubeEstimate(self, names):
+        """``({name: (shape, bytes)}, total bytes)`` of the cubes a run of
+        ``names`` would keep; None for what cannot be known before a scan."""
+        dims = self._scanDims()
+        shapes = {}
+        for name in names:
+            try:
+                bins = int(self._detectors[name].parameters['n_bins'].value)
+            except Exception:
+                bins = None
+            if dims is None or not bins:
+                shapes[name] = None
+            else:
+                shape = (dims[1], dims[0], bins)
+                shapes[name] = (shape, int(np.prod(shape)) * CUBE_BIN_BYTES)
+        if any(v is None for v in shapes.values()):
+            return shapes, None
+        return shapes, sum(v[1] for v in shapes.values())
+
+    def _estimateText(self, names) -> str:
+        shapes, total = self._cubeEstimate(names)
+        limit = memory_limits.describeBytes(self._keepLimitBytes())
+        if total is None:
+            return (f'Size: known at the first scan ({len(names)} detector'
+                    f'{"s" if len(names) != 1 else ""}; limit {limit}, '
+                    f'{memory_limits.settingRef("keptHistogramsBytes")}).')
+        distinct = {v[0] for v in shapes.values()}
+        if len(distinct) == 1:
+            shape, nbytes = next(iter(shapes.values()))
+            text = f'{describe_cube(shape, nbytes)} per detector'
+        else:
+            text = '; '.join(f'{name} {describe_cube(*v)}' for name, v in shapes.items())
+        return (f'This scan: {text}; {len(names)} detector{"s" if len(names) != 1 else ""} '
+                f'{memory_limits.describeBytes(total)} of the {limit} limit '
+                f'({memory_limits.settingRef("keptHistogramsBytes")}).')
+
+    def _refreshKeepHint(self):
+        try:
+            self._widget.setKeepHistogramsHint(self._estimateText(self._keepDetectorNames()))
+        except Exception as error:   # a hint must never break the panel
+            self._logger.debug(f'keep-histograms hint: {error}')
+
+    def _keepRefusal(self, names) -> Optional[str]:
+        """Why a "Keep histograms" run of ``names`` must not start, or None."""
+        shapes, total = self._cubeEstimate(names)
+        limit = self._keepLimitBytes()
+        if total is not None and total > limit:
+            each = '; '.join(f'{name} {describe_cube(*v)}' for name, v in shapes.items())
+            return (f'Keep histograms: {each} -- {memory_limits.describeBytes(total)} together, '
+                    f'above the {memory_limits.describeBytes(limit)} limit '
+                    f'({memory_limits.settingRef("keptHistogramsBytes")}); untick it or '
+                    'scan fewer pixels or bins')
+        return None
+
+    def _onKeepHistogramsToggled(self, on: bool):
+        """Ticked: the next Run once / Live keeps the cubes. Unticked: the
+        kept cubes are freed at once.
+
+        Only this panel's runs are covered. Keeping the cube of a scan
+        started from the Scan panel would need a product session armed for
+        it: its shape is not known at ``scanStarting`` (an armed session
+        makes the Swabian backend refuse a z/t scan), a script that opens
+        its own session during it would be refused, and the final frame
+        lands after scan-done -- in all, the standing session the run path
+        avoids."""
+        if not on:
+            self._freeKept()
+        self._refreshKeepHint()
+        self._showKeptStatus()
+
+    def _freeKept(self):
+        self._kept = {}
+
+    def _showKeptStatus(self, note: str = '', error: bool = False):
+        kept = self._kept
+        if kept:
+            total = sum(int(entry['nbytes']) for entry in kept.values())
+            text = (f'histograms kept: {len(kept)} detector{"s" if len(kept) != 1 else ""}, '
+                    f'{memory_limits.describeBytes(total)}')
+        elif self._keepHistograms():
+            text = 'histograms: none kept yet'
+        else:
+            text = ''
+        self._widget.setKeptStatus(text + (f' -- {note}' if note else ''), error=error)
+
+    def _keepResults(self, products_by_detector: dict, params, run_id: str):
+        """Keep the cubes of a finished run, replacing each detector's
+        previous one -- unless the new frame is invalid and a valid one is
+        kept (a stopped or broken frame must not throw away a good cube)."""
+        notes = []
+        for name, products in products_by_detector.items():
+            cube = products.cube_counts
+            if cube is None:
+                continue
+            valid = bool((products.metadata or {}).get('frame_valid', True))
+            previous = self._kept.get(name)
+            if not valid and previous is not None and previous['valid']:
+                notes.append(f'{name}: frame invalid, the previous histograms are kept')
+                continue
+            self._kept[name] = dict(products=products, params=params, run_id=run_id,
+                                    nbytes=int(np.asarray(cube).nbytes), valid=valid)
+        total = sum(int(entry['nbytes']) for entry in self._kept.values())
+        limit = self._keepLimitBytes()
+        if total > limit:
+            # Only when the size was not known before the scan.
+            self._freeKept()
+            self._showKeptStatus(
+                f'{memory_limits.describeBytes(total)} is above the '
+                f'{memory_limits.describeBytes(limit)} limit '
+                f'({memory_limits.settingRef("keptHistogramsBytes")}): not kept', error=True)
+            return
+        self._showKeptStatus('; '.join(notes), error=bool(notes))
+
+    # ------------------------------------------------------------------ #
+    # The run                                                              #
+    # ------------------------------------------------------------------ #
 
     def _onLiveToggled(self, enabled: bool):
         if enabled:
@@ -818,33 +1201,56 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         if self._widget.getMode() == 'Gated STED' and not self._gateSpecs():
             self._widget.setFooterStatus('Gated STED needs at least one gate', error=True)
             return False
+        refusal = commonStopOf(self).refusal('The lifetime run')
+        if refusal:
+            self._widget.setFooterStatus(refusal, error=True)
+            return False
+        keep = self._keepHistograms()
+        names = self._keepDetectorNames() if keep else [self._detectorName]
+        if keep:
+            self._refreshKeepHint()
+            refusal = self._keepRefusal(names)
+            if refusal:
+                self._widget.setFooterStatus(refusal, error=True)
+                self._showKeptStatus('run refused: above the memory limit', error=True)
+                return False
         self._stopEvent.clear()
         self._live = live
-        snapshot = dict(detector=self._detectorName, params=self._runParams(),
+        snapshot = dict(detector=self._detectorName, detectors=names, keep=keep,
+                        params=self._runParams(keep, names),
                         accumulate=max(1, int(self._widget.accumulateSpin.value())))
         self._worker = threading.Thread(target=self._runLoop, args=(snapshot,),
                                         name='LifetimeRun', daemon=True)
         self._widget.setRunning(True, live)
-        self._widget.setFooterStatus('running…')
+        self._widget.setFooterStatus('running…' if not keep else
+                                     f'running {", ".join(names)}, keeping histograms…')
+        self._runActive = True
+        # Before its first scan, which nests under it.
+        commonStopOf(self).begin(parent=None)
         self._worker.start()
         return True
 
     def _runLoop(self, snapshot: dict):
         from imswitch.imcontrol.model.workflows.time_resolved import TimeResolvedScanWorkflow
         error = None
+        keep = snapshot.get('keep', False)
         try:
-            facade = self._buildFacade(snapshot['detector'])
+            facade = self._buildFacade(snapshot['detectors'] if keep else snapshot['detector'])
             while not self._stopEvent.is_set():
-                collected = []
-                for _k in range(snapshot['accumulate']):
-                    if self._stopEvent.is_set():
-                        break
-                    result = TimeResolvedScanWorkflow(facade, snapshot['params']).run()
-                    collected.append(result.products)
-                if collected:
-                    products = combine_products(collected)
-                    self._invokeOnControllerThread(
-                        partial(self._onRunProducts, products, snapshot['params']))
+                if not keep:
+                    collected = []
+                    for _k in range(snapshot['accumulate']):
+                        if self._stopEvent.is_set():
+                            break
+                        result = TimeResolvedScanWorkflow(facade, snapshot['params']).run()
+                        collected.append(result.products)
+                    if collected:
+                        products = combine_products(collected)
+                        self._invokeOnControllerThread(partial(
+                            self._onDetectorRunProducts, snapshot['detector'],
+                            products, snapshot['params']))
+                else:
+                    self._runKeepingOnce(facade, snapshot, TimeResolvedScanWorkflow)
                 if not self._live:
                     break
         except Exception as exc:  # reported on the GUI thread
@@ -852,16 +1258,107 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         finally:
             self._invokeOnControllerThread(partial(self._onRunFinished, error))
 
-    def _onRunProducts(self, products: TimeResolvedScanProducts, params=None):
+    def _runKeepingOnce(self, facade, snapshot, workflowClass):
+        """One Run once / Live frame of a "Keep histograms" run: every
+        detector, ``accumulate`` scans, ONE summed cube per detector (each
+        scan's cube is added and dropped, so at most one more is in RAM)."""
+        collected, cubes, errors, runId = {}, {}, {}, ''
+        for _k in range(snapshot['accumulate']):
+            if self._stopEvent.is_set():
+                break
+            result = workflowClass(facade, snapshot['params']).run()
+            runId = result.run_id or runId
+            for name, products in result.products_by_detector.items():
+                if products.cube_counts is not None:
+                    cubes[name] = add_cube(cubes.get(name), products.cube_counts)
+                    products = replace(products, cube_counts=None)
+                collected.setdefault(name, []).append(products)
+            errors.update(result.errors_by_detector)
+        if not collected:
+            return
+        combined = {}
+        for name, items in collected.items():
+            try:
+                products = combine_products(items)
+            except ValueError as exc:
+                errors[name] = exc
+                continue
+            if name in cubes:
+                products = replace(products, cube_counts=cubes[name])
+            combined[name] = products
+        self._invokeOnControllerThread(
+            partial(self._onRunResults, combined, snapshot['params'], errors, runId))
+
+    def _onRunResults(self, products_by_detector: dict, params, errors: dict, run_id: str):
+        """A "Keep histograms" run's results: each detector's products into
+        its own state (the selected one is shown), its cube kept."""
         if self._closed:
             return
-        self._lastProducts = products
-        self._lastRunParams = params
+        self._keepResults(products_by_detector, params, run_id)
+        for name, products in products_by_detector.items():
+            light = replace(products, cube_counts=None)   # the cube lives in _kept only
+            if name == self._detectorName:
+                self._onRunProducts(light, params)
+            elif name in self._cache:
+                self._cacheRunProducts(name, light, params)
+        if errors:
+            self._widget.setFooterStatus(
+                self._widget.footerStatus.text() + '   ' + '; '.join(
+                    f'{name}: {error}' for name, error in errors.items()), error=True)
+
+    def _onDetectorRunProducts(self, name, products: TimeResolvedScanProducts, params=None):
+        """A Run's products, filed under ``name``, the detector the run was
+        started on: shown when it is still selected, otherwise only cached
+        for it (the selection may have changed while the run was going)."""
+        if self._closed:
+            return
+        if name == self._detectorName:
+            self._onRunProducts(products, params)
+        elif name in self._cache:
+            self._cacheRunProducts(name, products, params)
+            self._widget.setFooterStatus(f'run on {name} finished: select {name} to see it')
+
+    def _cacheRunProducts(self, name, products: TimeResolvedScanProducts, params):
+        """A Run's products for a detector that is not selected: kept as
+        :meth:`_cacheLiveProducts` keeps live ones, nothing drawn."""
+        state = self._cache[name]
+        self._noteRunGates(products, params)
+        metadata = products.metadata or {}
+        state['_lastProducts'] = products
+        state['_lastRunParams'] = params
+        state['_pileupMax'] = float(products.pileup_max or metadata.get('pileup_max', 0.0) or 0.0)
+        state['_lastDecay'] = dict(
+            t=np.asarray(products.t_axis_ns, dtype=float), counts=products.decay_counts,
+            peak_ns=metadata.get('peak_time_ns'),
+            background_per_bin=float(metadata.get('background_per_bin', 0.0) or 0.0),
+            direction=str(products.tcspc_direction or 'forward'),
+            tau_ns=float(products.global_tau_ns or 0.0))
+        if products.gate_images:
+            state['_lastGateImages'] = dict(products.gate_images)
+        if products.lifetime_ns is not None:
+            state['_lastLifetime'] = np.asarray(products.lifetime_ns, dtype=np.float32)
+            if self._widget.accumulateHistCheck.isChecked():
+                self._poolLifetimes(products.lifetime_ns, state)
+        state['_lastRender'] = (products.intensity, state['_lastLifetime'], products.metadata)
+        self._renderOverlayOthers()
+
+    @staticmethod
+    def _noteRunGates(products: TimeResolvedScanProducts, params):
         if params is not None and params.gates:
             products.metadata['gates_configured'] = [
                 dict(name=g.name, start_ns=g.start_ns, stop_ns=g.stop_ns, reference=g.reference)
                 for g in params.gates
             ]
+
+    def _onRunProducts(self, products: TimeResolvedScanProducts, params=None):
+        if self._closed:
+            return
+        self._lastProducts = products
+        self._lastRunParams = params
+        shape = np.shape(products.intensity)
+        if len(shape) == 2:
+            self._lastScanDims = (int(shape[1]), int(shape[0]))
+        self._noteRunGates(products, params)
         self._pileupMax = float(products.pileup_max or (products.metadata or {}).get('pileup_max', 0.0) or 0.0)
         self._render(products.intensity, products.lifetime_ns, products.decay_counts,
                      products.t_axis_ns, peak_ns=(products.metadata or {}).get('peak_time_ns'),
@@ -882,6 +1379,8 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             error=not valid)
 
     def _onRunFinished(self, error):
+        self._runActive = False
+        commonStopOf(self).end()
         if self._closed:
             return
         self._live = False
@@ -891,6 +1390,25 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             self._widget.setFooterStatus(f'run failed: {error}', error=True)
         elif self._stopEvent.is_set():
             self._widget.setFooterStatus('stopped')
+        self._refreshKeepHint()
+
+    def _onStopClicked(self):
+        """The panel's Stop: the common Stop during a Run or Live; a card
+        diagnostic is cancelled by the panel's own stop."""
+        if self.__dict__.get('_runActive', False):
+            commonStopOf(self).clicked(fallback=self._onStop)
+        else:
+            self._onStop()
+
+    def _stopAfterScan(self) -> bool:
+        self._stopEvent.set()
+        if self._workerBusy():
+            self._widget.setFooterStatus('stopping after this scan…')
+        return True
+
+    def _stopNowForCommonStop(self) -> bool:
+        self._onStop()
+        return True
 
     def _onStop(self):
         self._stopEvent.set()
@@ -952,11 +1470,18 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
     # ------------------------------------------------------------------ #
 
     def _onSave(self):
-        products = self._lastProducts
-        if products is None:
-            self._widget.setFooterStatus('nothing to save: run a scan first', error=True)
-            return
-        from imswitch.imcontrol.model.workflows.time_resolved import save_products
+        """Save the last products into the Recording widget's folder.
+
+        With "Keep histograms" ticked and cubes kept, the kept products are
+        written, cube included -- the selected detector's, or with "Show all
+        detectors" on every kept detector's, one set of files each named by
+        its detector (``save_run_products``: what a script's run writes).
+        Otherwise the selected detector's last products, as before (no cube).
+        """
+        from imswitch.imcontrol.model.workflows.time_resolved import (
+            save_products,
+            save_run_products,
+        )
         folder = None
         getter = getattr(self._commChannel, 'getRecordingFolder', None)
         if callable(getter):
@@ -964,11 +1489,50 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                 folder = getter()
             except Exception:
                 folder = None
-        # The gates (and fit) that produced these images, not the table's
-        # current state: the file must describe what was measured.
-        base = self._lastRunParams if self._lastRunParams is not None else self._runParams()
-        params = replace(base, save_h5=True, save_tiff=True, save_folder=folder,
-                         measurement_name=str(self._widget.nameEdit.text() or base.measurement_name))
+        name = str(self._widget.nameEdit.text() or '')
+
+        def paramsFor(runParams):
+            # The gates (and fit) that produced these images, not the table's
+            # current state: the file must describe what was measured.
+            base = runParams if runParams is not None else self._runParams()
+            return replace(base, save_h5=True, save_tiff=True, save_folder=folder,
+                           measurement_name=name or base.measurement_name)
+
+        kept = dict(self._kept) if self._keepHistograms() else {}
+        if kept and self._widget.isShowAll():
+            entries = kept
+        elif self._detectorName in kept:
+            entries = {self._detectorName: kept[self._detectorName]}
+        else:
+            entries = {}
+        if entries:
+            several = len(entries) > 1
+            # One save per run the kept cubes came from (an invalid frame
+            # leaves a detector's earlier cube kept).
+            groups = {}
+            for detector, entry in entries.items():
+                groups.setdefault(entry['run_id'], {})[detector] = entry
+
+            def body():
+                paths = []
+                for runId, group in groups.items():
+                    first = next(iter(group.values()))
+                    written = save_run_products(
+                        {d: e['products'] for d, e in group.items()}, paramsFor(first['params']),
+                        run_id=runId or None, detector_names=list(group),
+                        name_by_detector=several)
+                    for files in written.values():
+                        paths.extend(str(p) for p in files.values())
+                self._invokeOnControllerThread(
+                    lambda: self._widget.setFooterStatus('saved (with histograms) ' + ', '.join(paths)))
+            self._runOnWorker(body, 'saving')
+            return
+
+        products = self._lastProducts
+        if products is None:
+            self._widget.setFooterStatus('nothing to save: run a scan first', error=True)
+            return
+        params = paramsFor(self._lastRunParams)
 
         def body():
             paths = save_products(products, params)
@@ -1189,6 +1753,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             'gates': widget.getGates(),
             'gate_layers': bool(widget.gateLayersCheck.isChecked()),
             'ratio_layer': bool(widget.ratioCheck.isChecked()),
+            'keep_histograms': bool(widget.keepHistogramsCheck.isChecked()),
         }
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
@@ -1233,10 +1798,12 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
             widget.gateLayersCheck.setChecked(bool(state['gate_layers']))
         if 'ratio_layer' in state:
             widget.ratioCheck.setChecked(bool(state['ratio_layer']))
+        if 'keep_histograms' in state:
+            widget.keepHistogramsCheck.setChecked(bool(state['keep_histograms']))
         return warnings
 
     def describeComponentState(self, state: dict) -> list[str]:
-        return [f"mode: {state.get('mode', 'FLIM')}", f"display: {state.get('display', 'lifetime')}",
+        return [f"mode: {state.get('mode', 'FLIM')}", f"display: {state.get('display', 'intensity')}",
                 f"colour range: {state.get('tau_min_ns', '?')}–{state.get('tau_max_ns', '?')} ns",
                 f"accumulate: {state.get('accumulate', 1)} scans"]
 
@@ -1259,6 +1826,7 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
         self._closed = True
         self._stopEvent.set()
         self._cancelCardCall()
+        self._freeKept()
         if self._card is not None:
             try:
                 self._card.stopHealthSampling()
@@ -1278,9 +1846,10 @@ class LifetimeController(ImConWidgetController, StatefulComponentMixin):
                     f'Lifetime worker {worker.name} is still running after '
                     f'{self.CLOSE_JOIN_S:g} s; the Time Tagger must not be freed under it'
                 )
-        if self._connectedDetector is not None:
+        for name, slot in list(self._productSlots.items()):
             try:
-                self._connectedDetector.sigTimeResolvedProducts.disconnect(self._onLiveProducts)
+                self._detectors[name].sigTimeResolvedProducts.disconnect(slot)
             except Exception:
                 pass
+        self._productSlots.clear()
         return drained

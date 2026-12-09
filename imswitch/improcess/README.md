@@ -272,7 +272,7 @@ clears the registry and repopulates it:
 2. `plugin_ids_from_config(processing_config)` returns
    `(reconstructor_ids, processor_ids, has_plugin_config)`:
    - if the block contains a `reconstructors` **or** `processors` key →
-     **config-driven mode**, using those lists (defaults `["monalisa"]` /
+     **config-driven mode**, using those lists (defaults `["view-only"]` /
      `["drift-correct"]` if only one key is present);
    - otherwise → **standalone defaults**: `["view-only"]` reconstructor +
      `["drift-correct"]` processor.
@@ -423,6 +423,41 @@ the active reconstructor's `process()` path, rather than through the Session
 incremental runner. The exact compatibility of these paths should be validated
 before a future legacy consolidation.
 
+When the Multidata panel's *In-memory recordings* policy is *Open and
+reconstruct*, `MemoryLiveController` reads each handed-over recording via
+`DataObj`, so grouped metadata and `scanN` lapse groups are seen as from a
+file. It does not use the streaming machinery below.
+
+**ImControl's `LiveRecon` widget**
+(`imswitch/imcontrol/controller/controllers/LiveReconController.py`) feeds the
+same `LiveReconstructionController` from a `LiveSource` over a detector chunk
+queue (`imswitch/imcontrol/model/liverecon/`), with no file in between.
+
+In `LiveReconstructionController`, the reconstructor's own session is used
+when it streams; any other reconstructor is wrapped in a `StackBatchSession`
+([`live/batch_session.py`](live/batch_session.py)), which collects one
+complete stack and runs `process()` on it, so the workers, buffer, cadence and
+provenance are the same either way:
+
+```
+LiveSource.open(arg)  ──►  StackInfo
+   │  poll() yields Chunks as frames arrive (a growing file, or a detector queue)
+   ▼
+LiveStreamWorker (own QThread)
+   │ first stack ──► session.begin() (StreamPlan)        session =
+   │ resume() gate releases remaining frames               make_session()        (streams)
+   ▼                                                    or StackBatchSession(r)  (batch: one
+LiveProcessWorker (own QThread)                            process() per complete stack)
+   │ session.push(frame) per frame from the RawDataBuffer
+   │ session.result() after begin(), at each stack end, else every
+   │   liveViewerUpdateIntervalS ──► emit sigLiveResultUpdated(result)
+   │   (None = nothing yet; the same object again = nothing new)
+   │ source complete ──► session.finish()
+   └── emit sigLiveResultUpdated(final result)
+            └─► ReconstructionViewController.liveResultUpdated
+                 (refreshes the run's list item in place)
+```
+
 The modern incremental runner and the legacy watcher may use the same
 `StreamingSession` plugin contract, but they own different UI and job
 lifecycles. New Session features should normally be implemented in the shared
@@ -508,7 +543,10 @@ for a compact, fully N-D example.
 Only worth doing if your modality benefits from an incrementally-updating
 display while a recording is still growing. Otherwise implement `process()`:
 Session waits for a safe finite input and uses `ReconstructionWorker`. The
-separate legacy Directory Watcher also supports a batch fallback (see §3.4).
+separate legacy Directory Watcher and ImControl's `LiveRecon` drive a
+non-streaming `Reconstructor` through `StackBatchSession` automatically
+(§3.4) — each complete stack is passed through your existing `process()` as
+soon as it is in.
 
 1. Subclass `StreamingReconstructor` instead of `Reconstructor` and set
    `supports_streaming = True` (the default).
@@ -527,7 +565,11 @@ separate legacy Directory Watcher also supports a batch fallback (see §3.4).
      acquisition layout to route frames to the correct plane.
    - `result()` — return a displayable snapshot for progressive preview;
      actual preview frequency is controlled by the execution driver, not the
-     scientific reconstruction contract.
+     scientific reconstruction contract. Keep it fast: the legacy live
+     controller calls it once right after `begin()`, at every stack end and
+     otherwise at most every `liveViewerUpdateIntervalS` seconds (default 0.2).
+     Returning `None` means "nothing to show yet", and handing out the same
+     object twice means "nothing new".
    - Optionally override `finish()` (default calls `result()`) and `close()`
      (default no-op) to release GPU buffers etc.
 4. Keep `finish()` robust and idempotent where possible. In the Session path,
@@ -587,10 +629,16 @@ Rules:
   ImProcess uses **standalone defaults**: reconstructor `["view-only"]`,
   processor `["drift-correct"]`. If at least one of the two keys is present,
   ImProcess is in **config-driven mode**; a missing companion key defaults to
-  `["monalisa"]` (reconstructors) / `["drift-correct"]` (processors). Ids not in
-  the corresponding `_AVAILABLE_*` dict raise a startup `KeyError` that lists
-  the unknown IDs and available built-ins. Explicit list order is preserved, so
-  the first configured reconstructor is the initial active reconstructor. This
+  `["view-only"]` (reconstructors) / `["drift-correct"]` (processors). Ids that
+  are neither built-in nor a drop-in plugin on this computer are skipped at
+  startup with one warning each that lists the available IDs; if no configured
+  reconstructor is known, the standalone default is registered instead. The
+  `register_default_*` functions themselves stay strict (`KeyError`). Explicit
+  list order is preserved, so the first configured reconstructor this computer
+  has is the one active at startup (the registry keeps registration order,
+  `ReconstructorManagerController._select_reconstructor` takes the first, and
+  the Parameters-dock picker opens on it). There is no separate key: the config
+  editor's "Starts with" combo writes the chosen reconstructor first. This
   is the initial registry population; runtime-loaded tools and registry-backed
   startup panels may register their required processor later.
 - **Panel flags.** Each `is_*_panel_enabled()` getter reads its boolean key and

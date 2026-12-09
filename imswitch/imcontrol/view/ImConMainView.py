@@ -21,6 +21,7 @@ from .SessionNotesDialog import SessionNotesDialog
 from .MemoryLimitsDialog import MemoryLimitsDialog
 from .RecordingFolderDialog import RecordingFolderDialog
 from .ScanCapabilitiesDialog import ScanCapabilitiesDialog
+from .ReplaySettingsDialog import ReplaySettingsDialog
 from .SetupFolderDialog import SetupFolderDialog
 
 
@@ -198,6 +199,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.memoryLimitsDialog = MemoryLimitsDialog(self)
         self.recordingFolderDialog = RecordingFolderDialog(self)
         self.scanCapabilitiesDialog = ScanCapabilitiesDialog(self)
+        self.replaySettingsDialog = ReplaySettingsDialog(self)
         self.setupFolderDialog = SetupFolderDialog(
             self, appliesWhen='Saving restarts ImSwitch with the setup chosen here.'
         )
@@ -283,6 +285,7 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.scanCapabilitiesAction.triggered.connect(self.sigOpenScanCapabilities)
         hardware.addAction(self.scanCapabilitiesAction)
+
         self.addPanelAction = QtWidgets.QAction('Add panel…', self)
         self.addPanelAction.setToolTip(
             'Add a panel to this session without restarting, and optionally'
@@ -320,6 +323,17 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.hardwareStatusAction.triggered.connect(self.showHardwareStatus)
         hardware.addAction(self.hardwareStatusAction)
+
+        from .widgets.CalibrationsWidget import CalibrationsWidget
+        self.calibrationsWidget = self.factory.createWidget(CalibrationsWidget)
+        self.calibrationsWidget.hide()
+        self.calibrationsAction = QtWidgets.QAction('Calibrations…', self)
+        self.calibrationsAction.setToolTip(
+            'Laser power calibrations: which one each laser uses, their details,'
+            ' swapping, import and export.'
+        )
+        self.calibrationsAction.triggered.connect(self.showCalibrations)
+        hardware.addAction(self.calibrationsAction)
 
         # Add Configure Shortcuts action to Shortcuts menu
         self.configureShortcutsAction = QtWidgets.QAction('Configure Shortcuts…', self)
@@ -709,6 +723,26 @@ class ImConMainView(QtWidgets.QMainWindow):
         if key != self._hardwareNoticeDismissedKey:
             bar.show()
 
+    def setStartupMessages(self, rows):
+        """Show the start-up messages (``(level, title, text, detail)``,
+        errors first) on the Image viewer's welcome background and in the
+        Hardware status window. Returns whether the welcome background took
+        them: False without an Image panel, or on a napari too old for it --
+        the notice (:meth:`setHardwareNotice`) and Hardware status still
+        have them. Only the main viewer shows them: the EtSTED / EtMonalisa
+        viewers keep their setup summary alone."""
+        rows = list(rows or ())
+        statusWidget = self.__dict__.get('hardwareStatusWidget')
+        if callable(getattr(statusWidget, 'setStartupMessages', None)):
+            statusWidget.setStartupMessages(rows)
+        viewer = getattr(self.widgets.get('Image'), 'napariViewer', None)
+        setter = getattr(viewer, 'setStartupMessages', None)
+        try:
+            return bool(callable(setter) and setter(rows, self.showHardwareStatus))
+        except Exception as error:
+            self.__logger.warning(f'Could not show the start-up messages on the viewer: {error}')
+            return False
+
     def _dismissHardwareNotice(self):
         self._hardwareNoticeDismissedKey = self._hardwareNoticeKey
         self.statusBar().hide()
@@ -718,6 +752,13 @@ class ImConMainView(QtWidgets.QMainWindow):
         self.hardwareStatusWidget.show()
         self.hardwareStatusWidget.raise_()
         self.hardwareStatusWidget.activateWindow()
+
+    def showCalibrations(self):
+        """Show and raise the Calibrations window."""
+        self.calibrationsWidget.sigRefreshRequested.emit()
+        self.calibrationsWidget.show()
+        self.calibrationsWidget.raise_()
+        self.calibrationsWidget.activateWindow()
 
     def showPickSetupDialogBlocking(self):
         result = self.pickSetupDialog.exec_()
@@ -1062,9 +1103,11 @@ _DOCK_DISPLAY_NAMES = {
     'Instruments': 'Instruments',
     'MotCorr': 'Motorized Correction Collar',
     'SLMs': 'SLMs',
+    'SmartPipeline': 'Smart Pipeline',
     'Scan': 'Scan',
     'RotationScan': 'RotationScan',
     'BeadRec': 'Bead Rec',
+    'LiveRecon': 'Live Reconstruction',
     'AlignmentLine': 'Alignment Tool',
     'AlignAverage': 'Axial Alignment Tool',
     'AlignXY': 'Rotational Alignment Tool',
@@ -1095,6 +1138,7 @@ _DOCK_DISPLAY_NAMES = {
     'Recording': 'Recording',
     'Console': 'Console',
     'Image': 'Image Display',
+    'TransformCalibration': 'Transform Calibration',
 }
 
 # The panels a setup builds when its widgetLayout does not place them, with
@@ -1119,14 +1163,17 @@ _DEFAULT_RIGHT_DOCK_INFOS = {
     'Lifetime':      _DockInfo(name='Lifetime (FLIM / STED)'),
     'RotationScan':  _DockInfo(name='RotationScan'),
     'BeadRec':       _DockInfo(name='Bead Rec'),
+    'LiveRecon':     _DockInfo(name='Live Reconstruction'),
     'AlignmentLine': _DockInfo(name='Alignment Tool'),
     'AlignAverage':  _DockInfo(name='Axial Alignment Tool'),
     'AlignXY':       _DockInfo(name='Rotational Alignment Tool'),
     'ULenses':       _DockInfo(name='uLenses Tool'),
+    'TransformCalibration': _DockInfo(name='Transform Calibration'),
     'FFT':           _DockInfo(name='FFT Tool'),
     'FlipMirror':    _DockInfo(name='Flip Mirrors'),
     'Watcher':               _DockInfo(name='File Watcher'),
     'Tiling':               _DockInfo(name='Tiling'),
+    'SmartPipeline':        _DockInfo(name='Smart Pipeline'),
     'Timelapse':            _DockInfo(name='Timelapse'),
     'ScriptRunner':          _DockInfo(name='Script Runner'),
     'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor'),

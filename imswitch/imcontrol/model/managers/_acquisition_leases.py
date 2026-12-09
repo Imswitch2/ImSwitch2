@@ -236,6 +236,13 @@ class AcquisitionLeaseTable:
             self._faulted.discard(detectorName)
             self._notifyState(detectorName)
 
+    def markFaulted(self, detectorName: str) -> None:
+        """ Quarantine a detector for a fault found outside its own stop (its
+        NI-DAQ input task stuck in the driver). Recovery is ``retryStop``. """
+        with self._lock:
+            if detectorName not in self._faulted:
+                self._markFaulted(detectorName)
+
     def clearFaultAfterHardwareReplacement(self, detectorName: str) -> None:
         """Clear a stale stop quarantine after the detector backend changed.
 

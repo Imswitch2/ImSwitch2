@@ -203,6 +203,45 @@ def test_controller_streaming_path():
     assert controller._raw_buffer is None
 
 
+class _PatternSession(_StreamingSession):
+    """A session that, like MoNaLISA's, knows the grid it assembles on."""
+
+    pattern_source = "auto"
+    pattern_params = {
+        "row_offset": 1.5, "col_offset": 2.5, "row_period": 10.0, "col_period": 11.0,
+    }
+
+
+class _PatternRecon(_StreamingRecon):
+    def make_session(self) -> StreamingSession:
+        return _PatternSession()
+
+
+def test_session_begun_announces_the_localized_pattern():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _ = app
+    stack = np.arange(6 * 4 * 5, dtype=np.float32).reshape(6, 4, 5)
+    channel = CommunicationChannel()
+    announced = []
+    channel.sigLivePatternLocalized.connect(announced.append)
+    controller = LiveReconstructionController(channel)
+
+    assert controller.start(_PatternRecon(), _TestSource(stack, chunk_size=2), {}) is True
+    assert _wait_for_finished(controller)
+
+    assert announced == [{
+        "row_offset": 1.5, "col_offset": 2.5, "row_period": 10.0, "col_period": 11.0,
+        "source": "auto",
+    }]
+
+    # A session without a grid (every other reconstructor) announces nothing.
+    announced.clear()
+    controller = LiveReconstructionController(channel)
+    assert controller.start(_StreamingRecon(), _TestSource(stack, chunk_size=2), {}) is True
+    assert _wait_for_finished(controller)
+    assert announced == []
+
+
 def test_a_worker_signal_delivered_after_the_run_was_torn_down_is_ignored():
     """The stream worker's signals reach the controller through the event queue,
     so one posted just before Live was switched off is delivered after the run's

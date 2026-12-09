@@ -57,9 +57,22 @@ _MAX_FINISH_TIMEOUT_S = 300.0
 
 
 def _threadRunning(thread) -> bool:
-    """Whether a (Q)Thread is still running; a deleted one is not."""
+    """Whether a (Q)Thread has not fully ended yet; a deleted one has.
+
+    ``isRunning()`` alone is not enough: it is already False while the
+    thread is still in its finish phase, deleting its ``deleteLater``-ed
+    worker, which takes the GIL. Dropping the last Python reference to the
+    thread then deletes it, and ``~QThread`` waits for that phase with the
+    GIL held: a deadlock no Python watchdog can see. ``wait(0)`` is True
+    only once the thread has ended, and releases the GIL.
+    """
     try:
-        return bool(thread.isRunning())
+        if thread.isRunning():
+            return True
+        try:
+            return not thread.wait(0)
+        except TypeError:
+            return False  # framework.Thread without a timeout: not running
     except RuntimeError:
         return False
 
@@ -1029,6 +1042,9 @@ class SwabianTimeTaggerManager(TimeResolvedDetectorMixin, DetectorManager):
             except Exception as error:
                 errors.append(error)
 
+        if (errors and thread is not None and not _threadRunning(thread)
+                and all(isinstance(e, TimeoutError) for e in errors)):
+            errors = []  # it ended just after the timed wait gave up
         if errors:
             stillBusy = (
                 retire and thread is not None and _threadRunning(thread)

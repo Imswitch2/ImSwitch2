@@ -205,6 +205,27 @@ def test_an_apd_counts_the_sample_and_its_dark_counts(brightest):
     assert unlit.mean() == pytest.approx(0.2 * dwell, rel=0.3)
 
 
+def test_an_apd_counts_in_proportion_to_the_dwell(brightest):
+    """Photon counting: a pixel dwelt on five times as long counts five
+    times as much -- the mock's count is a rate, given as a pixel at 10 us.
+    It was counts per pixel whatever the dwell (reported 2026-12-02); its
+    ceiling is a rate as well, so a long dwell is not flattened by it."""
+    bright, _ = brightest
+    apd = _apd({'axes': AXES, 'preset': 'beads', 'excitation': ['488']},
+               mockPhotonCountMean=200, mockPhotonCountMax=400)
+
+    def pixels(dwell_s):
+        info = {**_slow_detector_scan_info(), 'dwell_time': dwell_s}
+        worker = APDScanWorker(apd, info, {'TTLCycleSignalsDict': {},
+                                           **_parked(bright, 4000, np.ones(4000, bool))})
+        data = worker.randomInput(4000)
+        return worker.samples_to_pixels(np.diff(data, prepend=0))
+
+    short, long = pixels(10e-6).mean(), pixels(50e-6).mean()
+    assert long / short == pytest.approx(5.0, rel=0.1)
+    assert pixels(50e-6).max() > 400                   # the 10 us ceiling, five times
+
+
 def test_a_pmt_sees_the_sample(brightest):
     bright, dark = brightest
     setup = _minimal_simulated_setup({'PMT': {

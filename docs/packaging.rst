@@ -22,11 +22,107 @@ parallel with the PyPI upload.  Nothing extra to run by hand.
    `Verifying a bundle`_).  The Windows path shares the same spec and the same
    self-test but has not yet been run on a Windows machine.
 
+   Two changes in 0.4.0 -- Python 3.12 as the bundled interpreter, and the
+   three applications (Windows: three executables; macOS: two launcher apps)
+   -- build and pass the self-test on both runners, but have not yet been
+   installed and started by a person.  See `Not yet verified by hand`_.
+
+
+Python version
+==============
+
+The bundles are built with **Python 3.12**: ``imswitch-bundle.yml`` and both
+build scripts, which refuse anything older than 3.11 and warn on anything but
+3.12.  The package itself still supports 3.10 (``python_requires >= 3.10``)
+for pip installs.
+
+Why not 3.10 any longer: the newest SciPy for 3.10 is 1.15, whose
+``_spropack`` extension the loader of the newest macOS refuses, so the macOS
+app failed at start.  SciPy 1.16 fixes it and needs Python 3.11 or later;
+``setup.cfg`` requires ``scipy>=1.16`` on Python >= 3.11 (and ``scipy>=1.7`` on
+3.10), and the self-test imports ``scipy.sparse.linalg`` -- the import that
+failed -- and fails a macOS bundle carrying an older SciPy.  3.12 rather than
+3.13: every dependency has had 3.12 wheels for Windows x64 and macOS arm64 for
+a long time.
+
+CI tests the bundled version on every pull request: the ``bundle-python`` lane
+of ``ci.yml`` runs the ``core`` paths on 3.12 beside the 3.10 lanes.  Change
+the version in ``imswitch-bundle.yml`` and that lane together.
+
+
+Three applications
+==================
+
+An installation offers three applications, all the same program:
+
+==========================  ==============================  ==================================
+Application                 Starts                          Windows / macOS
+==========================  ==============================  ==================================
+ImSwitch2                   the modules ``modules.json``    ``ImSwitch2.exe`` / ``ImSwitch2.app``
+                            names (normally all)
+ImSwitch2 ImProcess         ``--modules improcess``:        ``ImSwitch2-ImProcess.exe`` /
+                            ImProcess alone, no hardware    ``ImSwitch2 ImProcess.app``
+                            setup
+ImSwitch2 Config Studio     the setup editor alone          ``ImSwitch2-ConfigStudio.exe`` /
+                                                            ``ImSwitch2 Config Studio.app``
+==========================  ==============================  ==================================
+
+A pip install has the same three as ``imswitch``, ``imswitch-improcess`` and
+``imswitch-config-studio``.  Each has its own icon and Windows taskbar identity
+(``imswitch/imcommon/model/launchmodes.py``): ``ImSwitch2.ImSwitch2``,
+``ImSwitch2.ImProcess``, ``ImSwitch2.ConfigStudio``.  Icons:
+``imswitch/_data/icon``, ``improcess_icon`` and ``config_editor_icon``
+(``.ico`` and ``.png``), and for macOS ``release/macos/ImSwitch2.icns``,
+``ImSwitch2-ImProcess.icns`` and ``ImSwitch2-ConfigStudio.icns``.
+
+**Windows: three executables, one** ``_internal``.  ``imswitch.spec`` makes
+three ``EXE`` targets from the one ``Analysis`` and its ``PYZ`` and collects
+them into the one ``COLLECT`` -- PyInstaller's multi-executable onedir layout,
+without a second analysis that would double the build time.  All three run
+the same entry script, which starts the application its own file name names
+(``launchmodes.BUNDLE_EXECUTABLES``; rename one and it starts ImSwitch2).  The
+cost: each executable embeds its own copy of the PYZ (the pure-Python
+modules), so the two extra ones each add about the size of ``ImSwitch2.exe``
+to the installed folder.  The installer compresses with ``lzma2/ultra64``, a
+dictionary large enough to store the repeats nearly for free, so the download
+hardly grows.  The installer creates a Start Menu entry for each, carrying the
+matching AppUserModelID, and one optional task for the three desktop
+shortcuts; the uninstaller removes all of it.
+
+**macOS: one app, two launchers.**  A ``.app`` has one main executable, so a
+second application would be a second ~400 MB copy.  Instead
+``release/macos/make_launcher_app.sh`` makes ``ImSwitch2 ImProcess.app`` and
+``ImSwitch2 Config Studio.app``: a few hundred kB each, with their own name,
+icon and bundle identifier (``io.github.imswitch2.improcess`` /
+``.configstudio``), whose executable is a shell script that runs ``open -n``
+on ``ImSwitch2.app`` with ``--modules improcess`` or ``--config-studio``.  It
+looks for ``ImSwitch2.app`` in its own folder first, then by bundle
+identifier through Launch Services, so it works wherever the user put it, and
+shows a dialog saying what to do when it is found nowhere.  ``-n`` matters:
+without it, ``open`` would bring a running ImSwitch2 to the front and drop the
+arguments.  Trade-offs:
+
+* the running process is ``ImSwitch2.app``'s.  The Dock shows the ImProcess
+  icon once the window is up (Qt sets the Dock icon from the application
+  icon), but its name in the Dock and the menu bar is *ImSwitch2*, from that
+  bundle's ``Info.plist``;
+* the launchers are ``LSUIElement`` apps (no Dock icon of their own; they exit
+  once ImSwitch2 is started).  Keeping one in the Dock is done by dragging it
+  there from *Applications*;
+* each of the three apps needs the Gatekeeper first-launch *Open* once (see
+  `Code signing`_);
+* a launcher without ``ImSwitch2.app`` does nothing but say so.
+
+The simpler alternative, if the launchers prove troublesome, needs no build
+change at all: ``open -n -a ImSwitch2 --args --modules improcess`` from a
+terminal.
+
 
 Naming
 ======
 
-The installed artifacts are called **ImSwitch2** -- ``ImSwitch2.exe``,
+The installed artifacts are called **ImSwitch2** -- ``ImSwitch2.exe`` (and
+``ImSwitch2-ImProcess.exe``, ``ImSwitch2-ConfigStudio.exe``),
 ``ImSwitch2.app``, ``Program Files\\ImSwitch2`` -- with their own Inno Setup
 ``AppId`` and their own macOS bundle identifier
 (``io.github.imswitch2.imswitch2``).
@@ -49,20 +145,22 @@ explicit about, because each one looks like a bug when you hit it:
     :func:`~imswitch.imcontrol.model.plugins.discovery.discover_contributions`
     enumerates the ``imswitch.manifest`` entry point group through
     ``importlib.metadata``.  In a bundle, only distributions whose metadata was
-    copied in at build time exist.  A bundled ImSwitch2 therefore supports
-    exactly the device plugins that were installed in the build environment.
+    copied in at build time exist -- plus those installed into the user
+    packages folder (`Adding Python packages to a bundle`_).
 
 **Scripts can only import what was bundled.**
     ``imscripting`` executes arbitrary user Python.  In a source install a user
     can ``pip install`` anything and use it from a script; in a bundle the
-    module set is fixed.
+    module set is fixed, except for the user packages folder.
 
-**Vendor SDKs are still out of band.**
-    ``thorlabs_tsi_sdk``, ``nidaqmx``, ``imagingcontrol4`` and friends need
-    system-wide drivers and, in several cases, a manual SDK install.  The
-    bundle cannot carry those.  A bundled ImSwitch2 is for a machine whose
-    drivers are already in place -- or for the analysis modules, which need
-    none.
+**The hardware Python packages are bundled; vendor drivers are not.**
+    See `Hardware support`_.  The bundle carries the ``hardware`` extra
+    (``nidaqmx``, ``pylablib``, ``pyvisa``, ``pyvisa-py``, ``microscope``) and
+    pyserial, but not the drivers and SDKs those talk to (NI-DAQmx, NI-VISA,
+    Hamamatsu DCAM, the Thorlabs ThorCam / Kinesis software, ...), nor vendor
+    Python packages that are not on PyPI (``thorlabs_tsi_sdk``,
+    ``imagingcontrol4``).  A bundled ImSwitch2 drives hardware on a machine
+    whose drivers are already in place.
 
 **ImProcess drop-in plugins still work.**
     Those are loaded by file path out of ``ImSwitchConfig/improcess_plugins``,
@@ -76,10 +174,118 @@ never inside the installation directory, so a bundle installs cleanly into
 alone.
 
 
+Hardware support
+================
+
+The build installs the wheel **with its** ``hardware`` **extra**
+(``pip install "<wheel>[hardware]"`` in ``imswitch-bundle.yml`` and both build
+scripts), so ``setup.cfg`` stays the one list of what that means.
+``imswitch.spec`` then collects what static analysis cannot see, each through
+``_optional``, so a build environment without the extra still builds (a bundle
+without hardware support, which the self-test then fails):
+
+==============  ==========================================================
+Package         What the spec adds, and why
+==============  ==========================================================
+nidaqmx         Its ``.dist-info``: ``import nidaqmx`` reads its version
+                through ``importlib.metadata`` with no fallback, and so does
+                ``nitypes``, which ``nidaqmx.task`` imports.  Without them
+                NidaqManager would report NI-DAQ as missing.  Its submodules,
+                minus the gRPC interpreter (``grpcio`` is not installed).
+pyvisa-py       Its submodules: pyvisa imports a backend by name
+                (``"pyvisa_" + backend``), so the ``@py`` backend -- the one
+                that needs no NI-VISA -- is invisible to static analysis.
+microscope      Its submodules (not the test suite, not ``microscope.gui``):
+                ``PyMicroscopeLaserManager`` imports
+                ``microscope.lights.<driver>`` by the name in the setup file.
+pylablib        Its submodules but ``pylablib.legacy``, so scripts can use
+                any pylablib device; ImSwitch2 itself uses
+                ``pylablib.devices.Thorlabs`` (Kinesis, Elliptec, MFF).
+==============  ==========================================================
+
+None of them loads a driver at import: nidaqmx loads the NI-DAQmx C library
+at the first call that needs it, pyvisa the VISA library when a resource
+manager asks for one, pylablib and microscope their SDKs when a device opens.
+A missing driver therefore shows up where it did in a pip install -- the
+device's manager reports it -- and not at start-up.
+
+Two of the packages pulled in are sdists without wheels, ``microscope`` and
+pylablib's dependency ``pyft232``; both are pure Python and build on both
+runners.  The heavy one is **numba** with **llvmlite**:
+``pylablib.devices.Thorlabs`` imports numba at module level (its camera
+colour utilities), so they cannot be left out while the Thorlabs devices are
+in.  See `Size`_.
+
+Still installed separately, on the machine that runs the bundle: the vendor
+drivers and SDKs -- NI-DAQmx, NI-VISA (or use ``visaBackend: "@py"``),
+Hamamatsu DCAM, the Thorlabs Kinesis / ThorCam software and FTDI driver, The
+Imaging Source's IC4 runtime, ... -- and the vendor Python packages that are
+not on PyPI (``thorlabs_tsi_sdk``, ``imagingcontrol4``).  NI-DAQmx has no
+macOS driver at all, so on macOS ``nidaqmx`` imports but cannot open a device.
+
+
+Adding Python packages to a bundle
+==================================
+
+A bundle adds one folder to its import path at start-up:
+``ImSwitchConfig/python_packages`` (``%USERPROFILE%\Documents\ImSwitchConfig``
+on Windows, ``~/ImSwitchConfig`` elsewhere).  It is for what the bundle does
+not contain -- vendor wrappers that are not on PyPI (``thorlabs_tsi_sdk``,
+``imagingcontrol4``), a device plugin, a module a script needs -- and it needs
+no rebuild.  ImSwitch2 never creates it.  Fill it from any Python on the
+machine, which only downloads and unpacks:
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: <package>
+
+and for an SDK's local wheel or source folder (as the vendor's instructions
+name it, e.g. the ``thorlabs_tsi_camera_python_sdk_package.zip`` of ThorCam):
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: --no-deps path/to/sdk.whl
+   pip install --target "<ImSwitchConfig>/python_packages" --no-deps path/to/sdk_folder_or.zip
+
+The second form builds a pure-Python source package with the Python that runs
+pip, which is fine for pure Python; a compiled one must come as a wheel for
+3.12.  ``--no-deps`` keeps pip from putting a second numpy and friends into
+the folder; leave it out when the package needs dependencies the bundle does
+not have.  Then restart ImSwitch2.
+
+How it behaves (``imswitch/imcommon/model/userpackages.py``, called by
+``release/pyinstaller/imswitch_bundle_entry.py`` before anything else of
+ImSwitch2 is loaded, for all three applications; a pip or source install
+ignores the folder):
+
+* **The bundle wins.**  The folder is appended to ``sys.path``, after the
+  bundle's own entries, so a package the bundle contains is always the
+  bundle's; one that the folder holds too is named in a warning in the log.
+  A package the bundle carries only part of is not completed from the folder.
+* ``.pth`` files are processed (the folder is added with
+  ``site.addsitedir``), as in a site-packages: some packages need them.  A
+  broken one is reported on the console and skipped.
+* Packages there carry their ``.dist-info``, so device plugins installed there
+  are discovered through their entry points like pip-installed ones.
+* On Windows the folder is also a DLL directory, for wrappers whose DLLs sit
+  at its top level.
+* The log says at start-up which folder was added and what it holds
+  (``User packages folder ...: N top-level package(s) ... (Python 3.12, ...)``,
+  or that it is not present); the ``Python 3.12.x, Qt ...`` line after
+  ``Starting ImSwitch`` gives the bundle's full Python version.  Both are in
+  **View > Log** and ``ImSwitchConfig/logs/imswitch.log``.
+
+Limits: packages must be built for the bundle's Python (3.12) and platform
+(``win_amd64`` or ``macosx_*_arm64``); a compiled package built against
+another numpy than the bundled one may fail to import; and vendor drivers
+still have to be installed as usual.
+
+
 Building on Windows
 ===================
 
-Requirements: 64-bit Python 3.10+ on ``PATH`` and `Inno Setup 6
+Requirements: 64-bit Python 3.12 on ``PATH`` (or named with ``set PYTHON=py
+-3.12``) and `Inno Setup 6
 <https://jrsoftware.org/isdl.php>`_ at its default location.  Both are checked
 before the build starts.
 
@@ -89,14 +295,18 @@ before the build starts.
 
 Outputs:
 
-* ``build\windows\dist\ImSwitch2\`` -- the unpacked bundle
+* ``build\windows\dist\ImSwitch2\`` -- the unpacked bundle, with
+  ``ImSwitch2.exe``, ``ImSwitch2-ImProcess.exe`` and
+  ``ImSwitch2-ConfigStudio.exe``
 * ``build\windows\ImSwitch2-<version>-win64-setup.exe`` -- the installer
 
 
 Building on macOS
 =================
 
-Requirements: macOS 11+ and Python 3.10+.  Nothing else -- the image is built
+Requirements: macOS 14+ (what the NumPy and SciPy wheels for Apple Silicon
+need; the applications state it, so an older Mac says so instead of crashing) and Python 3.12 (3.11 at the least; see `Python
+version`_).  Nothing else -- the image is built
 with ``hdiutil`` from the base system.  Installing ``create-dmg``
 (``brew install create-dmg``) is optional and only buys a laid-out window with
 an *Applications* drop target.
@@ -105,8 +315,10 @@ an *Applications* drop target.
 
    bash release/macos/create_macos_dmg.sh
 
-Outputs ``build/macos/dist/ImSwitch2.app`` and
-``build/macos/ImSwitch2-<version>-macOS-<arch>.dmg``.
+Outputs ``build/macos/dist/ImSwitch2.app``, the two launcher apps beside it
+(``ImSwitch2 ImProcess.app``, ``ImSwitch2 Config Studio.app``) and
+``build/macos/ImSwitch2-<version>-macOS-<arch>.dmg`` holding all three and the
+*Applications* link.
 
 The build is **not universal** -- it produces a bundle for the architecture of
 the machine that built it.  Build on Apple Silicon unless you specifically need
@@ -114,10 +326,10 @@ an Intel bundle.
 
 Two knobs:
 
-``PYTHON=/path/to/python3.10``
-    Which interpreter the build environment is created from.  Worth setting:
-    the ``python3`` on ``PATH`` is often not the version the project targets,
-    and it decides the Python the bundle ships.
+``PYTHON=/path/to/python3.12``
+    Which interpreter the build environment is created from (default
+    ``python3.12`` if there is one, else ``python3``).  Worth setting: it
+    decides the Python the bundle ships.
 
 ``IMSWITCH_SKIP_DMG=1``
     Stop after the ``.app``, skip imaging it.
@@ -166,7 +378,8 @@ installed:
 ``IMSWITCH_BUNDLE_CONSOLE=0`` builds without a console window on Windows.  The
 default keeps it, because "read me the last line in the black window" is a
 workable remote support step for a rig, and ImSwitch2 logs hardware faults
-there.
+there.  The Config Studio executable never has one: it is an editor and drives
+no hardware.
 
 .. note::
 
@@ -186,6 +399,14 @@ carries a self-test, and both build scripts and CI run it:
 
    ./dist/ImSwitch2/ImSwitch2 --bundle-selftest        # macOS / Linux
    dist\ImSwitch2\ImSwitch2.exe --bundle-selftest      # Windows
+   dist\ImSwitch2\ImSwitch2-ImProcess.exe --bundle-selftest --expect-mode improcess
+
+``--expect-mode`` fails the run when the executable's name does not start the
+application named (``imswitch``, ``improcess``, ``config-studio``); the Windows
+build runs it for each of the three executables, the macOS build runs the app
+with ``--config-studio`` as its launcher does and checks the launchers find
+``ImSwitch2.app`` (``IMSWITCH_LAUNCHER_DRY_RUN=1`` prints the command a launcher
+would run).
 
 A passing run::
 
@@ -195,6 +416,12 @@ A passing run::
    ok    own distribution metadata (imswitch2 0.2.0)
    ok    data files (18 default setups)
    ok    module packages (imcontrol, improcess, imscripting)
+   ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
+   ok    hardware packages (nidaqmx 1.7.0, pyvisa 1.16.2 with @py, pylablib 1.4.5, microscope, numba 0.68.1)
+   ok    user packages folder (.../ImSwitchConfig/python_packages: not added, no such folder)
+   ok    launch mode (ImSwitch2 -> imswitch)
+   ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)
+   ok    Config Studio application (ImSwitch Config Studio — [new])
    ok    npe2 plugin discovery (napari, napari-console, napari-svg)
    ok    vispy backend (PyQt5)
    ok    napari viewer (1 layer)
@@ -203,6 +430,15 @@ A passing run::
    all checks passed
 
 Every check runs; the process exits non-zero if any failed.
+
+``hardware packages`` imports the ``hardware`` extra and pyserial as the
+device managers do (``nidaqmx``, ``nidaqmx.system``, ``pyvisa``,
+``pyvisa_py``, ``pylablib.devices.Thorlabs``, ``microscope.lights.cobolt``,
+``serial.tools.list_ports``, ...), checks that NidaqManager accepts nidaqmx,
+creates and closes a pyvisa ``@py`` resource manager, and has numba compile a
+one-line function (llvmlite's library loads).  None of that needs a driver,
+which is why it can run on the CI runners; it fails on a bundle built without
+the extra.
 
 The viewer check needs a real GL context.  Under ``QT_QPA_PLATFORM=offscreen``
 Qt cannot provide one and the process segfaults, so the self-test reports that
@@ -278,13 +514,45 @@ self-test the first time.
 Size
 ====
 
-An Apple Silicon bundle measures about **380 MB** unpacked.  PyQt5, scipy,
-scikit-image and napari account for most of it; there is no meaningful trimming
-left that does not cost a feature.
+An Apple Silicon bundle measured about **380 MB** unpacked without the
+hardware packages.  PyQt5, scipy, scikit-image and napari account for most of
+it; there is no meaningful trimming left that does not cost a feature.
+
+The ``hardware`` extra adds roughly **150 MB** unpacked, about 45 MB to the
+download: llvmlite's LLVM library alone is 120 MB (Windows) to 130 MB (macOS),
+numba about 12 MB, pylablib 9 MB, nidaqmx 6 MB and the rest a few MB together
+(estimated from the wheels, not yet measured on a bundle).  llvmlite comes in
+only because ``pylablib.devices.Thorlabs`` imports numba.
 
 The spec drops every ``.dll`` from non-Windows builds, which saves 68 MB: the
 MoNaLISA GPU reconstruction library and its CUDA runtime, OpenCV 3.4, and the
 Hamamatsu SLM libraries.  None of them can load outside Windows.
+
+
+Not yet verified by hand
+========================
+
+Python 3.12 and the three applications are checked by the test suite (launch
+modes, console scripts) and by ``imswitch-bundle.yml``, which builds both
+bundles and runs the self-test of every executable: every dependency
+resolves on Python 3.12 on both runners, the bundled SciPy is 1.16 or later,
+the three Windows executables exist and start the application their name
+names, ISCC accepts the installer script, and the macOS launchers sign, pass
+``codesign --verify`` and ``plutil -lint`` and find ``ImSwitch2.app``.
+
+By hand, on real machines: that a Start Menu entry and a pinned taskbar
+button of each application stay separate; that a launcher started from
+*Applications* (and from the mounted image) starts ImSwitch2 in its mode,
+also while ImSwitch2 is already running; Gatekeeper's first-launch prompt for
+a launcher; and the start-up on the newest macOS that 3.12 is for.
+
+The hardware packages (`Hardware support`_) are checked by the self-test's
+imports only.  Not yet tried from a bundle: an NI-DAQ, VISA, Kinesis or
+python-microscope device on a rig with its driver installed.  Nor the user
+packages folder (`Adding Python packages to a bundle`_), whose hook is unit
+tested with the frozen flag simulated: a package installed there with ``pip
+install --target`` imported from a script, and a device plugin installed there
+found by a setup.
 
 
 Code signing
@@ -306,7 +574,9 @@ or run
 
 .. code-block:: bash
 
-   xattr -dr com.apple.quarantine /Applications/ImSwitch2.app
+   xattr -dr com.apple.quarantine /Applications/ImSwitch2*.app
+
+That goes for each of the three apps; the launchers are ad-hoc signed too.
 
 Removing that needs an Apple Developer Program membership (USD 99/year), a
 Developer ID certificate, and notarisation of every build.
@@ -319,8 +589,9 @@ macOS, and documents the bypass.
 Continuous integration
 ======================
 
-``.github/workflows/imswitch-bundle.yml`` builds both bundles on
-``windows-latest`` and ``macos-14``, runs the self-test, and on a published
+``.github/workflows/imswitch-bundle.yml`` builds both bundles with Python 3.12
+on ``windows-latest`` and ``macos-15``, runs the self-test (of each of the three
+Windows executables, and of the macOS launchers), and on a published
 release attaches the ``.exe`` and ``.dmg`` to it with the run's own
 ``GITHUB_TOKEN``.  ``workflow_dispatch`` builds without touching any release,
 which is how to test a change to the spec or to either build script.

@@ -152,7 +152,7 @@ commitment.
 * **Tiling.** Tiles are saved as snapshots, one file per tile and position,
   with the acquisition settings; this is the supported format. The per-tile
   recording session path in ``TilingController`` is dormant and deferred until
-  after 0.5.0: it needs tiling to own a recording session that starts the
+  after 0.4.0: it needs tiling to own a recording session that starts the
   recording lapse, not only a working controller lookup.
 * **Scan metadata.** ImControl still writes the legacy ``ScanStage:*`` /
   ``ScanTTL:*`` attributes beside the acquisition layout; stopping that behind

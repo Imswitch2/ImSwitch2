@@ -1,0 +1,57 @@
+{
+  "schema": "imswitch.calibration",
+  "schemaVersion": 1,
+  "id": "sim-640exc-sted-demo",
+  "kind": "laser_power",
+  "device": {
+    "name": "640 (EXC)",
+    "wavelengthNm": 640.0,
+    "managerClass": "NidaqLaserManager",
+    "identifier": "analog Dev1/ao4"
+  },
+  "input": {
+    "quantity": "drive",
+    "unit": "V"
+  },
+  "output": {
+    "quantity": "optical power",
+    "unit": "mW"
+  },
+  "validRange": [
+    0.0,
+    5.0
+  ],
+  "extrapolation": "refuse",
+  "measuredAt": "sample (simulated)",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STED demo excitation: 20 uW at full range (pySTED's range, Bilodeau et al. 2024).",
+  "provenance": {
+    "created": "2026-12-01T00:00:00+00:00",
+    "tool": "virtual microscope (simulated calibration)",
+    "referenceInstrument": "",
+    "sourceRun": "",
+    "sourceFile": "",
+    "imswitchVersion": "",
+    "header": {},
+    "comments": []
+  },
+  "contentHash": "sha256:a05467bf12fad5d827e2fa487e2bc214b4ddb0b1d5e0099dde4558cbe691d753",
+  "data": {
+    "columns": [
+      "drive_V",
+      "power_mW"
+    ],
+    "table": [
+      [0.0, 0.0],
+      [0.5, 0.002],
+      [1.0, 0.004],
+      [1.5, 0.006],
+      [2.0, 0.008],
+      [2.5, 0.01],
+      [3.0, 0.012],
+      [3.5, 0.014],
+      [4.0, 0.016],
+      [4.5, 0.018],
+      [5.0, 0.02]
+    ]
+  }
+}

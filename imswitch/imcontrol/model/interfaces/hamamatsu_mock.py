@@ -87,6 +87,17 @@ class MockHamamatsu:
         # queued from one thread and drained from the recording thread.
         self._mock_trigger_lock = threading.Lock()
         self._mock_pending_frames = 0
+        #: Triggers ever queued; the latest frame shown, and at which count.
+        #: In an external trigger mode the camera takes a frame per trigger
+        #: and nothing in between, so its latest frame stays where the last
+        #: trigger (or the last free-running frame) left it.
+        self._mock_trigger_count = 0
+        self._mock_shown_count = -1
+        self._mock_last_frame = None
+        #: Free-running, a frame source that wants it (``free_running``)
+        #: takes every frame of the internal clock once, read or not: the
+        #: frames up to this number are taken.
+        self._mock_taken = 0
         # Optional frame source (a MockLatticeFrames, set by the manager for a
         # ``mockSample``); None keeps the random frames.
         self.mock_frame_source = None
@@ -192,18 +203,29 @@ class MockHamamatsu:
                 self._mock_pending_frames = 0
         else:
             # Internal trigger mode: free-run at the internal frame rate.
-            cur_frame_number = int(
-                (time.time_ns() - self.mock_start_time) / 10e8 * self.properties['internal_frame_rate']
-            )
+            cur_frame_number = self._mock_frame_number()
             num_frames = cur_frame_number - self.last_frame_number
+            first = self.last_frame_number
             self.last_frame_number = cur_frame_number
 
         source = self.mock_frame_source
         if source is not None and num_frames > 0:
             if int(self.properties.get('trigger_source', 1)) != 1:
                 frames = source.nextFrames(num_frames, (frame_y, frame_x))
+            elif getattr(source, 'free_running', False):
+                # Each frame of the clock is taken once: those a look took
+                # already are read again, the rest taken now.
+                shape = (frame_y, frame_x)
+                frames = [self._mock_live_frame(source, shape, advance=number > self._mock_taken)
+                          for number in range(first + 1, cur_frame_number + 1)]
+                self._mock_taken = max(self._mock_taken, cur_frame_number)
             else:
-                frames = [source.liveFrame((frame_y, frame_x)) for _ in range(num_frames)]
+                # Frames the camera took: their light acts on the sample
+                # (a switchable one switches) over the set exposure.
+                frames = [self._mock_live_frame(source, (frame_y, frame_x), advance=True)
+                          for _ in range(num_frames)]
+            if len(frames):
+                self._mock_last_frame = frames[-1]
             return frames, (frame_x, frame_y)
 
         for i in range(num_frames):
@@ -213,10 +235,87 @@ class MockHamamatsu:
 
         return frames, (frame_x, frame_y)
 
+    def _mock_frame_number(self):
+        """Frames the free-running camera has made since its clock started."""
+        return int((time.time_ns() - self.mock_start_time) / 10e8
+                   * self.properties['internal_frame_rate'])
+
+    def _mock_free_running_frame(self, source, shape):
+        """The newest frame of a free-running source: the frame of the clock
+        taken (the ones between two looks only moved its clock on); the
+        same frame until the next is due."""
+        due = self._mock_frame_number() - self._mock_taken
+        last = self._mock_last_frame
+        if due <= 0 and last is not None and np.shape(last) == tuple(shape):
+            return last
+        if due > 1:
+            skip = getattr(source, 'skip', None)
+            if callable(skip):
+                skip(due - 1, shape)
+        frame = self._mock_live_frame(source, shape, advance=due > 0)
+        self._mock_taken += max(0, due)
+        self._mock_last_frame = frame
+        return frame
+
+    def _mock_live_frame(self, source, shape, advance=False):
+        """A live frame from the frame source, told the exposure (and whether
+        the camera took it) when it takes them -- a stand-in source that
+        takes only the shape gets only the shape."""
+        import inspect
+        try:
+            parameters = inspect.signature(source.liveFrame).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if 'exposure_s' in parameters:
+            return source.liveFrame(shape, advance=advance, exposure_s=self._mock_exposure_s())
+        return source.liveFrame(shape)
+
+    def _mock_exposure_s(self):
+        """The set exposure in seconds, as the manager sets it; None (the
+        frame source's reference exposure) for a value no live frame has --
+        the mock's own unset default is a placeholder."""
+        try:
+            value = float(self.properties.get('exposure_time', 0.0))
+        except (TypeError, ValueError):
+            return None
+        return value if 0.0 < value <= 1.0 else None
+
     def getLast(self):
         frame_x, frame_y = self.frame_x, self.frame_y
-        if self.mock_frame_source is not None:
-            return self.mock_frame_source.liveFrame((frame_y, frame_x))
+        source = self.mock_frame_source
+        if source is not None:
+            latest = getattr(source, 'latestFrame', None)
+            if int(self.properties.get('trigger_source', 1)) != 1:
+                # Triggered: the latest frame is the newest one the triggers
+                # exposed (lit by the scan's pulses), not a look at the
+                # sample between them -- the lasers are off there, and a
+                # MoNaLISA scan looked dark (reported 2026-12-01). Without a
+                # trigger the camera takes nothing: it keeps the last frame
+                # it took, in either mode -- a fresh look showed the sample
+                # with no scan running (reported 2026-12-01). getFrames
+                # still takes every frame, in order.
+                with self._mock_trigger_lock:
+                    pending = self._mock_pending_frames
+                    count = self._mock_trigger_count
+                if count != self._mock_shown_count:
+                    frame = (latest((frame_y, frame_x), pending)
+                             if callable(latest) else None)
+                    if frame is not None:
+                        self._mock_last_frame = frame
+                    self._mock_shown_count = count
+                last = self._mock_last_frame
+                if last is not None and np.shape(last) == (frame_y, frame_x):
+                    return last
+                return np.zeros((frame_y, frame_x), dtype=np.uint16)  # none taken yet
+            if getattr(source, 'free_running', False):
+                # A real camera free-runs: it takes a frame every frame
+                # period, looked at or not -- a look that took none left the
+                # etSTED demo's events, which come with frames, never shown
+                # (reported 2026-12-02).
+                return self._mock_free_running_frame(source, (frame_y, frame_x))
+            frame = self._mock_live_frame(source, (frame_y, frame_x))
+            self._mock_last_frame = frame
+            return frame
         hc_data = HMockCamData(frame_x * frame_y, self.mock_data_max_value)
         return np.reshape(hc_data.getData(), (frame_y, frame_x))
 
@@ -229,6 +328,11 @@ class MockHamamatsu:
             return
         with self._mock_trigger_lock:
             self._mock_pending_frames += n
+            self._mock_trigger_count += n
+        # Exposed frames light the sample, taken or not.
+        triggered = getattr(self.mock_frame_source, 'triggered', None)
+        if callable(triggered):
+            triggered(n)
 
     def getModelInfo(self):
         ''' Returns the model of the camera
@@ -533,6 +637,7 @@ class MockHamamatsu:
 
         self.mock_acquisiton_running = True
         self.mock_start_time = time.time_ns()
+        self._mock_taken = 0
 
     # stopAcquisition
     #
@@ -544,6 +649,7 @@ class MockHamamatsu:
     def updateIndices(self):
         self.mock_start_time = time.time_ns()
         self.last_frame_number = 0
+        self._mock_taken = 0
         with self._mock_trigger_lock:
             self._mock_pending_frames = 0
 

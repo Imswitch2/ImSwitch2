@@ -17,6 +17,7 @@ from imswitch.imcontrol.model import (
     getWidgetStatePersistence,
 )
 from imswitch.imcontrol.model.scan_program.engine import device_digital_line
+from imswitch.imcontrol.model.scan_frame import FRAME_GEOMETRY_KEY, frame_geometry_from_scan
 from imswitch.imcontrol.model.scan_parameters import (
     lag_report,
     samples_for_duration,
@@ -364,6 +365,17 @@ class ScanControllerAdvanced(SuperScanController):
         self._lastSignalDict = signalDict
         self._lastTTLCycleSignalsDict = signalDict.get("TTLCycleSignalsDict", None)
         self._lastTTLParameters = copy.deepcopy(TTLParameters)
+
+        # Where the pixels of this scan are, for the scan-driven detectors'
+        # frames (a smart pipeline maps detections back to scanner positions
+        # with it). A design the helper cannot describe files none.
+        if FRAME_GEOMETRY_KEY not in scanInfoDict:
+            try:
+                scanInfoDict[FRAME_GEOMETRY_KEY] = frame_geometry_from_scan(
+                    scanParameters, scanInfoDict
+                ).to_dict()
+            except Exception:  # noqa: BLE001 - geometry is a convenience, never a refusal
+                pass
 
         return signalDict, scanInfoDict
 
@@ -1067,6 +1079,20 @@ class ScanControllerAdvanced(SuperScanController):
             built = self._cachedFullScan()
             self._publishScheduleSummary()
             return built
+
+    def buildTriggeredScanSignals(self, analogParameterDict, digitalParameterDict):
+        """The signals the panel would play for these parameters.
+
+        Same chain as ``_buildScanSignals`` (position snapshot, then
+        ``_make_full_scan``), but for caller-supplied copies of the parameters
+        and without the design cache or the schedule publication: an
+        event-triggered scan is built straight from the event, not from the
+        panel's current fields.
+        """
+        analog = copy.deepcopy(analogParameterDict)
+        digital = copy.deepcopy(digitalParameterDict)
+        analog['axis_position_before_scan'] = self._positionsBeforeScan(analog)
+        return self._make_full_scan(analog, digital)
 
     def _publishScheduleSummary(self):
         """The file says what ran (§7.9): every distinct time the scan

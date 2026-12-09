@@ -1,0 +1,45 @@
+{
+  "title": "Vimentin with multicolour beads (etSTED)",
+  "description": "The vimentin fibroblast (vimentin.json) with 100 nm multicolour beads scattered on the coverslip around it: every laser excites the beads, so they show on the 488 nm widefield camera and in the 640 nm confocal/STED scan alike -- fiducials to register the two -- while the ATTO 647N vimentin shows only in the scan.",
+  "source": "Procedural phantom, qualitatively guided by Terriac et al., Cells 6, 2 (2017), doi:10.3390/cells6010002 (three-colour STED of vimentin); Helfand et al., Mol. Biol. Cell 22, 1274 (2011), doi:10.1091/mbc.E10-08-0699; Goerlitz et al. (2014), a STED microscope for routine biomedical applications. No experimental pixels or traces were used. Beads: random, TetraSpeck-like.",
+  "fieldUm": [
+    44.4,
+    35.2
+  ],
+  "pixelSizeUm": 0.02,
+  "channels": [
+    {
+      "name": "vimentin",
+      "fluorophore": "ATTO647N",
+      "geometry": {
+        "file": "vimentin/centerlines.npz",
+        "kind": "filaments",
+        "shellRadiusUm": 0.015,
+        "labelsPerUm": 206.25,
+        "jitterUm": 0.003,
+        "brightnessShape": 2.0,
+        "seed": 66241
+      }
+    },
+    {
+      "name": "beads",
+      "fluorophore": "TetraSpeck",
+      "brightness": 1.5,
+      "beads": {
+        "count": 70,
+        "diameterUm": 0.1,
+        "seed": 11,
+        "marginUm": 1.0
+      }
+    }
+  ],
+  "labels": {
+    "file": "vimentin/compartments.png",
+    "pixelSizeUm": 0.02,
+    "names": [
+      "none",
+      "cytoplasm",
+      "nucleus"
+    ]
+  }
+}

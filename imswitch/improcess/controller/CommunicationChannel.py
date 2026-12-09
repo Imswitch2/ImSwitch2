@@ -161,10 +161,12 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: ImProcessMainController, ImageToolbarController,
         ProcessingQueueController, ReconstructionViewController,
-        ReconstructorManagerController, ResultProcessorController
+        ReconstructorManagerController, ResultProcessorController,
+        SorterController
     Listeners: GraphController, ImProcessMainController, ImageToolbarController,
         MetadataController, ProcessingSessionController, PythonConsoleController,
-        ReconstructorManagerController, ResultProcessorController, SmlmRenderController
+        ReconstructorManagerController, ResultProcessorController, SmlmRenderController,
+        SorterController
     """
 
     sigResultProduced = Signal(object, str)
@@ -185,7 +187,7 @@ class CommunicationChannel(SignalInterface):
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
         NapariEndpointController, ProcessingSessionController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
-        WorkflowController
+        SorterController, WorkflowController
     Listeners: ImProcessMainController, ReconstructionViewController
     """
 
@@ -295,6 +297,20 @@ class CommunicationChannel(SignalInterface):
     Listeners: ReconstructionViewController
     """
 
+    sigLivePatternLocalized = Signal(object)
+    """The illumination grid a live MoNaLISA session localized on its first stack.
+
+    Payload: ``(pattern,)``, a dict with ``row_offset``, ``col_offset``,
+    ``row_period`` and ``col_period`` in pixels and ``source`` (``auto`` for
+    a fresh localization, the live case). Emitted once per live run, when
+    the session has begun, so the operator can see that the run localized
+    anew and on what. Nothing writes it back into a parameter widget whose
+    values a later offline reconstruction would use.
+
+    Emitters: LiveReconstructionController
+    Listeners: ImProcessMainController
+    """
+
     sigLiveTimepointDone = Signal(int)
     """0-based index of a scan stack (timepoint) that just finished streaming.
 
@@ -303,6 +319,19 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: LiveReconstructionController, ProcessingQueueController
     Listeners: ReconstructionViewController
+    """
+
+    sigMemoryRecordingPolicyChanged = Signal(str)
+    """How a recording ImControl kept in memory is received from now on.
+
+    Payload: one of ``memory_recording_preferences.POLICIES`` -- ``list`` (a
+    Multidata row, opened by hand), ``current`` (opened as the current data
+    at once) or ``reconstruct`` (opened and run through the active
+    reconstructor). The Multidata panel owns the setting and persists it;
+    the RAM reconstruction controller follows it.
+
+    Emitters: MultiDataFrameController
+    Listeners: MemoryLiveController
     """
 
     sigResultsChanged = Signal()

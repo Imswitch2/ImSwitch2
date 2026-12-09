@@ -2,7 +2,6 @@ from pyqtgraph.dockarea import DockArea
 from imswitch.imcommon.view.guitools.docks import titledDock
 from qtpy import QtCore, QtWidgets
 
-from pyqtgraph import dockarea
 from .ApiBrowserView import ApiBrowserView
 from .ConsoleView import ConsoleView
 from .EditorView import EditorView
@@ -105,8 +104,8 @@ class ImScrMainView(QtWidgets.QMainWindow):
     def _addApiBrowserDock(self):
         # A closed pyqtgraph dock cannot be put back (its title is gone), so
         # each opening gets a new one around the same browser.
-        self.apiBrowserDock = dockarea.Dock('API browser', size=API_BROWSER_DOCK_SIZE,
-                                            closable=True)
+        self.apiBrowserDock = titledDock('API browser', size=API_BROWSER_DOCK_SIZE,
+                                         closable=True)
         self.apiBrowserDock.addWidget(self.apiBrowser)
         self.apiBrowserDock.sigClosed.connect(self._onApiBrowserClosed)
         self.dockArea.addDock(self.apiBrowserDock, 'bottom', self.filesDock)

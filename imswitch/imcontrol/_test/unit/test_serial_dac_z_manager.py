@@ -256,3 +256,31 @@ def test_finalize_closes_even_if_safe_voltage_command_fails(monkeypatch):
 
     assert serial_port.is_open is False
     assert manager.isAvailable is False
+
+
+@pytest.mark.nohardware
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf')])
+def test_nonfinite_commands_never_reach_serial_or_position_cache(monkeypatch, value):
+    created = _install_fake_serial(monkeypatch)
+    manager = SerialDacZManager(_make_info(), 'FocusPiezoDAC')
+    before = list(created[0].writes)
+    position = manager.getTrackedPosition()
+    for command in (lambda: manager.move(value, 'Z'),
+                    lambda: manager.setPosition(value, 'Z'),
+                    lambda: manager._send_voltage(value)):
+        with pytest.raises(ValueError, match='must be finite'):
+            command()
+    assert created[0].writes == before
+    assert manager.getTrackedPosition() == position
+    assert manager.isAvailable
+
+
+@pytest.mark.nohardware
+def test_overflowing_voltage_is_rejected_before_clamping(monkeypatch):
+    created = _install_fake_serial(monkeypatch)
+    manager = SerialDacZManager(_make_info(volts_per_um=1e308), 'FocusPiezoDAC')
+    before = list(created[0].writes)
+    with pytest.raises(ValueError, match='voltage must be finite'):
+        manager.setPosition(2., 'Z')
+    assert created[0].writes == before
+    assert manager.getTrackedPosition() == {'Z': 0.}

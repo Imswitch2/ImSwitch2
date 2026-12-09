@@ -179,12 +179,18 @@ A ``mockSample`` block in a detector's ``managerProperties`` (simulated
 NI-DAQ only; ignored against real hardware) makes the detector image one
 synthetic specimen, placed by the scan's own waveforms: the beam position of
 every APD/PMT sample, the stage position of every camera frame. The pieces
-are in ``imcontrol/model/managers/detectors/``: ``_mock_sample.py`` (the
-specimen), ``_mock_optics.py`` (what the scan's signals do to it, and the
-point-scan signal), ``_mock_lattice.py`` (the MoNaLISA camera).
+are the package ``imcontrol/model/virtual_microscope``: ``specimen.py`` and
+``presets.py`` (the specimen), ``illumination.py`` and ``photophysics.py``
+(what the scan's signals do to it), ``pointscan.py`` (the point-scan signal),
+``lattice.py`` (the MoNaLISA camera). :doc:`virtual-microscope` describes the
+package as a whole: realistic shipped samples and your own (``image``),
+fluorophores, STED, and the camera modalities of the mock ``AVManager``
+(widefield, SIM, SMLM, light sheet). This section is the point-scan and
+MoNaLISA detail. The old modules ``managers/detectors/_mock_*.py`` re-export
+it.
 
 **The specimen** is a map of fluorophores in µm (60 µm across, 25 nm texels),
-drawn from a ``preset``:
+drawn from a ``preset`` (or a realistic ``image`` sample, :doc:`virtual-microscope`):
 
 * ``cells`` (default) -- cells with membrane, cytoplasm, nucleus and nuclear
   envelope, microtubules from a centrosome, stress fibres, vesicles below
@@ -266,7 +272,9 @@ cannot:
   bleached sample but does not bleach it. Off by default.
 
 Point detectors (APD, PMT) add ``psfFwhmUm`` (default 0.235 µm). The APD's
-mean count per sample is ``mockPhotonCountMean`` times the brightness, plus
+mean count of a pixel is ``mockPhotonCountMean`` times the brightness at a
+10 µs dwell -- a count rate, so a pixel dwelt on twice as long counts twice
+as much -- plus
 ``darkCountRate`` (counts per second, default 0) that no light changes. The
 PMT adds ``photonsPerSample`` Poisson photons at brightness 1 (default 20),
 each worth ``signalVolts / photonsPerSample`` volts (default 1 V in all),
@@ -284,33 +292,40 @@ confocal readout in focus, as the frames show it; the detection PSF is what
 it leaves after the excitation PSF.
 ``switching`` makes the sample reversibly switchable (RESOLFT):
 ``{"on": [<lasers>], "off": [<lasers>]}``, with rates ``onPerMs`` (5),
-``offPerMs`` (20) and ``readoutPerMs`` (0.3) per ms of light. From the TTLs
-between two frames the camera reads how long the ON and OFF pulses were
-and from the exposure how long the readout (``excitation``) was lit; the
-OFF pattern has its zeros at the foci, so the effective PSF narrows by
-``sqrt(1 + zeta pi^2 sigma^2 / period^2)``, ``zeta`` the OFF dose. With the
-shipped profile (ON 1 ms, OFF 2 ms) that is about 80 nm FWHM; the confocal
-mode (no OFF step) stays at 200 nm. A cycle with no ON pulse reads what the
-earlier readouts left on. Each laser's power acts on its own step: the ON
-dose (``onPerMs`` x power x duration) sets how many emitters are on; the OFF
-dose sets the resolution, so too little OFF power reads confocal-like; the
-readout power sets the signal, which saturates with the emitters while the
-readout switches them off as fast as they emit and the background keeps
-growing, so its signal-to-noise ratio peaks in between (about 30 % of
-range by default). The camera counts Poisson photons
-(``peakCounts`` at brightness 1 for the confocal readout in focus), adds
-``offsetCounts`` (100) and Gaussian ``readNoiseCounts`` (1.5), and seeds
-its noise with the manager's ``mockRandomSeed``.
+``offPerMs`` (5) and ``readoutPerMs`` (0.3) per ms of light at full range.
+From the TTLs between two frames the camera reads how long the ON and OFF
+pulses were and from the exposure how long the readout (``excitation``) was
+lit; the OFF standing waves have their zeros at the foci and a period of
+their own (``offPeriodUm``, default half the lattice period), so the
+effective PSF narrows by ``sqrt(1 + zeta pi^2 sigma^2 / P_off^2)``, ``zeta``
+the OFF dose. With the shipped profile (ON 1 ms, OFF 2 ms) that is about
+80 nm FWHM; the confocal mode (no OFF step) stays at 200 nm: an RSFP's
+readout does not saturate its excitation, so a ``switching`` sample has no
+saturation widening unless ``saturationPower`` asks for it. A cycle with no
+ON pulse reads what the earlier readouts left on. Each laser's power acts on
+its own step: the ON dose (``onPerMs`` x power x duration) sets how many
+emitters are on; the OFF dose sets the resolution, so too little OFF power
+reads confocal-like; the readout reads the emitters while switching them off
+-- the photon budget of a cycle -- so its signal levels off with readout
+power and duration while the background keeps growing linearly. A frame
+collects photons for as long as it reads out: ``peakCounts`` is for a 1 ms
+readout, and a longer one collects proportionally more background and up to
+the photon budget of signal. The camera counts Poisson photoelectrons
+(``peakCounts`` at brightness 1 for the confocal readout in focus) in counts
+of ``electronsPerCount`` photoelectrons (1; an ORCA-Flash4.0: about 0.46),
+adds ``offsetCounts`` (100) and Gaussian ``readNoiseCounts`` (1.5 counts),
+and seeds its noise with the manager's ``mockRandomSeed``.
 
 What this leaves out, to stay at tens of milliseconds per 512 x 512 frame:
 each spot is one Gaussian placed and sized from the first moments of the
 excited emitters, not their full image; a focus sees only its own zero of
 the OFF pattern; the switching state is carried from frame to frame as one
-number at the focus centre, not per emitter; switching fatigue and
-OFF-light bleaching are not modelled, so more OFF power only ever sharpens;
-saturation is per laser sum, not per wavelength or per structure; and the
-camera's live view (no scan) shows the confocal readout of the readout
-lasers as set, ignoring the ON and OFF lasers.
+number at the focus centre, not per emitter; OFF-light bleaching is not
+modelled; saturation is per laser sum, not per wavelength or per structure;
+and the camera's live view (no scan) ignores the OFF lasers. A switchable dye
+(rsEGFP2, as in the shipped ``omp25`` sample) adds its switching contrast
+and fatigue, and switches in the live view: see *Reversibly switchable
+proteins* in :doc:`virtual-microscope`.
 
 What a user sees out of the box: lasers start off and at their lowest
 power, as ImControl sets them on startup. The SimpleMoNaLISA acquisition
@@ -442,8 +457,12 @@ itself into software-only mode
 ``NidaqManager`` delegates to the coordinator instead of building real
 AO/DO tasks. For each scan the coordinator builds a ``SimulatedScanPlan``
 and runs it on a worker thread, which spreads every detector's planned frame
-count over a wall-clock duration (the plan's duration, clamped to
-0.2–5 s):
+count over a wall-clock duration -- the plan's own (its samples at the scan's
+sample rate, at least 0.2 s), so a simulated scan is done when a real one
+would be. A simulated APD or PMT delivers its samples on the same clock
+(``SimulatedPace.hold``): its image fills as the scan runs, not as fast as
+it is computed, and the two finish together (the duration was capped at
+5 s, and a long dwell's image finished long before or after the scan):
 
 * The coordinator emits ``sigFrameTrigger(detectorName, n)`` as frames fall
   due; ``NidaqManager`` re-emits it as ``sigSimScanFrameTrigger``.
@@ -593,7 +612,7 @@ These are current, real gaps — not aspirational — as of 2026-09-25:
   mock side is already ready for this if it's ever added:
   ``ScanSimulationCoordinator.stop()`` → ``SimulatedScanWorker.stop()`` sets
   a flag checked once per ~30 ms tick, so an external call aborts within one
-  tick (measured ~17 ms), not the 5 s duration cap, and correctly suppresses
+  tick (measured ~17 ms), not the scan's duration, and correctly suppresses
   ``sigDone`` when aborted mid-run. (An earlier version of this page claimed
   the opposite — that abort only unblocks after the capped duration timer —
   based on a stale note written before this coordinator existed; verified

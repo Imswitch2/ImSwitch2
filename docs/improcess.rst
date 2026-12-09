@@ -78,6 +78,23 @@ There are three ways to open data:
 With the **Time lapse** reconstructor active, opening any one file or group
 of a time lapse opens the whole lapse as one stack (see `Time lapses`_).
 
+A recording ImControl saves with **Save in memory for reconstruction**
+(HDF5) or **Save on disk and keep in memory** (HDF5 or Zarr) reaches
+ImProcess the moment it is finished.  The **In-memory recordings** setting in the Multidata dock
+decides what happens then: *List only* adds a row marked ``(MEMORY)`` to
+open by hand, *Open as current data* opens it at once, and *Open and
+reconstruct* opens it and runs the active reconstructor on it, so the result
+is in the results list before you look.  The setting is kept per computer in
+``improcess_options.json``.  A recording kept in memory only is saved to its
+planned path with the dock's *Save* action; until then a result made from it
+records a source that was not persisted.
+
+A reconstruction ImControl's live reconstruction tool made (see :doc:`gui`,
+*Live reconstruction tool*) arrives the same way when its **Send to
+ImProcess** button is pressed: it joins the reconstruction list as the
+current result, with the provenance the live run recorded, and the status
+bar says where it came from.
+
 When a recording is opened, ImProcess works out its **acquisition layout**
 — which frame belongs to which scan position, time point or condition.  A
 user override stored beside the file as ``<file>.imswitch-layout.json``
@@ -140,7 +157,7 @@ selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*.
+toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
@@ -160,6 +177,20 @@ active result is displayed:
 * *Channels...* — show display-layer channel controls with per-layer
   visibility and LUT settings.
 * *Reset view* — restore the reconstruction viewer camera.
+* *Gallery* — show the slice on screen and the next ones beside it: 2 (2×1),
+  3 (3×1), 4 (2×2), 6 (3×2), 8 (4×2), 12 (4×3), 16 (4×4) or 25 (5×5) tiles,
+  left to right and top to bottom, each with its plane number. Tile 1, framed
+  in green, is always the slice on screen: moving the slider (or the Sorter
+  going to the next plane) moves the whole gallery by one, and past the end
+  of the stack the tiles stay empty. The gallery runs along the axis last
+  moved and shows the active image layer, with its contrast, LUT and gamma,
+  in place of the image layers (several channels: the active one only). Tile
+  1 is exactly where the image is, so the cursor coordinates, ROIs,
+  annotations and other overlays are right on it and only on it. Only the
+  shown planes are read, so a large lazy stack stays lazy; nothing about the
+  result changes. *Off* restores the single slice and the camera. It replaces
+  napari's grid button (which puts layers, not slices, side by side) and is
+  not available with separate image windows or in a 3-D or transposed view.
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
@@ -441,6 +472,19 @@ steps on one recording carries it once:
   metadata and every point the run read, each as what differs from it;
 * ``manifest_document`` — a tiling run: its ``tiles.json`` manifest (the
   tiles' own files are named there, their attributes are not copied).
+
+A series run (``_series``, a timelapse stored one source per timepoint; see
+:ref:`improcess-series`) records the timepoint the step was bound to as its
+source, in full, and each other timepoint it opened in the run's own record,
+as what its attributes say differently; ``source_metadata`` lists them under
+``series``, attributes rebuilt. A timepoint the run did not open (left out,
+missing) is listed by path and time only. An in-memory or live source (no
+file) records its attributes as well, with no path. A result taken back from
+Fiji or a napari plugin is not a recording: it records no metadata of its
+own; when the image was sent from ImProcess, the recordings behind it are
+still found through its inputs. A workflow input left unbound for such a result (an
+exported workflow's ``from_fiji``) is filled with that result, so the same
+applies.
 
 They travel wherever the provenance does: the OME-XML description of an
 OME-TIFF, the ``provenance`` attribute of an HDF5 file or Zarr group, the
@@ -757,7 +801,10 @@ segmentation            Processor      Threshold + connected-component labels an
 label-morphology        Processor      Fill, erode, dilate, open, close or watershed 2D label masks
 threshold               Processor      Otsu or absolute threshold to connected-component labels, per plane
 regionprops             Processor      Centroid, area and intensity of every labelled region as ``points``
-pick                    Processor      One point out of many: largest, brightest, first or nearest
+pick                    Processor      One point out of many: largest, brightest, first, nearest or max-column (by a named column, optionally only where another is true)
+roi-dff                 Processor      dF/F per ROI of a frozen cell mask with per-ROI baseline and trigger flag, as ``points``
+in-mask                 Processor      The points on the cell a scan recording shows (segmented once: smoothed, thresholded, holes filled, small regions dropped), placed by its scan geometry
+etsted-pipeline         Processor      An etSTED analysis pipeline file run on each frame of a smart pipeline (previous frames, state, mask as etSTED passes them): its detections as ``points``, its analysis image as a second output
 spot-count              Processor      Diffraction-limited spots per frame (SMLM net-gradient detection): ``points`` with an image overlay and a count graph
 tile-spots              Processor      Spots per tile of a tiling run; tiles ranked by count with their stage targets
 psf-resolution          Processor      Bead PSF FWHM statistics (2D/3D), averaged PSF, optional Zernike aberrations
@@ -992,7 +1039,7 @@ its second input), and ``pick`` accepts only ``points``.
        ``frame`` parameter, e.g. ``detector:Camera``, and the source frame
        index.
    * - ``pick``
-     - Measurement
+     - Spots and points
      - A ``points`` result.
      - The same kind of result with at most one row: the ``largest`` (area),
        ``brightest`` (mean then max intensity), ``first`` or ``nearest`` to
@@ -1903,6 +1950,59 @@ draw it exactly:
   details* layer and scale with the zoom;
 - napari's own scale bar and the placed or exported scale bars are separate.
 
+.. _improcess-sorter:
+
+Sorter panel
+============
+
+*Tools → Exploration → Sorter* goes through items one at a time and files each
+under a category with one key press, for a quick clean-up or split.
+
+- **Sort: Data objects** shows the results of the list one after another.
+  **Sort: Current stack** steps through the planes of the result on screen
+  along a stack axis (the first one that is not Y/X; the *Axis* box picks
+  another when there are several).
+- **Categories** (2 to 9). Two are *Remove* (Left arrow or 1) and *Keep*
+  (Right arrow or 2); more are *Category 1..N* on the keys 1..N, with Left
+  and Right for the first and last. The names can be edited before Start.
+- **Start** shows the first item. Each key (or category button) records the
+  decision and shows the next item; **Back** (Backspace) steps back one so
+  its decision can be changed. The panel shows the progress (``12 / 80``) and
+  how many items each category has.
+- After the last item the pass stops at *All sorted*: the category keys do
+  nothing more, **Back** (Backspace) still changes the last decision, and
+  **Apply** (or Enter) carries the decisions out. Apply works at any time
+  before that too; **Cancel** forgets every decision. Nothing changes before
+  Apply. Items not yet sorted go to no category, and the line under the panel
+  says how many.
+
+What Apply does:
+
+- *Data objects*, with **First category removes** (on by default for two
+  categories): the first category's results leave the list, after one
+  confirmation for all of them, exactly as *Remove current* takes them out.
+  Files on disk are never touched. The results of the other categories (all
+  of them when the option is off) get their category after their name in the
+  list (``cells.0 [Category 2]``) and in their metadata (``sort_category``).
+- *Current stack*: every category that received planes becomes a new result,
+  ``<source> – <category>``, holding those planes in their original order,
+  with the axis labels, the calibration and the pixel grid of the source.
+  With **First category removes** its planes go to no substack (two
+  categories: only *Keep* is made). The source stays as it was. A lazily
+  loaded stack is read only where it is shown, and on Apply only the planes
+  that go into a substack are read.
+
+With the toolbar's *Gallery* on, the next planes are shown beside the one
+being sorted, which is always the first tile; a decision applies to that one
+only.
+
+The keys belong to the panel only while a pass runs, and only when the panel,
+the reconstruction viewer (docked or floated) or, with separate image windows,
+a window showing the data being sorted has the keyboard focus: then they sort
+and never also move a slider. Keys typed into a text field, a spin box or a
+combo box, in a dialog, or in any other panel or window do what they always
+do, as do all keys before Start and after the pass. A held key sorts one item.
+
 .. _improcess-python-step:
 
 Python step
@@ -2544,7 +2644,11 @@ points off the end of the stack. A point missing or incomplete in the middle
 of the lapse is always kept and marked, because every point sits at its
 recorded index: leaving one out would move every later point onto the wrong
 time. The stack ends at the last point recorded; points planned after a lapse
-was stopped are not in it.
+was stopped are not in it. A lapse stopped gracefully by the user
+(``recording:lapse_completion_outcome`` ``stopped_early`` with
+``recording:stop_kind`` ``graceful``) is read as the
+``recording:actual_timepoints`` it recorded -- all complete, no warning about
+missing points; the Results say it was stopped after *M* of *N*.
 
 Points that disagree on shape or data type -- an ROI or binning changed
 part-way -- are refused with a message naming the point, rather than stacked.
@@ -2580,6 +2684,14 @@ paths:
   and uses the fast-Gauss streaming session under
   ``imswitch/improcess/reconstructors/monalisa/live_session.py`` regardless
   of the offline selector.
+
+**The illumination grid.** A live run localizes the pattern afresh at the
+start of every run, on the sum of its own first stack: the sample is scanned
+under a fixed pattern, so the sum shows the grid with the sample averaged
+out.  It never reuses the ``Pattern`` values of the parameter widget or a
+previous run's grid, and the status bar says which grid it found.  The
+offline paths (*Reconstruct current*) use the ``Pattern`` values, which
+*Find pattern* fills from the mean of the loaded data.
 
 The MoNaLISA parameter widget's ``Bleaching correction`` checkbox applies to
 the full offline path, the fast-Gauss offline path, and live fast-Gauss. When
@@ -3075,7 +3187,7 @@ How much RAM ImSwitch2 may spend on buffering and on automatic work is a
 property of the computer, so it lives in the per-machine options file
 ``imcontrol_options.json`` (under the user config directory) rather than in
 the setup file, which travels between machines. The ``memory`` group holds
-four limits in MiB, each named for the one thing it bounds (a fifth,
+five limits in MiB, each named for the one thing it bounds (a sixth,
 ``memoryRecordingMB``, is set in the file only; see below); the values
 shown are the defaults. Edit them in ImControl under **Preferences → Memory
 limits…**, which saves this file and applies the new limits at once, or edit
@@ -3087,7 +3199,8 @@ the file by hand and restart::
             "writerQueueMB": 512,
             "perDetectorQueueMB": 256,
             "processingWorkingSetMB": 1024,
-            "workflowCacheMB": 4096
+            "workflowCacheMB": 4096,
+            "keptHistogramsMB": 2048
         }
     }
 
@@ -3145,6 +3258,13 @@ the file by hand and restart::
     and a result that reads lazily from its file counts only what it holds
     in memory.
 
+``keptHistogramsMB``
+    The per-pixel TCSPC histograms (cubes) the ImControl Lifetime panel keeps
+    from its last run when **Keep histograms (per-pixel)** is ticked, all
+    detectors together (see :ref:`Keep histograms <lifetime-keep-histograms>`). A run whose
+    histograms would exceed it is refused before it starts, with the size
+    and this limit in the message.
+
 None of these is a process limit and ImSwitch2 claims none: camera drivers
 allocate their own buffers, datasets and results are as large as the data.
 A value that is not a positive whole number is reported at startup and the
@@ -3153,6 +3273,8 @@ replaces it when saved. Every message that quotes a limit names the setting
 that moves it, so the line in the log is the line to act on. Saving is
 refused while a recording runs: every queue check reads the limit in force,
 so a smaller queue would fail the recording in progress.
+
+.. _improcess-config-schema:
 
 Config schema
 =============
@@ -3246,16 +3368,32 @@ back to::
     reconstructors: ["view-only"]
     processors:     ["drift-correct"]
 
-The defaults differ when a setup starts an explicit plugin list but supplies
-only one side of it. If either ``reconstructors`` or ``processors`` is present,
-an omitted ``reconstructors`` key defaults to ``["monalisa"]`` and an omitted
-``processors`` key defaults to ``["drift-correct"]``. Use an explicit empty
-list when that side should load nothing.
+A setup that supplies only one side of the plugin list keeps the standalone
+default for the other side: an omitted ``reconstructors`` key is
+``["view-only"]`` and an omitted ``processors`` key is ``["drift-correct"]``,
+exactly as when the whole block is absent. Use an explicit empty list when that
+side should load nothing (for processors; the config editor's check asks for at
+least one reconstructor).
+
+**The reconstructor ImProcess starts with is the first one listed.**  The
+reconstructors are registered in the order of the ``reconstructors`` list, the
+registry keeps that order, ImProcess makes the first registered one the active
+reconstructor at startup, and the Parameters-dock picker opens on it; the others
+stay available in the picker.  So ``["monalisa", "view-only"]`` opens on
+MoNaLISA and ``["view-only", "monalisa"]`` on View only.  An unknown first id is
+skipped (see below), so the first one this computer has starts.  There is no
+separate key for this; the config editor's **Starts with** choice
+(:ref:`config-editor-improcess`) writes the chosen reconstructor first.
 
 Of the built-ins, only the IDs you list are instantiated during initial
 registry setup; drop-in plugins from the plugins folder are always
-registered.  An ID ImProcess does not know stops it from starting: its tab
-shows the ``KeyError``, which lists the valid IDs.  Runtime-loaded tools, and
+registered, so do not list them.  An ID this computer does not have is
+skipped at startup with one logged warning naming the key and the available
+IDs, and ImProcess starts with the rest; if none of the listed reconstructors
+is known, it registers the standalone default (``view-only``).  The config
+editor flags such an ID as an error, and a drop-in ID listed in the setup as
+a warning (the setup then fails to find it on a computer without the file).
+Runtime-loaded tools, and
 registry-backed startup panels such as ``projectionPanel`` and ``frcPanel``,
 may register their required processors later.  List processor IDs explicitly
 when you want them preloaded without opening the corresponding panel.
@@ -3284,27 +3422,80 @@ Processing-only setup presets
 =============================
 
 Ready-to-use minimal configs ship under
-``imswitch/_data/user_defaults/imcontrol_setups/``:
+``imswitch/_data/user_defaults/imcontrol_setups/``.  Each has a title, which is
+what the config editor's picker shows, and a one-paragraph description:
 
 .. list-table::
    :header-rows: 1
+   :widths: 24 28 48
 
-   * - Setup file
+   * - Title
+     - Setup file
      - Intended use
-   * - ``fiji_processor.json``
+   * - Bead scans and PSF measurement
+     - ``bead_psf_processor.json``
+     - Rebuild a recorded bead scan (``beadrec``) and measure the PSF width with the PSF resolution processor, line profiles and projections
+   * - Deconvolution and clean-up
+     - ``restoration_processor.json``
+     - Richardson-Lucy deconvolution, background subtraction, spatial filters and drift correction of widefield or confocal images, checked with projections, profiles and an FRC estimate
+   * - Fiji-like image processing
+     - ``fiji_processor.json``
      - Ultimate minimal Fiji/ImageJ-like processor: view-only loading, no startup docks, no napari layer controls and no Reconstruction dock until data is loaded
-   * - ``monalisa_processor.json``
-     - MoNaLISA reconstruction plus view-only fallback
-   * - ``snouty_processor.json``
-     - SNOUTY deskew, SNOUTY projection previews and multicolor strip alignment
-   * - ``widefieldstarss_processor.json``
-     - WidefieldSTARSS H/V-pair analysis
-   * - ``general_image_processing.json``
+   * - General image analysis
+     - ``general_image_processing.json``
      - View-only display, drift correction, projections, segmentation, PSF, colocalization, FRC and ROI tools, with the multicolor processors registered (the Multicolor panel opens from **Tools ▾ → Registration**)
+   * - MoNaLISA reconstruction
+     - ``monalisa_processor.json``
+     - MoNaLISA reconstruction plus view-only fallback, with the analysis panels
+   * - Single-molecule localization
+     - ``smlm_processor.json``
+     - Localize blinking data (``smlm-localizer``), then drift correction, filtering, grouping and rendering of the localizations, with point-cloud display when the ``storm`` extra is installed
+   * - SNOUTY / OPM light-sheet
+     - ``snouty_processor.json``
+     - SNOUTY deskew, SNOUTY projection previews and multicolor strip alignment
+   * - Tiling mosaics
+     - ``tiling_mosaic_processor.json``
+     - Reassemble a saved tiling run (``tiling-mosaic``) and project, resize or convert the type of the mosaic
+   * - Time-lapse analysis
+     - ``timelapse_processor.json``
+     - A saved time lapse as one stack along time (``time-lapse``), with drift correction, background subtraction, cropping in time, projection and ROI measurements
+   * - WidefieldSTARSS anisotropy
+     - ``widefieldstarss_processor.json``
+     - WidefieldSTARSS H/V-pair analysis
+
+A preset selects ids and switches only: no numeric setting, so a number always
+comes from a processor's own default or from you.  The first reconstructor of
+each preset is the one ImProcess starts with (see `Config schema`_).  To use one
+as a stand-alone setup, also set ``enabled`` to ``["improcess"]`` in
+``modules.json``.
+
+The config editor's **Start from preset…** button (see
+:ref:`config-editor-improcess`) offers exactly the shipped setups that contain
+only a ``processing`` block, ignoring comment keys (``//`` ...) and reserved
+keys (``__`` ...): a setup file is a preset because of what it holds, not
+because it is on a list, so a new processor-only setup shows up by being added
+to the package data.  To add a preset, put a JSON file whose only key is
+``processing`` into that folder, give it a ``"// title"`` (the name the picker
+lists; the file name is used without one) and a ``"// description"`` (what it is
+for, in a sentence or two) and list the reconstructor it should start with first.
+Add a row to the table above and a line to the folder's ``README.txt``.  The
+file is a shipped default, so run ``python tools/update_user_defaults_history.py``
+and commit the result, or the user-defaults sync test fails.  One test names
+today's ten presets, so a new one is a deliberate edit there.  It reads them from the package, never from your
+``ImSwitchConfig`` copy, lists them by their ``// title``, and shows the
+selected one's ``// description`` and what its block sets, read in words and
+not as JSON (:ref:`config-editor-improcess`); **Use preset** copies the block into the setup you are
+editing.  Every key of the block is listed in
+:ref:`the processing key reference <setupinfo-processing>`.
 
 The Fiji preset is intentionally sparse: it starts with ``view-only`` and no
 registered processors, then lets the *Image operations* and *Tools* toolbars register
 processor-backed tools only when the user opens them.
+
+The single-molecule preset switches on ``napariStormViewer`` and
+``smlmRenderPanel``.  Both need the optional ``storm`` extra to have any
+effect (:ref:`improcess-napari-storm`); without it the localizations keep
+their histogram preview and the render controls are shown but do nothing.
 
 The MoNaLISA preset's block, as shipped in ``monalisa_processor.json``::
 
@@ -3337,6 +3528,18 @@ The ``processing:`` block also accepts:
   recorder prepares the next one; the reader automatically disables the
   watchdog for these lapse sources unless you explicitly set a value in this
   config key (an explicit value then applies everywhere).
+* **liveViewerUpdateIntervalS** (numeric, optional) — the minimum time in
+  seconds between live-viewer refreshes.  In the GPU streaming path it is also
+  the cadence at which the reconstruction is copied from the GPU back to the
+  host.  Defaults to 0.2 seconds (5 Hz); ``0`` refreshes on every frame, and a
+  negative or non-numeric value falls back to the default.
+* **live_display_in_imcontrol** (bool, default ``false``) — when ImControl runs
+  in the same session, also show live reconstruction results in ImControl's
+  image viewer.  The key keeps its snake_case spelling.
+* **napariEndpoints** (list of objects, default none) — napari plugin adapters
+  that results can be sent to, each entry with at least an ``id``; see
+  :doc:`improcess-napari-plugins`.  The config editor edits the list on its
+  napari plugins page and checks each entry.
 * **napariStormViewer** (bool, default ``false``) — draw localization results
   as GPU point clouds through the optional napari-storm package instead of
   their histogram preview.  Needs the ``storm`` extra; without it the key has
@@ -3344,6 +3547,12 @@ The ``processing:`` block also accepts:
 * **smlmRenderPanel** (bool, default ``false``) — show the panel controlling
   the point-cloud renderer (Gaussian width, colour by depth, render range,
   appearance).  Only useful together with ``napariStormViewer``.
+
+The remaining keys, with their defaults, are in :ref:`the processing key
+reference <setupinfo-processing>`.  An ID in ``reconstructors`` or
+``processors`` that this computer does not have is skipped at startup with a
+logged warning (and if none of the reconstructors is known, ``view-only`` is
+registered), as described under `Config schema`_.
 
 To launch ImSwitch2 with *only* ImProcess (no ImControl GUI) and *only*
 the plugins from one of these setup presets:
@@ -3788,6 +3997,108 @@ Handed ``(T, Z, Y, X)``, it is called once per timepoint and the result is
 Processors may declare ``core_dims_in``/``core_dims_out`` the same way and
 are auto-indexed by the same code (``processors/run.run_batch``); for them
 it stays optional, since most processors already work on any rank.
+
+.. _improcess-series:
+
+Series: a timelapse stored one source per timepoint
+---------------------------------------------------
+
+Auto-indexing loops an array that has a ``T`` axis in front of the plugin's
+core dims. A timelapse is often stored the other way: **one source per
+timepoint**. Three layouts exist today, and all of them are *series*:
+
+``recording-lapse``, one file per timepoint
+    The Recording controller's camera or scan lapse: ``<name>_time07_Camera.h5``,
+    ``<name>_scan0007_APD.zarr``. Each file says which lapse it is part of
+    (``recording:lapse_index``, ``recording:num_timepoints``).
+``recording-lapse``, one group per timepoint
+    A scan lapse in one file: ``scan0/Camera``, ``scan1/Camera``...
+``tiling-timelapse``
+    The Timelapse panel's tiling kind: ``timelapse_<date>/timelapse.json`` and
+    one tiling folder ``t0/ t1/ ...`` per timepoint (see :doc:`tiling`).
+
+(A timelapse in one array with a ``T`` axis is not a series: it is auto-indexed.)
+
+``imswitch.improcess.model.series.discover_series(source)`` -- Qt-free, for a
+path or an opened ``DataObj`` -- answers whether a source is one timepoint of a
+series and returns the members in order with their state (``complete``,
+``incomplete``, ``missing``), their time stamps (recorded start, else planned)
+and which one was opened; ``None`` for anything else. It reads the lapse
+attributes and directory listings the Time lapse reconstructor already reads
+(``model/lapse_source``) and the small tiling manifests; the Time lapse
+reconstructor and this layer share that one implementation. A result, a plain
+recording and a plain tiling are never series.
+
+**Every reconstructor takes it, by default.** For a source in a series the
+reconstruction panel shows a *Timepoints* box under the plugin's own
+parameters, and a workflow step takes the same options as reserved parameters
+(like ``_iterate``; they are *not* in ``default_params()``, so a plugin that
+has never heard of series keeps passing the parameter-contract tests, and
+``param_keys()`` lets a step set them):
+
+``_series``
+    ``auto`` (default), ``this``, ``all`` or ``range``. ``auto`` is the
+    reconstructor's ``series_default`` -- ``this`` for every built-in except the
+    tiling mosaic, which says ``all`` -- or ``all`` when the series itself (its
+    manifest) was opened. So nothing changes for an existing step or file
+    unless it asks.
+``_series_first`` / ``_series_last`` / ``_series_step``
+    The range, numbered as the acquisition numbered the timepoints (``last``
+    inclusive, empty for the last one).
+``_series_missing``
+    ``skip`` (default), ``zeros`` or ``nan``: what a missing or incomplete
+    timepoint becomes. It is reported either way; filling keeps ``T`` regular
+    so plane *n* stays timepoint *n*.
+``_series_shapes``
+    ``refuse`` (default), ``pad_origin`` or ``pad_center``: what to do when the
+    per-timepoint outputs differ in size.
+
+The default run opens each member as a source, runs the plugin's ordinary
+single-source path on it (``check_input``, auto-indexing over *its own*
+leading axes, ``process``), and stacks the outputs with a leading ``T`` axis
+(the same stacking auto-indexing uses; a member output that has its own ``T``
+makes the series axis ``T_loop``). The ``T`` scale is the typical step between
+recorded start times in seconds and every plane's real time is in
+``result.metadata["series"]["times_s"]`` (written as ``DeltaT`` in OME-TIFF and
+``t_seconds`` in HDF5/Zarr); ``t_regular`` says whether the steps agree to 5 %.
+Different sizes are **never cropped**. The default is *refuse*, with every size
+and the timepoints that have it named: padding invents where a smaller image
+sits on a larger canvas (its origin, its centre?), which is a choice about the
+data, so it is the user's, not a silent default. A reconstructor that can place
+every timepoint on one canvas itself -- the tiling mosaic -- does not need it.
+The memory for the stacked output is checked after the first timepoint.
+Progress reads ``T=3/12`` and Cancel is asked before each timepoint; a
+cancelled run leaves nothing. The provenance is **one node** with a ``series``
+record -- the series manifest and its fingerprint, every member used with its
+path, state, time and fingerprint, what was left out and why, and the request
+as the explicit parameters above -- and a replay asks for the same members.
+
+**Composition.** A series is the outermost loop and exists only across
+*sources*. Each member goes through the single-source path, so a member whose
+recording is ``(T, Z, Y, X)`` is auto-indexed over its own ``T`` and nothing is
+looped twice. A *result* (the input of a chained step, the item a ``map``
+binds) is never a series -- there is no file to find siblings of -- so a
+``map`` body does not expand one, and a ``map`` over the ``T`` axis of a
+series result iterates it like any other array.
+
+**Declaring it.** Three class attributes on a ``Reconstructor``:
+
+``series_policy = "default"``
+    The base class does it (above). Nothing to write.
+``series_policy = "own"``
+    The reconstructor handles the whole series itself: implement
+    ``process_series(selection, data_obj, params, context=None, *, progress=None,
+    cancel=None)``, which gets the members to process (a ``SeriesSelection``),
+    and return one result; the runner records the provenance node. The tiling
+    mosaic does, to give every timepoint one layout and one canvas.
+``series_policy = "none"``
+    A series is not meaningful (the plugin already takes a whole lapse, or
+    its results cannot be stacked): the series options are ignored, are not
+    offered, and the plugin behaves exactly as before. The Time lapse, MoNaLISA
+    (all three) and SMLM localizer reconstructors do; MoNaLISA's several
+    recordings of one lapse are still combined by *Consolidate*.
+``series_default = "this"`` or ``"all"``
+    What ``_series: auto`` means for a source that is one timepoint of a series.
 
 .. _improcess-provenance-loops:
 

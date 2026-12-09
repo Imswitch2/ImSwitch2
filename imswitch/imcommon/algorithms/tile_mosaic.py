@@ -39,10 +39,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import (
@@ -228,6 +229,11 @@ class AlignmentArtifact:
     stored_axes: str
     shape: Tuple[int, ...]
     stored_shape: Optional[Tuple[int, ...]] = None
+    #: Integer Y/X reduction applied when the image is read (see
+    #: :func:`downsample_index`); ``shape`` is then the reduced logical shape
+    #: and ``source_shape`` the declared one the file is checked against.
+    downsample: int = 1
+    source_shape: Optional[Tuple[int, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -250,6 +256,11 @@ class ManifestPayloadRef:
     generation: Optional[int]
     complete: bool
     transform_to_alignment: DetectorTransform
+    #: As on :class:`AlignmentArtifact`: the payload is reduced after its
+    #: channel/Z selection (:func:`assemble_payload`), and ``shape`` is the
+    #: reduced logical shape.
+    downsample: int = 1
+    source_shape: Optional[Tuple[int, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -276,6 +287,10 @@ class TilingDatasetIndex:
     detectors: Tuple[str, ...]
     orientation: Tuple[bool, bool, bool] = (False, False, False)
     format: str = ''
+    #: 1 for the run as recorded; ``f`` for a view made by
+    #: :func:`downsample_index`, whose pixels, positions, pixel size and
+    #: transforms all describe the run at ``1/f`` resolution.
+    downsample: int = 1
 
 
 @dataclass(frozen=True)
@@ -1148,7 +1163,7 @@ def inspect_manifest_payload(ref: ManifestPayloadRef) -> ArrayInspection:
         ref.path, ref.group,
         axes=ref.axes,
         stored_axes=ref.stored_axes,
-        shape=ref.shape,
+        shape=ref.source_shape or ref.shape,
         stored_shape=ref.stored_shape,
         label=f'payload {ref.detector!r}',
         materialize=False,
@@ -1157,7 +1172,12 @@ def inspect_manifest_payload(ref: ManifestPayloadRef) -> ArrayInspection:
 
 
 def read_manifest_payload(ref: ManifestPayloadRef) -> np.ndarray:
-    """Materialize exactly the logical array named by a complete locator."""
+    """Materialize exactly the logical array named by a complete locator.
+
+    Always at the recorded resolution, even for a reduced ``ref``:
+    :func:`assemble_payload` reduces after selecting the channel and Z
+    projection, so it never filters planes it is about to drop.
+    """
     if not ref.complete:
         raise LocatorReadError(
             f'tile payload {ref.detector!r} is explicitly incomplete'
@@ -1166,7 +1186,7 @@ def read_manifest_payload(ref: ManifestPayloadRef) -> np.ndarray:
         ref.path, ref.group,
         axes=ref.axes,
         stored_axes=ref.stored_axes,
-        shape=ref.shape,
+        shape=ref.source_shape or ref.shape,
         stored_shape=ref.stored_shape,
         label=f'payload {ref.detector!r}',
         materialize=True,
@@ -1182,7 +1202,7 @@ def inspect_alignment_artifact(artifact: AlignmentArtifact) -> ArrayInspection:
         artifact.path, group,
         axes=artifact.axes,
         stored_axes=artifact.stored_axes,
-        shape=artifact.shape,
+        shape=artifact.source_shape or artifact.shape,
         stored_shape=artifact.stored_shape,
         label=f'alignment artifact {artifact.detector!r}',
         materialize=False,
@@ -1197,12 +1217,14 @@ def read_alignment_artifact(artifact: AlignmentArtifact) -> np.ndarray:
         artifact.path, group,
         axes=artifact.axes,
         stored_axes=artifact.stored_axes,
-        shape=artifact.shape,
+        shape=artifact.source_shape or artifact.shape,
         stored_shape=artifact.stored_shape,
         label=f'alignment artifact {artifact.detector!r}',
         materialize=True,
     )
     assert array is not None
+    if artifact.downsample > 1:
+        array = downsample_yx(array, artifact.downsample)
     return array
 
 
@@ -1647,6 +1669,306 @@ def load_dataset(path: Path | str,
 
 
 # ----------------------------------------------------------------------
+# Downsampling before alignment
+# ----------------------------------------------------------------------
+#
+# A run is reduced by an integer factor ``f`` *before* anything is aligned or
+# assembled, so every later step works on the small tiles and none of it has
+# to know. The convention that makes this exact: reduced pixel ``i`` is
+# centred on recorded pixel ``f * i + (f - 1) / 2`` (the centre of the block it
+# summarises). Under it, a tile position ``p`` in recorded alignment-grid
+# pixels is ``p / f`` in reduced ones, a pixel size is ``f`` times larger, and
+# a detector transform ``T`` becomes ``S⁻¹ T S`` with ``S`` that mapping.
+
+#: Auto picks the smallest factor that brings the mosaic's longest side to at
+#: most this many pixels ...
+AUTO_DOWNSAMPLE_MAX_SIDE_PX = 8192
+#: ... and its float32 canvas (every channel/plane/timepoint) to at most this.
+AUTO_DOWNSAMPLE_MAX_CANVAS_BYTES = 2 * 1024 ** 3
+#: Auto never reduces the tiles' overlap below this many pixels, so
+#: refinement keeps enough shared structure to correlate (twice
+#: :data:`MIN_OVERLAP_PX`, the smallest overlap that is correlated at all).
+AUTO_DOWNSAMPLE_MIN_OVERLAP_PX = 2 * MIN_OVERLAP_PX
+#: Largest factor Auto chooses.
+AUTO_DOWNSAMPLE_MAX_FACTOR = 16
+#: Recorded with every result, so a change of rule shows in provenance.
+AUTO_DOWNSAMPLE_RULE = (
+    f'smallest integer f with longest side / f <= {AUTO_DOWNSAMPLE_MAX_SIDE_PX} px '
+    f'and float32 canvas / f^2 <= {AUTO_DOWNSAMPLE_MAX_CANVAS_BYTES // 1024 ** 2} MiB, '
+    f'capped so the nominal overlap stays >= {AUTO_DOWNSAMPLE_MIN_OVERLAP_PX} px '
+    f'when refining; at most {AUTO_DOWNSAMPLE_MAX_FACTOR}'
+)
+#: How a tile is reduced, recorded with every result.
+DOWNSAMPLE_METHOD = (
+    'Gaussian anti-alias prefilter (sigma = (f-1)/2 px) then bicubic (Keys, '
+    'a = -0.5) sampling at block centres; Y/X only; integer data rounded and '
+    'clipped to its dtype range'
+)
+
+
+def downsampled_plane_shape(shape_yx: Sequence[int], factor: int) -> Tuple[int, int]:
+    """Y/X extent of a plane reduced by ``factor``: whole blocks only.
+
+    A remainder narrower than a block is dropped rather than extrapolated,
+    so every tile of one recorded shape gets the same reduced shape.
+    """
+    factor = int(factor)
+    return (max(1, int(shape_yx[0]) // factor), max(1, int(shape_yx[1]) // factor))
+
+
+def _downsampled_shape(shape: Sequence[int], factor: int) -> Tuple[int, ...]:
+    shape = tuple(int(size) for size in shape)
+    return shape[:-2] + downsampled_plane_shape(shape[-2:], factor)
+
+
+@functools.lru_cache(maxsize=32)
+def _reduction_matrix(size: int, factor: int, dtype_name: str):
+    """Sparse ``(size // factor, size)`` operator reducing one axis.
+
+    Row ``i`` is a Gaussian of sigma ``(f - 1) / 2`` (truncated at four sigma,
+    as :func:`scipy.ndimage.gaussian_filter` does) followed by Keys bicubic
+    interpolation (``a = -0.5``) at ``f * i + (f - 1) / 2``, folded into one
+    kernel; for an odd ``f`` that point is a pixel and the cubic is the
+    identity. Taps beyond the edge repeat the edge pixel. Applying it to rows
+    and then columns is the separable 2-D filter-and-sample, at the cost of
+    only the output samples rather than of filtering the whole tile.
+    """
+    from scipy.sparse import csr_matrix
+
+    out = max(1, size // factor)
+    sigma = (factor - 1) / 2.0
+    radius = int(np.ceil(4.0 * sigma))
+    gauss_offsets = np.arange(-radius, radius + 1)
+    gauss = np.exp(-0.5 * (gauss_offsets / sigma) ** 2)
+    gauss /= gauss.sum()
+    base = (factor - 1) // 2
+    if factor % 2:
+        cubic_offsets, cubic = np.array([0]), np.array([1.0])
+    else:
+        # Keys' cubic convolution at t = 0.5, between pixels base and base + 1.
+        cubic_offsets = np.array([-1, 0, 1, 2])
+        cubic = np.array([-1.0, 9.0, 9.0, -1.0]) / 16.0
+    offsets = (cubic_offsets[:, None] + gauss_offsets[None, :]).ravel()
+    weights = (cubic[:, None] * gauss[None, :]).ravel()
+    rows = np.repeat(np.arange(out), offsets.size)
+    cols = np.clip((factor * np.arange(out) + base)[:, None] + offsets[None, :], 0, size - 1).ravel()
+    values = np.tile(weights, out)
+    return csr_matrix((values, (rows, cols)), shape=(out, size), dtype=np.dtype(dtype_name))
+
+
+def downsample_yx(array: Any, factor: int) -> np.ndarray:
+    """Reduce the last two axes by an integer ``factor``, anti-aliased bicubic.
+
+    Every leading plane (C, Z, T, ...) is reduced on its own, read one plane
+    at a time, so a lazy array (dask, zarr, h5py) is never materialised whole.
+    Plain bicubic decimation aliases; a Gaussian of sigma ``(f - 1) / 2`` (the
+    scikit-image ``anti_aliasing`` default) is applied first, then the
+    filtered tile is sampled by bicubic interpolation at the block centres
+    ``f * i + (f - 1) / 2`` (see :func:`_reduction_matrix`).
+
+    The dtype is kept. Bicubic interpolation can overshoot, so integer data is
+    rounded to the nearest integer and clipped to its dtype's range; float
+    data keeps its precision; anything else comes back as float32.
+    """
+    factor = int(factor)
+    if factor <= 1:
+        return np.asarray(array)
+    shape = tuple(int(size) for size in array.shape)
+    if len(shape) < 2:
+        raise ValueError(f'downsampling needs at least Y and X, got shape {shape}')
+    dtype = np.dtype(getattr(array, 'dtype', np.float32))
+    integer = np.issubdtype(dtype, np.integer)
+    out_dtype = dtype if integer or np.issubdtype(dtype, np.floating) else np.dtype(np.float32)
+    out = np.empty(shape[:-2] + downsampled_plane_shape(shape[-2:], factor), dtype=out_dtype)
+    # float32 is exact for 16-bit data; wider integers and float64 keep float64.
+    work = np.dtype(np.float64 if dtype.itemsize > (2 if integer else 4) else np.float32)
+    rows = _reduction_matrix(shape[-2], factor, work.name)
+    cols = _reduction_matrix(shape[-1], factor, work.name)
+    limits = np.iinfo(dtype) if integer else None
+    for leading in np.ndindex(shape[:-2]):
+        plane = np.asarray(array[leading], dtype=work)
+        small = np.asarray((cols @ np.asarray(rows @ plane).T).T)
+        if limits is not None:
+            small = np.clip(np.rint(small), limits.min, limits.max)
+        out[leading] = small
+    return out
+
+
+def _block_matrix(factor: int) -> np.ndarray:
+    """Reduced → recorded pixel coordinates, ``(row, col, 1)``."""
+    centre = (factor - 1) / 2.0
+    return np.array([[factor, 0.0, centre], [0.0, factor, centre], [0.0, 0.0, 1.0]])
+
+
+def downsample_transform(transform: DetectorTransform, factor: int) -> DetectorTransform:
+    """A detector → alignment transform, expressed between reduced grids."""
+    factor = int(factor)
+    if factor <= 1 or transform.is_identity:
+        return transform
+    block = _block_matrix(factor)
+    matrix = np.linalg.inv(block) @ transform.as_array() @ block
+    return replace(transform, matrix=tuple(tuple(float(v) for v in row) for row in matrix))
+
+
+def upsample_transform(transform: DetectorTransform, factor: int) -> DetectorTransform:
+    """Inverse of :func:`downsample_transform`."""
+    factor = int(factor)
+    if factor <= 1 or transform.is_identity:
+        return transform
+    block = _block_matrix(factor)
+    matrix = block @ transform.as_array() @ np.linalg.inv(block)
+    return replace(transform, matrix=tuple(tuple(float(v) for v in row) for row in matrix))
+
+
+def downsample_index(index: TilingDatasetIndex, factor: int) -> TilingDatasetIndex:
+    """The same run, described at ``1 / factor`` of its resolution.
+
+    Nothing is read. Every pixel quantity the index carries is rescaled --
+    saved positions, the pixel size (so stage positions convert to reduced
+    pixels), each artifact's logical shape and each detector transform -- and
+    the readers reduce each image as it is read. Everything downstream
+    (:func:`solve_layout`, :func:`assemble_payload`, the timelapse solvers)
+    then runs unchanged on the reduced tiles, and its pixels are reduced
+    pixels throughout.
+    """
+    factor = int(factor)
+    if factor <= 1:
+        return index
+    if index.downsample != 1:
+        raise ValueError('This tiling index is already downsampled')
+
+    def artifact(value):
+        return replace(
+            value, shape=_downsampled_shape(value.shape, factor),
+            source_shape=tuple(value.shape), downsample=factor,
+        )
+
+    tiles = []
+    for tile in index.tiles:
+        payloads = {
+            name: replace(
+                artifact(ref),
+                transform_to_alignment=downsample_transform(ref.transform_to_alignment, factor),
+            )
+            for name, ref in tile.payloads.items()
+        }
+        row, column = tile.saved_position_yx
+        tiles.append(replace(
+            tile,
+            saved_position_yx=(float(row) / factor, float(column) / factor),
+            alignment=artifact(tile.alignment),
+            payloads=payloads,
+        ))
+    pixel_y, pixel_x = index.pixel_size_yx_um
+    return replace(
+        index,
+        pixel_size_yx_um=(float(pixel_y) * factor, float(pixel_x) * factor),
+        tiles=tuple(tiles),
+        downsample=factor,
+    )
+
+
+def downsample_dataset(dataset: MosaicDataset, factor: int) -> MosaicDataset:
+    """Reduce an already loaded dataset in place: tiles, positions, pixel size."""
+    factor = int(factor)
+    if factor <= 1:
+        return dataset
+    for tile in dataset.tiles:
+        tile.data = downsample_yx(tile.data, factor)
+        tile.position = (tile.position[0] / factor, tile.position[1] / factor)
+    pixel_y, pixel_x = dataset.pixel_size_um
+    dataset.pixel_size_um = (float(pixel_y) * factor, float(pixel_x) * factor)
+    dataset.metadata = {**dict(dataset.metadata or {}), 'downsample': factor}
+    return dataset
+
+
+def nominal_overlap_px(
+    positions_yx: Sequence[Tuple[float, float]], shapes_yx: Sequence[Tuple[int, int]],
+) -> Optional[float]:
+    """Typical overlap, in pixels, between tiles the layout says overlap.
+
+    For each overlapping pair the narrower side of the shared box counts (a
+    grid's neighbours share a strip that wide; a diagonal one a corner of the
+    same width). The median over pairs, or None when nothing overlaps.
+    """
+    if len(positions_yx) < 2:
+        return None
+    pos = np.asarray(positions_yx, dtype=np.float64)
+    size = np.asarray(shapes_yx, dtype=np.float64)
+    extents: List[np.ndarray] = []
+    for i in range(len(pos) - 1):
+        lo = np.maximum(pos[i], pos[i + 1:])
+        hi = np.minimum(pos[i] + size[i], pos[i + 1:] + size[i + 1:])
+        span = hi - lo
+        both = (span[:, 0] > 0) & (span[:, 1] > 0)
+        if np.any(both):
+            extents.append(span[both].min(axis=1))
+    if not extents:
+        return None
+    return float(np.median(np.concatenate(extents)))
+
+
+def index_overlap_px(index: TilingDatasetIndex, stage_positions: bool = True) -> Optional[float]:
+    """:func:`nominal_overlap_px` from the manifest alone (alignment grid)."""
+    positions, _source = _nominal_index_positions(index, stage_positions)
+    return nominal_overlap_px(
+        [positions[tile.tile_id] for tile in index.tiles],
+        [tuple(tile.alignment.shape[-2:]) for tile in index.tiles],
+    )
+
+
+def choose_downsample_factor(
+    shape_yx: Sequence[int],
+    *,
+    leading_elements: int = 1,
+    bytes_per_pixel: int = 4,
+    overlap_px: Optional[float] = None,
+    refine: bool = True,
+    max_side_px: int = AUTO_DOWNSAMPLE_MAX_SIDE_PX,
+    max_canvas_bytes: int = AUTO_DOWNSAMPLE_MAX_CANVAS_BYTES,
+    min_overlap_px: float = AUTO_DOWNSAMPLE_MIN_OVERLAP_PX,
+    max_factor: int = AUTO_DOWNSAMPLE_MAX_FACTOR,
+) -> Tuple[int, str]:
+    """The Auto downsampling factor for a mosaic, and why: ``(factor, reason)``.
+
+    Manifest-only and deterministic (no dependence on the machine's free
+    memory), so replaying a recorded "auto" chooses the same factor.
+    ``shape_yx`` is the full-resolution mosaic, ``leading_elements`` the
+    product of its other axes (channels, planes, timepoints).
+    """
+    height, width = (int(shape_yx[0]), int(shape_yx[1]))
+    leading_elements = max(1, int(leading_elements))
+
+    def canvas_bytes(factor):
+        return (bytes_per_pixel * leading_elements
+                * -(-height // factor) * -(-width // factor))
+
+    factor = 1
+    while factor < max_factor and (
+        max(height, width) / factor > max_side_px or canvas_bytes(factor) > max_canvas_bytes
+    ):
+        factor += 1
+    if factor == 1:
+        return 1, (
+            f'mosaic {height}x{width} px is within {max_side_px} px and '
+            f'{max_canvas_bytes // 1024 ** 2} MiB'
+        )
+    reason = (
+        f'mosaic {height}x{width} px -> {-(-height // factor)}x{-(-width // factor)} px '
+        f'(longest side <= {max_side_px} px, canvas <= {max_canvas_bytes // 1024 ** 2} MiB)'
+    )
+    if refine and overlap_px is not None and overlap_px > 0:
+        cap = max(1, int(overlap_px // float(min_overlap_px)))
+        if cap < factor:
+            reason += (
+                f'; limited to {cap}x so the {overlap_px:.0f} px tile overlap keeps '
+                f'>= {min_overlap_px:g} px for alignment'
+            )
+            factor = cap
+    return factor, reason
+
+
+# ----------------------------------------------------------------------
 # Refinement
 # ----------------------------------------------------------------------
 
@@ -1804,6 +2126,17 @@ class PayloadAssemblyOptions:
     confirmed_over_budget: bool = field(
         default=False, compare=False, repr=False
     )
+    #: Assemble onto this canvas instead of the tiles' own bounding box, as
+    #: ``(row0, col0, height, width)`` in alignment-grid pixels. A timelapse
+    #: gives every timepoint the same one, so the stack needs no cropping or
+    #: shifting. Every tile must fit; none is clipped.
+    canvas: Optional[Tuple[int, int, int, int]] = field(
+        default=None, compare=False, repr=False
+    )
+    #: Write the mosaic into this array (``canvas`` shape, float32) instead of
+    #: allocating one: a timelapse hands out one timepoint's slice of its
+    #: output, so no timepoint is held twice. It is zeroed first.
+    out: Optional[np.ndarray] = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -1824,6 +2157,10 @@ class PayloadProvenance:
     transform_source: str
     transform: Mapping[str, Any]
     placement_path: str
+    #: What the shading correction did: ``None`` when it was not asked for,
+    #: ``"applied"``, or ``"skipped: <reason>"`` when the run could not
+    #: support an estimate (the mosaic is then left uncorrected).
+    shading: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -2693,6 +3030,20 @@ def _select_payload_array(
     return np.asarray(selected)
 
 
+def _read_selected_payload(
+    ref: ManifestPayloadRef, selection: PayloadSelection
+) -> np.ndarray:
+    """Read one payload, select channel / project Z, then reduce Y/X.
+
+    Reducing after the selection never filters a channel that is about to be
+    dropped, and makes a Z projection the projection of the recorded planes.
+    """
+    data = _select_payload_array(read_manifest_payload(ref), ref.axes, selection)
+    if ref.downsample > 1:
+        data = downsample_yx(data, ref.downsample)
+    return data
+
+
 def _parse_resolved_transform(
     value: Any, *, allow_reference: bool, label: str
 ) -> DetectorTransform:
@@ -2732,14 +3083,19 @@ def _payload_transform(
         source = 'manifest' if manifest_transform.is_declared else 'assumed'
         return manifest_transform, source
 
+    factor = int(getattr(index, 'downsample', 1) or 1)
+    # A resolver speaks the recorded resolution: hand it the recorded
+    # transform and bring its answer to the reduced grid the same way.
     resolved = resolver(
-        selection.detector, index.alignment_detector, manifest_transform
+        selection.detector, index.alignment_detector,
+        upsample_transform(manifest_transform, factor),
     )
-    return _parse_resolved_transform(
+    parsed = _parse_resolved_transform(
         resolved,
         allow_reference=selection.detector == index.alignment_detector,
         label=f'override transform for detector {selection.detector!r}',
-    ), 'override'
+    )
+    return downsample_transform(parsed, factor), 'override'
 
 
 def _compose_payload_matrix(
@@ -2991,8 +3347,26 @@ def assemble_payload(
     col0 = min(item.bounds[1] for item in placed)
     row1 = max(item.bounds[2] for item in placed)
     col1 = max(item.bounds[3] for item in placed)
+    if options.canvas is not None:
+        c_row0, c_col0, c_height, c_width = (int(v) for v in options.canvas)
+        if (row0 < c_row0 or col0 < c_col0
+                or row1 > c_row0 + c_height or col1 > c_col0 + c_width):
+            raise ValueError(
+                f'The tiles span rows {row0}..{row1} and columns {col0}..{col1}, '
+                f'outside the requested canvas of origin ({c_row0}, {c_col0}) '
+                f'and size {c_height}x{c_width}; the canvas must be built '
+                'from the same layout.'
+            )
+        row0, col0, row1, col1 = (
+            c_row0, c_col0, c_row0 + c_height, c_col0 + c_width
+        )
     height, width = row1 - row0, col1 - col0
     output_shape = leading + (height, width)
+    if options.out is not None and tuple(options.out.shape) != tuple(output_shape):
+        raise ValueError(
+            f'The output array has shape {tuple(options.out.shape)}, but this '
+            f'mosaic is {tuple(output_shape)}'
+        )
 
     identity_path = bool(
         transform.is_identity
@@ -3006,11 +3380,14 @@ def assemble_payload(
     uniform = len(set(leading_shapes)) <= 1
     weight_shape = (height, width) if uniform else output_shape
     weight_dtype = np.uint16 if identity_path else np.float32
+    canvas_bytes = (
+        0 if options.out is not None
+        else np.float32().itemsize * int(np.prod(output_shape))
+    )
     footprint = (
-        np.float32().itemsize * int(np.prod(output_shape))
+        canvas_bytes
         + np.dtype(weight_dtype).itemsize * int(np.prod(weight_shape))
     )
-    canvas_bytes = np.float32().itemsize * int(np.prod(output_shape))
     weight_bytes = np.dtype(weight_dtype).itemsize * int(np.prod(weight_shape))
     budget = options.memory_budget_bytes
     if (
@@ -3039,7 +3416,11 @@ def assemble_payload(
         f'{placement_path} placement ({footprint / 1e9:.2f} GB)...'
     )
     _check_cancelled(options.check_cancelled)
-    canvas_sum = np.zeros(output_shape, dtype=np.float32)
+    if options.out is not None:
+        canvas_sum = options.out
+        canvas_sum[...] = 0
+    else:
+        canvas_sum = np.zeros(output_shape, dtype=np.float32)
     canvas_weight = np.zeros(weight_shape, dtype=weight_dtype)
     _phase_progress(
         options.phase_progress,
@@ -3050,30 +3431,37 @@ def assemble_payload(
     )
 
     shading = None
+    shading_note = None
     if options.shading_correction:
         emit(
             'Estimating the shading profile — one extra read pass over the '
             f'{len(placed)} payload tiles...'
         )
+        skipped_because: List[str] = []
+
+        def shading_progress(message: str) -> None:
+            if message.startswith('Shading correction skipped'):
+                skipped_because.append(message.split(':', 1)[-1].strip())
+            emit(message)
 
         def _estimation_planes():
             for item in placed:
                 _check_cancelled(options.check_cancelled)
-                yield _select_payload_array(
-                    read_manifest_payload(item.ref), item.ref.axes, selection
-                )
+                yield _read_selected_payload(item.ref, selection)
 
         shading = estimate_shading_profile(
-            _estimation_planes(), progress=options.progress
+            _estimation_planes(), progress=shading_progress
+        )
+        shading_note = (
+            'applied' if shading is not None
+            else 'skipped: ' + (skipped_because[-1] if skipped_because else 'no usable estimate')
         )
         _check_cancelled(options.check_cancelled)
 
     if identity_path:
         for done, item in enumerate(placed, start=1):
             _check_cancelled(options.check_cancelled)
-            data = _select_payload_array(
-                read_manifest_payload(item.ref), item.ref.axes, selection
-            )
+            data = _read_selected_payload(item.ref, selection)
             _check_cancelled(options.check_cancelled)
             if tuple(data.shape) != item.shape:
                 raise LocatorReadError(
@@ -3122,9 +3510,7 @@ def assemble_payload(
         slab_done = 0
         for done, item in enumerate(placed, start=1):
             _check_cancelled(options.check_cancelled)
-            data = _select_payload_array(
-                read_manifest_payload(item.ref), item.ref.axes, selection
-            )
+            data = _read_selected_payload(item.ref, selection)
             _check_cancelled(options.check_cancelled)
             if tuple(data.shape) != item.shape:
                 raise LocatorReadError(
@@ -3227,6 +3613,7 @@ def assemble_payload(
         transform_source=transform_source,
         transform=MappingProxyType(transform.as_manifest()),
         placement_path=placement_path,
+        shading=shading_note,
     )
     return PayloadAssemblyResult(
         data=canvas_sum,

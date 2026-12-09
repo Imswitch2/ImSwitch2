@@ -342,11 +342,15 @@ def _recording_node(label: str, entry: dict, path: str, context: "_WalkContext")
         ("group_attrs", "Group attributes"),
         ("lapse", "Time lapse"),
         ("manifest_document", "Manifest"),
+        ("series", "Series timepoints"),
     )
     for key, name in sections:
         value = entry.get(key)
         if key != "attrs" and value is None:
             continue
+        if key == "series" and isinstance(value, list):
+            # One group per timepoint a series run listed, attributes included.
+            value = {f"T={member.get('index')}": member for member in value if isinstance(member, dict)}
         section_path = _join(path, key)
         if isinstance(value, dict):
             section_children = tuple(_attribute_nodes(value, section_path, context, 1))

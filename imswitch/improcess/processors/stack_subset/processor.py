@@ -144,6 +144,74 @@ def subset_result(
     return subset_result.adopt_identity_from(result, same_grid=same_grid)
 
 
+def planes_result(
+    result: ProcessingResult,
+    axis: int,
+    planes: Sequence[int],
+    *,
+    name: str,
+    operation: str,
+    metadata: Mapping | None = None,
+) -> ArrayProcessingResult:
+    """The planes ``planes`` of ``result`` along ``axis``, in that order, as a
+    new result: a substack made of any planes rather than a range.
+
+    Rank, axis labels, calibration, view modes and display levels are those of
+    the source, and the result stays on its pixel grid (Y/X are untouched),
+    as :func:`subset_result` does for a range. A dask source stays lazy; any
+    other source is read one plane at a time, so only the chosen planes are
+    ever loaded.
+    """
+    shape = shape_for_result(result)
+    labels = axis_labels_for_result(result)
+    scales = axis_scales_for_result(result)
+    planes = [int(plane) for plane in planes]
+    if not planes:
+        raise ValueError("A substack needs at least one plane")
+    if any(plane < 0 or plane >= shape[axis] for plane in planes):
+        raise ProcessorInputError(
+            f"Plane outside axis {labels[axis]} of {getattr(result, 'name', '')!r} "
+            f"(it has {shape[axis]})"
+        )
+    data = result.data
+    from imswitch.improcess.model.lazy_array import is_dask_array
+
+    if isinstance(data, np.ndarray) or is_dask_array(data):
+        key = [slice(None)] * len(shape)
+        key[axis] = planes
+        subset = data[tuple(key)]
+    else:
+        def plane(index):
+            key = [slice(None)] * len(shape)
+            key[axis] = slice(index, index + 1)
+            return np.asarray(data[tuple(key)])
+
+        subset = np.concatenate([plane(index) for index in planes], axis=axis)
+
+    output = ArrayProcessingResult(
+        name=name,
+        data=subset,
+        axis_labels=labels,
+        view_modes=list(getattr(result, "view_modes", [])),
+        display_levels=getattr(result, "display_levels", None),
+        axis_scales=scales,
+        scale_unit=getattr(result, "scale_unit", "px"),
+        metadata={
+            "source_result": result.name,
+            "operation": operation,
+            "axis": labels[axis],
+            "planes": planes,
+            **dict(metadata or {}),
+        },
+    )
+    if hasattr(result, "getDisplayColormap") and hasattr(output, "setDisplayColormap"):
+        try:
+            output.setDisplayColormap(result.getDisplayColormap())
+        except Exception:
+            pass
+    return output.adopt_identity_from(result, same_grid=True)
+
+
 def normalize_subset_ranges(
     ranges,
     *,
@@ -231,5 +299,6 @@ __all__ = [
     "LazySubsetArray",
     "StackSubsetProcessor",
     "normalize_subset_ranges",
+    "planes_result",
     "subset_result",
 ]

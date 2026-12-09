@@ -67,7 +67,9 @@ import zarr
 
 from imswitch.imcommon.model.acquisition_metadata import (
     WRITER_STATE_WRITING,
+    LapseOutcome,
     RecordingLifecycle,
+    normalize_lapse_outcome,
 )
 from imswitch.improcess.model.hdf5_access import open_raw_hdf5
 from imswitch.improcess.model.dataset_sources import (
@@ -172,6 +174,24 @@ class TimeLapseIndex:
     anchor_shape: tuple[int, ...] = ()
 
     @property
+    def lapse_outcome(self) -> LapseOutcome:
+        """How the lapse as a whole ended, as its items record it."""
+        try:
+            return normalize_lapse_outcome(self.anchor_attrs or {})
+        except Exception:
+            return LapseOutcome()
+
+    @property
+    def stopped_after(self) -> int | None:
+        """The timepoints a lapse stopped gracefully by the user holds (it
+        is valid, only shorter than planned); ``None`` for any other lapse."""
+        outcome = self.lapse_outcome
+        if not outcome.stopped_gracefully:
+            return None
+        actual = int(outcome.actual_timepoints)
+        return actual if 0 < actual < self.planned_count else None
+
+    @property
     def name(self) -> str:
         if self.storage == STORAGE_ONE_GROUP_PER_ITEM:
             # ``<savename>_<detector>.hdf5``: the detector is named separately.
@@ -205,6 +225,13 @@ class TimeLapseIndex:
         interval = (
             f", every {self.interval_s:g} s" if self.interval_s else ""
         )
+        stopped = self.stopped_after
+        if stopped is not None:
+            return (
+                f"{self.name}: stopped by the user after {stopped} of "
+                f"{self.planned_count} planned timepoints; "
+                f"{len(channel.candidates)} found ({storage}{interval})."
+            )
         return (
             f"{self.name}: {len(channel.candidates)} of "
             f"{self.planned_count} planned timepoints found ({storage}"
@@ -740,6 +767,11 @@ class TimeLapsePlan:
         return tuple(self.item_shape)
 
     @property
+    def stopped_after(self) -> int | None:
+        """See :attr:`TimeLapseIndex.stopped_after`."""
+        return self.index.stopped_after
+
+    @property
     def lapse_indices(self) -> tuple[int, ...]:
         return tuple(slot.lapse_index for slot in self.slots)
 
@@ -830,6 +862,19 @@ def plan_time_lapse(
         raise TimeLapseShapeError(f"No item of {index.name} could be read.")
 
     last = max(slots_by_index)
+    stopped = index.stopped_after
+    if stopped is not None:
+        # Stopped gracefully after ``stopped`` timepoints: the lapse is those,
+        # every one of them a point of the stack (a gap if one is unreadable),
+        # and nothing was planned to follow once it stopped.
+        last = stopped - 1
+        for position in [p for p in slots_by_index if p > last]:
+            slot = slots_by_index.pop(position)
+            if slot.ref is not None:
+                excluded.append((slot.ref, f"recorded after the lapse was stopped "
+                                           f"at {stopped} timepoints"))
+        if not slots_by_index:
+            raise TimeLapseShapeError(f"No item of {index.name} could be read.")
     slots = [
         slots_by_index.get(
             position,

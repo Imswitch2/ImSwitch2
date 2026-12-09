@@ -10,6 +10,11 @@
                 "avcam": {
                     "exposure": 100,
                     "gain": 1
+                },
+                "mockSample": {
+                    "image": "tubulin",
+                    "stage": "Mock XY Stage",
+                    "peakCounts": 1500
                 }
             },
             "forAcquisition": true,

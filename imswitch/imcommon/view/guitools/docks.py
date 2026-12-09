@@ -16,7 +16,7 @@ _PANEL_SYMBOLS = {
     'Directory watcher': 'open-folder', 'Multidata management': 'stack',
     'Current data': 'image', 'Reconstruction': 'improcess/reconstruct', 'Script Editor': 'code',
     'Files': 'open-folder', 'Console (inspection)': 'code', 'Variables': 'number',
-    'Output': 'list', 'Phase mask parameters': 'mask', 'Aberration correction parameters': 'optics',
+    'Output': 'list', 'API browser': 'list', 'Phase mask parameters': 'mask', 'Aberration correction parameters': 'optics',
     'Console': 'code', 'Axial Alignment Tool': 'align', 'Rotational Alignment Tool': 'rotate',
     'Alignment Tool': 'crosshair', 'uLenses Tool': 'microlenses', 'FFT Tool': 'panels/fft',
     'Lifetime (FLIM / STED)': 'panels/lifetime', 'Bead Rec': 'beads', 'BFTimelapse': 'timer',
@@ -29,7 +29,7 @@ _PANEL_SYMBOLS = {
     'TriggerScope Raster Scan': 'panels/raster', 'TriggerScope pLS-RESOLFT': 'split-pattern',
     'TriggerScope Galvo Detection': 'panels/galvo', 'TriggerScope pLS-RESOLFT Multicolor': 'channels',
     'TriggerScope Scan': 'panels/trigger', 'TriggerScope LS-XY-RESOLFT': 'quad-pattern',
-    'Annotations': 'annotations', 'Graph': 'improcess/graph', 'Profile': 'improcess/profile', 'Metadata': 'metadata',
+    'Annotations': 'annotations', 'Sorter': 'sort', 'Graph': 'improcess/graph', 'Profile': 'improcess/profile', 'Metadata': 'metadata',
     'Results': 'improcess/results-table', 'ROI manager': 'improcess/roi-manager',
     'ROI stats': 'improcess/roi-stats', 'PSF resolution': 'panels/psf', 'PSF Bead Selection': 'beads',
     'Projection': 'improcess/projection', 'Segmentation': 'improcess/segmentation',
@@ -46,6 +46,10 @@ _PANEL_SYMBOLS = {
     'Make RGB': 'improcess/make-rgb', 'Stack/Combine': 'improcess/stack-combine',
     'Split stack': 'improcess/split-stack', 'Crop/Substack': 'improcess/crop-substack',
 }
+
+
+#: Panels and tools that exist only on the integration branch so far. They
+#: borrow the closest existing symbol until each has one drawn for it.
 _PANEL_SYMBOLS.update({
     'Timelapse': 'timer', 'Script Runner': 'code', 'Smart Pipeline': 'workflow',
     'Live Reconstruction': 'improcess/reconstruct', 'Transform Calibration': 'align',
@@ -53,6 +57,7 @@ _PANEL_SYMBOLS.update({
     'ROI dF/F': 'improcess/roi-stats', 'Region properties': 'improcess/measure-roi',
     'Pick point': 'crosshair', 'Points in cell mask': 'mask', 'Threshold': 'mask', 'Swap / Relabel Axes': 'rotate',
     'etSTED analysis pipeline': 'donut',
+    'Annotations': 'annotations',
 })
 
 
@@ -112,8 +117,17 @@ class _DockLabel(DockLabel):
         painter.drawText(text_area, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter, title)
 
 
+#: Diagnostics: ``IMSWITCH_PLAIN_DOCKS=1`` gives every dock pyqtgraph's own
+#: header instead of ours, to tell a layout problem of the header apart from
+#: one of the dock area.
+PLAIN_DOCKS_ENV = 'IMSWITCH_PLAIN_DOCKS'
+
+
 def titledDock(name: str, **kwargs) -> Dock:
     """Create a standard dock with a Midnight Porcelain title."""
+    import os
+    if os.environ.get(PLAIN_DOCKS_ENV, '').strip() not in ('', '0'):
+        return Dock(name, **kwargs)
     return Dock(name, label=_DockLabel(name), **kwargs)
 
 

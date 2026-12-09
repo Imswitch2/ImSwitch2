@@ -59,13 +59,6 @@ from .icons import improcessIcon
 _MAX_MINIMUM_SCREEN_FRACTION = 0.8
 
 
-def _annotationWidget(viewer):
-    """The Annotations panel, imported when first opened."""
-    from .AnnotationWidget import AnnotationWidget
-
-    return AnnotationWidget(viewer)
-
-
 # Opening sizes of the docks, as pyqtgraph stretch factors (it divides a
 # column or row in proportion to them), in pixels of a 1920x1080 window:
 # side columns of about this width ...
@@ -121,6 +114,20 @@ def _restrict_panel_for_window_mode(view, tool) -> None:
         action.setStatusTip(UNSUPPORTED_TOOLTIP)
 
 
+def _annotationWidget(viewer):
+    """The Annotations panel, imported when first opened."""
+    from .AnnotationWidget import AnnotationWidget
+
+    return AnnotationWidget(viewer)
+
+
+def _sorterWidget():
+    """The Sorter panel, imported when first opened."""
+    from .SorterWidget import SorterWidget
+
+    return SorterWidget()
+
+
 class ImProcessMainView(QtWidgets.QMainWindow):
     sigSaveReconstruction = QtCore.Signal()
     sigSaveReconstructionAll = QtCore.Signal()
@@ -174,6 +181,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     sigImageChannelControlsRequested = QtCore.Signal()
     sigImageLutChanged = QtCore.Signal(str)
     sigImageResetViewRequested = QtCore.Signal()
+    #: Slice gallery: how many consecutive slices to show (1 = off).
+    sigImageGalleryChanged = QtCore.Signal(int)
     sigImageDuplicateRequested = QtCore.Signal()
     sigImageUseAsDataRequested = QtCore.Signal()
     sigImageCropSubstackRequested = QtCore.Signal()
@@ -444,6 +453,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
             self._windowViewer = ActiveWindowViewer()
         self.graphWidget = GraphWidget() if showGraphPanel else None
+        if self.graphWidget is not None:
+            self._fileToolbar.addAction(self.graphWidget.exportImageAction)
         self.profileWidget = (
             ProfileWidget(self.roiToolViewer())
             if showProfilePanel
@@ -500,11 +511,12 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             if showMulticolorPanel
             else None
         )
+        # The plot controls are there whether or not the Graph panel was opened
+        # at startup (``graphPanel`` is off by default): Plot opens the panel.
         self.resultsTableWidget = ResultsTableWidget(
-            show_filter=True, show_csv=True, show_plot=self.graphWidget is not None
+            show_filter=True, show_csv=True, show_plot=True
         )
-        if self.graphWidget is not None:
-            self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
+        self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
 
         self.parTree = ReconParTree()
         self.showPatBool = self.parTree.p.param('Show pattern')
@@ -568,6 +580,13 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         )
         self.sourceInspectionLabel.hide()
         parameterGrid.addWidget(self.sourceInspectionLabel, 2, 0)
+        # Which timepoints of a series to reconstruct: the same box for every
+        # reconstructor that supports series (shown only for a source that is
+        # one timepoint of one). Its values ride along with the plugin's own.
+        from imswitch.improcess.view.SeriesOptionsBox import SeriesOptionsBox
+
+        self.seriesBox = SeriesOptionsBox()
+        parameterGrid.addWidget(self.seriesBox, 3, 0)
         self.parameterGrid = parameterGrid
 
         # Single DockArea backs the central widget so every panel is a
@@ -1295,6 +1314,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
                 # pushed its rows nowhere.
                 self._connectResultPusher(widget)
             if spec.widget_kind == 'graph':
+                self._fileToolbar.addAction(widget.exportImageAction)
                 self._wireGraphToDependentWidgets()
             self._addDockVisibilityAction(title, dock)
             dock.show()
@@ -1376,6 +1396,28 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             improcessIcon('reset-view', self),
             self.sigImageResetViewRequested,
         )
+        self._addImageGallerySelector()
+
+    def _addImageGallerySelector(self) -> None:
+        """*Gallery*: the slice on screen and the next ones beside it."""
+        from imswitch.improcess.model.gallery import GALLERY_LAYOUTS, GALLERY_OFF
+
+        self._imageToolbar.addWidget(QtWidgets.QLabel(' Gallery: '))
+        self._imageGalleryCombo = QtWidgets.QComboBox()
+        self._imageGalleryCombo.setToolTip(
+            'Show the current slice and the next ones side by side, left to right '
+            'and top to bottom (2 = 2x1 ... 25 = 5x5). The first tile is the slice '
+            'on screen, the one the Sorter sorts.'
+        )
+        self._imageGalleryCombo.addItem('Off', GALLERY_OFF)
+        for tiles, (columns, rows) in GALLERY_LAYOUTS.items():
+            self._imageGalleryCombo.addItem(f'{tiles} ({columns}\u00d7{rows})', tiles)
+        self._imageGalleryCombo.activated.connect(
+            lambda _index: self.sigImageGalleryChanged.emit(
+                int(self._imageGalleryCombo.currentData())
+            )
+        )
+        self._imageToolbar.addWidget(self._imageGalleryCombo)
 
     def _buildImageOpsToolbar(self) -> None:
         """Result-producing operations: each publishes a new ProcessingResult."""
@@ -1645,7 +1687,11 @@ class ImProcessMainView(QtWidgets.QMainWindow):
 
     def _onTablePlotRequested(self, spec):
         """Render a results-table plot request into the shared Graph panel."""
-        if self.graphWidget is None:
+        if getattr(self, 'graphWidget', None) is None:
+            # The Graph is a runtime panel; open it the way a pushed plot does.
+            self.sigLoadProcessorRequested.emit('graph')
+        if getattr(self, 'graphWidget', None) is None:
+            self._showStatusMessage("Could not open the Graph panel; see log.")
             return
         try:
             from imswitch.improcess.model.table_plots import build_plot_payloads
@@ -1736,6 +1782,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             'roi-manager': lambda: ROIManagerWidget(self.roiToolViewer()),
             'roi-stats': lambda: ROIStatsWidget(self.roiToolViewer()),
             'annotations': lambda: _annotationWidget(viewer),
+            'sorter': _sorterWidget,
         }
         try:
             return factories[spec.widget_kind]
@@ -2395,9 +2442,19 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         self.setParameterWidget(ReconParTree())
 
     def getReconstructionParams(self):
-        if hasattr(self.parTree, "get_values"):
-            return self.parTree.get_values()
-        return {}
+        params = dict(self.parTree.get_values()) if hasattr(self.parTree, "get_values") else {}
+        box = getattr(self, "seriesBox", None)
+        if box is not None:
+            # Empty while the box is hidden: a source that is not part of a
+            # series reconstructs exactly as before.
+            params.update(box.get_values())
+        return params
+
+    def setSeriesInfo(self, info, default: str = "this") -> None:
+        """Offer this timepoint / all / a range for ``info``, or hide the box."""
+        box = getattr(self, "seriesBox", None)
+        if box is not None:
+            box.set_series(info, default)
 
     def getMultiDatas(self):
         dataList = self.multiDataFrame.dataList
