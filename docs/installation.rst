@@ -59,6 +59,7 @@ Then launch:
    imswitch                          # ImSwitch2: the modules modules.json names
    imswitch-improcess                # ImProcess alone, no hardware control
    imswitch-config-studio [FOLDER]   # the Config Studio alone, on FOLDER or the setup folder
+   python -m imswitch.config [FOLDER] # the same, without the installed command
 
 .. note::
 

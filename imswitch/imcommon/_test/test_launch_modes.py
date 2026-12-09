@@ -212,6 +212,18 @@ def test_the_config_studio_script_is_the_editor_with_its_folder_argument(monkeyp
     assert seen == [['imswitch-config-studio', '/some/folder']]
 
 
+def test_python_m_imswitch_config_is_the_config_studio_too(monkeypatch):
+    import runpy
+
+    from imswitch.imcontrol.view.configeditor import editor
+
+    seen = []
+    monkeypatch.setattr(editor, 'main', lambda: seen.append(list(sys.argv)))
+    monkeypatch.setattr(sys, 'argv', ['config.py', '/some/folder'])
+    runpy.run_module('imswitch.config', run_name='__main__')
+    assert seen == [['config.py', '/some/folder']]
+
+
 def test_each_application_has_its_own_icon(qapp):
     from imswitch.imcommon.view.guitools import stylesheet
 
