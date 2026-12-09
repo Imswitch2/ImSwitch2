@@ -151,3 +151,68 @@ def test_rebuild_rebinds_floating_windows(qtbot):
     floating = _float(qtbot, window)
     manager.build(window.menuBar().actions()[0].menu(), window)
     assert any(a in floating.actions() for a in manager._qtObjects['a.jog'])
+
+
+def _snapshot(widget):
+    return list(widget.actions())
+
+
+def test_menus_popups_and_dialogs_never_receive_actions(qtbot):
+    window, manager, callback = _module(qtbot, 'a')
+    toolbar = window.addToolBar('tools')
+    button = QtWidgets.QToolButton()
+    toolbar.addWidget(button)
+    buttonMenu = QtWidgets.QMenu(button)
+    button.setMenu(buttonMenu)
+    context = QtWidgets.QMenu(window)
+    popup = QtWidgets.QWidget(window, QtCore.Qt.Popup)
+    tip = QtWidgets.QWidget(window, QtCore.Qt.ToolTip)
+    dialog = QtWidgets.QDialog(window)
+    combo = QtWidgets.QComboBox(window)
+    combo.addItems(['x', 'y'])
+    shortcutsMenu = window.menuBar().actions()[0].menu()
+    before = {w: _snapshot(w) for w in
+              (buttonMenu, context, popup, tip, dialog, toolbar, window.menuBar(), shortcutsMenu)}
+    for w in (buttonMenu, context, popup, tip, dialog):
+        w.show()
+        assert not manager._isOwnFloatingWindow(w)
+    manager._syncFloatingWindows()
+    manager._syncFloatingWindows()
+    QtWidgets.QApplication.instance().focusWindowChanged.emit(None)
+    for w, acts in before.items():
+        assert _snapshot(w) == acts
+    # The module's Shortcuts menu lists each action once.
+    assert [a for a in shortcutsMenu.actions() if a.text() == 'Jog'] == manager._qtObjects['a.jog']
+
+
+def test_sync_is_idempotent_on_real_pyqtgraph_dockarea(qtbot):
+    from pyqtgraph.dockarea import Dock, DockArea
+    window = QtWidgets.QMainWindow()
+    area = DockArea()
+    window.setCentralWidget(area)
+    menu = window.menuBar().addMenu('&Shortcuts')
+    qtbot.addWidget(window)
+    window.show()
+    callback = Mock()
+    manager = ShortcutManager()
+    manager.registerAction('a.jog', 'Jog', callback, 'Ctrl+Right')
+    manager.computeEffectiveBindings()
+    manager.build(menu, window)
+    dock = Dock('Image')
+    area.addDock(dock)
+    dock.float()
+    floating = dock.area.window()
+    assert floating is not window and hasattr(floating, 'dockarea')
+    assert manager._isOwnFloatingWindow(floating)
+    manager._syncFloatingWindows()
+    manager._syncFloatingWindows()
+    mine = manager._qtObjects['a.jog']
+    assert [a for a in floating.actions() if a in mine] == mine
+    try:
+        _activate(qtbot, floating)
+    except Exception:
+        pytest.skip('window activation unsupported by this platform plugin')
+    _press(floating)
+    callback.assert_called_once()
+    assert not manager._isOwnFloatingWindow(window)
+    floating.close()
