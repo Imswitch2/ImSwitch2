@@ -73,8 +73,9 @@ def mock_laser_manager():
     laser_uv._laserInfo.managerProperties = {}
     
     # Make manager iterable
-    manager.__iter__ = Mock(return_value=iter([('488nm', laser_488), ('UV', laser_uv)]))
-    manager.__getitem__ = Mock(side_effect=lambda name: laser_488 if name == '488nm' else laser_uv)
+    lasers = {'488nm': laser_488, 'UV': laser_uv}
+    manager.__iter__ = Mock(side_effect=lambda: iter(lasers.items()))
+    manager.__getitem__ = Mock(side_effect=lasers.__getitem__)
     
     return manager
 
@@ -199,16 +200,18 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     )
     # Keep the real binding resolver and validation in these hardware-mocked
     # tests. A Mock for any of these helpers masks the setup-mode contract.
-    for helper in ('_setupModePowerItems', '_normalizeSetupModePowers',
-                   '_setupModePresetPowers', '_validateSetupModeDevicePower'):
+    for helper in ('_selectedSetupModePowerEntries', '_normalizeSetupModePowers',
+                   '_setupModePresetPowers', '_validateSetupModeDevicePower',
+                   '_captureSavedLaserPower', '_resolveSavedLaserPower'):
         setattr(controller, helper, getattr(LaserController, helper).__get__(controller))
-    for helper in ('_canonicalPowerBinding', '_normalizeSetupModePower', '_legacyPowerBindingView'):
+    for helper in ('_canonicalPowerBinding', '_normalizeSetupModePower', '_legacyPowerBindingView',
+                   '_savedPowerEntry', '_serializePresetPowers'):
         setattr(controller, helper, getattr(LaserController, helper))
-    controller._resolveSetupModePowerBinding = lambda binding: LaserController._resolveSetupModePowerBinding(
-        controller, binding
+    controller._resolveSetupModePowerBinding = lambda binding, **kw: LaserController._resolveSetupModePowerBinding(
+        controller, binding, **kw
     )
-    controller._applySetupModeLiveSection = lambda section, powers, forceOff=False: LaserController._applySetupModeLiveSection(
-        controller, section, powers, forceOff=forceOff
+    controller._applySetupModeLiveSection = lambda section, powers, **kw: LaserController._applySetupModeLiveSection(
+        controller, section, powers, **kw
     )
     controller._applySetupModeScanPowers = lambda powers: LaserController._applySetupModeScanPowers(
         controller, powers
@@ -319,6 +322,8 @@ def test_set_laser_value_zero_forces_non_binary_laser_off():
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._livePowerValues = {}
     controller._scanPowerValues = {}
+    controller._scanLaserState = {}
+    controller._setupInfo = SimpleNamespace(lasers={})
 
     LaserController._setLaserValue(controller, '488nm', 0)
 
@@ -352,6 +357,8 @@ def test_set_laser_value_nonzero_does_not_force_laser_off():
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._livePowerValues = {}
     controller._scanPowerValues = {}
+    controller._scanLaserState = {}
+    controller._setupInfo = SimpleNamespace(lasers={})
 
     LaserController._setLaserValue(controller, '488nm', 1)
 
@@ -590,6 +597,8 @@ def test_apply_preset_skips_unavailable_and_binary_lasers(mock_laser_manager, mo
     controller._widget = mock_widget
     controller._logger = Mock()
     controller.setLaserPowerSetting = Mock()
+    controller._savedPowerEntry = LaserController._savedPowerEntry
+    controller._resolveSavedLaserPower = LaserController._resolveSavedLaserPower.__get__(controller)
 
     preset = {
         '488nm': SimpleNamespace(value=12.5),

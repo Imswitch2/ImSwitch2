@@ -339,6 +339,7 @@ def test_a_graph_opened_after_startup_pushes_its_rows_to_the_results_table(qapp)
     view.docks, view._runtimeAnalysisToolIds, view._runtimeAnalysisDockAnchor = {}, set(), None
     view.dockArea = DockArea()
     view._reconstructionDock = None
+    view._fileToolbar = QtWidgets.QToolBar()      # takes the Graph's Export action
     view._logger = SimpleNamespace(warning=lambda *a, **k: None, exception=lambda *a, **k: None, debug=lambda *a, **k: None)
     view._showStatusMessage = lambda *a, **k: None
     view._runtimeAnalysisToolSpecs = lambda: ImProcessMainView._runtimeAnalysisToolSpecs(view)

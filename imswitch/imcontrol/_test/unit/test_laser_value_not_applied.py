@@ -59,6 +59,8 @@ def _controller(laser):
         _resumableLiveEnabledSnapshot=None,
         _lastAcceptedLaserEnabled={'488': True},
         _laserEnableUnverified=set(),
+        _scanLaserState={},
+        _setupInfo=SimpleNamespace(lasers={}),
     )
     controller.__dict__['_refreshLaserRow'] = lambda *a, **k: None
     return controller

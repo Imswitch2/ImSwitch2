@@ -137,7 +137,12 @@ Each laser requires (these have no default):
 
 Optional:
 
-* ``managerProperties``: Manager-specific parameters (see :doc:`devices/lasers`); empty when omitted
+* ``managerProperties``: Manager-specific parameters (see :doc:`devices/lasers`); empty when omitted.
+  For ``NidaqLaserManager`` and ``AAAOTFLaserManager`` this includes the power
+  calibration: ``calibrationId`` (a calibration in the global store
+  ``ImSwitchConfig/calibrations``, or ``"raw"``) takes precedence over
+  ``calibCsvPath`` (a file, used as it is); see *Power calibrations* in
+  :doc:`devices/lasers`
 * ``analogChannel`` / ``digitalLine``: NI-DAQ channels if applicable (default ``null``)
 * ``ttlActiveLevel`` (``"high"`` or ``"low"``, default ``"high"``): the
   level of the ``digitalLine`` that means *on*. ``"low"`` is for an inverted
@@ -382,7 +387,10 @@ Key fields:
   them: without them the designer uses 2 ms each -- the MoNaLISA stage's
   values -- and logs a warning. A dwell not longer than
   ``move_time + settle_time`` is refused. The scan panels also read
-  ``phase_delay`` (µs) and ``dwell_ms``, the dwell they
+  ``phase_delay`` (µs; the galvo's response lag, a time that holds for every
+  pixel size and dwell -- 0 until measured, see
+  :ref:`measuring the lag <scan-phase-delay-calibration>`; the value saved with a scan panel
+  takes precedence) and ``dwell_ms``, the dwell they
   open with when their own default does not suit the rig (the Advanced panel
   opens at 0.02 ms, made for galvos; a stepped stage needs more).
   ``d3step_delay`` (µs) still counts: the pause before every slice of a 3-D
@@ -417,6 +425,11 @@ Key fields:
   `scanEngines`_; omitted, the NI-DAQ. The Advanced and SimplePointScan panels
   build sampled waveforms and need a streaming engine; a name the setup does
   not have stops the setup from loading.
+* ``defaultScan``: a saved scan (a file the Scan panel's **Save** writes) the
+  Scan panel opens with when it has no scan of its own saved for this setup:
+  a file name in the user's ``imcontrol_scans`` folder (then the shipped
+  one), or a path; omitted, the panel's own defaults. A scan saved for the
+  setup wins over it. The etSTED demo opens on ``etsted_demo_overview.json``.
 * ``simplePointScan``: Optional options for the ``SimplePointScan`` panel; every key is optional:
 
   * ``objectiveNA``: sets the pixel slider's finest end to the confocal Nyquist pixel, shortest selected wavelength / (8 · NA);
@@ -454,6 +467,14 @@ Key fields:
   ``readoutPulseTimeMs`` is also setup-owned: it sets the duration of every
   semantic ``READOUT`` illumination step, is clamped to a minimum of 1 ms, and
   is edited from **Setup…** rather than from the profile or run controls.
+
+  ``laserPower`` says where a scan's laser power comes from: ``"full"`` (the
+  default) drives a laser on an analog channel at the top of its range during
+  the scan; ``"widget"`` leaves every laser at the power the Laser widget sets
+  and only switches it -- as a laser set over its own interface (a Cobolt) is
+  anyway. With ``deviceCategorySettings.lasers.powerMode: "separated"`` that
+  is the laser's Scan power, written before the scan and replaced by its Live
+  power after it (the MoNaLISA demo's setting).
 
   ``ulensPeriodPolicy`` is ``"fixed"`` or ``"per_profile"``. Fixed setups use
   the setup-level ``ulensPeriodUm``. Per-profile setups require each usable
@@ -682,7 +703,7 @@ Available widget names (case-sensitive):
 * Focus: ``FocusLock``, ``Autofocus``
 * Event-triggered and smart microscopy: ``EtSTED``, ``EtMonalisa``,
   ``EtSnouty``, ``SetupModes``, ``SetupStatus``
-* Analysis tools: ``BeadRec``, ``AlignAverage``, ``AlignXY``,
+* Analysis tools: ``BeadRec``, ``LiveRecon``, ``AlignAverage``, ``AlignXY``,
   ``AlignmentLine``, ``ULenses``, ``FFT``, ``Lifetime`` (``FLIMHist``, its
   old key, is renamed to it at load)
 * Scripting: ``Console``, ``Watcher``
@@ -717,7 +738,7 @@ Overrides the default dock layout (see "Where panels go" in
 one dock row and appear as tabs).  Successive inner lists are stacked
 vertically.  A panel still has to be named in ``availableWidgets`` to load.
 An enabled panel this layout does not place becomes a tab next to a panel
-of its own group if the layout placed one (``Watcher`` next to
+of its own group if the layout placed one (Timelapse next to
 ``Recording``, wherever that is), and otherwise takes its default place:
 a tab in the left or right column, or the strip under the image.
 
@@ -934,7 +955,7 @@ Geometry:
 
 * ``defaultTileStepUm`` (float): Default stage step between tile centres in micrometres. Must be smaller than the field of view or the tiles cannot overlap.
 * ``defaultTilesX`` (int, default ``3``) and ``defaultTilesY`` (int, default ``3``): Opening grid size. Equal values start the widget with its ``Square`` lock engaged; unequal ones start it unlocked, so a rig that normally surveys a rectangle opens ready for one.
-* ``defaultPattern`` (str, default ``"spiral"``): ``"spiral"`` grows outward from the current position and can be stopped early with a filled, centred mosaic; ``"serpentine"`` rasters from the current position in +X and +Y with no move longer than one tile step. Anything else is refused rather than defaulted.
+* ``defaultPattern`` (str, default ``"spiral"``): ``"spiral"`` grows outward from the current position and can be stopped early with a filled, centred mosaic; ``"serpentine"`` rasters from the current position in +X and +Y with no move longer than one tile step. Any other value is ignored and the widget opens on ``"spiral"``.
 * ``settleTimeMs`` (float, default ``150``): Wait after each stage move before the tile is acquired. The first thing to increase when a mosaic does not line up.
 * ``flipTileAxisX`` / ``flipTileAxisY`` (bool, default ``false``): Mirror the mosaic left/right or up/down.
 * ``swapTileAxes`` (bool, default ``false``): Exchange the mosaic axes, for a camera mounted at 90° to the stage. Applied **before** the flips. These three enumerate all eight ways a camera can sit relative to the stage.
@@ -1195,10 +1216,10 @@ firmware with v3 fallback).  See :doc:`how-to/wire-teensy` for wiring guide and
 
 Key fields:
 
-* ``port`` (str or null): Serial port (e.g., ``"COM7"`` or ``"/dev/ttyACM0"``; ``null`` = pulse generator disabled)
+* ``port`` (str or null): Serial port (e.g., ``"COM7"`` or ``"/dev/ttyACM0"``).  ``null`` means no device: with ``useMockOnFailure`` on, the manager runs on the in-process mock; with it off, it is a configuration error.  To have no pulse generator, leave the ``teensyPulse`` section out
 * ``baud`` (int): Baud rate (default 115200)
 * ``pinMap`` (dict, optional): Name-to-channel mapping for convenience (e.g., ``{"laser488": 3}``)
-* ``useMockOnFailure`` (bool): Fall back to in-process mock if port can't be opened (default ``true``)
+* ``useMockOnFailure`` (bool): Fall back to in-process mock if port can't be opened (default ``false``: a missing device is then a hard failure; the example below turns the fallback on)
 * ``mockNChannels`` / ``mockMinPulseUs`` / ``mockMaxSteps`` (int): Mock capabilities when real device unavailable
 
 **Example**:
@@ -1372,14 +1393,231 @@ Three optional maps that let an event-triggered workflow (for example
    "smartMicroscopyModeSwitchingEnabled": {"EtSnouty": true}
 
 
+.. _setupinfo-processing:
+
 processing
 ----------
 
 Optional object read by ImProcess, not by ImControl: which ImProcess panels
-open at startup (``graphPanel``, ``roiManagerPanel`` and so on) and which
-``reconstructors`` and ``processors`` it offers.  The processing-only presets
-(``*_processor.json``, ``general_image_processing.json``) consist of little
-else.  See :ref:`improcess-processing-presets`.
+open at startup, the live-mode settings, and which ``reconstructors`` and
+``processors`` (and napari plugin endpoints) it offers.  The processing-only
+presets (``*_processor.json``, ``general_image_processing.json``) consist of
+little else.  The keys are listed in the order of the config editor's dialog
+pages, with the reconstructors and processors first.  See
+:ref:`improcess-processing-presets`; the config editor edits the block as
+:ref:`its own section <config-editor-improcess>`.
+
+Every key is optional; a key that is absent has the default below.  A
+``reconstructors`` or ``processors`` key that names only one side of the
+plugin list leaves the other side at its default.  Keys not listed here are
+kept as they are and ignored by ImProcess.  Settings that belong to a computer
+rather than to a setup (the Fiji location, the image display, the default
+data and save folders) are not part of this block; they are kept in
+``ImSwitchConfig/config/improcess_options.json`` and set from ImProcess's
+**Plugins** and **Preferences** menus.
+
+.. rubric:: Reconstructors
+
+Which reconstructors ImProcess registers, and which one it starts with; see :ref:`improcess-config-schema` for how the list is read.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``reconstructors``
+     - list of ids
+     - ``["view-only"]``
+     - The built-in reconstructors to register.  The first one listed is the one ImProcess has selected at startup (its Parameters-dock picker opens on it; the others stay in the picker); the config editor's **Starts with** choice writes it first.  Ids this computer does not have are skipped at startup with a warning, and if none is known ``view-only`` is registered.  Drop-in plugins are active on their own and should not be listed.
+
+.. rubric:: Processors
+
+Which processors ImProcess registers.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``processors``
+     - list of ids
+     - ``["drift-correct"]``
+     - The built-in processors to register; ``[]`` registers none.  Unknown ids are skipped with a warning.  Others can be loaded at runtime from the Tools toolbar.
+
+.. rubric:: Startup layout
+
+Which ImProcess docks are open at startup.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``parameterPanel``
+     - bool
+     - ``true``
+     - The Parameters dock.  Hidden, the reconstructor parameters stay available internally.
+   * - ``napariLayerControls``
+     - bool
+     - ``true``
+     - napari's built-in layer-controls dock inside the reconstruction viewer.
+   * - ``reconstructionPanel``
+     - bool
+     - ``true``
+     - The Reconstruction viewer dock.  Hidden, it opens when the first result is displayed.
+   * - ``actionsPanel``
+     - bool
+     - ``true``
+     - The Actions dock.
+   * - ``fileWatcherPanel``
+     - bool
+     - ``true``
+     - The Directory watcher dock (the key keeps its old name).
+   * - ``multiDataPanel``
+     - bool
+     - ``true``
+     - The Multidata dock.
+   * - ``currentDataPanel``
+     - bool
+     - ``true``
+     - The Current data dock.
+   * - ``resultsPanel``
+     - bool
+     - ``true``
+     - The Results table dock.
+   * - ``logPanel``
+     - bool
+     - ``false``
+     - The Log dock starts open.  It is always available under **View → Log**; the key only decides whether it starts open.
+
+.. rubric:: Analysis panels
+
+Optional panels, closed unless switched on.  Each can still be opened later from the Tools menu or toolbar.  ``projectionPanel`` and ``frcPanel`` also register their processor at startup, even when it is not under ``processors``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``graphPanel``
+     - bool
+     - ``false``
+     - The plot/graph panel.
+   * - ``profilePanel``
+     - bool
+     - ``false``
+     - The line/rectangle profile and fitting panel.
+   * - ``frcPanel``
+     - bool
+     - ``false``
+     - The Fourier ring correlation panel.
+   * - ``projectionPanel``
+     - bool
+     - ``false``
+     - The axis projection panel.
+   * - ``roiStatsPanel``
+     - bool
+     - ``false``
+     - The ROI statistics panel.
+   * - ``roiManagerPanel``
+     - bool
+     - ``false``
+     - The multi-ROI manager and per-ROI statistics panel.
+   * - ``segmentationPanel``
+     - bool
+     - ``false``
+     - The threshold and connected-component segmentation panel.
+   * - ``psfResolutionPanel``
+     - bool
+     - ``false``
+     - The bead/PSF Gaussian fitting panel.
+   * - ``colocalizationPanel``
+     - bool
+     - ``false``
+     - The channel colocalization panel.
+   * - ``multicolorPanel``
+     - bool
+     - ``false``
+     - The three-color strip registration and alignment panel.
+   * - ``metadataPanel``
+     - bool
+     - ``false``
+     - The HDF5/Zarr/TIFF metadata tree panel.
+
+.. rubric:: Localization viewer
+
+See :ref:`improcess-napari-storm`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``napariStormViewer``
+     - bool
+     - ``false``
+     - Draw localization results as GPU-rendered point clouds through the optional napari-storm package instead of their histogram preview.  Needs the ``storm`` extra; without it the key has no effect.
+   * - ``smlmRenderPanel``
+     - bool
+     - ``false``
+     - The panel that controls the point-cloud renderer.  That panel exists only when the key is set; useful together with ``napariStormViewer``.
+
+.. rubric:: Live mode
+
+Live reconstruction while a recording is written.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``liveStallTimeoutS``
+     - number (seconds)
+     - absent = automatic
+     - How long a live reconstruction waits without a new frame and without a completion marker before it assumes the recording writer crashed and finalizes with the data received so far.  Absent: 300 seconds, except for time-lapse sources, which idle between timepoints and have the watchdog switched off.  A positive number: that many seconds, time-lapse included.  ``0``, ``null`` or ``false``: no watchdog.  A negative number: no watchdog; a value that is not a number: 300 seconds.
+   * - ``liveViewerUpdateIntervalS``
+     - number (seconds)
+     - ``0.2``
+     - Minimum time between live-viewer refreshes; in the GPU path also how often the reconstruction is copied back from the GPU.  ``0`` refreshes on every frame; a negative or non-numeric value gives ``0.2``.
+   * - ``live_display_in_imcontrol``
+     - bool
+     - ``false``
+     - When ImControl runs in the same session, also show live results in ImControl's image viewer (the key keeps its snake_case spelling).
+
+.. rubric:: napari plugins
+
+napari plugin adapters that results can be sent to; see :doc:`improcess-napari-plugins`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 10 14 54
+
+   * - Key
+     - Type
+     - Default
+     - Meaning
+   * - ``napariEndpoints``
+     - list of objects
+     - ``[]``
+     - napari plugin adapters that results can be sent to, each with at least an ``id``; see :doc:`improcess-napari-plugins`.  ``napari_endpoints`` is read as an alias when ``napariEndpoints`` is absent or empty.  An entry that cannot be read is skipped; the config editor checks every entry when you apply.
 
 
 rois
@@ -1608,10 +1846,12 @@ Hardware-free scan setups (simulated NI-DAQ, see :doc:`mock-infrastructure`):
 * ``mixed_hamamatsu_apd_mock_scan_setup.json`` — mock Hamamatsu camera and
   APD in one Base scan
 
-ImProcess-only presets, with no hardware: ``fiji_processor.json``,
-``general_image_processing.json``, ``monalisa_processor.json``,
-``snouty_processor.json``, ``widefieldstarss_processor.json`` (see
-:ref:`improcess-processing-presets`).
+ImProcess-only presets, with no hardware: ``bead_psf_processor.json``,
+``fiji_processor.json``, ``general_image_processing.json``,
+``monalisa_processor.json``, ``restoration_processor.json``,
+``smlm_processor.json``, ``snouty_processor.json``,
+``tiling_mosaic_processor.json``, ``timelapse_processor.json``,
+``widefieldstarss_processor.json`` (see :ref:`improcess-processing-presets`).
 
 Or use the **visual config editor** (Config Studio), which shows typed fields
 for every manager's ``managerProperties``.  In a running ImSwitch2 it is

@@ -53,6 +53,7 @@ from imswitch.imcontrol.view.widgets.TimelapseWidget import (
     KIND_TILING,
 )
 from ..basecontrollers import ImConWidgetController
+from .._common_stop import CommonStopMember, commonStopOf
 from .._fresh_frame import FRESH_FRAME_TIMEOUT_S, grab_fresh_frame
 from .TilingController import _CLOSE_JOIN_TIMEOUT_S
 
@@ -86,7 +87,27 @@ def _describeTiling(settings) -> str:
         text += f', detector {settings.detector_name}'
     if triggered and settings.scan_source_key:
         text += f', scan source {settings.scan_source_key}'
+    if getattr(settings, 'tilt_plane', None) is not None:
+        text += ', with stage tilt compensation'
     return text
+
+
+def _manifestTilingSettings(settings):
+    """The tiling settings as plain JSON data (a tilt plane holds Paths)."""
+    if not dataclasses.is_dataclass(settings):
+        return None
+    data = dataclasses.asdict(settings)
+    plane = getattr(settings, 'tilt_plane', None)
+    if plane is not None:
+        data['tilt_plane'] = {
+            'calibration_path': str(getattr(plane, 'path', '')),
+            'sha256': getattr(plane, 'sha256', None),
+            'slope_x_um_per_um': getattr(plane, 'slope_x', None),
+            'slope_y_um_per_um': getattr(plane, 'slope_y', None),
+            'focus_positioner': getattr(plane, 'focus_positioner', None),
+            'rms_residual_um': getattr(plane, 'rms_residual_um', None),
+        }
+    return data
 
 
 class _Stopped(Exception):
@@ -158,6 +179,10 @@ class _Run:
         self.thread: Optional[threading.Thread] = None
         self.cleanedUp = False
         self.message = ''
+        #: How the run ended, for its manifest: ``complete`` or
+        #: ``stopped_early``, with ``stopKind`` ``graceful`` / ``now``.
+        self.outcome: Optional[str] = None
+        self.stopKind = 'graceful'
 
 
 class TimelapseController(ImConWidgetController):
@@ -191,7 +216,18 @@ class TimelapseController(ImConWidgetController):
         self._widget.sigKindChanged.connect(self._applyKind)
         self._widget.sigParamsChanged.connect(self._refreshSaveSummary)
         self._widget.sigStartTimelapse.connect(self.startTimelapse)
-        self._widget.sigStopTimelapse.connect(self.stopTimelapse)
+        # Its Stop is the common Stop of every panel (docs/gui.rst, "Stop"):
+        # graceful = this panel's own stop after the current timepoint; now =
+        # the same, while what the timepoint drives (its recording, scan or
+        # tiling, nested under this timelapse) is stopped now.
+        self._commonStop = CommonStopMember(
+            self, 'Timelapse', unit='timepoint',
+            requestGraceful=self._stopForCommonStop,
+            requestNow=self._stopNowForCommonStop,
+            drives=True, alive=lambda: self.__dict__.get('_run') is not None,
+            show=getattr(self._widget, 'setStopState', None))
+        self._widget.sigStopTimelapse.connect(
+            lambda: commonStopOf(self).clicked(fallback=self.stopTimelapse))
         scanWorkflow = getattr(self._commChannel, 'scanWorkflow', None)
         signal = getattr(scanWorkflow, 'sigLaserScanStateChanged', None)
         if signal is not None:
@@ -240,6 +276,10 @@ class TimelapseController(ImConWidgetController):
         if self._run is not None:
             self._status('A timelapse is already running.', error=True)
             return
+        refusal = commonStopOf(self).refusal('The timelapse')
+        if refusal:
+            self._status(refusal, error=True)
+            return
         try:
             plan = self._planFromWidget()
             problems = plan.problems()
@@ -252,6 +292,8 @@ class TimelapseController(ImConWidgetController):
 
         run = _Run(plan)
         self._run = run
+        # Before the recording or tiling it starts, which nest under it.
+        commonStopOf(self).begin(parent=None)
         self._widget.setRunning(True)
         self._widget.setProgress(0, plan.timepoints)
         try:
@@ -272,6 +314,20 @@ class TimelapseController(ImConWidgetController):
         # ends the run synchronously, and its final status must win.
         self._status('Stopping after the current timepoint...')
         self._requestStop(run)
+
+    def _stopForCommonStop(self) -> bool:
+        if self._run is not None:
+            self.stopTimelapse()
+        return True
+
+    def _stopNowForCommonStop(self) -> bool:
+        """The same stop; what the timepoint drives is stopped now by its
+        own participant. Remembered so the manifest says it was not graceful."""
+        run = self._run
+        if run is not None:
+            run.stopKind = 'now'
+            self.stopTimelapse()
+        return True
 
     @APIExport()
     def getTimelapseStatus(self) -> Dict[str, Any]:
@@ -980,10 +1036,14 @@ class TimelapseController(ImConWidgetController):
                     break
             else:
                 text = f'Done: {plan.timepoints}/{plan.timepoints} timepoints.'
+                run.outcome = 'complete'
+                self._writeManifest(run)
         except _Stopped:
             with run.wake:
                 done = run.done
             text = f'Stopped after {done}/{plan.timepoints} timepoints.'
+            run.outcome = 'stopped_early'
+            self._writeManifest(run)
         except Exception as error:
             self._logger.error('Timelapse of tilings failed', exc_info=True)
             text, isError = f'Failed: {error}', True
@@ -1003,12 +1063,17 @@ class TimelapseController(ImConWidgetController):
             'lasers': plan.lasers_dict(),
             'illumination_settle_ms': plan.illumination_settle_ms,
             'started_utc': run.runStartUtc.isoformat(),
-            'tiling_settings': (
-                dataclasses.asdict(run.tilingSettings)
-                if dataclasses.is_dataclass(run.tilingSettings) else None
-            ),
+            'tiling_settings': _manifestTilingSettings(run.tilingSettings),
             'points': list(run.points),
         }
+        if getattr(run, 'outcome', None) is not None:
+            # How it ended, in the recordings' vocabulary: the timepoints it
+            # ran, and for a stop whether the user stopped it gracefully (the
+            # tiling in progress was finished up to its current tile) or now.
+            payload['completion_outcome'] = run.outcome
+            payload['actual_timepoints'] = len(run.points)
+            if run.outcome == 'stopped_early':
+                payload['stop_kind'] = getattr(run, 'stopKind', 'graceful')
         try:
             (run.folder / _MANIFEST_NAME).write_text(
                 json.dumps(payload, indent=2), encoding='utf-8')
@@ -1076,6 +1141,7 @@ class TimelapseController(ImConWidgetController):
             run.leaseHandle = None
         if self._run is run:
             self._run = None
+            commonStopOf(self).end()
         if not self._closed:
             self._widget.setRunning(False)
             self._status(text, error=error)

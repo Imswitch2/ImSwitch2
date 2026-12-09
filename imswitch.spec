@@ -223,22 +223,61 @@ a = Analysis(
 
 pyz = PYZ(a.pure)  # noqa: F821
 
-exe = EXE(  # noqa: F821
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name=APP_NAME,
-    icon=str(PROJECT_ROOT / 'imswitch' / '_data' / 'icon.ico') if IS_WINDOWS else None,
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=CONSOLE,
-)
+# ---------------------------------------------------------------------------
+# Executables: one per application
+# ---------------------------------------------------------------------------
+# The installation offers three applications: ImSwitch2, ImSwitch2 ImProcess
+# (ImProcess alone, no hardware control) and ImSwitch2 Config Studio.  They are
+# the same program: one Analysis, one PYZ, one set of binaries and data files,
+# and on Windows three EXEs built from the same entry script into the one
+# COLLECT -- a single install folder with three executables sharing one
+# _internal.  The entry script starts the application its executable's file
+# name names (imswitch.imcommon.model.launchmodes.BUNDLE_EXECUTABLES), so the
+# names below must match that table.
+#
+# This is PyInstaller's own multi-executable onedir layout (several EXEs in one
+# COLLECT), without a second Analysis: a second Analysis of a near-identical
+# script would double the build time and could resolve a different module
+# graph.  What it costs: each EXE embeds its own copy of the PYZ (the pure
+# Python modules), so the two extra executables add roughly the size of the
+# main one each.  The installer's solid LZMA compression stores the repeated
+# bytes nearly for free, so the download hardly grows; the installed folder
+# does.
+#
+# macOS gets one executable in ImSwitch2.app: a .app has one main executable,
+# and the other two applications are small launcher apps beside it that start
+# this one in their mode (release/macos/make_launcher_app.sh).
+_DATA = PROJECT_ROOT / 'imswitch' / '_data'
+APPLICATIONS = [
+    # (executable name, Windows icon, console window)
+    (APP_NAME, _DATA / 'icon.ico', CONSOLE),
+    (f'{APP_NAME}-ImProcess', _DATA / 'improcess_icon.ico', CONSOLE),
+    # The Config Studio is an editor: it drives no hardware, so there is no
+    # log worth a second window.
+    (f'{APP_NAME}-ConfigStudio', _DATA / 'config_editor_icon.ico', False),
+]
+if IS_MACOS:
+    APPLICATIONS = APPLICATIONS[:1]
+
+executables = [
+    EXE(  # noqa: F821
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name=name,
+        icon=str(icon) if IS_WINDOWS else None,
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=console,
+    )
+    for name, icon, console in APPLICATIONS
+]
 
 coll = COLLECT(  # noqa: F821
-    exe,
+    *executables,
     a.binaries,
     a.datas,
     strip=False,
@@ -265,7 +304,7 @@ if IS_MACOS:
             'CFBundleVersion': VERSION,
             'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True,
-            'LSMinimumSystemVersion': '11.0',
+            'LSMinimumSystemVersion': '14.0',
             # Suppresses "Python" in the menu bar and the dock.
             'CFBundleName': APP_NAME,
             'CFBundleDisplayName': APP_NAME,

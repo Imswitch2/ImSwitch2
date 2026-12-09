@@ -10,6 +10,20 @@
                 "avcam": {
                     "exposure": 100,
                     "gain": 1
+                },
+                "mockSample": {
+                    "preset": "cells",
+                    "stage": {
+                        "x": [
+                            "Mock X",
+                            "X"
+                        ],
+                        "y": [
+                            "Mock Y",
+                            "Y"
+                        ]
+                    },
+                    "peakCounts": 1500
                 }
             },
             "forAcquisition": true,

@@ -24,6 +24,13 @@ HDF5 layout, version 2::
 
 Version 1 files (no ``format_version``) load too: the new groups are
 simply absent.
+
+A workflow run writes one such file per detector. With one detector it is
+``<measurement>_<HHMMSS>.h5``; with several, ``<measurement>_<detector>_<HHMMSS>.h5``
+each, with the same time stamp. Every file of a run carries ``run`` in its
+``metadata_json`` -- ``run_id``, its ``detector``, all ``detectors`` of the
+run and the sibling ``files`` by detector -- and the plain attr ``run_id``;
+:func:`load_run` reads the set back from any one of them.
 """
 
 from __future__ import annotations
@@ -163,6 +170,9 @@ def save_h5(
         h5.attrs["pileup_max"] = float(products.pileup_max)
         h5.attrs["background_rate_hz"] = float(products.background_rate_hz)
         h5.attrs["frame_valid"] = bool(metadata.get("frame_valid", True))
+        run = metadata.get("run")
+        if isinstance(run, dict) and run.get("run_id"):
+            h5.attrs["run_id"] = str(run["run_id"])
 
         scan = h5.create_group("scan")
         scan.attrs["metadata_json"] = _metadata_json(metadata.get("scan_info", {}))
@@ -301,6 +311,33 @@ def load_products(path) -> TimeResolvedScanProducts:
     return _load_h5(path)
 
 
+def load_run(path) -> Dict[str, TimeResolvedScanProducts]:
+    """Every detector's products of the run that wrote ``path``, by detector:
+    the files named in its ``run`` metadata, from the same folder. A file
+    without one (written before runs had ids, or by ``save_products``) comes
+    back alone, under its ``detector_name``. A sibling that is missing
+    raises ``FileNotFoundError`` naming it."""
+    path = Path(path)
+    first = load_products(path)
+    run = (first.metadata or {}).get("run") or {}
+    files = dict(run.get("files") or {})
+    if not files:
+        name = str((first.metadata or {}).get("detector_name") or path.stem)
+        return {name: first}
+    loaded: Dict[str, TimeResolvedScanProducts] = {}
+    for name, filename in files.items():
+        sibling = path.with_name(str(filename))
+        if sibling.name == path.name:
+            loaded[name] = first
+            continue
+        if not sibling.is_file():
+            raise FileNotFoundError(
+                f"{path.name} belongs to run {run.get('run_id')}, whose file for "
+                f"{name} ({sibling.name}) is not in {path.parent}")
+        loaded[name] = load_products(sibling)
+    return loaded
+
+
 def _load_h5(path: Path) -> TimeResolvedScanProducts:
     import h5py
 
@@ -390,6 +427,7 @@ __all__ = [
     "FORMAT_VERSION",
     "load_gate_preset",
     "load_products",
+    "load_run",
     "safe_label",
     "save_gate_preset",
     "save_h5",

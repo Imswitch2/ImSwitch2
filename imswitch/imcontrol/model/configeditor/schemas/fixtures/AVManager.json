@@ -6,6 +6,8 @@
       "avcam": {},
       "cameraListIndex": "example",
       "cameraPixelSizeUm": 1.5,
+      "mockRandomSeed": 1,
+      "mockSample": {},
       "useMockOnFailure": true
     }
   }

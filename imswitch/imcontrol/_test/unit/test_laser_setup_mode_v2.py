@@ -74,6 +74,8 @@ def _controller(power_mode=LaserPowerMode.SEPARATED):
     controller._powerMode = power_mode
     controller._master = SimpleNamespace(lasersManager=_Lasers())
     controller._widget = _Widget()
+    # This fixture models confirmed emission via its fake widget.
+    controller.getLaserActive = controller._widget.isLaserActive
     controller._logger = Mock()
     controller._setupInfo = SimpleNamespace(laserPresets={})
     controller._livePowerValues = {'405': 1.0, '488': 2.0}
@@ -162,7 +164,7 @@ def test_separated_snapshot_freezes_effective_scan_values():
     state = controller.prepareSetupModeState(_full_state(), captureOptions={
         'sections': [{'id': 'laser/scan', 'included': True, 'bindingKind': 'snapshot'}]})
     assert state['capturedPowerMode'] == 'separated'
-    assert state['items'] == {'laser/scan': {'kind': 'fixed', 'value': {'405': 1.0, '488': 20.0}}}
+    assert state['items'] == {'laser/scan': {'kind': 'fixed', 'value': {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': 20.0}}}
 
 
 def test_separated_scan_only_apply_never_touches_live():
@@ -322,7 +324,7 @@ def test_coupled_capture_records_one_power_group_and_independent_enables():
     state = controller.prepareSetupModeState(_full_state(enabled=True, p405=3.0, p488=4.0))
     assert state['capturedPowerMode'] == 'coupled'
     assert state['items'] == {
-        'laser/scan': {'kind': 'fixed', 'value': {'405': 3.0, '488': 4.0}},
+        'laser/scan': {'kind': 'fixed', 'value': {'405': {'value': 3.0, 'valueUnits': 'mW'}, '488': {'value': 4.0, 'valueUnits': 'mW'}}},
         'laser/enabled': {'405': True, '488': True},
     }
     assert 'dormantScanPowers' not in state
@@ -334,7 +336,7 @@ def test_separated_live_only_capture_does_not_capture_scan_or_enables():
     controller = _controller()
     state = controller.prepareSetupModeState(_full_state(enabled=True), captureOptions={
         'sections': [{'id': 'laser/live', 'included': True, 'bindingKind': 'snapshot'}]})
-    assert state['items'] == {'laser/live': {'kind': 'fixed', 'value': {'405': 1.0, '488': 2.0}}}
+    assert state['items'] == {'laser/live': {'kind': 'fixed', 'value': {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': {'value': 2.0, 'valueUnits': 'mW'}}}}
     assert state['binaryCapabilities'] == {}
 
 
@@ -347,7 +349,7 @@ def test_old_scan_power_state_normalizes_as_separated():
 
     assert warnings == []
     assert normalized['capturedPowerMode'] == 'separated'
-    assert normalized['scan']['powerBinding']['powers'] == {'405': 1.0, '488': 25.0}
+    assert normalized['scan']['powerBinding']['powers'] == {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': 25.0}
 
 
 def test_native_coupled_apply_restores_saved_on_state_after_power():
@@ -561,7 +563,7 @@ def test_new_laser_reference_does_not_inherit_another_presets_fallback():
         'powerMode': 'separated', 'sections': [{'id': 'live', 'included': False},
         {'id': 'scan', 'included': True, 'bindingKind': 'preset', 'presetName': 'New',
          'fallbackPowers': {'405': 99.0, '488': 10.0}}]})
-    assert candidate['items']['laser/scan']['fallback'] == {'405': 1.0, '488': 70.0}
+    assert candidate['items']['laser/scan']['fallback'] == {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': 70.0}
 
 
 def test_coupled_state_does_not_compare_dormant_scan_overrides():
@@ -580,12 +582,12 @@ def test_manager_grouped_binding_edit_preserves_other_laser_state():
     followed = controller.patchSetupModeStateItemValues(old, {
         'laser/live': {'kind': 'follow', 'reference': 'Imaging'}})
     assert followed['items']['laser/live'] == {
-        'kind': 'follow', 'reference': 'Imaging', 'fallback': {'405': 1.0, '488': 40.0}}
+        'kind': 'follow', 'reference': 'Imaging', 'fallback': {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': 40.0}}
     assert followed['items']['laser/scan'] == old['items']['laser/scan']
     assert followed['items']['laser/enabled'] == old['items']['laser/enabled']
     fixed = controller.patchSetupModeStateItemValues(followed, {
         'laser/live': {'kind': 'fixed', 'value': {'405': 1.0, '488': 30.0}}})
-    assert fixed['items']['laser/live'] == {'kind': 'fixed', 'value': {'405': 1.0, '488': 30.0}}
+    assert fixed['items']['laser/live'] == {'kind': 'fixed', 'value': {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': {'value': 30.0, 'valueUnits': 'mW'}}}
     assert not controller._testCalls
 
 
@@ -597,7 +599,7 @@ def test_scoped_laser_capture_can_follow_live_without_owning_scan_or_enables():
         captureOptions=opts, selectedItems=['laser/live'])
     assert not warnings
     assert state['items'] == {'laser/live': {'kind': 'follow', 'reference': 'Imaging',
-                                            'fallback': {'405': 1.0, '488': 40.0}}}
+                                            'fallback': {'405': {'value': 1.0, 'valueUnits': 'mW'}, '488': 40.0}}}
 
 
 def test_missing_reference_fallback_respects_current_device_limits():

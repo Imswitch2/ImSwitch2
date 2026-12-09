@@ -9,7 +9,6 @@ setup: it runs without hardware, for this run only, and leaves the setup
 ImSwitch normally starts with alone.
 Arguments other than the demo's name go to ``imswitch`` unchanged. """
 import os
-import shutil
 import sys
 from dataclasses import dataclass
 
@@ -23,19 +22,19 @@ class Demo:
 
 #: A demo whose setup this installation does not ship is not offered.
 DEMOS = (
-    Demo('widefield', 'Camera, stage and lasers: live view, snap, recording.',
+    Demo('widefield', 'Camera and stage on a virtual cell (tubulin): live view, snap, recording.',
          ('example_mock.json',)),
     # The two setups with a virtual sample: what is scanned shows structure.
-    Demo('monalisa', 'MoNaLISA: a camera and a scanned pattern on a virtual sample.',
+    Demo('monalisa', 'MoNaLISA: a scanned foci lattice on virtual rsEGFP2 mitochondria.',
          ('simple_monalisa_mock_scan_setup.json', 'mock_scan_monalisa_live.json')),
-    Demo('sted', 'Point scanning with galvos and APDs on a virtual sample.',
+    Demo('sted', 'STED: galvos, an APD and a 775 nm donut on a virtual vimentin cell.',
+         ('sted_mock_setup.json', 'simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
+    Demo('confocal', 'Confocal point scanning with galvos and an APD on a virtual sample.',
          ('simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
-    Demo('etsted', 'Event-triggered STED: a widefield camera triggers scans.',
+    Demo('etsted', 'Event-triggered STED: widefield events on a cell trigger STED close-ups.',
          ('etsted_advanced_mock_setup.json',)),
     Demo('flim', 'Point scanning with a simulated time tagger: lifetime imaging.',
          ('galvo_flim_mock_scan_setup.json',)),
-    Demo('lightsheet', 'Light sheet (Snouty) with setup modes and smart modes.',
-         ('example_snouty_smart_modes.json',)),
 )
 
 
@@ -70,8 +69,8 @@ def describeDemos():
 def splitArguments(argv):
     """ ``(demo name or None, arguments for imswitch)`` from the command line
     after the program name. The name is the first argument that is not an
-    option, or an option spelling a demo (``--monalisa``); the value of
-    ``--scale`` is not taken for a name. """
+    option, or an option spelling a demo (``--monalisa``); the values of
+    ``--scale`` and ``--modules`` are not taken for a name. """
     names = {demo.name for demo in DEMOS}
     name, rest, skip = None, [], False
     for arg in argv:
@@ -84,7 +83,7 @@ def splitArguments(argv):
             name = arg.lower()
         else:
             rest.append(arg)
-            skip = arg == '--scale'
+            skip = arg in ('--scale', '--modules')
     return name, rest
 
 
@@ -98,38 +97,40 @@ def findDemo(name):
     return demo
 
 
+#: Where a demo's setup is copied, inside the setup folder: a hidden folder,
+#: which the setup lists, the setup picker and name lookups all skip.
+DEMO_FOLDER = '.demo'
+
+
 def placeSetup(name):
-    """ The setup of the demo ``name`` as ``--setup`` takes it: its name in
-    the setup folder in use. A folder that does not hold the file (another
-    folder was chosen in Preferences, or the examples were removed) gets a
-    copy; a file that is there is used as it is and never overwritten.
+    """ The setup of the demo ``name``, freshly copied from the one ImSwitch
+    ships, as the setup folder names it: ``.demo/<shipped name>``. The copy
+    is replaced at every launch, so a demo always runs the shipped setup --
+    never a file of the same name the user edited in the setup folder, which
+    is left alone -- and what a demo saves to its setup lasts until the next.
 
     Imports ImControl, so call it once the application is prepared. """
-    from imswitch.imcontrol.model import configfiletools
+    from imswitch.imcontrol.model import configfiletools, setup_patch
 
     relName, shippedPath = shippedSetupOf(findDemo(name))
-    target = configfiletools.getSetupFilePath(relName)
-    if not os.path.isfile(target):
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        shutil.copyfile(shippedPath, target)
-    return relName
+    demoName = f'{DEMO_FOLDER}/{relName}'.replace('\\', '/')
+    target = configfiletools.getSetupFilePath(demoName)
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    with open(shippedPath, encoding='utf-8') as shipped:
+        setup_patch.writeTextAtomically(target, shipped.read())
+    return demoName
 
 
-def withSetupInsteadOfDemo(argv, setupName):
-    """ ``argv`` with ``--demo NAME`` (or ``--demo=NAME``) replaced by
-    ``--setup setupName``. """
-    out, skip = [], False
-    for arg in argv:
-        if skip:
-            skip = False
-        elif arg == '--demo':
-            out += ['--setup', setupName]
-            skip = True
-        elif arg.startswith('--demo='):
-            out += ['--setup', setupName]
-        else:
-            out.append(arg)
-    return out
+def useForThisRun(name):
+    """ Run on the demo ``name`` (``imswitch --demo``): its setup is placed
+    (see placeSetup) and used as ``--setup`` would, for this run only; the
+    setup ImSwitch normally starts with is not changed. The command line
+    keeps ``--demo``, so a restart places the shipped setup again. """
+    from imswitch.imcontrol.model import configfiletools
+
+    setupName = placeSetup(name)
+    configfiletools.useSetupForThisRun(setupName)
+    return setupName
 
 
 def main(argv=None):

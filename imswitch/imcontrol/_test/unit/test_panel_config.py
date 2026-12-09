@@ -166,6 +166,12 @@ def test_autofocus_proposal_and_validation_with_a_z_stage(rig):
     assert values['camera'] == 'Camera'
     width, height = master.detectorsManager['Camera'].shape[:2]
     assert (values['frameCropw'], values['frameCroph']) == (width, height)
+    # On dev the autofocus form invents no update rate (the Config Studio's
+    # rule: a required field nothing can derive starts empty and Apply waits
+    # for it), so that one field is the operator's to fill in.
+    assert panel_config.validateSection('Autofocus', values, setup, master, ViewSetupInfo) == [
+        'Update freq must be a number.']
+    values['updateFreq'] = 10
     assert panel_config.validateSection('Autofocus', values, setup, master, ViewSetupInfo) == []
     assert isinstance(panel_config.buildSection('Autofocus', values, ViewSetupInfo), AutofocusInfo)
 

@@ -110,7 +110,7 @@ class AnnotationWidget(QtWidgets.QWidget):
                 QtCore.QTimer.singleShot(0, function)
         self.sync = AnnotationLayerSync(napariViewer, schedule=schedule)
         self.sync.add_listener(self._refreshList)
-        self.sync.add_selection_listener(self._selectRows)
+        self.sync.add_selection_listener(self._reflectLayerSelection)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -436,6 +436,12 @@ class AnnotationWidget(QtWidgets.QWidget):
         return [str(row.data(0, QtCore.Qt.UserRole)) for row in self.itemList.selectedItems()]
 
     def _selectRows(self, ids) -> None:
+        self.sync.select_ids(ids)
+        self._reflectLayerSelection(ids)
+
+    def _reflectLayerSelection(self, ids) -> None:
+        # A shape being dragged has no annotation id until release. Echoing
+        # these ids to napari would deselect that shape during mouse-down.
         wanted = set(ids)
         self._updatingList = True
         try:
@@ -444,7 +450,6 @@ class AnnotationWidget(QtWidgets.QWidget):
                 row.setSelected(str(row.data(0, QtCore.Qt.UserRole)) in wanted)
         finally:
             self._updatingList = False
-        self.sync.select_ids(wanted)
         self._updateButtons()
         self._updateEditField()
 

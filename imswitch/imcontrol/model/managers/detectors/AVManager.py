@@ -24,6 +24,13 @@ class AVManager(DetectorManager):
       micrometers, i.e. physical sensor pitch divided by total optical
       magnification. Exposed at runtime as the 'Camera pixel size' detector
       parameter. Default: 0.15 µm.
+    - ``mockSample`` -- the mock camera images a virtual sample through a
+      camera modality (widefield, SIM, SMLM, light sheet), its field moved by
+      the ``stage`` positioners and lit by the ``excitation`` lasers as they
+      are set; see ``virtual_microscope.camera`` and
+      ``docs/virtual-microscope.rst``. Default: null (synthetic noise).
+    - ``mockRandomSeed`` -- seed of the ``mockSample`` camera noise and
+      blinking. Default: null (a fresh seed each run).
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
@@ -81,7 +88,48 @@ class AVManager(DetectorManager):
         super().__init__(detectorInfo, name, fullShape=fullShape, supportedBinnings=[1],
                          model=model, parameters=parameters, actions=actions, croppable=True)
 
+        # A mock camera can image the virtual sample (simulation only).
+        self._virtualCamera = None
+        mockSampleProperty = detectorInfo.managerProperties.get('mockSample')
+        if mockSampleProperty:
+            from imswitch.imcontrol.model.virtual_microscope.camera import (
+                CameraOptics, VirtualCamera,
+            )
+            from imswitch.imcontrol.model.virtual_microscope.sample import MockSample
+            seed = detectorInfo.managerProperties.get('mockRandomSeed')
+            self._virtualCamera = VirtualCamera(
+                MockSample.from_property(mockSampleProperty, require_axes=False),
+                CameraOptics.from_property(mockSampleProperty, seed=seed),
+                self.pixelSizeUm[-1], seed=seed,
+            )
+
+    @property
+    def imagesVirtualSample(self):
+        """Whether frames come from the virtual sample: a ``mockSample`` and
+        the mock camera."""
+        return self._virtualCamera is not None and getattr(self._camera, 'model', '') == 'mock'
+
+    def attachMockLaserStates(self, states):
+        """The lasers as the laser controller publishes them (read-only)."""
+        if self._virtualCamera is not None:
+            self._virtualCamera.lasers = states
+
+    def attachMockPositionerStates(self, positions):
+        """Where the positioners are, as the positioner controller publishes
+        it (read-only): the stage of the virtual sample."""
+        if self._virtualCamera is not None:
+            self._virtualCamera.positioners = positions
+
+    def _virtualFrame(self):
+        camera = self._camera
+        rows, cols = (int(v) for v in getattr(camera, 'shape', self.shape[::-1]))
+        exposure_ms = float(getattr(camera, 'exposure', 100) or 100)
+        self._virtualCamera.pixel_um = float(self.pixelSizeUm[-1])
+        return self._virtualCamera.frame((rows, cols), exposure_ms * 1e-3)
+
     def getLatestFrame(self, is_save=False):
+        if self.imagesVirtualSample:
+            return self._virtualFrame()
         if is_save:
             return self._camera.getLast(is_resize=False)
         else:
@@ -116,7 +164,9 @@ class AVManager(DetectorManager):
     def setBinning(self, binning):
         super().setBinning(binning) 
         
-    def getChunk(self):        
+    def getChunk(self):
+        if self.imagesVirtualSample:
+            return self._virtualFrame()[None]
         return self._camera.getLastChunk()
 
     def flushBuffers(self):

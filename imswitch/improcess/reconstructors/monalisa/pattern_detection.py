@@ -23,11 +23,13 @@ Both report positions in the pixel-index convention of :class:`.lattice.Lattice`
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Callable
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 from .lattice import Lattice, detect_lattice
+from .localization_common_adapter import detect_lattice_shared
 from .localization_settings import (
     DETECTION_AXIS_ALIGNED,
     DETECTION_GENERAL,
@@ -482,12 +484,17 @@ def detect_pattern(
     num_candidate_peaks: int = 12,
     min_peak_significance: float = 8.0,
     refine: bool = True,
+    general_detector: Callable[[np.ndarray], Lattice] | None = None,
 ) -> PatternDetection:
     """Detect the focus lattice of ``image`` with the requested detector.
 
     ``axis_aligned`` falls back to ``general`` when the frame does not show
     an axis-aligned rectangular grid; the returned :class:`PatternDetection`
     says so. ``general`` raises when it finds no lattice.
+
+    ``general_detector`` replaces the direct :func:`detect_lattice` call (for
+    example with the shared ImCommon localization facade); its lattice is
+    still refined.
     """
     requested = normalize_detection(detection)
     image = np.asarray(image, dtype=float)
@@ -501,11 +508,14 @@ def detect_pattern(
             return PatternDetection(lattice, DETECTION_AXIS_ALIGNED, requested)
         except AxisAlignedGridError as exc:
             note = str(exc)
-    lattice = detect_lattice(
-        image, min_period=min_period, max_period=max_period,
-        num_candidate_peaks=int(num_candidate_peaks),
-        min_peak_significance=float(min_peak_significance),
-    )
+    if general_detector is not None:
+        lattice = general_detector(image)
+    else:
+        lattice = detect_lattice(
+            image, min_period=min_period, max_period=max_period,
+            num_candidate_peaks=int(num_candidate_peaks),
+            min_peak_significance=float(min_peak_significance),
+        )
     if refine:
         lattice = refine_lattice(image, lattice)
     return PatternDetection(lattice, DETECTION_GENERAL, requested, note)
@@ -514,7 +524,8 @@ def detect_pattern(
 def detect_pattern_with_settings(image: np.ndarray, settings, band) -> PatternDetection:
     """:func:`detect_pattern` with :class:`.localization_settings.LocalizationSettings`.
 
-    ``band`` is the resolved ``(shortest, longest)`` period search band.
+    ``band`` is the resolved ``(shortest, longest)`` period search band. The
+    general detector runs through the shared ImCommon localization facade.
     """
     return detect_pattern(
         image,
@@ -522,6 +533,9 @@ def detect_pattern_with_settings(image: np.ndarray, settings, band) -> PatternDe
         min_period=band[0], max_period=band[1],
         num_candidate_peaks=int(settings.num_candidate_peaks),
         min_peak_significance=float(settings.min_peak_significance),
+        general_detector=lambda frame: detect_lattice_shared(
+            frame, settings=settings, band=band,
+        ),
     )
 
 

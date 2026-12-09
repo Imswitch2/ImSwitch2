@@ -12,6 +12,10 @@ from .DetectorManager import (
     DetectorManager, DetectorNumberParameter, DetectorListParameter
 )
 from ._mock_lattice import MockLattice, MockLatticeFrames, trigger_conditions
+from imswitch.imcontrol.model.virtual_microscope.camera import (
+    CAMERA_MODALITIES, CameraFrames, CameraOptics, VirtualCamera,
+)
+from imswitch.imcontrol.model.virtual_microscope.sample import MockSample
 from ._mock_optics import LaserStates, unlit_message
 import copy
 
@@ -189,8 +193,9 @@ class HamamatsuManager(DetectorManager):
       from the scan waveforms. ``{"axes": {"<x device>": <µm per V>,
       "<y device>": <µm per V>}}`` plus optional ``latticePeriodUm``,
       ``latticeAngleDeg``, ``spotSigmaUm``, ``excitationFwhmUm``,
-      ``peakCounts``, ``offsetCounts``, ``readNoiseCounts``, ``excitation``,
-      ``switching``, ``zAxis``, ``bleachHalfLifeS``, ``preset`` and ``seed``;
+      ``peakCounts``, ``offsetCounts``, ``readNoiseCounts``,
+      ``electronsPerCount``, ``excitation``, ``switching``, ``fatigueCycles``,
+      ``fatigueOnDose``, ``zAxis``, ``bleachHalfLifeS``, ``preset`` and ``seed``;
       see ``_mock_lattice.py``.
     - ``mockRandomSeed`` -- simulation only: seed of the ``mockSample``
       frames' camera noise, for reproducible mock recordings.
@@ -273,14 +278,26 @@ class HamamatsuManager(DetectorManager):
         super().setParameter('Set exposure time', self.parameters['Real exposure time'].value)
 
         # Simulation only: draw the mock camera's frames from a synthetic
-        # sample under a foci lattice, placed by the scan's own waveforms.
+        # sample -- under a foci lattice, placed by the scan's own waveforms,
+        # or, with a camera "modality" (widefield, ...), as a camera images
+        # it (the virtual microscope's VirtualCamera).
         self._mockFrames = None
-        mockLattice = MockLattice.from_property(
-            detectorInfo.managerProperties.get('mockSample')
-        )
-        if (mockLattice is not None and nidaqManager is not None
-                and getattr(nidaqManager, 'isSimulated', False)
-                and hasattr(self._camera, 'mock_frame_source')):
+        mockBlock = detectorInfo.managerProperties.get('mockSample')
+        simulated = (nidaqManager is not None and getattr(nidaqManager, 'isSimulated', False)
+                     and hasattr(self._camera, 'mock_frame_source'))
+        cameraModality = (isinstance(mockBlock, dict) and str(
+            mockBlock.get('modality', '')).lower() in CAMERA_MODALITIES)
+        mockLattice = None if cameraModality else MockLattice.from_property(mockBlock)
+        if cameraModality and simulated:
+            sample = MockSample.from_property(mockBlock, require_axes=False)
+            seed = detectorInfo.managerProperties.get('mockRandomSeed')
+            camera = VirtualCamera(sample, CameraOptics.from_property(mockBlock, seed=seed),
+                                   self.pixelSizeUm[-1], seed=seed, lasers=LaserStates())
+            self._mockFrames = CameraFrames(camera)
+            self._camera.mock_frame_source = self._mockFrames
+            threading.Thread(target=lambda: sample.specimen, daemon=True,
+                             name='mock-sample').start()
+        if (mockLattice is not None and simulated):
             # The lasers' set state, for the live view and the scans:
             # unknown (lit) until the master controller attaches it.
             self._mockFrames = MockLatticeFrames(
@@ -418,6 +435,10 @@ class HamamatsuManager(DetectorManager):
         lattice = self._mockFrames.lattice
         if conditions and lattice.excitation and not any(c.readout > 0 for c in conditions):
             self.__logger.warning(unlit_message(lattice.excitation))
+        elif conditions and lattice.switching is not None:
+            description = lattice.describe_switching(self._mockFrames.states)
+            if description:
+                self.__logger.info(description)
         self._mockFrames.setScan([], pixel_um=self.pixelSizeUm[-1],
                                  conditions=conditions or [])
 

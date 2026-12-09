@@ -5,13 +5,19 @@ time (which is what the ImSwitch 1.x spec did): PyInstaller's module graph is
 easier to reason about when its root script is a real, reviewable file, and a
 build failure points at a path that still exists afterwards.
 
-Two things this adds over ``imswitch.__main__``:
+Three things this adds over ``imswitch.__main__``:
 
 * the ``IMSWITCH_IS_BUNDLE`` marker, which tells the update check to look at
   GitHub releases instead of PyPI (see ``CheckUpdatesController``);
 * ``--bundle-selftest``, which checks the handful of things that freezing
   silently breaks.  It lives here rather than in ``imswitch.__main__`` because
-  it is build tooling, not a product feature -- the wheel has no use for it.
+  it is build tooling, not a product feature -- the wheel has no use for it;
+* the choice of application.  The Windows bundle has three executables built
+  from this one script -- ``ImSwitch2.exe``, ``ImSwitch2-ImProcess.exe`` and
+  ``ImSwitch2-ConfigStudio.exe`` -- and each starts the application its own
+  file name names (``launchmodes.BUNDLE_EXECUTABLES``).  The macOS app has
+  one executable; its launcher apps start it with ``--modules improcess`` or
+  ``--config-studio`` instead.
 """
 
 import multiprocessing
@@ -39,10 +45,34 @@ import sys
 # replacement, and a frozen build needs it on every platform.
 multiprocessing.freeze_support()
 
+# An executable built without a console window (the Config Studio on Windows)
+# starts with no stdout and stderr at all, and the first print or traceback
+# would take it down.  Give it somewhere to write: the file named by
+# IMSWITCH_BUNDLE_OUTPUT (the build's self-test reads its report from there),
+# or nowhere.
+if sys.stdout is None or sys.stderr is None:
+    _sink = open(os.environ.get('IMSWITCH_BUNDLE_OUTPUT') or os.devnull, 'w',
+                 encoding='utf-8', errors='replace', buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _sink
+    if sys.stderr is None:
+        sys.stderr = _sink
+
 os.environ['IMSWITCH_IS_BUNDLE'] = '1'
 
 import imswitch  # noqa: E402  (must follow the env var)
 import imswitch.__main__  # noqa: E402
+from imswitch.imcommon.model import launchmodes, modulesconfigtools  # noqa: E402
+
+#: Bundle-only option: start the Config Studio (what the macOS launcher app
+#: passes; on Windows ImSwitch2-ConfigStudio.exe is the same thing).
+CONFIG_STUDIO_ARGUMENT = '--config-studio'
+
+#: Set once this process tree has applied the executable's launch mode.  A
+#: restart re-execs the same executable with the environment it had, so a
+#: restart that dropped --modules (a module choice made in the ImProcess
+#: application) starts the chosen modules instead of ImProcess alone again.
+_LAUNCH_MODE_APPLIED = 'IMSWITCH_LAUNCH_MODE_APPLIED'
 
 #: npe2 plugins that ship as hard dependencies of napari.  If these are missing
 #: from a bundle, napari's metadata was not collected and the viewer comes up
@@ -51,8 +81,43 @@ import imswitch.__main__  # noqa: E402
 _REQUIRED_NPE2_PLUGINS = {'napari', 'napari-console', 'napari-svg'}
 
 
-def _selftest():
+def _launchModeOf(argv):
+    """The application this process starts: the Config Studio when asked
+    for by option, otherwise the one the executable's file name names."""
+    if CONFIG_STUDIO_ARGUMENT in argv[1:]:
+        return launchmodes.MODE_CONFIG_STUDIO
+    return launchmodes.launchModeForExecutable(sys.executable)
+
+
+def _hasModulesArgument(argv):
+    option = modulesconfigtools.MODULES_ARGUMENT
+    return any(a == option or a.startswith(option + '=') for a in argv[1:])
+
+
+def _launch():
+    mode = _launchModeOf(sys.argv)
+    if mode == launchmodes.MODE_CONFIG_STUDIO:
+        # The editor takes its folder from sys.argv[1].
+        # (Finder on older macOS adds a -psn_ process serial number.)
+        sys.argv[1:] = [a for a in sys.argv[1:]
+                        if a != CONFIG_STUDIO_ARGUMENT and not a.startswith('-psn_')]
+        from imswitch.imcontrol.view.configeditor.editor import main as configStudio
+        configStudio()
+        return
+    if (mode == launchmodes.MODE_IMPROCESS and not os.environ.get(_LAUNCH_MODE_APPLIED)
+            and not _hasModulesArgument(sys.argv)):
+        # On the command line, so that an ordinary restart keeps it.
+        sys.argv[1:1] = [modulesconfigtools.MODULES_ARGUMENT,
+                         ','.join(launchmodes.IMPROCESS_MODULES)]
+    os.environ[_LAUNCH_MODE_APPLIED] = '1'
+    imswitch.__main__.main()
+
+
+def _selftest(expected_mode=None):
     """Check what freezing typically breaks.  Returns a process exit code.
+
+    ``expected_mode``: the launch mode this executable must start in
+    (``--expect-mode improcess``), so CI checks each executable's name.
 
     Importing this module has already exercised the heavy part: ``__main__``
     pulls in the whole Qt/napari/vispy GUI stack at module scope, so a bundle
@@ -190,6 +255,72 @@ def _selftest():
             raise RuntimeError(f'npe2 discovered {sorted(found)}, missing {sorted(missing)}')
         return ', '.join(sorted(found))
 
+    def _scipy():
+        # The import that failed at start on the newest macOS: SciPy 1.15's
+        # _spropack extension is refused by its loader, and 1.15 is the last
+        # SciPy for Python 3.10.  The bundle is built with Python 3.12 so that
+        # pip resolves SciPy >= 1.16; this keeps an old one from slipping in.
+        import scipy
+        import scipy.sparse.linalg  # noqa: F401
+
+        version = scipy.__version__
+        if sys.platform == 'darwin':
+            major, minor = (int(part) for part in version.split('.')[:2])
+            if (major, minor) < (1, 16):
+                raise RuntimeError(f'SciPy {version} in a macOS bundle; its '
+                                   f'_spropack fails to load on current macOS, '
+                                   f'need >= 1.16 (build with Python >= 3.11)')
+        return f'SciPy {version}, Python {sys.version.split()[0]}'
+
+    def _launch_mode():
+        mode = _launchModeOf(sys.argv)
+        if expected_mode is not None and mode != expected_mode:
+            raise RuntimeError(f'{os.path.basename(sys.executable)} starts '
+                               f'"{mode}", expected "{expected_mode}"')
+        return f'{os.path.basename(sys.executable)} -> {mode}'
+
+    def _improcess_application():
+        # What `--modules improcess` does before any window: resolve the
+        # module, adopt it for the run, and come up without a hardware setup.
+        from imswitch.imcommon.model.dirtools import DataFileDirs
+        from imswitch.improcess.model import processing_config
+
+        moduleIds = modulesconfigtools.resolveModulesArgument(
+            ','.join(launchmodes.IMPROCESS_MODULES))
+        identity = launchmodes.identityForModules(moduleIds)
+        if identity != launchmodes.IMPROCESS:
+            raise RuntimeError(f'{moduleIds} start as {identity}')
+        for extension in ('ico', 'png'):
+            path = os.path.join(DataFileDirs.Root, f'{identity.iconName}.{extension}')
+            if not os.path.isfile(path):
+                raise RuntimeError(f'missing {path}')
+        modulesconfigtools.useModulesForThisRun(moduleIds)
+        try:
+            config, summary = processing_config.load_processing_setup()
+            if config != {} or summary is not None:
+                raise RuntimeError('ImProcess alone read a hardware setup')
+        finally:
+            modulesconfigtools.useModulesForThisRun(None)
+        return f'{identity.appUserModelId}, standalone defaults'
+
+    def _config_studio():
+        # Headless: the editor's window has no GL in it, so it can be built
+        # under the offscreen platform.
+        import tempfile
+
+        from qtpy import QtWidgets
+
+        from imswitch.imcontrol.view.configeditor.editor import MainWindow
+
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            window = MainWindow(start_folder=folder)
+            title = window.windowTitle()
+            window.close()
+            window.deleteLater()
+            app.processEvents()
+        return title
+
     def _vispy_backend():
         import vispy.app
 
@@ -213,6 +344,10 @@ def _selftest():
     check('own distribution metadata', _own_metadata)
     check('data files', _data_files)
     check('module packages', _module_packages)
+    check('scipy.sparse.linalg', _scipy)
+    check('launch mode', _launch_mode)
+    check('ImProcess application', _improcess_application)
+    check('Config Studio application', _config_studio)
     check('npe2 plugin discovery', _npe2_plugins)
     check('vispy backend', _vispy_backend)
     # Building a viewer needs a real GL context.  Under the offscreen platform
@@ -233,5 +368,8 @@ def _selftest():
 
 if __name__ == '__main__':
     if '--bundle-selftest' in sys.argv:
-        sys.exit(_selftest())
-    imswitch.__main__.main()
+        _expected = None
+        if '--expect-mode' in sys.argv[:-1]:
+            _expected = sys.argv[sys.argv.index('--expect-mode') + 1]
+        sys.exit(_selftest(_expected))
+    _launch()

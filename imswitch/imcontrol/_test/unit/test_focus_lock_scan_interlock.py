@@ -17,6 +17,8 @@ under test here is the *boundary*, which used to be wrong in three ways:
   integrator and error.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -128,6 +130,12 @@ def _makeController(*, scanBlock=True, locked=True, setPoint=10.0,
     ctrl._logger = _Logger()
     ctrl._widget = _Widget(scanBlock=scanBlock)
     ctrl._setupInfo = _SetupInfo(positioners)
+
+    # Calibration start records the camera geometry from the real master.
+    ctrl.camera = 'FocusCam'
+    ctrl.twoFociVar = False
+    ctrl._master = SimpleNamespace(detectorsManager={'FocusCam': SimpleNamespace(
+        model='sim-camera', frameStart=(0, 0), shape=(64, 64), binning=1)})
 
     ctrl.positioner = 'PiezoZ'
     ctrl.positionerAxis = 'Z'
@@ -575,7 +583,7 @@ def test_calibration_refuses_to_start_while_a_scan_owns_the_axis():
 
 
 def test_calibration_starts_normally_when_no_scan_is_running():
-    ctrl = _makeController()
+    ctrl = _makeController(locked=False)
     thread = _withCalibThread(ctrl, _CalibThread(running=False))
     started = []
     thread.start = lambda: started.append(True)

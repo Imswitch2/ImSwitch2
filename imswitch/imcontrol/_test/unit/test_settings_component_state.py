@@ -744,6 +744,67 @@ def test_configured_pixel_size_stays_on_screen_too(configuredCameras):
     assert shown == pytest.approx(camera.parameters[CAMERA_PIXEL_SIZE_PARAM].value)
 
 
+def comboItems(param):
+    """The entries the combo box of a list parameter really offers (what the operator can pick)."""
+    widget = list(param.items.keys())[0].widget
+    return [widget.itemText(index) for index in range(widget.count())]
+
+
+def test_a_detector_that_gains_binnings_and_options_refreshes_the_combos_without_a_rebuild(cameras):
+    """A recovered camera is built with a placeholder binning list and gains the real one (and the
+    options of its list parameters) when it is adopted: the next refresh must show them, and the
+    binning it is at, in the same tree."""
+    controller, camera1, _ = cameras
+    tree = controller._widget.trees['Camera1']
+    binning = controller.allParams['Camera1'].binning
+    trigger = tree.p.param('Acquisition mode').param('Trigger source')
+    camera1.supportedBinnings = [1]                        # the placeholder an absent camera has
+    camera1.parameters['Trigger source'].options = ['Internal trigger']
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+    assert comboItems(binning) == ['1'] and comboItems(trigger) == ['Internal trigger']
+    camera1.calls.clear()
+
+    camera1.supportedBinnings = [1, 2, 4, 8]               # adopted
+    camera1.parameters['Trigger source'].options = ['Internal trigger', 'External "start-trigger"']
+    camera1.binning = 2                                    # and it is at 2x
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+
+    assert comboItems(binning) == ['1', '2', '4', '8']
+    assert displayedValue(binning) == '2' and int(binning.value()) == 2
+    assert comboItems(trigger) == ['Internal trigger', 'External "start-trigger"']
+    assert controller._widget.trees['Camera1'] is tree
+    assert camera1.calls == []                             # a refresh is a pure read: nothing reached the detector
+
+
+def test_a_detector_that_grows_its_binning_list_in_place_is_still_refreshed(cameras):
+    """The tree is handed the detector's own list object; a detector that extends it in place (the
+    Micro-Manager camera does) must not make the combo look up to date."""
+    controller, camera1, _ = cameras
+    binning = controller.allParams['Camera1'].binning
+    camera1.supportedBinnings[:] = [1]
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+    assert comboItems(binning) == ['1']
+    camera1.supportedBinnings[:] = [1, 2, 4, 8]
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+    assert comboItems(binning) == ['1', '2', '4', '8']
+
+
+def test_a_refresh_that_drops_the_displayed_binning_does_not_write_the_fallback_to_the_detector(cameras):
+    """pyqtgraph moves the value to the first option when the shown one disappears; that is not a
+    user choice and must not be sent to the detector."""
+    controller, camera1, _ = cameras
+    camera1.binning = 4
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+    camera1.calls.clear()
+
+    camera1.supportedBinnings = [1, 2]
+    camera1.binning = 2
+    controller.updateParamsFromDetector(detector=camera1, blockSignals=True)
+
+    assert displayedValue(controller.allParams['Camera1'].binning) == '2'
+    assert camera1.calls == []
+
+
 def test_get_component_state_hazards_returns_empty(settings_controller):
     """Detector settings are passive configuration; no hazards in either mode."""
     state = savedState()
@@ -1121,3 +1182,78 @@ def test_update_preview_shows_changed_followed_roi_even_when_capture_preserves_i
         stateScopes=scope)['Settings']
     assert not diff['changed']
     assert camera1.cropCalls() == camera2.cropCalls() == []
+
+
+# --- interactive ROI on a rotated / flipped live image -------------------
+
+def _drawRoi(controller, camera, managerProperties, position, size):
+    """Draw the ROI rectangle on the displayed image of ``camera`` and return
+    the (x0, y0, width, height) the frame fields then hold."""
+    from types import SimpleNamespace
+
+    controller._setupInfo.detectors = {
+        camera.name: SimpleNamespace(managerProperties=managerProperties),
+    }
+    roi = controller._widget.getROIGraphicsItem()
+    roi.position = position
+    roi.size = size
+    controller.ROIchanged()
+    params = controller.allParams[camera.name]
+    return (params.x0.value(), params.y0.value(),
+            params.width.value(), params.height.value())
+
+
+@pytest.fixture
+def wideCamera(qapp):
+    camera = FakeDetector('Camera1', fullShape=(2448, 2048))
+    controller = makeController([camera])
+    controller.allParams['Camera1'].frameMode.setValue('Custom')
+    return controller, camera
+
+
+@pytest.mark.parametrize('managerProperties, expected', [
+    ({}, (100, 200, 300, 150)),
+    # Mirrored display: the same rectangle is at the other side of the sensor.
+    ({'displayFlipX': True}, (2448 - 100 - 300, 200, 300, 150)),
+    ({'displayFlipY': True}, (100, 2048 - 200 - 150, 300, 150)),
+    ({'displayRotation': 180}, (2448 - 100 - 300, 2048 - 200 - 150, 300, 150)),
+    # Quarter turn: displayed columns are sensor rows, and the sizes swap.
+    ({'displayRotation': 90}, (2448 - 200 - 150, 100, 150, 300)),
+    ({'displayTransform': {'rotation': 270}}, (200, 2048 - 100 - 300, 150, 300)),
+])
+def test_roi_drawn_on_transformed_display_selects_the_same_sensor_pixels(
+        wideCamera, managerProperties, expected):
+    """The ROI is drawn on the displayed (rotated/flipped) image; the frame
+    fields are sensor coordinates. Taking the rectangle verbatim cropped a
+    region mirrored about the sensor centre."""
+    import numpy as np
+    from imswitch.imcontrol.controller.display_transform import (
+        apply_display_transform, display_transform_from_properties,
+    )
+
+    controller, camera = wideCamera
+    x0, y0, width, height = _drawRoi(
+        controller, camera, managerProperties, (100, 200), (300, 150))
+    assert (x0, y0, width, height) == expected
+
+    # And by pixels: the crop, displayed, is what was inside the rectangle.
+    transform = display_transform_from_properties(managerProperties)
+    sensor = np.arange(2048 * 2448).reshape(2048, 2448)
+    displayed = apply_display_transform(sensor, None, transform)[0]
+    crop = sensor[y0:y0 + height, x0:x0 + width]
+    assert np.array_equal(
+        apply_display_transform(crop, None, transform)[0],
+        displayed[200:350, 100:400],
+    )
+
+
+def test_roi_drawn_on_flipped_display_of_an_already_cropped_frame(wideCamera):
+    """A second ROI is mirrored within the CURRENT crop, then offset by it."""
+    controller, camera = wideCamera
+    camera.frameStart = (400, 600)
+    camera.shape = (1000, 800)
+
+    geometry = _drawRoi(
+        controller, camera, {'displayFlipX': True}, (100, 200), (300, 150))
+
+    assert geometry == (400 + 1000 - 100 - 300, 600 + 200, 300, 150)

@@ -1,0 +1,57 @@
+{
+  "schema": "imswitch.calibration",
+  "schemaVersion": 1,
+  "id": "sim-775sted-sted-demo",
+  "kind": "laser_power",
+  "device": {
+    "name": "775 (STED)",
+    "wavelengthNm": 775.0,
+    "managerClass": "NidaqLaserManager",
+    "identifier": "analog Dev1/ao5"
+  },
+  "input": {
+    "quantity": "drive",
+    "unit": "V"
+  },
+  "output": {
+    "quantity": "optical power",
+    "unit": "mW"
+  },
+  "validRange": [
+    0.0,
+    5.0
+  ],
+  "extrapolation": "refuse",
+  "measuredAt": "sample (simulated)",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STED demo depletion: 350 mW at full range (the top of pySTED's range; about 60 nm with ATTO 647N at 775 nm).",
+  "provenance": {
+    "created": "2026-12-01T00:00:00+00:00",
+    "tool": "virtual microscope (simulated calibration)",
+    "referenceInstrument": "",
+    "sourceRun": "",
+    "sourceFile": "",
+    "imswitchVersion": "",
+    "header": {},
+    "comments": []
+  },
+  "contentHash": "sha256:9def6087736d32f77a6c459e26f796121ff36d2fad7b8944d8dbcb6938c80ff1",
+  "data": {
+    "columns": [
+      "drive_V",
+      "power_mW"
+    ],
+    "table": [
+      [0.0, 0.0],
+      [0.5, 35.0],
+      [1.0, 70.0],
+      [1.5, 105.0],
+      [2.0, 140.0],
+      [2.5, 175.0],
+      [3.0, 210.0],
+      [3.5, 245.0],
+      [4.0, 280.0],
+      [4.5, 315.0],
+      [5.0, 350.0]
+    ]
+  }
+}

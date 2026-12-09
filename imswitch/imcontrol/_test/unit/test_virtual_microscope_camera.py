@@ -1,0 +1,266 @@
+"""The virtual microscope's camera modalities and the mock cameras that use
+them: widefield, SIM, SMLM and light sheet; noise; a mock camera that follows
+its stage and its lasers; the shipped setups that use them."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from imswitch.imcontrol.model import DetectorInfo
+from imswitch.imcontrol.model.managers.detectors.AVManager import AVManager
+from imswitch.imcontrol.model.virtual_microscope.camera import (
+    CameraOptics, FrameState, VirtualCamera,
+)
+from imswitch.imcontrol.model.virtual_microscope.illumination import (
+    LaserState, PositionerStates,
+)
+from imswitch.imcontrol.model.virtual_microscope.sample import MockSample
+from imswitch.imcontrol.model.virtual_microscope.specimen import Specimen
+
+SETUPS = Path(__file__).resolve().parents[3] / '_data' / 'user_defaults' / 'imcontrol_setups'
+
+
+def _camera(block, pixel_um=0.1, seed=0, **kw):
+    sample = MockSample.from_property(block, require_axes=False)
+    return VirtualCamera(sample, CameraOptics.from_property(block, seed=seed), pixel_um,
+                         seed=seed, **kw)
+
+
+def _shift(a, b):
+    """The (rows, cols) shift that best maps a onto b (FFT cross-correlation)."""
+    f = np.fft.ifft2(np.fft.fft2(b - b.mean()) * np.conj(np.fft.fft2(a - a.mean()))).real
+    r, c = np.unravel_index(np.argmax(f), f.shape)
+    return [(v + n // 2) % n - n // 2 for v, n in zip((r, c), f.shape)]
+
+
+# ── events and the camera's mounting (the etSTED demo) ──────────────────────
+def test_events_appear_about_every_n_frames_fade_and_stay_on_the_specimen():
+    camera = _camera({'preset': 'beads', 'events': {'everyFrames': 10, 'durationFrames': 3,
+                                                    'sigmaUm': 0.4, 'seed': 2}})
+    seen = {}
+    for index in range(200):
+        camera.frame((64, 64), 0.1)
+        for x, y, _ in camera.active_events():
+            seen.setdefault((x, y), []).append(index)
+    assert 10 <= len(seen) <= 30                           # about one in ten frames
+    for frames in seen.values():                           # lit for at most 3 frames, then gone
+        assert frames == list(range(frames[0], frames[0] + len(frames))) and len(frames) <= 3
+    # A look does not let time pass: no new event, none fades.
+    before = camera.active_events()
+    camera.look((64, 64), 0.1)
+    assert camera.active_events() == before
+    # The spot is where the event is: brightest at its place on the specimen.
+    camera2 = _camera({'preset': 'beads', 'events': {'everyFrames': 1, 'durationFrames': 2,
+                                                     'brightness': 50.0, 'seed': 5}})
+    for _ in range(3):
+        camera2.frame((64, 64), 0.1)
+    x, y, _ = camera2.active_events()[-1]
+    image = camera2.expected((64, 64), FrameState(), advance=False)
+    row, col = np.unravel_index(np.argmax(image), image.shape)
+    assert abs((col - 31.5) * 0.1 - x) < 0.2 and abs((row - 31.5) * 0.1 - y) < 0.2
+    with pytest.raises(ValueError, match='everyFrames'):
+        CameraOptics.from_property({'events': {'everyFrames': 0}})
+
+
+def test_a_rotated_and_shifted_camera_sees_the_specimen_as_mounted():
+    block = {'preset': 'beads', 'psfFwhmUm': 0.25}
+    plain = _camera(block).expected((96, 96), FrameState())
+    turned = _camera({**block, 'fieldRotationDeg': 90.0}).expected((96, 96), FrameState())
+    # 90 degrees: pixel (row, col) sees what the plain camera sees at (col, 95 - row)
+    np.testing.assert_allclose(turned, np.rot90(plain, k=1), rtol=0, atol=0.01 * plain.max())
+    shifted = _camera({**block, 'fieldOffsetUm': [1.0, -0.5]}).expected((96, 96), FrameState())
+    assert _shift(shifted, plain) == [-5, 10]       # the specimen moves the other way
+    with pytest.raises(ValueError, match='fieldOffsetUm'):
+        CameraOptics.from_property({'fieldOffsetUm': [1.0]})
+
+
+# ── widefield ──────────────────────────────────────────────────────────────
+def test_the_field_follows_the_stage():
+    camera = _camera({'preset': 'cells'})
+    here = camera.expected((128, 128), FrameState(stage_um=(0.0, 0.0, 0.0)))
+    moved = camera.expected((128, 128), FrameState(stage_um=(1.5, -0.8, 0.0)))
+    # The sample moves with the stage: +1.5 µm is +15 pixels.
+    assert _shift(here, moved) == [-8, 15]
+
+
+def test_the_lasers_light_the_stains_they_excite():
+    camera = _camera({'preset': 'cells', 'fluorophore': 'AF488',
+                      'excitation': {'488': {'wavelengthNm': 488}, '640': {'wavelengthNm': 640}}})
+    blue = camera.expected((64, 64), FrameState(excitation=(1.0, 0.0)))
+    red = camera.expected((64, 64), FrameState(excitation=(0.0, 1.0)))
+    dark = camera.expected((64, 64), FrameState(excitation=(0.0, 0.0)))
+    assert blue.mean() > 10 * red.mean()
+    assert red.max() == pytest.approx(dark.max()) and dark.max() < 1.0
+
+
+def test_widefield_bleaches_where_it_lights():
+    camera = _camera({'preset': 'cells', 'bleachHalfLifeS': 0.5})
+    first = camera.expected((64, 64), FrameState(exposure_s=0.5), advance=True)
+    second = camera.expected((64, 64), FrameState(exposure_s=0.5))
+    background = 2000 * 5 * 0.03
+    assert (second - background).sum() == pytest.approx(0.5 * (first - background).sum(),
+                                                        rel=0.05)
+
+
+def test_a_free_running_mock_camera_shows_its_events_live():
+    """The live view only looks at the camera; a free-running camera takes
+    a frame every frame period whether or not it is read, so its events --
+    which come with frames -- show. They never did in the etSTED demo
+    (reported 2026-12-02). A recording then reads the frames a look took
+    without taking them again."""
+    import time
+    from imswitch.imcontrol.model.interfaces.hamamatsu_mock import MockHamamatsu
+    from imswitch.imcontrol.model.virtual_microscope.camera import CameraFrames
+    camera = MockHamamatsu()
+    camera.setPropertyValue('subarray_hsize', 64)
+    camera.setPropertyValue('subarray_vsize', 64)
+    camera.setPropertyValue('internal_frame_rate', 100)
+    source = CameraFrames(_camera({'preset': 'beads', 'events': {
+        'everyFrames': 10, 'durationFrames': 3, 'seed': 2}}))
+    camera.mock_frame_source = source
+    camera.startAcquisition()
+    camera.setPropertyValue('trigger_source', 1)
+    camera.mock_start_time = time.time_ns() - int(1e9)      # a second of frames went by
+    shown = camera.getLast()
+    assert shown.shape == (64, 64)
+    taken = source.camera._index
+    assert 95 <= taken <= 110                              # every frame of that second
+    assert camera.getLast() is shown                       # no new frame due: the same one
+    camera.last_frame_number = taken - 5
+    frames, _ = camera.getFrames()                         # read, not taken again
+    assert len(frames) >= 5 and source.camera._index <= taken + len(frames) - 5 + 1
+
+
+def _uniform(size=200, texel=0.025):
+    return Specimen.from_arrays([np.ones((size, size), np.float32)], texel, key=('uniform', size))
+
+
+def test_sim_frames_carry_the_pattern_and_add_up_to_widefield():
+    camera = VirtualCamera(MockSample(), CameraOptics.from_property(
+        {'modality': 'sim', 'simPeriodUm': 0.4, 'simModulation': 1.0, 'scatterBackground': 0}),
+        0.04)
+    camera.sample = type('S', (), {'specimen': _uniform(), 'seed': 0})()
+    frames = [camera.expected((60, 60), FrameState(index=k)) for k in range(9)]
+    widefield = VirtualCamera(camera.sample, CameraOptics.from_property(
+        {'scatterBackground': 0}), 0.04).expected((60, 60))
+    inner = (slice(15, 45), slice(15, 45))
+    # Angle 0: stripes along x with the pattern's period (10 pixels).
+    row = frames[0][30, 15:45]
+    spectrum = np.abs(np.fft.rfft(row - row.mean()))
+    assert np.argmax(spectrum) == 3                              # 30 px / 10 px
+    assert (row.max() - row.min()) / row.mean() > 0.5
+    # Three phases sum to three widefield frames (background aside).
+    total = sum(frames[:3])
+    assert total[inner] == pytest.approx(3 * widefield[inner], rel=0.02)
+    # The next angle turns the stripes by 60 degrees.
+    angle, _, _ = camera.sim_pattern(3)
+    assert np.degrees(angle) == pytest.approx(60.0)
+
+
+# ── SMLM ───────────────────────────────────────────────────────────────────
+def test_smlm_molecules_blink_and_bleach():
+    camera = _camera({'preset': 'filaments', 'modality': 'smlm', 'fluorophore': 'AF647',
+                      'smlmMolecules': 20000, 'excitation': ['640'], 'activation': ['405']})
+    # 10 ms frames: AF647 stays on ~20 ms under full readout light.
+    state = FrameState(stage_um=(0.0, 0.0, 0.0), exposure_s=0.01, excitation=(1.0,),
+                       activation=(0.0,))
+    camera.expected((100, 100), state)
+    on = [int((camera._molecules['state'] == 1).sum())]
+    for _ in range(40):
+        camera.expected((100, 100), state, advance=True)
+        on.append(int((camera._molecules['state'] == 1).sum()))
+    # They start on (dSTORM) and the readout drives them off within a few
+    # on-times, to a sparse steady state (duty cycle ~0.001).
+    assert on[0] == 20000 and 0.3 * 20000 < on[2] < 0.5 * 20000
+    assert on[-1] < 0.02 * 20000
+    bleached = int((camera._molecules['state'] == -1).sum())
+    assert bleached > 0
+    # Activation brings them back.
+    lit = FrameState(exposure_s=0.1, excitation=(1.0,), activation=(1.0,))
+    for _ in range(10):
+        camera.expected((100, 100), lit, advance=True)
+    assert (camera._molecules['state'] == 1).sum() > 3 * on[-1]
+    # A bleached molecule never returns.
+    assert (camera._molecules['state'] == -1).sum() >= bleached
+
+
+# ── a mock camera in ImSwitch ──────────────────────────────────────────────
+class _Lasers:
+    def __init__(self, enabled):
+        self.enabled = enabled
+
+    def get(self, name):
+        return LaserState(self.enabled, 1.0, (0.0, 1.0), 640.0)
+
+    def wavelength(self, name):
+        return 640.0
+
+
+def test_a_mock_av_camera_images_the_sample_where_its_stage_is():
+    info = DetectorInfo(managerName='AVManager', forAcquisition=True, managerProperties={
+        'cameraListIndex': 'mock', 'cameraPixelSizeUm': 0.1, 'avcam': {'exposure': 100},
+        'mockRandomSeed': 3,
+        'mockSample': {'image': 'tubulin', 'stage': {'x': ['Stage', 'X'], 'y': ['Stage', 'Y']},
+                       'excitation': ['640']}})
+    camera = AVManager(info, 'Camera')
+    try:
+        assert camera.imagesVirtualSample
+        attributes = {('Positioner', 'Stage', 'X', 'Position'): 0.0,
+                      ('Positioner', 'Stage', 'Y', 'Position'): 0.0}
+        camera.attachMockPositionerStates(PositionerStates(attributes))
+        camera.attachMockLaserStates(_Lasers(True))
+        camera.crop(hpos=0, vpos=0, hsize=256, vsize=256)
+        first = camera.getLatestFrame().astype(float)
+        assert first.shape == (256, 256) and first.std() > 5
+        attributes[('Positioner', 'Stage', 'X', 'Position')] = 2.0         # µm
+        moved = camera.getLatestFrame().astype(float)
+        assert _shift(first, moved) == [0, 20]
+        camera.attachMockLaserStates(_Lasers(False))
+        dark = camera.getLatestFrame().astype(float)
+        assert dark.mean() < first.mean() and dark.std() < 5
+    finally:
+        camera.closeEvent()
+
+
+def test_a_mock_av_camera_without_a_sample_is_unchanged():
+    info = DetectorInfo(managerName='AVManager', forAcquisition=True, managerProperties={
+        'cameraListIndex': 'mock', 'avcam': {'exposure': 100}})
+    camera = AVManager(info, 'Camera')
+    try:
+        assert not camera.imagesVirtualSample
+        assert camera.getLatestFrame().dtype == np.uint16
+    finally:
+        camera.closeEvent()
+
+
+# ── shipped setups ─────────────────────────────────────────────────────────
+def _setup(name):
+    return json.loads(next(SETUPS.rglob(name)).read_text(encoding='utf-8'))
+
+
+def test_the_default_setup_camera_sees_the_cells_its_apd_scans():
+    setup = _setup('example_no_hardware.json')
+    camera = setup['detectors']['Mock Camera']['managerProperties']['mockSample']
+    apd = setup['detectors']['Mock point detector']['managerProperties']['mockSample']
+    assert MockSample.from_property(camera, require_axes=False).specimen is \
+        MockSample.from_property(apd).specimen
+    for axis in camera['stage'].values():
+        assert axis[0] in setup['positioners']
+
+
+# Copyright (C) 2020-2026 ImSwitch developers
+# This file is part of ImSwitch.
+#
+# ImSwitch is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# ImSwitch is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.

@@ -180,6 +180,12 @@ def test_a_failed_graceful_stop_escalates_to_the_immediate_stop(advanced, caplog
 # SimpleMoNaLISA: a recorded scan timelapse (the maintainer's example)
 # ---------------------------------------------------------------------------
 
+def _plain(value):
+    if isinstance(value, bytes):
+        return value.decode()
+    return value.item() if hasattr(value, 'item') else value
+
+
 class _MoNaLISALapse:
     """SimpleMoNaLISA's ACQUIRE with Save and Timepoints, recorded by the
     real Recording controller to HDF5 (the mock camera cropped so a
@@ -239,6 +245,17 @@ class _MoNaLISALapse:
             handle.visititems(visit)
         return [o.decode() if isinstance(o, bytes) else str(o) for o in outcomes]
 
+    def lapseMarkers(self):
+        """{timepoint group: the lapse-level outcome its data records}."""
+        keys = ('recording:lapse_completion_outcome', 'recording:actual_timepoints',
+                'recording:stop_kind')
+        with h5py.File(self._file(), 'r') as handle:
+            return {
+                group: tuple(_plain(handle[group]['Camera/data'].attrs.get(key))
+                             for key in keys)
+                for group in handle if 'Camera/data' in handle[group]
+            }
+
     def _file(self):
         files = sorted(self.folder.glob('*.hdf5'))
         assert len(files) == 1, files
@@ -283,6 +300,16 @@ def test_monalisa_first_stop_finishes_the_timepoint_and_starts_no_more(lapse):
     assert not lapse.recWidget.recButton.isChecked() and view.startButton.isEnabled()
     # The file is closed with the one complete timepoint of the three planned.
     assert lapse.timepointsInFile() == {'scan0': (b'complete', 3)}
+    # ... and says that the lapse was stopped by the user after it, so a
+    # reader takes the one timepoint as the whole, valid series.
+    assert lapse.lapseMarkers() == {'scan0': ('stopped_early', 1, 'graceful')}
+    from imswitch.improcess.model.lapse_source import (
+        discover_time_lapse, plan_time_lapse, read_lapse_headers,
+    )
+    index = discover_time_lapse(lapse._file(), 'scan0/Camera')
+    assert index.planned_count == 3 and index.stopped_after == 1
+    plan = plan_time_lapse(index, read_lapse_headers(index))
+    assert [slot.state for slot in plan.slots] == ['complete']
 
 
 def test_monalisa_second_stop_aborts_at_once(lapse):
@@ -299,8 +326,14 @@ def test_monalisa_second_stop_aborts_at_once(lapse):
     assert lapse.count('sigScanStarted') == 1
     assert wait_until(lambda: rig.channel.stopCoordinator.stage == IDLE, 10.0)
     assert view.stopButton.text() == 'STOP' and lapse.recWidget.recButton.text() == 'REC'
-    # The writer ended and closed the file, marked as stopped early.
+    # The writer ended and closed the file, marked as stopped early -- the
+    # timepoint itself; the lapse carries no graceful marker.
     assert set(lapse.outcomesInFile()) == {'stopped_early'}
+    with h5py.File(lapse._file(), 'r') as handle:
+        marked = []
+        handle.visititems(lambda name, node: marked.append(name) if
+                          'recording:lapse_completion_outcome' in node.attrs else None)
+    assert marked == []
 
 
 def test_monalisa_stop_between_timepoints_ends_the_timelapse_at_once(qtbot, tmp_path):
@@ -316,6 +349,7 @@ def test_monalisa_stop_between_timepoints_ends_the_timelapse_at_once(qtbot, tmp_
         assert lapse.count('sigScanStarted') == 1 and lapse.count('sigScanEnded') == 1
         assert wait_until(lambda: rig.channel.stopCoordinator.stage == IDLE, 5.0)
         assert lapse.timepointsInFile() == {'scan0': (b'complete', 3)}
+        assert lapse.lapseMarkers() == {'scan0': ('stopped_early', 1, 'graceful')}
         assert view.startButton.isEnabled()
     finally:
         lapse.close()

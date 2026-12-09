@@ -1,13 +1,14 @@
 import contextlib
 import copy
 from dataclasses import dataclass
-from typing import Any, List, Tuple, Dict
+from typing import Any, List, Mapping, Tuple, Dict
 
 import numpy as np
 
 from imswitch.imcommon.framework import Timer
-from imswitch.imcommon.model import APIExport, RestoreWarning
+from imswitch.imcommon.model import APIExport, RestoreWarning, initLogger
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
+from imswitch.imcontrol.model.managers.detectors.DetectorManager import DetectorListParameter
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.model.devices.status import device_usable
 from imswitch.imcontrol.view import guitools as guitools
@@ -17,6 +18,10 @@ from ..setup_mode_bindings import (
     legacyBinding, legacyBindingView, editBinding, comparisonValues,
 )
 from ..setup_mode_apply_refusal import ComponentStateRefusal
+
+from ..display_transform import (
+    DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
+)
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
@@ -57,8 +62,10 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
+        self.__logger = initLogger(self, tryInheritParent=True)
         self.settingAttr = False
         self.allParams = {}
+        self._parametersNotInTree = set()   # (detector, parameter) already reported by _updateParamsFromDetector
 
         # Set while the widget is being refreshed FROM the detector, so the
         # param handlers below can tell a readback from a user edit. See
@@ -357,11 +364,39 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         pos = [round(value) for value in ROI.position]
         size = [round(value) for value in ROI.size]
 
+        # The ROI is drawn on the DISPLAYED image, which is the camera frame
+        # rotated/flipped by the detector's display transform; frameStart and
+        # the crop are in the frame the camera delivers. Map the rectangle
+        # back, or with a flip the crop lands mirrored about the frame centre
+        # (and with a quarter turn also with width and height swapped).
+        x, y, width, height = display_rect_to_raw_rect(
+            pos[0], pos[1], size[0], size[1],
+            self._currentRawFrameShape(), self._currentDisplayTransform(),
+        )
+
         currentParams = self.getCurrentParams()
-        currentParams.x0.setValue(frameStart[0] + int(pos[0]))
-        currentParams.y0.setValue(frameStart[1] + int(pos[1]))
-        currentParams.width.setValue(size[0])  # [0] is Width
-        currentParams.height.setValue(size[1])  # [1] is Height
+        currentParams.x0.setValue(frameStart[0] + x)
+        currentParams.y0.setValue(frameStart[1] + y)
+        currentParams.width.setValue(width)
+        currentParams.height.setValue(height)
+
+    def _currentDisplayTransform(self) -> DisplayTransform:
+        """ The display transform of the displayed detector, as ImageController
+        applies it to the live image. """
+        try:
+            name = self._master.detectorsManager.getCurrentDetectorName()
+            info = self._setupInfo.detectors.get(name)
+            properties = getattr(info, 'managerProperties', None)
+        except Exception:
+            return DisplayTransform()
+        if not isinstance(properties, Mapping):
+            return DisplayTransform()
+        return display_transform_from_properties(properties)
+
+    def _currentRawFrameShape(self) -> Tuple[int, int]:
+        """ (rows, columns) of the frame the displayed detector delivers. """
+        shape = self._master.detectorsManager.execOnCurrent(lambda c: c.shape)
+        return int(shape[1]), int(shape[0])
 
     def updateFrameActionButtons(self, *, detector=None):
         """ Shows the frame-related buttons appropriate for the current frame
@@ -557,6 +592,14 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         else:
             self._updateParamsFromDetector(detector)
 
+    @staticmethod
+    def _findParameterInTree(tree, group, name):
+        """The tree's row ``group`` / ``name``, or ``None`` if the tree has no such group or row."""
+        try:
+            return tree.p.param(group).param(name)
+        except KeyError:
+            return None
+
     def _updateParamsFromDetector(self, detector):
         params = self.allParams[detector.name]
 
@@ -564,13 +607,39 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             param.setValue(value)
 
         # Detector parameters
+        tree = self._widget.trees[detector.name]
+        withoutRow = []
         for parameterName, parameter in detector.parameters.items():
-            paramInWidget = self._widget.trees[detector.name].p.param(parameter.group).param(
-                parameterName
-            )
+            paramInWidget = self._findParameterInTree(tree, parameter.group, parameterName)
+            if paramInWidget is None:
+                withoutRow.append(parameterName)
+                continue
+            if isinstance(parameter, DetectorListParameter):
+                # A list parameter's options can grow after the tree was built (a recovered
+                # camera gains the values of its properties): the combo follows the detector.
+                self._refreshListOptions(paramInWidget, parameter.options)
             setValue(paramInWidget, parameter.value)
+            if parameter.editable and tree.writable and paramInWidget.readonly():
+                # A read-only placeholder the detector declared before it could be edited (the
+                # exposure of a camera that was not connected at start-up) is editable now.
+                paramInWidget.setReadonly(False)
+        if withoutRow:
+            # The tree is built once, from the parameters the detector had at start-up. A detector
+            # that gained parameters since (a camera whose hub was down at start-up and was adopted
+            # later) has some the tree has no row for: they show after the next start-up. Raising
+            # here would stop the refresh of everything else.
+            new = [name for name in withoutRow if (detector.name, name) not in self._parametersNotInTree]
+            if new:
+                self._parametersNotInTree.update((detector.name, name) for name in new)
+                self.__logger.warning(
+                    f'Detector "{detector.name}" has {len(new)} parameter(s) with no row in the Settings panel, '
+                    f'which was built before the detector had them (they appear after ImSwitch2 is '
+                    f'restarted): {", ".join(new)}')
 
-        # Frame
+        # Frame. The binning combo offers the detector's CURRENT supported binnings: a camera
+        # that was absent at start-up is built with a placeholder list and gets the real one
+        # when it is adopted, and the value shown is the one the detector reports.
+        self._refreshListOptions(params.binning, detector.supportedBinnings)
         setValue(params.binning, detector.binning)
         frameStart = detector.frameStart
         shape = detector.shape
@@ -584,6 +653,26 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
 
         # Model
         setValue(params.model, detector.model)
+
+    def _refreshListOptions(self, param, options):
+        """Make the combo box of the list parameter ``param`` offer ``options``; nothing happens if it already does.
+
+        The tree is not rebuilt, only the items change. ``setLimits`` moves the current
+        value to the first option when the old one is no longer offered, which would be
+        written back to the detector as if the user had chosen it, so the write-back is
+        suppressed; the caller sets the detector's value right after.
+        """
+        options = list(options)
+        # What the combo was built from is the parameter's own mapping, NOT ``opts['limits']``: the tree
+        # was handed the detector's list object itself, which a detector may grow in place (the Micro-Manager
+        # camera does when it is adopted), so the limits would always look up to date.
+        if list(param.reverse[0]) == options:
+            return
+        # The stored limits may be the detector's own list, already changed in place: pyqtgraph skips
+        # (and does not tell the combo) a limits change that compares equal to what is stored.
+        param.opts['limits'] = list(param.reverse[0])
+        with self._writebackSuppressed():
+            param.setLimits(options)
 
     def _applyFrameModeFieldState(self, detector):
         """ Make the ROI fields editable only in 'Custom' mode, for the given

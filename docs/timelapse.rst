@@ -130,6 +130,14 @@ panel's folder::
 The Tiling widget's settings are read once, when the timelapse starts, so
 every timepoint covers the same grid even if the panel is edited meanwhile.
 
+When the run ends, ``timelapse.json`` also says how: ``completion_outcome``
+(``complete`` or ``stopped_early``), ``actual_timepoints`` and, for a stop,
+``stop_kind`` -- ``graceful`` for Stop's first click (the tiling in progress was
+finished up to its current tile; no further timepoint started) or ``now``.  A
+timelapse stopped early is read as the timepoints it ran; the planned ones
+after the stop are not reported as missing.  Camera and scan timelapses record
+the same in their files (:ref:`common-stop`).
+
 
 Setup file
 ==========

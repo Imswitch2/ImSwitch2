@@ -262,10 +262,10 @@ def test_simulated_scan_worker_stop_aborts_before_duration_cap():
     duration cap, and must suppress sigDone when aborted mid-run.
 
     Regression for a stale claim in docs/mock-infrastructure.rst that
-    aborting a simulated scan blocks until SimulatedScanWorker._MAX_DURATION
-    (5s) elapses - verified false against current code: stop() sets a flag
+    aborting a simulated scan blocks until its duration (then capped at 5 s)
+    elapses - verified false against current code: stop() sets a flag
     checked once per ~30ms tick, so an external stop() aborts within one
-    tick, not the duration cap.
+    tick, not the scan's duration.
     """
     from imswitch.imcontrol.model.managers.mockscan.ScanSimulationCoordinator import (
         SimulatedScanWorker,
@@ -284,7 +284,7 @@ def test_simulated_scan_worker_stop_aborts_before_duration_cap():
 
     stoppedPromptly = _wait_for(lambda: not worker.isRunning(), timeout=1.0)
     assert stoppedPromptly, (
-        'worker did not stop well within its 5s duration cap; abort is no '
+        'worker did not stop well within its 10 s duration; abort is no '
         'longer prompt'
     )
     assert doneEmitted == []  # aborted mid-run: no natural-completion signal
@@ -1079,3 +1079,16 @@ def test_z_only_stepped_scan_end_to_end_from_galvo_fixture(tmp_path):
         recording.endRecording(emitSignal=False, wait=True)
         apd.stopAcquisition()
         nidaq.finalize()
+
+
+def test_a_simulated_scan_takes_as_long_as_its_samples():
+    """A simulated scan is done when a real one would be: it was capped at
+    5 s, so a longer scan was done while its simulated detector, on the scan
+    clock, still filled its image (reported 2026-12-02)."""
+    from imswitch.imcontrol.model.managers.mockscan.ScanSimulationCoordinator import (
+        SimulatedScanWorker,
+    )
+    long = SimulatedScanPlan(frameCounts={}, duration=18.0, nPositions=1, samplesTotal=1)
+    short = SimulatedScanPlan(frameCounts={}, duration=0.01, nPositions=1, samplesTotal=1)
+    assert SimulatedScanWorker(long).duration == pytest.approx(18.0)
+    assert SimulatedScanWorker(short).duration == pytest.approx(SimulatedScanWorker._MIN_DURATION)

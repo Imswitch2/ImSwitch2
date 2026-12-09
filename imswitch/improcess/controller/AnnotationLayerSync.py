@@ -7,7 +7,7 @@ The model is the source of truth. It is drawn into:
   delete them. A text annotation is a faint box carrying the text as napari
   shape text; a placed scale bar is a horizontal line.
 * **Annotation details** -- a locked Shapes layer, rebuilt from the model,
-  holding what napari cannot draw on its own: arrowheads and scale-bar
+  holding what napari cannot draw on its own: arrow shafts, heads and scale-bar
   labels.
 
 Edits made in napari come back through the layer's ``data`` events and are
@@ -52,14 +52,12 @@ from imswitch.improcess.model.figure_capture import (
     displayed_axis_labels,
 )
 from imswitch.improcess.model.figure_export import (
-    ARROW_HEAD_HALF_WIDTH_FRACTION,
-    ARROW_HEAD_LENGTH_PER_LINE_WIDTH,
-    ARROW_HEAD_MIN_LENGTH_PT,
     AUTO_SCALEBAR_FRACTION,
     DEFAULT_WIDTH_MM,
     MM_PER_INCH,
     POINTS_PER_INCH,
     SCALEBAR_LABEL_GAP_PT,
+    arrow_geometry,
     nice_length,
 )
 
@@ -312,7 +310,11 @@ class AnnotationLayerSync:
                             [y + half_h, x + half_w], [y + half_h, x - half_w]])
             return (box, "rectangle", _rgba(style.color, TEXT_BOX_EDGE_ALPHA), np.zeros(4),
                     TEXT_BOX_EDGE_PT * k, item.text, style.color)
-        if item.kind in (ARROW, LINE):
+        if item.kind == ARROW:
+            # Keep the true endpoints for napari’s selection and resize handles.
+            # The details layer paints the shorter shaft and the head together.
+            return points[:2], "line", np.zeros(4), np.zeros(4), width, "", style.color
+        if item.kind == LINE:
             return points[:2], "line", edge, np.zeros(4), width, "", style.color
         if item.kind == SCALEBAR:
             line = np.array([points[0], item.end_point()])
@@ -372,18 +374,17 @@ class AnnotationLayerSync:
             style = item.style
             if item.kind == ARROW and len(item.points) >= 2:
                 tail, head = (np.asarray(p, dtype=float) for p in item.points[:2])
-                direction = head - tail
-                length = float(np.linalg.norm(direction))
-                if length <= 0:
+                if np.array_equal(tail, head):
                     continue
-                head_len = max(ARROW_HEAD_MIN_LENGTH_PT,
-                               ARROW_HEAD_LENGTH_PER_LINE_WIDTH * style.line_width_pt) * k
-                head_len = min(head_len, length)
-                unit = direction / length
-                normal = np.array([-unit[1], unit[0]])
-                base = head - unit * head_len
-                half = head_len * ARROW_HEAD_HALF_WIDTH_FRACTION
-                shapes.append((np.array([head, base + normal * half, base - normal * half]), "polygon"))
+                base, triangle = arrow_geometry(tail, head, style.line_width_pt, units_per_pt=k)
+                if not np.array_equal(base, tail):
+                    shapes.append((np.array([tail, base]), "line"))
+                    labels.append("")
+                    colors.append(style.color)
+                    edge.append(_rgba(style.color, style.opacity))
+                    face.append(np.zeros(4))
+                    widths.append(style.line_width_pt * k)
+                shapes.append((np.asarray(triangle), "polygon"))
                 labels.append("")
                 colors.append(style.color)
                 edge.append(_rgba(style.color, style.opacity))
@@ -571,6 +572,11 @@ class AnnotationLayerSync:
         mode = DRAW_MODES.get(kind)
         if mode is not None:
             layer.mode = mode
+            # A selected arrow has a transparent editing line. Give the next
+            # drag its own visible stroke without recolouring that arrow.
+            with layer.block_update_properties():
+                layer.current_edge_color = _rgba(self.default_style.color, self.default_style.opacity)
+                layer.current_edge_width = self.default_style.line_width_pt * self.world_per_pt()
 
     def release_tool(self) -> None:
         if self._layer_alive(self._items):
