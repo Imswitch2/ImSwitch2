@@ -12,6 +12,7 @@ from imswitch.improcess.model.lazy_array import is_dask_array
 from . import guitools
 from .ContentDelegate import ContentDelegate
 from .NapariStormDisplay import NapariStormDisplay
+from .gallery_view import GalleryView, is_gallery_layer
 
 
 def _spec_kind(spec) -> str:
@@ -64,6 +65,24 @@ def _applyIdentityMetadata(layer, identity, *, overrides=None) -> None:
     for key, value in (overrides or {}).items():
         if value is not None:
             layer.metadata[key] = value
+
+
+def _pauseGallery(view) -> None:
+    """Take the slice gallery down while the layers are rebuilt.
+
+    Module functions reading ``__dict__``, not methods: the render methods
+    are also driven on lightweight stand-ins that have no gallery.
+    """
+    gallery = getattr(view, "__dict__", {}).get("gallery")
+    if gallery is not None:
+        gallery.pause()
+
+
+def _resumeGallery(view) -> None:
+    """Draw the slice gallery again on the layers just rendered."""
+    gallery = getattr(view, "__dict__", {}).get("gallery")
+    if gallery is not None:
+        gallery.resume()
 
 
 class ReconstructionView(QtWidgets.QFrame):
@@ -125,6 +144,10 @@ class ReconstructionView(QtWidgets.QFrame):
         )
         self._watchLevels(self.imgLayer)
         self.setNapariLayerControlsVisible(showLayerControls)
+        # Consecutive slices side by side (toolbar *Gallery*); it replaces
+        # napari's grid button, which puts layers, not slices, side by side.
+        self.gallery = GalleryView(self.napariViewer, sourceLayer=self.getActiveImageLayer)
+        self._hideNapariGridButton()
         self._displayLayers = []
         self._imgLayerIsDisplayAnchor = False
         # Optional GPU point-cloud backend for localization results. Retained
@@ -276,6 +299,22 @@ class ReconstructionView(QtWidgets.QFrame):
         self.chooseViewBox.show()
         self.lockSlicePerResult.setVisible(bool(visible))
         self.lockZoomPerResult.setVisible(bool(visible))
+
+    def setGallery(self, tiles: int) -> None:
+        """Show ``tiles`` consecutive slices of the active image side by side
+        (2..25); 1 restores the single slice."""
+        self.gallery.setTiles(int(tiles))
+
+    def _hideNapariGridButton(self) -> None:
+        """napari's grid mode tiles *layers*; the slice gallery replaces it here."""
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', FutureWarning)
+                warnings.simplefilter('ignore', DeprecationWarning)
+                buttons = self.napariViewer.window.qt_viewer.viewerButtons
+            buttons.gridViewButton.setVisible(False)
+        except Exception as exc:
+            self._logger.debug("Could not hide napari's grid button: %s", exc)
 
     def setNapariLayerControlsVisible(self, visible: bool) -> None:
         """Show/hide napari's built-in layer controls dock."""
@@ -734,6 +773,11 @@ class ReconstructionView(QtWidgets.QFrame):
                 hi = (int(nsteps[axis]) - 1 if nsteps is not None
                       else int(dims.range[axis][1]))
                 hi = max(0, hi)
+                try:
+                    # The slice gallery runs along the axis last moved.
+                    dims.last_used = axis
+                except Exception:
+                    pass
                 dims.set_current_step(axis, max(0, min(int(step), hi)))
         except Exception as exc:
             self._logger.debug("moveDimStep(%s, %s) failed: %s", axis, step, exc)
@@ -756,6 +800,7 @@ class ReconstructionView(QtWidgets.QFrame):
 
     def setImage(self, im, axisLabels, axisScales=None, scaleUnit="px", colormap="grayclip",
                  name=None, identity=None):
+        _pauseGallery(self)
         self._clearDisplayLayers()
         self._imgLayerIsDisplayAnchor = False
         # A prior labels/points-primary result may have hidden imgLayer; a plain
@@ -834,8 +879,10 @@ class ReconstructionView(QtWidgets.QFrame):
             _applyIdentityMetadata(self.imgLayer, identity)
         except Exception as exc:
             self._logger.debug("setImage: could not set scale_bar unit: %s", exc)
+        _resumeGallery(self)
 
     def setDisplayLayers(self, layerSpecs, identity=None):
+        _pauseGallery(self)
         self._clearDisplayLayers()
         specs = []
         for spec in list(layerSpecs or []):
@@ -937,6 +984,7 @@ class ReconstructionView(QtWidgets.QFrame):
             except Exception as exc:
                 self._logger.debug(
                     "setDisplayLayers: could not select active layer: %s", exc)
+        _resumeGallery(self)
 
     def _applyImageSpecToImgLayer(self, spec):
         """Render an image-kind spec into the reused protected imgLayer."""
@@ -1125,6 +1173,7 @@ class ReconstructionView(QtWidgets.QFrame):
             self._switchedTo3d = False
 
     def clearImage(self):
+        _pauseGallery(self)
         self._clearDisplayLayers()
         self.imgLayer.visible = True
         self.imgLayer.name = 'Reconstruction'
@@ -1133,6 +1182,7 @@ class ReconstructionView(QtWidgets.QFrame):
         self.imgLayer.data = np.zeros((1, 1))
         self._primaryLayer = self.imgLayer
         self._primaryComponent = None
+        _resumeGallery(self)
 
     def getImageDisplayLevels(self):
         return self.imgLayer.contrast_limits
@@ -1158,6 +1208,10 @@ class ReconstructionView(QtWidgets.QFrame):
             layer = self.napariViewer.layers.selection.active
         except Exception:
             layer = None
+        if is_gallery_layer(layer):
+            # The gallery stands in for a layer; the tools act on that one.
+            source = getattr(self.__dict__.get("gallery"), "source", None)
+            return source if source is not None else self.imgLayer
         if (
             layer is not None
             and hasattr(layer, "contrast_limits")

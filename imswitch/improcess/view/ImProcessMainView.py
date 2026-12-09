@@ -181,6 +181,8 @@ class ImProcessMainView(QtWidgets.QMainWindow):
     sigImageChannelControlsRequested = QtCore.Signal()
     sigImageLutChanged = QtCore.Signal(str)
     sigImageResetViewRequested = QtCore.Signal()
+    #: Slice gallery: how many consecutive slices to show (1 = off).
+    sigImageGalleryChanged = QtCore.Signal(int)
     sigImageDuplicateRequested = QtCore.Signal()
     sigImageUseAsDataRequested = QtCore.Signal()
     sigImageCropSubstackRequested = QtCore.Signal()
@@ -1393,6 +1395,28 @@ class ImProcessMainView(QtWidgets.QMainWindow):
             improcessIcon('reset-view', self),
             self.sigImageResetViewRequested,
         )
+        self._addImageGallerySelector()
+
+    def _addImageGallerySelector(self) -> None:
+        """*Gallery*: the slice on screen and the next ones beside it."""
+        from imswitch.improcess.model.gallery import GALLERY_LAYOUTS, GALLERY_OFF
+
+        self._imageToolbar.addWidget(QtWidgets.QLabel(' Gallery: '))
+        self._imageGalleryCombo = QtWidgets.QComboBox()
+        self._imageGalleryCombo.setToolTip(
+            'Show the current slice and the next ones side by side, left to right '
+            'and top to bottom (2 = 2x1 ... 25 = 5x5). The first tile is the slice '
+            'on screen, the one the Sorter sorts.'
+        )
+        self._imageGalleryCombo.addItem('Off', GALLERY_OFF)
+        for tiles, (columns, rows) in GALLERY_LAYOUTS.items():
+            self._imageGalleryCombo.addItem(f'{tiles} ({columns}\u00d7{rows})', tiles)
+        self._imageGalleryCombo.activated.connect(
+            lambda _index: self.sigImageGalleryChanged.emit(
+                int(self._imageGalleryCombo.currentData())
+            )
+        )
+        self._imageToolbar.addWidget(self._imageGalleryCombo)
 
     def _buildImageOpsToolbar(self) -> None:
         """Result-producing operations: each publishes a new ProcessingResult."""

@@ -177,6 +177,20 @@ active result is displayed:
 * *Channels...* — show display-layer channel controls with per-layer
   visibility and LUT settings.
 * *Reset view* — restore the reconstruction viewer camera.
+* *Gallery* — show the slice on screen and the next ones beside it: 2 (2×1),
+  3 (3×1), 4 (2×2), 6 (3×2), 8 (4×2), 12 (4×3), 16 (4×4) or 25 (5×5) tiles,
+  left to right and top to bottom, each with its plane number. Tile 1, framed
+  in green, is always the slice on screen: moving the slider (or the Sorter
+  going to the next plane) moves the whole gallery by one, and past the end
+  of the stack the tiles stay empty. The gallery runs along the axis last
+  moved and shows the active image layer, with its contrast, LUT and gamma,
+  in place of the image layers (several channels: the active one only). Tile
+  1 is exactly where the image is, so the cursor coordinates, ROIs,
+  annotations and other overlays are right on it and only on it. Only the
+  shown planes are read, so a large lazy stack stays lazy; nothing about the
+  result changes. *Off* restores the single slice and the camera. It replaces
+  napari's grid button (which puts layers, not slices, side by side) and is
+  not available with separate image windows or in a 3-D or transposed view.
 
 The *Image operations* toolbar and the matching **Operations** menu publish
 new results:
@@ -1974,6 +1988,10 @@ What Apply does:
   categories: only *Keep* is made). The source stays as it was. A lazily
   loaded stack is read only where it is shown, and on Apply only the planes
   that go into a substack are read.
+
+With the toolbar's *Gallery* on, the next planes are shown beside the one
+being sorted, which is always the first tile; a decision applies to that one
+only.
 
 The keys belong to the panel only while a pass runs, and only when the panel
 or the reconstruction viewer has the keyboard focus: then they sort and never

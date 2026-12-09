@@ -86,6 +86,9 @@ class ImageToolbarController:
         mainView.sigImageChannelControlsRequested.connect(self.openChannelControls)
         mainView.sigImageLutChanged.connect(self.setLut)
         mainView.sigImageResetViewRequested.connect(self.resetView)
+        gallery = getattr(mainView, "sigImageGalleryChanged", None)
+        if gallery is not None:
+            gallery.connect(self.setGallery)
         mainView.sigImageDuplicateRequested.connect(self.duplicateResult)
         useAsData = getattr(mainView, "sigImageUseAsDataRequested", None)
         if useAsData is not None:
@@ -235,6 +238,16 @@ class ImageToolbarController:
                 self._view.reconstructionWidget.resetView()
         except Exception:
             self._logger.exception("Could not reset reconstruction view")
+
+    def setGallery(self, tiles: int) -> None:
+        """Show ``tiles`` consecutive slices side by side (1: off)."""
+        setter = getattr(self._reconstructionController, "setGallery", None)
+        try:
+            if not callable(setter) or not setter(int(tiles)):
+                if int(tiles) > 1:
+                    self._showMessage("The slice gallery needs the embedded viewer.")
+        except Exception:
+            self._logger.exception("Could not change the slice gallery")
 
     def setLut(self, colormap: str) -> None:
         if not self._resultHasImage(self._reconstructionController.getActiveResult()):
