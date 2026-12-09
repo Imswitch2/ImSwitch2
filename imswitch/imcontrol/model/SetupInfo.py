@@ -178,6 +178,21 @@ class PositionerInfo(DeviceInfo):
 
 
 @dataclass(frozen=True)
+class TransformCalibrationSetupInfo:
+    auto_load: bool = False
+    """Whether this named spatial transform is loaded when ImControl starts."""
+
+    calibration_file: Optional[str] = None
+    """JSON/HDF5 spatial-transform file. Relative paths use the calibration dir."""
+
+
+@dataclass(frozen=True)
+class CalibrationsInfo:
+    transforms: Dict[str, TransformCalibrationSetupInfo] = field(default_factory=dict)
+    """Named reusable spatial calibrations, keyed by workflow/purpose."""
+
+
+@dataclass(frozen=True)
 class RS232Info:
     managerName: str
     """ RS232 manager class name. """
@@ -502,6 +517,28 @@ def retiredScanWidgetTypeError(scanWidgetType):
 
 
 @dataclass(frozen=True)
+class ViewerInfo:
+    """ How the image viewer manages its live layers. The section is optional;
+    the defaults are the current behaviour. """
+
+    layerPerDetector: bool = False
+    """ Give every acquisition detector a ``Live:`` layer from startup, as
+    before the viewer kept layers only for detectors that delivered a frame,
+    and never dim or remove a detector's layer (a detector left out of a scan
+    still drops to the plane it shows). A compatibility setting, kept for one
+    release. """
+
+    removeStaleLayers: bool = False
+    """ Remove a detector's live layer as soon as a scan leaves the detector
+    out, instead of keeping it dimmed (stale) until it is removed by hand.
+    Ignored with ``layerPerDetector``. """
+
+    snapshotWarnMB: int = 1024
+    """ Locked images (Lock image) together above this many MiB: each further
+    lock warns that they hold that much memory. Nothing is refused. """
+
+
+@dataclass(frozen=True)
 class TimelapseInfo:
     """ Timelapse widget defaults. These are UI starting values only: every run
     uses what the operator entered, never these. """
@@ -617,6 +654,12 @@ class ScanInfo:
     An empty or omitted ``profiles`` mapping is valid and starts in a restricted
     state until the user creates one. Run defaults include ``defaultScanType``,
     ``defaultLateralStepUm``, ``defaultZScanLengthUm`` and ``defaultZStepUm``. """
+
+    defaultScan: Optional[str] = None
+    """ A saved scan (a scan file, as the Scan panel's Save writes it) the
+    Scan panel opens with when it has no scan of its own saved for this
+    setup: a file name in the user's ``imcontrol_scans`` folder (then the
+    shipped one), or a path. ``null``/omitted: the panel's own defaults. """
 
 
 
@@ -1226,6 +1269,9 @@ class SetupInfo:
     timelapse: Optional[TimelapseInfo] = field(default_factory=lambda: None)
     """ Timelapse widget defaults. None = built-in defaults; the widget works without it. """
 
+    viewer: ViewerInfo = field(default_factory=ViewerInfo)
+    """ Image viewer: which detectors have a live layer (see :class:`ViewerInfo`). """
+
     scan: Optional[ScanInfo] = field(default_factory=lambda: None)
     """ Scan settings. Required to be defined to use scan functionality. """
 
@@ -1238,6 +1284,9 @@ class SetupInfo:
     instruments: Optional[Dict[str, InstrumentInfo]] = field(default_factory=lambda: None)
     """ Measurement instruments (power meters, polarimeters, ...). Usually
     ``transient``: declared here, connected only when needed. """
+
+    calibrations: CalibrationsInfo = field(default_factory=CalibrationsInfo)
+    """Named transform-calibration startup settings."""
 
     microscopeStand: Optional[MicroscopeStandInfo] = field(default_factory=lambda: None)
     """ Microscope stand settings. Required to be defined to use MotCorr widget. """

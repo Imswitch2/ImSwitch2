@@ -29,6 +29,10 @@ from .lifecycle_service import DeviceLifecycleService
 from .startup_report import (
     StartupIssue, formatStartupReport, startupIssues, startupNoticeText,
 )
+from .startup_messages import (
+    StartupMessage, StartupMessages, formatStartupMessages, startupHeading,
+    startupMessagesNoticeText,
+)
 
 __all__ = [
     "DeviceConnectionState",
@@ -78,4 +82,9 @@ __all__ = [
     "formatStartupReport",
     "startupIssues",
     "startupNoticeText",
+    "StartupMessage",
+    "StartupMessages",
+    "formatStartupMessages",
+    "startupHeading",
+    "startupMessagesNoticeText",
 ]

@@ -63,11 +63,18 @@ def loadSetupInfo(options, setupInfoType):
     # UTF-8 whatever the locale: the Config Studio writes setups as UTF-8.
     with open(getSetupFilePath(options.setupFileName, options), encoding='utf-8') as setupFile:
         data = json.loads(setupFile.read())
-    data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName)
-    return setupInfoType.from_dict(data, infer_missing=True)
+    fixes = []
+    data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName, fixes)
+    setupInfo = setupInfoType.from_dict(data, infer_missing=True)
+    # Kept for the start-up messages (not a field: never written back).
+    try:
+        setupInfo.setupFileFixes = tuple(fixes)
+    except Exception:  # noqa: BLE001 - a setup type that refuses attributes
+        pass
+    return setupInfo
 
 
-def _tolerateUnreadableValues(data, setupInfoType, setupFileName):
+def _tolerateUnreadableValues(data, setupInfoType, setupFileName, fixesOut=None):
     try:
         cleaned, fixes = sanitizeSetupData(data, setupInfoType)
     except Exception:
@@ -80,6 +87,8 @@ def _tolerateUnreadableValues(data, setupInfoType, setupFileName):
         return data
     for fix in fixes:
         _logger.warning(f'Setup file {setupFileName}: {fix}')
+    if fixesOut is not None:
+        fixesOut.extend(fixes)
     return cleaned
 
 
@@ -398,21 +407,23 @@ def setupForThisRun():
 
 
 def restartArgumentsForSetupChoice():
-    """ This run's command-line arguments without ``--setup``, which would
-    otherwise override the setup just chosen when ImSwitch comes back up. """
+    """ This run's command-line arguments without ``--setup`` or ``--demo``,
+    which would otherwise override the setup just chosen when ImSwitch comes
+    back up. """
     arguments = []
     skipValue = False
     for argument in sys.argv[1:]:
         if skipValue:
             skipValue = False
-        elif argument == SETUP_ARGUMENT:
+        elif argument in (SETUP_ARGUMENT, DEMO_ARGUMENT):
             skipValue = True
-        elif not argument.startswith(SETUP_ARGUMENT + '='):
+        elif not argument.startswith((SETUP_ARGUMENT + '=', DEMO_ARGUMENT + '=')):
             arguments.append(argument)
     return arguments
 
 
 SETUP_ARGUMENT = '--setup'
+DEMO_ARGUMENT = '--demo'
 
 dirtools.initUserFilesIfNeeded()
 os.makedirs(setupfolder.defaultSetupFolder(), exist_ok=True)

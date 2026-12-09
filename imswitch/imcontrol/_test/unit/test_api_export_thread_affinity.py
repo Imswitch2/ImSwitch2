@@ -72,6 +72,8 @@ def _bare_laser_controller():
 
     ctrl._master = _Master()
     ctrl.settingAttr = False
+    ctrl._scanLaserState = {}
+    ctrl._setupInfo = type('_Setup', (), {'lasers': {}})()
     return ctrl
 
 

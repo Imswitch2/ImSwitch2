@@ -139,9 +139,11 @@ ImSwitch2 ships simulated microscopes. ``python -m imswitch.demo`` lists them:
 A demo is ``python -m imswitch --demo <name>``, which is ``--setup`` with the
 shipped mock setup of that microscope: nothing is connected, it holds for this
 run only, and the setup ImSwitch normally starts with stays as it is. The
-installed command is ``imswitch-demo``. The demo uses the setup file in your
-setup folder (``mock/...``), including changes you made to it; a setup folder
-that does not hold the file gets a copy of the shipped one.
+installed command is ``imswitch-demo``. The demo always runs the shipped
+setup: it is copied afresh at every launch into the hidden ``.demo`` folder of
+your setup folder, so a file of the same name you edited (``mock/...``) is
+neither used nor changed, and what a demo saves to its setup lasts until the
+next launch.
 
 On first launch ImSwitch2 creates ``~/ImSwitchConfig/`` (or
 ``%USERPROFILE%\Documents\ImSwitchConfig\`` on Windows) and opens a

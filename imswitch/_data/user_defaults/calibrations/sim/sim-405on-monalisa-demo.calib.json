@@ -1,0 +1,90 @@
+{
+  "schema": "imswitch.calibration",
+  "schemaVersion": 1,
+  "id": "sim-405on-monalisa-demo",
+  "kind": "laser_power",
+  "device": {
+    "name": "405 (ON)",
+    "wavelengthNm": 405.0,
+    "managerClass": "NidaqLaserManager",
+    "identifier": "analog Dev1/ao4"
+  },
+  "input": {
+    "quantity": "drive",
+    "unit": "V"
+  },
+  "output": {
+    "quantity": "optical power",
+    "unit": "mW"
+  },
+  "validRange": [
+    0.0,
+    5.0
+  ],
+  "extrapolation": "refuse",
+  "measuredAt": "sample (simulated)",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo ON switching: up to 2 kW/cm2 over a 40 x 40 um field at full range; published rsEGFP2 MoNaLISA protocols switch on at about 650 W/cm2 for 1 ms -- about 30 %.",
+  "provenance": {
+    "created": "2026-12-01T00:00:00+00:00",
+    "tool": "virtual microscope (simulated calibration)",
+    "referenceInstrument": "",
+    "sourceRun": "",
+    "sourceFile": "",
+    "imswitchVersion": "",
+    "header": {},
+    "comments": []
+  },
+  "data": {
+    "columns": [
+      "drive_V",
+      "power_mW"
+    ],
+    "table": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.5,
+        3.2
+      ],
+      [
+        1.0,
+        6.4
+      ],
+      [
+        1.5,
+        9.6
+      ],
+      [
+        2.0,
+        12.8
+      ],
+      [
+        2.5,
+        16.0
+      ],
+      [
+        3.0,
+        19.2
+      ],
+      [
+        3.5,
+        22.4
+      ],
+      [
+        4.0,
+        25.6
+      ],
+      [
+        4.5,
+        28.8
+      ],
+      [
+        5.0,
+        32.0
+      ]
+    ]
+  },
+  "contentHash": "sha256:8c4426b04008ec56b397b26d1344aa8de55738d3d2d200d3855059bec8af76ca"
+}

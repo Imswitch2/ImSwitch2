@@ -257,6 +257,33 @@ def test_a_worker_wedged_in_the_card_is_still_quarantined(qapp, rig, monkeypatch
     det.stopAcquisition()   # recovered
 
 
+def test_a_thread_in_its_finish_phase_is_not_reaped(qapp, rig):
+    """``isRunning()`` is False while a QThread still runs its finish phase
+    (where it deletes its worker, which takes the GIL). Reaping it then drops
+    the last reference, and ``~QThread`` waits for that phase with the GIL
+    held: the CI hang, and a GUI freeze on a rig."""
+    from imswitch.imcommon.framework import Thread
+    nidaq, card, det = rig()
+    entered, leave = threading.Event(), threading.Event()
+    thread = Thread()
+    thread.finished.connect(lambda: (entered.set(), leave.wait(10)),
+                            QtCore.Qt.DirectConnection)
+    thread.start()
+    thread.quit()
+    try:
+        assert entered.wait(5)
+        assert not thread.isRunning()             # Qt says it is done ...
+        assert stm._threadRunning(thread)         # ... but it has not ended
+        det._retiredWorkers.append((None, thread, time.monotonic()))
+        det._reapRetiredWorkers()
+        assert len(det._retiredWorkers) == 1
+    finally:
+        leave.set()
+    assert thread.wait(5000) and not stm._threadRunning(thread)
+    det._reapRetiredWorkers()
+    assert det._retiredWorkers == []
+
+
 # --------------------------------------------------------------------------- #
 # The repeat-scan cycle                                                         #
 # --------------------------------------------------------------------------- #

@@ -1,0 +1,33 @@
+{
+  "title": "Mitochondria, rsEGFP2-Omp25 (MoNaLISA)",
+  "description": "A U2OS-like interphase cell: 105 mitochondria as networks of variable-radius tubes (0.06-0.6 um across) in 3-D around the focal plane, their outer membrane labelled with the reversibly switchable rsEGFP2, enriched in a crescent beside the nucleus.",
+  "source": "Procedural phantom, qualitatively guided by Masullo et al., Nat. Commun. 9, 3281 (2018), doi:10.1038/s41467-018-05799-w (rsEGFP2-Omp25 MoNaLISA) and Minet et al., Nat. Commun. (2026), doi:10.1038/s41467-026-78580-z; data archive doi:10.5281/zenodo.22877255. No experimental pixels were traced.",
+  "fieldUm": [
+    35.84,
+    35.84
+  ],
+  "pixelSizeUm": 0.025,
+  "channels": [
+    {
+      "name": "Omp25",
+      "fluorophore": "rsEGFP2",
+      "geometry": {
+        "file": "omp25/geometry.npz",
+        "kind": "tubes",
+        "labelsPerUm2": 1000.0,
+        "jitterUm": 0.005,
+        "brightnessShape": 2.0,
+        "planeSpacingUm": 0.25,
+        "seed": 3172
+      }
+    }
+  ],
+  "reference": {
+    "modality": "monalisa",
+    "psfFwhmNm": 65,
+    "axialFwhmNm": 412,
+    "pixelSizeUm": 0.035,
+    "peakSpacingUm": 0.35,
+    "nominalDiameterUm": 0.394
+  }
+}

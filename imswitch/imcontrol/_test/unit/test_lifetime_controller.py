@@ -221,6 +221,8 @@ def test_settings_load_from_the_detector_and_write_through(rig):
 
 def test_live_products_feed_the_views_and_one_stable_layer(rig, qtbot):
     widget, comm, detector = rig.widget, rig.comm, rig.detector
+    assert widget.getDisplay() == 'intensity'           # the photons, by default
+    widget.setDisplay('lifetime')
     detector.sigTimeResolvedProducts.emit(_live())
     qtbot.waitUntil(lambda: 'FLIM › lifetime' in comm.layers, timeout=2000)
     image, scale, options = comm.layers['FLIM › lifetime']
@@ -549,6 +551,7 @@ def test_switching_detectors_clears_the_previous_render(qapp, qtbot):
     controller = LifetimeController(setupInfo=SimpleNamespace(), commChannel=comm, master=master,
                                     widget=widget, factory=None, moduleCommChannel=None)
     try:
+        widget.setDisplay('lifetime')
         a.sigTimeResolvedProducts.emit(_live())
         qtbot.waitUntil(lambda: 'A › lifetime' in comm.layers, timeout=2000)
         widget.detectorCombo.setCurrentText('B')

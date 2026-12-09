@@ -24,6 +24,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from imswitch.imcommon.model import OperationCancelled
+from imswitch.imcommon.model.workflow.prepare import (  # noqa: F401 - re-exported
+    is_result_binding,
+    steps_replaced_by_bindings,
+)
 from imswitch.improcess.workflows.sources import (
     SourceError,
     SourceSpec,
@@ -284,14 +288,14 @@ def run(
     and the report never contain it. Without ``step_state`` no such key exists.
 
     ``workflow`` may be a schema-2 recipe: it is prepared first
-    (:func:`~imswitch.improcess.workflows.prepare.prepare_run`), with
+    (:func:`~imswitch.imcommon.model.workflow.prepare.prepare_run`), with
     ``controls`` as this run's control values (raw ``ControlText`` from a
     command line, or typed); bypassed steps are taken out and listed in
     ``report.bypassed``, the values used in ``report.controls``.
     """
     if mode not in MODES:
         raise WorkflowError(f"unknown mode {mode!r}; expected one of {MODES}")
-    from imswitch.improcess.workflows.prepare import prepare_run
+    from imswitch.imcommon.model.workflow.prepare import prepare_run
 
     # Validates the recipe and the plain workflow it prepares to; raises
     # before anything runs.
@@ -382,6 +386,9 @@ def run(
             if step.id in skipped:
                 if step.id in bound_results:
                     ports = bound_results[step.id]
+                    if isinstance(step, Source) and list(ports) == [DEFAULT_PORT]:
+                        # A bound source stands for the recording: its port is the source's.
+                        ports = {SOURCE_PORT: ports[DEFAULT_PORT]}
                     for port, result in ports.items():
                         if isinstance(step, Source) and port == DEFAULT_PORT:
                             # A bound input source stands under the source port.
@@ -658,21 +665,6 @@ def _with_state(plugin, state: dict):
     return view
 
 
-def _is_result(value) -> bool:
-    return (
-        not isinstance(value, (str, SourceSpec))
-        and hasattr(value, "axis_labels")
-        and hasattr(value, "data")
-    )
-
-
-def is_result_binding(value) -> bool:
-    """Whether a binding value is an in-memory result (or a ``{port: result}``
-    mapping of them) rather than a source spec."""
-    if isinstance(value, Mapping):
-        return bool(value) and all(isinstance(port, str) and _is_result(item) for port, item in value.items())
-    return _is_result(value)
-
 
 def _index_progress(progress, index: int, total: int, step_id: str):
     """Per-index progress of an auto-indexed step, as ``step [T=3/120]``."""
@@ -709,28 +701,6 @@ def failure_details(step_id: str, exc: BaseException) -> dict:
             details[key] = value
     return details
 
-
-def steps_replaced_by_bindings(workflow, bound_ids) -> set:
-    """The bound steps plus every step that only exists to feed them.
-
-    A source whose only consumer is a bound reconstruction is not opened;
-    a step with any consumer that still runs is kept.
-    """
-    consumers: dict[str, set] = {step.id: set() for step in workflow.steps}
-    for step in workflow.steps:
-        for ref in getattr(step, "inputs", ()) or ():
-            consumers.setdefault(ref.step, set()).add(step.id)
-        ref = getattr(step, "input", None)
-        if ref is not None:
-            consumers.setdefault(ref.step, set()).add(step.id)
-    skipped = set(bound_ids)
-    for step in reversed(workflow.steps):
-        if step.id in skipped:
-            continue
-        users = consumers.get(step.id, set())
-        if users and users <= skipped and not isinstance(step, Save):
-            skipped.add(step.id)
-    return skipped
 
 
 def _log():

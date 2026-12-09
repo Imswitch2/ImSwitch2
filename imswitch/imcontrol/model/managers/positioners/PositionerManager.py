@@ -79,6 +79,14 @@ class PositionerManager(DeviceManagerStatusMixin, ABC):
         ``{ axis: position }``. """
         return self._position
 
+    def getTrackedPosition(self) -> Dict[str, float]:
+        """Return a snapshot of the software-tracked positions, without hardware I/O.
+
+        Unlike ``position``, this accessor never dispatches to a hardware-reading
+        property. Values are not necessarily hardware-verified positions.
+        """
+        return self._position.copy()
+
     @property
     def defaultReferencePosition(self):
         """Default software position used by reference(), or None if unspecified."""

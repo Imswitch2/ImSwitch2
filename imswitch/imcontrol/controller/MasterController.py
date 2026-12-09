@@ -32,22 +32,35 @@ class MasterController:
     def _attachMockLaserStates(self):
         """Simulation only: detectors that image a virtual sample read the
         lasers' set state (on/off, power) from what the laser controller
-        publishes as shared attributes, and each laser's configured range.
-        Read-only; detectors without a virtual sample ignore it, and no
-        hardware path changes."""
-        # Only a simulated NI-DAQ drives virtual samples; on hardware there is
-        # nothing to attach.
-        if getattr(self.nidaqManager, 'isSimulated', False) is not True:
-            return
+        publishes as shared attributes, and each laser's configured range;
+        a mock camera also reads where the positioners are, so its field
+        follows the stage. Read-only; detectors without a virtual sample
+        ignore it, and no hardware path changes."""
         attributes = getattr(self.__commChannel, 'sharedAttrs', None)
         if attributes is None:
             return
-        from imswitch.imcontrol.model.managers.detectors._mock_optics import LaserStates
+        # A simulated NI-DAQ drives the point detectors' virtual samples; a
+        # camera says itself whether it is a mock imaging one. On hardware
+        # there is nothing to attach.
+        simulated = getattr(self.nidaqManager, 'isSimulated', False) is True
+        from imswitch.imcontrol.model.virtual_microscope.illumination import (
+            LaserStates, PositionerStates,
+        )
         states = LaserStates(attributes, self.lasersManager)
-        for _, detector in self.detectorsManager:
+        positions = PositionerStates(attributes)
+        try:
+            detectors = [detector for _, detector in self.detectorsManager]
+        except TypeError:           # a stand-in manager (tests) lists nothing
+            return
+        for detector in detectors:
+            if not (simulated or getattr(detector, 'imagesVirtualSample', False) is True):
+                continue
             attach = getattr(detector, 'attachMockLaserStates', None)
             if callable(attach):
                 attach(states)
+            attach = getattr(detector, 'attachMockPositionerStates', None)
+            if callable(attach):
+                attach(positions)
 
     def _initialize(self, setupInfo, commChannel, moduleCommChannel):
         self.__logger = initLogger(self)
@@ -121,6 +134,10 @@ class MasterController:
             # which is built after the devices: looked up when it is used.
             'scanEngineNamed': self._scanEngineNamed,
             'timeTaggerManager': self.timeTaggerManager,
+            # A scan engine plays a laser's power level through the
+            # calibration in force on the laser's manager (built after this
+            # dict; looked up when a scan is compiled).
+            'laserPowerCalibration': self._laserPowerCalibration,
         }
 
         self.triggerScopeManager = None
@@ -136,6 +153,13 @@ class MasterController:
         self.nidaqManager.setScanSimulationDetectorStateProvider(
             self.detectorsManager.isDetectorLeased
         )
+        # A detector's NI-DAQ input task (named after it) stuck in the driver
+        # keeps that detector out of scans until the driver lets go of it.
+        if hasattr(self.nidaqManager, 'sigTaskTeardownStuck'):
+            self.nidaqManager.sigTaskTeardownStuck.connect(
+                self.detectorsManager.quarantineDetector)
+            self.nidaqManager.sigTaskTeardownResolved.connect(
+                self.detectorsManager.releaseQuarantine)
         self.scanExecutionCoordinator = getSharedScanExecutionCoordinator(
             self.detectorsManager,
             self.nidaqManager,
@@ -263,6 +287,15 @@ class MasterController:
         self.recordingManager.sigRecordingTimeUpdated.connect(cc.sigUpdateRecTime)
         self.recordingManager.sigMemorySnapAvailable.connect(cc.sigMemorySnapAvailable)
         self.recordingManager.sigMemoryRecordingAvailable.connect(self.memoryRecordingAvailable)
+        # Release a memory recording's bytes once ImProcess removes it. A
+        # module channel without the collection (a test double) has nothing
+        # to release.
+        removal = getattr(
+            getattr(self.__moduleCommChannel, 'memoryRecordings', None),
+            'sigDataWillRemove', None,
+        )
+        if removal is not None:
+            removal.connect(self.memoryRecordingWillBeRemoved)
 
     def _logStartupIssues(self):
         from imswitch.imcontrol.model.devices import formatStartupReport, startupIssues
@@ -335,6 +368,16 @@ class MasterController:
             data=file, filePath=filePath, savedToDisk=savedToDisk
         )
 
+    def memoryRecordingWillBeRemoved(self, name):
+        """ImProcess is dropping a recording kept in memory: stop holding its bytes too."""
+        try:
+            filePath = self.__moduleCommChannel.memoryRecordings.getSavePath(name)
+        except KeyError:
+            return
+        release = getattr(self.recordingManager, 'releaseMemoryRecording', None)
+        if callable(release):
+            release(filePath)
+
     def _managerFinalizationCompleted(self, manager):
         completed = self.__dict__.setdefault(
             '_shutdownFinalizedManagerObjects', []
@@ -347,6 +390,21 @@ class MasterController:
         )
         if not any(candidate is manager for candidate in completed):
             completed.append(manager)
+
+    def _laserPowerCalibration(self, name):
+        """The power calibration in force on laser ``name`` (a
+        ``LaserPowerTable``), or ``None``: it runs on raw units, or there is
+        no such laser manager (it failed at startup)."""
+        from imswitch.imcontrol.model.calibrations import power_table_of
+
+        lasers = getattr(self, 'lasersManager', None)
+        if lasers is None:
+            return None
+        try:
+            manager = lasers[name]
+        except Exception:
+            return None
+        return power_table_of(manager)
 
     def _scanEngineNamed(self, name):
         """The setup's scan engine ``name`` (not the composite it may lead),

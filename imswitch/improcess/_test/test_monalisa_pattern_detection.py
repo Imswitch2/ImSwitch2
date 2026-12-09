@@ -220,10 +220,11 @@ def test_fast_auto_localization_uses_the_selected_detector(monkeypatch):
 
     truth = Lattice.rectangular(10.6, 10.6, 2.0, 6.0)
     image = _frame(truth, (256, 256))
-    monkeypatch.setattr(
-        module, "detect_lattice",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("general detector used")),
-    )
+    for name in ("detect_lattice", "detect_lattice_shared"):
+        monkeypatch.setattr(
+            module, name,
+            lambda *a, **k: (_ for _ in ()).throw(AssertionError("general detector used")),
+        )
     params = PipelineParams(
         spot_sigma_px=1.5, localization_refinement="fast",
         localization_settings=LocalizationSettings(detection=DETECTION_AXIS_ALIGNED),

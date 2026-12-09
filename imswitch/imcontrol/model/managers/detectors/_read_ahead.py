@@ -20,9 +20,15 @@ for its timeout. A request beyond either is fetched as asked.
 
 from __future__ import annotations
 
+import time
 from typing import Callable, Optional
 
 import numpy as np
+
+#: A simulated detector's end-of-scan deadline when nothing is measured yet:
+#: its samples made at least this fast (a virtual STED sample, about ten
+#: times slower than a 1 MHz scan, before it was computed per scan sample).
+SLOWEST_SIMULATED_RATE = 1e5
 
 
 def read_ahead_samples(interval_s, rate_hz) -> int:
@@ -59,6 +65,82 @@ def raster_samples_consumed(*, phase_delay, throw_startzero, scan_pads_initpos,
                 + int(samples_d_scanstep[1]))
     outer = len(dims) - 1
     return start + dims[outer] * int(samples_d_scanstep[outer])
+
+
+class SimulatedPace:
+    """How fast a simulated detector makes its samples, and when it may
+    hand them out.
+
+    A real detector's samples arrive as the scan runs; a simulated one
+    computes them -- a virtual STED sample at about the scan's own pace, a
+    large one slower -- and its last frame lands after scan-done by as long
+    as the rest takes. :meth:`backlog_s` is that time, for the detector's
+    end-of-scan deadline (``finishTimeoutS``), so the frame is not cut off.
+    Computed faster than the scan runs, a read waits (:meth:`hold`) until
+    the scan clock has made its samples, as a real driver read does: the
+    image fills as the scan runs, not as fast as it is computed (a long
+    dwell finished the image long before the scan; reported 2026-12-02).
+    """
+
+    def __init__(self):
+        self.samples = 0
+        self.seconds = 0.0
+        #: When the scan clock made sample 0: the first read's start.
+        self._t0 = None
+
+    def make(self, produce: Callable[[], object], count: int):
+        """``produce()`` (``count`` samples), timed."""
+        started = time.perf_counter()
+        if self._t0 is None:
+            self._t0 = started
+        try:
+            return produce()
+        finally:
+            self.seconds += time.perf_counter() - started
+            self.samples += int(count)
+
+    #: Longest single wait in :meth:`hold`, s: a stop is noticed this fast.
+    _HOLD_SLICE_S = 0.02
+
+    def hold(self, end: int, rate_hz, stopped: Optional[Callable[[], bool]] = None) -> None:
+        """Wait until the scan clock (``rate_hz``, from the first read) has
+        made sample ``end``; at once when it has, or when ``stopped()``."""
+        try:
+            rate = float(rate_hz)
+        except (TypeError, ValueError):
+            return
+        if rate <= 0 or self._t0 is None:
+            return
+        target = self._t0 + int(end) / rate
+        while True:
+            now = time.perf_counter()
+            if now >= target or (stopped is not None and stopped()):
+                return
+            time.sleep(min(self._HOLD_SLICE_S, target - now))
+
+    def backlog_s(self, remaining: int) -> float:
+        """Seconds the ``remaining`` samples take at the pace so far."""
+        remaining = max(0, int(remaining))
+        if self.samples <= 0 or self.seconds <= 0:
+            return remaining / SLOWEST_SIMULATED_RATE
+        return remaining * self.seconds / self.samples
+
+
+def simulated_finish_timeout_s(worker, default_s: float) -> Optional[float]:
+    """The end-of-scan deadline a simulated detector's ``worker`` asks for:
+    the default, plus twice what its unmade samples take at its pace. None
+    when it is not simulating (or not scanning)."""
+    pace = getattr(worker, '_simulatedPace', None) if worker is not None else None
+    reader = getattr(worker, '__dict__', {}).get('_readAhead')
+    if pace is None or reader is None:
+        return None
+    try:
+        limit = worker._readLimit()
+    except Exception:
+        return None
+    if limit is None:
+        return None
+    return float(default_s) + 2.0 * pace.backlog_s(int(limit) - int(reader.fetched))
 
 
 class ReadAhead:

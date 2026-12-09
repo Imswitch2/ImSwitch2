@@ -259,6 +259,8 @@ def test_set_laser_value_zero_forces_non_binary_laser_off():
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._livePowerValues = {}
     controller._scanPowerValues = {}
+    controller._scanLaserState = {}
+    controller._setupInfo = SimpleNamespace(lasers={})
 
     LaserController._setLaserValue(controller, '488nm', 0)
 
@@ -292,6 +294,8 @@ def test_set_laser_value_nonzero_does_not_force_laser_off():
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._livePowerValues = {}
     controller._scanPowerValues = {}
+    controller._scanLaserState = {}
+    controller._setupInfo = SimpleNamespace(lasers={})
 
     LaserController._setLaserValue(controller, '488nm', 1)
 

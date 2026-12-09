@@ -92,7 +92,7 @@ def test_graph_and_results_are_tabs_of_the_strip_under_the_viewer(area):
 def test_tools_open_as_tabs_of_a_full_height_column_right_of_the_viewer(area):
     area, docks = area
     _open(area, docks, DEFAULT_OPEN)
-    for title in ('PSF resolution', 'Segmentation', 'Metadata'):
+    for title in ('Annotations', 'Segmentation', 'Metadata'):
         _add(area, docks, title)
 
     main = _structure(area.saveState()['main'])
@@ -100,7 +100,7 @@ def test_tools_open_as_tabs_of_a_full_height_column_right_of_the_viewer(area):
     # Beside the viewer *with* the strip under it, not squeezed next to the
     # viewer alone; in table order whatever order they were opened in.
     assert main[1][1] == ('vertical', [VIEWER, 'Results', 'Log'])
-    assert main[1][2] == ('tab', ['Segmentation', 'Metadata', 'PSF resolution'])
+    assert main[1][2] == ('tab', ['Segmentation', 'Metadata', 'Annotations'])
 
 
 def test_an_unknown_tool_is_a_tab_of_the_tools_column(area):

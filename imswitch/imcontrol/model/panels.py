@@ -179,13 +179,26 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
           stack='tools'),
     _spec('ULenses', 'uLenses Tool', 'Analysis', _L, requiresPanels=('Image',),
           stack='tools'),
+    # Fits a transform between two images or recordings (snapped live,
+    # loaded from files, or two bead recordings for the camera -> scan
+    # calibration; beads, foci grids or clicked point pairs) and can show a
+    # live layer through it. Without the Image panel the file-based methods
+    # still work (no live snap, no Apply). Its uLens strategy reads the
+    # uLenses panel when there is one. Touches no hardware: loadable.
+    _spec('TransformCalibration', 'Transform Calibration', 'Analysis', _L,
+          wiredPeers=('ULenses',),
+          stack='tools'),
     _spec('FFT', 'FFT Tool', 'Analysis', _L,
           stack='tools'),
-    # Lifetime 2.0: the FLIM histogram became the Lifetime widget (a
+    # Lifetime 2.0 (dev): the FLIM histogram became the Lifetime widget (a
     # widgetLayout naming FLIMHist builds it). It is built on the setup's one
     # Time Tagger card and the scan coordinator at startup.
     _spec('Lifetime', 'Lifetime (FLIM / STED)', 'Analysis', _S, _HARDWARE,
           stack='monitor', size=_P, tabRank=0),
+    # Live reconstruction in ImControl: hooks into the detectors' frames and
+    # ImProcess's runtime when it is built.
+    _spec('LiveRecon', 'Live Reconstruction', 'Analysis', _S, _UNCHECKED,
+          stack='tools'),
     _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED,
           stack='tools'),
     _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE,
@@ -197,6 +210,9 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # (its timelapse section only holds defaults).
     _spec('Timelapse', 'Timelapse', 'Advanced', _L,
           stack='acquisition', tabRank=5),
+    # Runs scans and drives stages from a pipeline file.
+    _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _S, _UNCHECKED,
+          stack='acquisition', tabRank=3),
     # Runs a script file through the Scripting module: loadable as it is.
     _spec('ScriptRunner', 'Script Runner', 'Advanced', _L,
           stack='tools'),

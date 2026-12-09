@@ -21,7 +21,8 @@ Setup
                 back); DETECTOR is found from the setup. A 512 x 512 cube
                 at 391 bins is 400 MB: keep the cube for small scans.
 
-Next: 12_gated_sted.py
+Next: 12_gated_sted.py; 15_two_detectors_one_scan.py keeps the cubes of
+      several FLIM detectors from one scan.
 """
 
 import os

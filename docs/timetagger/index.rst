@@ -105,6 +105,55 @@ and each detector builds its own histogram, cube and fit against the shared
 sync (shipped as ``galvo_two_colour_flim_mock_setup.json``); a FLIM and a
 counting detector can share a scan too.
 
+The Lifetime widget works on one FLIM detector at a time (the combo box at
+the top), but keeps the last result of every one: after a scan, choosing
+the other detector shows its decay, lifetime histogram and image layers
+without measuring again. **Show all detectors** draws the decays and the
+lifetime histograms of all of them together, one colour each, with the
+selected detector's on top; see :ref:`Lifetime <gui-lifetime>`.
+
+**Several detectors in one scan, from a script.** ``buildWorkflowFacade(
+time_resolved_detector_names=["FLIM_green", "FLIM_red"])`` gives the
+time-resolved workflows every FLIM detector at once: each gets its own
+product session, the scan runs once, each detector's final products are
+collected and every session is cleared again, whatever happened. One set of
+files per detector, ``<measurement>_<detector>_<HHMMSS>.h5``, all with the
+same time stamp and a common run id in each file's metadata, with the
+names of the sibling detectors and files (``load_run`` reads the set back
+from any one of them); one detector's failure is reported in
+``result.errors_by_detector`` and does not lose the others' results. Each
+detector keeps its own binwidth, ``t0`` and rep rate, and peak-relative
+gates resolve against each detector's own peak. Tutorial 15 runs it on
+``galvo_two_colour_flim_mock_setup.json``; details in
+:doc:`../scripting-time-resolved-workflows`.
+
+.. _timetagger-what-is-saved:
+
+**What is saved where.**
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 39 39
+
+   * - Started from
+     - What is saved
+     - Per-pixel histograms (cube)?
+   * - **Snap** / **Record** (Recording widget)
+     - each detector's image as a channel of the recording (the FLIM
+       detector's lifetime image, a counting detector's counts), with
+       every detector's parameters as attributes
+     - no
+   * - **Lifetime** panel, **Save**
+     - the last Run once / Live result of the selected detector (with
+       *Show all detectors* and *Keep histograms*: of every kept detector)
+       as HDF5 (format 2) and TIFFs, the same files a script writes
+     - only with **Keep histograms (per-pixel)** ticked, and only for the
+       panel's own runs, not for scans started from the Scan panel
+   * - a script (``BinnedPhotonArrivalWorkflow`` and the other
+       time-resolved workflows)
+     - one set of files per detector of the run, with a common run id
+     - with ``capture_cube=True`` (``BinnedPhotonArrivalParams``)
+
 **Roles.** A role resolves to the input named like it (an input named
 ``line_clock`` must be a ``line_clock`` input), else to the only input of
 its kind -- ``photons`` to the only ``detector`` input; with two detector

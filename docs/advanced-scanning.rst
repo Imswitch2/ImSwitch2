@@ -147,7 +147,8 @@ serpentine traversal). Saved scans keep the order (``axis_order``); a scan
 saved without one loads as forward.
 
 Orders are built for stepped scans (``BetaScanDesigner``). On a swept scan
-the column is greyed out with the reason.
+the column is not shown, every axis scans forward, and a saved scan that
+names another order loads as forward, with a line in the log.
 
 An order other than forward, or an intra-pixel move, runs the scan under
 **strict timing** (``strict-v1``), and the panel says so. Every time -- the
