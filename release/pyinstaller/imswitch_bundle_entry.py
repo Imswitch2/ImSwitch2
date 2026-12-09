@@ -80,6 +80,17 @@ _LAUNCH_MODE_APPLIED = 'IMSWITCH_LAUNCH_MODE_APPLIED'
 #: bug rather than a packaging one.
 _REQUIRED_NPE2_PLUGINS = {'napari', 'napari-console', 'napari-svg'}
 
+#: What the self-test imports from the `hardware` extra (and pyserial): the
+#: modules device managers import, including the ones they import by name.
+_HARDWARE_MODULES = (
+    'serial', 'serial.tools.list_ports',
+    'nidaqmx', 'nidaqmx._lib', 'nidaqmx.constants', 'nidaqmx.system',
+    'nidaqmx.stream_readers',
+    'pyvisa', 'pyvisa_py',
+    'pylablib', 'pylablib.devices.Thorlabs',
+    'microscope', 'microscope.abc', 'microscope.lights.cobolt',
+)
+
 
 def _launchModeOf(argv):
     """The application this process starts: the Config Studio when asked
@@ -272,6 +283,55 @@ def _selftest(expected_mode=None):
                                    f'need >= 1.16 (build with Python >= 3.11)')
         return f'SciPy {version}, Python {sys.version.split()[0]}'
 
+    def _hardware_packages():
+        # The `hardware` extra, which the build installs, and pyserial (a base
+        # dependency most serial device managers use).  None of these may need
+        # a vendor driver to import: nidaqmx loads NI-DAQmx's C library at the
+        # first call that needs it (nidaqmx._lib.DaqLibImporter), pyvisa the
+        # VISA library when a ResourceManager asks for it, pylablib and
+        # microscope their SDKs when a device opens.  So this runs on a CI
+        # runner with no driver at all, and a FAIL here is a packaging defect.
+        import importlib
+
+        for module in _HARDWARE_MODULES:
+            try:
+                importlib.import_module(module)
+            except ImportError as exc:
+                raise RuntimeError(f'cannot import {module} ({exc}); was the bundle '
+                                   f'built with the `hardware` extra?') from exc
+
+        # What ImSwitch itself concludes: NidaqManager catches a failed import
+        # and reports NI-DAQ as missing, which would hide a packaging defect
+        # (nidaqmx reads its version from its .dist-info at import) as a
+        # missing driver.
+        nidaq = importlib.import_module('imswitch.imcontrol.model.managers.NidaqManager')
+        if not nidaq._NIDAQMX_AVAILABLE:
+            raise RuntimeError(f'NidaqManager cannot use nidaqmx: {nidaq._NIDAQMX_IMPORT_ERROR!r}')
+
+        # pyvisa finds a backend by importing 'pyvisa_' + its name; '@py' is
+        # the one that needs no NI-VISA.  Creating the manager opens nothing.
+        import pyvisa
+
+        manager = pyvisa.ResourceManager('@py')
+        manager.close()
+
+        # pylablib's Thorlabs devices import numba; compiling something proves
+        # llvmlite's shared library made it into the bundle and loads.
+        import numba
+
+        @numba.njit
+        def _increment(value):
+            return value + 1
+
+        if _increment(1) != 2:
+            raise RuntimeError('numba compiled a wrong result')
+
+        import nidaqmx
+        import pylablib
+
+        return (f'nidaqmx {nidaqmx.__version__}, pyvisa {pyvisa.__version__} with @py, '
+                f'pylablib {pylablib.__version__}, microscope, numba {numba.__version__}')
+
     def _launch_mode():
         mode = _launchModeOf(sys.argv)
         if expected_mode is not None and mode != expected_mode:
@@ -345,6 +405,7 @@ def _selftest(expected_mode=None):
     check('data files', _data_files)
     check('module packages', _module_packages)
     check('scipy.sparse.linalg', _scipy)
+    check('hardware packages', _hardware_packages)
     check('launch mode', _launch_mode)
     check('ImProcess application', _improcess_application)
     check('Config Studio application', _config_studio)
