@@ -173,6 +173,7 @@ The first release candidate, ``v0.4.0rc1``, was published on 2026-10-29 and was 
 
 **Fixes**
 
+- **The SLM managers are part of the installed package again.** Their folder had no ``__init__.py``, so they loaded from a source checkout but were missing from the wheel and from the installers: a setup with an SLM reported *Could not resolve slm manager* there. A test now refuses any source folder that is not a package.
 - **Live Recon: a failed save no longer deletes the previous recording.** The raw frames are written to a temporary file beside the chosen one, which replaces it only once the write has finished; a failed write leaves the earlier file as it was and removes the temporary one.
 - **Live Recon asks before replacing a reconstruction.** The save dialog's overwrite question covers only the HDF5 file it names; when the ``_recon`` file next to it (or the ``.h5`` added to a name typed without it) already exists, ImSwitch now names those files and replaces them only if you agree, otherwise nothing is saved.
 - **Lifetime: a run's result stays with the detector it was measured on.** Selecting another detector before a Run finished showed the result under the newly selected one and none under the measured one; it is now filed under the detector the run started on (Keep histograms off and on).
