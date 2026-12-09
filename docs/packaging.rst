@@ -153,12 +153,14 @@ explicit about, because each one looks like a bug when you hit it:
     can ``pip install`` anything and use it from a script; in a bundle the
     module set is fixed.
 
-**Vendor SDKs are still out of band.**
-    ``thorlabs_tsi_sdk``, ``nidaqmx``, ``imagingcontrol4`` and friends need
-    system-wide drivers and, in several cases, a manual SDK install.  The
-    bundle cannot carry those.  A bundled ImSwitch2 is for a machine whose
-    drivers are already in place -- or for the analysis modules, which need
-    none.
+**The hardware Python packages are bundled; vendor drivers are not.**
+    See `Hardware support`_.  The bundle carries the ``hardware`` extra
+    (``nidaqmx``, ``pylablib``, ``pyvisa``, ``pyvisa-py``, ``microscope``) and
+    pyserial, but not the drivers and SDKs those talk to (NI-DAQmx, NI-VISA,
+    Hamamatsu DCAM, the Thorlabs ThorCam / Kinesis software, ...), nor vendor
+    Python packages that are not on PyPI (``thorlabs_tsi_sdk``,
+    ``imagingcontrol4``).  A bundled ImSwitch2 drives hardware on a machine
+    whose drivers are already in place.
 
 **ImProcess drop-in plugins still work.**
     Those are loaded by file path out of ``ImSwitchConfig/improcess_plugins``,
@@ -170,6 +172,56 @@ User configuration is unaffected: it lives in
 never inside the installation directory, so a bundle installs cleanly into
 ``Program Files`` or ``/Applications`` and an uninstall leaves setup files
 alone.
+
+
+Hardware support
+================
+
+The build installs the wheel **with its** ``hardware`` **extra**
+(``pip install "<wheel>[hardware]"`` in ``imswitch-bundle.yml`` and both build
+scripts), so ``setup.cfg`` stays the one list of what that means.
+``imswitch.spec`` then collects what static analysis cannot see, each through
+``_optional``, so a build environment without the extra still builds (a bundle
+without hardware support, which the self-test then fails):
+
+==============  ==========================================================
+Package         What the spec adds, and why
+==============  ==========================================================
+nidaqmx         Its ``.dist-info``: ``import nidaqmx`` reads its version
+                through ``importlib.metadata`` with no fallback, and so does
+                ``nitypes``, which ``nidaqmx.task`` imports.  Without them
+                NidaqManager would report NI-DAQ as missing.  Its submodules,
+                minus the gRPC interpreter (``grpcio`` is not installed).
+pyvisa-py       Its submodules: pyvisa imports a backend by name
+                (``"pyvisa_" + backend``), so the ``@py`` backend -- the one
+                that needs no NI-VISA -- is invisible to static analysis.
+microscope      Its submodules (not the test suite, not ``microscope.gui``):
+                ``PyMicroscopeLaserManager`` imports
+                ``microscope.lights.<driver>`` by the name in the setup file.
+pylablib        Its submodules but ``pylablib.legacy``, so scripts can use
+                any pylablib device; ImSwitch2 itself uses
+                ``pylablib.devices.Thorlabs`` (Kinesis, Elliptec, MFF).
+==============  ==========================================================
+
+None of them loads a driver at import: nidaqmx loads the NI-DAQmx C library
+at the first call that needs it, pyvisa the VISA library when a resource
+manager asks for one, pylablib and microscope their SDKs when a device opens.
+A missing driver therefore shows up where it did in a pip install -- the
+device's manager reports it -- and not at start-up.
+
+Two of the packages pulled in are sdists without wheels, ``microscope`` and
+pylablib's dependency ``pyft232``; both are pure Python and build on both
+runners.  The heavy one is **numba** with **llvmlite**:
+``pylablib.devices.Thorlabs`` imports numba at module level (its camera
+colour utilities), so they cannot be left out while the Thorlabs devices are
+in.  See `Size`_.
+
+Still installed separately, on the machine that runs the bundle: the vendor
+drivers and SDKs -- NI-DAQmx, NI-VISA (or use ``visaBackend: "@py"``),
+Hamamatsu DCAM, the Thorlabs Kinesis / ThorCam software and FTDI driver, The
+Imaging Source's IC4 runtime, ... -- and the vendor Python packages that are
+not on PyPI (``thorlabs_tsi_sdk``, ``imagingcontrol4``).  NI-DAQmx has no
+macOS driver at all, so on macOS ``nidaqmx`` imports but cannot open a device.
 
 
 Building on Windows
@@ -308,6 +360,7 @@ A passing run::
    ok    data files (18 default setups)
    ok    module packages (imcontrol, improcess, imscripting)
    ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
+   ok    hardware packages (nidaqmx 1.7.0, pyvisa 1.16.2 with @py, pylablib 1.4.5, microscope, numba 0.68.1)
    ok    launch mode (ImSwitch2 -> imswitch)
    ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)
    ok    Config Studio application (ImSwitch Config Studio — [new])
@@ -319,6 +372,15 @@ A passing run::
    all checks passed
 
 Every check runs; the process exits non-zero if any failed.
+
+``hardware packages`` imports the ``hardware`` extra and pyserial as the
+device managers do (``nidaqmx``, ``nidaqmx.system``, ``pyvisa``,
+``pyvisa_py``, ``pylablib.devices.Thorlabs``, ``microscope.lights.cobolt``,
+``serial.tools.list_ports``, ...), checks that NidaqManager accepts nidaqmx,
+creates and closes a pyvisa ``@py`` resource manager, and has numba compile a
+one-line function (llvmlite's library loads).  None of that needs a driver,
+which is why it can run on the CI runners; it fails on a bundle built without
+the extra.
 
 The viewer check needs a real GL context.  Under ``QT_QPA_PLATFORM=offscreen``
 Qt cannot provide one and the process segfaults, so the self-test reports that
@@ -394,9 +456,15 @@ self-test the first time.
 Size
 ====
 
-An Apple Silicon bundle measures about **380 MB** unpacked.  PyQt5, scipy,
-scikit-image and napari account for most of it; there is no meaningful trimming
-left that does not cost a feature.
+An Apple Silicon bundle measured about **380 MB** unpacked without the
+hardware packages.  PyQt5, scipy, scikit-image and napari account for most of
+it; there is no meaningful trimming left that does not cost a feature.
+
+The ``hardware`` extra adds roughly **150 MB** unpacked, about 45 MB to the
+download: llvmlite's LLVM library alone is 120 MB (Windows) to 130 MB (macOS),
+numba about 12 MB, pylablib 9 MB, nidaqmx 6 MB and the rest a few MB together
+(estimated from the wheels, not yet measured on a bundle).  llvmlite comes in
+only because ``pylablib.devices.Thorlabs`` imports numba.
 
 The spec drops every ``.dll`` from non-Windows builds, which saves 68 MB: the
 MoNaLISA GPU reconstruction library and its CUDA runtime, OpenCV 3.4, and the
@@ -419,6 +487,10 @@ button of each application stay separate; that a launcher started from
 *Applications* (and from the mounted image) starts ImSwitch2 in its mode,
 also while ImSwitch2 is already running; Gatekeeper's first-launch prompt for
 a launcher; and the start-up on the newest macOS that 3.12 is for.
+
+The hardware packages (`Hardware support`_) are checked by the self-test's
+imports only.  Not yet tried from a bundle: an NI-DAQ, VISA, Kinesis or
+python-microscope device on a rig with its driver installed.
 
 
 Code signing

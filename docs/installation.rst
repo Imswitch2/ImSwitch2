@@ -21,9 +21,12 @@ drag all three apps from the disk image into *Applications* -- the ImProcess
 and Config Studio apps are small launchers that start ``ImSwitch2.app``.
 
 They are unsigned, so Windows SmartScreen and macOS Gatekeeper both complain on
-first launch, and a bundle cannot load pip-installed device plugins or vendor
-SDKs — a ``pip`` install remains the right choice for a rig.  See
-:doc:`packaging`.
+first launch.  They include the Python packages of the ``hardware`` extra
+(NI-DAQ, pylablib, pyVISA, python-microscope) and pyserial, but not vendor
+drivers and SDKs: install NI-DAQmx, NI-VISA, DCAM, the Thorlabs or TIS software
+and so on as for a pip install (see `Vendor SDKs (not installed by pip)`_).  A
+bundle cannot load pip-installed device plugins, so a ``pip`` install remains
+the right choice for a rig that needs one.  See :doc:`packaging`.
 
 Requirements
 ============
