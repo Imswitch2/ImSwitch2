@@ -1399,7 +1399,8 @@ api.imcontrol
       separated acquisition applies it; in coupled mode it can therefore be
       configured as dormant future separated-mode state without affecting
       current hardware. A value that is not a number or lies outside the
-      laser's range raises ValueError and changes nothing.
+      laser's range raises ValueError and changes nothing. Returns False if
+      a Live hardware command was refused, True otherwise.
 
       Needs *Laser* in ``availableWidgets``.
 

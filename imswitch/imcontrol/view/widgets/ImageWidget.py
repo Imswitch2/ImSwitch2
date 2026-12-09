@@ -1158,10 +1158,14 @@ class ImageWidget(QtWidgets.QWidget):
         if isinstance(layers, dict):
             for layerName, visible in layers.items():
                 layer = self._findLayerByName(layerName)
-                if layer is not None and id(layer) not in controlledLiveIds:
-                    self._setLayerVisible(layer, visible)
+                if layer is not None:
+                    if id(layer) not in controlledLiveIds:
+                        self._setLayerVisible(layer, visible)
                 elif str(layerName).startswith('Live: '):
-                    self._setPendingVisibility(str(layerName)[len('Live: '):], visible)
+                    detectorName = str(layerName)[len('Live: '):]
+                    # The detector-keyed entry is authoritative here too.
+                    if not (isinstance(liveLayers, dict) and detectorName in liveLayers):
+                        self._setPendingVisibility(detectorName, visible)
         else:
             warnings.append('Saved layer visibility is not a mapping; skipped.')
 
