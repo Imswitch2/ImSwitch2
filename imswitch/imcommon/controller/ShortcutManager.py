@@ -348,33 +348,39 @@ class ShortcutManager:
         self._qtObjects[action.actionId].append(qtAction)
 
     def _isOwnFloatingWindow(self, window) -> bool:
-        """Whether ``window`` is a floating top-level window of this module.
+        """Whether ``window`` is a floating dock window of this module.
 
-        A floated dock is its own top-level window, so a window-context
-        shortcut tied to the module's window does not fire while it has
-        focus. Covers pyqtgraph's ``TempAreaWindow`` (parentless; reached
-        through ``dockarea.home``) and Qt floating docks (reached through the
-        parent chain). The module's own window is excluded, as is anything
-        unrelated (other modules, Config Studio, dialogs).
+        Positive identification only: a pyqtgraph ``TempAreaWindow`` (a
+        parentless top-level that holds a dock area whose ``home`` lives in
+        this module's window) or a floating ``QDockWidget`` child of it.
+        Menus, popups, tooltips, dialogs and every other top-level widget are
+        never matched, so no QAction gets appended to them.
         """
         main = self._mainWindow
         if main is None or window is None:
             return False
         try:
+            if isinstance(window, (QtWidgets.QMenu, QtWidgets.QMenuBar,
+                                   QtWidgets.QToolBar, QtWidgets.QDialog)):
+                return False
+            if window.windowType() not in (QtCore.Qt.Window, QtCore.Qt.Tool):
+                return False
             mainTop = main.window()
             if window is mainTop or not window.isWindow():
                 return False
+            if isinstance(window, QtWidgets.QDockWidget):
+                if not window.isFloating():
+                    return False
+                parent = window.parentWidget()
+                while parent is not None:
+                    if parent is main or parent is mainTop:
+                        return True
+                    parent = parent.parentWidget()
+                return False
             home = getattr(getattr(window, 'dockarea', None), 'home', None)
-            if home is not None and home.window() is mainTop:
-                return True
-            parent = window.parentWidget()
-            while parent is not None:
-                if parent is main or parent is mainTop:
-                    return True
-                parent = parent.parentWidget()
+            return home is not None and home.window() is mainTop
         except RuntimeError:
-            pass  # A Qt object was already deleted
-        return False
+            return False  # A Qt object was already deleted
 
     def _syncFloatingWindows(self) -> None:
         """Make the module's bindings live in its floating windows too.
