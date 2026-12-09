@@ -154,6 +154,7 @@ class ImProcessMainController(MainController):
             self.__logger.exception("Could not set up workflow export/run")
         self._resultProcessorControllers = {}
         self._consoleController = None
+        self._sorterController = None
         # Runtime panels that publish their own results (multi-action producers
         # like Multicolor) expose sigResultProduced; we forward it to the comm
         # channel once. Tracks which panels have had that bridge connected.
@@ -754,6 +755,18 @@ class ImProcessMainController(MainController):
             except Exception:
                 current = None
             self._consoleController.seed(current)
+            return
+        if processor_id == "sorter":
+            if self._sorterController is None or self._sorterController._widget is not widget:
+                from .SorterController import SorterController
+
+                reconWidget = getattr(self.__mainView, 'reconstructionWidget', None)
+                self._sorterController = self.__factory.createController(
+                    SorterController,
+                    widget,
+                    reconstructionController=self.mainViewController.reconstructionController,
+                    keyScope=[reconWidget],
+                )
             return
         if processor_id == "metadata":
             if self.mainViewController.metadataController is None:

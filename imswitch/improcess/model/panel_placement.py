@@ -58,6 +58,7 @@ PANELS = {
     'Projection': ('tools', SizeClass.FORM, 6),
     'FRC': ('tools', SizeClass.FORM, 7),
     'SMLM render': ('tools', SizeClass.FORM, 8),
+    'Sorter': ('tools', SizeClass.FORM, 9),
     'Results': ('tables', SizeClass.WIDE, 0),
     'Graph': ('tables', SizeClass.WIDE, 1),
     'Profile': ('tables', SizeClass.WIDE, 2),
