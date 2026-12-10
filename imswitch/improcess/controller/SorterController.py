@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from qtpy import QtWidgets
 
+from imswitch.improcess.model.result_groups import CATEGORY_METADATA_KEY
 from imswitch.improcess.model.sorter import (
     MODE_RESULTS,
     MODE_STACK,
@@ -24,9 +25,6 @@ from imswitch.improcess.model.sorter import (
 )
 
 from .basecontrollers import ImProcessWidgetController
-
-#: Metadata key a labelled result records its category under.
-CATEGORY_METADATA_KEY = "sort_category"
 
 
 def _confirmRemoval(parent, count: int, total: int) -> bool:
@@ -226,6 +224,11 @@ class SorterController(ImProcessWidgetController):
         if plan.remove and not self._confirm(self._widget, len(plan.remove), session.count):
             return None
         starred = self._starFavorites([self._items[index][1] for index in plan.favorite])
+        for index in plan.favorite:
+            # Not in the name, but recorded, so the list can group by it.
+            metadata = getattr(self._items[index][1], "metadata", None)
+            if isinstance(metadata, dict):
+                metadata[CATEGORY_METADATA_KEY] = session.categories[-1]
         for index, category in plan.label.items():
             name, result = self._items[index]
             metadata = getattr(result, "metadata", None)
