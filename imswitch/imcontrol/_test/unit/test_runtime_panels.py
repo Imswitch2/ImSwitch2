@@ -1127,8 +1127,21 @@ def test_slm_hardware_status_reconnect_updates_panel(imcontrolApp, monkeypatch, 
 
     assert session.upload_current_frame()
     assert dll.writes == 1
+
+    # SLMCore reports upload errors through a modal QMessageBox. Record the
+    # dialog instead of waiting for an operator in the headless test runner.
+    from qtpy import QtWidgets
+    errors = []
+
+    def capture_error(parent, title, message):
+        errors.append((title, message))
+        return QtWidgets.QMessageBox.Ok
+
+    monkeypatch.setattr(QtWidgets.QMessageBox, 'critical', capture_error)
     dll.fail_slot = True
     assert not session.upload_current_frame()
+    assert any(title == 'SLM frame upload failed' and 'Change_DispSlot failed' in message
+               for title, message in errors)
     qtbot.waitUntil(lambda: not panel.connection_state)
     assert not manager.connected and not session.host_services.can_upload_frame
     assert manager.connectionFailureKind.value == 'connection_error'
