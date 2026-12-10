@@ -478,3 +478,183 @@ class TestScanFormatters:
 
 if __name__ == '__main__':
     pytest.main([__file__, '-v'])
+
+
+
+
+def _make_granular_scan_controller():
+    controller = ConcreteScanController()
+    controller.setupModeGroupedScan = True
+    controller._setupInfo = Mock()
+    controller._setupInfo.scan = Mock(scanWidgetType='ScanWidgetAdvanced')
+    controller._widget = Mock()
+    controller._widget.repeatEnabled = Mock(return_value=True)
+    controller._widget.isScanMode = Mock(return_value=True)
+    controller._widget.isContLaserMode = Mock(return_value=False)
+    controller._widget.progressEnabled = Mock(return_value=False)
+    controller._logger = Mock()
+    controller._commChannel = Mock()
+    controller.positioners = {'X': Mock(), 'Y': Mock(), 'Z': Mock()}
+    controller.TTLDevices = {'Laser1': Mock(), 'Laser2': Mock()}
+    controller.isRunning = False
+    controller._analogParameterDict = {
+        'target_device': ['X', 'Y'],
+        'axis_length': [100, 100],
+        'axis_step_size': [1.0, 1.0],
+        'axis_centerpos': [0.0, 0.0],
+        'axis_startpos': [-50.0, -50.0],
+        'scan_dim_target_device': ['X', 'Y'],
+        'sequence_time': 0.1,
+    }
+    controller._digitalParameterDict = {
+        'target_device': ['Laser1'],
+        'TTL_start': [0.01],
+        'TTL_end': [0.09],
+        'sequence_time': 0.1,
+    }
+    controller._positionersScan = ['X', 'Y']
+    controller.getParameters = Mock()
+    controller.setParameters = Mock()
+    controller.updateScanStageAttrs = Mock()
+    controller.updateScanTTLAttrs = Mock()
+    controller.signalDict = None
+    controller.scanInfoDict = None
+    return controller
+
+
+def test_grouped_scan_geometry_apply_preserves_timing_and_mode():
+    controller = _make_granular_scan_controller()
+    saved = controller.getComponentState()
+    saved['analogParameterDict']['axis_step_size'] = [0.5, 2.0]
+    saved['analogParameterDict']['sequence_time'] = 0.2
+    saved['digitalParameterDict']['sequence_time'] = 0.2
+    saved['mode']['repeatEnabled'] = False
+    projected = controller.selectSetupModeStateItems(saved, selectedItems=['scan/geometry'])
+    warnings = controller.applySetupModeState(projected,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY, selectedItems=['scan/geometry'])
+    assert warnings == []
+    assert controller._analogParameterDict['axis_step_size'] == [0.5, 2.0]
+    assert controller._analogParameterDict['sequence_time'] == 0.1
+    assert controller._digitalParameterDict['sequence_time'] == 0.1
+    controller._widget.setRepeatEnabled.assert_called_once_with(True)
+    controller.setParameters.assert_called_once()
+
+
+def test_grouped_scan_update_merges_only_selected_group():
+    controller = _make_granular_scan_controller()
+    ids = ['scan/geometry', 'scan/pulses', 'scan/mode']
+    old = controller.selectSetupModeStateItems(controller.getComponentState(), selectedItems=ids)
+    controller._analogParameterDict['axis_step_size'] = [0.25, 99.0]
+    controller._analogParameterDict['sequence_time'] = 0.2
+    controller._digitalParameterDict['sequence_time'] = 0.2
+    candidate = controller.selectSetupModeStateItems(controller.getComponentState(), selectedItems=ids)
+    diff = controller.describeSetupModeUpdate(old, candidate)
+    assert {s['id'] for s in diff['sections'] if s['changed']} == {'scan/geometry', 'scan/pulses'}
+    merged = controller.mergeSetupModeState(old, candidate, selectedParts=['scan/pulses'])
+    assert merged['analogParameterDict']['axis_step_size'] == [1.0, 1.0]
+    assert merged['analogParameterDict']['sequence_time'] == 0.2
+    assert merged['digitalParameterDict']['sequence_time'] == 0.2
+
+
+def test_scan_capture_choice_and_group_permissions():
+    controller = _make_granular_scan_controller()
+    state = controller.getComponentState()
+    assert [s.id for s in controller.getSetupModeStateItems()] == ['scan/geometry', 'scan/pulses', 'scan/mode']
+    result, warnings = controller.prepareScopedSetupModeState(state,
+        captureOptions={'kind': 'snapshot_groups', 'all': False, 'items': ['scan/pulses']})
+    assert not warnings
+    assert controller.getSetupModeExplicitItemScope(result) == ['scan/pulses']
+    assert 'positionersScan' not in result
+    with pytest.raises(ValueError, match='permissions'):
+        controller.prepareScopedSetupModeState(state,
+            captureOptions={'kind': 'snapshot_groups', 'all': False, 'items': ['scan/pulses']},
+            selectedItems=['scan/geometry'])
+    whole, _ = controller.prepareScopedSetupModeState(state, captureOptions={'kind': 'snapshot_groups', 'all': True})
+    assert whole == state
+    assert controller.getSetupModeExplicitItemScope(whole) is None
+
+
+def test_retired_granular_scan_control_is_not_applied():
+    controller = _make_granular_scan_controller()
+    warnings = controller.applySetupModeState(controller.getComponentState(),
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY,
+        selectedItems=['axis/X/axis_step_size'])
+    assert warnings and 'recreate' in warnings[0]
+    controller.setParameters.assert_not_called()
+
+
+@pytest.mark.parametrize('busy_attr,busy_value', [
+    ('isRunning', True), ('_scanRunToken', object()),
+    ('_repeatPending', True), ('awaitingPipeline', True),
+])
+@pytest.mark.parametrize('grouped', [False, True])
+def test_active_acquisition_refuses_restore_without_touching_scan(busy_attr, busy_value, grouped):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _make_granular_scan_controller()
+    full = controller.getComponentState()
+    full['analogParameterDict']['axis_step_size'] = [0.5, 0.5]
+    selected = ['scan/geometry'] if grouped else None
+    saved = controller.selectSetupModeStateItems(full, selectedItems=selected) if grouped else full
+    setattr(controller, busy_attr, busy_value)
+    controller.getParameters.reset_mock()
+    warnings = controller.applySetupModeState(saved,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY, selectedItems=selected)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    assert 'not changed' in warnings[0]
+    controller.getParameters.assert_not_called()
+    controller.setParameters.assert_not_called()
+    assert controller._analogParameterDict['axis_step_size'] == [1., 1.]
+    # A previous Stop flag is latched, not a live ownership marker.
+    setattr(controller, busy_attr, None if busy_attr == '_scanRunToken' else False)
+    controller._scanStopRequested = True
+    assert controller.applySetupModeState(saved,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY, selectedItems=selected) == []
+    assert controller._analogParameterDict['axis_step_size'] == [.5, .5]
+
+
+def test_scan_refusals_are_typed_but_shared_attribute_failure_is_warning_only():
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _make_granular_scan_controller()
+    state = controller.getComponentState()
+    saved = controller.selectSetupModeStateItems(state, selectedItems=['scan/geometry'])
+    apply_mode = ComponentStateApplyMode.SETUP_MODE_APPLY
+    # Direct all-state load of sparse state, including Setup Mode core's path.
+    warnings = controller.applyComponentState(saved, applyMode=apply_mode)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    warnings = controller.applySetupModeState(saved, applyMode=apply_mode,
+        selectedItems=['axis/X/axis_length'])
+    assert isinstance(warnings[0], ComponentStateRefusal) and 'recreate' in warnings[0]
+    warnings = controller.applyComponentState({**state, 'requiredFeatures': {'extra': 'extra feature'}},
+                                               applyMode=apply_mode)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    state['analogParameterDict']['target_device'][0] = 'missing'
+    warnings = controller.applyComponentState(state, applyMode=apply_mode)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    controller.setParameters.assert_not_called()
+    controller.updateScanStageAttrs.side_effect = RuntimeError('shared attr')
+    state = controller.getComponentState()
+    warnings = controller.applyComponentState(state, applyMode=apply_mode)
+    assert warnings and not any(isinstance(w, ComponentStateRefusal) for w in warnings)
+    controller.setParameters.assert_called_once()
+    controller.setParameters.side_effect = ValueError('bad parameters')
+    warnings = controller.applyComponentState(state, applyMode=apply_mode)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+
+
+def test_grouped_metadata_refusal_preserves_parameters_and_whole_capture():
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller = _make_granular_scan_controller()
+    state = controller.getComponentState()
+    selected = ['scan/geometry']
+    grouped = controller.selectSetupModeStateItems(state, selectedItems=selected)
+    state['requiredFeatures'] = {'extra': 'an extra feature'}
+    whole, warnings = controller.prepareScopedSetupModeState(state,
+        captureOptions={'kind': 'snapshot_groups', 'all': True})
+    assert not warnings and whole == state
+    with pytest.raises(ValueError, match='All settings'):
+        controller.prepareScopedSetupModeState(state, selectedItems=selected)
+    grouped['requiredFeatures'] = state['requiredFeatures']
+    warnings = controller.applySetupModeState(grouped,
+        applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY, selectedItems=selected)
+    assert isinstance(warnings[0], ComponentStateRefusal)
+    controller.setParameters.assert_not_called()

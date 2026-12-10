@@ -15,7 +15,7 @@ from imswitch.imcontrol.model.interfaces.elliptecbus import (
     _SharedElliptecBus,
     isElliptecCommunicationError,
 )
-from .RotatorManager import RotatorManager
+from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
 class _ElliptecRotatorLifecycle:
@@ -99,6 +99,8 @@ class ElliptecRotatorManager(RotatorManager):
           and moves nothing). ``true`` runs a reported mock that moves
           virtually.
     """
+
+    capabilities = RotatorCapabilities(positionReadback=True)
 
     def __init__(self, rotatorInfo, name: str, *args, **kwargs):
         super().__init__(rotatorInfo, name, *args, **kwargs)

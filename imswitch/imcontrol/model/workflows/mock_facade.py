@@ -312,6 +312,12 @@ class _MockRotator:
     def position(self) -> float:
         return self._pos
 
+    def move_to_position(self, position_id: str) -> None:
+        if position_id not in ('h', 'v'):
+            raise KeyError(position_id)
+        self._r.record(f"{self._label}.move_to_position", (position_id,))
+        self._pos = getattr(self._presets, position_id + '_deg')
+
     def move_to_h(self) -> None:
         self._r.record(f"{self._label}.move_to_h")
         self._pos = self._presets.h_deg

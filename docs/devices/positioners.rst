@@ -566,9 +566,9 @@ Not supported.
 
 * ``rs232sManager[<rs232device>]`` - used to create or reuse the shared
   Leica DMI hardware interface.
-* ``imswitch.imcontrol.model.interfaces.LeicaDMIHardware_private`` - private
-  hardware implementation loaded by ``createLeicaDMIHardware``.  If the
-  private implementation, RS-232 channel or Z conversion is unavailable, the
+* ``imswitch.imcontrol.model.interfaces.LeicaDMICommands_private`` - private
+  command definitions loaded by ``createLeicaDMIHardware``.  If the
+  private command file, RS-232 channel or Z conversion is unavailable, the
   manager remains unavailable and reports ``connectionError``.
 
 **Vendor library**

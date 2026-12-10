@@ -21,10 +21,9 @@ How rotators are configured
 ===========================
 
 Rotators live under the top-level ``"rotators"`` dict in your setup
-JSON.  Each entry uses the generic ``DeviceInfo`` shape
-(``imswitch.imcontrol.model.SetupInfo``), but
-the only fields actually consumed by rotator managers are
-``managerName`` and ``managerProperties``.  ``analogChannel`` and
+JSON. Each entry uses ``RotatorInfo`` (a subtype of ``DeviceInfo``).
+The vendor-specific fields are ``managerName`` and ``managerProperties``.
+Optional named positions and tolerance are shared by all rotators.  ``analogChannel`` and
 ``digitalLine`` are present in the dataclass but ignored — leave them
 out (or ``null``) for rotators.
 
@@ -36,6 +35,88 @@ out (or ``null``) for rotators.
             "managerProperties": { "...": "..." }
         }
     }
+
+
+Named positions
+===============
+
+Optional ``namedPositions`` maps stable IDs to labels and angles in native
+hardware degrees. ``positionToleranceDeg`` defaults to 0.1. Angles must be
+finite, labels unique and tolerance intervals non-overlapping. Example only
+(not measured calibration):
+
+.. code-block:: json
+
+    "positionToleranceDeg": 0.1,
+    "namedPositions": {
+        "h": {"label": "Horizontal", "angleDeg": 12.5},
+        "v": {"label": "Vertical", "angleDeg": 102.5}
+    }
+
+Use the Rotator header menu to save a fresh physical angle, update, rename
+or delete the selected position. Buttons distinguish the last selected ID
+from the position actually reached. Right-click a button to select it without
+movement. Edits are stored in the active setup file without restarting.
+Mock readback cannot be used to calibrate or verify physical positions.
+Set Zero may change the angular reference; the GUI warns before proceeding,
+and saved angles are not automatically modified.
+
+The widget starts in Focused View when at least one named position is
+configured. Focused View shows the device name and normal-height named-position
+buttons that wrap as the dock narrows. The measured angle and refresh icon
+(fresh read only) are shown in Full View, in a fixed two-line arrangement.
+Devices without positions retain their readback, manual controls and calibration
+menu in either view. Full View exposes manual controls for all devices, with step and
+target angle spin boxes and capability-dependent advanced controls. If no
+named positions exist, Focused View is unavailable and attempting to enter
+it displays an explanatory warning. Switching views never moves hardware
+or changes entry values. Stop remains accessible during continuous rotation.
+
+Legacy ``managerProperties.workflowPresets`` (or ``workflow_presets``) with
+``h_deg``/``v_deg`` or ``h``/``v`` entries remain workflow-only and never
+create named-position buttons. If an explicit named ID ``h`` or ``v`` exists,
+the corresponding workflow alias uses that calibration; otherwise it uses
+configured legacy angles (including legacy defaults for missing entries).
+Without legacy settings, old 0/90-degree defaults apply only when the named
+map is absent; explicit maps missing an alias fail. Generic named-ID moves
+never fall back to legacy angles.
+Workflow overrides remain independent. The facade also provides
+``move_to_position(position_id)``; scripts can use
+``getRotatorNamedPositions``, ``getCurrentRotatorNamedPosition`` and
+``setRotatorNamedPosition``. Named moves require real hardware and readback.
+
+
+Setup Modes
+===========
+
+Use Customize in the Setup Mode Manager to select each rotator's Position,
+Step and (where supported) Speed independently. Step and Speed restore manual
+entry values only. Position is a single control with two binding types:
+
+* **Follow preset** stores a stable named-position ID and resolves its latest
+  calibrated angle when applied. Renaming or recalibrating that ID does not
+  require editing the setup mode.
+* **Fixed angle** stores an absolute angle in the rotator's native coordinate
+  system, independent of named-position calibration. Rotators without named
+  positions can use this binding too.
+
+Capture current uses physical readback: a unique named match defaults to
+Follow preset, otherwise the measured angle is stored as Fixed. Updating a
+saved Follow binding preserves its ID; updating a Fixed binding captures the
+current measured angle. If the measurement is unavailable, an existing binding
+is retained with a warning. Editing a saved binding does not move hardware.
+
+Only explicit Setup Mode application moves rotators; startup restoration and
+legacy step/speed-only modes remain passive. Position moves are verified using
+``positionToleranceDeg``. Missing named positions, unavailable devices or
+unverified movement produce warnings without substituting another target or
+blocking later components. The normal Setup Mode warning suppression affects
+presentation only. Smart microscopy still treats hardware-critical warnings as
+failures and rechecks physical state before skipping a repeated position mode.
+
+Rotators are applied in the beam-path priority band, before excitation settings.
+Existing illumination may remain active during rotation: this ordering is not
+an optical interlock. Use appropriate physical operating conditions.
 
 
 StandaRotatorManager

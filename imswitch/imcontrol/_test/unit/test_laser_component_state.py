@@ -39,6 +39,7 @@ def mock_laser_manager():
     laser_488.valueUnits = "mW"
     laser_488.valueRangeMin = 0
     laser_488.valueRangeMax = 200
+    laser_488.usesCalibrationLookup = Mock(return_value=False)
     laser_488.valueDecimals = 1
     laser_488.valueRangeStep = 1.0
     laser_488.wavelength = 488
@@ -58,6 +59,7 @@ def mock_laser_manager():
     laser_uv.valueUnits = ""
     laser_uv.valueRangeMin = 0
     laser_uv.valueRangeMax = 1
+    laser_uv.usesCalibrationLookup = Mock(return_value=False)
     laser_uv.valueDecimals = 0
     laser_uv.valueRangeStep = None
     laser_uv.wavelength = 365
@@ -71,8 +73,9 @@ def mock_laser_manager():
     laser_uv._laserInfo.managerProperties = {}
     
     # Make manager iterable
-    manager.__iter__ = Mock(return_value=iter([('488nm', laser_488), ('UV', laser_uv)]))
-    manager.__getitem__ = Mock(side_effect=lambda name: laser_488 if name == '488nm' else laser_uv)
+    lasers = {'488nm': laser_488, 'UV': laser_uv}
+    manager.__iter__ = Mock(side_effect=lambda: iter(lasers.items()))
+    manager.__getitem__ = Mock(side_effect=lasers.__getitem__)
     
     return manager
 
@@ -87,6 +90,7 @@ def mock_widget():
     widget.getValue = Mock(side_effect=lambda name: 50.0 if name == '488nm' else 0)
     widget.setValue = Mock()
     widget.setLaserActive = Mock()
+    widget.setModulationEnabled = Mock()
     widget.setModulationFrequency = Mock()
     widget.setModulationDutyCycle = Mock()
     widget.addLaser = Mock()
@@ -95,6 +99,8 @@ def mock_widget():
     
     # Mock laser modules with modulation controls
     module_488 = Mock()
+    module_488.supportsModulation = True
+    module_488.isModulationEnabled = Mock(return_value=True)
     module_488.getFrequency = Mock(return_value=2000)
     module_488.getDutyCycle = Mock(return_value=50)
     widget.laserModules = {'488nm': module_488, 'UV': None}
@@ -152,7 +158,7 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     controller._logger = Mock()
     controller._livePowerValues = {}
     controller._scanPowerValues = {}
-    controller._powerMode = LaserPowerMode.SEPARATED
+    controller._powerMode = LaserPowerMode.COUPLED
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._scanLaserState = {}
     controller._selectedPresetByContext = {
@@ -180,7 +186,46 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     controller._onOff = lambda value: LaserController._onOff(controller, value)
     controller._asFloat = lambda value: LaserController._asFloat(controller, value)
     controller._isMilliwattUnit = lambda units: LaserController._isMilliwattUnit(controller, units)
-    controller._isSeparatedPowerMode = lambda: True
+    controller._laserModuleSupportsModulation = lambda module: LaserController._laserModuleSupportsModulation(
+        controller, module
+    )
+    controller._laserModuleModulationEnabled = lambda module: LaserController._laserModuleModulationEnabled(
+        controller, module
+    )
+    controller._normalizeSetupModeState = lambda state, warnAmbiguous=True: LaserController._normalizeSetupModeState(
+        controller, state, warnAmbiguous=warnAmbiguous
+    )
+    controller._setupModeApplyPlan = lambda state: LaserController._setupModeApplyPlan(
+        controller, state
+    )
+    # Keep the real binding resolver and validation in these hardware-mocked
+    # tests. A Mock for any of these helpers masks the setup-mode contract.
+    for helper in ('_selectedSetupModePowerEntries', '_normalizeSetupModePowers',
+                   '_setupModePresetPowers', '_validateSetupModeDevicePower',
+                   '_captureSavedLaserPower', '_resolveSavedLaserPower'):
+        setattr(controller, helper, getattr(LaserController, helper).__get__(controller))
+    for helper in ('_canonicalPowerBinding', '_normalizeSetupModePower', '_legacyPowerBindingView',
+                   '_savedPowerEntry', '_serializePresetPowers'):
+        setattr(controller, helper, getattr(LaserController, helper))
+    controller._resolveSetupModePowerBinding = lambda binding, **kw: LaserController._resolveSetupModePowerBinding(
+        controller, binding, **kw
+    )
+    controller._applySetupModeLiveSection = lambda section, powers, **kw: LaserController._applySetupModeLiveSection(
+        controller, section, powers, **kw
+    )
+    controller._applySetupModeScanPowers = lambda powers: LaserController._applySetupModeScanPowers(
+        controller, powers
+    )
+    controller._applySetupModeStateV2 = lambda state: LaserController._applySetupModeStateV2(
+        controller, state
+    )
+    controller._setSetupModePresetSelection = lambda context, binding: LaserController._setSetupModePresetSelection(
+        controller, context, binding
+    )
+    controller._setupModeHazardState = lambda state: LaserController._setupModeHazardState(
+        controller, state
+    )
+    controller._isSeparatedPowerMode = lambda: False
     controller._presetContext = lambda name: LaserController._presetContext(controller, name)
     controller._presetDefinition = lambda name: LaserController._presetDefinition(controller, name)
     controller._normalizePresetPowers = lambda raw: LaserController._normalizePresetPowers(controller, raw)
@@ -194,6 +239,12 @@ def laser_controller(mock_setupinfo, mock_commchannel, mock_master, mock_widget)
     # Mock action methods
     controller.setLaserValue = Mock()
     controller.setLaserActive = Mock()
+    # These sequencing tests mock the accepted action, not the command-result
+    # capture or cached-state verification (covered by setup_mode_v2 tests).
+    controller._restoreSetupModeLaserActive = lambda name, active: controller.setLaserActive(name, active)
+    controller._restoreSetupModeLaserPower = lambda name, value: controller.setLaserValue(
+        name, controller._validateSetupModeDevicePower(name, value))
+    controller.toggleModulation = Mock()
     controller.frequencyChanged = Mock()
     controller.dutyCycleChanged = Mock()
     
@@ -235,8 +286,20 @@ def test_get_component_state(laser_controller, mock_widget):
     
     # Check modulation
     assert '488nm' in state['modulation']
+    assert state['modulation']['488nm']['enabled'] is True
     assert state['modulation']['488nm']['frequency'] == 2000
     assert state['modulation']['488nm']['dutyCycle'] == 50
+
+
+def test_get_component_state_skips_missing_modulation_controls(
+    laser_controller, mock_widget
+):
+    """Manager metadata must not make absent modulation widgets snapshot."""
+    mock_widget.laserModules['488nm'] = SimpleNamespace(supportsModulation=False)
+
+    state = laser_controller.getComponentState()
+
+    assert '488nm' not in state['modulation']
 
 
 def test_set_laser_value_zero_forces_non_binary_laser_off():
@@ -304,33 +367,40 @@ def test_set_laser_value_nonzero_does_not_force_laser_off():
     widget.setLaserActive.assert_not_called()
 
 
-def test_toggle_laser_keeps_ui_off_when_manager_rejects_enable():
+@pytest.mark.parametrize('previous, requested', [(False, True), (True, False)])
+def test_toggle_laser_keeps_last_accepted_state_when_manager_rejects_command(previous, requested):
     laser = Mock()
     laser.setEnabled = Mock(return_value=False)
 
     widget = Mock()
-    widget.setLaserActive = Mock()
-
     controller = LaserController.__new__(LaserController)
     controller._master = Mock(lasersManager=_SingleLaserManager(laser))
     controller._widget = widget
+    controller._logger = Mock()
     controller._commChannel = SimpleNamespace(sharedAttrs={})
     controller.settingAttr = False
     controller.is_scanning = False
     controller._powerMode = LaserPowerMode.COUPLED
     controller._currentPowerContext = LaserPowerContext.LIVE
     controller._resumableLiveEnabledSnapshot = None
+    controller.setSharedAttr('488nm', 'Enabled', previous)
 
-    LaserController.toggleLaser(controller, '488nm', True)
+    LaserController.toggleLaser(controller, '488nm', requested)
 
-    laser.setEnabled.assert_called_once_with(True)
-    widget.setLaserActive.assert_called_once_with(
-        '488nm', False, emitSignal=False
-    )
-    assert (
-        controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')]
-        is False
-    )
+    laser.setEnabled.assert_called_once_with(requested)
+    widget.setLaserActive.assert_called_once_with('488nm', previous, emitSignal=False)
+    widget.setLaserEnableUnverified.assert_called_once_with('488nm', True)
+    assert controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')] is previous
+    assert '488nm' in controller._laserEnableUnverified
+
+    # Retrying the same last accepted state still reaches the manager, even
+    # though the widget would otherwise not emit a changed-value signal.
+    laser.setEnabled.return_value = True
+    controller.setLaserActive('488nm', previous)
+    assert laser.setEnabled.call_args_list == [call(requested), call(previous)]
+    assert controller._commChannel.sharedAttrs[('Laser', '488nm', 'Enabled')] is previous
+    assert '488nm' not in controller._laserEnableUnverified
+    widget.setLaserEnableUnverified.assert_called_with('488nm', False)
 
 
 def test_apply_component_state_startup_restore_no_enable(laser_controller, mock_widget):
@@ -371,13 +441,116 @@ def test_apply_component_state_setup_mode_does_enable(laser_controller, mock_wid
     
     warnings = laser_controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
     
-    # Should set both power value and enable state
+    # Setup-mode restore goes dark first, then re-enables only the saved ON laser.
     laser_controller.setLaserValue.assert_called()
-    assert laser_controller.setLaserActive.call_count == 2
-    laser_controller.setLaserActive.assert_any_call('488nm', True)
-    laser_controller.setLaserActive.assert_any_call('UV', False)
+    assert laser_controller.setLaserActive.call_args_list == [
+        call('488nm', False),
+        call('488nm', True),
+        call('UV', False),
+    ]
     
     # No warnings expected for valid state
+    assert warnings == []
+
+
+def test_apply_component_state_off_target_disables_before_power_write(laser_controller):
+    events = []
+    laser_controller.setLaserActive.side_effect = (
+        lambda name, enabled: events.append(('active', name, enabled))
+    )
+    laser_controller.setLaserValue.side_effect = (
+        lambda name, value: events.append(('value', name, value))
+    )
+    state = {
+        'lasers': {
+            '488nm': {
+                'enabled': False, 'value': 150.0, 'isBinary': False, 'valueUnits': 'mW'
+            }
+        },
+        'modulation': {},
+    }
+
+    warnings = laser_controller.applyComponentState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY
+    )
+
+    assert events[:2] == [
+        ('active', '488nm', False),
+        ('value', '488nm', 150.0),
+    ]
+    assert warnings == []
+
+
+def test_apply_component_state_skips_power_if_disable_fails(laser_controller):
+    laser_controller.setLaserActive.side_effect = RuntimeError('cannot disable')
+    state = {
+        'lasers': {
+            '488nm': {
+                'enabled': False, 'value': 150.0, 'isBinary': False, 'valueUnits': 'mW'
+            }
+        },
+        'modulation': {},
+    }
+
+    warnings = laser_controller.applyComponentState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY
+    )
+
+    laser_controller.setLaserValue.assert_not_called()
+    assert any('disable' in warning.lower() for warning in warnings)
+
+
+def test_apply_component_state_on_target_enables_after_power_write(laser_controller):
+    events = []
+    laser_controller.setLaserActive.side_effect = (
+        lambda name, enabled: events.append(('active', name, enabled))
+    )
+    laser_controller.setLaserValue.side_effect = (
+        lambda name, value: events.append(('value', name, value))
+    )
+    state = {
+        'lasers': {
+            '488nm': {
+                'enabled': True, 'value': 75.0, 'isBinary': False, 'valueUnits': 'mW'
+            }
+        },
+        'modulation': {},
+    }
+
+    warnings = laser_controller.applyComponentState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY
+    )
+
+    assert events == [
+        ('active', '488nm', False),
+        ('value', '488nm', 75.0),
+        ('active', '488nm', True),
+    ]
+    assert warnings == []
+
+
+def test_apply_component_state_restores_modulation_enabled(laser_controller, mock_widget):
+    state = {
+        'lasers': {
+            '488nm': {
+                'enabled': False, 'value': 20.0, 'isBinary': False, 'valueUnits': 'mW'
+            }
+        },
+        'modulation': {
+            '488nm': {'enabled': True, 'frequency': 3000, 'dutyCycle': 60}
+        },
+    }
+
+    warnings = laser_controller.applyComponentState(
+        state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY
+    )
+
+    laser_controller.frequencyChanged.assert_called_once_with('488nm', 3000)
+    laser_controller.dutyCycleChanged.assert_called_once_with('488nm', 60)
+    laser_controller.toggleModulation.assert_called_once_with('488nm', True)
+    mock_widget.setModulationEnabled.assert_called_once_with(
+        '488nm', True, emitSignal=False
+    )
     assert warnings == []
 
 
@@ -424,6 +597,8 @@ def test_apply_preset_skips_unavailable_and_binary_lasers(mock_laser_manager, mo
     controller._widget = mock_widget
     controller._logger = Mock()
     controller.setLaserPowerSetting = Mock()
+    controller._savedPowerEntry = LaserController._savedPowerEntry
+    controller._resolveSavedLaserPower = LaserController._resolveSavedLaserPower.__get__(controller)
 
     preset = {
         '488nm': SimpleNamespace(value=12.5),
@@ -468,6 +643,7 @@ def test_describe_component_state(laser_controller):
         },
         'laserOrder': ['488nm', 'UV'],
         'currentPreset': 'Default',
+        'scanPowers': {'488nm': 0.0},
         'modulation': {}
     }
     
@@ -479,12 +655,14 @@ def test_describe_component_state(laser_controller):
     # Should include preset line
     assert any('preset: Default' in line for line in summary)
     
-    # Should include states header
-    assert any('states:' in line for line in summary)
-    
+    # Should distinguish Live and Scan state.
+    assert any('Live:' in line for line in summary)
+    assert any('Scan:' in line for line in summary)
+
     # Should include laser states
     assert any('488nm' in line and 'ON' in line and '100' in line and 'mW' in line for line in summary)
     assert any('UV' in line and 'OFF' in line for line in summary)
+    assert any('488nm' in line and '0' in line and '(override)' in line for line in summary)
 
 
 def test_get_component_state_hazards_high_power(laser_controller):

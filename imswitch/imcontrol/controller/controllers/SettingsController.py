@@ -1,4 +1,5 @@
 import contextlib
+import copy
 from dataclasses import dataclass
 from typing import Any, List, Mapping, Tuple, Dict
 
@@ -9,7 +10,15 @@ from imswitch.imcommon.model import APIExport, RestoreWarning, initLogger
 from imswitch.imcontrol.model import configfiletools, getWidgetStatePersistence
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import DetectorListParameter
 from imswitch.imcontrol.model.managers import LeasePurpose
+from imswitch.imcontrol.model.devices.status import device_usable
 from imswitch.imcontrol.view import guitools as guitools
+from ..setup_mode_bindings import (
+    BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
+    resolveBinding, unavailableBindingSpec,
+    legacyBinding, legacyBindingView, editBinding, comparisonValues,
+)
+from ..setup_mode_apply_refusal import ComponentStateRefusal
+
 from ..display_transform import (
     DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
 )
@@ -17,6 +26,7 @@ from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,
     SetupModeApplyPriority,
+    SetupModeStateItemSpec,
     StatefulComponentMixin,
 )
 
@@ -1224,6 +1234,337 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         
         return state
     
+    # A Setup Mode owns one semantic ROI item per camera. Unlike startup state,
+    # it never treats the displayed frame-mode label as a separate command.
+    _ROI_GEOMETRY_KEYS = ('x0', 'y0', 'width', 'height')
+
+    @classmethod
+    def _roiCoordinates(cls, detectorState):
+        coordinates = [detectorState.get(key) for key in cls._ROI_GEOMETRY_KEYS]
+        return ([int(value) for value in coordinates]
+                if all(value is not None for value in coordinates) else None)
+
+    def _roiPresetNames(self):
+        return ['Full chip', *sorted(str(name) for name in self._setupInfo.rois)]
+
+    def _roiBindingForCapture(self, detectorName, captured, previous=None, options=None):
+        coords = self._roiCoordinates(captured)
+        prior = (previous or {}).get('roi_source')
+        if prior is not None:
+            prior = self._canonicalROI(prior)
+        kind = (options or {}).get('kind', prior['kind'] if prior else 'fixed')
+        if coords is None and kind != 'follow':
+            if options and prior is not None and prior['kind'] == 'follow':
+                raise ValueError(f'Current ROI for {detectorName} is unavailable')
+            return None
+        detector = self._master.detectorsManager[detectorName]
+        return captureBinding(coords, self._roiSpec(detector, captured.get('binning')),
+                              previousBinding=prior, **(options or {}))
+
+    @staticmethod
+    def _canonicalROI(source):
+        return legacyBinding(source, valueKey='coordinates', referenceKey='preset')
+
+    def _roiSpec(self, detector, binning=None):
+        def reference(name):
+            if name == 'Full chip':
+                return [0, 0, *detector.fullShape]
+            definition = self._setupInfo.rois.get(name)
+            if definition is None:
+                raise ReferenceUnavailable(f'ROI preset "{name}" is unavailable')
+            factor = int(binning if binning is not None else detector.binning)
+            return [int(4 * np.ceil(factor * value / 4)) for value in
+                    (definition.x, definition.y, definition.w, definition.h)]
+
+        def normalize(roi):
+            if (not isinstance(roi, (list, tuple)) or len(roi) != 4 or
+                    any(isinstance(v, bool) or not isinstance(v, (int, float, np.integer))
+                        or not np.isfinite(v) or int(v) != v for v in roi)):
+                raise ValueError('ROI requires four finite integer coordinates')
+            x, y, width, height = [int(value) for value in roi]
+            fullWidth, fullHeight = map(int, detector.fullShape)
+            if x < 0 or y < 0 or width <= 0 or height <= 0 or \
+                    x + width > fullWidth or y + height > fullHeight:
+                raise ValueError(f'ROI ({x}, {y}, {width}, {height}) is outside '
+                                 f'{detector.name} sensor ({fullWidth} x {fullHeight})')
+            return [x, y, width, height]
+        return BindingSpec(reference, normalize)
+
+    def _resolveROI(self, detector, roiSource, *, binning=None):
+        binding = self._canonicalROI(roiSource)
+        effective = resolveBinding(binding, self._roiSpec(detector, binning))
+        if not effective.available:
+            raise ValueError(effective.reason)
+        mode = (binding['reference'] if binding['kind'] == 'follow' and not effective.warnings
+                else 'Custom')
+        return effective.value, mode, list(effective.warnings)
+
+    def prepareSetupModeState(
+        self, fullState: dict, *, captureOptions=None, previousState=None, _selectedItems=None
+    ) -> dict:
+        """Save a semantic ROI binding; leave startup snapshots unchanged."""
+        state = copy.deepcopy(fullState or {})
+        previousDetectors = (previousState or {}).get('detectors') or {}
+        for name, cameraState in (state.get('detectors') or {}).items():
+            if not isinstance(cameraState, dict):
+                continue
+            detector = self._master.detectorsManager[name]
+            source = (self._roiBindingForCapture(
+                name, cameraState, previousDetectors.get(name),
+                (captureOptions or {}).get("bindings", {}).get(f"detector/{name}/roi"),
+            ) if (getattr(detector, 'croppable', False) and
+                  (_selectedItems is None or f'detector/{name}/roi' in _selectedItems)) else None)
+            for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode'):
+                cameraState.pop(key, None)
+            if source is not None:
+                cameraState['roi_source'] = source
+        try:
+            state['currentDetector'] = self._master.detectorsManager.getCurrentDetectorName()
+        except Exception:
+            pass
+        return state
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        state = self.prepareSetupModeState(fullState, captureOptions=captureOptions,
+            previousState=previousState, _selectedItems=selectedItems)
+        if selectedItems is not None:
+            state = self.selectSetupModeStateItems(state, selectedItems=selectedItems)
+        return state, []
+
+    @staticmethod
+    def upgradeSetupModeUpdateScope(scope):
+        """Retire the old stand-alone frame_mode item on explicit Update.
+
+        This is not an automatic on-load migration. The Manager's Update
+        operation rewrites the preset once the group permits the ROI item.
+        """
+        if (scope or {}).get('kind') != 'items':
+            return copy.deepcopy(scope)
+        selected = []
+        for item in scope.get('items') or []:
+            if item.startswith('detector/') and item.endswith('/frame_mode'):
+                item = item[:-len('/frame_mode')] + '/roi'
+            if item not in selected:
+                selected.append(item)
+        return {'kind': 'items', 'items': selected}
+
+    def getSetupModeStateItems(self):
+        detector_choices = [
+            {'label': str(name), 'value': str(name)}
+            for name in self._master.detectorsManager.getAllDeviceNames()
+        ]
+        items = [SetupModeStateItemSpec(
+            id='current_detector', label='Current detector',
+            section='Detector selection',
+            description='Detector selected as the current ImSwitch detector.',
+            editor={'kind': 'enum', 'choices': detector_choices},
+        )]
+        presetChoices = [{'label': name, 'value': name}
+                         for name in self._roiPresetNames()]
+        for detectorName in self._master.detectorsManager.getAllDeviceNames():
+            detector = self._master.detectorsManager[detectorName]
+            if not getattr(detector, 'forAcquisition', False):
+                continue
+            section = str(detectorName)
+            if getattr(detector, 'croppable', False):
+                items.append(SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/roi',
+                    label='ROI', section=section,
+                    description=f'Fixed ROI or Follow preset for "{detectorName}".',
+                    editor={'kind': 'roi', 'binding': True, 'choices': presetChoices,
+                            'fullShape': list(detector.fullShape)},
+                ))
+            items.append(SetupModeStateItemSpec(
+                id=f'detector/{detectorName}/binning',
+                label='Binning', section=section,
+                description=f'Binning of detector "{detectorName}".',
+            ))
+            configOwned = getattr(detector, 'configOwnedParameters', frozenset())
+            for parameterName, parameter in getattr(detector, 'parameters', {}).items():
+                if not getattr(parameter, 'editable', True) or parameterName in configOwned:
+                    continue
+                items.append(SetupModeStateItemSpec(
+                    id=f'detector/{detectorName}/parameter/{parameterName}',
+                    label=str(parameterName), section=section,
+                    description=f'Detector parameter "{parameterName}".',
+                ))
+        return items
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        source = state or {}
+        values = {}
+        if 'currentDetector' in source:
+            values['current_detector'] = source.get('currentDetector')
+        for detectorName, camera in (source.get('detectors') or {}).items():
+            if not isinstance(camera, dict):
+                continue
+            binding = camera.get('roi_source')
+            if isinstance(binding, dict):
+                values[f'detector/{detectorName}/roi'] = legacyBindingView(
+                    self._canonicalROI(binding), valueKey='coordinates', referenceKey='preset')
+            else:
+                # Legacy pre-semantic ROI state: available until Update replaces it.
+                coordinates = self._roiCoordinates(camera)
+                if coordinates is not None:
+                    values[f'detector/{detectorName}/roi'] = {
+                        'kind': 'fixed', 'coordinates': coordinates,
+                    }
+            if 'binning' in camera:
+                values[f'detector/{detectorName}/binning'] = camera['binning']
+            for parameterName, value in (camera.get('parameters') or {}).items():
+                values[f'detector/{detectorName}/parameter/{parameterName}'] = copy.deepcopy(value)
+        return values
+
+    def getSetupModeBindingItems(self, state):
+        items = {}
+        for name, camera in ((state or {}).get('detectors') or {}).items():
+            source = camera.get('roi_source')
+            if source is None:
+                coordinates = self._roiCoordinates(camera)
+                if coordinates is None:
+                    continue
+                source = {'kind': 'fixed', 'value': coordinates}
+            try:
+                detector = self._master.detectorsManager[name]
+                spec = self._roiSpec(detector, camera.get('binning'))
+            except KeyError:
+                spec = unavailableBindingSpec(f'Detector {name} is unavailable')
+            items[f'detector/{name}/roi'] = BindingItem(self._canonicalROI(source), spec)
+        return items
+
+    def getSetupModeObservedItemValues(self, rawState):
+        values = self.getSetupModeStateItemValues(rawState)
+        try:
+            values['current_detector'] = self._master.detectorsManager.getCurrentDetectorName()
+        except Exception:
+            values.pop('current_detector', None)
+        for name, camera in (rawState.get('detectors') or {}).items():
+            key = f'detector/{name}/roi'
+            values.pop(key, None)
+            coords = self._roiCoordinates(camera)
+            if coords is not None:
+                values[key] = coords
+        return values
+
+    def getSetupModeComparisonValues(self, savedState, liveState):
+        return comparisonValues(self.getSetupModeBindingItems(savedState),
+                                self.getSetupModeObservedItemValues(liveState),
+                                self.getSetupModeStateItemValues(savedState))
+
+    def patchSetupModeStateItemValues(self, state: dict, values: dict[str, object]) -> dict:
+        patched = copy.deepcopy(state or {})
+        available = set(self._master.detectorsManager.getAllDeviceNames())
+        for item_id, value in values.items():
+            if item_id == 'current_detector':
+                if value not in available:
+                    raise ValueError(f'Unknown detector "{value}"')
+                patched['currentDetector'] = value
+                continue
+            parsed = self._parseDetectorSetupItem(item_id)
+            if parsed is None or parsed[1] != 'roi':
+                raise ValueError(f'Direct editing is not supported for "{item_id}"')
+            name, _, _ = parsed
+            if name not in available or not self._master.detectorsManager[name].croppable:
+                raise ValueError(f'Detector "{name}" cannot accept ROI settings')
+            target = patched.setdefault('detectors', {}).setdefault(name, {})
+            prior = target.get('roi_source')
+            target['roi_source'] = editBinding(self._canonicalROI(value),
+                self._roiSpec(self._master.detectorsManager[name], target.get('binning')),
+                previousBinding=self._canonicalROI(prior) if prior else None)
+            for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode'):
+                target.pop(key, None)
+        return patched
+
+    @staticmethod
+    def _parseDetectorSetupItem(item_id):
+        parts = item_id.split('/')
+        if len(parts) < 3 or parts[0] != 'detector':
+            return None
+        detectorName = parts[1]
+        kind = parts[2]
+        parameterName = '/'.join(parts[3:]) if kind == 'parameter' and len(parts) > 3 else None
+        return detectorName, kind, parameterName
+
+    def selectSetupModeStateItems(
+        self, state: dict, *, selectedItems: list[str], previousState: dict | None = None
+    ) -> dict:
+        projected = {'detectors': {}}
+        source = state or {}
+        if 'current_detector' in selectedItems and 'currentDetector' in source:
+            projected['currentDetector'] = source.get('currentDetector')
+        detectors = source.get('detectors') or {}
+        for item_id in selectedItems:
+            parsed = self._parseDetectorSetupItem(item_id)
+            if parsed is None:
+                continue
+            name, kind, parameterName = parsed
+            camera = detectors.get(name)
+            if not isinstance(camera, dict):
+                continue
+            target = projected['detectors'].setdefault(name, {})
+            if kind == 'roi':
+                if 'roi_source' in camera:
+                    target['roi_source'] = copy.deepcopy(camera['roi_source'])
+                else:
+                    for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode'):
+                        if key in camera:
+                            target[key] = copy.deepcopy(camera[key])
+            elif kind == 'binning' and 'binning' in camera:
+                target['binning'] = copy.deepcopy(camera['binning'])
+            elif kind == 'parameter':
+                parameters = camera.get('parameters') or {}
+                if parameterName in parameters:
+                    target.setdefault('parameters', {})[parameterName] = copy.deepcopy(
+                        parameters[parameterName]
+                    )
+        return projected
+
+    def applySetupModeState(
+        self, state: dict, *, applyMode: ComponentStateApplyMode, selectedItems=None
+    ) -> list[str]:
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        projected = self.selectSetupModeStateItems(state, selectedItems=list(selectedItems))
+        return self.applyComponentState(projected, applyMode=applyMode)
+
+    def mergeSetupModeState(
+        self, oldState: dict | None, candidateState: dict, *, selectedParts=None
+    ) -> dict:
+        if selectedParts is None:
+            return copy.deepcopy(candidateState)
+        merged = copy.deepcopy(oldState or {'detectors': {}})
+        merged.setdefault('detectors', {})
+        candidate = candidateState or {}
+        if 'current_detector' in selectedParts and 'currentDetector' in candidate:
+            merged['currentDetector'] = candidate['currentDetector']
+        for item_id in selectedParts:
+            parsed = self._parseDetectorSetupItem(item_id)
+            if parsed is None:
+                continue
+            name, kind, parameterName = parsed
+            camera = (candidate.get('detectors') or {}).get(name)
+            if not isinstance(camera, dict):
+                continue
+            target = merged['detectors'].setdefault(name, {})
+            if kind == 'roi':
+                # Update replaces old ROI/frame_mode fields, not merely adding
+                # the semantic binding beside the obsolete commands.
+                for key in (*self._ROI_GEOMETRY_KEYS, 'frame_mode', 'roi_source'):
+                    target.pop(key, None)
+                for key in ('roi_source', *self._ROI_GEOMETRY_KEYS, 'frame_mode'):
+                    if key in camera:
+                        target[key] = copy.deepcopy(camera[key])
+            elif kind == 'binning' and 'binning' in camera:
+                target['binning'] = copy.deepcopy(camera['binning'])
+            elif kind == 'parameter':
+                parameters = camera.get('parameters') or {}
+                if parameterName in parameters:
+                    target.setdefault('parameters', {})[parameterName] = copy.deepcopy(
+                        parameters[parameterName]
+                    )
+        return merged
+
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Restore detector settings from a snapshot.
         
@@ -1269,49 +1610,111 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             """The saved state does not apply here; no hardware was left wrong."""
             return RestoreWarning(message, critical=False)
 
+        def refusal(message, *, device='', operation='', code=None, startupSkipped=False):
+            if applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
+                return ComponentStateRefusal(message, device=device, operation=operation, code=code)
+            return skipped(message) if startupSkipped else message
+
         try:
             detectors_state = state.get('detectors', {})
             known_detectors = set(self._master.detectorsManager.getAllDeviceNames())
 
             for detectorName, detector_state in detectors_state.items():
                 if detectorName not in known_detectors:
-                    warnings.append(skipped(
-                        f'Detector "{detectorName}" not present in current setup; skipped.'))
+                    warnings.append(refusal(
+                        f'Detector "{detectorName}" not present in current setup; skipped.',
+                        device=detectorName, code='device_unavailable', startupSkipped=True))
                     continue
 
                 detector = self._master.detectorsManager[detectorName]
                 if not detector.forAcquisition:
                     continue
 
+                if (applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+                        and not device_usable(detector)):
+                    warnings.append(refusal(f'Detector "{detectorName}" is unavailable.',
+                                            device=detectorName, code='device_unavailable'))
+                    continue
+
                 params = self.allParams.get(detectorName)
                 if not params:
-                    warnings.append(skipped(
-                        f'Detector "{detectorName}" has no widget params; skipped.'))
+                    warnings.append(refusal(
+                        f'Detector "{detectorName}" has no widget params; skipped.',
+                        device=detectorName, startupSkipped=True))
                     continue
 
                 frameRefusal = self._frameChangeRefusal(detectorName)
-                if frameRefusal is not None:
-                    warnings.append(f'Binning and ROI not restored: {frameRefusal}')
+                ownsFrame = (detector_state.get('binning') is not None
+                             or detector_state.get('roi_source') is not None
+                             or all(detector_state.get(key) is not None for key in self._ROI_GEOMETRY_KEYS)
+                             or detector_state.get('frame_mode') is not None)
+                if frameRefusal is not None and ownsFrame:
+                    warnings.append(refusal(f'Binning and ROI not restored: {frameRefusal}',
+                                            device=detectorName, operation='frame',
+                                            code='acquisition_active'))
 
                 try:
+                    # Validate semantic ROI *before* mutating hardware. A
+                    # missing reference without a valid fallback leaves the camera unchanged.
+                    roiSource = detector_state.get('roi_source')
+                    desiredROI = None
+                    desiredMode = None
+                    if roiSource is not None:
+                        try:
+                            desiredROI, desiredMode, bindingWarnings = self._resolveROI(
+                                detector, roiSource, binning=detector_state.get('binning')
+                            )
+                            warnings.extend(f'{detectorName}: {w}' for w in bindingWarnings)
+                        except Exception as exc:
+                            warnings.append(refusal(
+                                f'Could not resolve ROI for {detectorName}: {exc}',
+                                device=detectorName, operation="roi"
+                            ))
+                            continue
                     # 1. Binning, on this detector (crop sizes are relative to it)
                     binning = detector_state.get('binning')
+                    binningFailed = False
                     if binning is not None and frameRefusal is None:
                         try:
                             detector.setBinning(int(binning))
+                            if roiSource is not None and int(detector.binning) != int(binning):
+                                raise RuntimeError('binning readback differs from requested value')
                         except Exception as e:
-                            warnings.append(f'Could not restore binning for {detectorName}: {e}')
+                            binningFailed = True
+                            warnings.append(refusal(f'Could not restore binning for {detectorName}: {e}',
+                                                    device=detectorName, operation="binning"))
 
-                    # 2. ROI, on this detector
-                    roi = tuple(detector_state.get(key) for key in ('x0', 'y0', 'width', 'height'))
-                    if all(value is not None for value in roi) and frameRefusal is None:
+                    # 2. ROI, on this detector. A semantic binding was resolved
+                    # for the requested binning, not an unsuccessful readback.
+                    roi = (desiredROI if roiSource is not None else
+                           self._roiCoordinates(detector_state))
+                    if roiSource is not None and binningFailed:
+                        warnings.append(f'ROI for {detectorName} skipped because binning was not restored.')
+                        roi = None
+                    roiSucceeded = False
+                    roiWasApplied = False
+                    if roi is not None and frameRefusal is None:
                         if detector.croppable:
                             try:
                                 detector.crop(*(int(value) for value in roi))
+                                roiWasApplied = True
+                                actualROI = [*detector.frameStart, *detector.shape]
+                                if list(actualROI) != list(roi):
+                                    warnings.append(
+                                        f'ROI for {detectorName} was adjusted by hardware: '
+                                        f'requested {roi}, actual {actualROI}'
+                                    )
+                                else:
+                                    roiSucceeded = True
                             except Exception as e:
-                                warnings.append(f'Could not restore ROI for {detectorName}: {e}')
+                                warnings.append(refusal(f'Could not restore ROI for {detectorName}: {e}',
+                                                        device=detectorName, operation="roi"))
+                        elif (applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+                              or roiSource is not None):
+                            warnings.append(f'{detectorName} does not support ROI cropping')
                         # Non-croppable detectors (APD/PMT/TimeTagger) derive their
-                        # shape from the scan; there is no ROI to restore.
+                        # shape from the scan. Ignore obsolete raw geometry in
+                        # startup snapshots, but report explicit ROI requests.
 
                     # 3. Editable parameters only. Read-only ones ('Real exposure
                     # time', 'Readout time', ...) are camera readings, not
@@ -1346,13 +1749,17 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                         try:
                             detector.setParameter(paramName, value)
                         except Exception as e:
-                            warnings.append(
-                                f'Could not restore parameter {paramName} for {detectorName}: {e}'
-                            )
+                            warnings.append(refusal(
+                                f'Could not restore parameter {paramName} for {detectorName}: {e}',
+                                device=detectorName, operation=paramName
+                            ))
 
                     # 4. The widget is a view of what the hardware actually took.
-                    frameMode = detector_state.get('frame_mode')
-                    if frameMode is not None:
+                    frameMode = (desiredMode if roiSource is not None and roiSucceeded
+                                 else ('Custom' if roiSource is not None and roiWasApplied
+                                       else (None if roiSource is not None else
+                                             detector_state.get('frame_mode'))))
+                    if detector.croppable and frameMode is not None and frameRefusal is None:
                         try:
                             with self._writebackSuppressed():
                                 params.frameMode.setValue(frameMode)
@@ -1378,19 +1785,43 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
                     restoredDetectors.append(detectorName)
 
                 except Exception as e:
-                    warnings.append(f'Failed to restore state for detector {detectorName}: {e}')
+                    warnings.append(refusal(f'Failed to restore state for detector {detectorName}: {e}',
+                                            device=detectorName))
 
-            # 5. One shared-attribute sync once every detector is settled.
+            # 5. Named setup modes may also own the authoritative current detector.
+            # Startup restore deliberately leaves the user's current selection alone.
+            requestedCurrent = state.get('currentDetector')
+            if (
+                requestedCurrent is not None
+                and applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY
+            ):
+                if requestedCurrent not in known_detectors:
+                    warnings.append(refusal(
+                        f'Current detector "{requestedCurrent}" not present in current setup; skipped.',
+                        device=requestedCurrent, operation="select", code="device_unavailable"
+                    ))
+                else:
+                    try:
+                        self._master.detectorsManager.setCurrentDetector(requestedCurrent)
+                    except Exception as e:
+                        warnings.append(refusal(
+                            f'Could not switch current detector to {requestedCurrent}: {e}',
+                            device=requestedCurrent, operation="select"
+                        ))
+
+            # 6. One shared-attribute sync once detector settings are settled.
             if restoredDetectors:
                 self.updateSharedAttrs()
 
-                # The viewer still shows the pre-restore frame geometry.
-                currentDetectorName = self._master.detectorsManager.getCurrentDetectorName()
-                if currentDetectorName in restoredDetectors:
-                    self._widget.hideROI()
-                    self._commChannel.sigAdjustFrame.emit(
-                        self._master.detectorsManager[currentDetectorName].shape
-                    )
+            # The viewer still shows the pre-restore frame geometry. Current-detector
+            # switching emits the normal detector signal; this explicit frame update
+            # also covers partial ROI-only restores.
+            currentDetectorName = self._master.detectorsManager.getCurrentDetectorName()
+            if currentDetectorName in restoredDetectors:
+                self._widget.hideROI()
+                self._commChannel.sigAdjustFrame.emit(
+                    self._master.detectorsManager[currentDetectorName].shape
+                )
 
         except Exception as e:
             warnings.append(f'Failed to restore detector settings state: {e}')
@@ -1416,8 +1847,15 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
         summaries = []
         for detectorName, detectorState in sorted(detectors.items(), key=lambda item: str(item[0])):
             frame_mode = detectorState.get("frame_mode")
+            roi_source = detectorState.get('roi_source')
             summaries.append(f"  {detectorName}:")
-            if frame_mode is not None:
+            if isinstance(roi_source, dict):
+                binding = self._canonicalROI(roi_source)
+                if binding['kind'] == 'follow':
+                    summaries.append(f"    ROI: Follow {binding['reference']}")
+                else:
+                    summaries.append(f"    ROI: Fixed {self._fmt(binding['value'])} (Custom)")
+            elif frame_mode is not None:
                 summaries.append(f"    mode: {self._fmt(frame_mode)}")
             
             # Reconstruct ROI from x0, y0, width, height
@@ -1425,7 +1863,7 @@ class SettingsController(ImConWidgetController, StatefulComponentMixin):
             y0 = detectorState.get("y0")
             width = detectorState.get("width")
             height = detectorState.get("height")
-            if all(v is not None for v in [x0, y0, width, height]):
+            if roi_source is None and all(v is not None for v in [x0, y0, width, height]):
                 roi = [x0, y0, width, height]
                 summaries.append(f"    ROI: {self._fmt(roi)}")
             

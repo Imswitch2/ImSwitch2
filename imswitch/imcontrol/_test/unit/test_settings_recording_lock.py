@@ -96,3 +96,14 @@ def test_the_frame_controls_are_locked_only_while_the_recording_holds_them(recor
     controller._refreshRecordingLock()
     assert camera1Params.binning.opts['enabled']
     assert camera1Params.applyROI.opts['enabled']
+
+
+
+def test_exposure_only_setup_mode_is_not_a_frame_refusal(recorded):
+    from imswitch.imcontrol.controller.setup_mode_apply_refusal import ComponentStateRefusal
+    controller, camera1, _, _ = recorded
+    state = {'detectors': {'Camera1': {'parameters': {'Set exposure time': 0.02}}}}
+    warnings = controller.applyComponentState(state, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+    assert not any(isinstance(w, ComponentStateRefusal) for w in warnings)
+    assert not any('being recorded' in str(w) for w in warnings)
+    assert ('setParameter', 'Set exposure time', 0.02) in camera1.calls

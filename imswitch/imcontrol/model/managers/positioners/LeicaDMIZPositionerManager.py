@@ -123,7 +123,7 @@ class LeicaDMIZPositionerManager(PositionerManager):
             )
             self.__logger.warning(
                 "Leica DMI Z positioner unavailable: no calibration LUT is "
-                "configured and command 71042 did not return a valid Z "
+                "configured and the stand did not return a valid Z "
                 "conversion factor."
             )
             return
