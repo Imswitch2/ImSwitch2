@@ -88,7 +88,30 @@ def fold_plan(keys, current: int | None) -> tuple[list[bool], dict[int, int]]:
     return visible, folded
 
 
+def grouped_order(keys, sequence) -> list[int]:
+    """The rows in the order a grouped list shows them.
+
+    ``sequence`` is one number per row saying when the entry joined the list.
+    Groups come in the order of their oldest member, each group's members
+    together and oldest first; a row without a key stands where its own age
+    puts it. Without any key this is simply the order of arrival.
+    """
+    rows = sorted(range(len(keys)), key=lambda row: sequence[row])
+    first: dict[object, int] = {}
+    for row in rows:
+        key = keys[row]
+        if key is not None and key not in first:
+            first[key] = sequence[row]
+    return sorted(
+        rows,
+        key=lambda row: (
+            first[keys[row]] if keys[row] is not None else sequence[row],
+            sequence[row],
+        ),
+    )
+
+
 __all__ = [
     "CATEGORY_METADATA_KEY", "GROUP_CATEGORY", "GROUP_NONE", "GROUP_SOURCE",
-    "category_key", "fold_plan", "folded_text", "group_key", "source_key",
+    "category_key", "fold_plan", "folded_text", "group_key", "grouped_order", "source_key",
 ]

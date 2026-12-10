@@ -10,7 +10,7 @@ from imswitch.improcess.model.content_summary import describe_result
 from imswitch.improcess.model.contrast import safe_display_levels
 from imswitch.improcess.model.lazy_array import is_dask_array
 from . import guitools
-from .ContentDelegate import FOLDED_TEXT_ROLE, ContentDelegate
+from .ContentDelegate import ARRIVAL_ROLE, FOLDED_TEXT_ROLE, ContentDelegate
 from .NapariStormDisplay import NapariStormDisplay
 from .gallery_view import GalleryView, is_gallery_layer
 
@@ -1355,15 +1355,28 @@ class ReconstructionView(QtWidgets.QFrame):
             return
         self._refolding = True
         try:
-            count = self.reconList.count()
-            keys = [None] * count
-            if self._grouping:
-                from imswitch.improcess.model.result_groups import (
-                    fold_plan, folded_text, group_key,
-                )
+            from imswitch.improcess.model.result_groups import (
+                fold_plan, folded_text, group_key, grouped_order,
+            )
 
-                keys = [group_key(self.reconList.item(row).data(1), self._grouping)
-                        for row in range(count)]
+            count = self.reconList.count()
+            # Members of a group stand together while grouping is on; off,
+            # the list is back in the order the results arrived.
+            arrival = []
+            for row in range(count):
+                item = self.reconList.item(row)
+                number = item.data(ARRIVAL_ROLE)
+                if not isinstance(number, int):
+                    number = self._nextArrival = getattr(self, '_nextArrival', 0) + 1
+                    item.setData(ARRIVAL_ROLE, number)
+                arrival.append(number)
+            keys = [group_key(self.reconList.item(row).data(1), self._grouping)
+                    if self._grouping else None for row in range(count)]
+            order = grouped_order(keys, arrival)
+            if order != list(range(count)):
+                self._reorderRows(order)
+                keys = [keys[row] for row in order]
+            if self._grouping:
                 current = self.reconList.currentRow()
                 visible, folded = fold_plan(keys, current if current >= 0 else None)
             else:
@@ -1380,6 +1393,28 @@ class ReconstructionView(QtWidgets.QFrame):
                     item.setData(FOLDED_TEXT_ROLE, wanted)
         finally:
             self._refolding = False
+
+    def _reorderRows(self, order) -> None:
+        """Put the rows in ``order`` (old row numbers), keeping the current
+        entry and the selection; no signal says anything changed, because
+        nothing but the position of the entries did."""
+        widget = self.reconList
+        current = widget.currentItem()
+        selected = [item for item in widget.selectedItems()]
+        blocked = widget.blockSignals(True)
+        try:
+            items = [widget.item(row) for row in order]
+            while widget.count():
+                widget.takeItem(0)
+            for item in items:
+                widget.addItem(item)
+            if current is not None:
+                widget.setCurrentItem(current, QtCore.QItemSelectionModel.NoUpdate)
+            widget.clearSelection()
+            for item in selected:
+                item.setSelected(True)
+        finally:
+            widget.blockSignals(blocked)
 
     def _deselectFolded(self) -> None:
         """Select All must not reach entries that are folded away: an action
