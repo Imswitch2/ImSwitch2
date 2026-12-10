@@ -161,7 +161,8 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: ImProcessMainController, ImageToolbarController,
         ProcessingQueueController, ReconstructionViewController,
-        ReconstructorManagerController, ResultProcessorController, SorterController
+        ReconstructorManagerController, ResultProcessorController,
+        SorterController
     Listeners: GraphController, ImProcessMainController, ImageToolbarController,
         MetadataController, ProcessingSessionController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController, SmlmRenderController,

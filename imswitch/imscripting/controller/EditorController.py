@@ -251,10 +251,10 @@ class EditorController(ImScrWidgetController):
         # The module-level signal carries no payload (the old signal-to-signal
         # connection dropped the result silently).
         self._moduleCommChannel.sigExecutionFinished.emit()
-        self._moduleCommChannel.sigScriptRunFinished.emit(result)
         self._moduleCommChannel.sigScriptRunEnded.emit(
             result.status == ScriptRunStatus.SUCCEEDED
         )
+        self._moduleCommChannel.sigScriptRunFinished.emit(result)
 
     def closeEvent(self):
         """ Module close: stop a running script with a bound. The application

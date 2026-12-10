@@ -496,3 +496,45 @@ def test_interrupted_published_scan_does_not_block_auto(tmp_path, monkeypatch):
     assert not queue.queue.waiting
     assert 'stopped early' in queue.queue.history[-1].error.lower()
     assert path.is_file() and session.dataset_by_id(dataset.id) is not None
+
+
+def test_seeded_monitor_reports_only_post_baseline_changes(tmp_path, qtbot, monkeypatch):
+    from imswitch.improcess.model.session_watch_snapshot import capture_session_watch_snapshot
+    raw = tmp_path / 'raw'
+    raw.mkdir()
+    results = tmp_path / 'results'
+    old = raw / 'old.h5'
+    old.touch()
+    changed = raw / 'growing.h5'
+    changed.touch()
+    removed = raw / 'removed.h5'
+    removed.touch()
+    baseline = capture_session_watch_snapshot(raw, results)
+    late = raw / 'late.h5'
+    late.touch()
+    changed.write_bytes(b'changed')
+    removed.unlink()
+    new_folder = raw / 'new-folder'
+    new_folder.mkdir()
+    watcher = _watcher(raw, results)
+    found, modified, deleted, folders = [], [], [], []
+    watcher.sigEntryFound.connect(found.append)
+    watcher.sigEntryChanged.connect(modified.append)
+    watcher.sigEntryRemoved.connect(deleted.append)
+    watcher.sigFoldersChanged.connect(folders.append)
+    watcher.seed_session_baseline(baseline, catalog_folders={raw})
+    assert watcher.observed_entries == {str(old), str(changed), str(removed)}
+    with monkeypatch.context() as m:
+        def forbidden():
+            pytest.fail('Monitor startup performed a synchronous second scan')
+        m.setattr(watcher, '_snapshot', forbidden)
+        watcher.start(poll_immediately=False)
+        assert watcher.running and not found and not modified and not deleted
+        watcher.stop()
+    assert watcher.poll_now()
+    assert found == [str(late)]
+    assert modified == [str(changed)]
+    assert deleted == [str(removed)]
+    assert folders == [{raw, new_folder}]
+    assert watcher.poll_now()
+    assert found == [str(late)]  # no second admission/event for the same entry

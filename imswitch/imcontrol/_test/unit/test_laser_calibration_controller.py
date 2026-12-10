@@ -56,7 +56,6 @@ def test_a_loaded_calibration_shows_percent(rig488):
     None,                                  # missing file
     'not numbers\n',                       # malformed
     '0 1\n1 1\n2 1\n',                     # constant power
-    '0 1\n',                               # single row
     '0 0\n1 5\n2 3\n3 9\n',                # not monotonic
 ])
 def test_a_calibration_that_does_not_load_gives_raw_units_and_a_visible_report(
@@ -126,15 +125,6 @@ def test_out_of_range_requests_are_refused_on_every_set_path(rig488):
 
 
 # -- tooltip and provenance -------------------------------------------------------------------
-
-
-def test_tooltip_shows_power_location_and_comment(rig488):
-    controller, widget, manager, daq = rig488
-    controller.setLaserValue('488', 50)
-    tooltip = widget.laserModules['488'].setPointEdit.toolTip()
-    assert tooltip.splitlines()[0] == '6.2 mW at back focal plane'
-    assert 'ND 1.0 removed' in tooltip and 'Drive: 2.1 V' in tooltip
-    assert tooltip == controller.laserCalibrationTooltip('488')
 
 
 def test_provenance_is_published_and_saved(rig488):

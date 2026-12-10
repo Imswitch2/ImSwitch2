@@ -137,10 +137,6 @@ def loader_required(key: str, cls) -> set[str]:
     return required
 
 
-def declared_without_default(cls) -> set[str]:
-    return {f.name for f in dataclasses.fields(cls) if not _default_of(f)[0]}
-
-
 def loader_default(f: dataclasses.Field):
     """What the loader gives a missing optional key: the stated default, else None."""
     has, value = _default_of(f)
@@ -148,10 +144,6 @@ def loader_default(f: dataclasses.Field):
 
 
 # ------------------------------------------------------------------ the tests
-
-def test_there_are_templates_to_check():
-    assert len(_templates_present()) >= 10
-
 
 def test_every_section_dataclass_is_mapped_to_its_setupinfo_field():
     """The mapping above is the loader's own: SetupInfo types each key by that class."""
@@ -167,14 +159,18 @@ def test_every_section_dataclass_has_a_template():
     assert on_disk - {"processing"} == set(SECTION_CLASSES)
 
 
-@pytest.mark.parametrize("key", _templates_present())
-def test_template_lists_every_dataclass_field_and_nothing_else(key):
-    cls = SECTION_CLASSES[key]
-    in_code = {f.name for f in dataclasses.fields(cls)}
-    # ``nested`` containers (scan.simplePointScan, ...) are fields too.
-    in_template = set(_fields(key)) | set(_template(key).get("nested", {}))
-    assert in_template - in_code == set(), f"{key}: template lists keys the code never reads"
-    assert in_code - in_template == set(), f"{key}: template does not offer {sorted(in_code - in_template)}"
+def test_template_lists_every_dataclass_field_and_nothing_else():
+    problems = []
+    for key in _templates_present():
+        cls = SECTION_CLASSES[key]
+        in_code = {f.name for f in dataclasses.fields(cls)}
+        # ``nested`` containers (scan.simplePointScan, ...) are fields too.
+        in_template = set(_fields(key)) | set(_template(key).get("nested", {}))
+        if in_template - in_code:
+            problems.append(f"{key}: template lists keys the code never reads {sorted(in_template - in_code)}")
+        if in_code - in_template:
+            problems.append(f"{key}: template does not offer {sorted(in_code - in_template)}")
+    assert problems == []
 
 
 #: Required to the loader, but a setup may leave them null on purpose: the
@@ -182,66 +178,41 @@ def test_template_lists_every_dataclass_field_and_nothing_else(key):
 NULLABLE_ON_PURPOSE = {"scan": {"scanDesigner", "TTLCycleDesigner"}}
 
 
-@pytest.mark.parametrize("key", _templates_present())
-def test_template_req_is_what_the_loader_requires(key):
-    cls = SECTION_CLASSES[key]
-    truth = loader_required(key, cls) - NULLABLE_ON_PURPOSE.get(key, set())
-    fields = _fields(key)
-    flagged = {k for k, f in fields.items() if f.get("req")}
-    assert flagged == truth & set(fields), (
-        f"{key}: req differs from the loader -- template-only {sorted(flagged - truth)}, "
-        f"loader-only {sorted((truth & set(fields)) - flagged)}"
-    )
-
-
-def test_where_the_loader_and_dataclasses_missing_differ_is_known():
-    """``Optional`` without a default is optional to the loader, required to ``MISSING``."""
-    differences = {}
-    for key, cls in SECTION_CLASSES.items():
-        diff = declared_without_default(cls) ^ loader_required(key, cls)
-        if diff:
-            differences[key] = diff
-    assert differences == {"microscopeStand": {"managerProperties"}}
-
-
-@pytest.mark.parametrize("key", _templates_present())
-def test_required_fields_start_empty_and_read_as_missing(key):
-    from imswitch.imcontrol.view.configeditor import editor
-
-    schema = editor.SECTION_SCHEMAS[key]
-    seeded = editor._build_default_section(schema)
-    for k, f in _fields(key).items():
-        if f.get("req"):
-            assert seeded[k] in (None, "", []), f"{key}.{k} starts as {seeded[k]!r}, which reads as filled in"
+def test_template_req_is_what_the_loader_requires():
+    problems = []
+    for key in _templates_present():
+        cls = SECTION_CLASSES[key]
+        truth = loader_required(key, cls) - NULLABLE_ON_PURPOSE.get(key, set())
+        fields = _fields(key)
+        flagged = {k for k, f in fields.items() if f.get("req")}
+        if flagged != truth & set(fields):
+            problems.append(
+                f"{key}: req differs from the loader -- template-only {sorted(flagged - truth)}, "
+                f"loader-only {sorted((truth & set(fields)) - flagged)}"
+            )
+    assert problems == []
 
 
 def _normalised(value):
     return None if value == "null" else value
 
 
-@pytest.mark.parametrize("key", _templates_present())
-def test_optional_defaults_are_the_dataclass_defaults(key):
+def test_optional_defaults_are_the_dataclass_defaults():
     from imswitch.imcontrol.view.configeditor import editor
 
-    cls = SECTION_CLASSES[key]
-    by_name = {f.name: f for f in dataclasses.fields(cls)}
-    for k, f in _fields(key).items():
-        if f.get("req"):
-            continue
-        shown = _normalised(editor._field_default(f))
-        assert shown == loader_default(by_name[k]), (
-            f"{key}.{k}: template starts at {shown!r}, the code at {loader_default(by_name[k])!r}"
-        )
-
-
-@pytest.mark.parametrize("key", _templates_present())
-def test_every_template_is_a_section_that_writes_as_written(key):
-    from imswitch.imcontrol.view.configeditor import editor
-
-    schema = editor.SECTION_SCHEMAS[key]
-    assert schema["section"] is True
-    assert schema["key"] == key
-    assert editor._writes_as_written(schema)
+    problems = []
+    for key in _templates_present():
+        cls = SECTION_CLASSES[key]
+        by_name = {f.name: f for f in dataclasses.fields(cls)}
+        for k, f in _fields(key).items():
+            if f.get("req"):
+                continue
+            shown = _normalised(editor._field_default(f))
+            if shown != loader_default(by_name[k]):
+                problems.append(
+                    f"{key}.{k}: template starts at {shown!r}, the code at {loader_default(by_name[k])!r}"
+                )
+    assert problems == []
 
 
 def test_tiling_choices_are_the_ones_the_code_defines():

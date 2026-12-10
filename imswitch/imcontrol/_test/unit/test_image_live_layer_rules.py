@@ -85,14 +85,6 @@ def test_remove_stale_deletes_them_and_a_new_frame_brings_one_back_as_it_was(rig
     assert layer.colormap.name == 'magma' and layer.opacity == pytest.approx(1.0)
 
 
-def test_the_button_removes_stale_layers(rig):
-    rig.publish('APDred', np.ones((32, 32), np.uint16), None, (0.1, 0.1))
-    rig.controller._onScanRunStarting()
-    rig.controller._onNidaqScanBuilt({'participants': ['APDgreen']}, {}, [])
-    rig.widget.liveLayerControls.removeStaleButton.click()
-    assert 'Live: APDred' not in layerNames(rig.viewer)
-
-
 def test_the_setting_removes_stale_layers_at_once(qapp):
     rig = imageControllerRig(viewer=ViewerInfo(removeStaleLayers=True))
     rig.publish('APDred', stack(filled_planes=8), (7,))

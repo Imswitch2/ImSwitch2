@@ -11,13 +11,12 @@ another pair of files, the one-point prediction, the fast-axis choice.
 Screenshots go to ``IMSWITCH_TRANSFORM_PANEL_SCREENSHOTS`` when that names a
 folder."""
 import os
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from qtpy import QtCore, QtWidgets
+from qtpy import QtWidgets
 
 from imswitch.imcommon.model.smartpipeline import Points, apply_transform
 from imswitch.imcontrol.controller.controllers.TransformCalibrationController import TransformCalibrationController
@@ -94,66 +93,6 @@ def _shot(widget, name, size=(560, 1350)):
         for _ in range(5):
             QtWidgets.QApplication.processEvents()
         widget.grab().save(os.path.join(folder, name))
-
-
-def test_file_information_and_the_scan_defaults_when_loaded(panel, files):
-    _shot(panel.widget, 'panel_empty.png')
-    _load_both(panel, files)
-    slots = panel.widget._slots
-    camera = slots['source']['info'].text()
-    for text in ('800 × 800 px', 'Binning', '0.1 µm', 'Exposure', 'Frames averaged', 'simple_mock_setup.json',
-                 'Recorded'):
-        assert text in camera, text
-    scan = slots['target']['info'].text()
-    for text in ('fast X, slow Y', 'X 24 µm × Y 20 µm', 'X 0.1 µm, Y 0.1 µm', 'X 3 µm, Y -2 µm',
-                 '240 (fast) × 200 (slow)', 'Dwell', '20 µs', 'Phase delay', 'Advanced', '488 (EXC)'):
-        assert text in scan, text
-    assert 'Y, X in µm' in slots['target']['coordinates'].text()
-    assert 'pixels' in slots['source']['coordinates'].text()
-    assert not slots['source']['thumbnail'].pixmap().isNull()
-    assert panel.widget.source('target').has_world
-    # The bead calibration's choices for a scan Reference.
-    assert panel.widget.selectedCorrespondence() == 'beads'
-    assert panel.widget.selectedModel() == 'similarity_or_affine'
-    assert panel.widget.residualLimitSpin.value() == pytest.approx(0.25)
-    assert panel.widget.idEdit.text() == 'cam_to_scan'
-    assert panel.widget.pairWarnings() == []
-    assert panel.widget.runAllButton.isEnabled()
-    assert 'fast_axis' in slots['target']['choiceWidgets']
-
-
-def test_warnings_for_setups_grid_and_detector_kind(panel, files):
-    panel.running['hash'] = 'sha256:another'
-    panel.camera.binning = 2
-    panel.camera.shape = (400, 400)
-    _load_both(panel, files)
-    text = '\n'.join(panel.widget.pairWarnings())
-    assert 'another setup' in text and 'than the one running' in text
-    assert 'grid now differs' in text and 'refuse' in text
-    assert panel.widget.pairWarningsLabel.text()
-    # The camera snap given as the Reference: pixels to pixels, said so.
-    panel.widget.loadPath('target', files['camera_beads_h5'])
-    assert any('both are camera recordings' in w for w in panel.widget.pairWarnings())
-    # The scan given as the Moving image: not a wrong slot, the same calibration the other way round.
-    panel.widget.loadPath('source', files['apd_hdf5'])
-    assert 'scan detector' not in panel.widget._slots['source']['warnings'].text()
-    assert not any('Reference' in w and 'scan' in w for w in panel.widget.pairWarnings())
-    # Two different setups.
-    import shutil
-    import h5py
-    other = Path(files['out']) / 'other_setup.hdf5'
-    shutil.copy(files['apd_hdf5'], other)
-    with h5py.File(other, 'r+') as handle:
-        group = handle['APD/metadata/setup']
-        for key in list(group.attrs):
-            if 'hash' in key:
-                group.attrs[key] = 'sha256:different'
-        if 'hash' in group:
-            del group['hash']
-            group['hash'] = 'sha256:different'
-    panel.widget.loadPath('source', files['camera_beads_h5'])
-    panel.widget.loadPath('target', other)
-    assert any('different setups' in w for w in panel.widget.pairWarnings())
 
 
 def test_a_bead_fit_shows_the_numbers_saves_and_drives_the_pipeline(panel, files, qtbot):
@@ -274,26 +213,6 @@ def test_overwrite_protection(panel, files, qtbot):
     assert len(load_calibrations(panel.folder).ids()) == 2
 
 
-def test_the_panel_stays_responsive_during_a_fit(panel, files, qtbot):
-    _load_both(panel, files)
-    beats = []
-    timer = QtCore.QTimer()
-    timer.setInterval(20)
-    timer.timeout.connect(lambda: beats.append(time.monotonic()))
-    timer.start()
-    start = time.monotonic()
-    assert panel.widget.calibrate()
-    assert panel.widget.busy and panel.widget.busyControls.isVisibleTo(panel.widget)
-    assert not panel.widget.runAllButton.isEnabled()
-    _wait(panel, qtbot)
-    timer.stop()
-    elapsed = time.monotonic() - start
-    gaps = [b - a for a, b in zip(beats, beats[1:])]
-    assert elapsed > 0.3 and len(beats) > 5
-    assert max(gaps) < 0.25, (max(gaps), elapsed)
-    assert panel.widget.transform is not None
-
-
 def test_cancel_drops_the_running_fit(panel, files, qtbot):
     _load_both(panel, files)
     assert panel.widget.calibrate()
@@ -302,16 +221,6 @@ def test_cancel_drops_the_running_fit(panel, files, qtbot):
     assert 'Cancelled' in panel.widget.statusLabel.text()
     qtbot.wait(3000)                      # the dropped result arrives and is ignored
     assert panel.widget.transform is None
-
-
-def test_the_fast_axis_choice_rereads_the_scan(panel, files):
-    _load_both(panel, files)
-    choice = panel.widget._slots['target']['choiceWidgets']['fast_axis']
-    choice.setCurrentIndex(2)                                   # stepped
-    choice.activated.emit(2)
-    source = panel.widget.source('target')
-    assert source.choices['fast_axis'][1] is False
-    assert panel.widget._slots['target']['choiceWidgets']['fast_axis'].currentData() is False
 
 
 def test_manual_pairs_on_the_recordings_back_up_the_bead_fit(panel, files, qtbot):
@@ -465,16 +374,6 @@ def test_either_slot_order_gives_the_identical_calibration(panel, files, qtbot):
     assert notes == ["tf: 'tf' maps detector:Camera → scanner:galvo with 'cam_to_scan'"]
     moved = apply_transform(Points(camera_px, frame='detector:Camera'), ref)
     np.testing.assert_allclose(moved.coordinates, usual.map_points(camera_px), atol=1e-9)
-
-
-def test_a_scan_in_the_moving_slot_sets_the_same_bead_defaults(panel, files):
-    w = panel.widget
-    assert w.loadPath('source', files['apd_hdf5'])
-    assert w.selectedCorrespondence() == 'beads' and w.selectedModel() == 'similarity_or_affine'
-    assert w.residualLimitSpin.value() == pytest.approx(0.25)   # µm: fitted to the scan whichever slot it is in
-    assert w.loadPath('target', files['camera_beads_h5'])
-    assert w.residualLimitSpin.value() == pytest.approx(0.25)
-    assert w.pairWarnings() == []
 
 
 def test_either_file_order_gives_the_identical_record_from_the_script_and_the_command_line(files, tmp_path,

@@ -12,15 +12,16 @@ from imswitch.imcontrol.model.managers.detectors.DetectorManager import Detector
 from imswitch.imcontrol.model.managers import LeasePurpose
 from imswitch.imcontrol.model.devices.status import device_usable
 from imswitch.imcontrol.view import guitools as guitools
-from ..display_transform import (
-    DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
-)
 from ..setup_mode_bindings import (
     BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
     resolveBinding, unavailableBindingSpec,
     legacyBinding, legacyBindingView, editBinding, comparisonValues,
 )
 from ..setup_mode_apply_refusal import ComponentStateRefusal
+
+from ..display_transform import (
+    DisplayTransform, display_rect_to_raw_rect, display_transform_from_properties,
+)
 from ..basecontrollers import (
     ComponentStateApplyMode,
     ImConWidgetController,

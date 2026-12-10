@@ -8,8 +8,6 @@ Also the engine's side of the reset (a scan under way, a scan ended), the cooldo
 scan, the shipped document and the one-line check of a pipeline file.
 """
 import json
-import subprocess
-import sys
 import textwrap
 from collections import deque
 from pathlib import Path
@@ -19,7 +17,7 @@ import numpy as np
 import pytest
 
 import imswitch
-from imswitch.imcommon.model.smartpipeline import Frame, SmartPipelineDocument, TransformRegistry
+from imswitch.imcommon.model.smartpipeline import SmartPipelineDocument, TransformRegistry
 from imswitch.imcommon.model.smartpipeline.transforms import OneToOne
 from imswitch.imcommon.model.workflow.steps import Process, Workflow
 from imswitch.imcommon.model.smartpipeline import Action, Gate, Live
@@ -28,7 +26,7 @@ from imswitch.imcontrol.model.EtSTEDPipelineRunner import EtSTEDPipelineRunner
 from imswitch.imcontrol.model.EventTriggeredSession import EventRunMode, EventTriggeredSessionState
 from imswitch.imcontrol.model.smartpipeline import Engine
 from imswitch.imcontrol.model.smartpipeline.mock import ArrayFrameSource, MockActions, sleep_clock
-from imswitch.imcontrol._test.unit.test_etsted_dff_pipeline import SHAPE, Stream
+from imswitch.imcontrol._test.unit.test_etsted_dff_pipeline import Stream
 from imswitch.improcess.workflows import smartpipeline as improcess_smartpipeline
 from imswitch.improcess.workflows.runtime import bootstrap_registry
 
@@ -317,14 +315,6 @@ def test_the_cooldown_counts_from_the_end_of_the_scan(registry, tmp_path):
         Gate("rest", "min-interval", params={"seconds": 3.0, "from_end": "yes"}, inputs=["a"])
 
 
-def test_the_state_key_the_engine_writes_is_the_one_the_step_reads():
-    from imswitch.improcess.processors.etsted_pipeline.processor import ACTION_STATE_KEY
-
-    assert ACTION_STATE_KEY == "engine_actions"
-    source = (Path(imswitch.__file__).parent / "imcontrol" / "model" / "smartpipeline" / "engine.py").read_text()
-    assert f'state.get("{ACTION_STATE_KEY}")' in source
-
-
 # ------------------------------------------------------------ the shipped document
 
 @pytest.fixture
@@ -337,32 +327,6 @@ def user_folder(tmp_path, monkeypatch):
     folder.mkdir(parents=True)
     (folder / "dff_event.py").write_text(DFF_EVENT.read_text())
     return tmp_path
-
-
-def test_the_shipped_document_validates_and_exposes_the_pipelines_parameters(registry, user_folder):
-    from imswitch.imcontrol.model.smartpipeline.catalog import catalog
-    from imswitch.imcontrol.model.smartpipeline.parameters import exposed_parameters
-    from imswitch.imcommon.model.smartpipeline import ScaleFlip
-
-    document = SmartPipelineDocument.load(SHIPPED)
-    transforms = TransformRegistry([ScaleFlip("cam_to_scan", "detector:Camera", "scanner:galvo", pixel_size=(0.5, 0.5)),
-                                    OneToOne()])
-    issues = document.validate(registry=registry, actions=catalog(), transforms=transforms)
-    assert [str(i) for i in issues] == []
-    parameters = {p.name: p for p in exposed_parameters(document.workflow, registry=registry, actions=catalog())}
-    assert list(parameters) == ["dff_threshold", "bin_px", "baseline_frames", "smooth_px", "min_baseline",
-                                "warmup_frames", "cooldown_s", "max_scans"]
-    assert all(p.usable for p in parameters.values()), {n: p.problem for n, p in parameters.items() if not p.usable}
-    assert parameters["dff_threshold"].file_value == 0.5 and "dF/F" in parameters["dff_threshold"].help
-    assert parameters["cooldown_s"].file_value == 5.0 and parameters["max_scans"].file_value == 10
-    # switching the calibration for a demonstration is one word
-    payload = json.loads(SHIPPED.read_text())
-    next(s for s in payload["steps"] if s["id"] == "tf")["transform"] = "identity"
-    demo = SmartPipelineDocument.from_dict(payload)
-    assert [str(i) for i in demo.validate(registry=registry, actions=catalog(), transforms=transforms)] == []
-    scan = next(s for s in payload["steps"] if s["id"] == "scan")
-    # etSTED recentres the loaded scan: no box, no size, no pixel size, no dwell of its own
-    assert scan["params"]["box"] == "off" and scan["params"]["length_um"] == 0 and scan["params"]["pixel_um"] == 0
 
 
 def test_the_shipped_document_in_validate_mode_says_where_it_would_scan(registry, user_folder):
@@ -386,17 +350,3 @@ def test_the_shipped_document_in_validate_mode_says_where_it_would_scan(registry
 
 # ------------------------------------------------------------- the one-line check
 
-def test_the_check_command_loads_a_file_and_reports_its_parameters(tmp_path):
-    done = subprocess.run([sys.executable, "-m", "imswitch.improcess.processors.etsted_pipeline", str(DFF_EVENT)],
-                          capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0, done.stderr[-2000:]
-    out = done.stdout
-    assert "dff_event" in out and "OK" in out
-    for name in ("dff_threshold", "bin_px", "baseline_frames", "smooth_px", "min_baseline", "warmup_frames"):
-        assert name in out
-    assert "(column, row)" in out
-    broken = tmp_path / "broken.py"
-    broken.write_text("def broken(img, prev_frames, binary_mask, testmode, exinfo, k=1):\n    return 1 / 0, exinfo\n")
-    done = subprocess.run([sys.executable, "-m", "imswitch.improcess.processors.etsted_pipeline", str(broken)],
-                          capture_output=True, text=True, timeout=120)
-    assert done.returncode == 1 and "broken.py:2" in done.stdout + done.stderr

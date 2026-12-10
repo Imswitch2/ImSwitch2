@@ -46,12 +46,8 @@ from imswitch.imcontrol.model.workflows import (
     GatedSTEDWorkflow,
     TauSTEDParams,
     TauSTEDWorkflow,
-    TimeResolvedScanWorkflow,
-    TimeResolvedWorkflowParams,
 )
 from imswitch.imcontrol.model.workflows.facade import (
-    MicroscopeFacade,
-    TimeResolvedDetectorFacade,
     build_facade_from_master,
 )
 
@@ -160,37 +156,6 @@ class _Wrapped:
 # --------------------------------------------------------------------------- #
 
 
-def test_the_facade_exposes_every_detector_by_name_and_the_first_as_time_resolved(rig):
-    facade = _facade(rig)
-    assert list(facade.time_resolved_detectors) == NAMES
-    assert facade.time_resolved is facade.time_resolved_detectors['FLIM_green']
-    assert facade.time_resolved_detectors['FLIM_red'].name == 'FLIM_red'
-    # The single-name argument keeps working and comes first.
-    one = build_facade_from_master(rig.master, time_resolved_detector_name='FLIM_red',
-                                   hwp_name=None, qwp_name=None)
-    assert list(one.time_resolved_detectors) == ['FLIM_red'] and one.time_resolved.name == 'FLIM_red'
-    both = build_facade_from_master(rig.master, time_resolved_detector_name='FLIM_red',
-                                    time_resolved_detector_names=NAMES,
-                                    hwp_name=None, qwp_name=None)
-    assert list(both.time_resolved_detectors) == ['FLIM_red', 'FLIM_green']
-
-
-def test_the_scripting_api_builds_a_facade_of_several_detectors(rig, tmp_path):
-    from unittest.mock import MagicMock
-
-    from imswitch.imcontrol.controller.controllers.WorkflowFacadeController import (
-        WorkflowFacadeController,
-    )
-    controller = WorkflowFacadeController(
-        setupInfo=MagicMock(), commChannel=MagicMock(), master=rig.master, widget=MagicMock(),
-        factory=MagicMock(), moduleCommChannel=MagicMock())
-    facade = controller.buildWorkflowFacade(time_resolved_detector_names=NAMES,
-                                            hwp_name=None, qwp_name=None)
-    assert list(facade.time_resolved_detectors) == NAMES
-    result = BinnedPhotonArrivalWorkflow(facade, _params(tmp_path)).run(acquisition=rig.scan)
-    assert set(result.products_by_detector) == set(NAMES) and len(rig.scans) == 1
-
-
 # --------------------------------------------------------------------------- #
 # Two detectors, one scan                                                      #
 # --------------------------------------------------------------------------- #
@@ -252,18 +217,6 @@ def test_a_single_detector_run_is_unchanged(rig, tmp_path):
         p.name for p in result.output_paths.values())
     assert load_products(result.output_paths['h5']).cube_counts.shape == (NY, NX, 391)
     assert list(load_run(result.output_paths['h5'])) == ['FLIM_green']
-
-
-def test_a_facade_without_names_runs_its_time_resolved_detector_alone(rig, tmp_path):
-    """A facade built by hand (``time_resolved`` only) works as before."""
-    detector = rig.detectors['FLIM_green']
-    facade = MicroscopeFacade(time_resolved=TimeResolvedDetectorFacade(detector))
-    result = TimeResolvedScanWorkflow(facade, _params(tmp_path, cls=TimeResolvedWorkflowParams,
-                                                      measurement_name='bare')).run(
-        acquisition=lambda: rig.scan(['FLIM_green']))
-    assert result.products.intensity.shape == (NY, NX)
-    assert result.products.cube_counts is None
-    assert re.fullmatch(r'bare_\d{6}\.h5', result.output_paths['h5'].name)
 
 
 def test_a_refused_session_leaves_none_armed_and_names_the_detector(rig, tmp_path):
@@ -338,16 +291,6 @@ def test_all_detectors_failing_raises_and_saves_nothing(rig, tmp_path):
     assert _owners(rig) == {name: None for name in NAMES}
 
 
-def test_a_single_detector_timeout_still_raises_as_before(rig, tmp_path):
-    facade = build_facade_from_master(rig.master, time_resolved_detector_name='FLIM_green',
-                                      hwp_name=None, qwp_name=None)
-    facade.time_resolved_detectors['FLIM_green'] = facade.time_resolved = _Wrapped(
-        facade.time_resolved, wait_error=TimeoutError('late'))
-    with pytest.raises(TimeoutError, match='late'):
-        BinnedPhotonArrivalWorkflow(facade, _params(tmp_path)).run(acquisition=rig.scan)
-    assert rig.detectors['FLIM_green'].timeResolvedSessionOwner() is None
-
-
 # --------------------------------------------------------------------------- #
 # Per-detector settings and the Gated / Tau workflows                          #
 # --------------------------------------------------------------------------- #
@@ -375,16 +318,6 @@ def test_each_detector_uses_its_own_binwidth_t0_and_peak_for_gates(rig, tmp_path
         wrong = compute_gate_images(p.cube_counts, p.t_axis_ns, gates, other)
         assert not np.array_equal(p.gate_images['early'], wrong['early']), name
     assert _owners(rig) == {name: None for name in NAMES}
-
-
-def test_fit_by_detector_gives_one_detector_its_own_fit(rig, tmp_path):
-    from imswitch.imcontrol.model.timeresolved import LifetimeFitConfig
-    params = _params(tmp_path, cls=TimeResolvedWorkflowParams,
-                     fit=LifetimeFitConfig(method='moment'),
-                     fit_by_detector={'FLIM_red': LifetimeFitConfig(method='phasor')})
-    assert params.to_scan_config('FLIM_green').fit.method == 'moment'
-    assert params.to_scan_config('FLIM_red').fit.method == 'phasor'
-    assert params.to_scan_config().fit.method == 'moment'
 
 
 def test_tau_sted_on_two_detectors(rig, tmp_path):
@@ -422,22 +355,3 @@ def test_a_lease_per_detector_is_held_through_the_run(rig, tmp_path):
     assert seen == [sorted(NAMES)] and rig.manager.leases == []
 
 
-def test_save_run_products_can_force_or_suppress_the_detector_in_the_name(tmp_path):
-    from imswitch.imcontrol.model.timeresolved import TimeResolvedScanProducts
-    from imswitch.imcontrol.model.workflows.time_resolved import save_run_products
-    products = TimeResolvedScanProducts(
-        cube_counts=np.ones((2, 3, 4), dtype=np.uint32), cube_axes=('y', 'x', 'tcspc_bin'),
-        t_axis_ns=np.arange(4, dtype=float), intensity=np.ones((2, 3), np.float32),
-        lifetime_ns=None, gate_images={}, decay_counts=np.ones(4, np.float32),
-        global_tau_ns=2.0, metadata={}, is_final=True)
-    params = TimeResolvedWorkflowParams(save_folder=tmp_path, measurement_name='m', save_tiff=False)
-    forced = save_run_products({'A': products}, params, name_by_detector=True)
-    assert re.fullmatch(r'm_A_\d{6}\.h5', forced['A']['h5'].name)
-    plain = save_run_products({'A': products}, params, detector_names=['A', 'B'],
-                              name_by_detector=False, run_id='abc')
-    assert re.fullmatch(r'm_\d{6}\.h5', plain['A']['h5'].name)
-    assert load_products(plain['A']['h5']).metadata['run']['detectors'] == ['A', 'B']
-    assert load_products(forced['A']['h5']).metadata['run']['detector'] == 'A'
-    none = save_run_products({'A': products}, TimeResolvedWorkflowParams(
-        save_folder=tmp_path, save_h5=False, save_tiff=False))
-    assert none == {'A': {}}

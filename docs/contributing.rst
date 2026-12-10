@@ -58,9 +58,9 @@ ImSwitch2's tests live in a ``_test/`` folder in each module's directory.  ImCon
 them into ``_test/unit/`` and ``_test/ui/``: if you have added a new widget to the hardware
 control module and want to write UI tests for it, place them in ``imswitch/imcontrol/_test/ui/``.
 
-Every pull request runs the linter and the tests that need no display, in three lanes
-(``unit``, ``improcess`` and ``core``; see ``.github/workflows/ci.yml``).  To run them the way
-CI does, after ``pip install -e ".[test]"``:
+Every pull request runs the linter and the tests that need no display, in four lanes
+(``unit``, ``improcess``, ``core`` and ``slm``; see ``.github/workflows/ci.yml``).
+To run the three base lanes without SLMCore the way CI does, after ``pip install -e ".[test]"``:
 
 .. code-block:: bash
 
@@ -70,6 +70,10 @@ CI does, after ``pip install -e ".[test]"``:
        imswitch/imcontrol/controller/_test imswitch/improcess/_test \
        imswitch/imcommon/_test imswitch/imscripting/_test \
        --ignore=imswitch/improcess/_test/test_snouty.py
+
+The ``slm`` lane adds the published optional SLMCore wheel and repeats only the
+relevant integration tests. See :doc:`no-hardware-validation` for the focused
+command, dependency isolation rationale and how to add tests to this lane.
 
 A new test directory runs in CI only once it is added to one of the lanes.  The UI tests in
 ``imswitch/imcontrol/_test/ui`` need a display and run in the manually started

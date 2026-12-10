@@ -31,7 +31,6 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.runstate import RunState
 from imswitch.improcess.analysis.segmentation import SegmentationAnalysis
@@ -401,9 +400,9 @@ class SegmentationWidget(QtWidgets.QWidget):
         self.exportButton.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         self.exportButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
         exportMenu = QtWidgets.QMenu(self.exportButton)
-        self.exportCsvAction = exportMenu.addAction(instrumentIcon('export'), "Object table (CSV)…")
+        self.exportCsvAction = exportMenu.addAction("Object table (CSV)…")
         self.exportCsvAction.setToolTip("Area, bounds and intensity of each object.")
-        self.exportJsonAction = exportMenu.addAction(instrumentIcon('export'), "Labels and table (JSON)…")
+        self.exportJsonAction = exportMenu.addAction("Labels and table (JSON)…")
         self.exportJsonAction.setToolTip("The label image, the object table and the settings used.")
         self.exportButton.setMenu(exportMenu)
         output = QtWidgets.QHBoxLayout()

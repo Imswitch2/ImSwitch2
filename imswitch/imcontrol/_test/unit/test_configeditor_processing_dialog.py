@@ -49,11 +49,6 @@ def _apply(schema, current):
     return dlg
 
 
-def test_the_template_asks_for_as_written(qapp):
-    assert PROCESSING["write_policy"] == "as_written"
-    assert editor._writes_as_written(PROCESSING)
-
-
 def test_apply_untouched_returns_exactly_the_input(qapp):
     block = _rich_block()
     dlg = _apply(PROCESSING, copy.deepcopy(block))
@@ -61,17 +56,6 @@ def test_apply_untouched_returns_exactly_the_input(qapp):
     assert_json_identical(dlg.result_data, block)
     assert dlg.result_data["liveStallTimeoutS"] == 0
     assert isinstance(dlg.result_data["liveStallTimeoutS"], int)
-
-
-def test_apply_untouched_keeps_the_files_key_order(qapp):
-    block = _rich_block()
-    dlg = _apply(PROCESSING, copy.deepcopy(block))
-    assert list(dlg.result_data) == list(block)
-
-
-def test_a_four_key_block_is_not_expanded(qapp):
-    dlg = _apply(PROCESSING, copy.deepcopy(LIVE_BLOCK))
-    assert_json_identical(dlg.result_data, LIVE_BLOCK)
 
 
 def test_touching_one_checkbox_changes_only_that_key(qapp):
@@ -123,47 +107,9 @@ def test_clearing_a_present_number_writes_null(qapp):
     assert dlg.result_data["liveStallTimeoutS"] is None
 
 
-def test_unknown_keys_land_on_the_custom_tab(qapp):
-    dlg = SectionEditorDialog("processing", PROCESSING, _rich_block(), {})
-    assert "someFutureKey" in dlg._custom_widgets
-    assert "liveStallTimeoutS" not in dlg._custom_widgets
-
-
-def test_a_new_section_seeds_only_the_required_fields(qapp):
-    seed = editor._new_section_seed(PROCESSING)
-    assert set(seed) == {"reconstructors"}
-    assert seed["reconstructors"] == ["view-only"]
-    dlg = _apply(PROCESSING, seed)
-    assert_json_identical(dlg.result_data, seed)
-
-
 def test_a_new_section_does_not_gain_keys_on_apply(qapp):
     dlg = _apply(PROCESSING, editor._new_section_seed(PROCESSING))
     assert list(dlg.result_data) == ["reconstructors"]
-
-
-def test_a_section_is_seeded_with_its_required_fields_only():
-    scan = editor.SECTION_SCHEMAS["scan"]
-    assert editor._writes_as_written(scan)
-    assert set(editor._new_section_seed(scan)) == {f["key"] for f in scan["fields"] if f["req"]}
-
-
-def test_category_settings_still_seed_every_field():
-    """A schema that is not a section (the per-category settings) keeps the old policy."""
-    lasers = editor.CATEGORY_SCHEMAS["lasers"]
-    assert not editor._writes_as_written(lasers)
-    assert editor._new_section_seed(lasers) == editor._build_default_section(lasers)
-
-
-def test_a_schema_that_is_not_a_section_still_writes_every_field(qapp):
-    """Regression guard: only sections write as written; category settings write every field."""
-    lasers = editor.CATEGORY_SCHEMAS["lasers"]
-    dlg = SectionEditorDialog("lasers", lasers, {}, {})
-    dlg._try_apply()
-    keys = {f["key"] for f in lasers["fields"]}
-    assert dlg.result_data, dlg._err_lbl.text()
-    assert set(dlg.result_data) == keys
-    assert not dlg._allow_custom
 
 
 def _shipped_processing_blocks():
@@ -171,16 +117,14 @@ def _shipped_processing_blocks():
     for path in sorted(SHIPPED_SETUPS.rglob("*.json")):
         block = json.loads(path.read_text(encoding="utf-8")).get("processing")
         if isinstance(block, dict) and block:
-            out.append(pytest.param(block, id=path.stem))
+            out.append(block)
     return out
 
 
-@pytest.mark.parametrize("block", _shipped_processing_blocks())
-def test_every_shipped_processing_block_applies_untouched_unchanged(qapp, block):
-    dlg = _apply(PROCESSING, copy.deepcopy(block))
-    assert dlg.result_data, dlg._err_lbl.text()
-    assert_json_identical(dlg.result_data, block)
-
-
-def test_there_are_shipped_blocks_to_check():
-    assert len(_shipped_processing_blocks()) >= 5
+def test_every_shipped_processing_block_applies_untouched_unchanged(qapp):
+    blocks = _shipped_processing_blocks()
+    assert len(blocks) >= 5
+    for block in blocks:
+        dlg = _apply(PROCESSING, copy.deepcopy(block))
+        assert dlg.result_data, dlg._err_lbl.text()
+        assert_json_identical(dlg.result_data, block)

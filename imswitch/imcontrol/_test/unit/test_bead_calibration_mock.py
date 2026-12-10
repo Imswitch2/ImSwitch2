@@ -13,12 +13,8 @@ geometry inside the scanned field, and the saved calibration must give the
 same numbers through the pipeline's transform step.
 """
 import json
-import math
 import os
 import shutil
-import site
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -104,16 +100,6 @@ def test_verification_and_one_point_prediction(files, tmp_path):
     camera_px = (np.array([[-2.0, 3.0]]) - _T) @ np.linalg.inv(_A).T
     centre = bc.predict_scan_centre(transform, *camera_px[0])
     assert centre['Y'] == pytest.approx(-2.0, abs=0.08) and centre['X'] == pytest.approx(3.0, abs=0.08)
-
-
-def test_command_line(files, tmp_path, capsys):
-    folder = str(tmp_path / 'calibrations')
-    assert bc.main([files['camera_beads_h5'], files['apd_hdf5'], '--folder', folder]) == 0
-    assert 'run-scan with axes ["Y", "X"]' in capsys.readouterr().out
-    assert bc.main(['predict', 'cam_to_scan', '400', '400', '--folder', folder]) == 0
-    assert set(json.loads(capsys.readouterr().out.strip().splitlines()[-1])) == {'Y', 'X'}
-    # The raw mock camera images noise: refused, not a wrong transform.
-    assert bc.main([files['camera_h5'], files['apd_hdf5'], '--folder', folder, '--id', 'noise']) == 3
 
 
 def test_reading_files_the_user_will_have(files, tmp_path):

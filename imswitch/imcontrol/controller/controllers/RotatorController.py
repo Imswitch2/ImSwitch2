@@ -338,14 +338,15 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                         and not moving and device_usable(manager))
             self._widget.setReachedPosition(name, manager.matchNamedPosition(pos) if physical else None,
                                             physical=physical)
-        # Recorded with every snap/recording (Rotator:<name>:Position), so a
-        # recording says which angle it was taken at and replay can offer it.
-        # Nothing listens for this key: writing it never moves the mount.
+        # Empty string is serializable in recordings and rejected by replay's
+        # numeric validation. Do not retain a stale physical angle.
         sharedAttrs = getattr(self.__dict__.get('_commChannel'), 'sharedAttrs', None)
         if sharedAttrs is not None:
             try:
-                sharedAttrs[(_attrCategory, name, _positionAttr)] = pos
-            except Exception:  # noqa: BLE001 - metadata must not break a move
+                sharedAttrs[(_attrCategory, name, _positionAttr)] = (
+                    pos if pos is not None and caps.positionReadback and not simulated
+                    and not moving and device_usable(manager) else '')
+            except Exception:  # metadata must not break a move
                 pass
         return pos
 

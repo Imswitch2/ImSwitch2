@@ -8,7 +8,7 @@ stays findable by hover and by a screen reader.
 
 from __future__ import annotations
 
-from qtpy import QtCore, QtGui, QtWidgets
+from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.icons import improcessIcon, namedIcon
@@ -33,7 +33,7 @@ def _icon(name: str, owner=None):
 
 
 def iconButton(
-    icon_name: str | QtGui.QIcon,
+    icon_name: str,
     text: str,
     tooltip: str | None = None,
     *,
@@ -42,17 +42,13 @@ def iconButton(
 ) -> QtWidgets.QToolButton:
     """An icon-only tool button.
 
-    ``icon_name`` is a symbol name (``"overlay-curves"``), a qtawesome name
-    (``"mdi6.content-copy"``) or a ready icon (``instrumentIcon("refresh")``,
-    ``improcessIcon(...)``). ``text`` is
+    ``icon_name`` is a symbol name (``"overlay-curves"``) or a qtawesome name
+    (``"mdi6.content-copy"``). ``text`` is
     what the button does, in words: it stays the button's ``text()`` and its
     accessible name though only the icon is drawn. ``tooltip`` defaults to it.
     """
     button = QtWidgets.QToolButton(owner)
-    if isinstance(icon_name, QtGui.QIcon):
-        button.setIcon(icon_name)
-    else:
-        button.setIcon(_icon(icon_name, owner))
+    button.setIcon(_icon(icon_name, owner))
     button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
     button.setText(text)
     button.setToolTip(tooltip or text)

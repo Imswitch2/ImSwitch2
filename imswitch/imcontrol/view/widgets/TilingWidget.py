@@ -5,8 +5,8 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
-from imswitch.imcommon.view.guitools.imagetools import bestLevels
 from imswitch.imcommon.view.brand import instrumentIcon
+from imswitch.imcommon.view.guitools.imagetools import bestLevels
 from imswitch.imcontrol.model.workflows.spiral import SERPENTINE, SPIRAL
 
 from imswitch.imcontrol.view import guitools

@@ -4,7 +4,6 @@ import math
 
 from qtpy import QtWidgets, QtCore, QtGui
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.compact_buttons import iconButton
 
 # Row formatting is shared with imcontrol's Line Profile panel (one Profile
@@ -164,11 +163,11 @@ class ResultsTableWidget(QtWidgets.QWidget):
             toolbar.addWidget(self.copyButton)
         if show_csv:
             self.csvButton = iconButton(
-                instrumentIcon('export'), "Save CSV…", "Save the table as a CSV file"
+                "export", "Save CSV…", "Save the table as a CSV file"
             )
             self.csvButton.clicked.connect(self._on_save_csv)
             self.loadCsvButton = iconButton(
-                instrumentIcon('import'),
+                "import",
                 "Load CSV…",
                 "Replace the table with the contents of a CSV file",
             )
@@ -177,7 +176,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
             toolbar.addWidget(self.loadCsvButton)
         if show_clear:
             self.clearButton = iconButton(
-                instrumentIcon('clear'),
+                "clear",
                 "Clear",
                 "Remove the selected rows, or every row when none are selected "
                 "(Delete). Only the table changes; no result or file is touched.",
@@ -460,7 +459,7 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self.plotXLabel = QtWidgets.QLabel("X")
         self.plotYLabel = QtWidgets.QLabel("Y")
         self.plotButton = iconButton(
-            instrumentIcon('graph'), "Plot", "Plot this into the Graph panel"
+            "graph", "Plot", "Plot this into the Graph panel"
         )
         self.plotButton.setEnabled(False)
 

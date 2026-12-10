@@ -33,7 +33,7 @@ def test_reverse_uses_exact_forward_endpoint():
     assert backward[-1] == forward[0]
 
 
-@pytest.mark.parametrize('values', [(1, 5), (5, 1), (0, 2)])
-def test_reject_degenerate_areas(values):
-    with pytest.raises(ValueError, match='at least 2'):
-        calibration_visits(values[0], 21, 20., values[1], 5, SERPENTINE)
+def test_reject_degenerate_areas():
+    for values in [(1, 5), (5, 1), (0, 2)]:
+        with pytest.raises(ValueError, match='at least 2'):
+            calibration_visits(values[0], 21, 20., values[1], 5, SERPENTINE)

@@ -21,8 +21,8 @@ from qtpy.QtCore import QObject, QTimer
 from qtpy.QtWidgets import QMessageBox
 
 from ..basecontrollers import ImConWidgetController
-from .._common_stop import CommonStopMember, commonStopOf
 from imswitch.imcommon.framework import Signal, SignalInterface
+from .._common_stop import CommonStopMember, commonStopOf
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.EtSnoutyPaths import getEtSnoutyPath
 from imswitch.imcontrol.model.managers import LeasePurpose

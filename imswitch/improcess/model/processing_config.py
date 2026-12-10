@@ -12,8 +12,40 @@ are out of scope for the layering pass. The layering guard test allowlists this
 module for that reason.
 """
 
+import json
+import os
+from types import SimpleNamespace
 from typing import Any
 from pathlib import Path
+
+
+def hardware_setup_excluded() -> bool:
+    """True when this run was started without ImControl on purpose
+    (``imswitch --modules improcess``, the ImProcess application).
+
+    ImProcess then neither reads nor resolves the hardware setup -- which
+    would import imcontrol's model, its device managers included -- and uses
+    its standalone defaults. A modules.json without ImControl is left as it
+    was: that run still reads the ``processing`` block of the selected setup.
+    """
+    from imswitch.imcommon.model import modulesconfigtools
+
+    moduleIds = modulesconfigtools.modulesForThisRun()
+    return moduleIds is not None and "imcontrol" not in moduleIds
+
+
+def _memory_options_from_options_file():
+    """``Options.memory`` read straight from the options file, without
+    imcontrol: the per-machine limits apply to ImProcess running alone too."""
+    from imswitch.imcommon.model import dirtools
+
+    path = os.path.join(dirtools.UserFileDirs.Config, "imcontrol_options.json")
+    try:
+        with open(path, "r") as optionsFile:
+            memory = json.load(optionsFile).get("memory")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return SimpleNamespace(**memory) if isinstance(memory, dict) else None
 
 
 def selected_setup_path() -> Path | None:
@@ -22,6 +54,8 @@ def selected_setup_path() -> Path | None:
     This module is the sole lazy ImProcess -> ImControl config adapter; other
     ImProcess consumers should use it rather than import ImControl directly.
     """
+    if hardware_setup_excluded():
+        return None
     try:
         from imswitch.imcontrol.model import configfiletools
 
@@ -71,6 +105,15 @@ def load_processing_config(logger: Any = None) -> dict[str, Any]:
 
 def load_processing_setup(logger: Any = None):
     """Read the processing configuration and viewer summary from the same setup."""
+    if hardware_setup_excluded():
+        from imswitch.imcommon.model import memory_limits
+
+        memory_limits.configure(_memory_options_from_options_file(), logger=logger)
+        if logger is not None:
+            logger.info("ImControl is not part of this run; ImProcess uses its "
+                        "standalone defaults and reads no hardware setup")
+        return {}, None
+
     from imswitch.imcommon.model.setup_summary import viewerSetupSummary
 
     try:

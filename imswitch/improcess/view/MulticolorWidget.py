@@ -9,7 +9,6 @@ from qtpy import QtCore, QtWidgets
 
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.icons import improcessIcon
-from imswitch.improcess.view.compact_buttons import iconButton
 from imswitch.imcommon.view.guitools.CollapsibleSection import CollapsibleSection
 from imswitch.improcess.analysis.multicolor import (
     alignment_summary,
@@ -140,12 +139,15 @@ class MulticolorWidget(QtWidgets.QWidget):
 
         self.alignmentPathEdit = QtWidgets.QLineEdit()
         self.alignmentPathEdit.setPlaceholderText("alignment .h5")
-        # Icon-only, so the file row fits a narrow dock with dev's icons.
+        # Icon-only, so the path box keeps the room: two text buttons beside it
+        # made the Alignment row about as wide as a narrow dock.
         self.browseLoadButton = iconButton(
-            instrumentIcon('open-folder'), "Browse", "Browse: choose an alignment file to load"
+            "open-folder", "Browse", "Choose an alignment file to load",
+            owner=self,
         )
         self.browseSaveButton = iconButton(
-            instrumentIcon('save'), "Save As", "Save As: choose where to save the alignment"
+            "save", "Save As", "Choose where to save the alignment",
+            owner=self,
         )
 
         self.beadSigmaSpin = QtWidgets.QDoubleSpinBox()
@@ -276,11 +278,7 @@ class MulticolorWidget(QtWidgets.QWidget):
             button.setSizePolicy(
                 QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
             )
-            row, column = divmod(index, _BUTTON_COLUMNS)
-            # The last button takes the rest of its row, so a long label with
-            # an icon (Save Current) does not widen a column of the grid.
-            span = _BUTTON_COLUMNS - column if index == len(actions) - 1 else 1
-            buttons.addWidget(button, row, column, 1, span)
+            buttons.addWidget(button, index // _BUTTON_COLUMNS, index % _BUTTON_COLUMNS)
 
         layout = QtWidgets.QVBoxLayout()
         layout.setContentsMargins(*(_PANEL_MARGIN,) * 4)

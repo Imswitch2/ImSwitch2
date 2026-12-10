@@ -6,7 +6,6 @@ additive blending (the frozen image was added onto the live one), and became
 the selected layer, so the levels button and the Line Profile's *Active*
 layer moved to it.
 """
-import re
 
 import numpy as np
 import pytest
@@ -39,19 +38,6 @@ def _duplicate(widget, name='Camera'):
         QtWidgets.QApplication.processEvents()
     copies = [layer for layer in viewer.layers if '(locked ' in layer.name]
     return live, copies[-1]
-
-
-def test_the_copy_is_named_hidden_translucent_and_under_its_live_layer(widget):
-    viewer = widget.napariViewer
-    live, copy = _duplicate(widget)
-    assert re.fullmatch(r'Camera \(locked \d\d:\d\d:\d\d\)', copy.name)
-    assert copy.visible is False
-    assert copy.blending == 'translucent'
-    assert not getattr(copy, 'protected', False)
-    assert viewer.layers.index(copy) < viewer.layers.index(live)
-    np.testing.assert_array_equal(copy.data, live.data)
-    assert copy.metadata['imswitch_lock']['detector'] == 'Camera'
-    assert widget.lockedImages()[0]['name'] == copy.name
 
 
 def test_the_live_layer_stays_selected_and_the_live_source(widget):

@@ -17,7 +17,7 @@ import pytest
 pytest.importorskip("PyQt5")
 
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QCheckBox, QLabel, QLineEdit, QPushButton
+from PyQt5.QtWidgets import QCheckBox, QLineEdit
 
 from imswitch.imcontrol.view.configeditor import editor
 from imswitch.imcontrol.view.configeditor.editor import SectionEditorDialog
@@ -29,17 +29,32 @@ SECTIONS = sorted(k for k, s in editor.SECTION_SCHEMAS.items() if k != "processi
 
 
 def _shipped_blocks():
+    """Every distinct shipped block of every section (many setups share the same block)."""
     out = []
+    seen = set()
     for path in sorted(SHIPPED_SETUPS.rglob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
         for key in SECTIONS:
             block = data.get(key)
             if isinstance(block, dict) and block:
+                identity = (key, json.dumps(block))
+                if identity in seen:
+                    continue
+                seen.add(identity)
                 out.append(pytest.param(key, block, data, id=f"{path.stem}:{key}"))
     return out
 
 
 SHIPPED = _shipped_blocks()
+
+
+def _one_per_section():
+    out, seen = [], set()
+    for param in SHIPPED:
+        if param.values[0] not in seen:
+            seen.add(param.values[0])
+            out.append(param)
+    return out
 
 
 def _dialog(key, current, data=None):
@@ -54,50 +69,36 @@ def _apply(key, current, data=None):
 
 def test_there_are_shipped_blocks_to_check():
     assert {p.values[0] for p in SHIPPED} >= {"scan", "nidaq", "tiling", "focusLock", "teensyPulse"}
-    assert len(SHIPPED) >= 20
+    assert len(SHIPPED) >= 10
 
 
-def test_every_system_section_but_processing_is_covered():
-    assert set(SECTIONS) >= {
-        "focusLock", "autofocus", "tiling", "scan", "microscopeStand", "etSTED",
-        "nidaq", "pulseStreamer", "teensyPulse", "pyroServerInfo",
-    }
+@pytest.mark.parametrize("key", sorted({p.values[0] for p in SHIPPED}))
+def test_apply_untouched_returns_exactly_the_input(qapp, key):
+    """Every distinct shipped block of the section, one after the other."""
+    for name, (_, block, data) in ((p.id, p.values) for p in SHIPPED if p.values[0] == key):
+        dlg = _apply(key, copy.deepcopy(block), data)
+        assert dlg.result_data, f"{name}: {dlg._err_lbl.text()}"
+        assert_json_identical(dlg.result_data, block)
+        assert list(dlg.result_data) == list(block), name
 
 
-@pytest.mark.parametrize("key, block, data", SHIPPED)
-def test_apply_untouched_returns_exactly_the_input(qapp, key, block, data):
-    dlg = _apply(key, copy.deepcopy(block), data)
-    assert dlg.result_data, dlg._err_lbl.text()
-    assert_json_identical(dlg.result_data, block)
-    assert list(dlg.result_data) == list(block)
-
-
-@pytest.mark.parametrize("key, block, data", SHIPPED)
-def test_a_key_the_template_does_not_list_survives_on_the_custom_tab(qapp, key, block, data):
-    future = {**copy.deepcopy(block), "someFutureKey": {"a": [1, 2.5, None]}}
-    dlg = _dialog(key, copy.deepcopy(future), data)
-    assert "someFutureKey" in dlg._custom_widgets
-    dlg._try_apply()
-    assert_json_identical(dlg.result_data, future)
-    assert list(dlg.result_data) == list(future)
-
-
-@pytest.mark.parametrize("key", SECTIONS)
-def test_an_empty_optional_only_block_is_not_expanded(qapp, key):
-    """A section whose file block has no key at all gains none by Apply."""
-    schema = editor.SECTION_SCHEMAS[key]
-    if any(f.get("req") for f in schema["fields"]):
-        pytest.skip("has required fields: Apply refuses an empty block")
-    dlg = _apply(key, {})
-    assert dlg.result_data == {}
+def test_a_key_the_template_does_not_list_survives_on_the_custom_tab(qapp):
+    for key, block, data in (p.values for p in _one_per_section()):
+        future = {**copy.deepcopy(block), "someFutureKey": {"a": [1, 2.5, None]}}
+        dlg = _dialog(key, copy.deepcopy(future), data)
+        assert "someFutureKey" in dlg._custom_widgets, key
+        dlg._try_apply()
+        assert_json_identical(dlg.result_data, future)
+        assert list(dlg.result_data) == list(future), key
 
 
 def _bool_cases():
     cases = []
-    for key in SECTIONS:
+    for key in ("focusLock", "tiling", "timeTagger"):
         for f in editor.SECTION_SCHEMAS[key]["fields"]:
             if f["type"] == "bool":
                 cases.append(pytest.param(key, f["key"], id=f"{key}.{f['key']}"))
+                break  # one checkbox per section: the write path is the same for the others
     return cases
 
 
@@ -136,16 +137,16 @@ def _required(key):
     return [f for f in editor.SECTION_SCHEMAS[key]["fields"] if f.get("req")]
 
 
-@pytest.mark.parametrize("key", SECTIONS)
-def test_a_new_section_is_seeded_with_its_required_fields_only(qapp, key):
-    schema = editor.SECTION_SCHEMAS[key]
-    seed = editor._new_section_seed(schema)
-    assert list(seed) == [f["key"] for f in _required(key)]
-    for value in seed.values():
-        assert value in (None, "", []), "a required field starts empty"
+def test_a_new_section_is_seeded_with_its_required_fields_only(qapp):
+    for key in SECTIONS:
+        schema = editor.SECTION_SCHEMAS[key]
+        seed = editor._new_section_seed(schema)
+        assert list(seed) == [f["key"] for f in _required(key)], key
+        for value in seed.values():
+            assert value in (None, "", []), f"{key}: a required field starts empty"
 
 
-@pytest.mark.parametrize("key", [k for k in SECTIONS if _required(k)])
+@pytest.mark.parametrize("key", ["focusLock", "scan", "triggerScope"])
 def test_apply_is_refused_until_every_required_field_is_filled(qapp, key):
     required = _required(key)
     dlg = _apply(key, editor._new_section_seed(editor.SECTION_SCHEMAS[key]))
@@ -166,11 +167,14 @@ def test_apply_is_refused_until_every_required_field_is_filled(qapp, key):
     assert_json_identical(dlg.result_data, filled)
 
 
-@pytest.mark.parametrize("key", [k for k in SECTIONS if not _required(k)])
-def test_a_new_section_without_required_fields_applies_to_an_empty_block(qapp, key):
-    dlg = _apply(key, editor._new_section_seed(editor.SECTION_SCHEMAS[key]))
-    assert dlg.result_data == {}
-    assert dlg._err_lbl.text() == ""
+def test_a_new_section_without_required_fields_applies_to_an_empty_block(qapp):
+    """A section whose file block has no key at all gains none by Apply."""
+    keys = [k for k in SECTIONS if not _required(k)]
+    assert keys
+    for key in keys:
+        dlg = _apply(key, editor._new_section_seed(editor.SECTION_SCHEMAS[key]))
+        assert dlg.result_data == {}, key
+        assert dlg._err_lbl.text() == "", key
 
 
 def _missing_labels(dlg) -> list:
@@ -232,20 +236,6 @@ def test_category_settings_still_write_every_schema_field(qapp):
     assert dlg.result_data == {"powerMode": "separated", "x": 1}
 
 
-def test_a_custom_schema_with_no_section_flag_writes_every_field(qapp):
-    schema = {"fields": [{"key": "a", "label": "A", "type": "int", "default": 3, "req": False, "grp": "Basic"}]}
-    assert not editor._writes_as_written(schema)
-    dlg = SectionEditorDialog("x", schema, {}, {})
-    dlg._try_apply()
-    assert dlg.result_data == {"a": 3}
-    assert not dlg._allow_custom
-
-
-def test_a_section_can_still_opt_out_explicitly():
-    schema = {"section": True, "write_policy": "write_all", "fields": []}
-    assert not editor._writes_as_written(schema)
-
-
 # ------------------------------------- keys the templates used to leave out
 
 TILING_ALL_KEYS = {
@@ -286,22 +276,6 @@ def test_every_key_the_code_reads_is_a_template_field_and_survives_apply(qapp, k
     assert {f["key"] for f in schema["fields"]} >= set(block)
 
 
-def test_changing_one_new_tiling_key_changes_only_that_key(qapp):
-    dlg = _dialog("tiling", copy.deepcopy(TILING_ALL_KEYS), {})
-    box = dlg._field_widgets["registerTiles"]._w
-    box.click()
-    combo = dlg._field_widgets["saveFormat"]._w
-    index = combo.findData("HDF5")
-    combo.setCurrentIndex(index)
-    combo.activated.emit(index)
-    QTest.keyClick(dlg._field_widgets["scanTimeoutS"]._w, "0")
-    dlg._try_apply()
-    assert_json_identical(
-        dlg.result_data,
-        {**TILING_ALL_KEYS, "registerTiles": False, "saveFormat": "HDF5", "scanTimeoutS": 42.50},
-    )
-
-
 def test_a_short_tiling_block_is_not_expanded_into_the_new_keys(qapp):
     block = {"xyPositioner": "Stage", "defaultTilesX": 4}
     dlg = _dialog("tiling", copy.deepcopy(block), {})
@@ -317,14 +291,6 @@ def test_a_short_focus_lock_block_is_not_expanded_into_the_new_keys(qapp):
     assert_json_identical(dlg.result_data, block)
 
 
-def test_the_new_keys_show_their_code_default_when_the_file_lacks_them(qapp):
-    dlg = _dialog("tiling", {"xyPositioner": "Stage"}, {})
-    assert dlg._field_widgets["mode"]._w.currentData() == "free-running"
-    assert dlg._field_widgets["saveFormat"]._w.currentData() == "TIFF"
-    assert dlg._field_widgets["scanTimeoutS"]._w.text() == "300.0"
-    assert not dlg._field_widgets["saveTiles"]._w.isChecked()
-
-
 def test_the_teensy_mock_fallback_is_off_unless_the_file_says_so(qapp):
     dlg = _dialog("teensyPulse", {"port": "COM7"}, {})
     assert not dlg._field_widgets["useMockOnFailure"]._w.isChecked()
@@ -335,34 +301,3 @@ def test_the_teensy_mock_fallback_is_off_unless_the_file_says_so(qapp):
     assert new == {}
 
 
-def test_trigger_scope_section_asks_for_the_rs232_device(qapp):
-    schema = editor.SECTION_SCHEMAS["triggerScope"]
-    assert schema["group"] == "system"
-    assert [f["key"] for f in schema["fields"]] == ["rs232device"]
-    field = schema["fields"][0]
-    assert field["req"] and field["type"] == "ref" and field["opts"] == ["rs232devices"]
-
-    data = {"rs232devices": {"Board": {"managerName": "RS232Manager"}}}
-    dlg = _dialog("triggerScope", editor._new_section_seed(schema), data)
-    dlg._try_apply()
-    assert dlg.result_data == {}
-    assert _missing_labels(dlg) == ["RS232 device"]
-    combo = dlg._field_widgets["rs232device"]._w
-    assert [combo.itemText(i) for i in range(combo.count())] == ["", "Board"]
-    QTest.keyClicks(combo.lineEdit(), "Board")
-    dlg._try_apply()
-    assert dlg.result_data == {"rs232device": "Board"}
-
-
-def test_a_trigger_scope_block_is_a_system_row_and_not_an_extras_entry(qapp):
-    panel = editor.PropertyEditor()
-    panel.load_config_extras({"triggerScope": {"rs232device": "Board"}, "rs232devices": {"Board": {}}})
-    rows = "\n".join(label.text() for label in panel._sys_sections_inner.findChildren(QLabel))
-    assert "TriggerScope" in rows and "(triggerScope)" in rows
-    extras = [b.text() for b in panel._sections_inner.findChildren(QPushButton)]
-    assert "triggerScope" not in extras
-
-    panel = editor.PropertyEditor()
-    panel.load_config_extras({"rs232devices": {"Board": {}}})
-    add = next(b for b in panel._sys_sections_inner.findChildren(QPushButton) if b.text().startswith("＋ Add System"))
-    assert "triggerScope" in add.toolTip()

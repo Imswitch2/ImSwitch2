@@ -255,15 +255,15 @@ def test_a_panel_added_later_goes_to_its_declared_stack(imcontrolApp):
 
 
 def test_a_fresh_layout_tabs_the_workflow_panels_in_a_side_column(imcontrolApp):
-    app = imcontrolApp(widgets=BASE_WIDGETS + ['Timelapse', 'ScriptRunner', 'Watcher'],
+    app = imcontrolApp(widgets=BASE_WIDGETS + ['Tiling', 'Watcher'],
                        edit=lambda data: data.pop('widgetLayout', None))
 
-    assert _tabTitles(app.view.docks['Timelapse']) == [
-        'Recording', 'Timelapse', 'Script Runner', 'File Watcher']
+    assert _tabTitles(app.view.docks['Watcher']) == [
+        'Recording', 'Tiling', 'File Watcher']
     tabs = app.view.docks['Recording'].container()
     assert tabs.stack.currentWidget() is app.view.docks['Recording']
     # In a column beside the detector settings' column -- not a row of its own.
-    assert _commonContainer(app.view.docks['Timelapse'], app.view.docks['Settings']).type() \
+    assert _commonContainer(app.view.docks['Watcher'], app.view.docks['Settings']).type() \
         == 'horizontal'
     assert tabs.container() is not app.view.docks['Settings'].container()
 
@@ -289,8 +289,8 @@ def test_the_save_question_says_when_the_api_appears(imcontrolApp):
 
     [save] = [q for q in app.ui.asked if q[0] == 'save']
     assert 'only after ImSwitch restarts' in save[3]
-    # The panel's exported functions are named (the first six, alphabetically:
-    # with feat/timelapse's target calls startTiling is among the "more").
+    # The panel's exported functions are named (the first few, alphabetically:
+    # with the tiling target calls, startTiling is among the "more").
     from imswitch.imcontrol.controller.runtime_panels import apiFunctionNames
     from imswitch.imcontrol.controller.controllers import resolve_controller
     names = apiFunctionNames(resolve_controller('TilingController'))
@@ -502,6 +502,27 @@ def test_startup_problems_go_to_the_viewer_welcome_not_to_message_boxes(
     assert 'Console' in notice and '1 warning' in notice
     assert app.view.hardwareStatusWidget.startupList.count() == \
         len(app.controller.startupMessages.messages())
+
+
+
+def test_optional_dependency_controller_failure_keeps_placeholder(imcontrolApp, monkeypatch):
+    from imswitch.imcontrol.model.panels import PanelDependencyError
+
+    class MissingDependencyController(_BrokenController):
+        def __init__(self, *args, **kwargs):
+            getWidgetStatePersistence().register('BrokenFFT', self)
+            raise PanelDependencyError('Install the optional test package')
+
+    monkeypatch.setattr(controllerTable, 'ConsoleController', MissingDependencyController, raising=False)
+    app = imcontrolApp()
+    assert 'Console' in app.view.docks
+    assert 'Console' not in app.controller.controllers
+    assert 'Console' not in app.view.widgets
+    assert not getWidgetStatePersistence().isRegistered('BrokenFFT')
+    placeholder = app.view.panelPlaceholders['Console']
+    assert 'Install the optional test package' in placeholder.message.text()
+    assert 'Console' in app.controller.panelService.startupProblems()
+    assert app.controller.panelService.addPanel('Console') == 'shown'
 
 
 def test_a_failing_core_panel_still_stops_imcontrol(imcontrolApp, monkeypatch):
@@ -750,3 +771,309 @@ def test_adding_autofocus_takes_no_camera_lease(imcontrolApp, monkeypatch):
     assert app.ui.formCurrent['camera'] == 'Camera'
     assert 'Autofocus' in app.controller.controllers
     assert acquired == []
+
+
+# --------------------------------------------------------------------------
+# SLMCore: optional package boundary and full Setup Mode round trips
+# --------------------------------------------------------------------------
+
+
+def _mockSlmSetup(data):
+    data['slms'] = {'test_slm': {
+        'managerName': 'HamamatsuSLMusbManager',
+        'managerProperties': {'mockermode': True},
+        'definition': {
+            'identity': {'serial_number': 'CI-MOCK-SLM', 'display_name': 'Test SLM'},
+            'geometry': {'width': 64, 'height': 48, 'pixel_size_um': 12.5},
+            'sections': {'layout': {'n_sections': 1}},
+        },
+    }}
+
+
+@pytest.mark.parametrize('slm_state', ['not_requested', 'not_configured', 'configured'])
+def test_startup_without_optional_slmcore(imcontrolApp, monkeypatch, tmp_path, slm_state):
+    """Use the real view/controller startup path, not a substitute broken panel."""
+    import builtins
+    import sys
+    from imswitch.imcommon.model import dirtools
+    from importlib import import_module
+
+    persistence = import_module("imswitch.imcommon.model.WidgetStatePersistence")
+    monkeypatch.setattr(persistence, "_persistence_instance", None)
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+    # Other tests may have already imported the optional panel. Force its
+    # actual module import again, without disturbing other loaded Qt objects.
+    for table, name in ((widgetTable, 'SLMsWidget'), (controllerTable, 'SLMsController')):
+        monkeypatch.delitem(table.__dict__, name, raising=False)
+        monkeypatch.delitem(sys.modules, f'{table.__name__}.{name}', raising=False)
+    original = builtins.__import__
+    attempts = []
+
+    def without_slmcore(name, *args, **kwargs):
+        if name == 'slmcore' or name.startswith('slmcore.'):
+            attempts.append(name)
+            raise ModuleNotFoundError('simulated missing SLMCore', name='slmcore')
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, '__import__', without_slmcore)
+    widgets = BASE_WIDGETS + (['SLMs'] if slm_state != 'not_requested' else [])
+    app = imcontrolApp(widgets, edit=_mockSlmSetup if slm_state == 'configured' else None)
+    assert all(key in app.controller.controllers for key in BASE_WIDGETS)
+    assert 'SLMs' not in app.controller.controllers
+    assert 'SLMs' not in app.view.widgets
+    assert not getWidgetStatePersistence().isRegistered('SLMs')
+    if slm_state == 'configured':
+        assert attempts
+        assert 'SLMs' in app.view.docks
+        placeholder = app.view.panelPlaceholders['SLMs']
+        assert 'SLMs is unavailable' in placeholder.title.text()
+        assert 'slmcore-microscopy[qt]==0.2.0' in placeholder.message.text()
+        assert 'Restart ImSwitch' in placeholder.message.text()
+        assert app.controller.panelService.addPanel('SLMs') == 'shown'
+        problems = app.controller.panelService.startupProblems()
+        assert 'slmcore-microscopy[qt]==0.2.0' in problems['SLMs']
+        assert any('slmcore-microscopy[qt]==0.2.0' in text for _, text in app.warnings)
+    else:
+        assert not attempts
+        if slm_state == 'not_configured':
+            assert 'SLMs' in app.view.docks
+            assert 'SLMs is not configured' in app.view.panelPlaceholders['SLMs'].title.text()
+        else:
+            assert 'SLMs' not in app.view.docks
+        assert 'SLMs' not in app.controller.panelService.startupProblems()
+
+
+
+def test_startup_with_incompatible_slmcore_host_export(imcontrolApp, monkeypatch, tmp_path):
+    """The Qt widget loads, but the controller's measurement factory is missing."""
+    pytest.importorskip('slmcore.qt')
+    import builtins
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.model import panels
+
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+    original = builtins.__import__
+
+    def incompatible_host(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == 'slmcore.host' and 'create_image_measurement' in (fromlist or ()):
+            raise ImportError("cannot import name 'create_image_measurement' from 'slmcore.host'")
+        return original(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, '__import__', incompatible_host)
+    app = imcontrolApp(BASE_WIDGETS + ['SLMs'], edit=_mockSlmSetup)
+    assert all(key in app.controller.controllers for key in BASE_WIDGETS)
+    assert 'SLMs' not in app.controller.controllers
+    assert 'SLMs' not in app.view.widgets
+    assert not getWidgetStatePersistence().isRegistered('SLMs')
+    assert 'SLMs' in app.view.docks
+    message = app.view.panelPlaceholders['SLMs'].message.text()
+    assert 'create_image_measurement' in message
+    assert 'slmcore-microscopy[qt]==0.2.0' in message
+    assert panels.PanelDependencyError.__name__ in app.controller.panelService.startupFailures['SLMs']
+
+
+@pytest.fixture
+def slmApp(imcontrolApp, monkeypatch, tmp_path):
+    """Real SLMCore configs, real Qt panel and mock-only USB manager."""
+    pytest.importorskip('slmcore.qt')
+    from slmcore import (DEFAULT_REGISTRIES, SLMConfigurationService, SLMDefinition,
+                         SLMRuntimeFactory, SLMSession, SLMWorkspace)
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.view.widgets.SLMsWidget import SLMsWidget
+    from importlib import import_module
+
+    persistence = import_module("imswitch.imcommon.model.WidgetStatePersistence")
+    monkeypatch.setattr(persistence, "_persistence_instance", None)
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+    data = {}
+    _mockSlmSetup(data)
+    info = data['slms']['test_slm']
+    definition = SLMDefinition.from_dict(info['definition'], key='test_slm')
+    workspace = SLMWorkspace(tmp_path / 'imcontrol_slm')
+    workspace.parameter_policy_store.set({'policies': {
+        'param:patterns/lens_phase/params/focal_mm': {
+            'access': 'write', 'category': 'protected',
+        },
+    }})
+    factory = SLMRuntimeFactory(definition=definition, registries=DEFAULT_REGISTRIES,
+                                correction_provider=workspace.correction_store(definition.identity))
+    storage = SLMConfigurationService(
+        store=workspace.config_store(definition.identity, DEFAULT_REGISTRIES),
+        runtime_factory=factory,
+    )
+    seed = SLMSession(runtime=factory.create_default(), configuration_service=storage,
+                      runtime_factory=factory, parameter_policy_store=workspace.parameter_policy_store)
+    try:
+        section = seed.runtime.section_keys[0]
+        for name, focal in [('sample', 225.0), ('other', 250.0)]:
+            seed.apply_section_patch(section, {
+                ('patterns', 'active'): True,
+                ('patterns', 'lens_phase', 'params', 'active'): True,
+                ('patterns', 'lens_phase', 'params', 'focal_mm'): focal,
+            })
+            seed.save_config(name)
+    finally:
+        seed.dispose()
+    info['startup_preferences'] = {'startup_config': 'sample.h5'}
+
+    # A construction failure should fail the test, not open a modal dialog.
+    def fail(_self, title, message):
+        pytest.fail(f'{title}: {message}')
+
+    monkeypatch.setattr(SLMsWidget, 'show_error', fail)
+    app = imcontrolApp(BASE_WIDGETS + ['SLMs', 'SetupModes'],
+                       edit=lambda setup: setup.update(data))
+    assert 'SLMs' in app.controller.controllers
+    assert 'SLMs' not in app.controller.panelService.startupProblems()
+    slm = app.controller.controllers['SLMs']
+    assert app.view.widgets['SLMs'].get_panel('test_slm') is not None
+    assert getWidgetStatePersistence().isRegistered('SLMs')
+    address, = slm.slm_host_bridge.section_addresses()
+    assert slm.slm_host_bridge.get_focal_length(address) == 225.0
+    return app, slm, address
+
+
+def test_slm_manager_fixed_follow_round_trip(slmApp, monkeypatch):
+    """Capture, edit through the actual editor/Manager, persist, reload, apply."""
+    from qtpy import QtWidgets
+
+    app, slm, address = slmApp
+    backend = app.controller.setupModeController
+    manager = app.controller.controllers['SetupModes']
+    widget = app.view.widgets['SetupModes']
+    bridge = slm.slm_host_bridge
+    item = f'slm/{address.slm_key}/focal/{address.section_key}'
+    scope = {'SLMs': {'kind': 'items', 'items': [item]}}
+    backend.setSetupModeGroupOwnership('general', scope)
+    assert not backend.saveSetupMode('CapturedFocal', componentNames=['SLMs'])['warnings']
+    captured = backend.getSetupMode('CapturedFocal')['state']['SLMs']
+    assert captured['slms'][address.slm_key]['focalLengths'][address.section_key] == {
+        'kind': 'fixed', 'value': 225.0,
+    }
+    # Also exercise a truly new preset, where the focal item is added in the
+    # Manager rather than captured when the preset is first created.
+    assert not backend.saveSetupMode('Focal', componentNames=[])['warnings']
+
+    def fail(title, message):
+        pytest.fail(f'{title}: {message}')
+
+    monkeypatch.setattr(widget, 'showError', fail)
+
+    def saved_binding():
+        mode = backend.getSetupMode('Focal')  # reads the saved JSON, not a UI cache
+        return (mode['state'].get('SLMs', {}).get('slms', {}).get(address.slm_key, {})
+                .get('focalLengths', {}).get(address.section_key))
+
+    def edit(kind, focal=None):
+        def inspect(dialog):
+            assert widget.getSetupModeManagerSelectedName() == 'Focal'
+            widget._beginManagerEdit()
+            details = widget._setupModeManagerDetails['Focal']
+            row = next(row for row in details['controls'] if row['itemId'] == item)
+            assert row['value'] == saved_binding()
+            # Add the focal item to the new draft, as the Add settings menu
+            # would do. Reopening an existing preset already owns the item.
+            if 'SLMs' not in widget._managerDraft['selectedScopes']:
+                widget._managerDraft['selectedScopes']['SLMs'] = {
+                    'kind': 'items', 'items': [item],
+                }
+                widget._managerDraft['includedComponents'].append('SLMs')
+                widget._populateManagerControls(details['controls'])
+            table = widget._setupModeManagerWidgets['controlsTable']
+            assert table.rowCount() == 1
+            editor = table.cellWidget(0, 2)
+            assert editor is not None
+            source, reference = editor.findChildren(QtWidgets.QComboBox)
+            source.setCurrentIndex(source.findData(kind))
+            if kind == 'fixed':
+                editor.findChild(QtWidgets.QDoubleSpinBox).setValue(focal)
+            else:
+                reference.setCurrentIndex(reference.findData('configuration'))
+            _, getter = widget._managerDraftEditors[0]
+            expected = ({'kind': 'fixed', 'value': focal} if kind == 'fixed' else
+                        {'kind': 'follow', 'reference': 'configuration'})
+            assert getter() == expected
+            # Use the normal draft serialization, signal and save handler.
+            widget._saveManagerDraft()
+            assert widget._managerDraft is None
+            dialog.reject()
+
+        monkeypatch.setattr(widget, '_execDialog', inspect)
+        widget.showSetupModeManagerDialog(
+            manager._collectModeDetails(), groups=backend.listSetupModeGroups(),
+            selectedName='Focal',
+        )
+
+    assert saved_binding() is None
+    edit('fixed', 180.0)
+    assert saved_binding() == {'kind': 'fixed', 'value': 180.0}
+    assert bridge.get_focal_length(address) == 225.0  # editing never actuates
+    assert not backend.applySetupMode('Focal').warnings
+    assert bridge.get_focal_length(address) == 180.0
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'applied'
+
+    edit('follow')
+    assert saved_binding() == {'kind': 'follow', 'reference': 'configuration', 'fallback': 225.0}
+    assert bridge.get_focal_length(address) == 180.0
+    assert not backend.applySetupMode('Focal').warnings
+    assert bridge.get_focal_length(address) == 225.0
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'applied'
+    # Reopening an existing Follow preset must remain editable.
+    edit('fixed', 195.0)
+    assert saved_binding() == {'kind': 'fixed', 'value': 195.0}
+    assert bridge.get_focal_length(address) == 225.0
+    assert not backend.applySetupMode('Focal').warnings
+    assert bridge.get_focal_length(address) == 195.0
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'applied'
+    assert manager._setupModeController is backend
+
+
+def test_slm_setup_modes_editor_fast_config_round_trip(slmApp):
+    """Two real HDF5 configurations through both Setup Mode load paths."""
+    from slmcore.qt import SLMControlMode
+
+    app, slm, address = slmApp
+    backend = app.controller.setupModeController
+    session = slm._slm_qt_session(address.slm_key)
+    bridge = slm.slm_host_bridge
+    item = f'slm/{address.slm_key}/config'
+    backend.setSetupModeGroupOwnership('general', {'SLMs': {
+        'kind': 'items', 'items': ['slm/control_mode', item],
+    }})
+    sample = session.current_config_path
+    other = session.resolve_config_path('other.h5')
+    assert sample and other and sample != other
+    assert not backend.saveSetupMode('EditorSample', componentNames=['SLMs'])['warnings']
+    bridge.set_control_mode(SLMControlMode.FAST_CONFIG)
+    assert session.activate_compiled_config(other)
+    assert not backend.saveSetupMode('FastOther', componentNames=['SLMs'])['warnings']
+
+    assert not backend.applySetupMode('EditorSample').warnings
+    assert bridge.control_mode is SLMControlMode.EDITOR
+    assert session.current_config_path == sample
+    assert bridge.get_focal_length(address) == 225.0
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'applied'
+    assert not backend.applySetupMode('FastOther').warnings
+    assert bridge.control_mode is SLMControlMode.FAST_CONFIG
+    assert session.fast_config_path == other
+    assert backend.getSetupModeSelectionStatuses()['general'] == 'applied'
+
+
+def test_slm_scripting_api_editor_and_fast_config(slmApp):
+    app, slm, address = slmApp
+    api = app.controller.api
+    key = address.slm_key
+    session = slm._slm_qt_session(key)
+    assert api.getSLMNames() == [key]
+    assert set(api.getSLMConfigNames(key)) == {'sample.h5', 'other.h5'}
+    assert api.getSLMControlMode() == 'editor'
+    assert api.getSLMCurrentConfig(key) == session.current_config_path
+    other = api.loadSLMConfig(key, 'other.h5')
+    assert other == session.current_config_path
+    api.setSLMControlMode('fast_config')
+    assert api.getSLMControlMode() == 'fast_config'
+    sample = api.loadSLMConfig(key, 'sample.h5')
+    assert sample == api.getSLMCurrentConfig(key) == session.fast_config_path
+    api.setSLMControlMode('editor')
+    assert api.getSLMControlMode() == 'editor'
+    assert api.getSLMCurrentConfig(key) == session.current_config_path == sample

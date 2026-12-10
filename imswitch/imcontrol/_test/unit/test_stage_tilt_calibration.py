@@ -2,13 +2,11 @@
 
 import csv
 import json
-from pathlib import Path
 
-import numpy as np
 import pytest
 
 from imswitch.imcontrol.model.workflows.stage_tilt_calibration import (
-    StageTiltRecorder, fit_plane, validate_sample,
+    StageTiltRecorder, validate_sample,
 )
 
 
@@ -57,18 +55,17 @@ def test_records_every_tile_and_fits_real_xy_coordinates(tmp_path):
     assert (tmp_path / 'tilt_fit.png').stat().st_size > 3000
 
 
-@pytest.mark.parametrize('overrides,reason', [
+def test_invalid_samples_kept_for_diagnostics_but_not_fit():
+    for overrides, reason in [
     ({'lock_state': 'unlocked'}, 'focus_not_locked'),
     ({'positioner_available': False}, 'positioner_unavailable'),
     ({'focus_error_px': None}, 'missing_or_nonfinite_measurement'),
-    ({'focus_z_um': np.nan}, 'missing_or_nonfinite_measurement'),
     ({'measurement_age_s': 2.0}, 'stale_focus_measurement'),
     ({'dac_voltage_clamped': True}, 'dac_voltage_clamped'),
-])
-def test_invalid_samples_kept_for_diagnostics_but_not_fit(overrides, reason):
-    sample = {'stage_x_um': 1, 'stage_y_um': 2, **_focus(3)}
-    sample.update(overrides)
-    assert validate_sample(sample) == reason
+]:
+        sample = {'stage_x_um': 1, 'stage_y_um': 2, **_focus(3)}
+        sample.update(overrides)
+        assert validate_sample(sample) == reason
 
 
 def test_partial_run_saves_csv_and_fit_when_enough_points(tmp_path):

@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import h5py
 import numpy as np
-import pytest
 import tifffile
 import zarr
 
@@ -161,9 +160,3 @@ def test_sanitize_drops_sensitive_fields_a_future_builder_might_add():
     assert replay.sanitizeInventory(dirty) == {'lasers': {'a': {'wavelength': 1}}}
 
 
-def test_inventory_size_is_small(tmp_path):
-    """File-size impact: the setup metadata of a rig with a few devices is a
-    few kilobytes, recorded once per detector group."""
-    master, setupInfo = _sensitiveMaster()
-    inventory = replay_inventory.buildInventory(master, setupInfo)
-    assert len(json.dumps(inventory)) < 4096

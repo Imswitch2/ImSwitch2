@@ -12,10 +12,7 @@ import sys
 import ctypes
 import ctypes.util
 
-print("=== TIS Camera Diagnostic (legacy IC3 driver, tisgrabber) ===")
-print("This checks the driver the built-in TISManager uses. It says nothing about")
-print("the tis.camera-ic4 plugin, which needs the IC4 GenTL Producer (USB3 Vision):")
-print("for that, run   python scripts/diagnostics/ic4_cam.py --list\n")
+print("=== TIS Camera Diagnostic ===\n")
 
 # Step 1: Find the DLL
 print("[1] Locating tisgrabber DLL...")
@@ -73,7 +70,6 @@ for i in range(count):
     name = dll.IC_GetUniqueNamefromList(i)
     print(f"    [{i}] {name.decode('ascii') if name else '<NULL>'}")
 
-print("\n=== All OK — camera(s) visible to the legacy IC3 TIS DLL ===")
-print("(Not a statement about IC4: see the note at the top.)")
+print("\n=== All OK — camera(s) visible to TIS DLL ===")
 print("If ImSwitch still fails, the issue is in ImSwitch's initialisation path,")
 print("not in the driver/USB layer.")

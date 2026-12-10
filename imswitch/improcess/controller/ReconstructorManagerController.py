@@ -968,6 +968,13 @@ class ReconstructorManagerController(ImProcessWidgetController):
         self.reconstruct(self._widget.getMultiDatas(), consolidate)
 
     def reconstruct(self, dataObjs, consolidate):
+        session = getattr(self._main, "processingSessionController", None)
+        reconciling = getattr(session, "isReconciling", None)
+        if callable(reconciling) and reconciling():
+            self._set_reconstruction_job_state(
+                False, status="Wait for Session discovery to finish."
+            )
+            return
         if self._main._activeReconstructor is None:
             return
         # The classic SignalExtractor is already registered as its own plugin,

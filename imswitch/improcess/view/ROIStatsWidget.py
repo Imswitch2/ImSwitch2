@@ -9,8 +9,6 @@ from imswitch.imcommon.view.guitools.viewer_tools import ViewerToolService
 from imswitch.improcess.analysis.roi_stats import ROIStats, compute_roi_stats
 from imswitch.improcess.analysis.roi_frame_adapter import world_to_data
 from imswitch.imcommon.algorithms.layer_selection import active_image_layer
-from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.compact_buttons import iconButton
 from .ResultsTableWidget import ResultsTableWidget
 
@@ -47,13 +45,13 @@ class ROIStatsWidget(QtWidgets.QWidget):
         )
         self.modeCombo.setMinimumContentsLength(MODE_COMBO_MIN_CHARS)
         self.runButton = iconButton(
-            instrumentIcon('refresh'), "Update", "Measure again with the current image and rectangle"
+            "refresh", "Update", "Measure again with the current image and rectangle"
         )
         self.clearButton = iconButton(
-            instrumentIcon('clear'), "Clear ROI", "Remove the rectangle drawn for this panel"
+            "clear", "Clear ROI", "Remove the rectangle drawn for this panel"
         )
         self.pushButton = iconButton(
-            improcessIcon('append-table'),
+            "append-table",
             "Push to table",
             "Append these statistics as one row to the Results table",
         )

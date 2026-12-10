@@ -15,6 +15,8 @@ from imswitch.improcess.controller.ProcessingSessionController import (
     ProcessingSessionController,
 )
 from imswitch.improcess.view.ProcessingSessionFrame import ProcessingSessionFrame
+from imswitch.improcess._test.test_session_async_reconciliation import _Harness, _active, _image, _wait
+from imswitch.improcess.live.discovery_retry import UnresolvedDiscoveryRetry
 
 
 class _Signal:
@@ -30,6 +32,7 @@ class _Signal:
 
 class _FakeWatcher:
     instances = []
+    fail_start = False
 
     def __init__(self, root, include_tiff_files=False, parent=None, **kwargs):
         self.root = root
@@ -46,14 +49,14 @@ class _FakeWatcher:
     def running(self):
         return self.started
 
-    def poll_now(self):
-        return True
+    def seed_session_baseline(self, snapshot, *, catalog_folders):
+        self.observed_entries = set(snapshot.entries)
+        self.catalog_folders = catalog_folders
 
-    @property
-    def observed_entries(self):
-        return {"/tmp/old.zarr", "/tmp/unreadable.h5"}
-
-    def start(self):
+    def start(self, *, poll_immediately=True):
+        assert not poll_immediately  # no second recursive GUI scan at startup
+        if self.fail_start:
+            raise RuntimeError("could not start timer")
         self.started = True
 
     def stop(self):
@@ -63,92 +66,175 @@ class _FakeWatcher:
         self.deleted = True
 
 
-@pytest.mark.parametrize("catalog_changed", [False, True])
-def test_review_is_passive_and_follow_reconciles_baseline_once(monkeypatch, catalog_changed):
-    import imswitch.improcess.controller.ProcessingSessionController as module
+class _MonitorHarness(_Harness):
+    for _name in (
+        'setSessionMode', '_startDirectoryWatcher', '_finish_monitor_startup',
+        '_stopDirectoryWatcher', '_disableSessionAuto', '_admit_resolved_arrivals',
+    ):
+        locals()[_name] = getattr(ProcessingSessionController, _name)
+    del _name
 
+    def __init__(self, session):
+        super().__init__(session)
+        self._directoryWatcher = None
+        self._widget.setSessionMode = lambda mode: self.events.append(('ui', mode))
+        self._widget.setWatchingActive = lambda active: self.events.append(('watching', active))
+        self._watchPendingPaths = set()
+        self._watchUnresolvedPaths = set()
+        self._watchRetrySchedule = UnresolvedDiscoveryRetry()
+        self._watchRetryTimer = SimpleNamespace(stop=lambda: None)
+        self._watchReconcileTimer = SimpleNamespace(stop=lambda: None)
+        self._watchNeedsFullReconcile = False
+        self._watchAutoArrivals = {}
+        self._watchLapseChildren = {}
+        self._processingQueueController.setAutoEnabled = lambda enabled: self.events.append(('auto', enabled))
+        self._processingQueueController.setProcessWhileAcquiring = lambda enabled: None
+        self._processingQueueController.notifyPendingAutoChanged = lambda: self.events.append('pending changed')
+        self.sigAutoAcquisitionsAdmitted = _Signal()
+
+    def _sync_folder_controls(self):
+        pass
+
+    def _sync_auto_availability(self):
+        self.events.append(('auto-available', self._sessionMode))
+
+    def _syncWatchRetryTimer(self):
+        pass
+
+    def _sessionFoldersChanged(self, folders):
+        pass
+
+    def _sessionPathFound(self, path):
+        pass
+
+    def _sessionPathChanged(self, path):
+        pass
+
+    def _sessionPathRemoved(self, path):
+        pass
+
+
+@pytest.fixture
+def fake_watcher(monkeypatch):
+    import imswitch.improcess.controller.ProcessingSessionController as module
     _FakeWatcher.instances = []
     monkeypatch.setattr(module, "DirectoryWatcher", _FakeWatcher)
-    events = []
-    session = SimpleNamespace(raw_root="/tmp", results_root="/tmp/results",
-                              _known_folder_boundaries=lambda: {},
-                              datasets=[SimpleNamespace(id="old", primary_path="/tmp/old.zarr", source_refs=[])])
+    return _FakeWatcher
 
-    def reconcile():
-        events.append("reconcile")
-        if catalog_changed:
-            session.datasets.append(SimpleNamespace(id="new-from-review", source_refs=[]))
-        return catalog_changed
 
-    session.reconcile_since_refresh = reconcile
-    fake = SimpleNamespace(
-        _session=session,
-        _sessionMode="review",
-        _directoryWatcher=None,
-        _widget=SimpleNamespace(
-            setSessionMode=lambda mode: events.append(("ui", mode)),
-            setWatchingActive=lambda active: events.append(("watching", active)),
-            setStatus=lambda message: events.append(("status", message)),
-        ),
-        _watchPendingPaths=set(),
-        _watchUnresolvedPaths=set(),
-        _watchRetrySchedule=SimpleNamespace(track=lambda _path: None, clear=lambda: None),
-        _watchRetryTimer=SimpleNamespace(stop=lambda: None),
-        _watchNeedsFullReconcile=False,
-        _watchAutoArrivals={}, _watchLapseChildren={},
-        _watchReconcileTimer=SimpleNamespace(stop=lambda: None),
-        _pathBelongsToResults=lambda path: False,
-        _sessionKnowsRootEntry=lambda path: path == "/tmp/old.zarr",
-        # The mocked watcher only records signal connections; callbacks are
-        # not fired here. Still provide the slots added to the real controller.
-        _sessionFoldersChanged=lambda folders: None,
-        _sessionPathFound=lambda path: None,
-        _sessionPathChanged=lambda path: None,
-        _sessionPathRemoved=lambda path: None,
-        _render=lambda: events.append("render"),
-        sigCatalogChanged=_Signal(),
-        sigDatasetsAdded=_Signal(),
-        _logger=SimpleNamespace(exception=lambda *args: None),
-        _disableSessionAuto=lambda: events.append("auto-off"),
-        _sync_auto_availability=lambda: events.append("auto-available"),
-        _main=SimpleNamespace(_activeReconstructor=SimpleNamespace(result_role="derived")),
-        _queue_controller=lambda: SimpleNamespace(
-            setAutoEnabled=lambda enabled: events.append(("auto", enabled)),
-        ),
-        _admit_resolved_arrivals=lambda paths: None,
-        _syncWatchRetryTimer=lambda: None,
-    )
-    fake._stopDirectoryWatcher = lambda: ProcessingSessionController._stopDirectoryWatcher(fake)
-    fake._startDirectoryWatcher = lambda session: ProcessingSessionController._startDirectoryWatcher(fake, session)
+@pytest.mark.parametrize("catalog_changed", [False, True])
+def test_review_is_passive_and_follow_reconciles_baseline_once(tmp_path, fake_watcher, catalog_changed):
+    session = _active(tmp_path)
+    original_dataset = session.datasets[0]
+    if catalog_changed:
+        _image(session.raw_root / 'new-from-review.h5')
+    # A historically unreadable source belongs to the initial baseline too.
+    unreadable = session.raw_root / 'unreadable.h5'
+    unreadable.touch()
+    ctl = _MonitorHarness(session)
+    ctl.setSessionMode('follow')
+    assert ctl.isReconciling() and ctl._dataWorkspace.active
+    assert ctl._sessionMode == 'review' and ctl._directoryWatcher is None
+    assert not fake_watcher.instances
+    _wait(ctl, commit=False)
+    assert session.datasets == [original_dataset]
+    ctl._poll_reconciliation()
+    assert ctl._sessionMode == 'follow'
+    assert len(fake_watcher.instances) == 1
+    assert ctl._directoryWatcher.started and ctl._directoryWatcher.include_tiff_files
+    assert ctl._watchUnresolvedPaths == {str(unreadable)}
+    # Unreadable files may change the filesystem snapshot even without adding a row.
+    added = tuple(ds.id for ds in session.datasets if ds.id != original_dataset.id)
+    assert bool(added) == catalog_changed
+    assert ctl.sigDatasetsAdded.calls == ([(added,)] if catalog_changed else [])
+    assert ('auto', True) not in ctl.events
+    assert not ctl._watchAutoArrivals and not ctl.sigAutoAcquisitionsAdmitted.calls
+    assert not ctl._dataWorkspace.active
 
-    # Review never creates an observer or performs background scanning.
-    assert fake._directoryWatcher is None
-    ProcessingSessionController.setSessionMode(fake, "follow")
-    assert fake._sessionMode == "follow"
-    assert len(_FakeWatcher.instances) == 1
-    assert fake._directoryWatcher.started
-    assert fake._directoryWatcher.include_tiff_files  # Session Follow sees finite TIFFs.
-    assert events.count("reconcile") == 1
-    assert fake._watchUnresolvedPaths == {"/tmp/unreadable.h5"}
-    assert fake.sigDatasetsAdded.calls == ([(("new-from-review",),)] if catalog_changed else [])
-    assert events.count("render") == int(catalog_changed)
-    assert len(fake.sigCatalogChanged.calls) == int(catalog_changed)
-    assert "auto-off" in events
-    assert ("auto", True) not in events  # Monitor is discovery only.
-    assert not fake._watchAutoArrivals  # Nothing from the baseline is backfilled.
+    # Repeated Follow is idempotent and Review stops the actual observer.
+    ctl.setSessionMode('follow')
+    assert not ctl.isReconciling() and len(fake_watcher.instances) == 1
+    assert ('watching', True) in ctl.events
+    watcher = ctl._directoryWatcher
+    ctl.setSessionMode('review')
+    assert ctl._directoryWatcher is None and watcher.deleted
+    assert ctl._sessionMode == 'review' and not ctl._watchUnresolvedPaths
 
-    # A repeated Follow selection neither restarts nor repeats reconciliation.
-    ProcessingSessionController.setSessionMode(fake, "follow")
-    assert len(_FakeWatcher.instances) == 1
-    assert events.count("reconcile") == 1
-    assert ("watching", True) in events
 
-    watcher = fake._directoryWatcher
-    ProcessingSessionController.setSessionMode(fake, "review")
-    assert fake._directoryWatcher is None
-    assert watcher.deleted
-    assert fake._sessionMode == "review"
-    assert fake._watchUnresolvedPaths == set()
+def test_monitor_unchanged_catalog_does_not_render_or_persist(tmp_path, fake_watcher):
+    session = _active(tmp_path)
+    datasets = session.datasets
+    manifest = session.manifest_path.stat().st_mtime_ns
+    ctl = _MonitorHarness(session)
+    ctl.setSessionMode('follow')
+    _wait(ctl)
+    assert ctl._sessionMode == 'follow' and session.datasets is datasets
+    assert session.manifest_path.stat().st_mtime_ns == manifest
+    assert 'rendered' not in ctl.events and not ctl.sigCatalogChanged.calls
+
+
+@pytest.mark.parametrize('outcome', ['cancel', 'stale', 'baseline-error', 'start-error', 'commit-error'])
+def test_monitor_startup_failure_keeps_review_catalog_and_pending_tokens(
+    tmp_path, fake_watcher, monkeypatch, outcome,
+):
+    from imswitch.improcess.controller import session_reconcile_worker as worker
+    session = _active(tmp_path)
+    _image(session.raw_root / 'new.h5')
+    ctl = _MonitorHarness(session)
+    recipe = {'auto_directory': str(session.raw_root)}
+    missing = str(session.raw_root / 'missing.h5')
+    ctl._watchAutoArrivals[missing] = recipe
+    if outcome == 'baseline-error':
+        def denied(*args, **kwargs):
+            raise PermissionError('baseline unreadable')
+        monkeypatch.setattr(worker, 'capture_session_watch_snapshot', denied)
+    elif outcome == 'start-error':
+        monkeypatch.setattr(fake_watcher, 'fail_start', True)
+    ctl.setSessionMode('follow')
+    task = _wait(ctl, commit=False)
+    if outcome == 'commit-error':
+        def denied_commit():
+            raise OSError('manifest write failed')
+        monkeypatch.setattr(task.result(), 'save_manifest', denied_commit)
+    if outcome == 'cancel':
+        ctl.cancelReconciliation()
+    elif outcome == 'stale':
+        session.set_favorite([session.datasets[0].id], True)
+    manifest = session.manifest_path.read_bytes()
+    ctl._poll_reconciliation()
+    assert ctl._session is session and len(session.datasets) == 1
+    assert session.manifest_path.read_bytes() == manifest
+    assert ctl._sessionMode == 'review' and ctl._directoryWatcher is None
+    assert not ctl.isReconciling() and not ctl._dataWorkspace.active
+    assert ctl._watchAutoArrivals == {missing: recipe}
+    assert not ctl.sigAutoAcquisitionsAdmitted.calls
+    assert all(w.deleted for w in fake_watcher.instances)
+
+
+def test_monitor_admits_only_existing_tokens_and_prunes_missing(tmp_path, fake_watcher):
+    session = _active(tmp_path)
+    admitted = session.raw_root / 'admitted.h5'
+    historical = session.raw_root / 'historical.h5'
+    _image(admitted)
+    _image(historical)
+    ctl = _MonitorHarness(session)
+    recipe = {'auto_directory': str(session.raw_root)}
+    ctl._watchAutoArrivals[str(admitted)] = recipe
+    ctl._watchAutoArrivals[str(session.raw_root / 'missing.h5')] = recipe
+    ctl.setSessionMode('follow')
+    _wait(ctl)
+    dataset = next(ds for ds in session.datasets if ds.primary_path == str(admitted))
+    assert ctl.sigAutoAcquisitionsAdmitted.calls == [((dataset.id,), recipe)]
+    assert not ctl._watchAutoArrivals
+    assert ('auto', True) not in ctl.events
+
+
+def test_monitor_start_refuses_busy_queue(tmp_path, fake_watcher):
+    ctl = _MonitorHarness(_active(tmp_path))
+    ctl._processingQueueController.queue.current = object()
+    ctl.setSessionMode('follow')
+    assert ctl._sessionMode == 'review' and not ctl.isReconciling()
+    assert not fake_watcher.instances
 
 
 def test_review_ignores_stale_queued_watcher_events():

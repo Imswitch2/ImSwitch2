@@ -2,18 +2,18 @@
   "coverage": {
     "alias_spellings": 10,
     "constrained": 56,
-    "docs_agree": 215,
-    "docs_documented": 215,
-    "keys": 296,
+    "docs_agree": 213,
+    "docs_documented": 213,
+    "keys": 294,
     "managers": 72,
-    "none_default_only": 67,
+    "none_default_only": 65,
     "none_only": 16,
-    "optional": 233,
+    "optional": 231,
     "reads_any": 68,
     "refs": 15,
     "required": 63,
     "typed_by_code": 140,
-    "typed_with_docs": 240,
+    "typed_with_docs": 238,
     "typed_with_examples": 183,
     "uncertain": 0,
     "unresolved_reads": 0,
@@ -70,8 +70,8 @@
     },
     "slm": {
       "class": "SLMsInfo",
-      "fields": 18,
-      "required": 8
+      "fields": 20,
+      "required": 1
     },
     "stand": {
       "class": "MicroscopeStandInfo",
@@ -391,7 +391,7 @@
         "PositionerManager"
       ],
       "overridden": false,
-      "properties": 4,
+      "properties": 2,
       "required": 0
     },
     "MPBLaserManager": {

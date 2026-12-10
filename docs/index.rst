@@ -164,6 +164,7 @@ start-up, managers, signal buses, the recording path — see
 
     imcontrol-setups
     setupinfo-reference
+    slmcore-migration
     devices/detectors
     TISCamera
     devices/lasers
@@ -171,7 +172,6 @@ start-up, managers, signal buses, the recording path — see
     devices/rotators
     devices/stands
     devices/instruments
-    devices/micromanager
     devices/pulse_generators
     devices/scan_engines
     devices/step-engine-protocol

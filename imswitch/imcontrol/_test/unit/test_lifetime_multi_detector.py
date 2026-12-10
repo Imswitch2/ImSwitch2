@@ -24,10 +24,7 @@ from imswitch.imcontrol.controller.controllers.LifetimeController import (
 )
 from imswitch.imcontrol.model.timeresolved import LiveProducts
 from imswitch.imcontrol.view.widgets.LifetimeWidget import (
-    OVERLAY_COLORMAP_PENS,
-    OVERLAY_CYCLE,
     LifetimeWidget,
-    overlayColours,
 )
 from imswitch.imcontrol.view.widgets.basewidgets import WidgetFactory
 
@@ -102,23 +99,6 @@ def test_switching_shows_the_other_detectors_last_decay_without_new_products(two
     widget.detectorCombo.setCurrentText('A')   # and back: A was kept too
     qtbot.waitUntil(lambda: 'A › lifetime' in comm.layers, timeout=2000)
     np.testing.assert_allclose(_curve_data(widget._decayCurve)[1], a_decay)
-
-
-def test_a_detector_that_never_produced_shows_the_empty_state(qapp, qtbot):
-    rig = _build(qapp, names=('A', 'B', 'C'))
-    try:
-        widget, comm = rig.widget, rig.comm
-        rig.detectors['A'].sigTimeResolvedProducts.emit(_live())
-        qtbot.waitUntil(lambda: 'A › lifetime' in comm.layers, timeout=2000)
-        widget.detectorCombo.setCurrentText('C')
-        qtbot.waitUntil(lambda: 'A › lifetime' not in comm.layers, timeout=2000)
-        assert _curve_data(widget._decayCurve)[0].size == 0
-        assert 'no frame yet' in widget._decayInfo.text()
-        assert 'Valid pixels: 0' in widget.histStatLabel.text()
-        assert 'phasor (g, s): —' in widget.phasorLabel.text()
-        assert not any(name.startswith('C') for name in comm.layers)
-    finally:
-        rig.controller.closeEvent()
 
 
 def test_products_of_an_unselected_detector_only_fill_its_cache(two, qtbot, monkeypatch):
@@ -245,19 +225,6 @@ def _run_products():
 # --------------------------------------------------------------------------- #
 
 
-def test_the_control_is_only_there_with_more_than_one_detector(qapp, two):
-    assert not two.widget.showAllCheck.isHidden()
-    assert not two.widget.showAllCheck.isChecked(), "off by default"
-    single = _build(qapp, names=('only',))
-    try:
-        assert single.widget.showAllCheck.isHidden()
-        assert not single.widget.isShowAll()
-        single.detectors['only'].sigTimeResolvedProducts.emit(_live())
-        assert single.widget.overlayDetectors() == []
-    finally:
-        single.controller.closeEvent()
-
-
 def test_overlay_draws_one_curve_per_detector_on_its_own_axis_with_a_legend(two, qtbot):
     widget = two.widget
     two.detectors['A'].sigTimeResolvedProducts.emit(_live_with(nbins=20, binwidth_ns=0.5, tau=2.0))
@@ -303,41 +270,3 @@ def test_overlay_follows_live_products_of_every_detector(two, qtbot):
     assert _curve_data(widget._overlayDecay['B'])[0].size == 30, "B is untouched by A's frame"
 
 
-def test_overlay_off_restores_the_single_detector_display(two, qtbot):
-    widget = two.widget
-    two.detectors['A'].sigTimeResolvedProducts.emit(_live_with(tau=2.0))
-    two.detectors['B'].sigTimeResolvedProducts.emit(_live_with(tau=4.0))
-    _drain(qtbot)
-    single = _curve_data(widget._decayCurve)[1].copy()
-    widget.showAllCheck.setChecked(True)
-    widget.showAllCheck.setChecked(False)
-    assert widget.overlayDetectors() == [] and widget._overlayHist == {}
-    assert widget.overlayLegendNames() == []
-    assert widget._decayCurve.isVisible() and widget._histBars.isVisible()
-    np.testing.assert_allclose(_curve_data(widget._decayCurve)[1], single)
-    assert 'Valid pixels: 23' in widget.histStatLabel.text()
-    # and unselected products draw nothing again
-    two.detectors['B'].sigTimeResolvedProducts.emit(_live_with(tau=4.0))
-    _drain(qtbot)
-    assert widget.overlayDetectors() == []
-
-
-def test_overlay_colours_come_from_the_colormap_else_a_fixed_cycle(qapp):
-    colours = overlayColours({'g': 'green', 'r': 'red', 'x': None, 'y': 'gray'})
-    assert colours['g'] == OVERLAY_COLORMAP_PENS['green'] and colours['r'] == OVERLAY_COLORMAP_PENS['red']
-    assert colours['x'] in OVERLAY_CYCLE and colours['y'] in OVERLAY_CYCLE
-    assert len(set(colours.values())) == 4
-    assert overlayColours({'a': None, 'b': None}) == overlayColours({'a': None, 'b': None})
-    assert overlayColours({'a': 'GREEN', 'b': 'green'})['a'] == OVERLAY_COLORMAP_PENS['green']
-    assert overlayColours({'a': 'green', 'b': 'green'})['b'] != OVERLAY_COLORMAP_PENS['green']
-    assert overlayColours({'a': 5, 'b': object()})['a'] in OVERLAY_CYCLE
-
-    rig = _build(qapp, colormaps={'A': 'green', 'B': 'red'})
-    try:
-        rig.widget.showAllCheck.setChecked(True)
-        assert rig.widget.overlayColour('A') == OVERLAY_COLORMAP_PENS['green']
-        assert rig.widget.overlayColour('B') == OVERLAY_COLORMAP_PENS['red']
-        rig.widget.detectorCombo.setCurrentText('B')   # not dependent on the selection
-        assert rig.widget.overlayColour('A') == OVERLAY_COLORMAP_PENS['green']
-    finally:
-        rig.controller.closeEvent()

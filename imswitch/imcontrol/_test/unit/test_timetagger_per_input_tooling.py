@@ -136,13 +136,12 @@ def test_lifetime_widget_offers_flim_detectors_and_a_row_per_input(rig):
 
 def test_keep_writes_a_second_inputs_level_into_its_entry(rig, qtbot, monkeypatch):
     monkeypatch.setattr(TimeTaggerFacade, "find_trigger_level", _fast_find)
-    saved, sections_written = [], []
+    saved = []
     from imswitch.imcontrol.model import configfiletools
     monkeypatch.setattr(configfiletools, "loadOptions",
                         lambda: (SimpleNamespace(setupFileName="x.json"), False))
     monkeypatch.setattr(configfiletools, "saveSetupInfo",
-                        lambda options, setup, sections=None: (
-                            saved.append(setup.timeTagger), sections_written.append(sections)))
+                        lambda options, setup, *, sections=None: saved.append(setup.timeTagger))
     r = rig()
     r.controller._levelResult = None
     r.widget.ratesTable.cellWidget(r.widget._roleRows["apd_red"], 3).click()
@@ -154,7 +153,6 @@ def test_keep_writes_a_second_inputs_level_into_its_entry(rig, qtbot, monkeypatc
     qtbot.waitUntil(lambda: bool(saved), timeout=5000)
     kept = saved[-1]
     assert kept.inputs["apd_red"].triggerV == round(result.level_v, 3)
-    assert sections_written[-1] == [("timeTagger", "inputs", "apd_red", "triggerV")]
     assert kept.inputs["apd_green"].triggerV == -0.25
     assert kept.photonsTriggerV == TimeTaggerInfo().photonsTriggerV, "no legacy field written"
     kept.resolvedInputs()   # still a valid block

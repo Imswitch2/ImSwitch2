@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import os
 import re
-import threading
-import time
 from collections import deque
 from dataclasses import replace
 from pathlib import Path
@@ -13,11 +11,13 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.improcess.controller.basecontrollers import ImProcessWidgetController
 from imswitch.improcess.controller.session_save_worker import SessionSaveWorker
+from imswitch.improcess.controller.session_reconcile_worker import SessionReconcileTask
 from imswitch.improcess.live.discovery import DirectoryWatcher
 from imswitch.improcess.live.discovery_retry import UnresolvedDiscoveryRetry
 from imswitch.improcess.model.DataObj import DataObj
 from imswitch.improcess.model.acquisition_folders import FOLDER_KINDS, acquisition_manifest
 from imswitch.improcess.model.tiling_source import open_tiling_source
+from imswitch.improcess.model.session_watch_snapshot import watch_reconcile_index
 from imswitch.improcess.model.session_navigation import (
     dataset_directory, direct_children, matches_auto_directory,
     nearest_directory, session_directories,
@@ -123,57 +123,6 @@ class _AcquisitionProbeWorker(QtCore.QObject):
         self.sigFinished.emit(results)
 
 
-class _SessionOpenCancelled(Exception):
-    """Raised between sources to stop a candidate Session's discovery."""
-
-
-class _SessionOpenWorker(QtCore.QObject):
-    """Build and reconcile one candidate Session off the GUI thread.
-
-    The candidate is a fresh object no other thread sees until ``sigFinished``
-    hands it to the GUI thread; the active Session is never touched here.
-    """
-
-    sigProgress = QtCore.Signal(int, int)
-    # (candidate or None, exception or None); both None means cancelled.
-    sigFinished = QtCore.Signal(object, object)
-
-    def __init__(self, raw_root, results_root):
-        super().__init__()
-        self._raw_root = raw_root
-        self._results_root = results_root
-        self._cancelled = threading.Event()
-        self._lastProgress = 0.0
-
-    def cancel(self) -> None:
-        self._cancelled.set()
-
-    def isCancelled(self) -> bool:
-        return self._cancelled.is_set()
-
-    def _progress(self, done: int, total: int) -> None:
-        if self._cancelled.is_set():
-            raise _SessionOpenCancelled()
-        now = time.monotonic()
-        # A large folder would otherwise queue one GUI event per file.
-        if done == 0 or done == total or now - self._lastProgress >= 0.05:
-            self._lastProgress = now
-            self.sigProgress.emit(int(done), int(total))
-
-    @QtCore.Slot()
-    def run(self) -> None:
-        try:
-            session = ProcessingSessionController._build_session(
-                self._raw_root, self._results_root, progress=self._progress
-            )
-        except _SessionOpenCancelled:
-            self.sigFinished.emit(None, None)
-        except Exception as exc:
-            self.sigFinished.emit(None, exc)
-        else:
-            self.sigFinished.emit(None if self._cancelled.is_set() else session, None)
-
-
 def _same_path(a, b) -> bool:
     try:
         return Path(a).resolve() == Path(b).resolve()
@@ -194,6 +143,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         mainController=None,
         fileIOController=None,
         reconstructionController=None,
+        dataWorkspace=None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
@@ -201,6 +151,16 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._fileIO = fileIOController
         self._reconstruction = reconstructionController
         self._session: ProcessingSession | None = None
+        self._dataWorkspace = dataWorkspace
+        self._reconcileTask = None
+        self._reconcileContext = None
+        self._reconcileInvalidated = False
+        self._reconcileClosing = False
+        self._reconcileTimer = QtCore.QTimer(self)
+        self._reconcileTimer.setInterval(100)
+        self._reconcileTimer.timeout.connect(self._poll_reconciliation)
+        if dataWorkspace is not None:
+            dataWorkspace.sigCancelReconciliation.connect(self.cancelReconciliation)
         # A Session always opens in passive Review. This runtime-only mode is
         # deliberately absent from ProcessingSession's persisted manifest.
         self._sessionMode = "review"
@@ -269,12 +229,6 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._watchReconcileTimer.setSingleShot(True)
         self._watchReconcileTimer.setInterval(150)
         self._watchReconcileTimer.timeout.connect(self._flushWatcherReconcile)
-        # A GUI-requested open scans on a worker (openSessionAsync); one at a time.
-        self._openThread = None
-        self._openWorker = None
-        self._openName = ""
-        self._openContinuation = None
-        self._closing = False
         self._addQueue: list[tuple[object, object]] | None = None
         self._addTotal = 0
         self._addProcessed = 0
@@ -330,7 +284,6 @@ class ProcessingSessionController(ImProcessWidgetController):
             self.setFollowActiveReconstruction
         )
         self._widget.sigCancelAddingRequested.connect(self.cancelAddingReconstructions)
-        self._widget.sigCancelOpeningRequested.connect(self.cancelOpeningSession)
         self._widget.sigCloseSessionReconstructionsRequested.connect(self.closeSessionReconstructions)
         self._widget.sigCloseNonFavoriteReconstructionsRequested.connect(
             self.closeNonFavoriteReconstructions
@@ -543,6 +496,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         Entering Follow seeds a new observer from a snapshot of all current
         root entries. Old or still-unreadable entries are not new arrivals.
         """
+        if getattr(self, "_reconcileTask", None) is not None:
+            self._widget.setSessionMode(self._sessionMode)
+            return
         mode = str(mode).strip().lower()
         if mode not in {"review", "follow"}:
             raise ValueError(f"Unknown Session mode: {mode!r}")
@@ -554,8 +510,9 @@ class ProcessingSessionController(ImProcessWidgetController):
                 self._widget.setWatchingActive(True)
             return
         self._stopDirectoryWatcher()
-        self._sessionMode = mode
-        self._widget.setSessionMode(mode)
+        # Remain in Review until the detached Monitor startup succeeds.
+        self._sessionMode = "review"
+        self._widget.setSessionMode("review")
         self._disableSessionAuto()
         if mode == "follow" and self._session is not None:
             self._startDirectoryWatcher(self._session)
@@ -668,12 +625,16 @@ class ProcessingSessionController(ImProcessWidgetController):
         )
 
     def startSession(self) -> None:
+        if self.isReconciling():
+            return
         config = self._request_configuration()
         if config is None:
             return
         self._apply_configuration(config)
 
     def editSessionSettings(self) -> None:
+        if self.isReconciling():
+            return
         config = self._request_configuration()
         if config is None:
             return
@@ -686,56 +647,199 @@ class ProcessingSessionController(ImProcessWidgetController):
         raw = Path(raw_text).expanduser()
         results_text = str(config.get("results_root") or "").strip()
         results = Path(results_text).expanduser() if results_text else raw / "results"
-        self._autoSave = bool(config.get("auto_save", True))
-        fmt = str(config.get("save_format") or "tiff")
-        self._saveFormat = fmt if fmt in FORMAT_SUFFIX else "tiff"
-        if self._resultStore is not None:
-            self._resultStore.save_format = self._saveFormat
-
         restore_mode = str(config.get("restore_mode") or "none")
         if (
             self._session is not None
             and _same_path(self._session.raw_root, raw)
             and _same_path(self._session.results_root, results)
         ):
+            self._apply_session_save_settings(config)
             self._widget.setStatus("Session settings updated")
             return
+        self.openSession(raw, results, settings=config, restore_mode=restore_mode)
 
-        def restore() -> None:
-            if restore_mode == "all":
-                self._start_add_reconstructions(list(self._session.datasets))
-            elif restore_mode == "favorites":
-                self._start_add_reconstructions(
-                    [dataset for dataset in self._session.datasets if dataset.favorite]
-                )
+    def _apply_session_save_settings(self, config: dict) -> None:
+        self._autoSave = bool(config.get("auto_save", True))
+        fmt = str(config.get("save_format") or "tiff")
+        self._saveFormat = fmt if fmt in FORMAT_SUFFIX else "tiff"
+        if self._resultStore is not None:
+            self._resultStore.save_format = self._saveFormat
 
-        self.openSessionAsync(raw, results, onOpened=restore)
+    def isReconciling(self) -> bool:
+        return self._reconcileTask is not None
 
-    @staticmethod
-    def _build_session(raw_root, results_root, *, progress=None) -> ProcessingSession:
-        """Construct and reconcile a candidate Session without writing its manifest.
+    def _reconciliation_blocker(self) -> str | None:
+        if self._sessionMode != "review":
+            return "Turn off Monitor before opening or refreshing a Session."
+        if self._saveThread is not None or self._saveRequests:
+            return "Wait for Session result saving to finish."
+        if self._addQueue is not None:
+            return "Wait for saved reconstructions to finish loading."
+        queue = self._queue_controller()
+        if queue is not None and queue.queue.current is not None:
+            return "Wait for the current processing job to finish or skip it."
+        manager = getattr(self._main, "reconstructorManager", None)
+        running = getattr(manager, "isReconstructionRunning", None)
+        if callable(running) and running():
+            return "Wait for the current reconstruction to finish."
+        live = getattr(self._main, "liveModeController", None)
+        running = getattr(live, "isLiveReconstructionRunning", None)
+        if callable(running) and running():
+            return "Wait for live reconstruction to finish."
+        return None
 
-        The results folder is created, as opening always did, so a folder that
-        cannot be created still refuses the open before any switch. The
-        manifest is first written when the candidate becomes the Session.
-        """
-        session = ProcessingSession(raw_root, results_root)
-        session.results_root.mkdir(parents=True, exist_ok=True)
-        session.reconcile_all(save_manifest=False, progress=progress)
-        return session
-
-    def _prepare_session(self, raw_root, results_root) -> ProcessingSession | None:
-        raw = Path(raw_root).expanduser()
-        if not raw.is_dir():
-            self._widget.setStatus(f"Raw-data folder does not exist: {raw}")
-            return None
+    def _begin_reconciliation(self, raw_root, results_root, *, opening,
+                              settings=None, restore_mode="none", monitor=False) -> bool:
+        if self.isReconciling() or self._reconcileClosing:
+            return False
+        blocker = self._reconciliation_blocker()
+        if blocker:
+            self._widget.setStatus(blocker)
+            return False
+        current = self._session
+        self._reconcileContext = (
+            current, current.catalog_revision if current is not None else None,
+            bool(opening), dict(settings) if settings is not None else None,
+            restore_mode, bool(monitor),
+        )
+        self._reconcileInvalidated = False
         try:
-            session = ProcessingSessionController._build_session(raw, results_root)
+            task = SessionReconcileTask(
+                raw_root, results_root,
+                monitor_candidate=current.detached_copy() if monitor else None,
+            )
         except Exception as exc:
-            self._logger.exception("Could not open processing session")
-            self._widget.setStatus(f"Could not open session: {exc}")
-            return None
-        return session
+            self._reconcileContext = None
+            self._logger.exception("Could not prepare detached Session catalog")
+            self._widget.setStatus(f"Could not prepare Session discovery: {exc}")
+            return False
+        self._reconcileTask = task
+        if self._dataWorkspace is not None:
+            self._dataWorkspace.setReconciliationActive(True)
+        self._widget.setStatus("Starting Monitor…" if monitor else
+                               "Opening Session…" if opening else "Refreshing Session…")
+        try:
+            task.start()
+        except Exception as exc:
+            self._logger.exception("Could not start Session discovery")
+            self._end_reconciliation()
+            self._widget.setStatus(f"Could not start Session discovery: {exc}")
+            return False
+        self._reconcileTimer.start()
+        return True
+
+    def cancelReconciliation(self) -> None:
+        task = self._reconcileTask
+        if task is None:
+            return
+        task.cancel()
+        if self._dataWorkspace is not None:
+            self._dataWorkspace.setReconciliationCancelling()
+        self._widget.setStatus("Cancelling Session discovery…")
+
+    def _end_reconciliation(self) -> None:
+        self._reconcileTimer.stop()
+        self._reconcileTask = None
+        self._reconcileContext = None
+        if self._dataWorkspace is not None and not self._reconcileClosing:
+            self._dataWorkspace.setReconciliationActive(False)
+        if not self._reconcileClosing:
+            queue = self._queue_controller()
+            if queue is not None:
+                queue.sessionReconciliationFinished()
+
+    def _validate_reconciliation(self, task, current, revision) -> None:
+        if task.cancelled or self._reconcileClosing:
+            raise RuntimeError("Session discovery cancelled")
+        if (
+            self._session is not current or self._reconcileInvalidated
+            or (current is not None and revision is not None and current.catalog_revision != revision)
+        ):
+            raise RuntimeError("Session changed during discovery; please retry")
+        blocker = self._reconciliation_blocker()
+        if blocker:
+            raise RuntimeError(blocker)
+
+    @QtCore.Slot()
+    def _poll_reconciliation(self) -> None:
+        task = self._reconcileTask
+        if task is None:
+            return
+        if not task.done():
+            if not task.cancelled and self._dataWorkspace is not None:
+                self._dataWorkspace.setReconciliationProgress(*task.progress)
+            return
+        # No worker or filesystem reader remains active. Prevent re-entry
+        # while the existing Session-close confirmation dialog is running.
+        self._reconcileTimer.stop()
+        current, revision, opening, settings, restore_mode, monitor = self._reconcileContext
+        restore = None
+        try:
+            if self._reconcileClosing:
+                return
+            if task.cancelled:
+                self._widget.setStatus("Session discovery cancelled")
+                return
+            candidate = task.result()
+            self._validate_reconciliation(task, current, revision)
+            if self._dataWorkspace is not None:
+                self._dataWorkspace.setReconciliationProgress("Updating catalog", 0, None)
+            same = current is not None and (
+                current.raw_root, current.results_root
+            ) == (candidate.raw_root, candidate.results_root)
+            if monitor:
+                self._finish_monitor_startup(current, candidate, task.monitor_baseline,
+                                             task.monitor_changed, task.monitor_index)
+            elif same:
+                before_ids = {str(dataset.id) for dataset in current.datasets}
+                current.adopt_reconciled(candidate)
+                if settings is not None:
+                    self._apply_session_save_settings(settings)
+                self._rebuild_loaded_result_index()
+                self._render()
+                self.sigCatalogChanged.emit()
+                added_ids = tuple(str(ds.id) for ds in current.datasets
+                                  if str(ds.id) not in before_ids)
+                if added_ids:
+                    self.sigDatasetsAdded.emit(added_ids)
+                self._widget.setStatus(f"Session refreshed · {len(current.datasets)} raw dataset(s)")
+            else:
+                def persist_candidate():
+                    # If switching, this runs after the close confirmation
+                    # and before deactivating the previous Session. A cancelled
+                    # switch or failed manifest write keeps that Session intact.
+                    # Closing can legitimately save old reconstructions. They
+                    # cannot stale the candidate when the result roots differ.
+                    expected_revision = revision if current is not None and (
+                        current.results_root == candidate.results_root
+                    ) else None
+                    self._validate_reconciliation(task, current, expected_revision)
+                    candidate.save_manifest()
+
+                if current is None:
+                    persist_candidate()
+                elif not self.closeSession(for_switch=True, _before_deactivate=persist_candidate):
+                    self._widget.setStatus("Session opening cancelled")
+                    return
+                if settings is not None:
+                    self._apply_session_save_settings(settings)
+                self._activate_session(candidate)
+            if opening and restore_mode in {"all", "favorites"}:
+                restore = [ds for ds in self._session.datasets
+                           if restore_mode == "all" or ds.favorite]
+        except Exception as exc:
+            self._logger.exception("Could not reconcile processing Session")
+            if monitor:
+                self._stopDirectoryWatcher()
+                self._sessionMode = "review"
+                self._widget.setSessionMode("review")
+                self._disableSessionAuto()
+            action = "Monitor startup" if monitor else "Opening Session" if opening else "Refresh"
+            self._widget.setStatus(f"{action} failed: {exc}")
+        finally:
+            self._end_reconciliation()
+        if restore is not None:
+            self._start_add_reconstructions(restore)
 
     def _activate_session(self, session: ProcessingSession) -> None:
         # Every Session opens passive. Watching/Auto remain deliberate, runtime-
@@ -787,25 +891,38 @@ class ProcessingSessionController(ImProcessWidgetController):
     # ------------------------------------------------------ Session directory watch
 
     def _startDirectoryWatcher(self, session: ProcessingSession) -> None:
-        if self._sessionMode != "follow" or session is not self._session:
+        if self._sessionMode != "review" or session is not self._session:
             return
-        self._stopDirectoryWatcher()
+        self._begin_reconciliation(session.raw_root, session.results_root,
+                                   opening=False, monitor=True)
+
+    def _finish_monitor_startup(self, session, candidate, baseline, changed, watch_index) -> None:
+        """GUI-only publication of the detached catch-up and pre-catch-up baseline."""
+        if session is not self._session or baseline is None:
+            raise RuntimeError("Missing Monitor startup baseline")
         watcher = DirectoryWatcher(
             str(session.raw_root), include_tiff_files=True, parent=self,
             session_results_root=session.results_root,
             known_acquisition_folders=session._known_folder_boundaries,
         )
-        # Establish the baseline *before* reconciling: an entry already in
-        # Review must never become a new Follow arrival just because it was
-        # previously unreadable. A fresh arrival during reconcile will still
-        # be discovered by start()'s subsequent snapshot.
-        if not watcher.poll_now():
-            watcher.deleteLater()
-            self._sessionMode = "review"
-            self._widget.setSessionMode("review")
-            self._disableSessionAuto()
-            self._widget.setStatus("Could not read the Session folder; Monitor not started.")
-            return
+        self._directoryWatcher = watcher  # failure cleanup owns this watcher
+        watcher.seed_session_baseline(baseline, catalog_folders=candidate.organizational_folders)
+        watcher.sigFoldersChanged.connect(self._sessionFoldersChanged)
+        watcher.sigEntryFound.connect(self._sessionPathFound)
+        watcher.sigEntryChanged.connect(self._sessionPathChanged)
+        watcher.sigEntryRemoved.connect(self._sessionPathRemoved)
+        # Do not perform another recursive filesystem scan on this GUI commit.
+        # The normal first timer tick (or Auto's explicit drain) diffs against
+        # the worker's original baseline, including arrivals during catch-up.
+        watcher.start(poll_immediately=False)
+        if not watcher.running:
+            raise RuntimeError("Directory observer did not start")
+        before_ids = {str(dataset.id) for dataset in session.datasets}
+        if not changed:
+            candidate.datasets = session.datasets  # retain unchanged catalog row identity
+        session.adopt_reconciled(candidate, save_manifest=changed)
+        self._sessionMode = "follow"
+        self._widget.setSessionMode("follow")
         initial_entries = sorted(watcher.observed_entries)
         self._observedStagedPublicPaths = {
             ProcessingSessionController._staged_public_path(path)
@@ -821,17 +938,6 @@ class ProcessingSessionController(ImProcessWidgetController):
                 pruned = True
         if pruned:
             ProcessingSessionController._notify_pending_auto_changed(self)
-        before_ids = {str(dataset.id) for dataset in session.datasets}
-        try:
-            changed = session.reconcile_since_refresh()
-        except Exception as exc:
-            self._logger.exception("Could not reconcile Session while enabling Follow")
-            watcher.deleteLater()
-            self._widget.setStatus(f"Could not start Follow: {exc}")
-            self._sessionMode = "review"
-            self._widget.setSessionMode("review")
-            self._disableSessionAuto()
-            return
         added_ids = tuple(
             str(dataset.id) for dataset in session.datasets
             if str(dataset.id) not in before_ids
@@ -839,6 +945,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         # Compare the complete catalog, not just IDs: metadata and saved
         # result changes also need a refresh, while an identical catalog does not.
         if changed:
+            self._rebuild_loaded_result_index()
             self._render()
             self.sigCatalogChanged.emit()
         # Existing entries are catalogued but are not Auto arrivals.
@@ -846,35 +953,17 @@ class ProcessingSessionController(ImProcessWidgetController):
             self.sigDatasetsAdded.emit(added_ids)
         # Entries that are not recognizable yet need a slow retry even if
         # their root mtime remains unchanged while nested Zarr data appears.
-        known, pending = ProcessingSessionController._watch_reconcile_index(session)
+        known, pending = watch_index
         self._watchUnresolvedPaths = {
             str(path)
             for path in initial_entries
-            if not self._pathBelongsToResults(path)
-            and not ProcessingSessionController._is_hdf5_stage(path)
+            if not ProcessingSessionController._is_hdf5_stage(path)
             and not str(path).lower().endswith(TERMINAL_SUFFIX)
             and (Path(path) not in known or Path(path) in pending)
         }
         for path in self._watchUnresolvedPaths:
             self._watchRetrySchedule.track(path)
         self._admit_resolved_arrivals(initial_entries)
-        watcher.sigFoldersChanged.connect(self._sessionFoldersChanged)
-        watcher.sigEntryFound.connect(self._sessionPathFound)
-        watcher.sigEntryChanged.connect(self._sessionPathChanged)
-        watcher.sigEntryRemoved.connect(self._sessionPathRemoved)
-        self._directoryWatcher = watcher
-        try:
-            watcher.start()
-            if not bool(getattr(watcher, "running", True)):
-                raise RuntimeError("Directory observer did not start")
-        except Exception as exc:
-            self._logger.exception("Could not start Session directory observer")
-            self._stopDirectoryWatcher()
-            self._sessionMode = "review"
-            self._widget.setSessionMode("review")
-            self._disableSessionAuto()
-            self._widget.setStatus(f"Could not start watching: {exc}")
-            return
         refresh_stages = getattr(self, "_refresh_staged_hdf5", None)
         if callable(refresh_stages):
             refresh_stages()
@@ -891,6 +980,7 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._syncWatchRetryTimer()
         if hasattr(self._widget, "setWatchingActive"):
             self._widget.setWatchingActive(True)
+        self._widget.setStatus(f"Monitor active · {len(session.datasets)} raw dataset(s)")
 
     def _syncWatchRetryTimer(self) -> None:
         # No periodic work at all when the unresolved set is empty or Monitor
@@ -1279,34 +1369,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         except (ValueError, OSError):
             return False
 
-    @staticmethod
-    def _watch_reconcile_index(session: ProcessingSession) -> tuple[set[Path], set[Path]]:
-        """One temporary path index for the entire Monitor baseline.
-
-        Watcher paths are absolute and canonical. Include ancestors because
-        acquisition folders are watched at the directory, not manifest, level.
-        Keep failed manifest reads separate from ordinarily known sources.
-        """
-        root = Path(session.raw_root)
-        known: set[Path] = set()
-        pending: set[Path] = set()
-        sources: set[str] = set()
-        for dataset in session.datasets:
-            sources.update(ProcessingSessionController._source_paths(dataset))
-            if (getattr(dataset, "kind", "") in FOLDER_KINDS
-                    and getattr(dataset, "acquisition_state", "") == "pending"):
-                manifest = Path(dataset.primary_path)
-                if manifest.is_file():
-                    pending.add(manifest.parent.resolve())
-        for source in sources:
-            try:
-                path = Path(source).resolve()
-            except (OSError, RuntimeError):
-                continue
-            if path.is_relative_to(root):
-                known.add(path)
-                known.update(parent for parent in path.parents if parent.is_relative_to(root))
-        return known, pending
+    # Shared with the detached startup worker; retained as a controller helper
+    # for callers that inspect the current catalog.
+    _watch_reconcile_index = staticmethod(watch_reconcile_index)
 
     def _sessionKnowsRootEntry(self, path: str) -> bool:
         """Whether ``path`` already owns any catalogued raw source.
@@ -1826,138 +1891,16 @@ class ProcessingSessionController(ImProcessWidgetController):
             self._start_acquisition_probe()
         self._admit_resolved_arrivals(sorted(admitted))
 
-    def openSession(self, raw_root, results_root) -> bool:
-        """Open a Session synchronously; True when it is now the active Session.
-
-        Discovery runs on the calling thread. The Session panel uses
-        :meth:`openSessionAsync` instead; this blocking form stays for tests
-        and scripting, and refuses while a background open is running.
-        """
-        if getattr(self, "_openThread", None) is not None:
-            self._widget.setStatus("Already opening a Session; wait for it or cancel it.")
-            return False
-        # Build/refresh the candidate before touching the active Session. A bad
-        # target path therefore cannot close a perfectly usable current Session.
-        candidate = self._prepare_session(raw_root, results_root)
-        if candidate is None:
-            return False
-        return ProcessingSessionController._switch_to_session(self, candidate)
-
-    def _switch_to_session(self, candidate: ProcessingSession) -> bool:
-        current = self._session
-        changing = bool(
-            current is not None
-            and (
-                not _same_path(current.raw_root, candidate.raw_root)
-                or not _same_path(current.results_root, candidate.results_root)
-            )
-        )
-        if changing and not self.closeSession(for_switch=True):
-            return False
-
-        # The candidate was reconciled without writing: a switch the user
-        # cancelled leaves the target's manifest as it was.
-        failure = None
-        try:
-            candidate.save_manifest()
-        except OSError as exc:
-            self._logger.exception("Could not write the Session manifest")
-            failure = exc
-        self._activate_session(candidate)
-        if failure is not None:
-            self._widget.setStatus(f"Could not save the Session manifest: {failure}")
-        return True
-
-    def openSessionAsync(self, raw_root, results_root, *, onOpened=None) -> bool:
-        """Open a Session with its folder scanned on a worker thread.
-
-        Returns whether the scan started. The current Session stays active and
-        usable meanwhile; the switch (and any close prompt it needs) happens
-        on the GUI thread once the candidate is ready, exactly as in
-        :meth:`openSession`, and ``onOpened()`` is called only if it succeeds.
-        A second open while one is scanning is refused with a status message:
-        the scan in progress can be cancelled from the panel instead.
-        """
-        if self._openThread is not None:
-            self._widget.setStatus("Already opening a Session; wait for it or cancel it.")
-            return False
-        raw = Path(raw_root).expanduser()
-        if not raw.is_dir():
-            self._widget.setStatus(f"Raw-data folder does not exist: {raw}")
-            return False
-        thread = QtCore.QThread()
-        worker = _SessionOpenWorker(raw, results_root)
-        worker.moveToThread(thread)
-        worker.sigProgress.connect(self._sessionOpenProgress)
-        worker.sigFinished.connect(self._sessionOpenFinished)
-        worker.sigFinished.connect(thread.quit)
-        thread.started.connect(worker.run)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        # The lambda holds both: dropping the last reference to a thread that
-        # is still finishing would destroy (and wait on) it from the GUI thread
-        # while that thread waits for the GIL.
-        thread.finished.connect(
-            lambda thread=thread, worker=worker: self._sessionOpenThreadFinished(thread)
-        )
-        self._openThread = thread
-        self._openWorker = worker
-        self._openName = raw.name
-        self._openContinuation = onOpened
-        self._widget.setOpeningProgress(True, name=raw.name)
-        thread.start()
-        return True
-
-    def isOpeningSession(self) -> bool:
-        """Whether a Session folder is being scanned for :meth:`openSessionAsync`."""
-        return self._openThread is not None
-
-    def cancelOpeningSession(self) -> None:
-        """Stop a background open at the next source; the current Session stays."""
-        if self._openWorker is not None:
-            self._openWorker.cancel()
-
-    @QtCore.Slot(int, int)
-    def _sessionOpenProgress(self, done: int, total: int) -> None:
-        if self._openWorker is None or self._openWorker.isCancelled():
-            return
-        self._widget.setOpeningProgress(True, done, total, name=self._openName)
-
-    @QtCore.Slot(object, object)
-    def _sessionOpenFinished(self, candidate, error) -> None:
-        worker = self._openWorker
-        continuation = self._openContinuation
-        self._openContinuation = None
-        self._widget.setOpeningProgress(False)
-        if worker is None or worker.isCancelled():
-            # Cancelled from the panel, or the application is closing.
-            if worker is not None and not self._closing:
-                self._widget.setStatus("No Session opened: the folder scan was cancelled.")
-            return
-        if error is not None:
-            self._logger.error("Could not open processing session", exc_info=error)
-            self._widget.setStatus(f"Could not open session: {error}")
-            return
-        if candidate is None:
-            return
-        if ProcessingSessionController._switch_to_session(self, candidate) and callable(continuation):
-            continuation()
-
-    def _sessionOpenThreadFinished(self, thread) -> None:
-        if self._openThread is not thread:
-            return
-        self._openThread = None
-        self._openWorker = None
-
-    def shutdownComplete(self) -> bool:
-        """Whether no Session open or auto-save is still running (the close barrier waits)."""
-        return (
-            self._openThread is None
-            and self._saveThread is None
-            and not self._saveRequests
+    def openSession(self, raw_root, results_root, *, settings=None, restore_mode="none") -> bool:
+        """Start opening asynchronously; True means accepted, not activated."""
+        return self._begin_reconciliation(
+            raw_root, results_root, opening=True, settings=settings, restore_mode=restore_mode,
         )
 
-    def closeSession(self, *, for_switch: bool = False) -> bool:
+    def closeSession(self, *, for_switch: bool = False, _before_deactivate=None) -> bool:
+        if getattr(self, "_reconcileTask", None) is not None and _before_deactivate is None:
+            self._widget.setStatus("Cancel or finish Session discovery before closing it.")
+            return False
         session = self._session
         if session is None:
             return True
@@ -2031,8 +1974,11 @@ class ProcessingSessionController(ImProcessWidgetController):
                         receipt,
                         str(getattr(result, "name", "reconstruction")),
                     )
-                for result in list(associated):
-                    self._remove_loaded_result(result)
+        if _before_deactivate is not None:
+            _before_deactivate()
+        if choice == "close":
+            for result in list(associated):
+                self._remove_loaded_result(result)
 
         name = session.raw_root.name
         if queue_controller is not None:
@@ -2045,24 +1991,14 @@ class ProcessingSessionController(ImProcessWidgetController):
         return True
 
     def refresh(self) -> None:
+        if self.isReconciling():
+            return
         if self._session is None:
             self.startSession()
             return
-        before_ids = {str(dataset.id) for dataset in self._session.datasets}
-        try:
-            self._session.reconcile_all()
-        except Exception as exc:
-            self._logger.exception("Could not refresh processing session")
-            self._widget.setStatus(f"Refresh failed: {exc}")
-            return
-        added_ids = tuple(
-            str(dataset.id) for dataset in self._session.datasets
-            if str(dataset.id) not in before_ids
+        self._begin_reconciliation(
+            self._session.raw_root, self._session.results_root, opening=False,
         )
-        self._render()
-        self.sigCatalogChanged.emit()
-        if added_ids:
-            self.sigDatasetsAdded.emit(added_ids)
 
     # ------------------------------------------------------------------ UI
 
@@ -2530,8 +2466,8 @@ class ProcessingSessionController(ImProcessWidgetController):
             "label": dataset.label,
             "info": info,
             "info_tooltip": info_tooltip,
-            "dimension": str(getattr(dataset, "dimension_tag", "") or ""),
-            "dimension_label": str(getattr(dataset, "dimension_filter_label", "") or ""),
+            "acquisition_type": str(getattr(dataset, "acquisition_filter_tag", "") or ""),
+            "acquisition_type_label": str(getattr(dataset, "acquisition_filter_label", "") or ""),
             "status": status,
             "state": state,
             "timestamp": self._dataset_timestamp(dataset),
@@ -4208,6 +4144,10 @@ class ProcessingSessionController(ImProcessWidgetController):
         return self._resultStore.save(result, dataset, display_name)
 
     def _resultSaved(self, result, receipt) -> None:
+        # Save actions outside the Data workspace remain usable. Do not let
+        # an already-scanned candidate overwrite a newer saved-result catalog.
+        if receipt is not None and getattr(self, "_reconcileTask", None) is not None:
+            self._reconcileInvalidated = True
         if self._session is None or result is None or receipt is None:
             return
         if result_role_for_result(result) == "inspection":
@@ -4232,15 +4172,17 @@ class ProcessingSessionController(ImProcessWidgetController):
                 dataset.id, render_selected=(dataset.id == self._selectedDatasetId)
             )
 
+    def shutdownComplete(self) -> bool:
+        task = getattr(self, "_reconcileTask", None)
+        return (task is None or task.done()) and self._saveThread is None and not self._saveRequests
+
     def closeEvent(self):
-        # A background open is cancelled at its next source and its candidate
-        # discarded; shutdownComplete() lets the close barrier wait for it.
-        self._closing = True
-        self.cancelOpeningSession()
-        if self._saveThread is not None or self._saveRequests:
-            return False
+        self._reconcileClosing = True
+        task = getattr(self, "_reconcileTask", None)
+        if task is not None:
+            task.cancel()
         self._stopDirectoryWatcher()
-        return True
+        return self.shutdownComplete()
 
 
 __all__ = ["ProcessingSessionController"]

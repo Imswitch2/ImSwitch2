@@ -38,15 +38,15 @@ def test_plan_predicts_and_passes_within_limits():
     assert len(plan.deltas_um) == 9
 
 
-@pytest.mark.parametrize('plane,limits,match', [
+def test_plan_refuses_over_limit():
+    for plane, limits, match in [
     (_plane(sx=-0.02), TiltSafetyLimits(), 'slope'),
     (_plane(sx=-0.01, bounds=5000), TiltSafetyLimits(max_excursion_um=10.0), 'up to'),
     (_plane(sx=-0.01, bounds=5000), TiltSafetyLimits(max_step_um=2.0), 'step'),
-])
-def test_plan_refuses_over_limit(plane, limits, match):
-    with pytest.raises(TiltSafetyError, match=match):
-        plan_compensation(plane, moves=list(tile_moves(5, 5, SPIRAL)), step_um=500.0,
-                          limits=limits)
+]:
+        with pytest.raises(TiltSafetyError, match=match):
+            plan_compensation(plane, moves=list(tile_moves(5, 5, SPIRAL)), step_um=500.0,
+                              limits=limits)
 
 
 def test_plan_refuses_extrapolation_with_and_without_an_origin():
@@ -262,15 +262,15 @@ def _write(tmp_path, **fit_over):
     return path
 
 
-@pytest.mark.parametrize('over,match', [
+def test_load_refuses_a_fit_failing_the_gate(tmp_path):
+    for over, match in [
     (dict(n_fit_points=3), 'fitted points'),
     (dict(rms_residual_um=2.0), 'RMS'),
     (dict(max_abs_residual_um=5.0), 'worst residual'),
     (dict(quality_gate={'passed': False, 'reasons': ['x']}), 'quality gate'),
-])
-def test_load_refuses_a_fit_failing_the_gate(tmp_path, over, match):
-    with pytest.raises(TiltSafetyError, match=match):
-        load_tilt_plane(_write(tmp_path, **over), xy_positioner='Stage')
+]:
+        with pytest.raises(TiltSafetyError, match=match):
+            load_tilt_plane(_write(tmp_path, **over), xy_positioner='Stage')
 
 
 def test_old_file_without_residuals_must_be_re_recorded(tmp_path):

@@ -4,8 +4,9 @@ class OneShotConnection(QtCore.QObject):
     """
     Temporarily connects a Qt signal to a slot and automatically disconnects
     when either:
-        • the slot returns True (success), or
-        • a timeout occurs.
+        • the slot returns True (success),
+        • a timeout occurs, or
+        • cancel() is called.
         
     Parameters
     ----------
@@ -46,6 +47,7 @@ class OneShotConnection(QtCore.QObject):
         self.slot = slot
         self.notify_timeout = notify_timeout
         self.wait_for_success = wait_for_success
+        self._active = True
 
         # Slot wrapper
         self._wrapper = self._make_wrapper()
@@ -59,27 +61,31 @@ class OneShotConnection(QtCore.QObject):
 
     def _make_wrapper(self):
         def wrapper(*args):
+            if not self._active:
+                return
             success = self.slot(*args)
             if (self.wait_for_success and success) or (not self.wait_for_success):
-                try:
-                    self.signal.disconnect(wrapper)
-                except TypeError:
-                    pass
-                self.timer.stop()
-                self.deleteLater()
+                self.cancel()
         return wrapper
 
-    def _on_timeout(self):
-        """Timeout fired: disconnect and self-destruct."""
+    def cancel(self):
+        """Cancel a pending connection without delivering a timeout callback."""
+        if not self._active:
+            return
+        self._active = False
         try:
             self.signal.disconnect(self._wrapper)
-        except TypeError:
+        except (TypeError, RuntimeError):
             pass
+        self.timer.stop()
+        self.deleteLater()
 
-        # Notify slot with timeout information if needed
-        if self.notify_timeout and hasattr(self.slot, "__call__"):
+    def _on_timeout(self):
+        if not self._active:
+            return
+        self.cancel()
+        if self.notify_timeout and hasattr(self.slot, "_timeout_handler"):
             try:
                 self.slot._timeout_handler(timeout=True)
-            except:
+            except Exception:
                 pass
-        self.deleteLater()

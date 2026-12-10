@@ -643,12 +643,7 @@ rs232devices
 Optional map of RS232 connection names to :class:`RS232Info` objects.
 
 Some detector/laser/positioner managers require a corresponding RS232
-connection to be referenced in their ``managerProperties``.  An entry is not
-always a serial port: a device plugin may use the slot for any shared
-communication resource that devices reference by name.  The Micro-Manager
-bridge puts its shared MMCore there (``managerName`` ``micromanager.core``),
-and every bridged device names it in ``managerProperties.rs232device``; see
-:doc:`devices/micromanager`.
+connection to be referenced in their ``managerProperties``.
 
 ``RS232Manager`` reads eight properties, and all of them are needed:
 ``port``, ``baudrate``, ``bytesize``, ``parity``, ``stopbits``,
@@ -713,8 +708,8 @@ Available widget names (case-sensitive):
   old key, is renamed to it at load)
 * Scripting: ``Console``, ``Watcher``
 
-``SLM`` and ``BFTimelapse`` have no default dock position: they appear only
-when `widgetLayout`_ places them.  Without a ``widgetLayout`` entry they are
+``BFTimelapse`` has no default dock position: it appears only
+when `widgetLayout`_ places it. Without a ``widgetLayout`` entry it is
 skipped without a message, as is any name not in the list above.
 
 **Example**:
@@ -1080,81 +1075,72 @@ focus drive should also be exposed as a positioner.
 slms
 ----
 
-Map of SLM names to :class:`SLMsInfo` objects.
-**This is the modern plural form**; use this for new setups.  Required if you use
-the ``SLMs`` widget.
+Map of setup-local SLM names to :class:`SLMsInfo` objects. The ``SLMs``
+panel embeds SLMCore; install the optional hardware extra or
+``slmcore-microscopy[qt]==0.2.0``. The setup key is the logical SLM key,
+while the physical serial number identifies persistent workspace resources.
 
 Key fields (per SLM):
 
-* ``managerName`` (str): Manager class (e.g., ``"HamamatsuSLMdviManager"``)
-* ``managerProperties`` (dict): Manager-specific settings
-* ``monitorIdx`` (int): Monitor index in system list (starts at 0)
-* ``serial_number`` (str): Unique serial number of the SLM head
-* ``width`` / ``height`` (int): SLM dimensions in pixels
-* ``wavelength`` (int): Wavelength of the laser line used with the SLM, in nm
-* ``pixelSize`` (float): Pixel pitch in millimeters (``0.02`` for a 20 µm pitch)
-* ``nSections`` (int, optional): Number of sections the SLM is divided into (e.g., 2 for double-pass)
-* ``widgetOptions`` (dict, optional): Widget options (e.g., patterns to display)
-* ``correctionPatternsDir`` (str): Directory of .bmp images for flatness correction
-* ``wavelengthTableFile`` (str): JSON file with wavelength correction table
+* ``managerName``: ImSwitch hardware manager class (USB or DVI).
+* ``managerProperties``: host-specific hardware settings, such as the USB
+  DLL name or explicit ``mockermode``.
+* ``monitorIdx``: host-specific monitor index for DVI, starting at zero.
+* ``definition``: SLMCore identity, geometry (including ``pixel_size_um``
+  in micrometres), and section layout.
+* ``startup_preferences``: SLMCore session preferences, including optional
+  ``startup_config``. Optical pattern parameters belong in the saved
+  SLMCore configuration, not in this hardware setup.
 
-**Example** (Hamamatsu SLM):
+**Example** (illustrative, explicitly mocked DVI SLM):
 
 .. code-block:: json
 
    "slms": {
-       "SLM STED": {
+       "Pupil SLM": {
            "managerName": "HamamatsuSLMdviManager",
-           "managerProperties": {
-               "mockermode": false,
-               "startConfig": "C:\\\\Users\\\\user\\\\Documents\\\\ImSwitchConfig\\\\imcontrol_slm\\\\configs\\\\LSH0701153/2D_STED_Default.h5"
-           },
+           "managerProperties": {"mockermode": true},
            "monitorIdx": 2,
-           "serial_number": "LSH0701153",
-           "width": 792,
-           "height": 600,
-           "wavelength": 775,
-           "pixelSize": 0.02,
-           "nSections": 2,
-           "widgetOptions": {
-               "patterns": ["vortex", "top_hat", "half_moon_x", "half_moon_y", "linear_phase"],
-               "cgh": false,
-               "aberrations": true
+           "definition": {
+               "identity": {"serial_number": "MOCK-SLM"},
+               "geometry": {"width": 1920, "height": 1152, "pixel_size_um": 9.2},
+               "sections": {
+                   "layout": {"n_sections": 2, "axis": "x", "mode": "even"},
+                   "customizable": false
+               }
            },
-           "correctionPatternsDir": "C:\\\\Users\\\\user\\\\Documents\\\\ImSwitchConfig\\\\imcontrol_slm\\\\slm_defcorrpattern\\\\",
-           "wavelengthTableFile": "none"
+           "startup_preferences": {}
        }
    }
 
-**See also**: :class:`SLMsInfo`
+The Config Editor uses SLMCore's own definition and preference schemas when
+SLMCore is installed. Without it, generic JSON editing remains available.
+Old fields such as ``pixelSize``, ``nSections``, ``widgetOptions`` and
+``managerProperties.startConfig`` are retained only to recognize and migrate
+legacy setups. Do not mix them into new definitions. See
+:doc:`slmcore-migration` for the offline conversion and restoration procedure;
+its conversion preserves legacy numerical conventions rather than assuming
+the old pixel-size documentation was correct.
+
+**See also**: :class:`SLMsInfo`, `SLMCore public API
+<https://github.com/Imswitch2/slmcore/blob/v0.2.0/PUBLIC_API.md>`_
 
 
 flipMirrors
 -----------
 
-Optional map of switch names to :class:`FlipMirrorInfo` objects.  Required by
-the ``FlipMirror`` panel.
+Optional map of motorized flip mirror names to :class:`FlipMirrorInfo`
+objects.  Required by the ``FlipMirror`` panel.
 
-A flip mirror is a **switch with N named positions**, numbered ``0`` to
-``N-1``: two for a mirror, more for a filter wheel, an objective turret or a
-multi-way light path.  The panel shows one row per switch, with one button per
-position up to four positions and a drop-down list above that.  A switch can
-follow another (the panel's *Follow* column) only when both have the same
-number of positions.
-
-Key fields (per switch):
+Key fields (per mirror):
 
 * ``managerName`` (str): ``"ThorlabsMFFManager"`` for Thorlabs MFF101/MFF102
-  mounts, ``"ThorlabsMFF_mock"`` for a simulated one, ``"micromanager.flip-mirror"``
-  for a Micro-Manager State device or Shutter (:doc:`devices/micromanager`)
+  mounts, ``"ThorlabsMFF_mock"`` for a simulated one
 * ``serial_number`` (str): Serial number the manager uses to find the device
-* ``invert`` (bool, default ``false``): Swap logical states 0 and 1.  Two-state
-  devices only; a device with more positions does not take it
-* ``initial_state`` (int, optional): State ``0`` to ``N-1`` to move to at
-  startup; omit to leave the device where it is
-* ``state_names`` (dict, optional): Display names, keyed by the state numbers
-  as strings, ``"0"`` to ``"N-1"``.  A state it does not name keeps its
-  manager's own name
+* ``invert`` (bool, default ``false``): Swap logical states 0 and 1
+* ``initial_state`` (int, optional): State to move to at startup; omit to
+  leave the mirror where it is
+* ``state_names`` (dict, optional): Display names for states ``"0"`` and ``"1"``
 * ``managerProperties`` (dict, optional): Manager-specific settings
 
 **Example** (from ``example_snouty_smart_modes.json``):
@@ -1169,21 +1155,6 @@ Key fields (per switch):
                "0": "Widefield",
                "1": "Light sheet"
            }
-       }
-   }
-
-**Example** (a ten-position Micro-Manager filter wheel, hub ``MMCore`` in
-``rs232devices``; the positions are named by Micro-Manager's state labels unless
-``state_names`` says otherwise):
-
-.. code-block:: json
-
-   "flipMirrors": {
-       "Dichroic": {
-           "managerName": "micromanager.flip-mirror",
-           "managerProperties": {"rs232device": "MMCore", "label": "Dichroic"},
-           "initial_state": 0,
-           "state_names": {"0": "DAPI", "1": "GFP"}
        }
    }
 
@@ -1831,8 +1802,8 @@ references, and what fails silently if references are missing or incorrect.
      - A missing card logs an error at startup and rolls every FLIM scan back; the mock only with ``simulation: true`` or (``useMockOnFailure`` and ``nidaq.simulation``)
    * - ``slms``
      - None (manager constructs per device)
-     - None (each SLM is independent)
-     - Widget fails if manager instantiation fails
+     - None by device name; sessions share control mode and observation plane
+     - Missing SLMCore or invalid definitions are reported by the SLM panel
    * - ``nidaq``
      - NI-DAQ hardware (or ``simulation: true``)
      - ``timerCounterChannel`` references counter channel

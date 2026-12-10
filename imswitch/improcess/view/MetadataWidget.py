@@ -16,9 +16,8 @@ import re
 
 from qtpy import QtCore, QtGui, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.view.compact_buttons import iconButton
+
 from imswitch.improcess.model.metadata_tree import (
     DEFAULT_LIMITS,
     KIND_ARRAY,
@@ -80,13 +79,13 @@ class MetadataWidget(QtWidgets.QWidget):
             QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred
         )
         self.openButton = iconButton(
-            instrumentIcon('open-folder'),
+            "open-folder",
             "Open file...",
             "Open file...: read metadata from any supported file, without loading its data",
         )
         self.openButton.clicked.connect(self.sigOpenFileRequested)
         self.reloadButton = iconButton(
-            instrumentIcon('refresh'), "Reload", "Reload: re-read the metadata of the current file"
+            "refresh", "Reload", "Reload: re-read the metadata of the current file"
         )
         self.reloadButton.setEnabled(False)
         self.reloadButton.clicked.connect(self.sigReloadRequested)
@@ -137,26 +136,26 @@ class MetadataWidget(QtWidgets.QWidget):
         layout.addWidget(self.tabs, 1)
 
         self.expandButton = iconButton(
-            instrumentIcon('expand'), "Expand all", "Expand all entries of the tree"
+            "expand", "Expand all", "Expand all entries of the tree"
         )
         self.expandButton.clicked.connect(self.tree.expandAll)
         self.collapseButton = iconButton(
-            instrumentIcon('collapse'), "Collapse all", "Collapse the tree to its top level"
+            "collapse", "Collapse all", "Collapse the tree to its top level"
         )
         self.collapseButton.clicked.connect(self._collapseToTop)
         self.copyButton = iconButton(
-            instrumentIcon('duplicate'), "Copy", "Copy the selected rows as tab-separated text"
+            "duplicate", "Copy", "Copy the selected rows as tab-separated text"
         )
         self.copyButton.clicked.connect(self._onCopy)
         self.exportButton = iconButton(
-            instrumentIcon('export'),
+            "export",
             "Export...",
             "Export...: save the whole metadata tree as JSON (with the summary, when there is one) or CSV, "
             "or the summary as text",
         )
         self.exportButton.clicked.connect(self._onExport)
         self.pushButton = iconButton(
-            improcessIcon("append-table"),
+            "append-table",
             "To Results",
             "To Results: send the visible metadata entries to the Results table",
         )

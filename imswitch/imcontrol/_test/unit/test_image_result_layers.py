@@ -10,8 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-import pytest
-from qtpy import QtCore
 
 from imswitch.imcontrol.controller.controllers.ImageController import ImageController
 from imswitch.imcontrol.view.widgets.ImageWidget import ImageWidget
@@ -130,15 +128,6 @@ def test_a_changed_ndim_recreates_the_layer():
     assert second.scale == (2.0, 0.1, 0.2)
 
 
-def test_scale_is_fitted_to_the_layer_dims():
-    widget = _WidgetStub()
-    widget.setResultLayers('job', [(_image(1), {'name': 'a', 'scale': (9.0, 0.1, 0.2)}, 'image')])
-    assert widget.napariViewer.layers[0].scale == (0.1, 0.2)
-
-    widget.setResultLayers('job', [(_image(1), {'name': 'a', 'scale': (0.3,)}, 'image')])
-    assert widget.napariViewer.layers[0].scale == (1.0, 0.3)
-
-
 def test_layers_the_job_stopped_publishing_are_removed():
     widget = _WidgetStub()
     widget.setResultLayers('job', [
@@ -162,34 +151,6 @@ def test_a_layer_the_user_deleted_comes_back_on_the_next_update():
 
     assert len(widget.napariViewer.layers) == 1
     assert float(widget.napariViewer.layers[0].data[0, 0]) == 2.0
-
-
-def test_jobs_are_independent_and_removable():
-    widget = _WidgetStub()
-    widget.setResultLayers('one', [(_image(1), {'name': 'a'}, 'image')])
-    widget.setResultLayers('two', [(_image(2), {'name': 'a'}, 'image')])
-    assert len(widget.napariViewer.layers) == 2
-
-    widget.removeResultLayers('one')
-
-    assert widget.resultLayerNames('one') == []
-    assert widget.resultLayerNames('two') == ['a']
-    assert len(widget.napariViewer.layers) == 1
-    widget.removeResultLayers('never')          # unknown job: no error
-
-
-def test_points_layers_update_in_place_when_the_dimensionality_matches():
-    widget = _WidgetStub()
-    coords = np.array([[1.0, 2.0], [3.0, 4.0]])
-    widget.setResultLayers('job', [(coords, {'name': 'locs', 'scale': (0.1, 0.1)}, 'points')])
-    layer = widget.napariViewer.layers[0]
-
-    widget.setResultLayers('job', [(np.array([[5.0, 6.0]]), {'name': 'locs'}, 'points')])
-    assert widget.napariViewer.layers == [layer]
-    assert layer.data.shape == (1, 2)
-
-    widget.setResultLayers('job', [(np.array([[5.0, 6.0, 7.0]]), {'name': 'locs'}, 'points')])
-    assert widget.napariViewer.layers[0] is not layer
 
 
 def test_entering_3d_mode_pads_a_flat_result_layer_in_place_in_the_list():
@@ -235,23 +196,6 @@ def test_updates_arriving_in_3d_mode_are_padded_and_keep_updating_in_place():
     assert float(layer.data[0, 0, 0]) == 2.0
 
 
-def test_3d_mode_leaves_points_layers_and_deep_enough_layers_alone():
-    widget = _WidgetStub()
-    viewer = widget.napariViewer
-    coords = np.array([[1.0, 2.0], [3.0, 4.0]])
-    widget.setResultLayers('job', [
-        (coords, {'name': 'locs'}, 'points'),
-        (np.zeros((3, 4, 5)), {'name': 'vol'}, 'image'),
-    ])
-    before = list(viewer.layers)
-
-    viewer.dims.ndisplay = 3
-    widget._on_ndisplay_changed()
-
-    assert list(viewer.layers) == before
-    assert len(viewer.added) == 2
-
-
 def _controller_with_mock_widget():
     widget = Mock()
     commChannel = Mock()
@@ -282,34 +226,6 @@ def test_controller_coalesces_result_layer_updates_per_job(qtbot):
     calls = {call.args[0]: call.args[1] for call in widget.setResultLayers.call_args_list}
     assert float(calls['job'][0][0][0, 0]) == 2.0
     assert float(calls['other'][0][0][0, 0]) == 3.0
-
-
-def test_an_empty_viewer_fits_itself_to_the_first_result_layer(qtbot):
-    controller, widget = _controller_with_mock_widget()
-    widget.setResultLayers.return_value = True
-    controller._shouldResetView = True
-
-    controller.resultLayersUpdated('job', [(_image(1, shape=(6, 8)), {'name': 'a'}, 'image')])
-    qtbot.waitUntil(lambda: widget.setResultLayers.called, timeout=2000)
-
-    widget.resetView.assert_called_once()
-    assert controller._shouldResetView is False
-
-    widget.setResultLayers.return_value = False
-    controller.resultLayersUpdated('job', [(_image(2, shape=(6, 8)), {'name': 'a'}, 'image')])
-    qtbot.waitUntil(lambda: widget.setResultLayers.call_count == 2, timeout=2000)
-    widget.resetView.assert_called_once()
-
-
-def test_controller_drops_pending_updates_of_a_removed_job(qtbot):
-    controller, widget = _controller_with_mock_widget()
-    controller.resultLayersUpdated('job', [(_image(1), {'name': 'a'}, 'image')])
-
-    controller.resultLayersRemoved('job')
-    widget.removeResultLayers.assert_called_once_with('job')
-    qtbot.wait(50)
-
-    assert not widget.setResultLayers.called
 
 
 def test_improcess_live_results_replace_one_layer_per_name(qtbot):

@@ -13,18 +13,18 @@ TRANSFORMS = [DisplayTransform(flip_x=True), DisplayTransform(rotation=90),
               DisplayTransform(rotation=270, flip_y=True)]
 
 
-@pytest.mark.parametrize('transform', TRANSFORMS, ids=str)
-def test_filling_plane_by_plane_matches_the_whole_transform(transform):
-    buffer = np.zeros((4, 6, 5), np.uint16)
-    volume = TransformedVolume()
-    rng = np.random.default_rng(0)
-    for z in range(4):
-        for y in range(6):
-            buffer[z, y] = rng.integers(1, 100, 5)
-            shown, scale = volume.apply(buffer[...], (2.0, 0.1, 0.3), transform, (z,))
-            expected, expectedScale = apply_display_transform(buffer, (2.0, 0.1, 0.3), transform)
-            np.testing.assert_array_equal(shown, expected)
-            assert list(scale) == list(expectedScale)
+def test_filling_plane_by_plane_matches_the_whole_transform():
+    for transform in TRANSFORMS:
+        buffer = np.zeros((4, 6, 5), np.uint16)
+        volume = TransformedVolume()
+        rng = np.random.default_rng(0)
+        for z in range(4):
+            for y in range(6):
+                buffer[z, y] = rng.integers(1, 100, 5)
+                shown, scale = volume.apply(buffer[...], (2.0, 0.1, 0.3), transform, (z,))
+                expected, expectedScale = apply_display_transform(buffer, (2.0, 0.1, 0.3), transform)
+                np.testing.assert_array_equal(shown, expected)
+                assert list(scale) == list(expectedScale)
 
 
 def test_planes_finished_between_two_frames_are_caught_up():

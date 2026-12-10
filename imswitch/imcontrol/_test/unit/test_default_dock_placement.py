@@ -41,7 +41,7 @@ def test_only_the_viewer_is_in_the_centre():
 
 
 def test_workflow_panels_are_tabs_of_one_side_stack_with_recording_first():
-    workflow = ('Recording', 'Scan', 'Timelapse', 'SmartPipeline', 'Tiling', 'ScriptRunner')
+    workflow = ('Recording', 'Scan', 'SmartPipeline', 'Tiling', 'Timelapse', 'Watcher')
     assert {PANELS[k].stack for k in workflow} == {'acquisition'}
     assert STACKS['acquisition'].zone in SIDE_COLUMNS
     ranks = [PANELS[k].tabRank for k in workflow]
@@ -91,14 +91,14 @@ def _tabsOf(view, key):
     return [k for name in names for k, d in view.docks.items() if d.name() == name]
 
 
-def test_smart_pipeline_and_timelapse_open_as_tabs_in_a_side_column(qtbot):
+def test_tiling_and_the_file_watcher_open_as_tabs_in_a_side_column(qtbot):
     view = _view(qtbot, ['Image', 'Settings', 'View', 'Laser', 'Recording', 'Scan',
-                         'Timelapse', 'SmartPipeline', 'Lifetime', 'Console'])
+                         'Tiling', 'Watcher', 'Lifetime', 'Console'])
 
     top = view.dockArea.topContainer
     assert top.type() == 'horizontal', 'columns side by side, no full-width row'
-    assert _tabsOf(view, 'SmartPipeline') == ['Recording', 'Scan', 'Timelapse', 'SmartPipeline']
-    column = _columnOf(view, 'SmartPipeline')
+    assert _tabsOf(view, 'Watcher') == ['Recording', 'Scan', 'Tiling', 'Watcher']
+    column = _columnOf(view, 'Watcher')
     assert column is not _columnOf(view, 'Image')
     assert top.indexOf(column) > top.indexOf(_columnOf(view, 'Image'))  # right of it
     # Recording, the most used, is the tab in front.
@@ -113,10 +113,10 @@ def test_smart_pipeline_and_timelapse_open_as_tabs_in_a_side_column(qtbot):
 
 def test_a_panel_the_setup_layout_leaves_out_joins_its_relatives(qtbot):
     """example_no_hardware.json style: everything in one left column."""
-    view = _view(qtbot, ['Image', 'Settings', 'Recording', 'Timelapse', 'FFT'],
+    view = _view(qtbot, ['Image', 'Settings', 'Recording', 'Tiling', 'FFT'],
                  explicit={DockZone.LEFT: [['Settings'], ['Recording']]})
 
-    assert _tabsOf(view, 'Timelapse') == ['Recording', 'Timelapse']
+    assert _tabsOf(view, 'Tiling') == ['Recording', 'Tiling']
     top = view.dockArea.topContainer
     assert top.indexOf(_columnOf(view, 'Recording')) < top.indexOf(_columnOf(view, 'Image'))
     # FFT has no relative there: a column of its own, right of the viewer.
@@ -138,16 +138,16 @@ def test_a_panel_added_later_goes_to_its_stack(qtbot):
     view._defaultDockState = view.dockArea.saveState()
     view._panelTitles = {}
 
-    dock = panel_docks.addPanelDock(view, 'Timelapse', Dock('stand-in'))
-    view.docks['Timelapse'] = dock
+    dock = panel_docks.addPanelDock(view, 'Tiling', Dock('stand-in'))
+    view.docks['Tiling'] = dock
 
-    assert _tabsOf(view, 'Timelapse') == ['Recording', 'Timelapse']
+    assert _tabsOf(view, 'Tiling') == ['Recording', 'Tiling']
     assert dock.container().stack.currentWidget() is dock  # just added: in front
     # View > Reset panel layout keeps it there.
     names = panel_docks.docktools.stateDockNames(view._defaultDockState)
-    assert 'Timelapse' in names
+    assert 'Tiling' in names
     panel_docks.restoreLayout(view, view._defaultDockState)
-    assert _tabsOf(view, 'Timelapse') == ['Recording', 'Timelapse']
+    assert _tabsOf(view, 'Tiling') == ['Recording', 'Tiling']
 
 
 def test_a_saved_layout_that_lacks_new_panels_keeps_its_own_arrangement(qtbot):
@@ -157,14 +157,14 @@ def test_a_saved_layout_that_lacks_new_panels_keeps_its_own_arrangement(qtbot):
     old.dockArea.addDock(old.docks['Scan'], 'bottom', old.docks['Laser'])
     saved = old.dockArea.saveState()
 
-    new = _view(qtbot, keys + ['Timelapse', 'SmartPipeline'])
+    new = _view(qtbot, keys + ['Tiling', 'Watcher'])
     missing = panel_docks.restoreLayout(new, saved)
 
-    assert sorted(missing) == ['SmartPipeline', 'Timelapse']
+    assert sorted(missing) == ['Tiling', 'Watcher']
     # Nothing in a full-width row under everything: the new panels are tabs
     # next to Scan, wherever the user put it, and Scan stays in front.
     assert new.dockArea.topContainer.type() == 'horizontal'
-    assert _tabsOf(new, 'Timelapse') == ['Scan', 'Timelapse', 'SmartPipeline']
+    assert _tabsOf(new, 'Tiling') == ['Scan', 'Tiling', 'Watcher']
     assert new.docks['Scan'].container().stack.currentWidget() is new.docks['Scan']
     assert _columnOf(new, 'Scan') is _columnOf(new, 'Laser')
 
@@ -176,8 +176,8 @@ def test_reset_layout_state_learns_a_tab_added_to_a_stack():
                        {'index': 0}), ('dock', 'FFT Tool', {})], {'sizes': [1, 1]}),
     ], {'sizes': [3, 1]}), 'float': []}
 
-    tabbed = panel_docks._insertIntoState(state, 'Scan', 'Timelapse', 'below')
-    assert tabbed['main'][1][1][1][0][1][2] == ('dock', 'Timelapse', {})
+    tabbed = panel_docks._insertIntoState(state, 'Scan', 'Tiling', 'below')
+    assert tabbed['main'][1][1][1][0][1][2] == ('dock', 'Tiling', {})
     # A new row next to a tab stack goes beside the stack, not into it.
     row = panel_docks._insertIntoState(state, 'Scan', 'Lifetime (FLIM / STED)', 'bottom')
     column = row['main'][1][1]

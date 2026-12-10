@@ -166,9 +166,16 @@ class ReconstructionViewController(ImProcessWidgetController):
         return [(getattr(current, "name", "result"), current)]
 
     def selectResult(self, result) -> bool:
-        """Select an already-loaded result without knowing list-widget details."""
-        selector = getattr(self._widget, "selectData", None)
-        return bool(selector(result)) if callable(selector) else False
+        """Make ``result`` the current entry of the list, which shows it;
+        False when it is not listed."""
+        reconList = self._widget.reconList
+        for row in range(reconList.count()):
+            item = reconList.item(row)
+            if item.data(1) is result:
+                if reconList.currentItem() is not item:
+                    reconList.setCurrentItem(item)
+                return True
+        return False
 
     def removeResult(self, result) -> bool:
         """Remove one loaded result by identity without exposing widget details."""

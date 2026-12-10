@@ -13,8 +13,9 @@ editable install breaks the bundle's distribution metadata):
     pyinstaller imswitch.spec --noconfirm
 
 See ``docs/packaging.rst`` for the full procedure and for what a bundle can and
-cannot do (a frozen app has no site-packages, so pip-installed device plugins
-and arbitrary imports in user scripts are not available).
+cannot do (a frozen app has no site-packages: pip-installed device plugins and
+arbitrary imports in user scripts are available only through the folder
+ImSwitchConfig/python_packages, which the bundle appends to its import path).
 
 The installed artifacts are named ``ImSwitch2``, not ``ImSwitch``, so they can
 sit beside a bundle of the upstream project without fighting it over the
@@ -183,10 +184,57 @@ except Exception as exc:  # pragma: no cover - build-time only
     print(f'[imswitch.spec] could not enumerate vispy backends: {exc}')
 
 hiddenimports += collect_submodules('pyqtgraph.console')
+
+# ---------------------------------------------------------------------------
+# The `hardware` extra
+# ---------------------------------------------------------------------------
+# The build scripts install the wheel with its `hardware` extra (setup.cfg:
+# nidaqmx, pylablib, pyvisa, pyvisa-py, microscope).  Everything here goes
+# through _optional, so a build environment without the extra still builds --
+# a bundle without hardware support, as before.  Vendor drivers (NI-DAQmx,
+# NI-VISA, Thorlabs Kinesis/FTDI, DCAM, ...) are NOT bundled: every package
+# below loads its native library at first use, not at import.
+#
+# Metadata: these read their own version through importlib.metadata at import.
+# For nidaqmx and nitypes (which nidaqmx.task imports) that call has no
+# fallback, so without the .dist-info `import nidaqmx` raises
+# PackageNotFoundError -- and NidaqManager would report NI-DAQ as missing.
+# pyvisa, pyvisa-py and pylablib fall back to "unknown"/None.
+for package in ('nidaqmx', 'nitypes', 'pyvisa', 'PyVISA-py', 'pylablib', 'microscope'):
+    datas += _optional(copy_metadata, package)
+
+# pyvisa loads a backend by name, import_module('pyvisa_' + backend), so the
+# pure-Python '@py' backend is invisible to static analysis.  Its sessions
+# (serial, tcpip, usb, gpib) are imported in try blocks and need no help.
+hiddenimports += _optional(collect_submodules, 'pyvisa_py',
+                           filter=lambda name: '.testsuite' not in name)
+# PyMicroscopeLaserManager imports 'microscope.lights.<driver>' by name from
+# the setup file; take every driver module (pure Python, small) so any of
+# them works.  Not the test suite, and not microscope.gui, which wants PySide2.
+hiddenimports += _optional(collect_submodules, 'microscope',
+                           filter=lambda name: not name.startswith(
+                               ('microscope.testsuite', 'microscope.gui')))
+# imswitch imports pylablib.devices.Thorlabs (Kinesis, Elliptec, MFF) inside
+# functions, which static analysis follows; the rest of pylablib's device
+# modules are collected so scripts can use them too (a few MB of Python and
+# nine small extension modules).  Not pylablib.legacy, the pre-1.0 API.
+# pylablib.devices.Thorlabs imports numba at module level (through its camera
+# colour utilities), so numba and llvmlite come along -- their hooks in
+# pyinstaller-hooks-contrib collect llvmlite's shared library.
+hiddenimports += _optional(collect_submodules, 'pylablib',
+                           filter=lambda name: not name.startswith('pylablib.legacy'))
+# nidaqmx picks its interpreter (the C library or gRPC) inside a function;
+# both are visible statically.  Skip the gRPC side: grpcio is not installed
+# (it is nidaqmx's own `grpc` extra) and its stubs would only add warnings.
+hiddenimports += _optional(collect_submodules, 'nidaqmx',
+                           filter=lambda name: '_grpc' not in name and '._stubs' not in name)
 hiddenimports += [
     'matplotlib.backends.backend_qt5agg',
     'PyQt5.Qsci',          # imscripting's editor; imported through qtpy
     'Pyro5.serializers',   # picked by name from the Pyro5 config
+    # imcommon/model/userpackages adds ImSwitchConfig/python_packages with
+    # site.addsitedir, for its .pth handling; it imports `site` lazily.
+    'site',
 ]
 
 # ---------------------------------------------------------------------------
@@ -223,22 +271,61 @@ a = Analysis(
 
 pyz = PYZ(a.pure)  # noqa: F821
 
-exe = EXE(  # noqa: F821
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
-    name=APP_NAME,
-    icon=str(PROJECT_ROOT / 'imswitch' / '_data' / 'icon.ico') if IS_WINDOWS else None,
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=False,
-    console=CONSOLE,
-)
+# ---------------------------------------------------------------------------
+# Executables: one per application
+# ---------------------------------------------------------------------------
+# The installation offers three applications: ImSwitch2, ImSwitch2 ImProcess
+# (ImProcess alone, no hardware control) and ImSwitch2 Config Studio.  They are
+# the same program: one Analysis, one PYZ, one set of binaries and data files,
+# and on Windows three EXEs built from the same entry script into the one
+# COLLECT -- a single install folder with three executables sharing one
+# _internal.  The entry script starts the application its executable's file
+# name names (imswitch.imcommon.model.launchmodes.BUNDLE_EXECUTABLES), so the
+# names below must match that table.
+#
+# This is PyInstaller's own multi-executable onedir layout (several EXEs in one
+# COLLECT), without a second Analysis: a second Analysis of a near-identical
+# script would double the build time and could resolve a different module
+# graph.  What it costs: each EXE embeds its own copy of the PYZ (the pure
+# Python modules), so the two extra executables add roughly the size of the
+# main one each.  The installer's solid LZMA compression stores the repeated
+# bytes nearly for free, so the download hardly grows; the installed folder
+# does.
+#
+# macOS gets one executable in ImSwitch2.app: a .app has one main executable,
+# and the other two applications are small launcher apps beside it that start
+# this one in their mode (release/macos/make_launcher_app.sh).
+_DATA = PROJECT_ROOT / 'imswitch' / '_data'
+APPLICATIONS = [
+    # (executable name, Windows icon, console window)
+    (APP_NAME, _DATA / 'icon.ico', CONSOLE),
+    (f'{APP_NAME}-ImProcess', _DATA / 'improcess_icon.ico', CONSOLE),
+    # The Config Studio is an editor: it drives no hardware, so there is no
+    # log worth a second window.
+    (f'{APP_NAME}-ConfigStudio', _DATA / 'config_editor_icon.ico', False),
+]
+if IS_MACOS:
+    APPLICATIONS = APPLICATIONS[:1]
+
+executables = [
+    EXE(  # noqa: F821
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name=name,
+        icon=str(icon) if IS_WINDOWS else None,
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=console,
+    )
+    for name, icon, console in APPLICATIONS
+]
 
 coll = COLLECT(  # noqa: F821
-    exe,
+    *executables,
     a.binaries,
     a.datas,
     strip=False,
@@ -265,7 +352,7 @@ if IS_MACOS:
             'CFBundleVersion': VERSION,
             'NSPrincipalClass': 'NSApplication',
             'NSHighResolutionCapable': True,
-            'LSMinimumSystemVersion': '11.0',
+            'LSMinimumSystemVersion': '14.0',
             # Suppresses "Python" in the menu bar and the dock.
             'CFBundleName': APP_NAME,
             'CFBundleDisplayName': APP_NAME,

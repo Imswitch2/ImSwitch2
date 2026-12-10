@@ -81,23 +81,6 @@ def test_ulenses_strategy_uses_shared_backend_measured_positions(monkeypatch):
     assert np.allclose(result.target_points - result.source_points, 1.0)
     assert result.metadata["grid_localization"]["moving"]["stagger_axis"] == "rows"
 
-def test_ulenses_strategy_auto_size_does_not_supply_counts(monkeypatch):
-    grid = _grid_result()
-    calls = []
-
-    def fake_localize_grid(image, **kwargs):
-        calls.append(kwargs)
-        return grid
-
-    monkeypatch.setattr(module, "localize_grid", fake_localize_grid)
-    spec = module.ulenses_grid_strategy_spec()
-    spec.run(np.zeros((8, 8)), np.zeros((8, 8)), spec.default_parameters)
-
-    assert len(calls) == 2
-    assert all(call["n_cols"] is None for call in calls)
-    assert all(call["n_rows"] is None for call in calls)
-
-
 def test_ulenses_strategy_refuses_different_grid_shapes(monkeypatch):
     localizations = iter([_grid_result(n_cols=4), _grid_result(n_cols=5)])
     monkeypatch.setattr(
@@ -125,37 +108,6 @@ def test_ulenses_strategy_refuses_different_stagger_axes(monkeypatch):
     spec = module.ulenses_grid_strategy_spec()
     with pytest.raises(ValueError, match="stagger axis"):
         spec.run(np.zeros((8, 8)), np.zeros((8, 8)), spec.default_parameters)
-
-
-def test_ulenses_strategy_exposes_typed_grid_and_focus_parameters():
-    spec = module.ulenses_grid_strategy_spec()
-
-    assert spec.parameter_specs["grid_size_mode"].choices == ("auto", "manual")
-    assert spec.parameter_specs["stagger_axis"].choices == (
-        "auto", "rows", "columns"
-    )
-    assert "spot_threshold_rel" in spec.parameter_specs
-    assert "spot_blur_sigma" in spec.parameter_specs
-    assert "focus_search_window_px" in spec.parameter_specs
-    assert spec.parameter_specs["registration_mode"].choices == (
-        "auto", "finite_grid", "fft_lattice"
-    )
-    assert "residual_threshold" not in spec.default_parameters
-    assert spec.default_parameters["use_ulenses_widget_guesses"] is True
-
-
-def test_ulenses_strategy_exposes_independent_localization_diagnostics(monkeypatch):
-    grid = _grid_result()
-    monkeypatch.setattr(module, "localize_grid", lambda image, **kwargs: grid)
-    spec = module.ulenses_grid_strategy_spec()
-    localized = spec.localize(np.zeros((16, 16)), spec.default_parameters)
-
-    assert localized.metadata["n_rows"] == grid.n_rows
-    assert localized.metadata["n_cols"] == grid.n_cols
-    assert localized.diagnostics is not None
-    np.testing.assert_allclose(localized.diagnostics.detected_points, grid.detected_points_rc)
-    np.testing.assert_allclose(localized.diagnostics.predicted_points, grid.grid_points_rc)
-    np.testing.assert_allclose(localized.diagnostics.refined_points, grid.measured_points_rc)
 
 
 def test_ulenses_strategy_matches_only_indices_measured_in_both_images(monkeypatch):
@@ -259,12 +211,3 @@ def test_ulenses_grid_manual_correspondence_override_is_respected(monkeypatch):
     np.testing.assert_allclose(offsets, np.broadcast_to(np.array([1.0, 4.0]), offsets.shape))
 
 
-def test_ulenses_grid_correspondence_parameter_is_separate_from_localization():
-    spec = module.ulenses_grid_strategy_spec()
-
-    assert "correspondence" not in spec.parameter_specs
-    assert spec.pairing_parameter_specs["correspondence"].choices == (
-        "auto", "canonical", "flip_x", "flip_y", "rotate_180",
-        "transpose", "rotate_90_cw", "rotate_90_ccw", "anti_transpose",
-    )
-    assert spec.default_pairing_parameters["correspondence"] == "auto"

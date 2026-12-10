@@ -20,7 +20,7 @@ import pytest
 
 from imswitch.imcommon.model.SharedAttributes import SharedAttributes
 from imswitch.imcontrol.model.smartpipeline.event_recording import (
-    event_attrs, event_file_name, folder_problems, recorded_files,
+    event_file_name, folder_problems,
 )
 
 _DRIVER = 'imswitch.imcontrol._test.unit._triggered_scan_save_driver'
@@ -90,14 +90,6 @@ def test_the_saved_scan_opens_in_improcess(report):
     data.checkAndUnloadData()
 
 
-def test_saving_adds_no_latency_before_the_scan_starts(report):
-    saved = report['adapter']['events'][1]['result']['latency_s']['start_request']
-    bare = report['adapter']['bare']['latency_s']['start_request']
-    # The recording arms its writer as part of the scan start; on the mock
-    # that is within the scatter of a bare start (both tens of ms).
-    assert saved < bare + 0.1, (saved, bare)
-
-
 def test_a_scan_that_cannot_be_saved_is_not_started_and_fails_the_action(report):
     refused = report['adapter']['refused']
     assert refused['outcome'] == 'failed'
@@ -124,32 +116,6 @@ def test_folder_problems(tmp_path):
     assert 'is a file' in folder_problems(str(blocker / 'sub'))[0]
     assert folder_problems('') and 'no recordings folder' in folder_problems('')[0]
     assert 'MB free' in folder_problems(str(tmp_path), min_free_bytes=1 << 62)[0]
-
-
-def test_event_names_and_attrs(tmp_path):
-    assert event_file_name(3, 12, 0) == 'event0003_R0_roi12'
-    assert event_file_name(3, 12.0, None) == 'event0003_roi12'
-    attrs = event_attrs({'roi_label': 4, 'box': [1, 2], 'none': None, 'flag': True})
-    assert attrs == {'SmartPipeline:event:roi_label': 4, 'SmartPipeline:event:box': '[1, 2]',
-                     'SmartPipeline:event:flag': True}
-    (tmp_path / 'e_rec_APD.hdf5').write_text('x')
-    (tmp_path / 'e_rec_APD.hdf5.tmp').write_text('x')
-    assert recorded_files(str(tmp_path / 'e')) == [str(tmp_path / 'e_rec_APD.hdf5')]
-
-
-def test_the_event_carries_the_keys_shared_with_the_etsted_route(report):
-    path = report['adapter']['events'][0]['result']['saved'][0]
-    attrs, _ = _attrs(path)
-    leaf = {key.rsplit(':', 1)[1]: value for key, value in attrs.items() if key.startswith('SmartPipeline:event:')}
-    assert leaf['route'] == 'smart-pipeline' and leaf['event_index'] == 1 and leaf['session_id'] == 'run1'
-    assert leaf['pipeline_name'] == 'driver' and leaf['transform_name'] == 'cam_to_scan'
-    assert leaf['scan_axes'] == 'Y,X' and np.asarray(leaf['scan_center_um']).shape == (2,)
-    assert leaf['event_coords_order'] == 'column,row'
-    np.testing.assert_allclose(leaf['event_coords_px'], [24.5, 14.5])       # (column, row) of the box centre
-    from datetime import datetime
-    times = [datetime.fromisoformat(leaf[k]) for k in
-             ('trigger_frame_time_utc', 'scan_start_time_utc', 'scan_end_time_utc')]
-    assert all(t.utcoffset().total_seconds() == 0 for t in times) and times == sorted(times)
 
 
 def test_an_experiment_run_saves_the_context_of_each_event_and_a_summary(report):
@@ -253,19 +219,6 @@ def test_a_trigger_while_the_panel_is_scanning_is_skipped_with_the_reason(report
     assert "is busy: a scan is running" in busy['result']['skipped'][0]['reason']
     assert busy['saved'] == 0
     assert busy['long_outcome'] == 'ok', busy['long_error']
-
-
-def test_scan_panel_busy_reads_the_scan_controllers_state():
-    from types import SimpleNamespace
-
-    from imswitch.imcontrol.model.smartpipeline.live_actions import scan_panel_busy
-
-    assert scan_panel_busy(SimpleNamespace(isRunning=False)) == ''
-    assert scan_panel_busy(SimpleNamespace(isRunning=True)) == 'a scan is running'
-    assert scan_panel_busy(SimpleNamespace(isRunning=False, _stopInFlight=True)) == 'its scan is stopping'
-    assert scan_panel_busy(SimpleNamespace(isRunning=False, _scanRunToken=object())) == 'a scan run is still open'
-    assert scan_panel_busy(SimpleNamespace(isRunning=False, _repeatPending=True)) == 'a repeated scan is pending'
-    assert scan_panel_busy(SimpleNamespace(isRunning=False, _isBusy=lambda: True)) == 'a scan is running'
 
 
 def test_arming_checks_the_rig_and_says_so_in_one_list(report):

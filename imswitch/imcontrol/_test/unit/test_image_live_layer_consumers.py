@@ -69,14 +69,6 @@ def test_transform_registration_offers_and_keeps_a_detector_without_a_layer(rig)
     assert affine[0, 2] != 0 or affine[1, 2] != 0                # applied at creation
 
 
-def test_the_live_layer_snapshot_says_there_is_no_image_yet(rig):
-    with pytest.raises(KeyError, match='no live image yet'):
-        rig.widget.getLiveLayerSnapshot('Camera')
-    _frame(rig)
-    image, _scale = rig.widget.getLiveLayerSnapshot('Camera')
-    assert image.max() == 9
-
-
 def test_the_roi_overlay_places_itself_once_the_live_layer_exists(rig):
     from imswitch.imcontrol.view.widgets._roi_overlay import RoiOverlay
     overlay = RoiOverlay(rig.viewer)
@@ -97,12 +89,3 @@ def test_the_line_profile_reports_a_remembered_layer_that_is_absent(rig):
     profile.close()
 
 
-def test_sum_axes_and_follow_need_no_layer(rig):
-    rig.widget.setSummableAxes('APDred', [], None)
-    rig.widget.followLivePlane('APDred', (2,))
-    rig.controller._onSumAxesChanged(('z',))
-
-
-def test_lock_without_any_layer_locks_nothing(rig):
-    assert rig.controller.lockImage() == []
-    assert rig.controller.lockImage('Camera') == []

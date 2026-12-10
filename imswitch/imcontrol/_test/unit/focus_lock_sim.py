@@ -7,13 +7,16 @@ hand-off is a queue the test drains (``rig.pump()``), so worker-thread calls
 (pause/resume) are exercised with a genuine second thread.
 """
 import queue
+import importlib
 import threading
 import time
 from types import SimpleNamespace
 
 import numpy as np
 
-from imswitch.imcontrol.controller.controllers import FocusLockController as flc_module
+# The package re-exports the class under the same name, so ask for the module by its full name.
+flc_module = importlib.import_module(
+    "imswitch.imcontrol.controller.controllers.FocusLockController")
 from imswitch.imcontrol.controller.controllers.FocusLockController import (
     FocusLockController, ProcessDataThread,
 )

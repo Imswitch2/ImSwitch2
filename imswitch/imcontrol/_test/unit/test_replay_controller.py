@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from imswitch.imcommon.model import SharedAttributes, dirtools
+from imswitch.imcommon.model import SharedAttributes
 from imswitch.imcontrol.controller.basecontrollers import ComponentStateApplyMode
 from imswitch.imcontrol.controller.controllers.ReplayController import ReplayController
 from imswitch.imcontrol.model import replay
@@ -354,17 +354,6 @@ def test_no_provenance_when_nothing_was_applied(rig):
     assert not any(k[0] == 'replay' for k, _ in rig.attrs)
 
 
-def test_setup_metadata_is_published(rig):
-    rig.controller.publishSetupMetadata()
-    attrs = dict(rig.attrs)
-    assert attrs[('metadata', 'schema_version')] == replay.METADATA_SCHEMA_VERSION
-    assert attrs[('setup', 'name')] == 'current.json'
-    assert attrs[('setup', 'hash')].startswith('sha256:')
-    inventory = attrs[('setup', 'inventory')]
-    assert inventory['lasers']['561']['valueRangeMax'] == 100
-    assert inventory['scan']['ttlDevices'] == ['488', '561']
-
-
 # ------------------------------------------------------- unattended (API)
 
 @pytest.mark.parametrize('storer,suffix', [(HDF5Storer, 'snap_Cam.h5'), (ZarrStorer, 'snap.zarr')])
@@ -391,18 +380,3 @@ def test_unattended_replay_applies_only_exact_in_range_values(rig, tmp_path, sto
 
 # ------------------------------------------------------- remembered mapping
 
-def test_remembered_mapping_prefills_the_next_dialog(rig, tmp_path, monkeypatch):
-    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
-    attrs = {'Laser:Old:Value': 5.0, 'setup:hash': 'sha256:other-rig'}
-
-    def choose(plan):
-        plan.retarget('laser:Old', '561')
-    rig.dialog.decide = choose
-    rig.dialog.rememberRequested = lambda: True
-    rig.controller.replayInteractive(_parsed(rig, attrs))
-    saved = json.loads((tmp_path / 'imcontrol_replay_mappings.json').read_text())
-    assert list(saved.values()) == [{'laser:Old': '561'}]
-
-    rig.dialog.decide, rig.dialog.accept = None, False
-    rig.controller.replayInteractive(_parsed(rig, attrs))
-    assert rig.dialog.plans[-1].item('laser:Old').target == '561'

@@ -15,6 +15,10 @@ from ..model import LatticeModel
 from .refinement import _fit_affine
 
 
+#: Scores closer than this (pixels) are a tie; the earlier candidate stays.
+_SCORE_TIE_PX = 1e-6
+
+
 def _infer_finite_grid_initializer(detections,model):
     """Return a topology-preserving affine initializer for a full finite grid.
 
@@ -171,7 +175,11 @@ def _infer_finite_grid_initializer(detections,model):
                         stagger_diagnostics["parity_perpendicular_ratio"]
                     )
                 item = (score,candidate_model,linear,translation,diagnostics)
-                if best is None or item[0] < best[0]:
+                # A candidate replaces an earlier one only when it is really
+                # better. On an unstaggered grid the two row orders fit
+                # equally well, and comparing their rounding noise let the
+                # numpy version decide which end the rows are counted from.
+                if best is None or item[0] < best[0] - _SCORE_TIE_PX:
                     best = item
 
     if best is None:

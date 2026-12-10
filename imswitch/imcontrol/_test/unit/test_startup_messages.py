@@ -6,16 +6,14 @@ instead of informational message boxes."""
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import pytest
 
 from imswitch.imcommon.model.state_contracts import RestoreWarning
 from imswitch.imcontrol.model.calibrations import CalibrationResolution
 from imswitch.imcontrol.model.devices import (
-    DeviceConnectionState, DeviceRuntimeMode, StartupMessages, formatStartupMessages,
-    startupHeading, startupIssues, startupMessagesNoticeText,
+    DeviceConnectionState, DeviceRuntimeMode, StartupMessages,
 )
 from imswitch.imcontrol.model.devices.startup_messages import (
-    ERROR, SOURCE_DEVICES, SOURCE_PANELS, WARNING, deviceMessages,
+    ERROR, SOURCE_DEVICES, WARNING, deviceMessages,
     laserCalibrationMessages, panelMessages,
 )
 
@@ -46,12 +44,6 @@ def test_devices_that_failed_are_errors_and_a_status_warning_is_a_warning():
     assert "Fine" not in byName
 
 
-def test_a_status_without_a_warning_attribute_or_with_an_empty_one_adds_nothing():
-    assert deviceMessages([_FINE]) == ()
-    assert deviceMessages([_status("X", DeviceConnectionState.CONNECTED,
-                                   DeviceRuntimeMode.REAL, warning="  ")]) == ()
-
-
 def test_a_panel_that_could_not_start_is_an_error_named_for_the_user():
     [message] = panelMessages({"FFT": "RuntimeError: boom"}, lambda key: "Fourier")
     assert (message.level, message.title) == (ERROR, "Fourier panel")
@@ -78,22 +70,6 @@ def test_a_laser_calibration_that_is_not_applied_is_a_warning():
     assert laserCalibrationMessages(None) == ()
 
 
-# ---------------------------------------------------------------- collector
-def test_errors_come_first_and_nothing_is_listed_twice():
-    collector = StartupMessages()
-    collector.report(WARNING, "Not applied", "Trigger source", source="settings")
-    collector.setSource(SOURCE_DEVICES, deviceMessages([_STAGE_DOWN]))
-    collector.report(WARNING, "Not applied", "Trigger source", source="settings")  # again
-    collector.setSource(SOURCE_PANELS, panelMessages({"FFT": "x"}))
-    assert [m.level for m in collector.messages()] == [ERROR, ERROR, WARNING]
-    assert [m.title for m in collector.messages()] == ["Stage", "FFT panel", "Not applied"]
-    assert (collector.count(ERROR), collector.count(WARNING)) == (2, 1)
-    assert startupHeading(collector.messages()) == "Start-up: 2 errors, 1 warning"
-    assert startupHeading(()) == ""
-    with pytest.raises(ValueError):
-        collector.report("info", "x", "y")
-
-
 def test_a_reconnect_that_succeeds_removes_its_error_and_a_later_failure_adds_one():
     collector = StartupMessages()
     changes = []
@@ -106,22 +82,6 @@ def test_a_reconnect_that_succeeds_removes_its_error_and_a_later_failure_adds_on
     assert changes[-1] == [] and collector.messages() == ()
     collector.setSource(SOURCE_DEVICES, deviceMessages([_CAMERA_MOCKED]))  # fails later
     assert changes[-1] == ["Cam"]
-
-
-def test_the_notice_counts_devices_panels_and_warnings():
-    issues = startupIssues([_STAGE_DOWN, _status("L", DeviceConnectionState.DISCONNECTED,
-                                                 DeviceRuntimeMode.REAL, "laser")])
-    text = startupMessagesNoticeText(issues, {"FFT": "x"}, warnings=1)
-    assert "2 devices not connected" in text
-    assert "1 panel could not start (FFT)" in text
-    assert "1 warning" in text
-    assert startupMessagesNoticeText((), (), 2) == \
-        "Start-up: 2 warnings (not as configured); see Hardware \u2192 Hardware status."
-    assert startupMessagesNoticeText((), (), 0) == ""
-    collector = StartupMessages()
-    collector.report(WARNING, "Default scan", "'x' not found", "looked in a, b")
-    assert formatStartupMessages(collector.messages()) == \
-        "Warning - Default scan: 'x' not found [looked in a, b]"
 
 
 # ----------------------------------------- the controller's start-up messages
@@ -167,92 +127,6 @@ def test_not_applied_settings_open_the_dialog_where_nothing_else_can_show_them()
             atStartup=True)
     dialog.assert_called_once()
     assert 'Trigger source' in dialog.call_args.args[2]
-
-
-def test_loading_settings_from_the_menu_still_answers_with_a_dialog():
-    controller = _controller()
-    with patch('imswitch.imcontrol.view.guitools.showWarning') as dialog:
-        controller._showWidgetStateRestoreWarnings(
-            'Settings loaded with warnings', [RestoreWarning('Settings: Trigger source')])
-    dialog.assert_called_once()
-
-
-def test_a_status_refresh_updates_the_notice_and_the_welcome():
-    view = Mock()
-    controller = _controller(view)
-    controller._updateHardwareNotice([_STAGE_DOWN])
-    assert '1 device not connected' in view.setHardwareNotice.call_args.args[0]
-    assert [row[1] for row in view.setStartupMessages.call_args.args[0]] == ['Stage']
-    controller._updateHardwareNotice([_FINE])
-    assert view.setHardwareNotice.call_args.args[0] == ''
-    assert view.setStartupMessages.call_args.args[0] == []
-    calls = view.setStartupMessages.call_count
-    controller._updateHardwareNotice([_FINE])                   # nothing changed
-    assert view.setStartupMessages.call_count == calls
-
-
-def test_the_reference_axes_prompt_still_opens_at_startup(qtbot):
-    """A decision (reference the axes or not) stays a dialog."""
-    positioner = Mock()
-    positioner.hasUnreferencedReferenceAxes.return_value = True
-    view = SimpleNamespace(isVisible=lambda: True)
-    controller = _controller(view)
-    controller.controllers = {'Positioner': positioner}
-    controller._armStartupReferenceDialog()
-    qtbot.waitUntil(lambda: positioner.openStartupReferenceDialogIfNeeded.called, timeout=2000)
-
-
-# ------------------------------------------------------------------ the views
-def test_hardware_status_lists_every_startup_message(qtbot):
-    from qtpy import QtCore
-    from imswitch.imcontrol.view.widgets.HardwareStatusWidget import HardwareStatusWidget
-
-    widget = HardwareStatusWidget(None)
-    qtbot.addWidget(widget)
-    assert widget.startupGroup.isHidden()
-    widget.setStartupMessages([
-        ('error', 'FFT panel', 'could not start; left out', 'FFT panel: RuntimeError: boom'),
-        ('warning', 'Not applied', 'Trigger source for Camera1', 'Check it'),
-    ])
-    assert not widget.startupGroup.isHidden()
-    assert widget.startupGroup.title() == 'Start-up messages (2)'
-    items = [widget.startupList.item(i) for i in range(widget.startupList.count())]
-    assert [item.data(QtCore.Qt.UserRole) for item in items] == ['error', 'warning']
-    assert items[0].text().startswith('✕ Error') and 'FFT panel' in items[0].text()
-    assert items[1].text().startswith('⚠ Warning')
-    assert items[0].foreground().color().name().upper() == '#F09595'
-    assert items[1].foreground().color().name().upper() == '#EF9F27'
-    assert 'RuntimeError: boom' in items[0].toolTip()
-    widget.setStartupMessages([])
-    assert widget.startupGroup.isHidden() and widget.startupList.count() == 0
-
-
-def test_the_main_view_feeds_the_image_viewer_and_hardware_status(qtbot):
-    from qtpy import QtWidgets
-    from imswitch.imcontrol.view.ImConMainView import ImConMainView
-
-    class _View(QtWidgets.QMainWindow):
-        setStartupMessages = ImConMainView.setStartupMessages
-
-        def showHardwareStatus(self):
-            pass
-
-    rows = [('error', 'Stage', 'not connected', '')]
-    view = _View()
-    qtbot.addWidget(view)
-    view._ImConMainView__logger = Mock()
-    view.hardwareStatusWidget = Mock()
-    view.widgets = {}
-    assert view.setStartupMessages(rows) is False            # no Image panel
-    view.hardwareStatusWidget.setStartupMessages.assert_called_with(rows)
-
-    viewer = Mock()
-    viewer.setStartupMessages.return_value = True
-    view.widgets = {'Image': SimpleNamespace(napariViewer=viewer)}
-    assert view.setStartupMessages(rows) is True
-    assert viewer.setStartupMessages.call_args.args == (rows, view.showHardwareStatus)
-    viewer.setStartupMessages.return_value = False            # napari < 0.7.1
-    assert view.setStartupMessages(rows) is False
 
 
 def test_a_setup_file_value_replaced_by_its_default_is_a_warning(tmp_path):

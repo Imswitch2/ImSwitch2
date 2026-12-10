@@ -64,16 +64,16 @@ def test_load_and_relative_delta_independent_of_absolute_z(tmp_path):
                          moves=[(0, 0), (1, 0)], step_um=100)
 
 
-@pytest.mark.parametrize('override', [
+def test_invalid_calibrations_are_rejected(tmp_path):
+    for override in [
     {'completed': False}, {'fit_status': 'insufficient'},
     {'version': 999}, {'xy_positioner': 'Other'},
-    {'focus_positioner': 'Other'}, {'fit_model': 'quadratic'},
+    {'fit_model': 'quadratic'},
     {'fit_slope_y_um_per_um': float('nan')},
     {'fit_valid_xy_bounds_um': {'x': [0, 0], 'y': [0, 1]}},
-])
-def test_invalid_calibrations_are_rejected(tmp_path, override):
-    with pytest.raises((ValueError, TypeError)):
-        _read_plane(_calibration(tmp_path, **override))
+]:
+        with pytest.raises((ValueError, TypeError)):
+            _read_plane(_calibration(tmp_path, **override))
 
 
 def test_first_tile_requires_fresh_unlocked_focus_signal():

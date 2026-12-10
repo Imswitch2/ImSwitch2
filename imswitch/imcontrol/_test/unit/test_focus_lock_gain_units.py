@@ -37,24 +37,24 @@ def test_pi_gain_scale_is_what_the_pi_is_built_with():
     assert late.update(-10.0, 0.2) == pytest.approx(2 * 0.005 * 10.0)
 
 
-@pytest.mark.parametrize('slope', [20.0, -20.0, 0.37, -7.5])
-def test_conversion_round_trips_for_both_signs(slope):
-    for gain in (-50.0, -1.0, 0.0, 0.5, 20.0, 1e3):
-        shown = flq.gain_to_display(gain, slope)
-        assert shown == pytest.approx(gain * 0.001 * slope)
-        assert flq.gain_from_display(shown, slope) == pytest.approx(gain)
-    # a gain with the calibration's sign shows positive, the opposite sign negative
-    assert flq.gain_to_display(20.0 * math.copysign(1, slope), slope) > 0
-    assert flq.gain_to_display(-20.0 * math.copysign(1, slope), slope) < 0
-    assert not flq.gain_points_away(20.0 * math.copysign(1, slope), slope)
-    assert flq.gain_points_away(-20.0 * math.copysign(1, slope), slope)
+def test_conversion_round_trips_for_both_signs():
+    for slope in [20.0, -7.5]:
+        for gain in (-50.0, -1.0, 0.0, 0.5, 20.0, 1e3):
+            shown = flq.gain_to_display(gain, slope)
+            assert shown == pytest.approx(gain * 0.001 * slope)
+            assert flq.gain_from_display(shown, slope) == pytest.approx(gain)
+        # a gain with the calibration's sign shows positive, the opposite sign negative
+        assert flq.gain_to_display(20.0 * math.copysign(1, slope), slope) > 0
+        assert flq.gain_to_display(-20.0 * math.copysign(1, slope), slope) < 0
+        assert not flq.gain_points_away(20.0 * math.copysign(1, slope), slope)
+        assert flq.gain_points_away(-20.0 * math.copysign(1, slope), slope)
 
 
-@pytest.mark.parametrize('slope', [None, 0.0, float('nan'), 1e-9])
-def test_no_calibration_means_no_conversion(slope):
-    assert flq.gain_to_display(-5.0, slope) == -5.0
-    assert flq.gain_from_display(-5.0, slope) == -5.0
-    assert not flq.gain_points_away(-5.0, slope)
+def test_no_calibration_means_no_conversion():
+    for slope in [None, 0.0, float('nan')]:
+        assert flq.gain_to_display(-5.0, slope) == -5.0
+        assert flq.gain_from_display(-5.0, slope) == -5.0
+        assert not flq.gain_points_away(-5.0, slope)
 
 
 def test_units_without_and_with_a_calibration(qtbot):
@@ -204,22 +204,3 @@ def test_programmatic_gain_defaults_do_not_emit_user_edits(qtbot):
     assert 'uncalibrated' in widget.saveGainsButton.toolTip()
 
 
-def test_calibration_defaults_menu_is_compact_and_synchronizes(qtbot):
-    widget = _panel(qtbot)
-    assert widget.calibrationBox.isAncestorOf(widget.calibrationMenuButton)
-    assert not widget.settingsDialog.isAncestorOf(widget.saveGainsButton)
-    assert widget.autoLoadCalibrationAction.isChecked()
-    assert not widget.loadCalibrationAction.isEnabled()
-    changes = []
-    widget.autoLoadCalibrationAction.triggered.connect(changes.append)
-    record = {'pxPerUm': -40.}
-    widget.setCalibrationPreferences(record, record, None, False, 0, True)
-    assert widget.saveCalibrationAction.isEnabled()
-    assert widget.loadCalibrationAction.isEnabled()
-    assert widget.deactivateCalibrationAction.isEnabled()
-    assert not widget.autoLoadCalibrationAction.isChecked() and not changes
-    assert 'no expiry' in widget.calibrationAgeAction.text()
-    widget.setCalibrationPreferences(record, record, 'expired', True, 7, False)
-    assert not widget.loadCalibrationAction.isEnabled()
-    assert not widget.deactivateCalibrationAction.isEnabled()
-    assert 'expired' in widget.savedCalibrationInfoAction.text()

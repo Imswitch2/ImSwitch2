@@ -10,9 +10,10 @@ listed under *Open work* below.
 Validation Baseline
 -------------------
 
-Every pull request runs the linter and the no-hardware tests in three lanes
-(``unit``, ``improcess`` and ``core``); :doc:`contributing` gives the command
-that runs them locally the way CI does.  Tests that need a display
+Every pull request runs the linter and the no-hardware tests in four lanes
+(``unit``, ``improcess``, ``core`` and ``slm``); the first three use only the
+base test dependencies, and the SLM lane adds the released optional SLMCore
+package. :doc:`no-hardware-validation` gives the local commands.  Tests that need a display
 (``imswitch/imcontrol/_test/ui`` and ``imswitch/test_no_hardware_ui_smoke.py``)
 are not in CI; they run in the manually started ``imswitch-test`` workflow or
 locally.  ``imswitch/improcess/_test/test_snouty.py`` is excluded from CI
@@ -152,7 +153,7 @@ commitment.
 * **Tiling.** Tiles are saved as snapshots, one file per tile and position,
   with the acquisition settings; this is the supported format. The per-tile
   recording session path in ``TilingController`` is dormant and deferred until
-  after 0.5.0: it needs tiling to own a recording session that starts the
+  after 0.4.0: it needs tiling to own a recording session that starts the
   recording lapse, not only a working controller lookup.
 * **Scan metadata.** ImControl still writes the legacy ``ScanStage:*`` /
   ``ScanTTL:*`` attributes beside the acquisition layout; stopping that behind

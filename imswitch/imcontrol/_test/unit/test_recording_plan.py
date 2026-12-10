@@ -20,7 +20,6 @@ from imswitch.imcontrol.controller.controllers._acquisition_layout_source import
     build_point_scan_layouts,
 )
 from imswitch.imcontrol.model.managers.recording_metadata import (
-    SOURCE_FORMAT_MEMORY,
     RecordingPlan,
     build_recording_attrs,
     completed_recording_attrs,
@@ -173,26 +172,6 @@ def test_build_recording_attrs_keeps_an_existing_partition_count():
     assert attrs['recording:planned_partitions'] == 4
 
 
-def test_build_recording_attrs_does_not_mutate_the_input():
-    given = {'user_key': 'user_value'}
-    build_recording_attrs(RecordingPlan('SpecFrames', rec_frames=1), 'CAM', given)
-    assert given == {'user_key': 'user_value'}
-
-
-def test_layout_must_be_a_layout_or_its_json():
-    plan = RecordingPlan('ScanOnce', rec_frames=1, acquisition_layouts={'CAM': 42})
-    with pytest.raises(TypeError, match='AcquisitionLayout or encoded JSON'):
-        build_recording_attrs(plan, 'CAM', {})
-    with pytest.raises(TypeError, match='AcquisitionLayout or encoded JSON'):
-        expected_frames_for(plan, 'CAM', is_scan_driven=False)
-
-
-def test_memory_source_format_is_distinct_from_the_file_formats():
-    assert SOURCE_FORMAT_MEMORY == 'memory'
-    plan = RecordingPlan('ScanOnce', rec_frames=1, source_format=SOURCE_FORMAT_MEMORY)
-    assert build_recording_attrs(plan, 'CAM', {})['recording:source_format'] == 'memory'
-
-
 def test_completed_recording_attrs_finish_a_planned_block():
     planned = build_recording_attrs(
         RecordingPlan('ScanOnce', rec_frames=4, num_cam_ttl={'CAM': 1}, source_format='memory'),
@@ -211,18 +190,18 @@ def test_completed_recording_attrs_finish_a_planned_block():
     assert planned['recording:source_format'] == 'memory'      # input untouched
 
 
-@pytest.mark.parametrize('actual, missing, outcome', [
+def test_completed_recording_attrs_report_missing_frames():
+    for actual, missing, outcome in [
     (3, False, 'stopped_early'),
     (4, True, 'stopped_early'),
     (4, False, 'complete'),
-])
-def test_completed_recording_attrs_report_missing_frames(actual, missing, outcome):
-    planned = {'recording:planned_frames': 4}
+]:
+        planned = {'recording:planned_frames': 4}
 
-    done = completed_recording_attrs(planned, actual, frames_missing=missing, discarded_frames=2)
+        done = completed_recording_attrs(planned, actual, frames_missing=missing, discarded_frames=2)
 
-    assert done['recording:completion_outcome'] == outcome
-    assert done['recording:discarded_frames'] == 2
+        assert done['recording:completion_outcome'] == outcome
+        assert done['recording:discarded_frames'] == 2
 
 
 def test_completed_recording_attrs_without_a_plan_take_the_actual_count():

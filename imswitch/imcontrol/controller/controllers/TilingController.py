@@ -10,8 +10,7 @@ from qtpy import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.stop_coordinator import (
-    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL, request_common_stop,
-    start_refusal,
+    AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL, request_common_stop, start_refusal,
     stop_coordinator_of,
 )
 from imswitch.imcommon.algorithms.tile_mosaic import TileLink, solve_links
@@ -1959,8 +1958,10 @@ class TilingController(ImConWidgetController):
                         commanded_z_um=lastCompensatedZ,
                         focus=snapshot,
                     )
-                # Keep the illumination gate limited to acquiring actual frames.
-                # Tilt snapshots above use the focus camera, not tile illumination.
+                # Everything this tile needs is captured in one go -- the
+                # alignment frame and, when saving, every other detector's --
+                # so that a caller's illumination is on only for that: not
+                # while the mosaic is stitched, aligned or written below.
                 images = None
                 gateFailure = None
                 lit = False
@@ -1971,9 +1972,6 @@ class TilingController(ImConWidgetController):
                         lit = True
                         gate.before_tile(i)
                     frame, wasFresh = tileSource.acquire()
-                    # The settings in force while this tile was acquired,
-                    # not whatever they are when it is written.
-                    tileSharedAttrs = self._sharedAttrsSnapshot()
                     if frame is not None and save_tiles:
                         images = self._captureSaveSet(
                             saveSet, camera, frame, tileSource
@@ -1994,6 +1992,9 @@ class TilingController(ImConWidgetController):
                 if gateFailure is not None:
                     runMessage = gateFailure
                     break
+                # The settings in force while this tile was acquired, not
+                # whatever they are when it is written.
+                tileSharedAttrs = self._sharedAttrsSnapshot()
                 if frame is None and self._stopRequested:
                     # Stopped now: the tile in flight was dropped on purpose.
                     self._logger.info(
@@ -2963,7 +2964,7 @@ class TilingController(ImConWidgetController):
         )
         self._logger.info(f'Tiling: {report.globalSolve}')
 
-    # Flip once tiling owns a recording session (deferred until after 0.5.0).
+    # Flip once tiling owns a recording session (deferred until after 0.4.0).
     _payloadSessionsSupported = False
 
     def _startPayloadSession(self, saveSet, nTiles, tileSource, folder):

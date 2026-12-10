@@ -69,8 +69,28 @@ class NotConfiguredPanel(QtWidgets.QWidget):
         layout.addStretch()
 
 
+class UnavailablePanel(QtWidgets.QWidget):
+    """Informational placeholder for a configured panel with a failed dependency."""
+
+    def __init__(self, spec: panels.PanelSpec, error: panels.PanelDependencyError, parent=None):
+        super().__init__(parent)
+        self.key = spec.key
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        self.title = QtWidgets.QLabel(f'{spec.displayName} is unavailable')
+        layout.addWidget(self.title)
+        self.message = QtWidgets.QLabel(f'{error}\n\nRestart ImSwitch after resolving the dependency.')
+        self.message.setTextFormat(QtCore.Qt.PlainText)
+        self.message.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+        layout.addStretch()
+
+
 def needsPlaceholder(key: str, setupInfo) -> bool:
     """Whether the panel ``key`` would be an empty dock on this setup."""
+    if key == "SLMs":
+        return not bool(getattr(setupInfo, "slms", None))
     spec = panels.panelSpec(key)
     return bool(spec is not None and spec.silentWithoutSection
                 and getattr(setupInfo, spec.section, None) is None)

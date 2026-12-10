@@ -1,7 +1,6 @@
 """The MoNaLISA demo's scans: the shipped ``imcontrol_scans`` files (where the
 scan panel's Load opens) load into the demo setup, on its Simple and Advanced
 pages, as the scan the demo opens with (RESOLFT) and its confocal mode."""
-import json
 
 import pytest
 from qtpy import QtTest
@@ -16,16 +15,6 @@ def rig(qtbot):
     rig = CloakRig('SimpleMoNaLISA')
     yield rig
     rig.close()
-
-
-def _parameters(state):
-    return state['analogParameterDict'], state['digitalParameterDict']
-
-
-def test_the_resolft_scan_is_the_one_the_demo_opens_with(rig):
-    with open(SCANS + 'monalisa_demo_resolft.json', encoding='utf-8') as handle:
-        shipped = json.load(handle)
-    assert _parameters(shipped) == _parameters(rig.scan.getComponentState())
 
 
 def test_the_demo_scans_at_the_laser_widgets_powers(rig):

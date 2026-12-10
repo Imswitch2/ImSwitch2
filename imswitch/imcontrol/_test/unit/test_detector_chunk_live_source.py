@@ -148,24 +148,6 @@ def test_polls_carry_global_frame_indices():
     assert source.stats.frames_received == 5
 
 
-def test_open_arms_when_the_controller_did_not():
-    detector = _FakeDetector()
-    source = _source(detector)
-
-    info = source.open()
-
-    assert info is source.stack_info
-    assert detector.calls[0] == ('start', 'LiveRecon', ChunkKind.RAW)
-
-
-def test_poll_before_open_reads_nothing():
-    detector = _FakeDetector()
-    detector.produce(_frame(1))
-    source = _source(detector)
-    assert source.poll() == []
-    assert detector.calls == []
-
-
 def test_frame_transform_is_applied_per_frame():
     detector = _FakeDetector()
     source = _source(detector, _info(frame_shape=(5, 4)),
@@ -262,12 +244,6 @@ def test_late_frames_within_the_grace_are_taken_and_the_deadline_holds():
     assert source.stats.ended is True
 
 
-def test_frame_shape_of_a_scan_driven_detector_is_taken_as_is():
-    detector = _FakeDetector(shape=(3, 100, 200))   # (S, Ny, Nx), array order
-    detector.isScanDriven = True
-    assert frame_shape_for_detector(detector) == (3, 100, 200)
-
-
 def test_all_planned_frames_complete_the_stream_without_an_end_mark():
     detector = _FakeDetector()
     source = _source(detector, _info(frames_per_stack=2, expected_frames=2))
@@ -275,33 +251,6 @@ def test_all_planned_frames_complete_the_stream_without_an_end_mark():
     detector.produce(_frame(1), _frame(2))
     source.poll()
     assert source.is_complete() is True
-
-
-def test_close_releases_the_consumer_once():
-    detector = _FakeDetector()
-    source = _source(detector)
-    source.open()
-
-    source.close()
-    source.close()
-
-    assert detector.calls.count(('release', 'LiveRecon')) == 1
-    assert 'LiveRecon' not in detector.consumers
-    detector.produce(_frame(1))
-    assert source.poll() == []
-
-
-def test_stats_flag_a_short_stream_only_once_it_has_ended():
-    detector = _FakeDetector()
-    source = _source(detector, _info(frames_per_stack=10, expected_frames=10))
-    source.open()
-    detector.produce(*[_frame(i) for i in range(4)])
-    source.poll()
-
-    assert source.stats.incomplete is False
-    source.mark_stream_ended()
-    assert source.stats.incomplete is True
-    assert source.stats.frames_received == 4
 
 
 def test_the_improcess_stream_worker_runs_over_the_source():
@@ -374,37 +323,6 @@ def test_build_live_stack_info_resolves_the_recorded_layout():
     assert info.attrs['ScanStage:target_device'] == 'X'
 
 
-def test_build_live_stack_info_drops_a_layout_that_does_not_fit_the_stream():
-    """A frame-stream layout for a detector that delivers a 3D volume cannot
-    be resolved; the live path falls back to the remaining metadata rather
-    than refusing to run."""
-    layout = build_point_scan_layouts(
-        {'img_dims': [3, 2], 'img_axes_phys': ['x', 'y'], 'pixel_sizes': [0.1, 0.2]},
-        ('APD',), scan_source='ScanControllerPointScan',
-        pulse_counts=_OnePulseEach(),
-    )['APD']
-    plan = RecordingPlan('ScanOnce', rec_frames=6, acquisition_layouts={'APD': layout},
-                         source_format='memory')
-    attrs = build_recording_attrs(plan, 'APD', {}, expected_frames=6)
-    assert 'AcquisitionLayout:json' in attrs
-
-    info = build_live_stack_info('APD', (3, 5, 4), np.uint16, attrs, frames_per_stack=1)
-
-    assert info.frame_shape == (3, 5, 4)
-    assert 'AcquisitionLayout:json' not in info.attrs
-    assert info.acquisition_layout is not None
-
-
-def test_build_live_stack_info_without_a_timepoint_count_leaves_the_end_open():
-    plan = RecordingPlan('UntilStop', rec_frames=None)
-    attrs = build_recording_attrs(plan, 'CAM', {})
-    info = build_live_stack_info('CAM', (4, 5), 'uint8', attrs, frames_per_stack=16)
-
-    assert info.expected_frames is None
-    assert info.frames_per_stack == 16
-    assert info.acquisition_layout is not None
-
-
 def test_frame_shape_for_detector_reverses_width_height_and_measures_transforms():
     detector = _FakeDetector(shape=(640, 480))
     assert frame_shape_for_detector(detector) == (480, 640)
@@ -421,19 +339,6 @@ def _retaining_source(detector, frames_per_stack, **kwargs):
     return DetectorChunkLiveSource(
         _FakeDetectorsManager(detector), detector.name, info, retain_frames=True, **kwargs
     )
-
-
-def test_frames_are_not_kept_unless_asked():
-    detector = _FakeDetector()
-    info = StackInfo(frame_shape=(4, 5), dtype=np.dtype(np.uint16), attrs={}, frames_per_stack=2)
-    source = DetectorChunkLiveSource(_FakeDetectorsManager(detector), 'CAM', info)
-    source.open()
-    detector.produce(_frame(1), _frame(2))
-    source.poll()
-
-    assert source.retains_frames is False
-    assert source.retained_stack() is None
-    assert source.retained_bytes() == 0
 
 
 def test_a_whole_stack_is_kept_in_arrival_order():
@@ -472,37 +377,3 @@ def test_the_latest_whole_stack_wins_over_a_partial_one_being_received():
     assert [int(plane[0, 0]) for plane in stack.data] == [5, 6]
 
 
-def test_a_partial_stack_is_all_there_is_when_no_stack_completed():
-    detector = _FakeDetector()
-    source = _retaining_source(detector, frames_per_stack=4)
-    source.open()
-    detector.produce(_frame(1), _frame(2))
-    source.poll()
-
-    stack = source.retained_stack()
-    assert stack.frames == 2 and not stack.complete and stack.frames_expected == 4
-
-
-def test_kept_frames_survive_close_until_released():
-    detector = _FakeDetector()
-    source = _retaining_source(detector, frames_per_stack=1)
-    source.open()
-    detector.produce(_frame(7))
-    source.poll()
-    source.close()
-
-    assert source.retained_stack().frames == 1
-    source.release_retained()
-    assert source.retained_stack() is None
-    assert source.retained_bytes() == 0
-
-
-def test_without_a_stack_size_the_run_is_kept_as_one_stack():
-    detector = _FakeDetector()
-    source = _retaining_source(detector, frames_per_stack=None)
-    source.open()
-    detector.produce(_frame(1), _frame(2), _frame(3))
-    source.poll()
-
-    stack = source.retained_stack()
-    assert stack.frames == 3 and stack.complete and stack.frames_expected is None

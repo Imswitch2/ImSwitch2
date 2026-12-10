@@ -13,15 +13,39 @@ rather not own a Python environment.  Both links always point at the newest one:
 * macOS (Apple Silicon): `ImSwitch2-macOS-arm64.dmg
   <https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-macOS-arm64.dmg>`_
 
+Each installs three applications: **ImSwitch2** (everything), **ImSwitch2
+ImProcess** (image processing alone, no hardware control and no hardware setup)
+and **ImSwitch2 Config Studio** (the setup editor alone).  On Windows they are
+Start Menu entries (desktop shortcuts are an option in the installer); on macOS
+drag all three apps from the disk image into *Applications* -- the ImProcess
+and Config Studio apps are small launchers that start ``ImSwitch2.app``.
+
 They are unsigned, so Windows SmartScreen and macOS Gatekeeper both complain on
-first launch, and a bundle cannot load pip-installed device plugins or vendor
-SDKs — a ``pip`` install remains the right choice for a rig.  See
-:doc:`packaging`.
+first launch.  They include the Python packages of the ``hardware`` extra
+(NI-DAQ, pylablib, pyVISA, python-microscope) and pyserial, but not vendor
+drivers and SDKs: install NI-DAQmx, NI-VISA, DCAM, the Thorlabs or TIS software
+and so on as for a pip install (see `Vendor SDKs (not installed by pip)`_).
+Python packages the bundle lacks -- a vendor wrapper such as
+``thorlabs_tsi_sdk``, a device plugin, a module a script needs -- go into
+``ImSwitchConfig/python_packages``, which the installed applications add to
+their import path at start-up:
+
+.. code-block:: bash
+
+   pip install --target "<ImSwitchConfig>/python_packages" --python-version 3.12 --only-binary=:all: <package>
+
+from any Python on the machine; packages must be built for Python 3.12 and the
+bundle's platform, and the bundle's own copy of a package always wins.  A
+``pip`` install remains the simpler choice for a rig with many extra packages.
+See "Adding Python packages to a bundle" in :doc:`packaging`.
 
 Requirements
 ============
 
-* **Python 3.10 or later** (CPython, 64-bit).
+* **Python 3.10 or later** (CPython, 64-bit).  The standalone installers are
+  built with Python 3.12, and 3.12 is the recommended version.  On the newest
+  macOS use Python 3.11 or later: SciPy for Python 3.10 stops at 1.15, which
+  that macOS refuses to load.
 * **PyQt5** (installed automatically as a dependency).
 * Windows, macOS, or Linux.  A few optional components (the MoNaLISA
   reconstruction DLLs, TIS cameras) are Windows-only — the generic
@@ -46,7 +70,10 @@ Then launch:
 
 .. code-block:: bash
 
-   imswitch
+   imswitch                          # ImSwitch2: the modules modules.json names
+   imswitch-improcess                # ImProcess alone, no hardware control
+   imswitch-config-studio [FOLDER]   # the Config Studio alone, on FOLDER or the setup folder
+   python -m imswitch.config [FOLDER] # the same, without the installed command
 
 .. note::
 
@@ -72,7 +99,7 @@ Option B: Install from source (recommended for developers)
    pip install -e .
 
    # Optional extras
-   pip install -e ".[hardware]"   # NI-DAQ, pyVISA, vendor drivers
+   pip install -e ".[hardware]"   # NI-DAQ, pyVISA, vendor drivers, SLMCore
    pip install -e ".[imagej]"     # ImageJ/Fiji .roi and RoiSet.zip import/export in the ROI manager
    pip install -e ".[full]"       # OpenCV, plus what [imagej] installs
    pip install -e ".[storm]"      # napari-storm GPU point-cloud viewer for SMLM results
@@ -82,6 +109,21 @@ Option B: Install from source (recommended for developers)
    # Developer toolchain: the test suite as CI runs it, the linter, the docs build
    pip install -e ".[test]" ruff
    pip install -r docs/requirements-readthedocs.txt
+
+SLM support uses the separately released SLMCore package. The hardware
+extra installs the pinned Qt-enabled release. To add only SLMCore to an
+existing ImSwitch environment:
+
+.. code-block:: bash
+
+   python -m pip install "slmcore-microscopy[qt]==0.2.0"
+
+No local SLMCore checkout is needed for normal use. Setups without the
+SLMs panel can run without this extra. Existing pre-SLMCore users should
+follow :doc:`slmcore-migration` before loading their legacy SLM setups.
+For SLMCore development only, an editable checkout of the matching release
+can be installed in a dedicated environment; verify the imported package
+with ``python -c "import slmcore; print(slmcore.__version__, slmcore.__file__)"``.
 
 Launch:
 
@@ -104,6 +146,16 @@ and lists them (``x/dup``, ``y/dup``). A path to a file inside the setup folder
 works too, but one that leads outside it (``../x``, or a file elsewhere) is
 refused: copy the setup into the folder first. ``--setup choose`` asks for it in
 the setup dialog instead.
+
+``--modules improcess`` starts with those modules for this run only, the
+modules ImSwitch normally starts with (``ImSwitchConfig/config/modules.json``)
+stay as they are.  It is a comma-separated list of module ids: ``imcontrol``
+(Hardware Control), ``improcess`` and ``imscripting``.  Without ``imcontrol``
+no hardware setup is asked for or loaded -- ImProcess uses its standalone
+defaults -- and ``--setup`` / ``--demo`` are refused.  ImProcess alone has its
+own window title, icon and Windows taskbar button; ``imswitch-improcess`` is
+``imswitch --modules improcess``.  Choosing modules in the window while such a
+run is open saves the choice, and the restart comes up with it.
 
 Try it without a microscope
 ---------------------------

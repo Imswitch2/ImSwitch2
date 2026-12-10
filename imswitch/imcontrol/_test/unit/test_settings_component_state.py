@@ -861,81 +861,6 @@ if __name__ == '__main__':
     pytest.main([__file__, '-v'])
 
 
-# --- interactive ROI on a rotated / flipped live image -------------------
-
-def _drawRoi(controller, camera, managerProperties, position, size):
-    """Draw the ROI rectangle on the displayed image of ``camera`` and return
-    the (x0, y0, width, height) the frame fields then hold."""
-    from types import SimpleNamespace
-
-    controller._setupInfo.detectors = {
-        camera.name: SimpleNamespace(managerProperties=managerProperties),
-    }
-    roi = controller._widget.getROIGraphicsItem()
-    roi.position = position
-    roi.size = size
-    controller.ROIchanged()
-    params = controller.allParams[camera.name]
-    return (params.x0.value(), params.y0.value(),
-            params.width.value(), params.height.value())
-
-
-@pytest.fixture
-def wideCamera(qapp):
-    camera = FakeDetector('Camera1', fullShape=(2448, 2048))
-    controller = makeController([camera])
-    controller.allParams['Camera1'].frameMode.setValue('Custom')
-    return controller, camera
-
-
-@pytest.mark.parametrize('managerProperties, expected', [
-    ({}, (100, 200, 300, 150)),
-    # Mirrored display: the same rectangle is at the other side of the sensor.
-    ({'displayFlipX': True}, (2448 - 100 - 300, 200, 300, 150)),
-    ({'displayFlipY': True}, (100, 2048 - 200 - 150, 300, 150)),
-    ({'displayRotation': 180}, (2448 - 100 - 300, 2048 - 200 - 150, 300, 150)),
-    # Quarter turn: displayed columns are sensor rows, and the sizes swap.
-    ({'displayRotation': 90}, (2448 - 200 - 150, 100, 150, 300)),
-    ({'displayTransform': {'rotation': 270}}, (200, 2048 - 100 - 300, 150, 300)),
-])
-def test_roi_drawn_on_transformed_display_selects_the_same_sensor_pixels(
-        wideCamera, managerProperties, expected):
-    """The ROI is drawn on the displayed (rotated/flipped) image; the frame
-    fields are sensor coordinates. Taking the rectangle verbatim cropped a
-    region mirrored about the sensor centre."""
-    import numpy as np
-    from imswitch.imcontrol.controller.display_transform import (
-        apply_display_transform, display_transform_from_properties,
-    )
-
-    controller, camera = wideCamera
-    x0, y0, width, height = _drawRoi(
-        controller, camera, managerProperties, (100, 200), (300, 150))
-    assert (x0, y0, width, height) == expected
-
-    # And by pixels: the crop, displayed, is what was inside the rectangle.
-    transform = display_transform_from_properties(managerProperties)
-    sensor = np.arange(2048 * 2448).reshape(2048, 2448)
-    displayed = apply_display_transform(sensor, None, transform)[0]
-    crop = sensor[y0:y0 + height, x0:x0 + width]
-    assert np.array_equal(
-        apply_display_transform(crop, None, transform)[0],
-        displayed[200:350, 100:400],
-    )
-
-
-def test_roi_drawn_on_flipped_display_of_an_already_cropped_frame(wideCamera):
-    """A second ROI is mirrored within the CURRENT crop, then offset by it."""
-    controller, camera = wideCamera
-    camera.frameStart = (400, 600)
-    camera.shape = (1000, 800)
-
-    geometry = _drawRoi(
-        controller, camera, {'displayFlipX': True}, (100, 200), (300, 150))
-
-    assert geometry == (400 + 1000 - 100 - 300, 600 + 200, 300, 150)
-
-
 def test_setup_mode_items_include_current_detector_and_individual_trigger(cameras):
     controller, camera1, _ = cameras
     camera1.configOwnedParameters = frozenset({CAMERA_PIXEL_SIZE_PARAM})
@@ -1257,3 +1182,78 @@ def test_update_preview_shows_changed_followed_roi_even_when_capture_preserves_i
         stateScopes=scope)['Settings']
     assert not diff['changed']
     assert camera1.cropCalls() == camera2.cropCalls() == []
+
+
+# --- interactive ROI on a rotated / flipped live image -------------------
+
+def _drawRoi(controller, camera, managerProperties, position, size):
+    """Draw the ROI rectangle on the displayed image of ``camera`` and return
+    the (x0, y0, width, height) the frame fields then hold."""
+    from types import SimpleNamespace
+
+    controller._setupInfo.detectors = {
+        camera.name: SimpleNamespace(managerProperties=managerProperties),
+    }
+    roi = controller._widget.getROIGraphicsItem()
+    roi.position = position
+    roi.size = size
+    controller.ROIchanged()
+    params = controller.allParams[camera.name]
+    return (params.x0.value(), params.y0.value(),
+            params.width.value(), params.height.value())
+
+
+@pytest.fixture
+def wideCamera(qapp):
+    camera = FakeDetector('Camera1', fullShape=(2448, 2048))
+    controller = makeController([camera])
+    controller.allParams['Camera1'].frameMode.setValue('Custom')
+    return controller, camera
+
+
+@pytest.mark.parametrize('managerProperties, expected', [
+    ({}, (100, 200, 300, 150)),
+    # Mirrored display: the same rectangle is at the other side of the sensor.
+    ({'displayFlipX': True}, (2448 - 100 - 300, 200, 300, 150)),
+    ({'displayFlipY': True}, (100, 2048 - 200 - 150, 300, 150)),
+    ({'displayRotation': 180}, (2448 - 100 - 300, 2048 - 200 - 150, 300, 150)),
+    # Quarter turn: displayed columns are sensor rows, and the sizes swap.
+    ({'displayRotation': 90}, (2448 - 200 - 150, 100, 150, 300)),
+    ({'displayTransform': {'rotation': 270}}, (200, 2048 - 100 - 300, 150, 300)),
+])
+def test_roi_drawn_on_transformed_display_selects_the_same_sensor_pixels(
+        wideCamera, managerProperties, expected):
+    """The ROI is drawn on the displayed (rotated/flipped) image; the frame
+    fields are sensor coordinates. Taking the rectangle verbatim cropped a
+    region mirrored about the sensor centre."""
+    import numpy as np
+    from imswitch.imcontrol.controller.display_transform import (
+        apply_display_transform, display_transform_from_properties,
+    )
+
+    controller, camera = wideCamera
+    x0, y0, width, height = _drawRoi(
+        controller, camera, managerProperties, (100, 200), (300, 150))
+    assert (x0, y0, width, height) == expected
+
+    # And by pixels: the crop, displayed, is what was inside the rectangle.
+    transform = display_transform_from_properties(managerProperties)
+    sensor = np.arange(2048 * 2448).reshape(2048, 2448)
+    displayed = apply_display_transform(sensor, None, transform)[0]
+    crop = sensor[y0:y0 + height, x0:x0 + width]
+    assert np.array_equal(
+        apply_display_transform(crop, None, transform)[0],
+        displayed[200:350, 100:400],
+    )
+
+
+def test_roi_drawn_on_flipped_display_of_an_already_cropped_frame(wideCamera):
+    """A second ROI is mirrored within the CURRENT crop, then offset by it."""
+    controller, camera = wideCamera
+    camera.frameStart = (400, 600)
+    camera.shape = (1000, 800)
+
+    geometry = _drawRoi(
+        controller, camera, {'displayFlipX': True}, (100, 200), (300, 150))
+
+    assert geometry == (400 + 1000 - 100 - 300, 600 + 200, 300, 150)

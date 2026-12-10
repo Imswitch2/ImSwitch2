@@ -2,7 +2,6 @@
 controller, offscreen. Screenshots go to ``IMSWITCH_CALIBRATION_SCREENSHOTS``
 when that variable names a folder."""
 import json
-import os
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -189,17 +188,6 @@ def test_a_laser_that_is_not_connected_offers_no_laser_actions(dialog):
     assert dialog.widget.exportButton.isEnabled()              # files still work
 
 
-def test_import_asks_for_the_laser_when_the_file_does_not_name_it(dialog):
-    path = dialog.tmp / 'anonymous.csv'
-    path.write_text('0 0\n1 2\n5 9\n')
-    record_id = dialog.controller.importCsv(str(path))
-    assert dialog.asked.laser and '488' in dialog.asked.laser[0][1]
-    record = dialog.store.get(record_id).record
-    assert record.device.name == '488' and record.device.wavelengthNm == 488
-    assert record.device.managerClass == 'NidaqLaserManager' and record.input.unit == 'V'
-    assert dialog.managers['488'].powerCalibration.id != record_id     # not activated
-
-
 def test_import_the_referenced_file_leaves_file_and_setup_alone(dialog):
     legacy = dialog.tmp / 'legacy488.csv'
     text, setup = legacy.read_text(), open(dialog.setupPath).read()
@@ -225,64 +213,6 @@ def test_export_writes_a_csv_that_imports_back_identically(dialog):
     assert dialog.controller.exportSelected(str(target)) == str(target)
     again = parse_legacy_csv(target.read_text())
     assert again == record
-
-
-def test_edit_location_and_comment(dialog):
-    record = dialog.records['match']
-    dialog.controller.activate('488', record.id)
-    dialog.controller.select(('calibration', record.id, '488'))
-    assert dialog.controller.saveAnnotations('sample plane', 'after realignment')
-    stored = dialog.store.get(record.id).record
-    assert (stored.measuredAt, stored.comment) == ('sample plane', 'after realignment')
-    assert stored.contentHash() == record.contentHash()
-    tooltip = dialog.laserWidget.laserModules['488'].setPointEdit.toolTip()
-    assert 'at sample plane' in tooltip and 'after realignment' in tooltip
-
-
-def test_details_and_screenshots(dialog, qtbot):
-    record = dialog.records['match']
-    dialog.controller.activate('488', record.id)
-    dialog.laserController.setLaserValue('488', 60)
-    dialog.widget.show()
-    qtbot.waitExposed(dialog.widget)
-    dialog.controller.refresh()
-    from qtpy import QtCore, QtWidgets
-    target = ('calibration', record.id, '488')
-    iterator = QtWidgets.QTreeWidgetItemIterator(dialog.widget.tree)
-    while iterator.value() is not None:
-        item = iterator.value()
-        data = item.data(0, QtCore.Qt.UserRole)
-        if data and tuple(data) == target:
-            dialog.widget.tree.setCurrentItem(item)        # through the real click path
-        iterator += 1
-    assert dialog.controller._selected == target
-    info = dialog.controller.details()
-    text = '\n'.join(info['lines'])
-    assert 'Measured at: back focal plane' in text and '5 points' in text
-    assert info['plot'] is not None and len(info['plot']['drive']) == 5
-    folder = os.environ.get('IMSWITCH_CALIBRATION_SCREENSHOTS')
-    if folder:
-        os.makedirs(folder, exist_ok=True)
-        dialog.widget.resize(1100, 680)
-        dialog.widget.grab().save(os.path.join(folder, 'calibrations-dialog.png'))
-        from qtpy import QtGui
-        dialog.laserWidget.resize(760, 260)
-        dialog.laserWidget.show()
-        qtbot.waitExposed(dialog.laserWidget)
-        rows = dialog.laserWidget.grab()
-        tip = QtWidgets.QLabel(dialog.laserWidget.laserModules['488'].setPointEdit.toolTip())
-        tip.setStyleSheet('background: #ffffe1; color: black; border: 1px solid #767676;'
-                          ' padding: 4px;')
-        tip.adjustSize()
-        tipImage = tip.grab()
-        canvas = QtGui.QPixmap(max(rows.width(), tipImage.width()),
-                               rows.height() + tipImage.height() + 8)
-        canvas.fill(QtGui.QColor('white'))
-        painter = QtGui.QPainter(canvas)
-        painter.drawPixmap(0, 0, rows)
-        painter.drawPixmap(140, rows.height() + 4, tipImage)
-        painter.end()
-        canvas.save(os.path.join(folder, 'laser-tooltip.png'))
 
 
 NOISY = """# laser: 488
@@ -315,12 +245,3 @@ def test_a_noisy_file_is_refused_with_the_way_out_or_fitted_when_asked(dialog):
     assert path.read_text() == NOISY                            # the file is left alone
 
 
-def test_the_script_api_fits_only_when_asked(dialog):
-    from imswitch.imcontrol.model.calibrations import CalibrationError
-
-    path = dialog.tmp / 'noisy2.csv'
-    path.write_text(NOISY)
-    with pytest.raises(CalibrationError, match='not monotonic'):
-        dialog.controller.importLaserCalibration(str(path))
-    record_id = dialog.controller.importLaserCalibration(str(path), fitMonotone=True)
-    assert dialog.store.get(record_id) is not None

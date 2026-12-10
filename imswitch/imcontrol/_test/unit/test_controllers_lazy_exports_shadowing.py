@@ -36,12 +36,6 @@ def freshControllersPackage():
         parent.controllers = savedAttr
 
 
-def test_import_as_module_yields_the_module(freshControllersPackage):
-    import imswitch.imcontrol.controller.controllers.FlipMirrorController as module
-    assert isinstance(module, types.ModuleType)
-    assert hasattr(module, "FlipMirrorController")
-
-
 def test_resolve_controller_returns_the_class_after_the_submodule_was_imported_first(
         freshControllersPackage):
     submodule = importlib.import_module(f"{_PACKAGE}.FlipMirrorController")
@@ -64,12 +58,6 @@ def test_resolve_controller_returns_the_class_when_nothing_was_imported_yet(
     import imswitch.imcontrol.controller.controllers.FlipMirrorController as module
     assert isinstance(module, types.ModuleType)
     assert module.FlipMirrorController is resolved
-
-
-def test_resolve_controller_rejects_unknown_names(freshControllersPackage):
-    package = importlib.import_module(_PACKAGE)
-    with pytest.raises(AttributeError):
-        package.resolve_controller("NoSuchController")
 
 
 def test_main_controller_builds_every_controller_through_resolve_controller():

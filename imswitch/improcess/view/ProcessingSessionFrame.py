@@ -804,7 +804,6 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     sigDeleteSelectedDatasetReconstructionsRequested = QtCore.Signal()
     sigFollowActiveReconstructionChanged = QtCore.Signal(bool)
     sigCancelAddingRequested = QtCore.Signal()
-    sigCancelOpeningRequested = QtCore.Signal()
     sigCloseSessionReconstructionsRequested = QtCore.Signal()
     sigCloseNonFavoriteReconstructionsRequested = QtCore.Signal()
     sigCleanupNonFavoritesRequested = QtCore.Signal()
@@ -1003,27 +1002,6 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.addingRow.setVisible(False)
         root.addWidget(self.addingRow)
 
-        # Opening a Session scans its folder on a worker thread; the Session
-        # shown so far stays usable until the new one replaces it.
-        self.openingRow = QtWidgets.QWidget()
-        opening_layout = QtWidgets.QHBoxLayout(self.openingRow)
-        opening_layout.setContentsMargins(0, 0, 0, 0)
-        opening_layout.setSpacing(4)
-        self.openingLabel = _ElidingLabel("Opening Session…")
-        self.openingProgress = QtWidgets.QProgressBar()
-        self.openingProgress.setTextVisible(True)
-        self.openingProgress.setMinimumWidth(80)
-        self.openingProgress.setSizePolicy(
-            QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed
-        )
-        self.cancelOpeningBtn = QtWidgets.QPushButton("Cancel")
-        self.cancelOpeningBtn.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
-        opening_layout.addWidget(self.openingLabel)
-        opening_layout.addWidget(self.openingProgress, 1)
-        opening_layout.addWidget(self.cancelOpeningBtn)
-        self.openingRow.setVisible(False)
-        root.addWidget(self.openingRow)
-
         # Keep the dataset browser visually flat inside the Session tab.  The
         # DATA tab already provides the enclosing context; an additional
         # "Raw datasets" group title/frame only consumes vertical space.
@@ -1077,7 +1055,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
         self.dimensionFilterCombo = QtWidgets.QComboBox()
         self.dimensionFilterCombo.addItem("All", "all")
-        self.dimensionFilterCombo.setToolTip("Filter by acquisition dimensions")
+        self.dimensionFilterCombo.setToolTip("Filter by acquisition type")
         self.dimensionFilterCombo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
@@ -1287,7 +1265,6 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.rescanFolderAction.triggered.connect(self.sigRefresh)
         self.settingsBtn.clicked.connect(self.sigSettingsRequested)
         self.cancelAddingBtn.clicked.connect(self.sigCancelAddingRequested)
-        self.cancelOpeningBtn.clicked.connect(self.sigCancelOpeningRequested)
         self.followActiveReconstructionAction.toggled.connect(
             self.sigFollowActiveReconstructionChanged
         )
@@ -1671,27 +1648,6 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             self.addingProgress.setValue(current)
             self.addingProgress.setFormat(f"{current} / {total}")
             self.cancelAddingBtn.setEnabled(True)
-
-    def setOpeningProgress(
-        self, active: bool, current: int = 0, total: int = 0, name: str = ""
-    ) -> None:
-        """Show a Session folder scan: busy until its sources are listed, then N of M."""
-        active = bool(active)
-        self.openingRow.setVisible(active)
-        self.startSessionBtn.setEnabled(not active)
-        if not active:
-            return
-        self.openingLabel.setText(f"Opening {name}…" if name else "Opening Session…")
-        total = max(0, int(total or 0))
-        if total:
-            self.openingProgress.setRange(0, total)
-            self.openingProgress.setValue(max(0, min(int(current or 0), total)))
-            self.openingProgress.setFormat(f"{self.openingProgress.value()} / {total}")
-        else:
-            # Range (0, 0) is Qt's busy indicator.
-            self.openingProgress.setRange(0, 0)
-            self.openingProgress.setFormat("")
-        self.cancelOpeningBtn.setEnabled(True)
 
     def setStatus(self, text: str) -> None:
         """Keep actionable notices readable *below* the Session name row.
@@ -2208,6 +2164,9 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
 
     @staticmethod
     def _dimension_sort_key(tag: str):
+        special = {"tiling": 100, "tiling-timelapse": 101, "other": 102}
+        if tag in special:
+            return (special[tag], 0, tag)
         tag = str(tag or "").upper()
         timed = tag.endswith("T")
         spatial = tag[:-1] if timed else tag
@@ -2221,13 +2180,13 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
     def _refreshDimensionFilter(self) -> None:
         current = str(self.dimensionFilterCombo.currentData() or "all")
         dimension_labels = {
-            str(entry.get("dimension") or ""): str(
-                entry.get("dimension_label") or entry.get("dimension") or ""
+            str(entry.get("acquisition_type") or ""): str(
+                entry.get("acquisition_type_label") or entry.get("acquisition_type") or ""
             )
             for entry in self._datasetEntries
-            if str(entry.get("dimension") or "")
+            if str(entry.get("acquisition_type") or "")
         }
-        # Do not silently relax the user's dimension filter when navigating
+        # Do not silently relax the user's acquisition type filter when navigating
         # into a folder which currently has no acquisitions of that type.
         if current != "all" and current not in dimension_labels:
             dimension_labels[current] = self.dimensionFilterCombo.currentText() or current
@@ -2261,7 +2220,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         entries = [
             dict(entry) for entry in self._datasetEntries
             if (not query or query in str(entry.get("search", "")).casefold())
-            and (dimension == "all" or str(entry.get("dimension") or "") == dimension)
+            and (dimension == "all" or str(entry.get("acquisition_type") or "") == dimension)
             and (not favorites_only or bool(entry.get("favorite", False)))
             and self._dataset_state_visible(entry.get("state", "raw"), show_mode)
         ]
@@ -2389,11 +2348,18 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         replaced = False
         for index, existing in enumerate(self._datasetEntries):
             if str(existing.get("id") or "") == dataset_id:
+                type_changed = existing.get("acquisition_type") != entry.get("acquisition_type")
                 self._datasetEntries[index] = entry
                 replaced = True
                 break
         if not replaced:
             self._datasetEntries.append(entry)
+            self._refreshDimensionFilter()
+            self._applyDatasetView(preserve_scroll=True)
+            return
+
+        # A provisional acquisition may gain a type when its metadata arrives.
+        if type_changed:
             self._refreshDimensionFilter()
             self._applyDatasetView(preserve_scroll=True)
             return

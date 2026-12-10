@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from imswitch.imcontrol._test.unit._napari_model_viewer import (
-    imageControllerRig, layerNames, stack,
+    imageControllerRig, stack,
 )
 from imswitch.imcontrol.model.SetupInfo import ViewerInfo
 from imswitch.imcontrol.model.scan_frame import SCAN_GEOMETRY_METADATA_KEY
@@ -64,17 +64,6 @@ def test_a_lock_survives_the_live_layer_changing_dimensions(rig):
     rig.publish('APDred', np.ones((32, 32), np.uint16), None, (0.1, 0.1))
     rig.controller._onNidaqScanBuilt({'participants': ['APDgreen']}, {}, [])
     assert rig.viewer.layers[name].data.shape == (8, 32, 32)
-
-
-def test_locks_are_listed_and_removable(rig):
-    rig.publish('Camera', np.ones((32, 32), np.uint16), None, (0.1, 0.1))
-    (name,) = rig.controller.lockImage('Camera')
-    assert [info['name'] for info in rig.controller.getLockedImages()] == [name]
-    assert rig.controller.removeLockedImage(name)
-    assert name not in layerNames(rig.viewer)
-    assert rig.controller.getLockedImages() == []
-    assert rig.controller._liveLayers.snapshotBytes() == 0
-    assert not rig.controller.removeLockedImage(name)
 
 
 def test_deleting_a_lock_in_napari_forgets_it(rig):

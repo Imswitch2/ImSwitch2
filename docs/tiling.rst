@@ -613,9 +613,9 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
 
 ``startTiling()`` / ``stopTiling()``
     Start with the values currently shown in the widget, or request cancellation
-    of the active tiling run (the tile being acquired is finished). The
-    panel's **Stop** is the common Stop of every panel, ``stopAcquisition()``
-    from a script (see :ref:`common-stop`).
+    of the active tiling run (the tile being acquired is
+    finished). The panel's **Stop** is the common Stop of every panel,
+    ``stopAcquisition()`` from a script (see :ref:`common-stop`).
 
 ``setTileLabel(label)``
     Change the widget's status label.
@@ -628,6 +628,12 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
     Return the last alignment report as text, or an empty string when no report
     exists.
 
+``getTargets()``
+    The target list as dicts: ``id``, ``stage_xy`` (x, y in µm), ``enabled``,
+    ``source``, ``row_col``, ``z_um``, ``props``. For a target workflow, build a
+    :class:`~imswitch.imcontrol.model.workflows.target.TargetList` with
+    ``TargetList([Target.from_dict(t) for t in api.imcontrol.getTargets()])``.
+
 ``isTilingRunning()`` / ``getLastTilingFolder()``
     Whether a run is in progress (true from ``startTiling()`` until its files are
     written and the stage is back), and the folder the last saved run wrote its
@@ -635,12 +641,6 @@ The Tiling controller exports these methods through ImSwitch2's generated API:
     ``startTiling()`` then ``waitUntil(lambda: not api.imcontrol.isTilingRunning())``.
     The manifest also names the stage (``xy_positioner``, ``xy_axes``), so its
     ``stage_um`` positions can be driven back to.
-
-``getTargets()``
-    The target list as dicts: ``id``, ``stage_xy`` (x, y in µm), ``enabled``,
-    ``source``, ``row_col``, ``z_um``, ``props``. For a target workflow, build a
-    :class:`~imswitch.imcontrol.model.workflows.target.TargetList` with
-    ``TargetList([Target.from_dict(t) for t in api.imcontrol.getTargets()])``.
 
 ``setTargets(targets)`` / ``addTarget(x_um, y_um, enabled=True, source='imported')``
     Replace the list (each entry needs ``stage_xy``; ids are assigned afresh)

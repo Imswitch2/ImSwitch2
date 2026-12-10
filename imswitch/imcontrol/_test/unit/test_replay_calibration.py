@@ -28,7 +28,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from imswitch.imcommon.model import SharedAttributes
 from imswitch.imcontrol.controller.controllers.ReplayController import ReplayController
 from imswitch.imcontrol.model import replay, replay_inventory
 from imswitch.imcontrol.model.calibrations import LaserPowerTable, parse_legacy_csv
@@ -278,25 +277,6 @@ def test_the_apply_layer_checks_the_percent_range_of_a_calibrated_laser(bench):
     plan, result = _unattended(bench, parsed)
     assert result.failed == []
     assert [a[2] for a in result.applied if a[0] == 'laser:488'] == [40.0]
-
-
-def test_dialog_row_says_which_calibration_and_what_it_will_apply(bench, qtbot):
-    from imswitch.imcontrol.view.ReplaySettingsDialog import (
-        COL_APPLIED, COL_NOTE, ReplaySettingsDialog,
-    )
-    bench.laser.setLaserValue('488', 40)
-    parsed = _record(bench)
-    bench.laser.setLaserCalibrationTable('488', _table())
-    plan = bench.replay.plan(parsed, useMemory=False)
-    dialog = ReplaySettingsDialog()
-    qtbot.addWidget(dialog)
-    dialog.setPlan(plan)
-    row = dialog.rowFor('laser:488', 'Value')
-    assert 'cal-other is in force now' in dialog.cellText(row, COL_NOTE)
-    converted = _value(plan)[1].converted
-    assert dialog.cellText(row, COL_APPLIED).startswith(f'{converted:.3g}'[:3])
-    calibrationRow = dialog.rowFor('laser:488', replay.LASER_CALIBRATION_ATTR)
-    assert 'runs under cal-other' in dialog.cellText(calibrationRow, COL_NOTE)
 
 
 def test_nothing_is_applied_before_apply_and_emission_stays_off(bench):

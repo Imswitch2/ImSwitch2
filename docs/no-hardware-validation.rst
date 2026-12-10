@@ -13,17 +13,21 @@ without connected microscope hardware.
 Run the suite
 -------------
 
-CI runs the no-hardware tests on every pull request in three lanes
+CI runs the no-hardware tests on every pull request in five lanes
 (``.github/workflows/ci.yml``):
 
 * ``unit``: ``imswitch/test_no_hardware_profile.py``,
-  ``imswitch/imcommon/_test``, ``imswitch/imcontrol/_test/unit`` and
+  ``imswitch/imcontrol/_test/unit`` and
   ``imswitch/imcontrol/controller/_test``;
 * ``improcess``: ``imswitch/improcess/_test``, without
   ``imswitch/improcess/_test/test_snouty.py``;
-* ``core``: ``imswitch/imcommon/_test`` and ``imswitch/imscripting/_test``.
+* ``core``: ``imswitch/imcommon/_test`` and ``imswitch/imscripting/_test``;
+* ``bundle-python``: the core paths on Python 3.12, the installer interpreter;
+* ``slm``: the SLM-specific ImControl unit tests, shared runtime-panel tests
+  and scripting API documentation tests, with the released optional SLMCore
+  package installed (see `SLMCore integration lane`_).
 
-To run all three the way CI does, from the repository root after
+To run the three base lanes without SLMCore, from the repository root after
 ``pip install -e ".[test]"``:
 
 .. code-block:: bash
@@ -49,6 +53,81 @@ plugins from changing collection or Qt fixture behavior. ``pytest-xdist``,
 ``imswitch/imcontrol/_test/ui`` are in none of these lanes. They run only in
 the manually started ``imswitch-test`` workflow, which runs the whole package
 on a virtual display, or when you run them yourself.
+
+SLMCore integration lane
+------------------------
+
+SLMCore is an optional hardware dependency, not a requirement for using
+ImSwitch2 on a microscope without SLMs. The ``unit``, ``improcess`` and
+``core`` lanes install only the existing ``test`` extra. In those lanes,
+SLMCore-dependent tests may skip, while dependency-free tests still check
+configuration parsing, controller discovery, API documentation and graceful
+handling of unavailable panels. This also detects accidental hard dependencies
+on SLMCore.
+
+The fourth lane runs concurrently in the same workflow and uses the same
+Python version, headless Qt environment, pytest plugins, worker isolation and
+180-second test timeout. It installs the released
+``slmcore-microscopy[qt]==0.2.0`` wheel on top of ``.[test]``, not the complete
+``hardware`` extra or an editable SLMCore checkout. The dependency pin in
+``ci.yml`` must match the one in ``setup.cfg``. Before pytest starts, CI runs
+``pip check``, prints the installed version and import path and checks the
+public host and Qt imports,
+including ``create_image_measurement``. A missing or incompatible release is
+a CI failure, not a reason to skip the integration lane.
+
+The lane intentionally overlaps the base lanes. It exercises the ImSwitch
+adapter against the real package using mock devices and temporary workspaces:
+configuration authoring, migration/backup/restoration, device adapters and
+host bridge, embedded panel lifecycle and dependency failures, Setup Mode
+configuration selection, Fixed/Follow focal bindings, observation plane,
+Editor/Fast Config transitions, and scripting calls and documentation. It does
+not run SLMCore's upstream regression suite or require a vendor SDK or a
+physical SLM.
+
+To reproduce the SLM lane locally, use a separate Python 3.10 environment
+with no editable SLMCore checkout on the import path. From the repository root
+(Bash):
+
+.. code-block:: bash
+
+   python -m pip install -e ".[test]"
+   python -m pip install --only-binary=slmcore-microscopy "slmcore-microscopy[qt]==0.2.0"
+   python -m pip check
+   python -c "import slmcore; from slmcore.host import create_image_measurement; print(slmcore.__version__, slmcore.__file__)"
+   QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONFAULTHANDLER=1 \
+   python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout \
+       imswitch/imcontrol/_test/unit/test_*slm*.py \
+       imswitch/imcontrol/_test/unit/test_runtime_panels.py \
+       imswitch/imscripting/_test/test_scripting_api_docs.py \
+       -n auto --timeout=180 -v -rs
+
+On Windows, Git Bash can run the same commands in the activated environment.
+Alternatively, after installing the dependencies, run the tests in PowerShell
+with an explicitly expanded file list:
+
+.. code-block:: powershell
+
+   $env:QT_QPA_PLATFORM = 'offscreen'
+   $env:MPLBACKEND = 'Agg'
+   $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+   $env:PYTHONFAULTHANDLER = '1'
+   $slmTests = @(Get-ChildItem imswitch/imcontrol/_test/unit/test_*slm*.py | ForEach-Object { $_.FullName })
+   python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout @slmTests `
+       imswitch/imcontrol/_test/unit/test_runtime_panels.py `
+       imswitch/imscripting/_test/test_scripting_api_docs.py `
+       -n auto --timeout=180 -v -rs
+
+``-rs`` reports skipped-test reasons. When adding SLM-specific unit tests, use a filename matching ``test_*slm*.py``
+in the existing ImControl unit directory; tests outside that pattern that
+require the released package must be added explicitly to the SLM lane.
+
+For debugging a failure, run the failing test alone with ``-n 0``. Keep the
+base lanes free of SLMCore; do not fix optional-dependency regressions by
+installing the package into every lane. For actual migration and microscope
+acceptance checks, see :doc:`slmcore-migration`. These remain required outside
+CI; passing this lane does not validate physical pattern upload, optical
+alignment, feedback acquisition or microscope safety.
 
 Scope
 -----

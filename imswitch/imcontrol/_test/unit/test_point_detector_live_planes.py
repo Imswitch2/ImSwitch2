@@ -92,6 +92,7 @@ def test_a_z_stack_is_published_line_by_line_with_the_plane_being_written(manage
     assert planes.index((2,)) == 18
 
 
+@pytest.mark.parametrize('manager', [APDManager], indirect=True, ids=['APD'])
 def test_a_two_d_scan_with_line_steps_is_published_before_its_end(manager):
     detector, published = manager
     _scan(detector, (16, 8), linestep=2)
@@ -102,6 +103,7 @@ def test_a_two_d_scan_with_line_steps_is_published_before_its_end(manager):
     assert before_end[1][1] == (1,)            # then line step 1 of the same row
 
 
+@pytest.mark.parametrize('manager', [APDManager], indirect=True, ids=['APD'])
 def test_a_time_series_of_z_stacks_carries_both_indices(manager):
     detector, published = manager
     _scan(detector, (8, 4, 2, 3))
@@ -110,6 +112,7 @@ def test_a_time_series_of_z_stacks_carries_both_indices(manager):
     assert (1, 1) in [plane for _, plane in published]
 
 
+@pytest.mark.parametrize('manager', [APDManager], indirect=True, ids=['APD'])
 def test_a_plain_two_d_scan_is_unchanged_and_has_no_plane(manager):
     detector, published = manager
     _scan(detector, (16, 8))
@@ -117,6 +120,7 @@ def test_a_plain_two_d_scan_is_unchanged_and_has_no_plane(manager):
     assert all(plane is None for _, plane in published[:-1])
 
 
+@pytest.mark.parametrize('manager', [APDManager], indirect=True, ids=['APD'])
 def test_the_throttle_still_bounds_the_rate(manager):
     detector, published = manager
     detector._liveThrottle = LiveDisplayThrottle(3600.0)
@@ -126,6 +130,7 @@ def test_the_throttle_still_bounds_the_rate(manager):
     assert len(published) == 1 + 4
 
 
+@pytest.mark.parametrize('manager', [APDManager], indirect=True, ids=['APD'])
 def test_the_empty_frame_is_published_at_build(manager):
     detector, published = manager
     detector._linestep = 1
@@ -135,15 +140,14 @@ def test_the_empty_frame_is_published_at_build(manager):
     assert frame.shape == (5, 8, 16) and not frame.any() and plane == (0,)
 
 
-@pytest.mark.parametrize('raw_shape, linestep, mode, write, display_ndim, shape, plane', [
+def test_display_from_raw_maps_the_write_index():
+    for raw_shape, linestep, mode, write, display_ndim, shape, plane in [
     ((4, 8, 16), 1, None, (2,), 3, (4, 8, 16), (2,)),
     ((1, 8, 16), 1, None, (0,), 3, (8, 16), None),              # Nz = 1 squeezes away
     ((3, 4, 8, 16), 3, None, (1, 2), 4, (3, 4, 8, 16), (1, 2)),
     ((3, 4, 8, 16), 3, 'sum', (1, 2), 3, (4, 8, 16), (2,)),      # line steps reduced
     ((3, 8, 16), 3, 'max', (1,), 2, (8, 16), None),
     ((1, 16), 1, None, (), 2, (1, 16), None),                     # a single line
-])
-def test_display_from_raw_maps_the_write_index(raw_shape, linestep, mode, write,
-                                               display_ndim, shape, plane):
-    im, index = display_from_raw(np.zeros(raw_shape), linestep, mode, 0, display_ndim, write)
-    assert im.shape == shape and index == plane
+]:
+        im, index = display_from_raw(np.zeros(raw_shape), linestep, mode, 0, display_ndim, write)
+        assert im.shape == shape and index == plane

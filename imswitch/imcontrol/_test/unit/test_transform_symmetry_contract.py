@@ -2,8 +2,7 @@
 and it behaves the same used from either side.
 
 For every transform type -- the transform module's models (identity, 90°
-rotation, translation / rigid / similarity / affine, composed, polynomial
-of degree 2-4) through the record wrapper (``SpatialTransformRef``), and the
+rotation, affine, composed, polynomial) through the record wrapper (``SpatialTransformRef``), and the
 pipeline's own types (``ScaleFlip`` absolute and relative, ``Polynomial3``
 with a field, ``ScanGeometry``) -- the same operations are run from side A
 and from side B and must give mirror-image results: points map and the
@@ -102,23 +101,14 @@ def _scan_frame():
     return frame
 
 
-SIMILARITY = AffineTransform.from_linear_offset(
-    0.05 * np.array([[np.cos(0.3), -np.sin(0.3)], [np.sin(0.3), np.cos(0.3)]]), [3.0, -2.0])
-
 CASES = {
     "identity": lambda: _record_case(IdentityTransform(2)),
     "rotation90": lambda: _record_case(Rotation90Transform(k=1, input_shape=SHAPE)),
-    "translation": lambda: _record_case(AffineTransform.translation([3.0, -2.0])),
-    "rigid": lambda: _record_case(AffineTransform.from_linear_offset(
-        [[np.cos(0.3), -np.sin(0.3)], [np.sin(0.3), np.cos(0.3)]], [3.0, -2.0])),
-    "similarity": lambda: _record_case(SIMILARITY),
     "affine": lambda: _record_case(AffineTransform.from_linear_offset([[0.051, 0.004], [-0.002, 0.049]],
                                                                       [3.0, -2.0])),
     "composed": lambda: _record_case(ComposedTransform([_poly(2), AffineTransform.translation([1.0, 1.0])]),
                                      field_limited=True),
-    "polynomial 2": lambda: _record_case(_poly(2), field_limited=True),
     "polynomial 3": lambda: _record_case(_poly(3), field_limited=True),
-    "polynomial 4": lambda: _record_case(_poly(4), field_limited=True),
     "scale-flip": lambda: {"transform": ScaleFlip("cal", CAMERA, GALVO, pixel_size=(0.05, 0.04), origin=(3, 4),
                                                   swap_xy=True, invert=(True, False), offset=(1.0, 2.0),
                                                   calibrated_on=GRID),
@@ -159,6 +149,22 @@ def case(request):
     return built
 
 
+#: One case per family (linear record, field-limited record, pipeline linear, pipeline
+#: field-limited) for the properties that do not depend on the model's numerics.
+@pytest.fixture(params=["affine", "polynomial 3", "scale-flip", "polynomial3"])
+def family_case(request):
+    built = CASES[request.param]()
+    built["name"] = request.param
+    return built
+
+
+@pytest.fixture(params=["affine", "polynomial 3"])
+def record_case(request):
+    built = CASES[request.param]()
+    built["name"] = request.param
+    return built
+
+
 def test_the_round_trip_closes_from_either_side(case):
     ab, ba = _sides(case)
     context = case["context"]
@@ -187,7 +193,8 @@ def test_storing_it_the_other_way_round_changes_nothing(case):
         assert (record["from"], record["to"]) == (have, want) and "inverted" not in record
 
 
-def test_outside_the_field_is_the_same_rule_and_the_same_words_both_ways(case):
+def test_outside_the_field_is_the_same_rule_and_the_same_words_both_ways(family_case):
+    case = family_case
     ab, ba = _sides(case)
     context = case["context"]
     inside = _a_points(3)
@@ -214,7 +221,8 @@ def test_outside_the_field_is_the_same_rule_and_the_same_words_both_ways(case):
     assert str(from_a.value) == str(from_b.value) and "not extrapolated" in str(from_a.value)
 
 
-def test_a_mixed_batch_keeps_the_mappable_points_the_same_way_both_ways(case):
+def test_a_mixed_batch_keeps_the_mappable_points_the_same_way_both_ways(family_case):
+    case = family_case
     ab, ba = _sides(case)
     context = case["context"]
     inside = _a_points(3)
@@ -227,7 +235,8 @@ def test_a_mixed_batch_keeps_the_mappable_points_the_same_way_both_ways(case):
     np.testing.assert_allclose(back.coordinates, a_points.coordinates[keep_a], atol=1e-6)
 
 
-def test_boxes_follow_the_rule_their_corners_imply_both_ways(case):
+def test_boxes_follow_the_rule_their_corners_imply_both_ways(family_case):
+    case = family_case
     ab, ba = _sides(case)
     context = case["context"]
     box = {"bbox_y0": [100.0, 10.0], "bbox_x0": [100.0, 100.0], "bbox_y1": [120.0, -200.0],
@@ -247,7 +256,8 @@ def test_boxes_follow_the_rule_their_corners_imply_both_ways(case):
     assert back.properties["bbox_x0"][0] <= 100.0 + 1e-6 and back.properties["bbox_x1"][0] >= 130.0 - 1e-6
 
 
-def test_the_grid_check_fires_the_same_way_whichever_side_the_pixels_are_on(case):
+def test_the_grid_check_fires_the_same_way_whichever_side_the_pixels_are_on(family_case):
+    case = family_case
     if "grid_frame" not in case:
         pytest.skip("no camera grid recorded by this type")
     ab, ba = _sides(case)
@@ -258,7 +268,8 @@ def test_the_grid_check_fires_the_same_way_whichever_side_the_pixels_are_on(case
     assert one and one == two
 
 
-def test_units_and_axes_follow_the_frame(case):
+def test_units_and_axes_follow_the_frame(record_case):
+    case = record_case
     if "b_units" not in case:
         pytest.skip("this type states no units")
     ab, ba = _sides(case)

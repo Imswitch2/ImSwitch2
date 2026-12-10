@@ -843,7 +843,7 @@ when an older setup file loads, with a log line asking for the edit.
     detector's, one set of files each, named
     ``<name>_<detector>_<HHMMSS>.h5`` with a common run id, exactly what a
     script's run of several detectors writes (see
-    :ref:`What is saved where <timetagger-what-is-saved>`).
+    :ref:`what is saved where <timetagger-what-is-saved>`).
 
 .. image:: ./images/auto/LifetimeWidget.png
    :align: center
@@ -1002,46 +1002,39 @@ exported and annotated.
 SLMs widget
 -----------
 
-Drives any number of spatial light modulators, one tab each, from the setup
-file's ``slms`` section.  It splits each
-SLM into ``nSections`` section tabs (or one *Full SLM* tab), builds patterns
-from a pattern library, adds computer-generated holograms, and keeps named
-HDF5 configurations per SLM.  ``SLMs`` in ``availableWidgets`` gets a panel
-without a ``widgetLayout``.  This widget needs each SLM's
-``serial_number`` and a ``widgetOptions.patterns`` list (see
-:doc:`setupinfo-reference`): without either, the panel fails to build and
-ImControl does not load.
+The ``SLMs`` panel embeds `SLMCore v0.2.0
+<https://github.com/Imswitch2/slmcore/tree/v0.2.0>`_ for pattern generation,
+corrections, calibration, feedback and configuration management. ImSwitch
+continues to own the hardware managers and detector acquisition. Install the
+optional hardware extra or ``slmcore-microscopy[qt]==0.2.0`` in the ImSwitch
+Python environment. Setups without this panel do not require SLMCore.
 
-Across the top: **Connect to SLM** (USB SLMs only), the **Config:** list —
-choosing an entry loads it and sends its stored pattern to the SLM —
-**Update Config**, which overwrites the selected configuration after listing
-the changes, and **More** (**Save as...**, **Rename config...**,
-**Duplicate config...**, **Delete config**, **Set as startup config**,
-**Open config folder**).  Configurations live in
-``imcontrol_slm/configs/<serial_number>`` in the user directory; the startup
-configuration is written into the setup file and sent to the SLM when
-ImSwitch2 starts.
+Each configured device has its own tab and section layout, defined in the
+setup file's ``slms`` section (see :doc:`setupinfo-reference`). The shared
+**Workspace…** button opens SLMCore's workspace management interface. Saved
+configurations and calibration resources remain under ``imcontrol_slm`` in
+the ImSwitch user directory, organized by SLM serial number. Startup
+configuration selection is saved in the device's ``startup_preferences``.
 
-**SLM Preview** shows the pattern sent.  Each section tab (double-click to
-rename it) has:
+The shared control-mode selector switches between **Editor** (editable
+patterns, aberrations, corrections and CGH) and **Fast Config** (saved
+compiled frames). Fast Config is not a parameter-editing mode. For the
+pattern controls and configuration workflows, see the SLMCore documentation.
 
-* **General** — **Wavelength (nm)**, which also selects that wavelength's
-  flatness-correction image and 2π value, **Pupil Radius (px)**, **Center
-  Offset X (px)** and **Center Offset Y (px)**.
-* **Patterns** — those listed in ``widgetOptions.patterns`` (``vortex``,
-  ``top_hat``, ``half_moon_x``, ``linear_phase``, …), each with a checkbox
-  and its parameters.
-* **Aberrations** — Zernike coefficients in wavelengths, used when **Apply
-  aberrations correction** is ticked.
-* **CGH Pattern** — a weighted Gerchberg–Saxton hologram of a multi-focus
-  target (**Compute CGH**, used when **Use CGH** is ticked), refinable from a
-  detector frame under **Feedback**.
-* **Correction** — **Apply correction pattern** and **Apply 2π value
-  correction**.
+Setup Modes can independently control the shared control mode, shared
+measurement observation plane, individual SLM configurations and authorized
+section focal lengths. A focal length can be Fixed or Follow Configuration;
+changing it requires Editor mode, an existing configuration baseline and
+write permission in SLMCore's **Widget Settings → Parameter Policies**.
+Selecting an observation plane changes the measurement context, not the
+physical optics. Configuration loads from Setup Modes require complete
+restoration; a committed configuration or preview is not proof of physical
+upload. Check Hardware Status and the SLM panel before acquisition.
 
-Edits reach the SLM 0.8 s after the last change.  A setup mode that includes
-the SLMs loads the configuration it names.  The widget has no scripting
-functions.
+Existing pre-SLMCore multiple-SLM setups require the one-time, reversible
+migration described in :doc:`slmcore-migration`. The panel reports missing
+SLMCore or legacy configuration errors without adding a separate startup
+validation stage.
 
 
 Focus lock widget
@@ -1507,11 +1500,8 @@ Scripts can use ``api.imcontrol.loadCalibration(path)`` (the file path without
 Flip mirror widget
 ------------------
 
-Switches devices with a fixed set of named positions: two-position flip
-mounts (Thorlabs MFF101/MFF102) and, through the Micro-Manager bridge, filter
-wheels, objective turrets and light paths. Up to four positions are buttons,
-more become a drop-down. One switch can be tied to another with the same number
-of positions so that it follows it.
+Switches motorized two-position flip mounts (Thorlabs MFF101/MFF102) and can
+tie one mirror to another so that it follows it.
 
 The panel is loaded by ``FlipMirror`` in ``availableWidgets`` and docks in the
 left-hand column, as a tab next to the laser panels, as *Flip Mirrors*.  It shows one row per entry of the setup
@@ -2364,7 +2354,7 @@ by two arms:
    *Beads*, and save as ``cam_to_scan``: it finds the rotation and shift of
    the camera (about 30 beads pair up).  A transform fitted against the
    APD's live image instead ends in APD pixels and cannot drive a scan; see
-   *Which transform does a scan need?* under :ref:`Transform Calibration panel <transform-calibration>`.
+   *Which transform does a scan need?* under :ref:`the Transform Calibration panel <transform-calibration>`.
 #. **The cell.**  The confocal recording is also the overview the pipeline
    segments the cell from (smoothed until the filaments merge into the cell's
    area, thresholded, holes filled, beads dropped by size).
@@ -2781,7 +2771,7 @@ triggered cell only) → gates ``triggered`` (at least one row), ``rest``
 #. Have a calibration record in ``calibrations/`` that connects camera (row,
    column) and scan micrometres (``detector:<camera>`` ⇄ ``scanner:galvo``,
    one calibration, used from either side) -- made in the Transform
-   Calibration panel (:ref:`Transform Calibration panel <transform-calibration>`). Put its id in step
+   Calibration panel (:ref:`the Transform Calibration panel <transform-calibration>`). Put its id in step
    ``tf`` (the shipped id is ``cam_to_scan``). A box is mapped through the same transform by its
    four corners; the scan rectangle is their axis-aligned bounding box, so with
    a rotation or shear it is larger than the cell's own box, never smaller.

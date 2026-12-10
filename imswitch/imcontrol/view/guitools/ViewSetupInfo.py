@@ -32,6 +32,9 @@ class LaserPresetInfo:
     """ Whether ``calibration`` was recorded at all (False for presets saved
     before calibration provenance existed). """
 
+    valueUnits: Optional[str] = None
+    """Units at capture, absent for historical presets."""
+
 
 @dataclass
 class WidgetLayoutInfo:

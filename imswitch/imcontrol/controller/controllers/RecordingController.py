@@ -132,12 +132,11 @@ def _dispatchWithoutLifecycle(dispatch, *args):
 def unsupported_memory_save_mode(saveMode, saveFormat):
     """Why this save mode and format cannot be recorded, or ``None``.
 
-    Only HDF5 can be recorded to memory alone: Zarr has no memory store yet
-    (the writer would fail the recording after it started), though a Zarr
-    recording kept beside its file is handed over as a group and works. A
-    TIFF recording is never handed over in either mode, so *keep in memory*
-    would silently mean *on disk only*. Saying so before the first frame
-    beats either.
+    Only HDF5 can be recorded to memory alone: Zarr has no memory store (the
+    writer fails at open) and a TIFF in memory fails when it is finalised. A
+    Zarr recording kept beside its file is handed over as a group and works;
+    a TIFF recording is never handed over, so *keep in memory* would silently
+    mean *on disk only*. Refusing before the first frame beats either.
     """
     if saveMode not in (SaveMode.RAM, SaveMode.DiskAndRAM):
         return None
@@ -147,10 +146,10 @@ def unsupported_memory_save_mode(saveMode, saveFormat):
         return None
     if saveMode == SaveMode.RAM:
         return (
-            f'"Save in memory for reconstruction" needs the HDF5 format; a '
-            f'{saveFormat.name} recording cannot be kept in memory alone. '
-            f'Choose HDF5, "Save on disk and keep in memory" (HDF5 or ZARR), '
-            f'or "Save on disk".'
+            f'"Save in memory" needs the HDF5 format; a {saveFormat.name} '
+            f'recording cannot be kept in memory alone. Choose HDF5, '
+            f'"Save on disk and keep in memory" (HDF5 or ZARR), or '
+            f'"Save on disk".'
         )
     return (
         f'"Save on disk and keep in memory" is not available for the '

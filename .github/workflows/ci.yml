@@ -37,30 +37,61 @@ jobs:
     # were in neither the old list nor the split, so their tests -- the API
     # layer, the framework wrappers and the whole scripting module -- had never
     # run in CI at all.
+    # The `slm` lane deliberately overlaps the unit/core lanes: it checks the
+    # same ImSwitch integration with the released optional SLMCore package.
+    # Keep unit/core free of SLMCore to catch accidental hard dependencies.
     # Still excluded from every lane (run in the manual `imswitch-test` workflow,
     # which has a real display via xvfb): imswitch/imcontrol/_test/ui (napari GUI
     # tests) — a dedicated `ui` lane with a proven offscreen/xvfb strategy is the
     # next step (Tier B3).
-    name: No-Hardware Tests (${{ matrix.lane }})
+    name: No-Hardware Tests (${{ matrix.lane }}, Python ${{ matrix.python }})
     runs-on: ubuntu-latest
+    # A lane takes 5-15 minutes; one that hangs is stopped here instead of
+    # holding a runner for GitHub's six-hour default.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
           - lane: unit
+            python: "3.10"
             paths: >-
               imswitch/test_no_hardware_profile.py
               imswitch/imcontrol/_test/unit
               imswitch/imcontrol/controller/_test
             extra: ""
           - lane: improcess
+            python: "3.10"
             paths: imswitch/improcess/_test
             # TODO: drop this ignore once the SNOUTY CPU deskew all-zero-output
             # failure is fixed (pre-existing failure on main).
             extra: "--ignore=imswitch/improcess/_test/test_snouty.py"
           - lane: core
+            python: "3.10"
             # imcommon (API export/threading contracts, framework wrappers,
             # cancellation, shutdown) and the imscripting module.
+            paths: >-
+              imswitch/imcommon/_test
+              imswitch/imscripting/_test
+            extra: ""
+          - lane: slm
+            python: "3.10"
+            # All SLM-specific unit files (including migration and Setup Modes),
+            # plus the shared panel lifecycle and scripting API discovery tests.
+            # The overlap with unit/core is intentional; the glob also picks up
+            # future SLM-specific files following the same naming convention.
+            paths: >-
+              imswitch/imcontrol/_test/unit/test_*slm*.py
+              imswitch/imcontrol/_test/unit/test_runtime_panels.py
+              imswitch/imscripting/_test/test_scripting_api_docs.py
+            extra: "-rs"
+          - lane: bundle-python
+            # The interpreter the Windows/macOS bundles are built with
+            # (imswitch-bundle.yml; change both together). One lane, not the
+            # whole matrix again: the core paths (launcher, modules config,
+            # API layer, scripting) on 3.12 on every PR; 3.10 stays the
+            # minimum the lanes above test.
+            python: "3.12"
             paths: >-
               imswitch/imcommon/_test
               imswitch/imscripting/_test
@@ -69,7 +100,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
             setup.cfg
@@ -81,6 +112,33 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -e ".[test]"
+      - name: Install released SLMCore (SLM lane only)
+        if: matrix.lane == 'slm'
+        # Match the hardware extra in setup.cfg, without pulling in unrelated
+        # vendor libraries. Require a published wheel, not an editable checkout.
+        run: |
+          python -m pip install --only-binary=slmcore-microscopy "slmcore-microscopy[qt]==0.2.0"
+          python -m pip check
+      - name: Verify SLMCore integration dependency
+        if: matrix.lane == 'slm'
+        env:
+          QT_QPA_PLATFORM: offscreen
+          MPLBACKEND: Agg
+        # Some tests use importorskip so they can also run in the base lanes.
+        # Fail explicitly here if the release or required public imports are
+        # broken instead of letting those integration tests silently skip.
+        run: |
+          python - <<'PYCODE'
+          from importlib.metadata import version
+          import slmcore
+          from slmcore import SLMDefinition, SLMSectionAddress, SLMStartupPreferences, SLMWorkspace
+          from slmcore.host import SLMDeviceProvider, SLMHostServices, create_image_measurement
+          from slmcore.qt import (DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS,
+                                  SLMPanel, SLMControlMode, SLMControlModeSelector,
+                                  SLMQtSessionFactory, SLMQtSessionGroup, SLMWorkspaceCoordinator)
+          print(f"SLMCore {version('slmcore-microscopy')}: {slmcore.__file__}")
+          assert version('slmcore-microscopy') == '0.2.0'
+          PYCODE
       - name: Run no-hardware test lane
         env:
           QT_QPA_PLATFORM: offscreen
@@ -97,6 +155,11 @@ jobs:
           # interpreter exit) and does not depend on that plugin.
           PYTHONFAULTHANDLER: "1"
         # --timeout aborts any hung test instead of stalling the runner.
+        # The thread method, because the default (a signal) cannot interrupt
+        # a test that is blocked outside Python -- a nested Qt event loop, a
+        # lock -- and such a test then hangs the lane for good. The thread
+        # method prints every thread's stack and ends that worker; xdist
+        # reports the test as failed and carries on with a new worker.
         # -n auto shards the lane across all runner cores; because plugin
         # autoload is disabled above, xdist must be loaded explicitly via
         # -p xdist.plugin (same as pytestqt / pytest_timeout). The -p flags
@@ -106,6 +169,7 @@ jobs:
             ${{ matrix.paths }} ${{ matrix.extra }} \
             -n auto \
             --timeout=180 \
+            --timeout-method=thread \
             -v
       - name: Look for a killed worker (out of memory)
         # A worker that vanishes with no Python stack at all was killed from
@@ -132,56 +196,6 @@ jobs:
             --timeout=900 \
             -v
 
-  micromanager-plugin:
-    # The first plugin lane in this file, and the first lane that installs
-    # imswitch2 itself on Python >= 3.11 (every other job is 3.10). The plugin
-    # needs 3.11: pymmcore, which pymmcore-plus builds on, does not support 3.10.
-    # It runs the plugin's own tests (examples/plugins/imswitch-device-micromanager/
-    # tests) against the real MMCore with the mm-test-adapters demo devices, including
-    # the end-to-end test that boots ImControl headlessly on the plugin's demo setup
-    # template (docs/design/plans/micromanager-bridge.md, section 5, P1).
-    name: Micro-Manager plugin (Python 3.11)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            setup.cfg
-            pyproject.toml
-            examples/plugins/imswitch-device-micromanager/pyproject.toml
-      - name: Install ImSwitch2, then the plugin
-        # ImSwitch2 first, so the plugin's `imswitch2>=0.1` requirement is met by
-        # this checkout (the distribution is named imswitch2, see setup.cfg) and
-        # the plugin installs WITH its dependencies -- no --no-deps: pymmcore-plus
-        # comes from the plugin's own pin. The `test` extra of the plugin adds
-        # mm-test-adapters (the demo adapters), pytest and jsonschema.
-        run: |
-          pip install --upgrade pip
-          pip install -e ".[test]"
-          pip install -e "examples/plugins/imswitch-device-micromanager[test]"
-      - name: Check the plugin is installed and discoverable
-        # Fail here, loudly, instead of letting a missing install turn the
-        # plugin's tests into skips.
-        run: |
-          python -c "import pymmcore_plus, mm_test_adapters, imswitch_device_micromanager"
-          python -m imswitch.imcontrol.model.plugins list | grep micromanager.core
-      - name: Run the plugin tests
-        env:
-          QT_QPA_PLATFORM: offscreen
-          MPLBACKEND: Agg
-          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
-        # No xdist (unlike the lanes above): the tests share one MMCore per
-        # process and the end-to-end module boots one app for several tests, in
-        # order. A fresh runner's HOME is empty, so nothing needs isolating; the
-        # tests move the user-files folder themselves anyway.
-        run: |
-          pytest -p pytestqt.plugin -p pytest_timeout \
-            examples/plugins/imswitch-device-micromanager/tests \
-            --timeout=300 \
-            -v
   plugins:
     # The bundled device plugins in examples/plugins are real packages users
     # are told to `pip install`; their mock-based tests run here.

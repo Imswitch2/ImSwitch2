@@ -3721,16 +3721,6 @@ class RecordingManager(SignalInterface):
                 return path[:-len(suffix)], path[-len(suffix):]
         return os.path.splitext(path)
 
-    def releaseMemoryRecording(self, filePath) -> bool:
-        """Forget the in-memory buffer of a RAM recording that was handed over.
-
-        The buffer is kept here only so a later recording is not named like
-        one still held in memory and a lapse can reopen its own file. Once
-        ImProcess removes the recording, holding on to the bytes would keep
-        them alive for the rest of the session. Returns whether anything was
-        held for ``filePath``.
-        """
-        return self._memRecordings.pop(filePath, None) is not None
     def reserveStagedHdf5Path(self, requested):
         """Resolve a unique *public* name, reserving its .partial counterpart.
 
@@ -3771,6 +3761,17 @@ class RecordingManager(SignalInterface):
             locators = self.__payloadLocators.get(int(generation), {})
             public_paths = tuple(locator.path for locator in locators.values())
         return self._hdf5Publication.publish_pending_finalized(public_paths)
+
+    def releaseMemoryRecording(self, filePath) -> bool:
+        """Forget the in-memory buffer of a RAM recording that was handed over.
+
+        The buffer is kept here only so a later recording is not named like
+        one still held in memory and a lapse can reopen its own file. Once
+        ImProcess removes the recording, holding on to the bytes would keep
+        them alive for the rest of the session. Returns whether anything was
+        held for ``filePath``.
+        """
+        return self._memRecordings.pop(filePath, None) is not None
 
     def getSaveFilePath(self, path, allowOverwriteDisk=False, allowOverwriteMem=False):
         newPath = path
@@ -4885,7 +4886,7 @@ class RecordingWorker(Worker):
         except Exception:
             pass
         return fileDests, filePaths
-    
+
     def _recordingPlan(self, recFrames=None, numCamTTL=None) -> _ome.RecordingPlan:
         """The worker's inputs as a :class:`recording_metadata.RecordingPlan`.
 

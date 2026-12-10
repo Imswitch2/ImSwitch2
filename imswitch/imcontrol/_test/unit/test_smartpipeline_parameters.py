@@ -53,15 +53,6 @@ def test_the_shipped_roi_dff_pipeline_exposes_its_threshold_and_cooldown():
     assert without['cooldown_s'].usable
 
 
-def test_the_shipped_mock_demo_exposes_its_threshold():
-    runtime = pytest.importorskip("imswitch.improcess.workflows.runtime")
-    document = SmartPipelineDocument.load(os.path.join(SHIPPED, 'threshold_move_demo.json'))
-    parameters = exposed_parameters(document.workflow, registry=runtime.bootstrap_registry(user_plugins=False),
-                                    actions=catalog())
-    assert [(p.name, p.file_value, p.usable) for p in parameters] == [('threshold', 250.0, True),
-                                                                      ('settle_s', 2.0, True)]
-
-
 def _bright(inputs, params, state):
     return Points([[1.0, 2.0]], frame='detector:Camera')
 

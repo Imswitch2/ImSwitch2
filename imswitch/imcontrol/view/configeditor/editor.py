@@ -37,7 +37,7 @@ from PyQt5.QtWidgets import (
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea,
     QSizePolicy, QSplitter, QStatusBar, QTabWidget, QToolBar, QHeaderView,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QAction,
-    QDialog, QTextEdit, QLayout, QLayoutItem, QStyle, QPlainTextEdit, QStackedWidget,
+    QDialog, QTextEdit, QLayout, QLayoutItem, QGroupBox, QStyle, QPlainTextEdit, QStackedWidget,
 )
 
 # Try to import the manager catalog (Phase 1: registry-backed discovery)
@@ -51,6 +51,8 @@ _resources_module = None
 _roles_module = None
 _disabled_devices_module = None
 _comparison_module = None
+_structured_module = None
+_slm_authoring_module = None
 _improcess_presets_module = None
 _setup_kind_metadata = ()
 try:
@@ -63,6 +65,8 @@ try:
     from imswitch.imcontrol.model.configeditor import roles as _roles_module
     from imswitch.imcontrol.model.configeditor import disabled_devices as _disabled_devices_module
     from imswitch.imcontrol.model.configeditor import comparison as _comparison_module
+    from imswitch.imcontrol.model.configeditor import structured as _structured_module
+    from imswitch.imcontrol.model.configeditor import slm_authoring as _slm_authoring_module
     from imswitch.imcontrol.model.configeditor import improcess_presets as _improcess_presets_module
     from imswitch.imcontrol.model.plugins.setup_metadata import setup_kinds
     _setup_kind_metadata = setup_kinds()
@@ -919,266 +923,6 @@ def _plugin_schema_for_manager(manager_name: str) -> dict | None:
     return manager_info.properties_schema if manager_info is not None else None
 
 
-# =============================================================================
-# Micro-Manager bridge (plugin ``imswitch-device-micromanager``)
-# =============================================================================
-# The editor never imports the plugin's managers. It uses the plugin's pure
-# ``.cfg`` converter (no Qt, no core, no hardware) to import a Micro-Manager
-# configuration, and its ``.cfg`` parser to offer a bridge device the labels of
-# the hub's configuration file.
-MM_PLUGIN_MODULE = "imswitch_device_micromanager"
-MM_PLUGIN_PACKAGE = "imswitch-device-micromanager"
-MM_MANAGER_PREFIX = "micromanager."
-MM_HUB_MANAGER = "micromanager.core"
-#: The ``managerProperties`` keys of a bridge device that name its hub and its
-#: Micro-Manager device.
-MM_HUB_KEY = "rs232device"
-MM_LABEL_KEY = "label"
-#: Micro-Manager device types (``pymmcore_plus.DeviceType`` member names, as
-#: ``convert.type_name`` spells them) each bridge manager accepts as its label.
-#: Mirrors the managers' ``BRIDGE_DEVICE_TYPES``; a test compares the two.
-MM_LABEL_TYPES = {
-    "micromanager.camera": ("Camera",),
-    "micromanager.stage": ("Stage", "XYStage"),
-    "micromanager.flip-mirror": ("State", "Shutter"),
-}
-#: A light's accepted types depend on ``managerProperties.enable.kind``; the
-#: ``property`` kind switches a property of any device, so it restricts nothing.
-MM_LIGHT_MANAGER = "micromanager.light"
-MM_LIGHT_TYPES_BY_ENABLE_KIND = {"shutter": ("Shutter",), "state": ("State",)}
-
-
-def _micromanager_plugin_available() -> bool:
-    """Whether the Micro-Manager bridge plugin can be imported (without importing it)."""
-    import importlib.util
-
-    try:
-        return importlib.util.find_spec(MM_PLUGIN_MODULE) is not None
-    except (ImportError, ValueError):
-        return False
-
-
-def _import_micromanager_tooltip() -> str:
-    if _micromanager_plugin_available():
-        return ("Add the devices of a Micro-Manager .cfg to the open config: the hub, "
-                "its cameras, stages, shutters and N-position switches")
-    return (f"Needs the {MM_PLUGIN_PACKAGE} package (module {MM_PLUGIN_MODULE}), "
-            "which is not installed")
-
-
-def _is_micromanager_bridge_device(manager_name) -> bool:
-    return (
-        isinstance(manager_name, str)
-        and manager_name.startswith(MM_MANAGER_PREFIX)
-        and manager_name != MM_HUB_MANAGER
-    )
-
-
-def _micromanager_hubs(setup: dict | None) -> list[str]:
-    """Names of the enabled ``rs232devices`` entries that are Micro-Manager hubs."""
-    section = _device_section(setup or {}, "rs232devices", enabled=True)
-    return [
-        name for name, device in section.items()
-        if isinstance(device, dict) and device.get("managerName") == MM_HUB_MANAGER
-    ]
-
-
-#: ``(path, mtime_ns, size)`` -> ``(model, {label: type name or None} or None, note)``.
-#: Parsing and classifying a ``.cfg`` opens adapter libraries, and a form is
-#: rebuilt on every device selection.
-_MM_CFG_CACHE: dict = {}
-
-
-def _micromanager_adapter_folder(adapter_paths) -> str | None:
-    """The folder MMCore resolves a relative ``.cfg`` name against after the working directory.
-
-    Resolved as the hub does it (``MMCoreHost._resolve_adapter_paths``): the hub's
-    ``adapterPaths``, then ``MICROMANAGER_PATH``, then ``find_micromanager()``; the
-    first folder is MMCore's ``mm_path``.
-    """
-    if adapter_paths:
-        return os.path.expanduser(str(adapter_paths[0]))
-    env = os.environ.get("MICROMANAGER_PATH")
-    if env:
-        return os.path.expanduser(env)
-    try:
-        from pymmcore_plus import find_micromanager
-
-        found = find_micromanager()
-    except Exception:                            # noqa: BLE001 - no pymmcore-plus: nowhere else to look
-        return None
-    return str(found) if found else None
-
-
-def _micromanager_cfg_path(config_file: str, adapter_paths) -> str | None:
-    """The file a hub's ``configFile`` names, or ``None``: as given, else in the adapter folder."""
-    candidate = os.path.expanduser(config_file)
-    if os.path.isfile(candidate):
-        return candidate
-    if not os.path.isabs(candidate):
-        folder = _micromanager_adapter_folder(adapter_paths)
-        if folder and os.path.isfile(os.path.join(folder, candidate)):
-            return os.path.join(folder, candidate)
-    return None
-
-
-def _micromanager_cfg_info(config_file: str, adapter_paths=()):
-    """``(model, types, note)`` of a hub's ``.cfg`` -- ``model`` is ``None`` when it cannot be read.
-
-    ``types`` maps every label to its Micro-Manager type name, ``None`` for a
-    label the adapters could not resolve; it is ``None`` altogether when the
-    adapters are not available here (no filtering is possible then). ``note``
-    says why when something is missing.
-    """
-    path = _micromanager_cfg_path(config_file, adapter_paths)
-    if path is None:
-        return None, None, f"configFile {config_file!r} was not found"
-    stat = os.stat(path)
-    key = (os.path.abspath(path), stat.st_mtime_ns, stat.st_size, tuple(map(str, adapter_paths)))
-    if key in _MM_CFG_CACHE:
-        return _MM_CFG_CACHE[key]
-    try:
-        from imswitch_device_micromanager import convert
-    except ImportError:
-        return None, None, f"the {MM_PLUGIN_PACKAGE} package is not installed"
-    try:
-        model = convert.parse_cfg(path)
-    except (OSError, ValueError) as exc:        # CfgParseError is a ValueError
-        info = (None, None, f"configFile {config_file!r} cannot be read: {exc}")
-        _MM_CFG_CACHE[key] = info
-        return info
-    types = None
-    note = ""
-    try:
-        classification = convert.classify(model, adapter_paths=[str(p) for p in adapter_paths])
-        resolved = {
-            label: (None if device_type is None else convert.type_name(device_type))
-            for label, device_type in classification.items()
-        }
-        if model.devices and all(value is None for value in resolved.values()):
-            note = "device types unavailable (" + (classification.source or "no adapters") + ")"
-        else:
-            types = resolved
-    except Exception as exc:                     # noqa: BLE001 - no adapters, no pymmcore: offer every label
-        note = f"device types unavailable ({type(exc).__name__}: {exc})"
-    info = (model, types, note)
-    _MM_CFG_CACHE[key] = info
-    return info
-
-
-def _micromanager_label_choices(setup: dict | None, hub_name: str, manager_name: str,
-                                properties: dict | None = None) -> tuple[list[str], str]:
-    """``(labels, note)``: the device labels of a hub's ``.cfg`` a bridge manager can take.
-
-    Reads ``rs232devices[hub_name].managerProperties.configFile`` of ``setup`` and
-    parses it (no hardware, no core). When the adapters can classify the devices
-    the list is narrowed to the types ``manager_name`` accepts (a device whose
-    type could not be resolved stays in); otherwise every label is offered.
-    ``note`` is empty when the list is complete and says what is missing when not.
-    """
-    hub_name = (hub_name or "").strip()
-    if not hub_name:
-        return [], "no Micro-Manager hub selected: choose the rs232device first, or type the label"
-    hub, _enabled = _locate_device(setup or {}, "rs232devices", hub_name)
-    if not isinstance(hub, dict) or hub.get("managerName") != MM_HUB_MANAGER:
-        return [], f"{hub_name!r} is not a {MM_HUB_MANAGER} entry in rs232devices: type the label"
-    hub_properties = hub.get("managerProperties") or {}
-    config_file = hub_properties.get("configFile")
-    if not isinstance(config_file, str) or not config_file.strip():
-        return [], f"hub {hub_name!r} has no configFile: type the label"
-    adapter_paths = hub_properties.get("adapterPaths")
-    model, types, note = _micromanager_cfg_info(
-        config_file.strip(), adapter_paths if isinstance(adapter_paths, list) else ())
-    if model is None:
-        return [], note + ": type the label"
-    accepted = MM_LABEL_TYPES.get(manager_name)
-    if manager_name == MM_LIGHT_MANAGER:
-        enable = (properties or {}).get("enable")
-        kind = enable.get("kind") if isinstance(enable, dict) else None
-        accepted = MM_LIGHT_TYPES_BY_ENABLE_KIND.get(kind)
-    labels = list(model.devices)
-    if accepted is not None and types is not None:
-        labels = [label for label in labels if types.get(label) is None or types[label] in accepted]
-    return labels, note
-
-
-def _unique_device_name(data: dict, category: str, name: str) -> str:
-    """``name``, or ``name_1``, ``name_2`` ... when the section (active or disabled) has it."""
-    active = _device_section(data, category, enabled=True)
-    disabled = _device_section(data, category, enabled=False)
-    if name not in active and name not in disabled:
-        return name
-    index = 1
-    while f"{name}_{index}" in active or f"{name}_{index}" in disabled:
-        index += 1
-    return f"{name}_{index}"
-
-
-def _merge_micromanager_setup(data: dict, converted: dict) -> list[str]:
-    """Merge a converter setup (``build_setup``) into ``data``; return the rename notes.
-
-    The hub goes into ``rs232devices``, every device into its own section, and
-    ``availableWidgets`` is extended (union, existing order first). A name that
-    is taken is suffixed like :meth:`MainWindow._add_device` does, and the
-    devices follow their hub if it was renamed.
-    """
-    notes: list[str] = []
-    hub_names: dict[str, str] = {}
-    for hub_name, hub in (converted.get("rs232devices") or {}).items():
-        new_name = _unique_device_name(data, "rs232devices", hub_name)
-        _device_section(data, "rs232devices", enabled=True, create=True)[new_name] = copy.deepcopy(hub)
-        hub_names[hub_name] = new_name
-        if new_name != hub_name:
-            notes.append(f"rs232devices: {hub_name!r} exists, imported as {new_name!r}")
-    for category, devices in converted.items():
-        if category in ("rs232devices", "availableWidgets") or not isinstance(devices, dict):
-            continue
-        for name, device in devices.items():
-            device = copy.deepcopy(device)
-            properties = device.get("managerProperties")
-            if isinstance(properties, dict) and properties.get(MM_HUB_KEY) in hub_names:
-                properties[MM_HUB_KEY] = hub_names[properties[MM_HUB_KEY]]
-            new_name = _unique_device_name(data, category, name)
-            _device_section(data, category, enabled=True, create=True)[new_name] = device
-            if new_name != name:
-                notes.append(f"{category}: {name!r} exists, imported as {new_name!r}")
-    widgets = data.get("availableWidgets")
-    widgets = list(widgets) if isinstance(widgets, list) else []
-    widgets.extend(w for w in converted.get("availableWidgets") or [] if w not in widgets)
-    data["availableWidgets"] = widgets
-    return notes
-
-
-def _convert_micromanager_cfg(cfg_path: str):
-    """``(setup, report_lines, classified, note)`` for a Micro-Manager ``.cfg``.
-
-    Classification is attempted; when it cannot be done here (no adapters on
-    this machine) the conversion falls back to ``--no-classify`` semantics --
-    only the hub is written, every device is reported -- and ``classified`` is
-    ``False`` with ``note`` saying why. Raises ``OSError`` / ``ValueError`` for a
-    file that cannot be read or parsed and ``ImportError`` when the plugin or
-    ``pymmcore-plus`` is missing.
-    """
-    from imswitch_device_micromanager import convert
-
-    model = convert.parse_cfg(cfg_path)
-    classified, note = True, ""
-    try:
-        types = convert.classify(model)
-        if model.devices and all(value is None for value in types.values()):
-            classified, note = False, types.source
-    except ImportError:
-        raise
-    except Exception as exc:                     # noqa: BLE001
-        classified, note = False, f"{type(exc).__name__}: {exc}"
-    if not classified:
-        types = convert.Classification({label: None for label in model.devices})
-        types.reasons = {label: "type unknown (classification unavailable)" for label in model.devices}
-        types.source = f"classification unavailable: {note}"
-    setup, report = convert.build_setup(model, types, config_file=cfg_path)
-    return setup, report, classified, note
-
-
 def _build_default_device(manager_name: str) -> dict:
     """Return a new device dict pre-filled with schema defaults.
 
@@ -1237,11 +981,6 @@ def _build_default_device(manager_name: str) -> dict:
 
 
 # _build_default_section lives in section_form.py.
-
-
-
-
-
 
 
 def _new_section_seed(schema: dict) -> dict:
@@ -2877,6 +2616,106 @@ class ComparisonSummary(QWidget):
 # =============================================================================
 # PropertyEditor – right panel
 # =============================================================================
+class StructuredObjectEditor(QWidget):
+    """Edit one nested top-level object without owning its domain schema.
+
+    The schema is flattened by the pure model helper. Fixed nested objects are
+    shown as titled groups; dynamic maps/arrays remain JSON-valued fields. The
+    original object is copied on read-back so properties a newer schema knows
+    about but this editor does not are preserved verbatim.
+    """
+
+    def __init__(self, schema: dict, current, parent=None):
+        super().__init__(parent)
+        if _structured_module is None:
+            raise RuntimeError("structured config-editor helpers are unavailable")
+        self._schema = schema
+        self._original = copy.deepcopy(current)
+        self._field_widgets: dict[tuple[str, ...], FieldWidget] = {}
+        self._specs = _structured_module.flatten_object_schema(schema)
+        self._build()
+
+    def _build(self):
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(8, 8, 8, 8)
+        outer.setSpacing(8)
+
+        description = str(self._schema.get("description") or "").strip()
+        if description:
+            note = QLabel(description)
+            note.setWordWrap(True)
+            note.setStyleSheet("color:#777; font-size:8pt;")
+            outer.addWidget(note)
+
+        forms: dict[tuple[str, ...], QFormLayout] = {}
+
+        def form_for(section_titles: tuple[str, ...]) -> QFormLayout:
+            existing = forms.get(section_titles)
+            if existing is not None:
+                return existing
+            if section_titles:
+                group = QGroupBox(" / ".join(section_titles))
+                group_lay = QVBoxLayout(group)
+                group_lay.setContentsMargins(8, 8, 8, 8)
+                form = QFormLayout()
+                form.setContentsMargins(0, 0, 0, 0)
+                form.setSpacing(6)
+                form.setLabelAlignment(Qt.AlignRight)
+                group_lay.addLayout(form)
+                outer.addWidget(group)
+            else:
+                holder = QWidget()
+                form = QFormLayout(holder)
+                form.setContentsMargins(0, 0, 0, 0)
+                form.setSpacing(6)
+                form.setLabelAlignment(Qt.AlignRight)
+                outer.addWidget(holder)
+            forms[section_titles] = form
+            return form
+
+        for spec in self._specs:
+            present = _structured_module.path_exists(self._original, spec.path)
+            current = (
+                _structured_module.path_value(self._original, spec.path)
+                if present else copy.deepcopy(spec.default)
+            )
+            field_def = spec.as_field_dict()
+            fw = FieldWidget(field_def, current)
+            label = spec.label
+            if spec.required:
+                label = f"<b>{label}</b> *"
+            row_label = QLabel(label)
+            row_label.setTextFormat(Qt.RichText)
+            row_label.setToolTip(spec.tooltip)
+            form_for(spec.section_titles).addRow(row_label, fw)
+            self._field_widgets[spec.path] = fw
+
+        outer.addStretch()
+
+    def result_data(self):
+        """Return edited data while preserving unknown properties verbatim."""
+        if not self.is_touched():
+            return copy.deepcopy(self._original)
+        result = copy.deepcopy(self._original) if isinstance(self._original, dict) else {}
+        for spec in self._specs:
+            fw = self._field_widgets[spec.path]
+            if not (_structured_module.path_exists(self._original, spec.path) or fw.is_touched()):
+                # Display defaults are informative. Like the ordinary form,
+                # merely opening the editor must not materialize absent keys.
+                continue
+            _structured_module.set_path(result, spec.path, fw.get_value())
+        return result
+
+    def validation_errors(self) -> list[str]:
+        return field_errors(self._field_widgets)
+
+    def is_touched(self) -> bool:
+        return any(widget.is_touched() for widget in self._field_widgets.values())
+
+
+# =============================================================================
+# PropertyEditor – right panel
+# =============================================================================
 class PropertyEditor(QWidget):
     sig_apply = pyqtSignal(str, str, dict)   # (category, name, new_device_dict)
     sig_rename = pyqtSignal(str, str, str)    # (category, old_name, new_name)
@@ -2900,6 +2739,8 @@ class PropertyEditor(QWidget):
         self._field_widgets: dict[tuple, FieldWidget] = {}   # (section, key) → widget
         self._enabled = True
         self._block_enabled = False
+        self._structured_widgets = {}
+        self._structured_specs = ()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 8, 8, 8)
@@ -3208,6 +3049,8 @@ class PropertyEditor(QWidget):
         self._identity_panel = None
         self._tabs.clear()
         self._field_widgets.clear()
+        self._structured_widgets.clear()
+        self._structured_specs = ()
         # What the file had, so Apply can leave alone what it did not have:
         # presence of an optional key changes a manager's behaviour, and an
         # aliased key is written back under the spelling it was found in.
@@ -3221,7 +3064,36 @@ class PropertyEditor(QWidget):
         else:
             mgr = raw_mgr or self._device.get("managerName", "")
         schema = _with_role_fields(_schema_for_manager(mgr), self._cat, self._name, self._device, self._setup)
+        if self._cat == "slms" and _slm_authoring_module is not None:
+            schema = _slm_authoring_module.prepare_editor_schema(schema, self._device)
         props = self._device.get("managerProperties") or {}
+
+        # External integrations may own nested top-level setup objects. The
+        # ordinary device schema stays flat; these objects are rendered by the
+        # generic structured editor and therefore must not also appear as JSON
+        # blobs in the Device/Other tabs.
+        if self._cat == "slms" and _slm_authoring_module is not None:
+            self._structured_specs = _slm_authoring_module.structured_top_level_objects()
+        structured_keys = {spec.key for spec in self._structured_specs}
+        if structured_keys:
+            schema = copy.deepcopy(schema)
+            schema["top"] = [f for f in schema.get("top", []) if f.get("key") not in structured_keys]
+            schema["structured_top_keys"] = structured_keys
+
+        def _add_structured_tab(spec):
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            editor = StructuredObjectEditor(spec.schema, self._device.get(spec.key, {}))
+            scroll.setWidget(editor)
+            self._structured_widgets[spec.key] = editor
+            self._tabs.addTab(scroll, spec.title)
+
+        # Definition is the first thing an SLM operator should see. Startup is
+        # added after host-owned hardware settings below.
+        for spec in self._structured_specs:
+            if spec.key == "definition":
+                _add_structured_tab(spec)
 
         # Collect fields grouped by grp
         groups: dict[str, list] = {}
@@ -3289,7 +3161,6 @@ class PropertyEditor(QWidget):
                     current = _field_default(f)
                 else:
                     self._present_keys.add((section, f["key"]))
-                f = self._micromanager_field(mgr, section, f, props)
                 self._field_defs[(section, f["key"])] = f
                 self._alias_spelling[(section, f["key"])] = spelling
 
@@ -3309,7 +3180,9 @@ class PropertyEditor(QWidget):
             scroll.setWidget(inner)
             self._tabs.addTab(scroll, grp)
 
-        self._wire_micromanager_pickers(mgr, props)
+        for spec in self._structured_specs:
+            if spec.key != "definition":
+                _add_structured_tab(spec)
 
         # Unknown managerProperties not covered by schema (shown in "Properties" tab)
         unknown_props, unknown_top = self._collect_unknown(schema)
@@ -3337,43 +3210,6 @@ class PropertyEditor(QWidget):
             _make_raw_tab(unknown_props, "raw_prop", "Properties")
         if unknown_top:
             _make_raw_tab(unknown_top, "raw", "Other")
-
-    def _micromanager_field(self, mgr: str, section: str, field: dict, props: dict) -> dict:
-        """The field definition of a Micro-Manager bridge device's hub and label.
-
-        Both become editable drop-downs (``ref`` fields): the hub offers the
-        ``micromanager.core`` entries of ``rs232devices``, the label the device
-        labels of that hub's ``.cfg``. Free text stays possible in both, so a
-        value the lists do not know -- or a file that cannot be read -- never
-        stands in the way.
-        """
-        if not _is_micromanager_bridge_device(mgr) or section != "props":
-            return field
-        if field["key"] == MM_HUB_KEY:
-            return {**field, "type": "ref", "opts": [], "choices": _micromanager_hubs(self._setup),
-                    "placeholder": "" if _micromanager_hubs(self._setup)
-                    else f"no {MM_HUB_MANAGER} entry in rs232devices"}
-        if field["key"] == MM_LABEL_KEY:
-            labels, note = _micromanager_label_choices(
-                self._setup, str(props.get(MM_HUB_KEY) or ""), mgr, props)
-            return {**field, "type": "ref", "opts": [], "choices": labels, "placeholder": note,
-                    "tip": " ".join(t for t in (field.get("tip", ""), note) if t)}
-        return field
-
-    def _wire_micromanager_pickers(self, mgr: str, props: dict):
-        """Refill the label choices when the operator picks another hub."""
-        hub_fw = self._field_widgets.get(("props", MM_HUB_KEY))
-        label_fw = self._field_widgets.get(("props", MM_LABEL_KEY))
-        if not (_is_micromanager_bridge_device(mgr) and isinstance(hub_fw, FieldWidget)
-                and isinstance(label_fw, FieldWidget) and hub_fw._def.get("type") == "ref"
-                and label_fw._def.get("type") == "ref"):
-            return
-
-        def refill(hub_text: str):
-            labels, note = _micromanager_label_choices(self._setup, hub_text, mgr, props)
-            label_fw.set_choices(labels, placeholder=note, tip=note)
-
-        hub_fw._w.currentTextChanged.connect(refill)
 
     def _add_detected_identity_row(self, form):
         panel = QWidget()
@@ -3460,6 +3296,8 @@ class PropertyEditor(QWidget):
     def _collect_unknown(self, schema: dict):
         """Return (unknown_props dict, unknown_top dict) — fields not covered by schema."""
         known_top = {f["key"] for f in schema.get("top", [])}
+        known_top |= set(schema.get("structured_top_keys", ()))
+        known_top |= set(schema.get("hidden_top_keys", ()))
         known_top |= {"managerName", "managerProperties"}
         unknown_top = {k: v for k, v in self._device.items() if k not in known_top}
 
@@ -3467,6 +3305,7 @@ class PropertyEditor(QWidget):
         for f in schema.get("props", []):
             known_props |= set(f.get("aliases") or [])
         known_props |= set(schema.get("nested", {}).keys())
+        known_props |= set(schema.get("hidden_prop_keys", ()))
         props = self._device.get("managerProperties") or {}
         # Expose scalar/list props; leave nested dicts collapsed in JSON
         unknown_props = {
@@ -3495,6 +3334,11 @@ class PropertyEditor(QWidget):
         else:
             mgr = raw_mgr or self._device.get("managerName", "")
         problems = field_errors(self._field_widgets)
+        for spec in self._structured_specs:
+            editor = self._structured_widgets.get(spec.key)
+            if editor is not None:
+                problems.extend(f"{spec.title}: {error}"
+                                for error in editor.validation_errors())
         if problems:
             # Nothing is applied: the device keeps what it had until the
             # text is valid JSON of the expected kind.
@@ -3503,7 +3347,13 @@ class PropertyEditor(QWidget):
             self._val_lbl.setVisible(True)
             return
         self._val_lbl.setStyleSheet("color:#C06000; font-size:8pt;")
-        schema = _schema_for_manager(mgr)
+        schema = _with_role_fields(_schema_for_manager(mgr), self._cat, self._name, self._device, self._setup) if self._cat == "slms" else _schema_for_manager(mgr)
+        if self._cat == "slms" and _slm_authoring_module is not None:
+            schema = _slm_authoring_module.prepare_editor_schema(schema, self._device)
+        structured_keys = {spec.key for spec in self._structured_specs}
+        if structured_keys:
+            schema = copy.deepcopy(schema)
+            schema["top"] = [f for f in schema.get("top", []) if f.get("key") not in structured_keys]
         new_device: dict = {"managerName": mgr, "managerProperties": {}}
         props = new_device["managerProperties"]
 
@@ -3618,6 +3468,15 @@ class PropertyEditor(QWidget):
                 # with only what its own schema requires, which here is nothing.
                 props[nest_key] = {}
 
+        # Read nested top-level objects after the ordinary flat form. Missing
+        # untouched objects stay absent; present objects preserve unknown keys.
+        for spec in self._structured_specs:
+            editor = self._structured_widgets.get(spec.key)
+            if editor is None:
+                continue
+            if spec.key in self._device or editor.is_touched():
+                new_device[spec.key] = editor.result_data()
+
         # A device the file wrote without a managerProperties key, and into
         # which nothing was written now, stays without one.
         if not props and "managerProperties" not in self._device:
@@ -3650,6 +3509,8 @@ class PropertyEditor(QWidget):
                         warnings.append(f"⚠  Required: {f['label']} ({nest_key})")
         for label, text in not_numbers:
             warnings.append(f"⚠  {label}: {text!r} is not a number; saved as typed")
+        if self._cat == "slms" and not self._structured_specs:
+            warnings.append("SLMCore unavailable: SLM definition/startup are not validated. Install slmcore-microscopy[qt]==0.2.0.")
         self._val_lbl.setText("\n".join(warnings))
 
         # Phase 2: Merge preserving unknown fields (including nested dicts)
@@ -3657,7 +3518,7 @@ class PropertyEditor(QWidget):
             from imswitch.imcontrol.model.configeditor.defaults import merge_preserving_unknown
             
             # Build known keys sets from schema
-            schema_top_keys = {f["key"] for f in schema.get("top", [])}
+            schema_top_keys = {f["key"] for f in schema.get("top", [])} | structured_keys
             schema_prop_keys = {f["key"] for f in schema.get("props", [])}
             schema_prop_keys |= set(schema.get("nested", {}).keys())
             schema_nested_prop_keys = {
@@ -3680,6 +3541,13 @@ class PropertyEditor(QWidget):
         except ImportError:
             # Phase 2 module unavailable - continue without merge (legacy behavior)
             pass
+
+        if self._cat == "slms" and _slm_authoring_module is not None:
+            errors = _slm_authoring_module.validate_device(self._name, new_device)
+            if errors:
+                validation_lines = [f"⚠  {message}" for message in errors]
+                self._val_lbl.setText("\n".join([*warnings, *validation_lines]))
+                return
 
         self.sig_apply.emit(self._cat, self._name, new_device)
 
@@ -5567,7 +5435,6 @@ class LeftPanel(QWidget):
     sig_config_set_active = pyqtSignal(str)
     # (category, device_or_mgr_name): str mgr_name for builtin, dict for user
     sig_tmpl_add  = pyqtSignal(str, object)
-    sig_import_micromanager = pyqtSignal()
     sig_folder_reloaded = pyqtSignal(str, int)
 
     def __init__(self, parent=None):
@@ -5695,12 +5562,6 @@ class LeftPanel(QWidget):
         show_tmpl_btn.clicked.connect(self._show_templates)
         lay.addWidget(show_tmpl_btn)
         self._show_tmpl_btn = show_tmpl_btn
-
-        self._import_mm_btn = QPushButton("Import Micro-Manager…")
-        self._import_mm_btn.setToolTip(_import_micromanager_tooltip())
-        self._import_mm_btn.setEnabled(_micromanager_plugin_available())
-        self._import_mm_btn.clicked.connect(self.sig_import_micromanager.emit)
-        lay.addWidget(self._import_mm_btn)
         self._update_config_action_state()
 
         # ── Templates (hidden until explicitly requested) ──
@@ -6412,11 +6273,6 @@ class MainWindow(QMainWindow):
             "Paste Device", lambda: self._paste_device(),
             "Paste the copied device into the active config pane"
         )
-        self._import_mm_action = _btn(
-            "Import Micro-Manager…", self._import_micromanager,
-            _import_micromanager_tooltip(),
-        )
-        self._import_mm_action.setEnabled(_micromanager_plugin_available())
         tb.addSeparator()
         self._compare_action = _btn(
             "Compare", self._toggle_compare_mode,
@@ -6533,7 +6389,6 @@ class MainWindow(QMainWindow):
         self._left.sig_config_delete.connect(self._delete_config_file)
         self._left.sig_config_set_active.connect(self._set_path_as_active_config)
         self._left.sig_tmpl_add.connect(self._add_from_template)
-        self._left.sig_import_micromanager.connect(self._import_micromanager)
         self._left.sig_folder_reloaded.connect(self._on_folder_reloaded)
         splitter.addWidget(self._left)
 
@@ -7692,85 +7547,18 @@ class MainWindow(QMainWindow):
         if cat not in data or not isinstance(data.get(cat), dict):
             data[cat] = {}
         active = _device_section(data, cat, enabled=True, create=True)
-        name = _unique_device_name(data, cat, name)
+        disabled = _device_section(data, cat, enabled=False)
+        if name in active or name in disabled:
+            base = name
+            i = 1
+            while f"{base}_{i}" in active or f"{base}_{i}" in disabled:
+                i += 1
+            name = f"{base}_{i}"
         active[name] = device
         self._invalidate_runtime_device(pane, cat, name)
         self._mark_pane_modified(pane)
         self._refresh_pane(pane)
         self._pane_canvas(pane)._on_card_clicked(cat, name)
-
-    def _import_micromanager(self):
-        """Merge the devices of a Micro-Manager ``.cfg`` into the active pane."""
-        if not _micromanager_plugin_available():
-            QMessageBox.information(self, "Import Micro-Manager", _import_micromanager_tooltip())
-            return
-        pane = self._active_pane if self._compare_mode else "primary"
-        if pane == "compare" and not self._compare_path:
-            QMessageBox.information(
-                self, "Import Micro-Manager", "Select a comparison config first."
-            )
-            return
-        cfg_path, _filter = QFileDialog.getOpenFileName(
-            self, "Import Micro-Manager configuration", "",
-            "Micro-Manager configuration (*.cfg);;All files (*)",
-        )
-        if not cfg_path:
-            return
-        try:
-            converted, report, classified, note = _convert_micromanager_cfg(cfg_path)
-        except ImportError as exc:
-            QMessageBox.warning(
-                self, "Import Micro-Manager",
-                f"The converter needs Micro-Manager's Python package pymmcore-plus: {exc}",
-            )
-            return
-        except (OSError, ValueError) as exc:
-            QMessageBox.warning(
-                self, "Import Micro-Manager", f"{cfg_path} was not imported:\n{exc}"
-            )
-            return
-        data = self._pane_data(pane)
-        renames = _merge_micromanager_setup(data, converted)
-        self._mark_pane_modified(pane)
-        self._refresh_pane(pane)
-        self._activate_pane(pane)
-        self._set_editor_source(pane)
-        self._editor.load_config_extras(data)
-        self._validate_pane(pane)
-
-        lines = []
-        if not classified:
-            lines += [
-                "Device types could not be read on this machine, so only the hub was imported "
-                f"({note}).",
-                "Install the Micro-Manager device adapters (or set MICROMANAGER_PATH) and import "
-                "again to get the devices.",
-                "",
-            ]
-        lines += report
-        if renames:
-            lines += ["", "Names already in use (suffixed)"] + [f"  {line}" for line in renames]
-        self._show_conversion_report("Micro-Manager import", "\n".join(lines))
-        self._status.setText(
-            f"Imported {Path(cfg_path).name} into {self._pane_name(pane)}"
-        )
-
-    def _show_conversion_report(self, title: str, text: str):
-        """Show a report in a scrollable, read-only dialog."""
-        dlg = QDialog(self)
-        dlg.setWindowTitle(title)
-        dlg.resize(760, 520)
-        lay = QVBoxLayout(dlg)
-        view = QTextEdit()
-        view.setReadOnly(True)
-        view.setLineWrapMode(QTextEdit.NoWrap)
-        view.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
-        view.setPlainText(text)
-        lay.addWidget(view)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok)
-        buttons.accepted.connect(dlg.accept)
-        lay.addWidget(buttons)
-        dlg.exec_()
 
     def _on_save_template(
         self, cat: str, name: str, pane: str = "primary"
@@ -8582,10 +8370,11 @@ def _apply_ui_scale(scale):
 def main():
     _apply_ui_scale(_take_scale_argument(sys.argv))
     app = QApplication(sys.argv)
-    app.setApplicationName("ImSwitch Config Studio")
+    from imswitch.imcommon.model.launchmodes import CONFIG_STUDIO
+    app.setApplicationName(CONFIG_STUDIO.windowTitle)
     from imswitch.imcommon.view.guitools.stylesheet import (
         applyApplicationIdentity, configEditorIcon)
-    applyApplicationIdentity('ImSwitch2.ConfigStudio')
+    applyApplicationIdentity(CONFIG_STUDIO.appUserModelId)
     app.setWindowIcon(configEditorIcon())
     app.setStyle("Fusion")
 

@@ -167,6 +167,11 @@ class LaserCalibrationMixin:
             appliedOn = False
         # Either view of "on" refuses: the panel's toggle, or the state the
         # controller last applied (what getLaserActive reports).
+        if (laserName in self.__dict__.get('_laserEnableUnverified', ())
+                or laserName in self.__dict__.get('_laserStateUnknown', ())
+                or laserName in self.__dict__.get('_failedLasers', {})):
+            raise CalibrationSwapRefused(f'{laserName}: emission or device state is unverified; '
+                                         'confirm that the laser is OFF before changing calibration')
         if self._widget.isLaserActive(laserName) or appliedOn:
             raise CalibrationSwapRefused(
                 f'{laserName} is on. Switch it off first: a new calibration changes the '

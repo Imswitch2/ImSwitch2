@@ -11,7 +11,6 @@ import weakref
 
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.analysis.preview_plane import (
     can_preview,
     displayed_plane,
@@ -27,6 +26,7 @@ from imswitch.improcess.view.preview_controls import (
     PreviewControls,
 )
 from imswitch.improcess.view.processor_preview import PREVIEW_LAYER_NAME_FORMAT, PreviewLayer
+from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.view.ResultInputList import ResultInputListWidget
 from imswitch.improcess.view.runstate import RunState
 

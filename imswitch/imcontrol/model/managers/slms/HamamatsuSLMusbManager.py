@@ -6,7 +6,7 @@ from ctypes import c_int32, c_uint8, c_char_p, create_string_buffer
 from imswitch.imcommon.framework import SignalInterface
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import (
-    DeviceFailureKind, DeviceManagerStatusMixin, DeviceNotConnectedError,
+    DeviceFailureKind, DeviceManagerStatusMixin, DeviceNotConnectedError, DeviceRuntimeMode,
 )
 
 
@@ -30,15 +30,17 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
     def __init__(self,slmInfo,slmName,*args,**kwargs):
         super().__init__(*args, **kwargs)
         self.__logger = initLogger(self)
-        self.serial_number = slmInfo.serial_number
-        if self.serial_number is None:
+        self.serial_number = ((getattr(slmInfo, "definition", None) or {}).get("identity", {})
+                              .get("serial_number", slmInfo.serial_number))
+        if self.serial_number is None and not (slmInfo.managerProperties or {}).get("mockermode", False):
             raise ValueError(f"SLM serial number not provided for {slmName}, needed for USB connection!")
         
         self.slmName = slmName
         self.slmInfo = slmInfo
-        self.width = slmInfo.width
-        self.height = slmInfo.height
-        self.pixel_size = slmInfo.pixelSize
+        geometry = (getattr(slmInfo, "definition", None) or {}).get("geometry", {})
+        self.width = int(geometry.get("width", slmInfo.width))
+        self.height = int(geometry.get("height", slmInfo.height))
+        self.pixel_size = float(geometry.get("pixel_size_um", slmInfo.pixelSize))
 
         self.mockermode = False
         self._useMockOnFailure = False
@@ -49,6 +51,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
                 useMock = useMock.strip().lower() in ("1", "true", "yes", "on")
             self._useMockOnFailure = bool(useMock)
         
+        self._configured_mock = self.mockermode
+
         # Initialize connection state variables
         self.bID = None
         self.num_devices = 0
@@ -99,7 +103,11 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
 
         dll_path = os.path.join(baseDir, dll_name)
         self.dll = ctypes.CDLL(dll_path)
-        self.define_dll_prototypes()
+        try:
+            self.define_dll_prototypes()
+        except Exception:
+            self.dll = None
+            raise
 
     def finalize(self):
         """Finalize the manager by closing any open connections."""
@@ -112,6 +120,8 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
         """
         if self.mockermode:
             return True, "Mocker mode - no actual device connection."
+        if self.connected:
+            return True, self.serial_number
         
         if self.dll is None:
             try:
@@ -125,10 +135,17 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
                 summary="Hamamatsu SLM DLL not available",
                 failure_kind=DeviceFailureKind.MISSING_DEPENDENCY,
             )
-            return False, None
+            return self._fallback_connection("Hamamatsu SLM DLL not available")
         max_devices = 8
         self.bIDList = (c_uint8 * max_devices)()
-        self.num_devices = self.dll.Open_Dev(self.bIDList, max_devices)
+        try:
+            self.num_devices = self.dll.Open_Dev(self.bIDList, max_devices)
+        except Exception as error:
+            self._setConnectionError(error, summary="USB SLM enumeration failed")
+            return self._fallback_connection(str(error))
+        if self.num_devices > max_devices:
+            self._setConnectionError("USB SLM enumeration exceeded buffer size")
+            return self._fallback_connection("USB SLM enumeration exceeded buffer size")
 
         if self.num_devices <= 0:
             self.__logger.warning("No SLM devices detected via USB.")
@@ -137,7 +154,7 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
                 "No Hamamatsu SLM devices detected via USB",
                 summary="No USB SLM detected",
             )
-            return False, None
+            return self._fallback_connection("No USB SLM detected")
 
         self.__logger.debug(f"{self.slmName} connection: detected {self.num_devices} SLM device(s)."
                            f"Searching for serial: {self.serial_number}")
@@ -177,8 +194,29 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
                 f"No connected SLM matched serial {self.serial_number}",
                 summary="Configured USB SLM not found",
             )
-            return False, None
+            return self._fallback_connection("Configured USB SLM not found")
 
+    def _fallback_connection(self, detail):
+        if self._useMockOnFailure:
+            self.mockermode = True
+            self._setConnectionError(detail, summary=f"{detail}; mock fallback active",
+                                     failure_kind=self.connectionFailureKind, mock_active=True)
+            return True, detail
+        return False, None
+
+    def reconnect_to_device(self):
+        """Retry real hardware after a fallback, never override explicit mock."""
+        if self._configured_mock:
+            return False, "Explicit mock mode is configured"
+        if self.connected:
+            ok, detail = self.close_device()
+            if not ok:
+                return False, detail
+        self.mockermode = False
+        self._deviceRuntimeMode = DeviceRuntimeMode.REAL
+        self._setDisconnected("Retrying USB SLM connection")
+        _, detail = self.connect_to_device()
+        return self.connected, detail
 
     def upload_pattern(self, pattern, slot_no=0):
         """ Upload pattern to SLM """
@@ -211,10 +249,11 @@ class HamamatsuSLMusbManager(DeviceManagerStatusMixin, SignalInterface):
 
         if success:
             self.__logger.debug(f"Array uploaded successfully to slot_no {slot_no}")
-            self.dll.Change_DispSlot(self.bID, slot_no)
+            if not self.dll.Change_DispSlot(self.bID, slot_no):
+                raise RuntimeError(f"{self.slmName}: Change_DispSlot failed")
             self.currently_displayed = pattern
         else:
-            self.__logger.error("Failed to upload array")
+            raise RuntimeError(f"{self.slmName}: Write_FMemArray failed")
 
     def close_device(self):
         """Close USB connection with SLM """

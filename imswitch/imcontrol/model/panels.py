@@ -53,6 +53,10 @@ from imswitch.imcommon.model.dock_placement import (
 )
 
 
+class PanelDependencyError(ImportError):
+    """An optional panel cannot load a dependency; message includes user guidance."""
+
+
 class PanelKind(str, Enum):
     CORE = 'core'
     LOADABLE = 'loadable'
@@ -206,21 +210,20 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     # -- Advanced -------------------------------------------------------------
     _spec('Watcher', 'File Watcher', 'Advanced', _L,
           stack='acquisition', tabRank=6),
-    # Repeats an acquisition from the panels that exist (feat/timelapse:
-    # loadable as it is; its timelapse section only holds defaults).
+    # Repeats an acquisition from the panels that exist: loadable as it is
+    # (its timelapse section only holds defaults).
     _spec('Timelapse', 'Timelapse', 'Advanced', _L,
-          stack='acquisition', tabRank=2),
+          stack='acquisition', tabRank=5),
     # Runs scans and drives stages from a pipeline file.
     _spec('SmartPipeline', 'Smart Pipeline', 'Advanced', _S, _UNCHECKED,
           stack='acquisition', tabRank=3),
-    # Runs a script file through the Scripting module (feat/timelapse: loadable
-    # as it is).
+    # Runs a script file through the Scripting module: loadable as it is.
     _spec('ScriptRunner', 'Script Runner', 'Advanced', _L,
-          stack='acquisition', tabRank=5),
+          stack='tools'),
     _spec('Tiling', 'Tiling', 'Advanced', _F,
           section='tiling', silentWithoutSection=True,
           stack='acquisition', tabRank=4),
-    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE,
+    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE, section='slms',
           stack='light'),
     _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED',
           stack='tools', tabRank=0),

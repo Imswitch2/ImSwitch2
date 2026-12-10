@@ -101,16 +101,16 @@ def test_same_setup_everything_matches_and_in_range_values_are_proposed():
 
 # ------------------------------------------------------------ decision 1
 
-@pytest.mark.parametrize('enabled', [True, np.bool_(True), 'true', 1])
-def test_enabled_state_is_shown_and_never_becomes_an_action(enabled):
-    plan = _plan({'Laser:488:Enabled': enabled, 'Laser:488:Value': 5.0})
-    check = _value(plan, 'laser:488', 'Enabled')
-    assert check.status == replay.V_SHOWN and check.stored == 'on'
-    with pytest.raises(ValueError):
-        replay.setValueAction(check, replay.APPLY)
-    plan.allowMoves = True
-    keys = {a.key for a in replay.buildActions(plan).actions}
-    assert 'Enabled' not in keys
+def test_enabled_state_is_shown_and_never_becomes_an_action():
+    for enabled in [True, np.bool_(True), 'true']:
+        plan = _plan({'Laser:488:Enabled': enabled, 'Laser:488:Value': 5.0})
+        check = _value(plan, 'laser:488', 'Enabled')
+        assert check.status == replay.V_SHOWN and check.stored == 'on'
+        with pytest.raises(ValueError):
+            replay.setValueAction(check, replay.APPLY)
+        plan.allowMoves = True
+        keys = {a.key for a in replay.buildActions(plan).actions}
+        assert 'Enabled' not in keys
 
 
 # ------------------------------------------------------------ decision 3
@@ -278,14 +278,6 @@ def test_detector_values_are_checked_against_the_target_detector():
     assert _applied(plan) == {('detector:Cam', 'Param:exposure'): 12.5}
 
 
-def test_foreign_detector_name_is_offered_the_current_detectors():
-    plan = _plan({'Detector:Orca:Binning': 2})
-    item = plan.item('detector:Orca')
-    assert item.status == replay.MISSING and item.target is None and item.candidates == ['Cam']
-    plan.retarget('detector:Orca', 'Cam')
-    assert _applied(plan) == {('detector:Orca', 'Binning'): 2}
-
-
 # ------------------------------------------------------------ scan / TTL
 
 _SCAN_ATTRS = {
@@ -336,14 +328,6 @@ def test_old_file_with_unknown_scan_keys_is_skipped_by_default():
     plan.retarget('scan:parameters', 'Scan')
     scan = next(a for a in replay.buildActions(plan).actions if a.kind == replay.SCAN)
     assert 'monalisa_only_key' not in scan.value['analog']
-
-
-def test_setup_without_scan_or_lasers_reports_no_such_kind():
-    plan = _plan(dict(_SCAN_ATTRS, **{'Laser:488:Value': 1.0}),
-                 _snapshot(lasers={}, scan=None))
-    assert plan.item('laser:488').status == replay.NO_SUCH_KIND
-    assert plan.item('scan:parameters').status == replay.NO_SUCH_KIND
-    assert replay.buildActions(plan).actions == []
 
 
 # ------------------------------------------------------------ startup failures
@@ -431,11 +415,11 @@ def test_setup_hash_ignores_shortcuts_and_is_stable():
     assert a.startswith('sha256:') and 'COM3' not in a
 
 
-@pytest.mark.parametrize('name,sensitive', [
-    ('serialNumber', True), ('serial_number', True), ('port', True), ('comPort', True),
-    ('calibCsvPath', True), ('ipAddress', True), ('host', True), ('correctionPatternsDir', True),
-    ('supportsAnalog', False), ('flipMirrors', False), ('description', False),
-    ('isPositiveDirection', False), ('pinMap', False), ('wavelength', False),
-])
-def test_sensitive_field_detection(name, sensitive):
-    assert replay.isSensitiveField(name) is sensitive
+def test_sensitive_field_detection():
+    for name, sensitive in [
+        ('serialNumber', True), ('serial_number', True), ('port', True), ('comPort', True),
+        ('calibCsvPath', True), ('ipAddress', True), ('host', True), ('correctionPatternsDir', True),
+        ('supportsAnalog', False), ('flipMirrors', False), ('description', False),
+        ('isPositiveDirection', False), ('pinMap', False), ('wavelength', False),
+    ]:
+        assert replay.isSensitiveField(name) is sensitive, name

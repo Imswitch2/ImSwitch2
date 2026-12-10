@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.improcess.view.icons import improcessIcon, namedIcon
+from imswitch.improcess.view.icons import improcessIcon
 from imswitch.imcommon.view.guitools.naparitools import NapariROISetOverlay
 from imswitch.imcommon.view.guitools.viewer_tools import (
     WINDOW_MODE_UNSUPPORTED_TOOLTIP,
@@ -310,49 +309,49 @@ class ROIManagerWidget(QtWidgets.QWidget):
         # narrow panel. Menu entries keep their old ``...Button`` attribute
         # names (now QActions) so callers that enable or query them still do.
         self.drawButton = iconToolButton(
-            instrumentIcon('brush'), text="Draw",
+            improcessIcon("roi-draw", self), text="Draw",
             toolTip="Draw: take the viewer's drawing tool and draw the chosen "
                     "shape",
         )
         self.captureButton = iconToolButton(
-            instrumentIcon('roi'), text="Add Shape",
+            improcessIcon("roi-add", self), text="Add Shape",
             toolTip="Add Shape: add every shape drawn on the current layer to "
                     "the list, points included",
         )
         self.updateButton = iconToolButton(
-            instrumentIcon('refresh'), text="Update",
+            improcessIcon("roi-update", self), text="Update",
             toolTip="Update: replace the selected ROI's geometry with the shape "
                     "now drawn, keeping its name and identity",
         )
         self.deleteButton = iconToolButton(
-            instrumentIcon('trash'), text="Delete",
+            improcessIcon("roi-delete", self), text="Delete",
             toolTip="Delete the selected ROIs",
         )
         self.undoButton = iconToolButton(
-            instrumentIcon('undo'), text="Undo", toolTip="Nothing to undo",
+            improcessIcon("undo", self), text="Undo", toolTip="Nothing to undo",
         )
         self.redoButton = iconToolButton(
-            instrumentIcon('redo'), text="Redo", toolTip="Nothing to redo",
+            improcessIcon("redo", self), text="Redo", toolTip="Nothing to redo",
         )
         for button in (self.undoButton, self.redoButton):
             button.setEnabled(False)
         self.measureButton = iconToolButton(
-            improcessIcon("measure-roi", self), text="Measure",
+            improcessIcon("roi-measure", self), text="Measure",
             toolTip="Measure: send the selected ROIs (or every ROI, if none is "
                     "selected) to the Results table",
         )
         self.cancelButton = iconToolButton(
-            instrumentIcon('cancel'), text="Cancel",
+            improcessIcon("cancel", self), text="Cancel",
             toolTip="Stop the running measurement",
         )
         self.cancelButton.setVisible(False)
         self.showAllCheck = iconToolButton(
-            namedIcon("mdi6.eye-outline", owner=self), text="Show All", checkable=True,
+            improcessIcon("roi-show-all", self), text="Show All", checkable=True,
             toolTip="Show All: draw every visible ROI in the viewer",
         )
         self.showAllCheck.setChecked(True)
         self.labelsCheck = iconToolButton(
-            namedIcon("mdi6.tag-text-outline", owner=self), text="Labels", checkable=True,
+            improcessIcon("roi-labels", self), text="Labels", checkable=True,
             toolTip="Labels: write each ROI's name next to it in the viewer",
         )
         self.progressBar = QtWidgets.QProgressBar()
@@ -366,34 +365,31 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.editMenu = self.editButton.menu()
         self.renameButton = self._menuAction(
             self.editMenu, "Rename…", self.rename_selected,
-            "Give the selected ROI a new name", icon=instrumentIcon('edit'),
+            "Give the selected ROI a new name",
         )
         self.propertiesButton = self._menuAction(
             self.editMenu, "Properties…", self.edit_properties,
             "Name, group and style of the selected ROIs",
-            icon=instrumentIcon('settings'),
         )
         self.specifyButton = self._menuAction(
             self.editMenu, "Specify…", self.specify_roi,
-            "Create an ROI at exact coordinates", icon=instrumentIcon('edit'),
+            "Create an ROI at exact coordinates",
         )
         self.duplicateButton = self._menuAction(
             self.editMenu, "Duplicate", self.duplicate_selected,
-            "Add a copy of each selected ROI", icon=instrumentIcon('duplicate'),
+            "Add a copy of each selected ROI",
         )
         self.clearButton = self._menuAction(
             self.editMenu, "Clear", self.clear_rois,
-            "Remove every ROI from this set", icon=instrumentIcon('clear'),
+            "Remove every ROI from this set",
         )
         self.editMenu.addSeparator()
         self.deselectButton = self._menuAction(
             self.editMenu, "Deselect", self.deselect,
             "Clear the selection, so actions apply to every ROI again",
-            icon=instrumentIcon('cancel'),
         )
         self.sortButton = self._menuAction(
             self.editMenu, "Sort", self.sort_rois, "Order the list by name",
-            icon=instrumentIcon('sort'),
         )
         self.editMenu.addSeparator()
         self.associateSlicesCheck = self.editMenu.addAction("Associate with slices")
@@ -405,10 +401,9 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.removeSliceInfoButton = self._menuAction(
             self.editMenu, "Remove Slice Info", self.remove_slice_info,
             "Detach every ROI from the slice it was drawn on",
-            icon=improcessIcon("detach-slice", self),
         )
         self.editMenu.addSeparator()
-        self.moreMenu = self.editMenu.addMenu(instrumentIcon('settings'), "Shape operations")
+        self.moreMenu = self.editMenu.addMenu("Shape operations")
         self.moreMenu.setToolTipsVisible(True)
         self.moreMenu.menuAction().setToolTip(
             "Set and shape operations on the selected ROIs"
@@ -422,37 +417,31 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.measurementsButton = self._menuAction(
             self.measureMenu, "Measurements…", self.edit_measurements,
             "Choose which measurements are taken (ImageJ's Set Measurements)",
-            icon=instrumentIcon('measure'),
         )
         self.refreshButton = self._menuAction(
             self.measureMenu, "Refresh Stats", self.refresh_stats,
-            "Measure every ROI in the table again", icon=instrumentIcon('refresh'),
+            "Measure every ROI in the table again",
         )
         self.measureMenu.addSeparator()
         self.multiMeasureButton = self._menuAction(
             self.measureMenu, "Multi Measure", self.multi_measure,
             "Measure every ROI on every slice of a stack axis",
-            icon=improcessIcon("measure-stack", self),
         )
         self.multiPlotButton = self._menuAction(
             self.measureMenu, "Multi Plot", self.multi_plot,
             "Plot the last Multi Measure: one curve per ROI along the stack axis",
-            icon=improcessIcon("overlay-curves", self),
         )
         self.multiPlotButton.setEnabled(False)
         self.acrossResultsButton = self._menuAction(
             self.measureMenu, "Across Results", self.measure_across_results,
             "Measure this ROI set on every loaded result whose pixel grid "
             "matches. Needs two or more loaded results.",
-            icon=improcessIcon("measure-results", self),
         )
         self.acrossResultsButton.setEnabled(False)
 
         self.fileButton = menuToolButton(
             "File", "Save, open, import and export ROIs and the table",
         )
-        self.fileButton.setIcon(instrumentIcon('document'))
-        self.fileButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.fileMenu = self.fileButton.menu()
         self._buildFileMenu()
 
@@ -468,8 +457,6 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.setsButton = menuToolButton(
             "Sets", "Create, copy, rename, merge and compare ROI sets",
         )
-        self.setsButton.setIcon(instrumentIcon('stack'))
-        self.setsButton.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
         self.setsMenu = self.setsButton.menu()
         self._buildSetsMenu()
 
@@ -1819,15 +1806,13 @@ class ROIManagerWidget(QtWidgets.QWidget):
         self.exportCsvButton = self._menuAction(
             self.fileMenu, "Export CSV…", self.export_csv,
             "Save the ROI and statistics table as a CSV file",
-            icon=instrumentIcon('export'),
         )
         self.exportJsonButton = self._menuAction(
             self.fileMenu, "Export JSON…", self.export_json,
             "Save the ROIs and their statistics as a JSON file",
-            icon=instrumentIcon('export'),
         )
 
-    def _menuAction(self, menu, text, slot, toolTip, *, icon=None) -> QtWidgets.QAction:
+    def _menuAction(self, menu, text, slot, toolTip) -> QtWidgets.QAction:
         """Add ``text`` to ``menu``, calling ``slot()`` with no arguments.
 
         Not ``triggered.connect(slot)``: ``triggered`` carries a ``checked``
@@ -1836,8 +1821,6 @@ class ROIManagerWidget(QtWidgets.QWidget):
         """
         action = menu.addAction(text)
         action.setToolTip(toolTip)
-        if icon is not None:
-            action.setIcon(icon)
         action.triggered.connect(lambda _checked=False: slot())
         return action
 

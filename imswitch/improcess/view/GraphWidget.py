@@ -6,8 +6,6 @@ import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
-from imswitch.imcommon.view.brand import instrumentIcon
-from imswitch.improcess.view.icons import improcessIcon
 from imswitch.improcess.model import PlotPayload, PlotSeries
 from imswitch.improcess.model.plotting import (
     build_graph_delta_x_record,
@@ -48,7 +46,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.plotSelector.currentIndexChanged.connect(self._plotSelected)
 
         self.overlayButton = iconButton(
-            improcessIcon('overlay-curves'),
+            "overlay-curves",
             "Overlay",
             "Draw every pushed curve in one plot instead of showing them one "
             "at a time — this is how two profiles get compared",
@@ -57,14 +55,14 @@ class GraphWidget(QtWidgets.QWidget):
         self.overlayButton.toggled.connect(lambda _checked: self._renderCurrent())
 
         self.unpinButton = iconButton(
-            instrumentIcon('clear'),
+            "clear",
             "Clear pushed",
             "Forget the curves pushed into this panel",
         )
         self.unpinButton.clicked.connect(self.clearPinnedPayloads)
 
         self.measureButton = iconButton(
-            improcessIcon('measure-dx'),
+            "measure-dx",
             "Measure Δx",
             "Show two draggable vertical markers and measure their horizontal distance",
             checkable=True,
@@ -72,7 +70,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.measureButton.toggled.connect(self._measurementToggled)
 
         self.pushMeasurementButton = iconButton(
-            improcessIcon('append-table'),
+            "append-table",
             "Push to table",
             "Append this plot's parameters and per-curve summary to the "
             "Results table, plus the Δx measurement when markers are shown",
@@ -88,7 +86,7 @@ class GraphWidget(QtWidgets.QWidget):
         self.logYButton.toggled.connect(self._logYToggled)
 
         self.exportImageButton = iconButton(
-            instrumentIcon('export'),
+            "export",
             "Export image…",
             "Save the plot as it is shown as a PNG picture or an SVG vector drawing",
         )

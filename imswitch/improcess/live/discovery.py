@@ -32,7 +32,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from imswitch.improcess.model.acquisition_folders import walk_sources
+from imswitch.improcess.model.session_watch_snapshot import (
+    _SESSION_ACQUISITION_AUX_SUFFIX, capture_session_watch_snapshot,
+    detail_signature, signature_from_stat,
+)
 
 from qtpy import QtCore
 
@@ -55,14 +58,6 @@ _DIR_STORE_SUFFIX = (
 # Session monitors finalized TIFFs as finite raw sources. The older Live
 # stream discovery must not treat them as streamable datasets.
 _SESSION_TIFF_SUFFIX = (".tif", ".tiff")
-# These are *notifications only*. They are not raw stores and must never be
-# opened as raw data by Session discovery or a live reader.
-_SESSION_ACQUISITION_AUX_SUFFIX = (
-    ".hdf5.partial", ".h5.partial",
-    ".hdf5.lapse-stopped.json", ".h5.lapse-stopped.json",
-    ".zarr.lapse-stopped.json",
-)
-
 
 class DirectoryWatcher(QtCore.QObject):
     """Observe immediate dataset/container entries of one root folder."""
@@ -109,13 +104,14 @@ class DirectoryWatcher(QtCore.QObject):
         self._timer.setInterval(poll_interval_ms)
         self._timer.timeout.connect(self._tick)
 
-    def start(self) -> None:
+    def start(self, *, poll_immediately=True) -> None:
         """Begin polling: one scan now, then every ``poll_interval_ms``.
 
-        Does not clear the seen-set, so only the first start after construction
-        emits pre-existing folders.
+        Does not clear the seen-set. A seeded Session watcher can skip the
+        immediate poll and start its normal timer without another GUI scan.
         """
-        self._tick()
+        if poll_immediately:
+            self._tick()
         self._timer.start()
 
     def stop(self) -> None:
@@ -206,22 +202,8 @@ class DirectoryWatcher(QtCore.QObject):
         new_entries, _changed, _removed = self.scan_updates()
         return new_entries
 
-    @staticmethod
-    def _detail_signature(path: str):
-        try:
-            stat = os.stat(path, follow_symlinks=False)
-        except OSError:
-            return None
-        return (int(stat.st_mtime_ns), int(stat.st_size), bool(os.path.isdir(path)))
-
-    @classmethod
-    def _signature_from_stat(cls, stat, is_dir: bool, detail_paths=()) -> tuple:
-        signature = (int(stat.st_mtime_ns), int(stat.st_size), bool(is_dir))
-        if not detail_paths:
-            return signature
-        return signature + tuple(
-            (path, cls._detail_signature(path)) for path in detail_paths
-        )
+    _detail_signature = staticmethod(detail_signature)
+    _signature_from_stat = staticmethod(signature_from_stat)
 
     @classmethod
     def _signature(cls, entry, detail_paths=()) -> tuple:
@@ -275,34 +257,30 @@ class DirectoryWatcher(QtCore.QObject):
         Fail closed on a directory read error: a partial snapshot is not a
         deletion or a safe new Auto baseline. Retry on the next poll.
         """
-        root = Path(self._root_path).resolve()
-        folders: set[Path] = set()
         known = dict(self._acquisition_manifests)
         if self._known_acquisition_folders is not None:
             known.update(self._known_acquisition_folders())
-        manifests = {}
-        current = {}
         try:
-            for source in walk_sources(root, root, self._session_results_root, folders,
-                                       known=known, strict=True,
-                                       auxiliary_suffixes=_SESSION_ACQUISITION_AUX_SUFFIX):
-                if source.name in {'tiles.json', 'timelapse.json'}:
-                    # Observe the acquisition directory's identity, but only
-                    # the manifest's stat. Tile writes do not trigger probes.
-                    entry = source.parent
-                    manifests[entry] = source
-                    current[str(entry)] = ('manifest', str(source),
-                                           self._detail_signature(str(source)))
-                else:
-                    stat = source.stat(follow_symlinks=False)
-                    current[str(source)] = self._signature_from_stat(
-                        stat, source.is_dir(), self._detail_paths.get(str(source), ()))
+            snapshot = capture_session_watch_snapshot(
+                self._root_path, self._session_results_root, known=known,
+                detail_paths=self._detail_paths,
+            )
         except (OSError, RuntimeError) as exc:
-            self._logger.warning(f"Cannot scan Session {root}: {exc}")
+            self._logger.warning(f"Cannot scan Session {self._root_path}: {exc}")
             return None
-        self._snapshot_folders = folders
-        self._acquisition_manifests = manifests
-        return current
+        self._snapshot_folders = snapshot.folders
+        self._acquisition_manifests = snapshot.manifests
+        return snapshot.entries
+
+    def seed_session_baseline(self, snapshot, *, catalog_folders=None) -> None:
+        """Install the pre-reconciliation observation without emitting arrivals."""
+        if self.running or self._session_results_root is None:
+            raise RuntimeError("A Session baseline requires a stopped Session watcher")
+        self._entry_signatures = dict(snapshot.entries)
+        self._seen_entries = set(snapshot.entries)
+        self._snapshot_folders = set(snapshot.folders)
+        self._published_folders = set(snapshot.folders if catalog_folders is None else catalog_folders)
+        self._acquisition_manifests = dict(snapshot.manifests)
 
     @property
     def observed_entries(self) -> frozenset[str]:

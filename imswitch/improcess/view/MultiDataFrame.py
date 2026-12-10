@@ -22,9 +22,9 @@ class MultiDataFrame(QtWidgets.QFrame):
     sigSaveAllDataClicked = QtCore.Signal()
     sigSetAsCurrentDataClicked = QtCore.Signal()
     sigSelectedItemChanged = QtCore.Signal()
-    sigMemoryRecordingPolicyChanged = QtCore.Signal(str)  # (policy)
     sigProcessIndividualRequested = QtCore.Signal()
     sigProcessConsolidatedRequested = QtCore.Signal()
+    sigMemoryRecordingPolicyChanged = QtCore.Signal(str)  # (policy)
 
     # Methods
     def __init__(self, *args, **kwargs):
@@ -167,18 +167,6 @@ class MultiDataFrame(QtWidgets.QFrame):
 
         return button, action_a, action_b
 
-    def getMemoryRecordingPolicy(self):
-        return str(self.memoryPolicyCombo.currentData() or 'list')
-
-    def setMemoryRecordingPolicy(self, policy):
-        index = self.memoryPolicyCombo.findData(policy)
-        if index < 0:
-            return
-        self.memoryPolicyCombo.blockSignals(True)
-        try:
-            self.memoryPolicyCombo.setCurrentIndex(index)
-        finally:
-            self.memoryPolicyCombo.blockSignals(False)
 
     def setProcessActionsVisible(
         self,
@@ -200,6 +188,19 @@ class MultiDataFrame(QtWidgets.QFrame):
             '' if consolidate == 'enabled'
             else 'The active reconstructor does not support consolidated processing.'
         )
+
+    def getMemoryRecordingPolicy(self):
+        return str(self.memoryPolicyCombo.currentData() or 'list')
+
+    def setMemoryRecordingPolicy(self, policy):
+        index = self.memoryPolicyCombo.findData(policy)
+        if index < 0:
+            return
+        self.memoryPolicyCombo.blockSignals(True)
+        try:
+            self.memoryPolicyCombo.setCurrentIndex(index)
+        finally:
+            self.memoryPolicyCombo.blockSignals(False)
 
     def setRelocalizeEachDataItemVisible(self, visible):
         self.relocalizeEachDataItemCheck.setVisible(bool(visible))

@@ -871,11 +871,14 @@ class ImConMainView(QtWidgets.QMainWindow):
                 # still do, as the rest of the application assumes them.
                 if panels.isFatalAtStartup(widgetKey):
                     raise
-                self.__logger.error(f'Panel {widgetKey} could not be built and is left out: {e}',
+                self.__logger.error(f'Panel {widgetKey} could not be built: {e}',
                                     exc_info=True)
                 self.panelBuildErrors[widgetKey] = f'{type(e).__name__}: {e}'
-                self._forgetAvailableWidget(widgetKey)
-                continue
+                if isinstance(e, panels.PanelDependencyError):
+                    self.showUnavailablePanel(widgetKey, e)
+                else:
+                    self._forgetAvailableWidget(widgetKey)
+                    continue
             self.docks[widgetKey] = titledDock(dockInfo.name, size=(1, 1))
             if widgetKey in self.widgets:
                 self.docks[widgetKey].addWidget(self.widgets[widgetKey])
@@ -911,6 +914,23 @@ class ImConMainView(QtWidgets.QMainWindow):
         )
         self.widgets[widgetKey] = widget
         return widget
+
+    def showUnavailablePanel(self, widgetKey, error):
+        """Keep a failed optional dependency's dock, without a live widget."""
+        widget = self.widgets.pop(widgetKey, None)
+        old = self.panelPlaceholders.pop(widgetKey, None)
+        placeholder = panel_docks.UnavailablePanel(panels.panelSpec(widgetKey), error)
+        self.panelPlaceholders[widgetKey] = placeholder
+        for removed in (widget, old):
+            if removed is not None:
+                removed.hide()
+                removed.setParent(None)
+                if removed is widget:
+                    self._closeGraphicsViews(widget)
+                removed.deleteLater()
+        if widgetKey in self.docks:
+            self.docks[widgetKey].addWidget(placeholder)
+        return placeholder
 
     def addPanel(self, widgetKey):
         """ Build and dock panel ``widgetKey`` while running; returns its
@@ -1172,10 +1192,10 @@ _DEFAULT_RIGHT_DOCK_INFOS = {
     'FFT':           _DockInfo(name='FFT Tool'),
     'FlipMirror':    _DockInfo(name='Flip Mirrors'),
     'Watcher':               _DockInfo(name='File Watcher'),
-    'ScriptRunner':          _DockInfo(name='Script Runner'),
     'Tiling':               _DockInfo(name='Tiling'),
     'SmartPipeline':        _DockInfo(name='Smart Pipeline'),
     'Timelapse':            _DockInfo(name='Timelapse'),
+    'ScriptRunner':          _DockInfo(name='Script Runner'),
     'LightSheetMulticolor': _DockInfo(name='Light-Sheet Multicolor'),
     'EtSnouty':                    _DockInfo(name='EtSnouty'),
     'SetupStatus':                 _DockInfo(name='Setup Status'),

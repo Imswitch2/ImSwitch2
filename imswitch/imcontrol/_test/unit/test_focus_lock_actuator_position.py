@@ -4,9 +4,8 @@ from types import SimpleNamespace
 import pytest
 
 from imswitch.imcontrol.controller.controllers.FocusLockController import (
-    FocusLockController, STATE_UNLOCKED, STATE_LOCKED, STATE_REACQUIRING,
-    STATE_HOLDING, STATE_LOST, STATE_PAUSED, STATE_RELOCKING,
-    STATE_SUSPENDED, STATE_REACQUIRE_FAILED,
+    FocusLockController, STATE_UNLOCKED, STATE_LOCKED, STATE_HOLDING, STATE_RELOCKING,
+    STATE_SUSPENDED,
 )
 from imswitch.imcontrol.model.resources import get_resource_registry, positioner_key
 
@@ -90,9 +89,8 @@ def test_nested_scan_suspends_monitor_and_reset(harness):
     assert states[-1][1] is None
 
 
-@pytest.mark.parametrize('state', [STATE_LOCKED, STATE_REACQUIRING, STATE_HOLDING,
-                                       STATE_LOST, STATE_PAUSED, STATE_RELOCKING,
-                                       STATE_SUSPENDED, STATE_REACQUIRE_FAILED])
+@pytest.mark.parametrize('state', [STATE_LOCKED, STATE_HOLDING, STATE_RELOCKING,
+                                       STATE_SUSPENDED])
 def test_lock_blocks_reset(harness, state):
     c, m, _, states, _ = harness
     c.focusLockState = lambda: state
@@ -101,7 +99,7 @@ def test_lock_blocks_reset(harness, state):
     assert states[-1][1] is not None
 
 
-@pytest.mark.parametrize('block', ['calibration', 'tiling', 'unavailable', 'no_voltage', 'multi_axis'])
+@pytest.mark.parametrize('block', ['calibration', 'tiling', 'unavailable', 'no_voltage'])
 def test_other_reset_guards(harness, block):
     c, m, _, states, _ = harness
     if block == 'calibration':

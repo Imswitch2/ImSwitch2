@@ -129,7 +129,3 @@ From a source checkout, ``python scripts/diagnostics/diagnose_tis_camera.py``
 runs the same DLL lookup outside ImSwitch2 and then initialises the library
 and lists the connected cameras, which separates a driver or USB problem
 from an ImSwitch2 one.
-It tests the legacy IC3 driver that ``TISManager`` uses. The
-``tis.camera-ic4`` plugin goes through the IC4 GenTL Producer (USB3 Vision)
-instead, and a camera can be visible to one and not the other:
-``python scripts/diagnostics/ic4_cam.py --list`` shows what IC4 sees.

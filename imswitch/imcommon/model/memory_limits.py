@@ -1,6 +1,6 @@
 """Settable memory limits for buffering and automatic work.
 
-Five limits, each named for the one thing it bounds and each defaulting to
+Six limits, each named for the one thing it bounds and each defaulting to
 the literal the code already carried:
 
 - ``writerQueueMB`` -- how much backlog the recording writer may hold before
