@@ -5011,34 +5011,6 @@ class RecordingWorker(Worker):
                          - int(getattr(self, 'recLapseIndex', 0) or 0))
         return total
 
-    def plannedMemoryBytes(self) -> Optional[int]:
-        """The frame bytes this session -- and a lapse's remaining
-        timepoints -- will record, or None when the length is not known
-        (time or Run until STOP, an unreadable plan). A scan-driven
-        detector's volume is sized only when its scan is built, so it is left
-        to the running limit."""
-        planned = (RecMode.SpecFrames, RecMode.ScanOnce, RecMode.ScanLapse,
-                   RecMode.CameraLapse)
-        if self.recMode not in planned or self.recFrames is None:
-            return None
-        scanMode = self.recMode in (RecMode.ScanOnce, RecMode.ScanLapse)
-        total = 0
-        try:
-            for name in self.detectorNames:
-                if scanMode and self._isScanDrivenDetector(name):
-                    continue
-                detector = self.__recordingManager.detectorsManager[name]
-                frameBytes = (int(np.prod(detector.shape, dtype=np.int64))
-                              * int(np.dtype(detector.dtype).itemsize))
-                total += frameBytes * self._expectedFramesFor(
-                    name, self.recFrames, self.numCamTTL or {})
-        except Exception:
-            return None
-        if self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse):
-            total *= max(1, int(getattr(self, 'recLapseTotal', 1) or 1)
-                         - int(getattr(self, 'recLapseIndex', 0) or 0))
-        return total
-
     def _stallAllowanceFor(self, detectorName) -> float:
         """How long this detector may go without a frame before it is stalled.
 
