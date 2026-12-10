@@ -22,10 +22,11 @@ class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
 
         self.slmName = slmName
         self.slmInfo = slmInfo
-        self.width = slmInfo.width
-        self.height = slmInfo.height
+        geometry = (getattr(slmInfo, "definition", None) or {}).get("geometry", {})
+        self.width = int(geometry.get("width", slmInfo.width))
+        self.height = int(geometry.get("height", slmInfo.height))
         self.__logger.debug(self.slmInfo)
-        self.pixel_size = slmInfo.pixelSize
+        self.pixel_size = float(geometry.get("pixel_size_um", slmInfo.pixelSize))
 
         self.preferredMonitor = slmInfo.monitorIdx
 
@@ -67,7 +68,11 @@ class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
 
         screens = list(app.screens())
 
-        if not 0 <= self.preferredMonitor < len(screens):
+        if self.mockermode:
+            self._windowShown = False
+            return False
+
+        if self.preferredMonitor is None or not 0 <= self.preferredMonitor < len(screens):
             available = ", ".join(
                 f"{i}: {s.name()} {s.geometry().width()}x{s.geometry().height()}"
                 for i, s in enumerate(screens)
@@ -122,7 +127,8 @@ class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
         self.SLMQLabel.setPixmap(pix)
 
     def finalize(self):
-        pass
+        self.SLMQLabel.close()
+        self._windowShown = False
 
     def connect_to_device(self):
         pass
@@ -137,7 +143,7 @@ class HamamatsuSLMdviManager(DeviceManagerStatusMixin, SignalInterface):
         """
         array = np.ascontiguousarray(arr2d, dtype=np.uint8)
 
-        w, h = array.shape
+        h, w = array.shape
 
         if h != self.height or w != self.width:
             self.__logger.warning(f"Pattern shape {array.shape} does not match SLM {self.width} x {self.height} shape")

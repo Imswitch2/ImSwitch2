@@ -276,12 +276,6 @@ def test_widget_sizing_audit():
     # These files contain sizing patterns that have been reviewed and deemed
     # legitimate for specific use cases. Add entries here only after review.
     allowlist = {
-        'SLMsWidget.py': {
-            'ScrollBarAlwaysOff': (
-                'Existing pattern: disables horizontal scrolling for SLM image preview. '
-                'Consider reviewing if this breaks small-screen usability.'
-            ),
-        },
         # TriggerScope-family scanner panels: dense fixed-column parameter
         # forms wrapped in a vertical-only scroll area. The min-width keeps all
         # parameter columns visible and the horizontal scrollbar is disabled by

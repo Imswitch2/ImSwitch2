@@ -4,8 +4,7 @@ Hand-written, like `overrides/`: the generator never touches this directory.
 
 A *role* is a set of `managerProperties` keys read not by the device's manager
 but by whichever consumer drives the device -- `GalvoScanDesigner` reads
-`vel_max`/`acc_max` from every real scanning positioner, `SLMsController` reads
-`startConfig` from any SLM. No manager schema lists them, and whether they are
+`vel_max`/`acc_max` from every real scanning positioner. No manager schema lists them, and whether they are
 required depends on the consumer's own exemptions (the galvo designer skips
 axes whose *name* contains `mock`; 13 shipped mock positioners scan with no
 properties at all). So a role is a **diagnostic rule** evaluated by the shared

@@ -151,6 +151,10 @@ class ImConMainController(MainController):
             if callable(setter):
                 setter(self.setupModeController)
 
+        if 'SetupModes' in self.controllers and 'SLMs' in self.controllers:
+            self.controllers['SetupModes'].setSlmHostBridge(
+                self.controllers['SLMs'].slm_host_bridge)
+
         # Smart microscopy mode-switching service. Event controllers receive the
         # handle here; Phase 3 decides when they start using it for transitions.
         self.smartModeService = SmartMicroscopyModeService(

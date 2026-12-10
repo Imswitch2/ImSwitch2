@@ -53,6 +53,10 @@ from imswitch.imcommon.model.dock_placement import (
 )
 
 
+class PanelDependencyError(ImportError):
+    """An optional panel cannot load a dependency; message includes user guidance."""
+
+
 class PanelKind(str, Enum):
     CORE = 'core'
     LOADABLE = 'loadable'
@@ -219,7 +223,7 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     _spec('Tiling', 'Tiling', 'Advanced', _F,
           section='tiling', silentWithoutSection=True,
           stack='acquisition', tabRank=4),
-    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE,
+    _spec('SLMs', 'SLMs', 'Advanced', _S, _HARDWARE, section='slms',
           stack='light'),
     _spec('EtSTED', 'EtSTED', 'Advanced', _S, _HARDWARE, section='etSTED',
           stack='tools', tabRank=0),
