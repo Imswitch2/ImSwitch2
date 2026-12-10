@@ -219,13 +219,16 @@ class TestMaterialize:
         props = {f["key"]: f for f in form["props"]}
         assert {k: f["type"] for k, f in props.items()} == {
             # A number since example_no_hardware's mock TSI camera declares one.
-            "cameraPixelSizeUm": "float", "cameraSerial": "text", "defaults": "json",
+            "cameraPixelSizeUm": "float", "cameraSerial": "text",
             "dllLocation": "text", "flushFrameLimit": "int",
             # The SDK ring depth, declared when the audit made it settable.
             "frameBufferDepth": "int",
             # Reconnect 2.0: the fallback mock is an explicit (here: default) opt-in.
             "useMockOnFailure": "bool",
         }
+        # ``defaults`` is an object with declared members: a field per member.
+        assert {f["key"] for f in form["nested"]["defaults"]} == {
+            "exposure_us", "frame_rate", "gain", "operation_mode", "trigger_polarity"}
         assert props["cameraSerial"]["nullable"] is True
         assert props["cameraSerial"]["tip"].startswith("Camera serial number")
         assert {f["key"] for f in form["top"]} == {
@@ -341,7 +344,8 @@ def test_every_untemplated_manager_shows_typed_fields_not_a_raw_tab(property_edi
             continue
         form = editor._schema_for_manager(name)
         canonical = {k for k, p in info.properties_schema["properties"].items() if "x-imswitch-alias-of" not in p}
-        assert {f["key"] for f in form["props"]} == canonical, name
+        # An object with declared members is laid out member by member.
+        assert {f["key"] for f in form["props"]} | set(form["nested"]) == canonical, name
         assert all(f["type"] != "" for f in form["props"]), name
         [(section, device_name, device)] = [(s, n, d) for s, entries in fixtures[name].items() for n, d in entries.items()]
         property_editor.load_device(section, device_name, copy.deepcopy(device))
@@ -501,10 +505,15 @@ def test_the_corpus_is_what_the_plan_says():
     # expert_step_boards_mock_setup.json, the Expert panel on step boards.
     # 22: galvo_flim_mock_scan_setup.json, the Lifetime 2.0 FLIM mock. 23:
     # simple_monalisa_mock_scan_setup.json, the SimpleMoNaLISA cloak's mock
-    # (main has it too). 24, 25: galvo_two_apd_counting_mock_setup.json and
+    # (main has it too). 28: + the five ImProcess-only presets of
+    # feat/config-editor-improcess (SMLM, bead PSF, restoration, time lapse,
+    # tiling mosaic). 30 with feat/timetagger-usability:
+    # galvo_two_apd_counting_mock_setup.json and
     # galvo_two_colour_flim_mock_setup.json, several detectors on one Time
-    # Tagger card.
-    assert len(shipped_setups()) == 25
+    # Tagger card. 31: etsted_advanced_mock_setup.json, the etSTED rehearsal
+    # (camera + APD on one virtual sample, Advanced scan, EtSTED panel).
+    # 32: sted_mock_setup.json, the STED mock of the virtual microscope.
+    assert len(shipped_setups()) == 32
     # + the four scan engines, + the step-board positioner and laser managers;
     # + main's mock power meter, mock PAX, Thorlabs PM100 and PAX1000.
     assert len(generated_fixtures()) == 72

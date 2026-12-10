@@ -22,6 +22,8 @@ from typing import Any, Iterator, Mapping
 
 import numpy as np
 
+from imswitch.improcess.model.hdf5_access import open_raw_hdf5
+
 
 KIND_ROOT = "root"
 KIND_GROUP = "group"
@@ -340,11 +342,15 @@ def _recording_node(label: str, entry: dict, path: str, context: "_WalkContext")
         ("group_attrs", "Group attributes"),
         ("lapse", "Time lapse"),
         ("manifest_document", "Manifest"),
+        ("series", "Series timepoints"),
     )
     for key, name in sections:
         value = entry.get(key)
         if key != "attrs" and value is None:
             continue
+        if key == "series" and isinstance(value, list):
+            # One group per timepoint a series run listed, attributes included.
+            value = {f"T={member.get('index')}": member for member in value if isinstance(member, dict)}
         section_path = _join(path, key)
         if isinstance(value, dict):
             section_children = tuple(_attribute_nodes(value, section_path, context, 1))
@@ -430,9 +436,7 @@ def value_detail(value: Any) -> str:
 
 def _open_container(path: str, format_id: str) -> Any:
     if format_id == "hdf5":
-        import h5py
-
-        return h5py.File(path, "r")
+        return open_raw_hdf5(path)
     if format_id == "tiff":
         import tifffile as tiff
 

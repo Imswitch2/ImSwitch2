@@ -338,6 +338,16 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
                         and not moving and device_usable(manager))
             self._widget.setReachedPosition(name, manager.matchNamedPosition(pos) if physical else None,
                                             physical=physical)
+        # Empty string is serializable in recordings and rejected by replay's
+        # numeric validation. Do not retain a stale physical angle.
+        sharedAttrs = getattr(self.__dict__.get('_commChannel'), 'sharedAttrs', None)
+        if sharedAttrs is not None:
+            try:
+                sharedAttrs[(_attrCategory, name, _positionAttr)] = (
+                    pos if pos is not None and caps.positionReadback and not simulated
+                    and not moving and device_usable(manager) else '')
+            except Exception:  # metadata must not break a move
+                pass
         return pos
 
     def setSyncInMovement(self, name, pos, rel_shift, enabled):
@@ -679,6 +689,10 @@ class RotatorController(ImConWidgetController, StatefulComponentMixin):
             Empty list (no hazards)
         """
         return []
+
+
+_attrCategory = 'Rotator'
+_positionAttr = 'Position'
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

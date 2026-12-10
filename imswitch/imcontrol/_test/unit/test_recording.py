@@ -6,7 +6,9 @@ import h5py
 import numpy as np
 import zarr
 
-from imswitch.imcontrol.model import DetectorsManager, RecordingManager, RecMode, SaveMode, SaveFormat
+from imswitch.imcontrol.model import (
+    DetectorsManager, RecordingManager, RecMode, SaveMode, SaveFormat, DetectorInfo,
+)
 from imswitch.imcontrol.model.managers.RecordingManager import (
     FailureKind, HDF5Storer, HDF5_STREAM_LIBVER, ZarrStorer,
 )
@@ -41,7 +43,7 @@ class _OrphanWriter:
         self.alive = True
         self.abortCalls = 0
 
-    def abort(self):
+    def stopAfterFailure(self, reason):
         self.abortCalls += 1
         raise TimeoutError("writer did not stop")
 
@@ -244,6 +246,10 @@ def test_camera_lapse_single_file_appends_and_releases_between_points(
 
     path = tmp_path / f'camera_lapse_{detectorName}.{extension}'
     if saveFormat == SaveFormat.HDF5:
+        assert not path.exists(), 'single-file lapse is not yet published'
+        assert path.with_name(path.name + '.partial').exists()
+        recordingManager.publishPendingHdf5Lapse()
+        assert path.exists()
         container = h5py.File(path, 'r')
     else:
         container = zarr.open_group(str(path), mode='r')
@@ -4234,6 +4240,92 @@ def test_writerthread_preserves_order_and_count():
         assert (received[i] == i).all(), f"Frame {i} out of order"
 
 
+def test_writerthread_staged_hdf5_publishes_before_payload_locator(tmp_path):
+    """The writer closes before a public filename becomes discoverable."""
+    from imswitch.imcontrol.model.managers.hdf5_publication import (
+        Hdf5PublicationRegistry,
+    )
+
+    public = str(tmp_path / 'rec_scan0_CAM.hdf5')
+    registry = Hdf5PublicationRegistry()
+    working = registry.reserve(public)
+    with h5py.File(working, 'w') as handle:
+        handle.create_dataset('CAM/data', data=np.ones((1, 2, 2), dtype='uint16'))
+
+    storer = _FakeStorer()
+
+    class _Manager:
+        _hdf5Publication = registry
+
+        def registerPayloadLocators(self, generation, locators):
+            assert storer.finalized
+            assert os.path.exists(public)
+            assert not os.path.exists(working)
+            self.locator = locators['CAM']
+
+    manager = _Manager()
+    writer = WriterThread(
+        storer=storer,
+        fileDests={'CAM': working}, detectorNames=['CAM'],
+        shapes={'CAM': (2, 2)}, attrs={'CAM': {}},
+        singleMultiDetectorFile=False, singleLapseFile=False,
+        saveMode=SaveMode.Disk,
+        filePaths={'CAM': working}, publicPaths={'CAM': public},
+        publishHdf5OnFinalize=True,
+        recordingManager=manager, recordingGeneration=3,
+    )
+    writer.start()
+    writer.wait_for_open()
+    writer.finish()
+    assert manager.locator.path == public
+    with h5py.File(public, 'r') as handle:
+        assert handle['CAM/data'].shape == (1, 2, 2)
+
+
+def test_writerthread_publication_failure_does_not_abort_finalized_data(
+        tmp_path, monkeypatch):
+    """A rename denial must not call the destructive abortStream handler."""
+    from imswitch.imcontrol.model.managers.hdf5_publication import (
+        Hdf5PublicationRegistry, Hdf5PublicationError,
+    )
+
+    public = str(tmp_path / 'rec_scan0_CAM.hdf5')
+    registry = Hdf5PublicationRegistry()
+    working = registry.reserve(public)
+    with h5py.File(working, 'w') as handle:
+        handle.create_dataset('CAM/data', data=np.ones((1, 2, 2), dtype='uint16'))
+    storer = _FakeStorer()
+
+    class _Manager:
+        _hdf5Publication = registry
+
+        def registerPayloadLocators(self, _generation, _locators):
+            raise AssertionError('publication failed; locators not complete')
+
+    def fail(*_args):
+        raise PermissionError('simulated concurrent access')
+
+    monkeypatch.setattr(os, 'rename' if os.name == 'nt' else 'link', fail)
+    writer = WriterThread(
+        storer=storer,
+        fileDests={'CAM': working}, detectorNames=['CAM'],
+        shapes={'CAM': (2, 2)}, attrs={'CAM': {}},
+        singleMultiDetectorFile=False, singleLapseFile=False,
+        saveMode=SaveMode.Disk,
+        filePaths={'CAM': working}, publicPaths={'CAM': public},
+        publishHdf5OnFinalize=True,
+        recordingManager=_Manager(), recordingGeneration=4,
+    )
+    writer.start()
+    writer.wait_for_open()
+    with pytest.raises(Hdf5PublicationError, match='retained'):
+        writer.finish()
+    assert storer.finalized
+    assert not storer.aborted
+    assert os.path.isfile(working)
+    assert not os.path.exists(public)
+
+
 def test_writerthread_publishes_exact_locator_after_finalization():
     """The terminal locator describes the saved raw scan, not its preview."""
     storer = _FakeStorer(payloadInfo=StreamPayloadInfo(
@@ -4582,8 +4674,8 @@ def test_finalize_failure_emits_failure_without_success_and_keeps_output(
     assert storer.paths and all(os.path.exists(path) for path in storer.paths)
 
 
-def test_recording_abort_discards_file(qtbot, tmp_path):
-    """End-to-end: aborting an UntilStop recording leaves no file on disk."""
+def test_recording_abort_preserves_interrupted_file(qtbot, tmp_path):
+    """End-to-end: interrupting an UntilStop recording keeps marked frames."""
     detectorsManager = DetectorsManager(detectorInfosBasic, updatePeriod=100)
     recordingManager = RecordingManager(detectorsManager)
     savename = str(tmp_path / 'aborted')
@@ -4596,8 +4688,11 @@ def test_recording_abort_discards_file(qtbot, tmp_path):
     qtbot.wait(300)  # let some frames stream through the writer
     recordingManager.abortRecording(wait=True)
 
-    assert not os.path.exists(f'{savename}_{detectorName}.hdf5'), \
-        "aborted recording must not leave a file on disk"
+    with h5py.File(f'{savename}_{detectorName}.hdf5', 'r') as handle:
+        data = handle[detectorName]['data']
+        assert data.shape[0] > 0
+        outcome = data.attrs['recording:completion_outcome']
+        assert outcome in ('stopped_early', b'stopped_early')
 
 
 def test_zarr_streaming_recording_metadata(tmp_path):
@@ -4644,6 +4739,115 @@ def test_zarr_streaming_recording_metadata(tmp_path):
     assert dataset.attrs['recording:lapse_index'] == 0
     assert dataset.attrs['recording:single_lapse_file'] == False
     assert root[detectorName]['metadata']['custom'].attrs['note'] == 'kept-in-metadata-group'
+
+
+def test_hdf5_streaming_swmr_readable(tmp_path):
+    """Test that HDF5 streaming recordings are SWMR-readable with recording:* metadata."""
+    from imswitch.improcess.live import Hdf5LiveSource
+    from imswitch.imcontrol.model.managers.RecordingManager import HDF5Storer
+    
+    detectorName = 'TestCam'
+    detectorInfos = {detectorName: DetectorInfo(
+        analogChannel=None,
+        digitalLine=3,
+        managerName='HamamatsuManager',
+        managerProperties={
+            'cameraListIndex': 'mock',
+            'hamamatsu': {
+                'readout_speed': 3,
+                'trigger_global_exposure': 5,
+                'trigger_active': 2,
+                'trigger_polarity': 2,
+                'exposure_time': 0.01,
+                'trigger_source': 1,
+                'subarray_hpos': 0,
+                'subarray_vpos': 0,
+                'subarray_hsize': 5,
+                'subarray_vsize': 4,
+                'image_width': 5,
+                'image_height': 4
+            }
+        },
+        forAcquisition=True
+    )}
+    
+    detectorsManager = DetectorsManager(detectorInfos, updatePeriod=100)
+    path = tmp_path / f'swmr_test_{detectorName}.h5'
+    
+    storer = HDF5Storer(str(path), detectorsManager)
+    
+    attrs = {
+        detectorName: {
+            'recording:frames_per_stack': 10,
+            'recording:expected_frames': 10,
+            'custom:metadata': 'test_value'
+        }
+    }
+    
+    storer.openStream(
+        fileDests={detectorName: str(path)},
+        detectorNames=[detectorName],
+        shapes={detectorName: (4, 5)},
+        attrs=attrs,
+        singleMultiDetectorFile=False,
+        singleLapseFile=False,
+        saveMode=SaveMode.Disk,
+    )
+    
+    # Write frames in batches
+    frames1 = np.arange(3 * 4 * 5, dtype=np.uint16).reshape(3, 4, 5)
+    storer.writeFrames(detectorName, frames1)
+    
+    frames2 = np.arange(3 * 4 * 5, dtype=np.uint16).reshape(3, 4, 5) + 100
+    storer.writeFrames(detectorName, frames2)
+    
+    # Verify SWMR-readable before finalize
+    with h5py.File(path, 'r', libver='latest', swmr=True) as f:
+        assert f.swmr_mode is True
+        dataset = f[detectorName]['data']
+        assert dataset.shape[0] == 6
+        assert dataset.attrs['writing'] == True
+        assert dataset.attrs['recording:detector_name'] == detectorName
+        assert dataset.attrs['recording:source_format'] == 'HDF5'
+        assert dataset.attrs['recording:expected_frames'] == 10
+        assert dataset.attrs['recording:frames_per_stack'] == 10
+        assert dataset.attrs['recording:dataset_path'] == f'/{detectorName}/data'
+    
+    # Direct SWMR reads above establish the on-disk streaming contract.
+    # ImProcess deliberately disallows a second raw HDF5 handle while the
+    # recorder holds the writer open in this same process. This must not be
+    # mistaken for a file that is merely waiting to become readable.
+    from imswitch.improcess.model.hdf5_access import RawHdf5AccessConflict
+
+    source = Hdf5LiveSource(detector_name=detectorName)
+    with pytest.raises(RawHdf5AccessConflict, match="new raw HDF5 reader"):
+        source.open(path)
+    
+    # Finalize
+    storer.finalizeStream(
+        currentFrames={detectorName: 6},
+        filePaths={detectorName: str(path)},
+        recordingManager=None,
+        saveMode=SaveMode.Disk,
+    )
+    
+    # Verify writing=False after finalize
+    with h5py.File(path, 'r', libver='latest', swmr=True) as f:
+        dataset = f[detectorName]['data']
+        assert dataset.attrs['writing'] == False
+        assert dataset.shape[0] == 6
+    
+    # Test with Hdf5LiveSource after finalize
+    source2 = Hdf5LiveSource(detector_name=detectorName)
+    info = source2.open(path)
+    assert info.expected_frames == 10
+    assert info.detector_name == detectorName
+    assert info.source_format == 'HDF5'
+    chunks2 = source2.poll()
+    total_frames2 = sum(c.end - c.start for c in chunks2)
+    assert total_frames2 == 6
+    assert source2.is_complete()  # writing=False and all frames read
+    source2.close()
 
 
 def test_worker_lapse_metadata_augmentation():
@@ -5236,3 +5440,39 @@ def test_recording_filename_suffix_is_snapshotted_once_per_recording():
     RecordingController._freezeRecordingFilenameSuffix(ctrl, source)
     assert ctrl.savename == '/tmp/cell_RESOLFT_ON1ms_rec'
     assert ctrl._recordingFilenameSuffix == 'RESOLFT_ON1ms'
+
+
+def test_interrupted_shared_hdf5_keeps_completed_and_partial_points(tmp_path):
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.managers.hdf5_publication import Hdf5PublicationRegistry
+
+    public = str(tmp_path / 'lapse.hdf5')
+    registry = Hdf5PublicationRegistry()
+    working = registry.reserve(public)
+    detectors = {'CAM': SimpleNamespace(dtype=np.dtype('uint16'), pixelSizeUm=(1., .1, .1))}
+    manager = SimpleNamespace(_hdf5Publication=registry,
+                              registerPayloadLocators=lambda *_: None)
+    for index, count in enumerate((5, 2)):
+        writer = WriterThread(
+            HDF5Storer(working, detectors), {'CAM': working}, ['CAM'], {'CAM': (2, 2)},
+            {'CAM': {'recording:planned_frames': 5, 'recording:lapse_index': index,
+                     'recording:num_timepoints': 3, 'recording:single_lapse_file': True}},
+            False, True, SaveMode.Disk, {'CAM': working}, manager,
+            recordingGeneration=index + 1, publicPaths={'CAM': public},
+        )
+        writer.start()
+        writer.wait_for_open()
+        writer.enqueue_frames('CAM', np.full((count, 2, 2), index + 1, dtype=np.uint16))
+        if index == 0:
+            writer.finish()
+        else:
+            writer.stopAfterFailure('Recording interrupted')
+        assert not os.path.exists(public)
+    registry.publish_pending_finalized([public])
+    with h5py.File(public, 'r') as handle:
+        complete = handle['scan0/CAM/data']
+        partial = handle['scan1/CAM/data']
+        assert complete.shape[0] == 5 and np.all(complete[:] == 1)
+        assert partial.shape[0] == 2 and np.all(partial[:] == 2)
+        assert complete.attrs['recording:completion_outcome'] in ('complete', b'complete')
+        assert partial.attrs['recording:completion_outcome'] in ('stopped_early', b'stopped_early')

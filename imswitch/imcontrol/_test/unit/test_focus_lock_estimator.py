@@ -138,3 +138,30 @@ def test_two_foci_agrees_with_the_single_focus_path_on_one_spot():
     assert cls.update(worker_a, True) == pytest.approx(
         cls.update(worker_b, False), abs=5
     )
+
+
+@pytest.mark.parametrize('image', [np.empty((0, 10)), np.zeros(10),
+                                  np.zeros((10, 10, 3)),
+                                  np.full((64, 64), np.nan),
+                                  np.full((64, 64), np.inf)])
+@pytest.mark.parametrize('two_foci', [False, True])
+def test_invalid_image_drops_estimate_and_previous_features(image, two_foci):
+    worker, cls = _thread(_spot(150))
+    assert np.isfinite(cls.update(worker, two_foci))
+    worker.latestimg = image
+    assert cls.update(worker, two_foci) is None
+    assert worker.measureFeatures() is None
+
+
+@pytest.mark.parametrize('level', [0., 120.])
+@pytest.mark.parametrize('two_foci', [False, True])
+def test_blank_frame_stays_finite_for_display_but_is_untrusted(level, two_foci):
+    from imswitch.imcontrol.model import focus_lock_quality as flq
+    worker, cls = _thread(np.full((64, 64), level, dtype=np.float32))
+    signal = cls.update(worker, two_foci)
+    assert np.isfinite(signal)
+    f = flq.measure_frame(worker._lastFiltered, worker.latestimg,
+                          *worker._lastPeak, None, twoFoci=two_foci)
+    engine = flq.FocusLockEngine()
+    enter, _ = engine._verdicts(f, signal)
+    assert not enter.trusted and 'signal' in enter.reasons

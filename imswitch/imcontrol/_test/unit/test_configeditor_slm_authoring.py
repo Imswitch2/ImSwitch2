@@ -160,3 +160,27 @@ def test_invalid_structured_edit_is_not_applied(app):
     editor._do_apply()
     assert captured == []
     assert "Definition:" in editor._val_lbl.text()
+
+
+@pytest.mark.parametrize("key,path,text,expected", [
+    ("definition", ("sections", "layout", "sizes"), "[bad", "not valid JSON"),
+    ("startup_preferences", ("default_mappings",), "{bad", "not valid JSON"),
+])
+def test_malformed_structured_json_is_not_applied(app, key, path, text, expected):
+    from imswitch.imcontrol.view.configeditor.editor import PropertyEditor
+
+    device = {
+        "managerName": "HamamatsuSLMdviManager",
+        "monitorIdx": 2,
+        "definition": _definition(),
+    }
+    editor = PropertyEditor()
+    editor.load_device("slms", "SLM-A", device, {"slms": {"SLM-A": device}})
+    field = editor._structured_widgets[key]._field_widgets[path]
+    field._w.setText(text)
+    field._touched = True
+    captured = []
+    editor.sig_apply.connect(lambda *_args: captured.append(True))
+    editor._do_apply()
+    assert captured == []
+    assert expected in editor._val_lbl.text()

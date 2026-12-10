@@ -143,7 +143,10 @@ def nidaq_only_scan_engines(setupInfo, *, nidaqManager, lowLevelManagers: Mappin
                             reason: str = '') -> 'ScanEngines':
     """The engines of a setup whose engine section could not be built at all:
     the NI-DAQ alone, with the reason kept in ``failures`` under ``scanEngines``."""
-    engine = NidaqScanEngine(None, NIDAQ, nidaqManager=nidaqManager, setupInfo=setupInfo)
+    lowLevel = dict(lowLevelManagers or {})
+    engine = NidaqScanEngine(
+        None, NIDAQ, nidaqManager=nidaqManager, setupInfo=setupInfo,
+        laserPowerCalibration=lowLevel.get('laserPowerCalibration'))
     return ScanEngines({NIDAQ: engine}, NIDAQ, {}, None, {'scanEngines': reason})
 
 
@@ -164,8 +167,9 @@ def build_scan_engines(setupInfo, *, nidaqManager, lowLevelManagers: Mapping = N
     declared = getattr(setupInfo, 'scanEngines', None)
     declared = dict(declared) if isinstance(declared, Mapping) else {}
     if NIDAQ not in declared:
-        engines[NIDAQ] = NidaqScanEngine(None, NIDAQ, nidaqManager=nidaqManager,
-                                         setupInfo=setupInfo)
+        engines[NIDAQ] = NidaqScanEngine(
+            None, NIDAQ, nidaqManager=nidaqManager, setupInfo=setupInfo,
+            laserPowerCalibration=lowLevel.get('laserPowerCalibration'))
     failures: Dict[str, str] = {}
     for name, info in declared.items():
         try:

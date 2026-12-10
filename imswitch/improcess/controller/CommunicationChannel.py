@@ -50,9 +50,10 @@ class CommunicationChannel(SignalInterface):
     repopulates the metadata panel, and ``MultiDataFrameController`` updates
     which row is highlighted.
 
-    Emitters: FileIOController, MultiDataFrameController
-    Listeners: DataFrameController, ImProcessMainViewController,
-        MetadataController, MultiDataFrameController
+    Emitters: DataFrameController, FileIOController, MultiDataFrameController
+    Listeners: DataFrameController, FileIOController, ImProcessMainViewController,
+        MetadataController, MultiDataFrameController, ProcessingSessionController,
+        WorkflowController
     """
 
     sigScanParamsUpdated = Signal(object, bool)
@@ -91,7 +92,7 @@ class CommunicationChannel(SignalInterface):
     notices (a result with no image to show) arrive through it too, wired up
     by ``ImProcessMainController``.
 
-    Emitters: DataFrameController, FileIOController, ImProcessMainController
+    Emitters: DataFrameController, FileIOController, ImProcessMainController, ReconstructionViewController
     Listeners: ImProcessMainController
     """
 
@@ -159,10 +160,13 @@ class CommunicationChannel(SignalInterface):
     exists, this announces which one the user is looking at.
 
     Emitters: ImProcessMainController, ImageToolbarController,
-        ReconstructionViewController, ReconstructorManagerController,
-        ResultProcessorController
+        ProcessingQueueController, ReconstructionViewController,
+        ReconstructorManagerController, ResultProcessorController,
+        SorterController
     Listeners: GraphController, ImProcessMainController, ImageToolbarController,
-        PythonConsoleController, ResultProcessorController, SmlmRenderController
+        MetadataController, ProcessingSessionController, PythonConsoleController,
+        ReconstructorManagerController, ResultProcessorController, SmlmRenderController,
+        SorterController
     """
 
     sigResultProduced = Signal(object, str)
@@ -181,10 +185,37 @@ class CommunicationChannel(SignalInterface):
 
     Emitters: FijiController, ImProcessMainController, ImageToolbarController,
         LiveReconstructionController, MemoryLiveController, MoNaLISAController,
-        NapariEndpointController, PythonConsoleController,
+        NapariEndpointController, ProcessingSessionController, PythonConsoleController,
         ReconstructorManagerController, ResultProcessorController,
-        WorkflowController
+        SorterController, WorkflowController
     Listeners: ImProcessMainController, ReconstructionViewController
+    """
+
+    sigResultFinalized = Signal(object, str)
+    """A derived result reached its final processing state.
+
+    Payload: ``(result, displayName)``. This is deliberately independent of
+    viewer publication: ordinary reconstruction results are normally first
+    announced through :attr:`sigResultProduced`, while a streaming result has
+    already owned and updated one viewer entry through
+    :attr:`sigLiveResultUpdated`. Session persistence listens to this semantic
+    finalization signal so both paths use one result lifecycle without creating
+    duplicate viewer entries.
+
+    Emitters: LiveReconstructionController, MoNaLISAController,
+        ProcessingQueueController, ReconstructorManagerController
+    Listeners: ProcessingSessionController
+    """
+
+    sigResultSaved = Signal(object, object)
+    """A reconstruction result was explicitly written to disk.
+
+    Payload: ``(result, SaveReceipt)``. The Session prototype listens so a
+    manual save into the active Session result directory is reflected in the
+    catalog immediately instead of waiting for a refresh.
+
+    Emitters: FileIOController
+    Listeners: ProcessingSessionController
     """
 
     sigResultReplaced = Signal(object, object, str)
@@ -204,16 +235,18 @@ class CommunicationChannel(SignalInterface):
     sigLiveResultUpdated = Signal(object)
     """Fires when a live reconstruction session has a new partial result.
 
-    Emitted by LiveReconstructionController during streaming reconstruction
-    to update the viewer with intermediate results. The signal carries a
-    ProcessingResult snapshot.
+    Emitted by LiveReconstructionController during streaming reconstruction,
+    and by the finite progressive-publication paths in the queue and
+    reconstructor managers. The signal carries a ProcessingResult snapshot.
 
     Emission is throttled to the configured viewer update interval
     (``liveViewerUpdateIntervalS``), which in the GPU path also governs the
     device-to-host transfer cadence.
 
-    Emitters: LiveReconstructionController
-    Listeners: ImProcessMainController, ReconstructionViewController
+    Emitters: LiveReconstructionController, ProcessingQueueController,
+        ReconstructorManagerController
+    Listeners: ImProcessMainController, ProcessingSessionController,
+        ReconstructionViewController
     """
 
     sigSaveLiveResult = Signal(str, str)
@@ -246,18 +279,59 @@ class CommunicationChannel(SignalInterface):
     ``plane`` keeps all of the result's axes with the timepoint axis at length
     1, so it assigns straight into the matching slice.
 
-    Emitters: LiveReconstructionController
+    Emitters: LiveReconstructionController, ProcessingQueueController
     Listeners: ReconstructionViewController
+    """
+
+    sigLiveTimepointProvisional = Signal(int, object)
+    """Update an incomplete timepoint in the viewer only, without scientific ownership.
+
+    Emitters: ProcessingQueueController
+    Listeners: ReconstructionViewController
+    """
+
+    sigDiscardLiveProvisional = Signal(str)
+    """Remove a job's viewer-only raster if it stopped before its first complete T.
+
+    Emitters: ProcessingQueueController
+    Listeners: ReconstructionViewController
+    """
+
+    sigLivePatternLocalized = Signal(object)
+    """The illumination grid a live MoNaLISA session localized on its first stack.
+
+    Payload: ``(pattern,)``, a dict with ``row_offset``, ``col_offset``,
+    ``row_period`` and ``col_period`` in pixels and ``source`` (``auto`` for
+    a fresh localization, the live case). Emitted once per live run, when
+    the session has begun, so the operator can see that the run localized
+    anew and on what. Nothing writes it back into a parameter widget whose
+    values a later offline reconstruction would use.
+
+    Emitters: LiveReconstructionController
+    Listeners: ImProcessMainController
     """
 
     sigLiveTimepointDone = Signal(int)
     """0-based index of a scan stack (timepoint) that just finished streaming.
 
-    Emitted by LiveReconstructionController so the viewer can advance its
-    timepoint slider to the newest reconstructed stack.
+    Emitted by live reconstruction and progressive queue publication so the
+    viewer can advance its timepoint slider to the newest reconstructed stack.
 
-    Emitters: LiveReconstructionController
+    Emitters: LiveReconstructionController, ProcessingQueueController
     Listeners: ReconstructionViewController
+    """
+
+    sigMemoryRecordingPolicyChanged = Signal(str)
+    """How a recording ImControl kept in memory is received from now on.
+
+    Payload: one of ``memory_recording_preferences.POLICIES`` -- ``list`` (a
+    Multidata row, opened by hand), ``current`` (opened as the current data
+    at once) or ``reconstruct`` (opened and run through the active
+    reconstructor). The Multidata panel owns the setting and persists it;
+    the RAM reconstruction controller follows it.
+
+    Emitters: MultiDataFrameController
+    Listeners: MemoryLiveController
     """
 
     sigResultsChanged = Signal()
@@ -270,8 +344,8 @@ class CommunicationChannel(SignalInterface):
     removed, or ctrl-clicked into the selection.
 
     Emitters: ReconstructionViewController
-    Listeners: ImProcessMainController, PythonConsoleController,
-        ResultProcessorController
+    Listeners: ImProcessMainController, ProcessingSessionController,
+        PythonConsoleController, ResultProcessorController, WorkflowController
     """
 
     sigUseResultsAsData = Signal(object)

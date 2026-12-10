@@ -621,3 +621,33 @@ def test_a_longdouble_attribute_gets_a_digest_and_round_trips():
     back = decode_metadata(json.loads(json.dumps(encode_metadata({"x": third}))))
     assert type(back["x"]) is np.longdouble and back["x"] == third
     assert attrs_digest(back) == digest
+
+
+def test_a_series_run_records_every_timepoint_it_read(tmp_path):
+    """A ``_series`` run (dev's timelapse stored one source per timepoint):
+    the source node holds the bound timepoint's metadata in full, the
+    reconstruct node what each other timepoint said differently, and
+    ``source_metadata`` gives each timepoint's attributes back."""
+    from imswitch.improcess._test._lapse_recordings import record_lapse
+    from imswitch.improcess.reconstructors.run import run_reconstruction
+    from imswitch.improcess.reconstructors.view_only import ViewOnlyReconstructor
+    from imswitch.improcess.workflows.sources import SourceSpec, open_source
+
+    paths = record_lapse(tmp_path / "lapse", 3)
+    source = open_source(SourceSpec(path=str(paths[1])))
+    result = run_reconstruction(ViewOnlyReconstructor(), source, {"_series": "all"}).result
+    validate_graph(graph_of(result))
+    [entry] = source_metadata(result).values()
+    assert entry["attrs"]["recording:lapse_index"] == 1
+    members = entry["series"]
+    assert [m["index"] for m in members] == [0, 1, 2]
+    for number, member in enumerate(members):
+        assert member["used"] and member["attrs"]["recording:lapse_index"] == number
+        opened = open_source(SourceSpec(path=str(paths[number])))
+        assert attrs_digest(member["attrs"]) == attrs_digest(opened.attrs)
+    # The bound timepoint itself differs in nothing.
+    node = next(n for n in graph_of(result)["nodes"].values() if n.get("op") == "reconstruct")
+    assert node["series"]["members"][1]["attrs_changed"] == {}
+    # A run that is not a series has no ``series`` entry.
+    plain = run_reconstruction(ViewOnlyReconstructor(), open_source(SourceSpec(path=str(paths[0]))), {}).result
+    assert "series" not in next(iter(source_metadata(plain).values()))

@@ -48,6 +48,12 @@ class ThorCamTSIManager(DetectorManager):
         serial = props.get('cameraSerial', None)
         dll_location = props.get('dllLocation', 'dlls/64_lib')
         defaults = props.get('defaults', {})
+        if not isinstance(defaults, dict):
+            raise ValueError(
+                f"Detector '{name}': managerProperties.defaults must be an "
+                f"object such as {{\"exposure_us\": 50000, \"gain\": 0}}, "
+                f"not {type(defaults).__name__} {defaults!r}."
+            )
         self._flushFrameLimit = int(props.get('flushFrameLimit', 256))
         
         # Get default values

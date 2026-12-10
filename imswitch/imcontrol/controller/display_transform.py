@@ -162,3 +162,96 @@ def display_to_raw_point(
     for h, w in reversed(shapes):
         r, c = c, w - 1 - r
     return r, c
+
+
+def display_rect_to_raw_rect(
+    x: int,
+    y: int,
+    width: int,
+    height: int,
+    raw_shape: Sequence[int],
+    transform: DisplayTransform,
+) -> tuple[int, int, int, int]:
+    """The raw-frame rectangle shown as a rectangle of the displayed image.
+
+    ``(x, y)`` is the first displayed pixel (column, row) and ``width`` x
+    ``height`` the number of displayed pixels; the result is the same in raw
+    pixels of a frame of ``raw_shape`` (rows, columns), before the transform.
+    A rectangle drawn on a rotated or flipped live image is not at the same
+    offset in the frame the camera delivers -- with a flip it is mirrored
+    about the frame centre, with a quarter turn width and height swap.
+    """
+    x, y, width, height = int(x), int(y), int(width), int(height)
+    if transform.is_identity:
+        return x, y, width, height
+    # Map the first and the last pixel of the rectangle (inclusive), so the
+    # mirrored rectangle keeps its exact pixel extent.
+    r0, c0 = display_to_raw_point(y, x, raw_shape, transform)
+    r1, c1 = display_to_raw_point(
+        y + max(height, 1) - 1, x + max(width, 1) - 1, raw_shape, transform
+    )
+    raw_width = int(round(abs(c1 - c0))) + 1
+    raw_height = int(round(abs(r1 - r0))) + 1
+    if width < 1 or height < 1:
+        turns = transform.rotation // 90
+        raw_width, raw_height = (height, width) if turns % 2 else (width, height)
+    return int(round(min(c0, c1))), int(round(min(r0, r1))), raw_width, raw_height
+
+
+class TransformedVolume:
+    """A detector's N-D frame with its display transform applied, updated
+    plane by plane while a scan fills it.
+
+    :func:`apply_display_transform` copies the whole frame (the rotated or
+    flipped view made contiguous). A point-scan stack is published every
+    line, so for a detector with a display rotation or flip that was a copy
+    of the whole volume per line. Here the transformed volume is kept, and a
+    frame of the same buffer, shape, dtype and transform only transforms the
+    planes the scan wrote since the previous frame: from the plane of the
+    previous frame (it may have been finished since) to the frame's
+    ``plane``. Anything else -- another buffer, a new shape, the scan going
+    back to an earlier plane, no plane -- transforms the whole frame once
+    and starts over. 2-D frames and the identity transform pass straight to
+    :func:`apply_display_transform`, as before.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self._key = None
+        self._buffer = None
+        self._scale = None
+        self._lastFlat = None
+
+    @staticmethod
+    def _keyOf(image, transform):
+        interface = image.__array_interface__
+        return (interface['data'][0], image.shape, image.strides,
+                image.dtype.str, transform)
+
+    def apply(self, image, scale, transform, plane):
+        image = np.asarray(image)
+        if transform.is_identity or image.ndim <= 2:
+            self.reset()
+            return apply_display_transform(image, scale, transform)
+        lead = image.shape[:-2]
+        key = self._keyOf(image, transform)
+        flat = None
+        if plane is not None and len(plane) == len(lead):
+            try:
+                flat = int(np.ravel_multi_index(tuple(int(v) for v in plane), lead))
+            except ValueError:
+                flat = None
+        if (key != self._key or self._buffer is None or flat is None
+                or self._lastFlat is None or flat < self._lastFlat):
+            self._buffer, self._scale = apply_display_transform(image, scale, transform)
+            self._key = key if flat is not None else None
+            self._lastFlat = flat
+            return self._buffer, self._scale
+        for index in range(self._lastFlat, flat + 1):
+            planeIndex = np.unravel_index(index, lead)
+            self._buffer[planeIndex] = apply_display_transform(
+                image[planeIndex], None, transform)[0]
+        self._lastFlat = flat
+        return self._buffer, self._scale

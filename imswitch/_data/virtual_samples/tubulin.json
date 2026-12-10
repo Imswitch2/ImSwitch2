@@ -1,0 +1,48 @@
+{
+  "title": "Microtubules of a whole cell (STED)",
+  "description": "A spread COS-7-like interphase cell: microtubules from a displaced perinuclear organising region to the cell edge, with crossings, short fragments and edge-parallel runs; the nucleus free of them. One 2-D section through the nucleus.",
+  "source": "Procedural phantom, qualitatively guided by the COS-7 tubulin images of Molecular Expressions (M. W. Davidson, Florida State University) and of D. Malide, NIH (Wellcome Collection, CC BY-NC 4.0), and by Descloux, Grussmayer and Radenovic, Nat. Methods 16, 918 (2019), doi:10.1038/s41592-019-0515-7 (COS-7 tubulin STED). No experimental pixels or traces were used.",
+  "fieldUm": [
+    44.4,
+    35.2
+  ],
+  "pixelSizeUm": 0.02,
+  "channels": [
+    {
+      "name": "tubulin",
+      "fluorophore": "ATTO647N",
+      "geometry": {
+        "file": "tubulin/centerlines.npz",
+        "kind": "filaments",
+        "shellRadiusUm": 0.023,
+        "labelsPerUm": 262.5,
+        "jitterUm": 0.003,
+        "brightnessShape": 2.0,
+        "seed": 12871
+      }
+    }
+  ],
+  "labels": {
+    "file": "tubulin/compartments.png",
+    "pixelSizeUm": 0.02,
+    "names": [
+      "none",
+      "cytoplasm",
+      "nucleus"
+    ]
+  },
+  "reference": {
+    "modality": "sted",
+    "psfFwhmNm": 55,
+    "pixelSizeUm": 0.02,
+    "apparentWidthNmQuartiles": [
+      69.0,
+      71.6,
+      75.2
+    ],
+    "lengthDensityPerUm": {
+      "within2umOfNucleus": 11.96,
+      "elsewhere": 6.35
+    }
+  }
+}

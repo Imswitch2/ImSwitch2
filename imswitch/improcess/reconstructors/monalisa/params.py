@@ -101,6 +101,8 @@ DEFAULT_PARAMS = {
     "background": "constant",
     "estimator": ESTIMATOR_LOCAL,
     "gaussian_estimator": ESTIMATOR_LOCAL,
+    # One signal convention for every Gaussian estimator, independent of preset.
+    "output_signal": "integrated",
     # Legacy per-estimator footprint keys are NOT part of the current
     # parameter contract. Old results are still interpreted by
     # footprint_from_params() before defaults are merged.

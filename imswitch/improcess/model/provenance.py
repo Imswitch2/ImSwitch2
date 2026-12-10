@@ -314,6 +314,50 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def recipe_id_for(plugin, encoded_params: dict) -> str:
+    """Stable identity for one reconstruction recipe.
+
+    The fingerprint deliberately contains only the reconstructor contract and
+    the already-encoded effective parameters -- never source identity or result
+    state.  It is recorded now for future "missing current recipe" UX, but is
+    not used by Auto eligibility in this pass.
+    """
+    if plugin is None:
+        return ""
+    payload = {
+        "plugin_id": str(getattr(plugin, "id", "") or type(plugin).__name__),
+        "plugin_version": str(getattr(plugin, "version", "") or ""),
+        "params_version": int(getattr(plugin, "params_version", 1) or 1),
+        "params": encoded_params or {},
+    }
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(canonical).hexdigest()
+
+
+def recipe_ids_from_graph(graph: dict | None) -> tuple[str, ...]:
+    """Distinct reconstruction recipe ids present in ``graph`` in node order."""
+    if not isinstance(graph, dict):
+        return ()
+    out = []
+    seen = set()
+    for node in (graph.get("nodes") or {}).values():
+        if not isinstance(node, dict) or node.get("op") != "reconstruct":
+            continue
+        recipe_id = str(node.get("recipe_id") or "")
+        if recipe_id and recipe_id not in seen:
+            seen.add(recipe_id)
+            out.append(recipe_id)
+    return tuple(out)
+
+
+def result_recipe_ids(result) -> tuple[str, ...]:
+    """Recipe fingerprints carried by a result's reconstruction provenance."""
+    return recipe_ids_from_graph(graph_of(result))
+
+
 def make_node(
     op: str,
     *,
@@ -381,6 +425,9 @@ def make_node(
         node["label"] = str(getattr(plugin, "name", "") or node["plugin_id"])
         node["plugin_version"] = str(getattr(plugin, "version", "") or "")
         node["params_version"] = int(getattr(plugin, "params_version", 1) or 1)
+        result_role = str(getattr(plugin, "result_role", "derived") or "derived")
+        if result_role != "derived":
+            node["result_role"] = result_role
     if params is not None or plugin is not None:
         node["params"] = encoded
     if reasons:
@@ -389,6 +436,8 @@ def make_node(
         node["source"] = dict(source)
     if extra:
         node.update({str(key): value for key, value in extra.items()})
+    if plugin is not None and op == "reconstruct":
+        node["recipe_id"] = recipe_id_for(plugin, encoded)
     if op == "opaque":
         node["replayable"] = False
         node.setdefault("reasons", ["origin not recorded"])
@@ -580,7 +629,7 @@ def _source_path_of(data_obj, kind: str):
         if not path:
             info = getattr(data_obj, "stack_info", None)
             path = getattr(info, "dataset_path", None)
-        return str(path) if path else None
+        return _file_path_or_none(path)
     info = getattr(data_obj, "source_info", None) or getattr(data_obj, "_source_info", None) or {}
     path = info.get("dataset_path") if isinstance(info, dict) else None
     if not path:
@@ -589,7 +638,28 @@ def _source_path_of(data_obj, kind: str):
             path = attrs.get("recording:dataset_path")
         except Exception:
             path = None
-    return str(path) if path else None
+    return _file_path_or_none(path)
+
+
+def _file_path_or_none(path) -> str | None:
+    """``path`` when it names a file on disk, else ``None``.
+
+    The fallbacks above read a *dataset* path: ``recording:dataset_path`` as
+    ImSwitch's recorder writes it (``/CAM/data``, the dataset inside the
+    container), a ``DataObj``'s array path inside the handle it was given,
+    a live stack's dataset path. None of those is a file a replay could
+    open; only a path that is on disk is recorded as one. A recording that
+    was never persisted, or a live stream read straight from the detector,
+    is then described without a path and its reconstruction marked
+    non-replayable, which is the truth.
+    """
+    if not path:
+        return None
+    path = str(path)
+    try:
+        return path if os.path.exists(path) else None
+    except (OSError, ValueError):
+        return None
 
 
 def describe_source(data_obj, *, metadata: bool = True) -> dict:
@@ -1323,7 +1393,11 @@ def source_metadata(obj, *, follow_saved_files: bool = True) -> dict[str, dict]:
     dtype, bytes as bytes, numpy scalars as numpy scalars -- plus
     ``file_attrs``, ``group_attrs``, ``lapse`` (each member's ``attrs``
     rebuilt) and ``manifest_document`` where recorded, and
-    ``attrs_verified`` (the stored copy against the recorded digest).
+    ``attrs_verified`` (the stored copy against the recorded digest). A
+    source a series run (``_series``) went on from also has ``series``: every
+    timepoint the run listed (``index``, ``path``, ``dataset``, ``time_s``,
+    ``used``) and, for those it opened, their ``attrs`` rebuilt from what
+    differed from this source's.
 
     A source recorded before this existed has no entry: a graph written by
     an older ImSwitch gives ``{}``.
@@ -1338,6 +1412,40 @@ def source_metadata(obj, *, follow_saved_files: bool = True) -> dict[str, dict]:
     return out
 
 
+def _series_members(graph: dict, node_id: str, anchor_attrs: dict) -> list[dict] | None:
+    """The timepoints a series run over source ``node_id`` read, each with its
+    attributes rebuilt from the run's record (see
+    :func:`~imswitch.improcess.reconstructors.series_run.series_extra`).
+    ``None`` when no series run read that source; members recorded before
+    their attributes were kept have no ``attrs``."""
+    found = None
+    for node in (graph.get("nodes") or {}).values():
+        if not isinstance(node, dict) or node.get("op") != "reconstruct":
+            continue
+        record = node.get("series")
+        inputs = node.get("inputs") or []
+        if not isinstance(record, dict) or not inputs or not isinstance(inputs[0], dict):
+            continue
+        if str(inputs[0].get("node")) != node_id:
+            continue
+        members = []
+        for member in record.get("members") or []:
+            if not isinstance(member, dict):
+                continue
+            item = {key: member.get(key) for key in ("index", "path", "dataset", "time_s", "used")}
+            if "attrs_changed" in member:
+                try:
+                    attrs = {key: value for key, value in anchor_attrs.items()
+                             if key not in set(member.get("attrs_removed") or ())}
+                    attrs.update(decode_metadata(member.get("attrs_changed") or {}))
+                    item["attrs"] = attrs
+                except Exception:  # noqa: BLE001 - a damaged record is reported without attrs
+                    pass
+            members.append(item)
+        found = (found or []) + members
+    return found
+
+
 def _collect_sources(graph, out: dict, via: tuple, follow: bool, depth: int = 0) -> None:
     if not isinstance(graph, dict) or depth > 32:
         return
@@ -1347,6 +1455,9 @@ def _collect_sources(graph, out: dict, via: tuple, follow: bool, depth: int = 0)
         entry = _decoded_record(description)
         if via:
             entry["via"] = list(via)
+        series = _series_members(graph, node_id, dict(entry.get("attrs") or {}))
+        if series is not None:
+            entry["series"] = series
         out[node_id] = entry
         if follow:
             for embedded in _embedded_graphs(entry):
@@ -1739,6 +1850,13 @@ def _source_metadata_bytes(nodes: dict) -> int:
     """
     total = 0
     for node in nodes.values():
+        record = node.get("series") if isinstance(node, dict) and node.get("op") == "reconstruct" else None
+        if isinstance(record, dict):
+            # A series run's per-timepoint attributes are recording metadata too.
+            for member in record.get("members") or []:
+                if isinstance(member, dict) and "attrs_changed" in member:
+                    total += len(json.dumps({"attrs_changed": member["attrs_changed"]}, ensure_ascii=False,
+                                            default=str).encode("utf-8"))
         if not isinstance(node, dict) or node.get("op") != "source":
             continue
         description = node.get("source")
@@ -1872,6 +1990,9 @@ __all__ = [
     "record_import",
     "record_process",
     "record_reconstruction",
+    "recipe_id_for",
+    "recipe_ids_from_graph",
+    "result_recipe_ids",
     "set_graph",
     "source_node_for",
     "validate_graph",

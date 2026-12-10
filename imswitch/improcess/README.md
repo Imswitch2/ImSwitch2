@@ -198,13 +198,13 @@ Supporting dataclasses (all in [`reconstructors/base.py`](reconstructors/base.py
 (the `out_shape`/`axis_labels`/`view_modes`/`axis_scales` a session commits to
 after inspecting the first stack).
 
-`MonalisaReconstructor` is the only implementation today
-([`reconstructors/monalisa/reconstructor.py`](reconstructors/monalisa/reconstructor.py),
-session in [`reconstructors/monalisa/live_session.py`](reconstructors/monalisa/live_session.py)):
-`begin()` localizes the SIM pattern and allocates the full `(Dataset, Base, T,
-Z, Y, X)` output once, `push()` scatters each incoming chunk's pixels into it
-by pattern-derived indices, `result()`/`finish()` return a copy of the buffer
-so far.
+`MonalisaReconstructor` implements this contract
+([`reconstructors/monalisa/reconstructor.py`](reconstructors/monalisa/reconstructor.py)).
+Its current Fast streaming implementation handles XY and multi-plane layouts;
+calibration timing and preview allocation depend on the selected settings.
+The older [`MonalisaLiveSession`](reconstructors/monalisa/live_session.py)
+remains available for compatibility. Neither path changes the
+`ProcessingResult` contract.
 
 See §3.4 for how a session is driven; §4.3 for how to add streaming support to
 your own reconstructor.
@@ -272,7 +272,7 @@ clears the registry and repopulates it:
 2. `plugin_ids_from_config(processing_config)` returns
    `(reconstructor_ids, processor_ids, has_plugin_config)`:
    - if the block contains a `reconstructors` **or** `processors` key →
-     **config-driven mode**, using those lists (defaults `["monalisa"]` /
+     **config-driven mode**, using those lists (defaults `["view-only"]` /
      `["drift-correct"]` if only one key is present);
    - otherwise → **standalone defaults**: `["view-only"]` reconstructor +
      `["drift-correct"]` processor.
@@ -353,64 +353,115 @@ ResultProcessorController (one per runtime-loaded processor)
             └─► chains back into the viewer / next processor
 ```
 
-### 3.3 File-watcher path (removed)
+### 3.3 Session Monitor, queue, and finite reconstruction (primary path)
 
-The directory-watching controller (`WatcherFrameController`) no longer exists.
-Reconstruction starts from the interactive path (§3.2) or from the live
-streaming path (§3.4).
+[`ProcessingSessionController`](controller/ProcessingSessionController.py)
+owns the **Session Monitor**: it discovers logical acquisitions, including
+multi-timepoint recordings, and admits *new* acquisitions to Auto according
+to the operator's current monitoring policy. It does not reconstruct them.
 
-### 3.4 Live streaming path
+Opening a Session, explicit Review-mode refresh and starting Monitor reconcile
+a detached `ProcessingSession` in a cancellable background task. The Data workspace is
+locked and the shared queue cannot advance until the task ends. Only the GUI
+owner may publish the manifest and adopt the completed catalog; a stale,
+failed or cancelled task leaves the active catalog intact. Switch off Monitor
+and finish running reconstructions/saves before starting discovery. Monitor
+startup captures the pre-catch-up filesystem baseline and reuses unchanged
+catalog metadata; Auto remains off until explicitly enabled. Incremental
+observation and cleanup-triggered reconciliation retain their synchronous paths.
 
-For a recording that is still being written, ImProcess can reconstruct it
-incrementally instead of waiting for it to close. Two drivers feed the same
-streaming machinery:
+[`ProcessingQueueController`](controller/ProcessingQueueController.py) owns the
+shared serial execution lane for Session manual/Auto jobs and Quick Load jobs.
+The choice of execution engine is independent of the Auto/manual origin:
 
-- **`LiveModeController`** ([`controller/LiveModeController.py`](controller/LiveModeController.py))
-  — polls a watched folder tree for new recording stores (Zarr/HDF5, including
-  per-file timelapses), queues them, and processes one store at a time once it
-  is complete enough to open (see `_is_store_complete` / `_lapse_key` for the
-  completeness and timelapse-grouping rules).
-- **`MemoryLiveController`** ([`controller/MemoryLiveController.py`](controller/MemoryLiveController.py))
-  — routes in-RAM HDF5 recordings handed off directly from imcontrol (no disk
-  polling); currently runs them through the plain batch `process()` path.
+- **Growing acquisition + explicit Follow + supported settings + safe committed-
+  frame reader** → [`QtIncrementalRunner`](execution/runner.py) with independent
+  reader/processor workers, progressive previews and scientifically completed
+  timepoint publication. The queue owns terminal result publication and cleanup.
+- **Completed acquisition (including manual All/Current T/Range)** → the
+  conventional finite `ReconstructionWorker`. Completed timepoints can be
+  published progressively without opening a live source watcher. Finite
+  manual jobs rediscover logical timepoint members at execution time, since a
+  Session catalog captured while a store was growing may be incomplete.
+- **Growing acquisition without a safe Follow path** → wait for trustworthy
+  completion/readiness, then use finite reconstruction (or process sealed
+  timepoints when the plugin supports progressive finite execution).
 
-Both hand a `LiveSource` + the active reconstructor to the shared
-**`LiveReconstructionController`** ([`controller/LiveReconstructionController.py`](controller/LiveReconstructionController.py)),
-which branches on `reconstructor.supports_streaming`:
+The execution policy is in [`execution/policy.py`](execution/policy.py), source
+readiness in [`execution/readiness.py`](execution/readiness.py), and semantic
+result publication in [`execution/result_publication.py`](execution/result_publication.py).
+Completed results are kept on failure/Cancel, while incomplete provisional
+previews are not treated as completed scientific timepoints. The Session
+indexes successive live snapshots from **one queue job** as one result.
+
+`View only` explicitly supports Session Auto for raw-data inspection. With Live
+on, it previews committed frames as they arrive; with Live off (or an unsafe
+live reader), it uses finite processing and can assemble independently sealed
+timepoints. Its outputs remain **inspection** results: no automatic duplicate
+raw-data save and no change to the Session's scientifically processed status.
+`Time lapse` also opts into manual Session reconstruction and finite Auto.
+Its configured detector, time-axis and incomplete-point policies are applied
+when assembling one lazy T-stack from the complete logical acquisition. Auto
+waits for explicit writer-completion evidence; it does not provide Live viewing.
+`Open in viewer` remains a separate default-settings inspection shortcut.
+Both inspection plugins leave Session scientific processing and auto-save state
+unchanged. Other inspection plugins remain ineligible unless opted in.
+
+### 3.4 Legacy watcher and direct-memory compatibility paths
+
+The older **Directory Watcher** dock remains separately available. Its
+[`LiveModeController`](controller/LiveModeController.py) drives a
+[`LiveReconstructionController`](controller/LiveReconstructionController.py)
+using [`LiveSource`](live/sources.py) readers and legacy stream/batch workers.
+This is a *compatibility path*, not an alternate entry point owned by the
+Session processing queue. Do not remove it solely because Session Monitor is
+available.
+
+[`MemoryLiveController`](controller/MemoryLiveController.py) handles in-RAM
+HDF5 recordings handed off by ImControl. It routes completed datasets through
+the active reconstructor's `process()` path, rather than through the Session
+incremental runner. The exact compatibility of these paths should be validated
+before a future legacy consolidation.
+
+When the Multidata panel's *In-memory recordings* policy is *Open and
+reconstruct*, `MemoryLiveController` reads each handed-over recording via
+`DataObj`, so grouped metadata and `scanN` lapse groups are seen as from a
+file. It does not use the streaming machinery below.
+
+**ImControl's `LiveRecon` widget**
+(`imswitch/imcontrol/controller/controllers/LiveReconController.py`) feeds the
+same `LiveReconstructionController` from a `LiveSource` over a detector chunk
+queue (`imswitch/imcontrol/model/liverecon/`), with no file in between.
+
+In `LiveReconstructionController`, the reconstructor's own session is used
+when it streams; any other reconstructor is wrapped in a `StackBatchSession`
+([`live/batch_session.py`](live/batch_session.py)), which collects one
+complete stack and runs `process()` on it, so the workers, buffer, cadence and
+provenance are the same either way:
 
 ```
-LiveSource.open(path)  ──►  StackInfo
-   │  poll() yields Chunks as the file grows
+LiveSource.open(arg)  ──►  StackInfo
+   │  poll() yields Chunks as frames arrive (a growing file, or a detector queue)
    ▼
-supports_streaming?
-   │                                                  │
-   │ yes (StreamingReconstructor)                     │ no (plain Reconstructor)
-   ▼                                                  ▼
-LiveStreamWorker (own QThread)                    LiveStreamWorker buffers all
-   │ first stack ──► session.begin() (StreamPlan)     Chunks until is_complete()
-   │ resume() gate releases remaining chunks              │
-   ▼                                                       ▼
-LiveProcessWorker (own QThread)                   reconstructor.process(buffered_data)
-   │ session.push(chunk) each Chunk                        │
-   │ session.result() every N chunks                        │
-   │   ──► emit sigLiveResultUpdated(result)                │
-   │ source complete ──► session.finish()                   │
-   └── emit sigResultProduced(result, "Live Reconstruction") ┘
-            └─► ReconstructionViewController.liveResultUpdated / resultProduced
-                 (refreshes the current list item in place, or adds one)
+LiveStreamWorker (own QThread)
+   │ first stack ──► session.begin() (StreamPlan)        session =
+   │ resume() gate releases remaining frames               make_session()        (streams)
+   ▼                                                    or StackBatchSession(r)  (batch: one
+LiveProcessWorker (own QThread)                            process() per complete stack)
+   │ session.push(frame) per frame from the RawDataBuffer
+   │ session.result() after begin(), at each stack end, else every
+   │   liveViewerUpdateIntervalS ──► emit sigLiveResultUpdated(result)
+   │   (None = nothing yet; the same object again = nothing new)
+   │ source complete ──► session.finish()
+   └── emit sigLiveResultUpdated(final result)
+            └─► ReconstructionViewController.liveResultUpdated
+                 (refreshes the run's list item in place)
 ```
 
-`LiveSource` ([`live/sources.py`](live/sources.py)) is the format-agnostic
-polling contract — `open(path_or_handle) -> StackInfo`, `poll() -> list[Chunk]`,
-`is_complete() -> bool`. Built-in sources: `ZarrLiveSource`/`Hdf5LiveSource`
-(single growing store) and `Zarr/Hdf5{MultiFileLapseSource,LapseSource}` (a
-per-file timelapse streamed as one continuous frame range across files).
-`live/source_factory.make_live_source(path)` picks one by suffix.
-
-Failure semantics: startup/source failures and `session.finish()` exceptions are
-routed to `_finish_without_result()`, so `LiveReconstructionController.sigFinished`
-still fires without a final `sigResultProduced` payload. This keeps
-`LiveModeController`'s queue moving even when one live reconstruction fails.
+The modern incremental runner and the legacy watcher may use the same
+`StreamingSession` plugin contract, but they own different UI and job
+lifecycles. New Session features should normally be implemented in the shared
+queue/runner, not copied into the legacy watcher.
 
 ---
 
@@ -490,10 +541,12 @@ for a compact, fully N-D example.
 ### 4.3 Add live/streaming support to a reconstructor (optional)
 
 Only worth doing if your modality benefits from an incrementally-updating
-display while the recording is still being written; otherwise skip this and
-your `Reconstructor` gets streamed via the batch-fallback path automatically
-(§3.4) — the whole recording is buffered and passed through your existing
-`process()` once it completes.
+display while a recording is still growing. Otherwise implement `process()`:
+Session waits for a safe finite input and uses `ReconstructionWorker`. The
+separate legacy Directory Watcher and ImControl's `LiveRecon` drive a
+non-streaming `Reconstructor` through `StackBatchSession` automatically
+(§3.4) — each complete stack is passed through your existing `process()` as
+soon as it is in.
 
 1. Subclass `StreamingReconstructor` instead of `Reconstructor` and set
    `supports_streaming = True` (the default).
@@ -507,19 +560,21 @@ your `Reconstructor` gets streamed via the batch-fallback path automatically
      place to consume `init_obj.data` itself via your own `push()` (see the
      MoNaLISA session) so the caller only streams the remainder.
    - `push(chunk, start, end)` — scatter one more `[start:end)` frame range
-     into the buffer. Must tolerate being called with ranges that cross your
-     internal "logical stack" boundaries if your modality has them (MoNaLISA's
-     `push()` splits an incoming chunk at `num_frames_in_stack` boundaries
-     itself, since the source streams multiple timepoints as one continuous
-     global range).
-   - `result()` — return a cheap snapshot (e.g. `buffer.copy()`) for periodic
-     display refresh; keep this fast, it runs on every `update_cadence`-th
-     chunk (default every 5).
+     into the buffer. Must tolerate chunk boundaries that do not match scan
+     lines or logical timepoints; the MoNaLISA Fast session uses the recorded
+     acquisition layout to route frames to the correct plane.
+   - `result()` — return a displayable snapshot for progressive preview;
+     actual preview frequency is controlled by the execution driver, not the
+     scientific reconstruction contract. Keep it fast: the legacy live
+     controller calls it once right after `begin()`, at every stack end and
+     otherwise at most every `liveViewerUpdateIntervalS` seconds (default 0.2).
+     Returning `None` means "nothing to show yet", and handing out the same
+     object twice means "nothing new".
    - Optionally override `finish()` (default calls `result()`) and `close()`
      (default no-op) to release GPU buffers etc.
-4. Keep `finish()` robust and idempotent where possible. If it does raise,
-   the live controller treats that recording as failed, emits `sigFinished`
-   without a final result, and advances the queue (§3.4).
+4. Keep `finish()` robust and idempotent where possible. In the Session path,
+   the incremental runner reports failure and the shared queue retains any
+   completed scientific timepoints while releasing its execution slot.
 5. Register/enable it exactly as in §4.1 — streaming is a capability of the
    reconstructor, not a separate registry entry.
 
@@ -574,10 +629,16 @@ Rules:
   ImProcess uses **standalone defaults**: reconstructor `["view-only"]`,
   processor `["drift-correct"]`. If at least one of the two keys is present,
   ImProcess is in **config-driven mode**; a missing companion key defaults to
-  `["monalisa"]` (reconstructors) / `["drift-correct"]` (processors). Ids not in
-  the corresponding `_AVAILABLE_*` dict raise a startup `KeyError` that lists
-  the unknown IDs and available built-ins. Explicit list order is preserved, so
-  the first configured reconstructor is the initial active reconstructor. This
+  `["view-only"]` (reconstructors) / `["drift-correct"]` (processors). Ids that
+  are neither built-in nor a drop-in plugin on this computer are skipped at
+  startup with one warning each that lists the available IDs; if no configured
+  reconstructor is known, the standalone default is registered instead. The
+  `register_default_*` functions themselves stay strict (`KeyError`). Explicit
+  list order is preserved, so the first configured reconstructor this computer
+  has is the one active at startup (the registry keeps registration order,
+  `ReconstructorManagerController._select_reconstructor` takes the first, and
+  the Parameters-dock picker opens on it). There is no separate key: the config
+  editor's "Starts with" combo writes the chosen reconstructor first. This
   is the initial registry population; runtime-loaded tools and registry-backed
   startup panels may register their required processor later.
 - **Panel flags.** Each `is_*_panel_enabled()` getter reads its boolean key and

@@ -20,7 +20,8 @@ def bestLevels(arr):
     as background, and the levels running from the first to the last bin
     holding more than 1/5000 of them -- so a few hot or dead pixels saturate
     instead of setting the range. As in ImageJ, when no bin qualifies, or
-    the two ends meet, the levels are the data's own minimum and maximum.
+    the two ends meet, the levels are the data's own minimum and maximum
+    (finite values only; one unit wide for a constant image).
 
     The earlier port (via the CMCI ImageJ cookbook) began its search at the
     second bin, and returned inverted levels for an image with no

@@ -413,7 +413,7 @@ def test_new_scan_preset_is_contextual_and_does_not_modify_live_hardware():
         ctrl.saveLaserPreset("Acquisition", "scan")
 
     assert setup.laserPresets["Acquisition"] == {
-        "context": "scan", "powers": {"488": {"value": 40.0}}
+        "context": "scan", "powers": {"488": {"value": 40.0, "valueUnits": "mW"}}
     }
     assert ctrl._master.lasersManager["488"].calls == []
 
@@ -433,9 +433,9 @@ def test_coupled_new_preset_is_unspecified_but_update_preserves_existing_context
         ctrl.saveLaserPreset("New coupled", "live")
         ctrl.saveLaserPreset("Scan preset", "live")
 
-    assert setup.laserPresets["New coupled"] == {"488": {"value": 7.0}}
+    assert setup.laserPresets["New coupled"] == {"488": {"value": 7.0, "valueUnits": "mW"}}
     assert setup.laserPresets["Scan preset"] == {
-        "context": "scan", "powers": {"488": {"value": 7.0}}
+        "context": "scan", "powers": {"488": {"value": 7.0, "valueUnits": "mW"}}
     }
 
 
@@ -452,7 +452,7 @@ def test_new_live_preset_in_separated_is_contextual():
         ctrl.saveLaserPreset("Screening", "live")
 
     assert setup.laserPresets["Screening"] == {
-        "context": "live", "powers": {"488": {"value": 3.0}}
+        "context": "live", "powers": {"488": {"value": 3.0, "valueUnits": "mW"}}
     }
 
 
@@ -495,10 +495,10 @@ def test_saving_preset_does_not_select_unless_requested():
         assert ctrl._selectedPresetByContext[LaserPowerContext.SCAN] == "Selected"
 
     assert setup.laserPresets["Other"] == {
-        "context": "scan", "powers": {"488": {"value": 40.0}}
+        "context": "scan", "powers": {"488": {"value": 40.0, "valueUnits": "mW"}}
     }
     assert setup.laserPresets["Selected"] == {
-        "context": "scan", "powers": {"488": {"value": 40.0}}
+        "context": "scan", "powers": {"488": {"value": 40.0, "valueUnits": "mW"}}
     }
     assert ctrl._master.lasersManager["488"].calls == []
 
@@ -646,7 +646,7 @@ def test_save_current_values_to_does_not_load_or_change_selected_preset():
         ctrl.saveCurrentValuesTo("Other")
 
     assert setup.laserPresets["Other"] == {
-        "context": "scan", "powers": {"488": {"value": 42.0}}
+        "context": "scan", "powers": {"488": {"value": 42.0, "valueUnits": "mW"}}
     }
     assert ctrl._selectedPresetByContext[LaserPowerContext.SCAN] == "Current"
     assert ctrl.getLaserPowerSetting("488", "scan") == 42.0

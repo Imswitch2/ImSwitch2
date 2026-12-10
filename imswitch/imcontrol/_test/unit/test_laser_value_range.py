@@ -45,7 +45,7 @@ def _controller(lasers, presets=None):
         _widget=Mock(),
         _logger=Mock(),
         _commChannel=SimpleNamespace(sharedAttrs={}),
-        _setupInfo=SimpleNamespace(laserPresets=presets or {}),
+        _setupInfo=SimpleNamespace(laserPresets=presets or {}, lasers={}),
         settingAttr=False,
         is_scanning=False,
         _powerMode=LaserPowerMode.SEPARATED,
@@ -53,6 +53,8 @@ def _controller(lasers, presets=None):
         _livePowerValues={},
         _scanPowerValues={},
         _selectedPresetByContext={},
+        _scanLaserState={},
+        _resumableLiveEnabledSnapshot=None,
     )
     controller.__dict__['_refreshLaserRow'] = lambda *a, **k: None
     controller.__dict__['_refreshPresetControls'] = lambda *a, **k: None

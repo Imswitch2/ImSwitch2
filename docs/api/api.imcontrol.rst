@@ -22,6 +22,17 @@ api.imcontrol
 
       Always available.
 
+   .. method:: activateLaserCalibration(laserName: 'str', calibrationId: 'str', allowMismatch: 'bool' = False) -> 'bool'
+
+      Put the stored calibration ``calibrationId`` in force for
+      ``laserName`` for this session (refused while the laser is on; its
+      setpoint is reset to 0 %). A calibration made for another device is
+      refused unless ``allowMismatch``; one with a different drive unit
+      always, and so is any swap without the *Laser* panel. Returns True
+      when it is in force.
+
+      Always available.
+
    .. method:: activateRotScan(activate: bool)
 
       API callable method to activate or deactivate the scan.
@@ -62,6 +73,12 @@ api.imcontrol
                          - ``z_positioner_name`` (str): name of Z positioner
                          - ``time_resolved_detector_name`` (str): detector implementing
                            the time-resolved contract
+                         - ``time_resolved_detector_names`` (list[str]): several such
+                           detectors (e.g. two FLIM channels on one Time Tagger), by
+                           name in ``facade.time_resolved_detectors``; the
+                           time-resolved workflows run on all of them in one scan and
+                           save one set of files per detector. ``facade.time_resolved``
+                           is the first.
                          - ``hwp_name`` / ``qwp_name`` (str): rotator names
                          - ``hwp_presets`` / ``qwp_presets`` (RotatorPresets)
                          - ``scan_workflow`` / ``scan_done_signal``: optional overrides;
@@ -83,6 +100,13 @@ api.imcontrol
       >>> facade.laser_con.set_constant_power(['488'], [50.0])
 
       Always available.
+
+   .. method:: cancelFocusLockResume() -> None
+
+      Cancels a resumeFocusLock wait (a Stop). Z stays where it is; the
+      lock is left 'lost' with its setpoint kept. Safe from any thread.
+
+      Needs *FocusLock* in ``availableWidgets``.
 
    .. method:: changed3StepDelayPar(d3StepDelay)
 
@@ -251,7 +275,20 @@ api.imcontrol
       The focus lock's state: ``'unlocked'``, ``'locked'``,
       ``'suspended'`` (a scan owns the focus axis and the lock is held for
       it), ``'reacquiring'`` (the scan is over and the lock waits for the
-      signal to come back) or ``'reacquire-failed'``.
+      signal to come back), ``'reacquire-failed'``, ``'holding'`` (frames
+      not trustworthy: Z frozen, setpoint kept), ``'lost'`` (held too long
+      or a relock failed; setpoint kept), ``'paused'`` (pauseFocusLock) or
+      ``'relocking'`` (stepping back to the setpoint).
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: getFocusLockStatus() -> dict
+
+      Focus-lock state with the live frame confidence (0..1), the names
+      of the blocking trust tests the last frame failed (``reasons``), the
+      image-change warnings it raised (``warnings``), why it is
+      holding (``heldFor``) or lost (``lostReason``), the fixed thresholds in
+      use, and the last relock result.
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -293,7 +330,20 @@ api.imcontrol
 
    .. method:: getLaserActive(laserName: str) -> bool
 
-      Return the current Live ON/OFF state for ``laserName``.
+      Whether the specified laser's emission is switched on: the state the
+      controller last applied (the ``Enabled`` shared attribute), which the
+      laser power LUT procedure records and restores. ``isLaserActive`` reads
+      the Laser widget's toggle instead.
+
+      Needs *Laser* in ``availableWidgets``.
+
+   .. method:: getLaserCalibration(laserName: 'str') -> 'Dict[str, Any]'
+
+      What the laser's value means now: ``state`` (``'calibrated'``,
+      ``'raw'`` or ``'failed'``), ``units``, the calibration ``id``,
+      ``contentHash``, ``measuredAt``, ``comment``, ``powerUnit`` and the
+      predicted ``power`` at the current setpoint (None without a power
+      unit), and ``error`` when a referenced calibration did not load.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -410,6 +460,13 @@ api.imcontrol
       running, for the frame to be new.
 
       Needs *View* in ``availableWidgets``.
+
+   .. method:: getLockedImages() -> list
+
+      The locked images in the viewer: one dict each (``name``,
+      ``detector``, ``taken``, ``partial``, ``shape``), oldest first.
+
+      Needs *Image* in ``availableWidgets``.
 
    .. method:: getPositionerAxes(positionerName: str) -> List[str]
 
@@ -736,6 +793,14 @@ api.imcontrol
 
       Always available.
 
+   .. method:: getStoredCalibrations() -> 'List[Dict[str, Any]]'
+
+      The calibrations in the global store: ``id``, ``laser`` (made
+      for), ``wavelength``, ``measuredAt``, ``comment``, ``created``,
+      ``contentHash`` and ``path``.
+
+      Always available.
+
    .. method:: getTargets() -> List[dict]
 
       The target list, one dict per target in acquisition order.
@@ -764,9 +829,22 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
+   .. method:: importLaserCalibration(path: 'str', laserName: 'str' = '', fitMonotone: 'bool' = False) -> 'str'
+
+      Import a calibration CSV (for example the ``lut_file`` of
+      :meth:`measureLaserPowerLut`) into the global calibration store and
+      return its id. ``laserName`` names the laser it was made for when
+      the file does not say. A file whose power is not monotonic in the
+      drive is refused unless ``fitMonotone``: then the isotonic fit of
+      ``measureLaserPowerLut`` is applied and recorded as "fitted on
+      import". Nothing is activated.
+
+      Always available.
+
    .. method:: isFocusLocked() -> bool
 
-      Whether the focus is locked right now.
+      Whether the focus is locked and correcting right now (not
+      holding, paused or relocking).
 
       Needs *FocusLock* in ``availableWidgets``.
 
@@ -870,6 +948,19 @@ api.imcontrol
 
       Needs *Tiling* in ``availableWidgets``.
 
+   .. method:: lockImage(detectorName: Optional[str] = None) -> list
+
+      Keep a copy of a live image as a layer of its own (Lock image).
+
+      ``detectorName`` names the detector; without it, every detector of the
+      running scan, or else every detector with a live image. Each lock is a
+      hidden, unprotected layer named ``<detector> (locked HH:MM:SS)`` under
+      the live layer, with the live layer's scale, scan geometry, colormap and
+      levels; one taken while a scan fills the image is marked partial in
+      its metadata. Returns the names of the locked layers.
+
+      Needs *Image* in ``availableWidgets``.
+
    .. method:: measureLaserPowerLut(laser: 'str', meter: 'str', drive_values: 'Sequence[float]', confirm_dark: 'Optional[Callable[[], bool]]' = None, folder: 'Optional[str]' = None, samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, allow_unverified_timing: 'bool' = False, notes: 'str' = '', progress: 'Optional[Callable]' = None) -> 'LaserLutReport'
 
       Measure a laser's power against its raw drive and write the
@@ -887,6 +978,8 @@ api.imcontrol
       Runs go to ``folder`` (default ``ImSwitchConfig/measurement_runs``).
       With ``allow_unverified_timing`` (until the meter's timing is checked
       on hardware) the run is kept but no LUT is written.
+      ``importLaserCalibration(report.lut_file)`` adds the LUT to the global
+      calibration store, where Hardware → Calibrations… can activate it.
 
       Needs *Instruments* in ``availableWidgets``.
 
@@ -922,6 +1015,10 @@ api.imcontrol
 
       Move one flip mirror and all linked followers to state 0 or 1.
 
+      Returns True when every mirror moved, False otherwise (a follower, an
+      unknown name, a device error): the smart pipeline's flip-mirror action
+      reads it.
+
       Needs *FlipMirror* in ``availableWidgets``.
 
    .. method:: moveAbs(name: str, pos: float) -> None
@@ -948,6 +1045,29 @@ api.imcontrol
    .. method:: moveSetupModeGroup(groupId, offset)
 
       Move a group by ``offset`` positions and return the updated registry.
+
+      Always available.
+
+   .. method:: pauseFocusLock() -> str
+
+      Pauses focus correction (Z held where it is, measurement ignored),
+      e.g. for an XY move. Returns the state afterwards: ``'paused'``, or
+      ``'unlocked'`` / ``'lost'`` / a scan state when there was no active
+      lock to pause. Safe from any thread; waits at most 2 s for the
+      focus lock's thread, then at most 5 s for a Z correction already on
+      its way to the actuator, so none arrives after this returns. Follow
+      with resumeFocusLock.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: planReplayFromFile(filePath: 'str', dataset: 'Optional[str]' = None) -> 'Dict[str, Any]'
+
+      Describes what loading the settings of the recording ``filePath``
+      (an HDF5 file, or a Zarr store folder) into this setup would do,
+      without applying anything: every device the file names, whether this
+      setup has it, the candidates that could replace it and each stored
+      value checked against the current device's range. ``dataset`` names
+      the detector group when the file holds several.
 
       Always available.
 
@@ -1018,6 +1138,29 @@ api.imcontrol
 
       Needs *Recording* in ``availableWidgets``.
 
+   .. method:: reengagePreviousFocusLock() -> str
+
+      Re-engages the lock saved for this setup and focus actuator (its
+      setpoint, reference and calibration) by a bounded relock from the
+      current Z. Never happens by itself. Returns the state afterwards
+      (``'relocking'`` when started). Raises RuntimeError when nothing
+      usable is stored or the focus camera is off.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: removeLockedImage(name: str) -> bool
+
+      Delete the locked image layer ``name``; False when there is none.
+
+      Needs *Image* in ``availableWidgets``.
+
+   .. method:: removeStaleLayers() -> list
+
+      Delete the dimmed live layers of detectors the last scan left out;
+      returns their detector names. They come back with their next frame.
+
+      Needs *Image* in ``availableWidgets``.
+
    .. method:: removeTarget(targetId: int) -> bool
 
       Drop one target by id; returns whether it existed.
@@ -1044,6 +1187,18 @@ api.imcontrol
 
       Always available.
 
+   .. method:: replaySettingsFromFile(filePath: 'str', dataset: 'Optional[str]' = None, allowMoves: 'bool' = False) -> 'Dict[str, Any]'
+
+      Loads the settings of the recording ``filePath`` (an HDF5 file or
+      a Zarr store folder) into this setup without asking: only devices
+      that match exactly and values inside the current device's range are
+      applied; lasers are never switched on, and stages and rotators move
+      only with ``allowMoves=True``. Returns ``{'plan': ..., 'result':
+      {'applied', 'skipped', 'failed'}}``. ``dataset`` names the detector
+      group when the file holds several.
+
+      Always available.
+
    .. method:: reserve(rotators: 'Iterable[str]' = (), lasers: 'Iterable[str]' = (), positioners: 'Iterable[Sequence[str]]' = (), instruments: 'Iterable[str]' = (), *, waveform_outputs: 'bool' = True, owner: 'str' = 'script', deadline_s: 'float' = 5.0) -> 'ReservationHandle'
 
       Reserve audited devices for exclusive, owner-bound use.
@@ -1058,6 +1213,28 @@ api.imcontrol
       control.
 
       Needs *Reservation* in ``availableWidgets``.
+
+   .. method:: resumeFocusLock(settleS: float = 0.2, timeoutS: float = 10.0) -> str
+
+      Resumes a paused (or holding / lost) focus lock: waits ``settleS``
+      seconds, then steps Z back toward the kept setpoint in bounded steps
+      (see the relock limits) and re-engages the loop. Blocks until done,
+      at most about ``settleS + timeoutS`` seconds. Returns ``'locked'``,
+      ``'failed'`` (state ``'lost'``; ordinary failure restores the last good Z,
+      directed recovery failure restores its starting Z when possible),
+      ``'unlocked'`` (no lock was wanted) or ``'cancelled'``
+      (cancelFocusLockResume). Call it from a script or worker thread, not
+      from the GUI thread.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: runLaserOnRawUnits(laserName: 'str') -> 'bool'
+
+      Run ``laserName`` without a calibration for this session (its
+      value becomes the raw drive, reset to the minimum; refused while the
+      laser is on).
+
+      Always available.
 
    .. method:: runScan(source: Optional[str] = None) -> imswitch.imcontrol.model.scan_request.ScanRunHandle
 
@@ -1226,13 +1403,43 @@ api.imcontrol
 
       Needs *FocusLock* in ``availableWidgets``.
 
+   .. method:: setFocusLockHoldSettings(goodFramesToResume: int = 5, holdTimeoutS: float = 60.0, badFramesToHold: int = 2, maxJumpUm: float = 1.0, holdOnImageChange: bool = False, maxJumpPx: float = 5.0) -> None
+
+      Consecutive trustworthy frames needed to leave 'holding', how
+      long to hold before giving up to 'lost', how many untrusted frames in
+      a row start a hold, the largest spot movement between frames (as µm
+      of Z, beyond what the last correction explains) that is still
+      followed (``maxJumpPx``: the same in camera rows, used while there is
+      no calibration), and whether image-change warnings (intensity,
+      correlation, width, second peak, agreement) also hold.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
+   .. method:: setFocusLockRelockLimits(maxStepUm: float = 0.5, maxExcursionUm: float = 3.0, tolerancePx: float = 1.0, timeoutS: float = 10.0, searchEnabled: bool = False, searchRangeUm: float = 2.0, minCorrelation: Optional[float] = None, recoveryEnabled: Optional[bool] = None, recoveryStepUm: Optional[float] = None, recoveryMaxSteps: Optional[int] = None, recoveryMaxAttempts: Optional[int] = None, recoveryTolerancePercent: Optional[float] = None, recoveryAutoAfterHold: Optional[bool] = None) -> None
+
+      Relock safety limits: largest Z step (µm), largest total distance
+      from the last good Z (µm), error at which the loop takes over (px),
+      relock timeout (s), and the optional bounded Z search when the spot
+      is not on the camera (off by default). Minimum relock correlation
+      is 0..1; 0 uses the normal focus signal without correlation checks
+      during relock. Directed recovery optionally moves a visible clipped or
+      poorly correlated spot toward the saved setpoint in fixed planned
+      corrections, repeating on endpoint improvement up to recoveryMaxAttempts.
+      recoveryTolerancePercent is the allowed residual error as a percentage
+      of the initial series error (floored by tolerancePx). recoveryAutoAfterHold
+      optionally starts recovery after hold timeout, with a visible spot and
+      valid calibration. Recovery settings apply to the next relock; None keeps the existing
+      optional values. Refuses invalid values.
+
+      Needs *FocusLock* in ``availableWidgets``.
+
    .. method:: setLaserActive(laserName: str, active: bool) -> None
 
       Sets whether the specified laser is powered on.
 
       Needs *Laser* in ``availableWidgets``.
 
-   .. method:: setLaserPowerSetting(laserName: str, value: Union[int, float], context='live') -> None
+   .. method:: setLaserPowerSetting(laserName: str, value: Union[int, float], context='live') -> bool
 
       Set one configured Live/Scan power setting.
 
@@ -1240,7 +1447,8 @@ api.imcontrol
       separated acquisition applies it; in coupled mode it can therefore be
       configured as dormant future separated-mode state without affecting
       current hardware. A value that is not a number or lies outside the
-      laser's range raises ValueError and changes nothing.
+      laser's range raises ValueError and changes nothing. Returns False if
+      a Live hardware command was refused, True otherwise.
 
       Needs *Laser* in ``availableWidgets``.
 
@@ -1250,11 +1458,12 @@ api.imcontrol
 
       Needs *Laser* in ``availableWidgets``.
 
-   .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> None
+   .. method:: setLaserValue(laserName: str, value: Union[int, float]) -> bool
 
-      Set the live value of a laser (legacy API). A value that is not a
-      number or lies outside the laser's range (``getLaserInfo``) raises
-      ValueError and is not sent.
+      Set the live value of a laser (legacy API). Returns False when the
+      laser refused the value (it then keeps its previous value). A value
+      that is not a number or lies outside the laser's range
+      (``getLaserInfo``) raises ValueError and is not sent.
 
       Needs *Laser* in ``availableWidgets``.
 

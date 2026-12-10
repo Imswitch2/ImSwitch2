@@ -1,7 +1,7 @@
 """Where each ImProcess panel goes by default.
 
 The reconstruction viewer keeps the centre. The data a reconstruction starts
-from -- its parameters, the actions, the current and multi data -- is the
+from -- its parameters, unified Data workspace and current data -- is the
 column left of it; the tools that work on a result (ROI manager, the
 processors, metadata, annotations) are tabs in the column right of it; the
 wide, short panels (the Results table, the Graph, the Profile) are tabs of a
@@ -26,8 +26,8 @@ from imswitch.imcommon.model.dock_placement import (
 #: The tab groups of the default layout, top to bottom in each zone.
 STACKS: Dict[str, DockStack] = {stack.name: stack for stack in (
     DockStack('reconstructor', DockZone.LEFT, 0, 'The active reconstructor and its parameters'),
-    DockStack('actions', DockZone.LEFT, 1, 'Reconstruct and load'),
-    DockStack('data', DockZone.LEFT, 2, 'The data being reconstructed'),
+    DockStack('workspace', DockZone.LEFT, 1, 'Data workspace and reconstruction actions'),
+    DockStack('data', DockZone.LEFT, 2, 'Current data and streaming inspector'),
     DockStack('roi', DockZone.RIGHT, 0, 'Regions of interest'),
     DockStack('tools', DockZone.RIGHT, 1, 'Processors and tools that work on a result'),
     DockStack('tables', DockZone.BOTTOM, 0, 'Results table, curves and profiles'),
@@ -42,10 +42,9 @@ FALLBACK_STACK = 'tools'
 #: further forward the tab; the first is the one used most.
 PANELS = {
     'Parameters': ('reconstructor', SizeClass.FORM, 0),
-    'Actions': ('actions', SizeClass.COMPACT, 0),
+    'Data': ('workspace', SizeClass.FORM, 0),
     'Current data': ('data', SizeClass.FORM, 0),
-    'Multidata management': ('data', SizeClass.FORM, 1),
-    'Directory watcher': ('data', SizeClass.FORM, 2),
+    'Directory watcher': ('data', SizeClass.FORM, 1),
     'Reconstruction': ('viewer', SizeClass.VIEWER, 0),
     'ROI manager': ('roi', SizeClass.FORM, 0),
     'ROI stats': ('roi', SizeClass.FORM, 1),
@@ -58,6 +57,7 @@ PANELS = {
     'Projection': ('tools', SizeClass.FORM, 6),
     'FRC': ('tools', SizeClass.FORM, 7),
     'SMLM render': ('tools', SizeClass.FORM, 8),
+    'Sorter': ('tools', SizeClass.FORM, 9),
     'Results': ('tables', SizeClass.WIDE, 0),
     'Graph': ('tables', SizeClass.WIDE, 1),
     'Profile': ('tables', SizeClass.WIDE, 2),

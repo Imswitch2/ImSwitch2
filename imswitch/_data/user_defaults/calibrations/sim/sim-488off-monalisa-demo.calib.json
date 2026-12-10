@@ -1,0 +1,90 @@
+{
+  "schema": "imswitch.calibration",
+  "schemaVersion": 1,
+  "id": "sim-488off-monalisa-demo",
+  "kind": "laser_power",
+  "device": {
+    "name": "488 (OFF)",
+    "wavelengthNm": 488.0,
+    "managerClass": "NidaqLaserManager",
+    "identifier": "analog Dev1/ao3"
+  },
+  "input": {
+    "quantity": "drive",
+    "unit": "V"
+  },
+  "output": {
+    "quantity": "optical power",
+    "unit": "mW"
+  },
+  "validRange": [
+    0.0,
+    5.0
+  ],
+  "extrapolation": "refuse",
+  "measuredAt": "sample (simulated)",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. MoNaLISA demo OFF standing waves: up to 5 kW/cm2 over a 40 x 40 um field at full range; published rsEGFP2 MoNaLISA protocols switch off at about 650-750 W/cm2 for 2 ms -- about 15 %.",
+  "provenance": {
+    "created": "2026-12-01T00:00:00+00:00",
+    "tool": "virtual microscope (simulated calibration)",
+    "referenceInstrument": "",
+    "sourceRun": "",
+    "sourceFile": "",
+    "imswitchVersion": "",
+    "header": {},
+    "comments": []
+  },
+  "data": {
+    "columns": [
+      "drive_V",
+      "power_mW"
+    ],
+    "table": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.5,
+        8.0
+      ],
+      [
+        1.0,
+        16.0
+      ],
+      [
+        1.5,
+        24.0
+      ],
+      [
+        2.0,
+        32.0
+      ],
+      [
+        2.5,
+        40.0
+      ],
+      [
+        3.0,
+        48.0
+      ],
+      [
+        3.5,
+        56.0
+      ],
+      [
+        4.0,
+        64.0
+      ],
+      [
+        4.5,
+        72.0
+      ],
+      [
+        5.0,
+        80.0
+      ]
+    ]
+  },
+  "contentHash": "sha256:b12dda1ef423bb783ac2e90d5a1da1102de77187c7e98044724007968c03bfda"
+}

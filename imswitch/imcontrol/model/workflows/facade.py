@@ -26,7 +26,7 @@ tests or partial setups.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import inspect
 import threading
 from typing import Iterable, List, Optional, Sequence
@@ -294,6 +294,12 @@ class TimeResolvedDetectorFacade:
             self._detector.clearTimeResolvedProducts()
         else:
             self._detector.clearTimeResolvedProducts(owner)
+
+    @property
+    def name(self) -> str | None:
+        """The detector's name in the setup (``None`` for a facade built
+        around a bare detector object)."""
+        return self._detectorName
 
     def session_owner(self) -> str | None:
         probe = getattr(self._detector, "timeResolvedSessionOwner", None)
@@ -1393,6 +1399,12 @@ class MicroscopeFacade:
     rotator_hwp: Optional[RotatorFacade] = None
     rotator_qwp: Optional[RotatorFacade] = None
     time_resolved: Optional[TimeResolvedDetectorFacade] = None
+    """ The (first) time-resolved detector; see ``time_resolved_detectors``. """
+    time_resolved_detectors: dict = field(default_factory=dict)
+    """ Every time-resolved detector of the facade by name, in the order
+    given (``time_resolved`` is the first). The time-resolved workflows run
+    on all of them in one scan. Empty when the facade was built without
+    names; the workflows then use ``time_resolved`` alone. """
     scan: Optional[ScanWorkflowFacade] = None
     time_tagger: Optional["time_tagger_facade.TimeTaggerFacade"] = None  # noqa: F821
     """ The setup's Swabian Time Tagger (the ``timeTagger`` block), for
@@ -1405,6 +1417,7 @@ def build_facade_from_master(
     laser_aliases: Optional[dict] = None,
     detector_name: Optional[str] = None,
     time_resolved_detector_name: Optional[str] = None,
+    time_resolved_detector_names: Optional[list] = None,
     pulsegen_name: str = "teensyPulse",
     wfs_teensy_port: Optional[str] = None,
     wfs_teensy_baudrate: int = 115200,
@@ -1428,6 +1441,12 @@ def build_facade_from_master(
             "488": "488 (EXC) sn27311",
             "405": "405 (ACT) sn26647",
         })
+
+    ``time_resolved_detector_names`` (a list) gives several time-resolved
+    detectors, exposed by name in ``facade.time_resolved_detectors``; the
+    time-resolved workflows then run on all of them in one scan.
+    ``time_resolved_detector_name`` (one name) still works, and comes first
+    when both are given; ``facade.time_resolved`` is the first detector.
     """
     facade = MicroscopeFacade()
 
@@ -1445,12 +1464,22 @@ def build_facade_from_master(
             detectorName=detector_name,
         )
 
+    names = []
     if time_resolved_detector_name is not None:
-        facade.time_resolved = TimeResolvedDetectorFacade(
-            master.detectorsManager[time_resolved_detector_name],
+        names.append(str(time_resolved_detector_name))
+    if isinstance(time_resolved_detector_names, str):
+        time_resolved_detector_names = [time_resolved_detector_names]
+    for name in time_resolved_detector_names or ():
+        if str(name) not in names:
+            names.append(str(name))
+    for name in names:
+        facade.time_resolved_detectors[name] = TimeResolvedDetectorFacade(
+            master.detectorsManager[name],
             detectorsManager=master.detectorsManager,
-            detectorName=time_resolved_detector_name,
+            detectorName=name,
         )
+    if names:
+        facade.time_resolved = facade.time_resolved_detectors[names[0]]
 
     if scan_workflow is not None:
         facade.scan = ScanWorkflowFacade(scan_workflow, scan_done_signal)

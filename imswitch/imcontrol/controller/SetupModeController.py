@@ -700,6 +700,7 @@ class SetupModeController:
                 present = itemId in values
                 value = deepcopy(values.get(itemId)) if present else None
                 editor = deepcopy(spec.get('editor')) if spec.get('editor') else None
+                unavailableText = None
                 if editor and editor.get('binding') and itemId in bindingItems:
                     binding = bindingItems[itemId].binding
                     if 'fallback' in binding:
@@ -708,7 +709,18 @@ class SetupModeController:
                         effective = resolveBinding(binding, bindingItems[itemId].spec)
                         if effective.available:
                             editor['fixedDefault'] = deepcopy(effective.value)
-                valueText = None
+                            if binding.get('kind') == 'fixed' and editor.get('kind') == 'compound_binding':
+                                # Compound values can carry saved provenance; expose only
+                                # the resolved fields to the numeric editor. The component
+                                # owns persistence and preserves untouched entries.
+                                value = {'kind': 'fixed', 'value': deepcopy(effective.value)}
+                        elif editor.get('kind') == 'compound_binding':
+                            editor.pop('fixedDefault', None)
+                            unavailableText = f'Unavailable: {effective.reason}'
+                            if binding.get('kind') == 'fixed':
+                                # Recapture an unresolved Fixed control to repair it.
+                                editor = None
+                valueText = unavailableText
                 formatter = getattr(type(controller), 'getSetupModeItemValueText', None)
                 if present and callable(formatter):
                     valueText = controller.getSetupModeItemValueText(itemId, value)

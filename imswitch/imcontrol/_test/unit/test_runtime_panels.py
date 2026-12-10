@@ -112,6 +112,20 @@ def _classesNotModules(monkeypatch):
             monkeypatch.setattr(controllerTable, name, getattr(found, name))
 
 
+def _replaceController(monkeypatch, name, cls):
+    """Put ``cls`` where the controller factory reads controller ``name``.
+
+    On dev the factory resolves the class from its own module
+    (``controllers.resolve_controller``), not through the package attribute,
+    so the class is replaced in its module as well as on the package."""
+    import importlib
+    from imswitch.imcontrol.controller.controllers import _CONTROLLER_MODULES
+    module = importlib.import_module(
+        f'imswitch.imcontrol.controller.controllers.{_CONTROLLER_MODULES[name]}')
+    monkeypatch.setattr(module, name, cls)
+    monkeypatch.setattr(controllerTable, name, cls, raising=False)
+
+
 @pytest.fixture
 def imcontrolApp(setupFolder, qapp, monkeypatch):
     folder, optionsPath, warnings = setupFolder
@@ -225,19 +239,19 @@ def _commonContainer(a, b):
 
 def test_a_panel_added_later_goes_to_its_declared_stack(imcontrolApp):
     """The setup's widgetLayout puts every panel in the left column; a
-    File Watcher added later is a tab beside Recording there (its stack), not
-    a new row under everything; FFT, with no relative docked, opens a column
+    Timelapse added later is a tab beside Recording there (its stack), not a
+    new row under everything; FFT, with no relative docked, opens a column
     of its own -- also not under everything."""
     app = imcontrolApp()
 
-    assert app.controller.addPanel('Watcher') == 'added'
+    assert app.controller.addPanel('Timelapse') == 'added'
     assert app.controller.addPanel('FFT') == 'added'
 
-    assert _tabTitles(app.view.docks['Watcher']) == ['Recording', 'File Watcher']
+    assert _tabTitles(app.view.docks['Timelapse']) == ['Recording', 'Timelapse']
     assert _commonContainer(app.view.docks['FFT'], app.view.docks['Recording']).type() \
         == 'horizontal'
     app.view.resetDockLayout()
-    assert _tabTitles(app.view.docks['Watcher']) == ['Recording', 'File Watcher']
+    assert _tabTitles(app.view.docks['Timelapse']) == ['Recording', 'Timelapse']
 
 
 def test_a_fresh_layout_tabs_the_workflow_panels_in_a_side_column(imcontrolApp):
@@ -278,7 +292,8 @@ def test_the_save_question_says_when_the_api_appears(imcontrolApp):
     # The panel's exported functions are named (the first few, alphabetically:
     # with the tiling target calls, startTiling is among the "more").
     from imswitch.imcontrol.controller.runtime_panels import apiFunctionNames
-    names = apiFunctionNames(type(app.controller.controllers['Tiling']))
+    from imswitch.imcontrol.controller.controllers import resolve_controller
+    names = apiFunctionNames(resolve_controller('TilingController'))
     assert 'startTiling' in names
     assert f'<code>{names[0]}</code>' in save[3]
     assert not hasattr(app.controller.api, 'startTiling')
@@ -294,6 +309,29 @@ def test_a_runtime_setup_modes_panel_gets_what_startup_gives_it(imcontrolApp):
     modes = app.controller.controllers['SetupModes']
     assert modes._setupModeController is app.controller.setupModeController
     assert modes._shortcutManager is app.controller.shortcutManager
+
+
+def test_transform_calibration_is_added_on_a_setup_that_does_not_list_it(imcontrolApp):
+    """The camera -> scan calibration lives in the Transform Calibration panel
+    (the Hardware menu window is gone): View > Add panel… must reach it on
+    any setup, even without the Image panel -- the file-based methods need
+    no viewer."""
+    app = imcontrolApp()
+    assert 'TransformCalibration' not in app.setup.availableWidgets
+    assert not any('scan calibration' in action.text()
+                   for menu in app.view.menuBar().actions() if menu.menu() is not None
+                   for action in menu.menu().actions())
+
+    assert app.controller.addPanel('TransformCalibration') == 'added'
+
+    controller = app.controller.controllers['TransformCalibration']
+    widget = app.view.widgets['TransformCalibration']
+    assert type(controller).__name__ == 'TransformCalibrationController'
+    assert controller._recordingWidget is app.view.widgets['Recording']
+    assert widget.storeControls.isVisibleTo(widget)          # saving under an id
+    assert widget._recording_reader is not None              # ImSwitch recordings
+    assert not widget.snapSourceButton.isVisibleTo(widget)    # no Image panel: no live snap
+    assert 'calibrations from files work' in widget.hostStatusLabel.text()
 
 
 def test_a_panel_that_cannot_be_added_says_why(imcontrolApp):
@@ -354,7 +392,7 @@ def test_a_failing_controller_leaves_nothing_behind(imcontrolApp, monkeypatch):
     app = imcontrolApp()
     layoutBefore = app.view._defaultDockState
     docksBefore = dict(app.view.docks)
-    monkeypatch.setattr(controllerTable, 'FFTController', _BrokenController, raising=False)
+    _replaceController(monkeypatch, 'FFTController', _BrokenController)
 
     assert app.controller.addPanel('FFT') == 'failed'
 
@@ -390,7 +428,7 @@ def test_a_failing_widget_leaves_nothing_behind(imcontrolApp, monkeypatch):
 # --------------------------------------------------------------------------
 
 def test_a_failing_optional_controller_at_startup_is_left_out(imcontrolApp, monkeypatch):
-    monkeypatch.setattr(controllerTable, 'ConsoleController', _BrokenController, raising=False)
+    _replaceController(monkeypatch, 'ConsoleController', _BrokenController)
 
     app = imcontrolApp(BASE_WIDGETS + ['Watcher'])
 
@@ -399,9 +437,15 @@ def test_a_failing_optional_controller_at_startup_is_left_out(imcontrolApp, monk
     assert 'Console' not in app.setup.availableWidgets
     assert 'Watcher' in app.controller.controllers  # the others are built
     assert not getWidgetStatePersistence().isRegistered('BrokenFFT')
-    [(title, text)] = app.warnings
-    assert title == 'Some panels could not be built'
-    assert 'Console: RuntimeError: constructor failed half way' in text
+    # Reported without a message box: a red start-up message, in the notice
+    # and in Hardware status (this setup has no Image viewer).
+    assert app.warnings == []
+    [message] = [m for m in app.controller.startupMessages.messages()
+                 if m.title == 'Console panel']
+    assert message.level == 'error'
+    assert 'RuntimeError: constructor failed half way' in message.detail
+    assert 'Console' in app.view._hardwareNoticeLabel.text()
+    assert app.view.hardwareStatusWidget.startupList.count() >= 1
 
 
 def test_a_failing_optional_widget_at_startup_is_left_out(imcontrolApp, monkeypatch):
@@ -415,7 +459,49 @@ def test_a_failing_optional_widget_at_startup_is_left_out(imcontrolApp, monkeypa
 
     assert 'Console' not in app.view.docks and 'Console' not in app.controller.controllers
     assert app.view.panelBuildErrors == {'Console': 'RuntimeError: no widget today'}
-    assert 'Console: RuntimeError: no widget today' in app.warnings[0][1]
+    assert app.warnings == []
+    assert any(m.title == 'Console panel' and 'RuntimeError: no widget today' in m.detail
+               for m in app.controller.startupMessages.messages())
+
+
+def test_startup_problems_go_to_the_viewer_welcome_not_to_message_boxes(
+        imcontrolApp, monkeypatch, qapp):
+    """A panel that could not start (red) and a saved setting that was not
+    applied (orange): on the Image viewer's welcome background, in the notice
+    and in Hardware status -- no message box at start-up."""
+    from imswitch.imcommon.model.state_contracts import RestoreWarning
+    from imswitch.imcommon.view.guitools.viewer_theme import startupSections
+
+    _replaceController(monkeypatch, 'ConsoleController', _BrokenController)
+    persistence = type(getWidgetStatePersistence())
+    loadAll = persistence.loadAllWidgetStates
+
+    def loadWithWarning(self, name='default', warnings_out=None):
+        result = loadAll(self, name, warnings_out=warnings_out)
+        if warnings_out is not None:
+            warnings_out.append(RestoreWarning('Settings: Could not restore Trigger source'))
+        return result
+
+    monkeypatch.setattr(persistence, 'loadAllWidgetStates', loadWithWarning)
+
+    app = imcontrolApp(BASE_WIDGETS + ['Image'])
+    qapp.processEvents()
+
+    assert app.warnings == []                                   # no message box
+    [section] = startupSections(app.view.widgets['Image'].napariViewer.window)
+    # The section has every message (errors first); how many lines it shows
+    # depends on the viewer's height, the rest is "+N more".
+    rows = section.rows()
+    assert any(level == 'error' and title == 'Console panel' for level, title, *_ in rows)
+    assert ('warning', 'Not applied', 'Settings: Could not restore Trigger source') in \
+        [row[:3] for row in rows]
+    assert rows[-1][0] == 'warning'                             # errors first
+    shown = [(title.property('level'), body.fullText()) for title, body in section.lineLabels()]
+    assert shown == [(row[0], row[2]) for row in rows[:len(shown)]]
+    notice = app.view._hardwareNoticeLabel.text()
+    assert 'Console' in notice and '1 warning' in notice
+    assert app.view.hardwareStatusWidget.startupList.count() == \
+        len(app.controller.startupMessages.messages())
 
 
 
@@ -440,7 +526,7 @@ def test_optional_dependency_controller_failure_keeps_placeholder(imcontrolApp, 
 
 
 def test_a_failing_core_panel_still_stops_imcontrol(imcontrolApp, monkeypatch):
-    monkeypatch.setattr(controllerTable, 'SettingsController', _BrokenController, raising=False)
+    _replaceController(monkeypatch, 'SettingsController', _BrokenController)
 
     with pytest.raises(RuntimeError, match='half way'):
         imcontrolApp()
@@ -506,7 +592,7 @@ def test_cancelling_the_form_adds_nothing(imcontrolApp):
 
 def test_a_tiling_controller_that_fails_takes_its_section_back(imcontrolApp, monkeypatch):
     app = imcontrolApp()
-    monkeypatch.setattr(controllerTable, 'TilingController', _BrokenController, raising=False)
+    _replaceController(monkeypatch, 'TilingController', _BrokenController)
 
     assert app.controller.addPanel('Tiling') == 'failed'
 
@@ -663,6 +749,15 @@ def test_adding_autofocus_takes_no_camera_lease(imcontrolApp, monkeypatch):
         }
 
     app = imcontrolApp(edit=withZ)
+    # The autofocus form invents no update rate on dev (the Config Studio's
+    # rule for a required field nothing can derive): the operator types one.
+    edit = app.ui.editSection
+
+    def typeTheUpdateRate(spec, schema, current, pool, validator, notes):
+        app.ui.sectionAnswer = {**current, 'updateFreq': 10}
+        return edit(spec, schema, current, pool, validator, notes)
+
+    app.ui.editSection = typeTheUpdateRate
     acquired = []
     detectors = app.master.detectorsManager
     real = detectors.acquire

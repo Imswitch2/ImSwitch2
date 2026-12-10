@@ -13,7 +13,7 @@ without connected microscope hardware.
 Run the suite
 -------------
 
-CI runs the no-hardware tests on every pull request in four lanes
+CI runs the no-hardware tests on every pull request in five lanes
 (``.github/workflows/ci.yml``):
 
 * ``unit``: ``imswitch/test_no_hardware_profile.py``,
@@ -22,6 +22,7 @@ CI runs the no-hardware tests on every pull request in four lanes
 * ``improcess``: ``imswitch/improcess/_test``, without
   ``imswitch/improcess/_test/test_snouty.py``;
 * ``core``: ``imswitch/imcommon/_test`` and ``imswitch/imscripting/_test``;
+* ``bundle-python``: the core paths on Python 3.12, the installer interpreter;
 * ``slm``: the SLM-specific ImControl unit tests, shared runtime-panel tests
   and scripting API documentation tests, with the released optional SLMCore
   package installed (see `SLMCore integration lane`_).

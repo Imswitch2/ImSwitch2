@@ -94,6 +94,15 @@ and wait for completion.
     detector that misses part of the contract is rejected with a clear
     ``TypeError`` naming the missing methods.
 
+``time_resolved_detector_names``
+    Several such detectors, e.g. ``["FLIM_green", "FLIM_red"]`` (two FLIM
+    detectors on one Time Tagger, each on its own photon input). They are
+    exposed by name in ``facade.time_resolved_detectors``;
+    ``facade.time_resolved`` is the first. The workflows below then run on
+    all of them in **one** scan (see *Several detectors in one scan*).
+    ``time_resolved_detector_name`` keeps working and comes first when both
+    are given.
+
 ``facade.scan.run_once()``
     Triggers one scan with the existing ScanWidget configuration and, by
     default, waits until that scan has ended: a coordinated Scan
@@ -116,9 +125,57 @@ scan sequence, an external trigger) without coupling the workflow to one
 scanner implementation.
 
 Each workflow takes a parameters dataclass and returns a
-``TimeResolvedWorkflowResult`` with three fields: ``products`` (the
+``TimeResolvedWorkflowResult``: ``products`` (the
 ``TimeResolvedScanProducts``), ``save_folder`` and ``output_paths``
-(one path per written artifact, keyed by label).
+(one path per written artifact, keyed by label) of the first detector, and
+for every detector ``products_by_detector``, ``output_paths_by_detector``
+and ``errors_by_detector``, with the run's ``run_id``.
+
+Several detectors in one scan
+-----------------------------
+
+With several time-resolved detectors on the facade
+(``time_resolved_detector_names=[...]``) a run:
+
+1. leases every detector (each stays armed until its final frame is in);
+2. opens a product session on each, with its own owner token. If any is
+   refused -- a script or the Lifetime panel owns that detector's session
+   -- the sessions opened so far are cleared, so none stays armed, and the
+   error names the detector;
+3. runs the scan **once**;
+4. collects each detector's final products (the scan's ``timeout_s`` is
+   one deadline for all of them);
+5. clears every session in a ``finally``; one clear that raises does not
+   keep the others armed (the run then raises, naming it);
+6. saves one set of files per detector (see *Output files*).
+
+**Partial failure.** A detector whose final frame times out or fails is
+reported in ``result.errors_by_detector``; the others are still returned
+and saved. The run raises only when *every* detector failed -- or, with
+``params.strict=True``, when any did (after saving the others). A final
+frame that came back *invalid* (overflows, a frame the card never closed)
+is a result, saved and flagged ``frame_valid`` False as with one detector;
+``result.invalid_detectors`` lists them. With a single detector nothing
+changes: a timeout raises as before.
+
+**Per-detector settings.** Each detector measures with its own binwidth,
+``t0`` and number of bins; gates given relative to the peak
+(``reference="peak"``) resolve against *each detector's own* IRF peak,
+and the file records both the configured and the resolved bounds. The fit
+configuration (``params.fit``) applies to all of them unless
+``params.fit_by_detector`` gives a detector its own (the Lifetime panel
+does: every detector keeps its own method, threshold and rep rate).
+``fit.laser_rep_rate_mhz=None`` (the default) leaves each detector's rep
+rate as configured.
+
+.. code-block:: python
+
+   facade = api.imcontrol.buildWorkflowFacade(
+       time_resolved_detector_names=["FLIM_green", "FLIM_red"])
+   result = BinnedPhotonArrivalWorkflow(facade, BinnedPhotonArrivalParams(
+       save_folder=api.imcontrol.getRecFolder())).run()
+   for name, products in result.products_by_detector.items():
+       print(name, products.cube_counts.shape, result.output_paths_by_detector[name]["h5"])
 
 Worked example: binned photon arrivals
 ======================================
@@ -232,11 +289,13 @@ output uses this schema (format version 2):
 
 .. code-block:: text
 
-   <measurement>.h5
+   <measurement>_<HHMMSS>.h5                one detector
+   <measurement>_<detector>_<HHMMSS>.h5     each detector of a run of several
      attrs/
        created_unix_s, workflow_name, backend, detector_name
        format_version          2
-       metadata_json
+       metadata_json           with "run" (below)
+       run_id
        tcspc_direction, frames_accumulated, overflows, pileup_max,
        background_rate_hz
      scan/
@@ -261,6 +320,21 @@ output uses this schema (format version 2):
        attrs/rate_hz, per_bin
      irf/                 optional
        t_axis_ns, counts; attrs/peak_ns, fwhm_ns
+
+**File names and the run id.** A run of one detector writes
+``<measurement>_<HHMMSS>.h5`` (and ``..._intensity.tif`` and so on), as
+before. A run of several writes one set per detector, the detector's name
+in each file name and the *same* time stamp in all of them:
+``two_cubes_FLIM_green_140404.h5`` and ``two_cubes_FLIM_red_140404.h5``.
+Every file of a run carries ``run`` in its ``metadata_json`` --
+``run_id`` (shared by the set, also the plain attr ``run_id``),
+``detector`` (this file's), ``detectors`` (all detectors of the run,
+failed ones included) and ``files`` (the loadable file of each detector,
+by name) -- so the set can be found again from any one of its files:
+``load_run(path)`` returns ``{detector: products}`` for the whole run (a
+file without a run, older or written by ``save_products``, comes back
+alone). ``load_products(path)`` is unchanged. ``save_run_products`` is the
+writer, shared by the workflows and the Lifetime panel's Save.
 
 ``save_tiff=True`` additionally writes preview TIFFs for intensity,
 lifetime, and each gate image. ``save_npz=True`` writes a compressed
@@ -322,6 +396,8 @@ working by the shipped-tutorial test, under
   late/early ratio, the STED pulse marker
 * ``13_tau_sted.py`` -- the per-pixel lifetime image and the version-2
   product fields
+* ``15_two_detectors_one_scan.py`` -- two FLIM detectors, one scan, both
+  cubes saved with a common run id and read back with ``load_run``
 
 Related documentation
 =====================

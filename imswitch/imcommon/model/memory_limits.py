@@ -1,6 +1,6 @@
 """Settable memory limits for buffering and automatic work.
 
-Five limits, each named for the one thing it bounds and each defaulting to
+Six limits, each named for the one thing it bounds and each defaulting to
 the literal the code already carried:
 
 - ``writerQueueMB`` -- how much backlog the recording writer may hold before
@@ -13,7 +13,10 @@ the literal the code already carried:
 - ``workflowCacheMB`` -- the results the workflow editor keeps between
   interactive runs so a re-run starts from them (``DEFAULT_CACHE_BYTES`` in
   ``improcess.model.workfloweditor.session``). Not a hard cap: the selected
-  step's results and pinned ones are exempt, and evicting costs a re-run.
+  step's results and pinned ones are exempt, and evicting costs a re-run;
+- ``keptHistogramsMB`` -- the per-pixel TCSPC histograms (cubes) the
+  Lifetime panel keeps from its last run when "Keep histograms" is ticked.
+  A run whose cubes would exceed it is refused before it starts.
 - ``memoryRecordingMB`` -- how much recordings kept only in memory ("Save
   in memory") may hold, the ones still held included. Unset by default (and
   then not configured here): a recording may fill half of the memory
@@ -53,6 +56,7 @@ SETTING_FIELDS: Dict[str, str] = {
     'perDetectorQueueBytes': 'perDetectorQueueMB',
     'processingWorkingSetBytes': 'processingWorkingSetMB',
     'workflowCacheBytes': 'workflowCacheMB',
+    'keptHistogramsBytes': 'keptHistogramsMB',
     'memoryRecordingBytes': 'memoryRecordingMB',
 }
 

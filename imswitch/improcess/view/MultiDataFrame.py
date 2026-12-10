@@ -9,6 +9,7 @@ from .guitools import BetterPushButton
 
 
 class MultiDataFrame(QtWidgets.QFrame):
+    sigCountChanged = QtCore.Signal(int)
     # Signals
     sigAddDataClicked = QtCore.Signal()
     sigLoadCurrentDataClicked = QtCore.Signal()
@@ -21,6 +22,9 @@ class MultiDataFrame(QtWidgets.QFrame):
     sigSaveAllDataClicked = QtCore.Signal()
     sigSetAsCurrentDataClicked = QtCore.Signal()
     sigSelectedItemChanged = QtCore.Signal()
+    sigProcessIndividualRequested = QtCore.Signal()
+    sigProcessConsolidatedRequested = QtCore.Signal()
+    sigMemoryRecordingPolicyChanged = QtCore.Signal(str)  # (policy)
 
     # Methods
     def __init__(self, *args, **kwargs):
@@ -39,9 +43,10 @@ class MultiDataFrame(QtWidgets.QFrame):
         self.dataLoadedStatus.setStyleSheet('color: palette(mid); font-size: 9pt;')
 
         self.relocalizeEachDataItemCheck = QtWidgets.QCheckBox('Relocalize each data item')
-        self.relocalizeEachDataItemCheck.setChecked(False)
+        self.relocalizeEachDataItemCheck.setChecked(True)
         self.relocalizeEachDataItemCheck.setToolTip(
-            'MoNaLISA multidata only. Off reuses one Auto localization across all data items.'
+            'Localize each independent MoNaLISA acquisition (recommended). '
+            'Uncheck to explicitly reuse the first Auto localization per detector.'
         )
         self.relocalizeEachDataItemCheck.setVisible(False)
 
@@ -50,6 +55,20 @@ class MultiDataFrame(QtWidgets.QFrame):
         self.addDataBtn.clicked.connect(self.sigAddDataClicked)
         self.setDataBtn = BetterPushButton('Set as current data', icon=instrumentIcon('apply'))
         self.setDataBtn.clicked.connect(self.sigSetAsCurrentDataClicked)
+
+        self.processBtn = QtWidgets.QToolButton()
+        self.processBtn.setText('Process set ▾')
+        self.processBtn.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+        self.processBtn.setToolButtonStyle(QtCore.Qt.ToolButtonTextOnly)
+        self.processBtn.setSizePolicy(
+            QtWidgets.QSizePolicy.MinimumExpanding, QtWidgets.QSizePolicy.Fixed
+        )
+        self.processMenu = QtWidgets.QMenu(self.processBtn)
+        self.processIndividualAction = self.processMenu.addAction('Process data items individually')
+        self.processIndividualAction.triggered.connect(self.sigProcessIndividualRequested)
+        self.processConsolidatedAction = self.processMenu.addAction('Consolidate into a single result')
+        self.processConsolidatedAction.triggered.connect(self.sigProcessConsolidatedRequested)
+        self.processBtn.setMenu(self.processMenu)
 
         # Paired actions collapse into one QToolButton each, with a popup
         # menu offering 'Selected' and 'All' variants. Keep the original
@@ -76,6 +95,27 @@ class MultiDataFrame(QtWidgets.QFrame):
             'All',      self.sigDeleteAllDataClicked,
         )
 
+        # What to do with a recording ImControl hands over in memory.
+        self.memoryPolicyLabel = QtWidgets.QLabel('In-memory recordings:')
+        self.memoryPolicyLabel.setStyleSheet('color: palette(mid); font-size: 9pt;')
+        self.memoryPolicyCombo = QtWidgets.QComboBox()
+        for key, label in (
+            ('list', 'List only'),
+            ('current', 'Open as current data'),
+            ('reconstruct', 'Open and reconstruct'),
+        ):
+            self.memoryPolicyCombo.addItem(label, key)
+        self.memoryPolicyCombo.setToolTip(
+            'What happens when ImControl finishes a recording saved in memory: '
+            'list it here, open it as the current data, or open it and run the '
+            'active reconstructor on it.'
+        )
+        self.memoryPolicyCombo.currentIndexChanged.connect(
+            lambda index: self.sigMemoryRecordingPolicyChanged.emit(
+                str(self.memoryPolicyCombo.itemData(index))
+            )
+        )
+
         # Two-pane layout: list on the left, single column of compact controls
         # on the right. The old 11-button grid was hard to scan and had a
         # duplicate addWidget for Unload-all.
@@ -89,13 +129,16 @@ class MultiDataFrame(QtWidgets.QFrame):
 
         layout.addWidget(self.dataLoadedStatus, 0, 1)
         layout.addWidget(self.relocalizeEachDataItemCheck, 1, 1)
-        layout.addWidget(self.addDataBtn, 2, 1)
-        layout.addWidget(self.setDataBtn, 3, 1)
-        layout.addWidget(loadBtn, 4, 1)
-        layout.addWidget(saveBtn, 5, 1)
-        layout.addWidget(unloadBtn, 6, 1)
-        layout.addWidget(removeBtn, 7, 1)
-        layout.setRowStretch(8, 1)
+        layout.addWidget(self.processBtn, 2, 1)
+        layout.addWidget(self.addDataBtn, 3, 1)
+        layout.addWidget(self.setDataBtn, 4, 1)
+        layout.addWidget(loadBtn, 5, 1)
+        layout.addWidget(saveBtn, 6, 1)
+        layout.addWidget(unloadBtn, 7, 1)
+        layout.addWidget(removeBtn, 8, 1)
+        layout.addWidget(self.memoryPolicyLabel, 9, 1)
+        layout.addWidget(self.memoryPolicyCombo, 10, 1)
+        layout.setRowStretch(11, 1)
         layout.setColumnStretch(0, 1)
 
     def _makeMenuButton(self, title, label_a, signal_a, label_b, signal_b):
@@ -123,6 +166,41 @@ class MultiDataFrame(QtWidgets.QFrame):
         button.addAction(action_b)
 
         return button, action_a, action_b
+
+
+    def setProcessActionsVisible(
+        self,
+        visible: bool,
+        *,
+        consolidate: str = 'enabled',
+        labels: tuple[str, str] | None = None,
+    ) -> None:
+        self.processBtn.setVisible(bool(visible))
+        button_text, individual_text = (
+            labels if labels is not None
+            else ('Process set ▾', 'Process data items individually')
+        )
+        self.processBtn.setText(button_text)
+        self.processIndividualAction.setText(individual_text)
+        self.processConsolidatedAction.setVisible(consolidate != 'hidden')
+        self.processConsolidatedAction.setEnabled(consolidate == 'enabled')
+        self.processConsolidatedAction.setToolTip(
+            '' if consolidate == 'enabled'
+            else 'The active reconstructor does not support consolidated processing.'
+        )
+
+    def getMemoryRecordingPolicy(self):
+        return str(self.memoryPolicyCombo.currentData() or 'list')
+
+    def setMemoryRecordingPolicy(self, policy):
+        index = self.memoryPolicyCombo.findData(policy)
+        if index < 0:
+            return
+        self.memoryPolicyCombo.blockSignals(True)
+        try:
+            self.memoryPolicyCombo.setCurrentIndex(index)
+        finally:
+            self.memoryPolicyCombo.blockSignals(False)
 
     def setRelocalizeEachDataItemVisible(self, visible):
         self.relocalizeEachDataItemCheck.setVisible(bool(visible))
@@ -165,6 +243,7 @@ class MultiDataFrame(QtWidgets.QFrame):
         listItem.setText(self.getTextForItem(listItem))
         self.dataList.addItem(listItem)
         self.dataList.setCurrentItem(listItem)
+        self.sigCountChanged.emit(self.dataList.count())
 
     def setDataObjMemoryFlag(self, dataObj, inMemory):
         for i in range(self.dataList.count()):
@@ -212,11 +291,24 @@ class MultiDataFrame(QtWidgets.QFrame):
         for i in reversed(range(self.dataList.count())):
             if self.dataList.item(i) is not None and self.dataList.item(i).data(1) is dataObj:
                 self.dataList.takeItem(i)
+        self.sigCountChanged.emit(self.dataList.count())
 
     def setCurrentRowHighlighted(self, highlighted):
         self.dataList.currentItem().setBackground(
             QtGui.QColor('green' if highlighted else 'transparent')
         )
+
+    def setRowHighlightedByDataObj(self, dataObj, highlighted):
+        """Select the row holding ``dataObj`` and highlight it (or not)."""
+        for i in range(self.dataList.count()):
+            item = self.dataList.item(i)
+            if item.data(1) == dataObj:
+                self.dataList.setCurrentItem(item)
+                item.setBackground(
+                    QtGui.QColor('green' if highlighted else 'transparent')
+                )
+                return True
+        return False
 
     def setAllRowsHighlighted(self, highlighted):
         for i in range(self.dataList.count()):

@@ -54,6 +54,7 @@ import re
 import threading
 import uuid
 from collections import OrderedDict
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -66,8 +67,11 @@ import zarr
 
 from imswitch.imcommon.model.acquisition_metadata import (
     WRITER_STATE_WRITING,
+    LapseOutcome,
     RecordingLifecycle,
+    normalize_lapse_outcome,
 )
+from imswitch.improcess.model.hdf5_access import open_raw_hdf5
 from imswitch.improcess.model.dataset_sources import (
     SOURCE_SPECS,
     resolve_dataset_source,
@@ -82,6 +86,7 @@ from imswitch.improcess.model.image_sources import (
     resolve_image,
 )
 from imswitch.improcess.model.virtual_image import virtual_array_from_native
+from .lapse_naming import _index_token, _split_multi_file_name
 
 
 #: ``DataObj.sourceKind`` of a whole lapse, and the id a reconstructor lists in
@@ -100,9 +105,6 @@ NON_TIME_PARTITION_KINDS = frozenset({"tile", "position"})
 #: free one in the file, not the lapse index: recording a second lapse into the
 #: same file carries on from where the first stopped.
 _LAPSE_GROUP = re.compile(r"scan(\d+)")
-
-#: File-name tokens a multi-file lapse inserts before the detector name.
-_MULTI_FILE_TOKENS = ("time", "scan")
 
 TIMEPOINT_COMPLETE = "complete"
 #: Recorded, but short or unfinished -- stopped early, or never finalized.
@@ -172,6 +174,24 @@ class TimeLapseIndex:
     anchor_shape: tuple[int, ...] = ()
 
     @property
+    def lapse_outcome(self) -> LapseOutcome:
+        """How the lapse as a whole ended, as its items record it."""
+        try:
+            return normalize_lapse_outcome(self.anchor_attrs or {})
+        except Exception:
+            return LapseOutcome()
+
+    @property
+    def stopped_after(self) -> int | None:
+        """The timepoints a lapse stopped gracefully by the user holds (it
+        is valid, only shorter than planned); ``None`` for any other lapse."""
+        outcome = self.lapse_outcome
+        if not outcome.stopped_gracefully:
+            return None
+        actual = int(outcome.actual_timepoints)
+        return actual if 0 < actual < self.planned_count else None
+
+    @property
     def name(self) -> str:
         if self.storage == STORAGE_ONE_GROUP_PER_ITEM:
             # ``<savename>_<detector>.hdf5``: the detector is named separately.
@@ -205,6 +225,13 @@ class TimeLapseIndex:
         interval = (
             f", every {self.interval_s:g} s" if self.interval_s else ""
         )
+        stopped = self.stopped_after
+        if stopped is not None:
+            return (
+                f"{self.name}: stopped by the user after {stopped} of "
+                f"{self.planned_count} planned timepoints; "
+                f"{len(channel.candidates)} found ({storage}{interval})."
+            )
         return (
             f"{self.name}: {len(channel.candidates)} of "
             f"{self.planned_count} planned timepoints found ({storage}"
@@ -227,12 +254,15 @@ def is_time_lapse_item(attrs: Mapping[str, Any]) -> bool:
 def discover_time_lapse(
     path: str | Path,
     dataset: str | None = None,
+    *,
+    container=None,
 ) -> TimeLapseIndex:
     """Resolve any one item of a time lapse to the whole lapse.
 
     Raises :class:`NotATimeLapse` with the reason when ``path`` is readable
     but is a single recording, a tiling run, or a lapse whose points were
-    positioned rather than timed.
+    positioned rather than timed. An optional read-only container for the
+    resolved path is borrowed for this call and is never closed here.
     """
     source = resolve_dataset_source(path, allowed_specs=SOURCE_SPECS)
     root = Path(source.path)
@@ -247,8 +277,8 @@ def discover_time_lapse(
             "reconstructor reassembles it."
         )
 
-    container = _open_container(root)
-    try:
+    source_context = open_source_container(root) if container is None else nullcontext(container)
+    with source_context as container:
         groups = _lapse_groups(container)
         if dataset is None:
             dataset = _default_dataset(container, groups)
@@ -281,8 +311,6 @@ def discover_time_lapse(
             storage = STORAGE_ONE_FILE_PER_ITEM
             anchor = LapseItemRef(anchor_index, root, dataset)
             anchor_detector = _channel_for(channels, anchor).detector
-    finally:
-        _close_container(container)
 
     return TimeLapseIndex(
         anchor=anchor,
@@ -345,7 +373,7 @@ def _positioned_kind(attrs: Mapping[str, Any]) -> str | None:
 def _open_container(path: Path):
     source = resolve_dataset_source(path, allowed_specs=SOURCE_SPECS)
     if source.format_id == "hdf5":
-        return h5py.File(str(source.path), "r")
+        return open_raw_hdf5(source.path)
     if source.format_id == "tiff":
         return tiff.TiffFile(str(source.path))
     if source.format_id == "zarr":
@@ -360,6 +388,16 @@ def _close_container(container) -> None:
             closer()
         except Exception:
             pass
+
+
+@contextmanager
+def open_source_container(path: str | Path):
+    """Own one read-only image container for a bounded metadata inspection."""
+    container = _open_container(Path(path))
+    try:
+        yield container
+    finally:
+        _close_container(container)
 
 
 def _lapse_groups(container) -> list[tuple[int, str]]:
@@ -447,33 +485,6 @@ def _single_file_channels(container, groups, root: Path) -> tuple[LapseChannel, 
         LapseChannel(detector, detector, tuple(refs))
         for detector, refs in sorted(detectors.items())
     )
-
-
-def _index_token(index: int, planned: int) -> str:
-    """How ImControl pads the lapse index in a file name: to the planned count."""
-    return str(int(index)).zfill(len(str(int(planned))))
-
-
-def _split_multi_file_name(name: str, index: int, planned: int):
-    """``(prefix, token, suffix)`` around the anchor's own index, or None."""
-    padded = _index_token(index, planned)
-    best = None
-    for token in _MULTI_FILE_TOKENS:
-        marker = f"_{token}{padded}"
-        position = name.rfind(marker)
-        if position < 0:
-            continue
-        rest = name[position + len(marker):]
-        # The index is followed by the detector suffix or the extension, never
-        # by another digit -- ``_time07`` must not match inside ``_time070``.
-        if rest[:1].isdigit():
-            continue
-        if best is None or position > best[0]:
-            best = (position, token, rest)
-    if best is None:
-        return None
-    position, token, rest = best
-    return name[:position], token, rest
 
 
 def _multi_file_prefix(name: str, index: int, planned: int) -> str | None:
@@ -756,6 +767,11 @@ class TimeLapsePlan:
         return tuple(self.item_shape)
 
     @property
+    def stopped_after(self) -> int | None:
+        """See :attr:`TimeLapseIndex.stopped_after`."""
+        return self.index.stopped_after
+
+    @property
     def lapse_indices(self) -> tuple[int, ...]:
         return tuple(slot.lapse_index for slot in self.slots)
 
@@ -846,6 +862,19 @@ def plan_time_lapse(
         raise TimeLapseShapeError(f"No item of {index.name} could be read.")
 
     last = max(slots_by_index)
+    stopped = index.stopped_after
+    if stopped is not None:
+        # Stopped gracefully after ``stopped`` timepoints: the lapse is those,
+        # every one of them a point of the stack (a gap if one is unreadable),
+        # and nothing was planned to follow once it stopped.
+        last = stopped - 1
+        for position in [p for p in slots_by_index if p > last]:
+            slot = slots_by_index.pop(position)
+            if slot.ref is not None:
+                excluded.append((slot.ref, f"recorded after the lapse was stopped "
+                                           f"at {stopped} timepoints"))
+        if not slots_by_index:
+            raise TimeLapseShapeError(f"No item of {index.name} could be read.")
     slots = [
         slots_by_index.get(
             position,
@@ -969,6 +998,37 @@ def _lapse_runs(headers: Sequence[LapseItemHeader]) -> list[list[LapseItemHeader
             runs.append([header])
     return runs
 
+
+
+def lapse_run_representatives(
+    index: TimeLapseIndex, headers: LapseHeaders
+) -> tuple[str, ...]:
+    """One representative dataset path for each lapse stored in one file.
+
+    ``read_lapse_headers`` already did the potentially expensive per-group
+    metadata reads.  This helper only groups those headers using the same
+    monotonic-index rule as :func:`plan_time_lapse`, so callers can ask the
+    operator which logical lapse they meant without another header scan.
+
+    Multi-file lapses are unambiguous and therefore yield the anchor dataset
+    (when it has one).
+    """
+    if index.storage != STORAGE_ONE_GROUP_PER_ITEM:
+        dataset = index.anchor.dataset
+        return (str(dataset),) if dataset else ()
+    indexed = [
+        header for header in headers.headers
+        if header.lapse_index is not None
+    ]
+    runs = _lapse_runs(indexed)
+    representatives = []
+    for run in runs:
+        if not run:
+            continue
+        dataset = str(run[0].dataset or run[0].ref.dataset or '')
+        if dataset:
+            representatives.append(dataset)
+    return tuple(representatives)
 
 def lapses_in_file(index: TimeLapseIndex, detector: str | None = None) -> int:
     """How many lapses the file of a single-file lapse holds.
@@ -1490,6 +1550,7 @@ __all__ = [
     "discover_time_lapse",
     "is_time_lapse_item",
     "lapses_in_file",
+    "lapse_run_representatives",
     "open_time_lapse",
     "plan_time_lapse",
     "read_lapse_headers",

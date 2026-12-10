@@ -7,6 +7,7 @@ import numpy as np
 from imswitch.imcommon.controller import MainController
 from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model.processing_config import (
+    is_live_display_in_imcontrol_enabled,
     load_processing_config,
     plugin_ids_from_config,
 )
@@ -82,6 +83,12 @@ class ImProcessMainController(MainController):
         self.__commChannel.sigResultProduced.connect(self._onResultProduced)
         self.__commChannel.sigResultReplaced.connect(self._onResultReplaced)
         self.__commChannel.sigLiveResultUpdated.connect(self._onLiveResultUpdated)
+        self.__commChannel.sigLivePatternLocalized.connect(self._onLivePatternLocalized)
+        # A result another module made (ImControl's live reconstruction tool)
+        # joins the reconstruction list like one of ImProcess's own.
+        external = getattr(self.__moduleCommChannel, 'sigProcessingResultProduced', None)
+        if external is not None:
+            external.connect(self._onExternalResultProduced)
 
         # List of Controllers for the GUI Widgets
         self.__factory = ImProcessWidgetControllerFactory(
@@ -147,6 +154,7 @@ class ImProcessMainController(MainController):
             self.__logger.exception("Could not set up workflow export/run")
         self._resultProcessorControllers = {}
         self._consoleController = None
+        self._sorterController = None
         # Runtime panels that publish their own results (multi-action producers
         # like Multicolor) expose sigResultProduced; we forward it to the comm
         # channel once. Tracks which panels have had that bridge connected.
@@ -221,8 +229,12 @@ class ImProcessMainController(MainController):
         2. Otherwise, load standalone defaults (view-only + universal processors)
         """
         from imswitch.improcess.reconstructors.registry import get_registry
-        from imswitch.improcess.reconstructors import register_default_reconstructors
-        from imswitch.improcess.processors import register_default_processors
+        from imswitch.improcess.reconstructors import (
+            _all_reconstructor_classes, register_default_reconstructors,
+        )
+        from imswitch.improcess.processors import (
+            _all_processor_classes, register_default_processors,
+        )
         from imswitch.improcess.plugins import load_user_plugins
 
         registry = get_registry()
@@ -237,7 +249,8 @@ class ImProcessMainController(MainController):
             self.__logger.info(
                 f"Discovered {len(loaded.ids)} user analysis plugin(s): "
                 f"processors={loaded.processors}, "
-                f"reconstructors={loaded.reconstructors}"
+                f"reconstructors={loaded.reconstructors}, "
+                f"analysis_tools={loaded.analysis_tools}"
             )
         for error in loaded.errors:
             self.__logger.warning(
@@ -269,6 +282,24 @@ class ImProcessMainController(MainController):
             # Standalone defaults
             self.__logger.info("Using standalone defaults: view-only + drift-correct")
         
+        # A setup may name an id this computer does not have (a drop-in plugin
+        # that lives on another computer, a typo, a plugin from a newer
+        # ImSwitch). That must not stop ImProcess from starting: skip it, say
+        # so, and register the rest. The register_* functions stay strict.
+        configured_reconstructors = reconstructor_ids
+        reconstructor_ids = self._known_plugin_ids(
+            "reconstructors", reconstructor_ids, _all_reconstructor_classes()
+        )
+        processor_ids = self._known_plugin_ids(
+            "processors", processor_ids, _all_processor_classes()
+        )
+        if configured_reconstructors and not reconstructor_ids:
+            reconstructor_ids = plugin_ids_from_config({})[0]
+            self.__logger.warning(
+                f"None of the configured reconstructors is available on this "
+                f"computer; registering the default {reconstructor_ids} instead."
+            )
+
         # Register only the plugins requested by config / standalone defaults.
         register_default_reconstructors(registry, reconstructor_ids)
         register_default_processors(registry, processor_ids)
@@ -278,6 +309,29 @@ class ImProcessMainController(MainController):
             f"{len(registry.reconstructors())} reconstructors, "
             f"{len(registry.processors())} processors"
         )
+
+    def _known_plugin_ids(self, key: str, ids, available: Mapping) -> list[str]:
+        """``ids`` without the ones ``available`` does not have, one warning each.
+
+        ``key`` is the ``processing`` key the list came from, named in the
+        warning so the setup file can be fixed.
+        """
+        if not isinstance(ids, list):
+            self.__logger.warning(
+                f"processing.{key} must be a list of plugin ids, not "
+                f"{type(ids).__name__}; ignoring it."
+            )
+            return []
+        known: list[str] = []
+        for plugin_id in ids:
+            if isinstance(plugin_id, str) and plugin_id in available:
+                known.append(plugin_id)
+            else:
+                self.__logger.warning(
+                    f"processing.{key} names {plugin_id!r}, which this computer does "
+                    f"not have; skipping it. Available: {sorted(available)}"
+                )
+        return known
 
     def _register_startup_runtime_processors(self) -> None:
         """Register processors required by config-enabled runtime panels."""
@@ -490,7 +544,8 @@ class ImProcessMainController(MainController):
         loaded = load_user_plugins()
         self.__logger.info(
             f"Reloaded drop-in analysis plugins: processors={loaded.processors}, "
-            f"reconstructors={loaded.reconstructors}"
+            f"reconstructors={loaded.reconstructors}, "
+            f"analysis_tools={loaded.analysis_tools}"
         )
         for error in loaded.errors:
             self.__logger.warning(
@@ -671,6 +726,15 @@ class ImProcessMainController(MainController):
         widget = self.__mainView.getRuntimeAnalysisWidget(processor_id)
         if widget is None:
             return
+        # A standalone AnalysisTool may expose arbitrary custom signals,
+        # including one called sigRunRequested. Never interpret that as the
+        # result-processor contract: only provide optional result following.
+        from imswitch.improcess.model.runtime_tools import runtime_analysis_tool_specs
+
+        spec = runtime_analysis_tool_specs().get(processor_id)
+        if spec is not None and spec.widget_kind == "analysis-tool":
+            self._wire_result_follower(widget)
+            return
         if processor_id == "roi-manager":
             # The panel exists now; hand it the state that was restored before
             # it did (A-09). Idempotent — the stash is cleared once applied.
@@ -702,6 +766,18 @@ class ImProcessMainController(MainController):
             except Exception:
                 current = None
             self._consoleController.seed(current)
+            return
+        if processor_id == "sorter":
+            if self._sorterController is None or self._sorterController._widget is not widget:
+                from .SorterController import SorterController
+
+                reconWidget = getattr(self.__mainView, 'reconstructionWidget', None)
+                self._sorterController = self.__factory.createController(
+                    SorterController,
+                    widget,
+                    reconstructionController=self.mainViewController.reconstructionController,
+                    keyScope=[reconWidget],
+                )
             return
         if processor_id == "metadata":
             if self.mainViewController.metadataController is None:
@@ -1011,13 +1087,47 @@ class ImProcessMainController(MainController):
         except Exception:
             return False
 
+    def _onExternalResultProduced(self, result, name):
+        """Fold a result produced by another module into the reconstruction list.
+
+        ImControl's live reconstruction tool sends the result it holds. It
+        arrives as an object, exactly as a panel's result does, so it is
+        published the same way: listed, made current, and bridged back to
+        the ImControl viewer when that display is on.
+        """
+        if result is None:
+            return
+        name = str(name or getattr(result, 'name', '') or 'result')
+        self.__commChannel.sigResultProduced.emit(result, name)
+        self.__commChannel.sigCurrentResultChanged.emit(result)
+        self.__commChannel.sigStatusMessage.emit(f'Received "{name}" from ImControl')
+
+    def _onLivePatternLocalized(self, pattern):
+        """Say which grid a live MoNaLISA run localized, in the status bar and the log."""
+        try:
+            text = (
+                f"Live MoNaLISA: pattern localized on the first stack: period "
+                f"{float(pattern['row_period']):.2f} x {float(pattern['col_period']):.2f} px, "
+                f"offset {float(pattern['row_offset']):.2f} / "
+                f"{float(pattern['col_offset']):.2f} px (row / col)"
+            )
+        except (KeyError, TypeError, ValueError):
+            return
+        self.__logger.info(text)
+        self.__commChannel.sigStatusMessage.emit(text)
+
     def _onLiveResultUpdated(self, result):
         """Bridge live result update to imcontrol if display is enabled."""
         self._bridgeResultToImcontrol(result, result.name if hasattr(result, 'name') else 'Live Result')
 
     def _bridgeResultToImcontrol(self, result, name):
         """Extract displayable image and emit to imcontrol viewer if configured."""
-        if not self._processingConfigValue('live_display_in_imcontrol', False):
+        config = self.__processingConfig
+        if isinstance(config, Mapping):
+            enabled = is_live_display_in_imcontrol_enabled(config)
+        else:
+            enabled = self._processingConfigValue('live_display_in_imcontrol', False)
+        if not enabled:
             return
 
         if not self.__moduleCommChannel.isModuleRegistered('imcontrol'):
@@ -1033,6 +1143,14 @@ class ImProcessMainController(MainController):
         scale = None
         if hasattr(result, 'axis_scales') and result.axis_scales:
             scale = result.axis_scales[-2:] if len(result.axis_scales) >= 2 else None
+        if scale is not None:
+            # The ImControl viewer is in micrometres; a MoNaLISA result is in
+            # nanometres, and sending its scale unchanged drew it a thousand
+            # times too large.
+            from imswitch.imcommon.model.ome_metadata import micrometres_per_unit
+            factor = micrometres_per_unit(getattr(result, 'scale_unit', ''))
+            if factor is not None:
+                scale = [float(value) * factor for value in scale]
 
         self.__moduleCommChannel.sigLiveReconResult.emit(name, image, scale)
 
@@ -1296,7 +1414,7 @@ class _GuiLayoutStateAdapter:
 
     def getStateSchemaVersion(self) -> int:
         """Return the GUI layout persistence schema version."""
-        return 2
+        return 5
 
 
 # Copyright (C) 2020-2021 ImSwitch developers

@@ -230,8 +230,12 @@ Correcting uneven illumination
 ==============================
 
 ``Correct vignetting`` in the offline reconstructor estimates the illumination
-profile from the run itself and divides it out of every tile. It is off by
-default and costs one extra read pass.
+profile from the run itself and divides it out of every tile. It is on by
+default (in the reconstructor's *Advanced* tab) and costs one extra read pass;
+when the run cannot support an estimate it is skipped, never an error, and
+the result's provenance says so (``corrections: {shading: "skipped: <reason>"}``,
+or ``"applied"``). Parameter sets recorded before it was on by default keep it
+off when replayed.
 
 It works because shading is fixed to the *detector* — whatever the stage does,
 the same corner is dim in every tile — while the sample is not: the spiral
@@ -409,7 +413,13 @@ be undone offline, because the correlation windows are cropped from those very
 positions. Untick **Start from stage positions** to reassemble exactly the
 layout that was saved.
 
-Options:
+The parameters are on two tabs. **Basic** picks the output: the detector
+(*Output source*), the channel, *Project volumes to 2D* and, for a timelapse,
+how the tiles are aligned across time. **Advanced** holds every correction --
+all on by default -- and the resolution:
+
+``Start from stage positions``
+    As above.
 
 ``Refine alignment``
     Correlate every overlapping pair and solve the layout globally, as above.
@@ -420,12 +430,161 @@ Options:
     Average overlapping pixels. Unchecked, later tiles overwrite earlier ones,
     which leaves visible seams but no ghosting.
 
+``Correct vignetting``
+    Divide out the illumination profile estimated from the run; see
+    `Correcting uneven illumination`_.
+
 ``Max shift (px)``
     Reject corrections larger than this, which are usually false matches on
-    repeating structure. ``auto`` derives a limit from the tile size.
+    repeating structure. ``auto`` derives a limit from the tile size. Always in
+    pixels of the recorded tiles, whatever the downsampling.
+
+``Downsample before alignment``
+    *Auto* (the default), *Off* or a factor (2, 3, 4, 6, 8, 16; ``downsample``
+    0, 1 or the factor in a workflow). Every tile is reduced first and the
+    alignment and assembly run on the reduced tiles, which for a run of large
+    tiles is several times faster and needs about ``1/f²`` of the memory, at
+    some cost in precision (placement is good to about one *reduced* pixel).
+    The mosaic's pixel size is ``f`` times the camera's, so physical
+    coordinates stay right. See `Downsampling before alignment`_.
+
+On the Basic tab:
 
 ``Project volumes to 2D``
     Maximum-project a volumetric mosaic instead of keeping every plane.
+
+
+Downsampling before alignment
+-----------------------------
+
+**How a tile is reduced.** A Gaussian anti-alias filter (sigma ``(f-1)/2``
+pixels, scikit-image's default) and then bicubic interpolation (Keys, as in
+most image resamplers) at the centre of each ``f × f`` block -- plain bicubic
+decimation would alias. Both are folded into one separable kernel, so only the
+output pixels are computed. Only Y and X
+are reduced; channels, Z planes and timepoints are kept. A remainder narrower
+than a block is dropped, so every tile of one shape gets the same reduced
+shape. Integer data keeps its dtype (rounded, and clipped to its range, since a
+cubic can overshoot); each tile is read, reduced and released one at a time,
+so only one full-resolution tile is in memory.
+
+**What is rescaled.** Reduced pixel ``i`` is centred on recorded pixel
+``f·i + (f−1)/2``. Under that convention the stage positions convert to reduced
+pixels through the ``f``-times pixel size, saved positions are divided by ``f``,
+a detector's transform to the alignment grid is expressed between the reduced
+grids, ``Max shift`` and ``Max drift`` are divided by ``f``, and the overlap,
+correlation windows and smoothing widths -- all derived from the tile size --
+follow on their own. Shifts, positions and drift in the result are in its own
+(reduced) pixels.
+
+**Order of the corrections.** The channel selection and Z projection come
+first, then the reduction, so nothing is filtered that is about to be dropped
+and a projection is of the recorded planes. Stage positions, refinement and
+blending all run on the reduced tiles. The vignetting profile is estimated
+from the reduced tiles and divided out of them: it is far smoother than one
+reduced pixel (its width is 15 % of the tile), so estimating it before or
+after the reduction gives the same profile at a fraction of the cost.
+
+**Auto** keeps full resolution unless the mosaic's longest side would exceed
+8192 px or its float32 canvas (every channel, plane and timepoint) 2 GiB, and
+then picks the smallest integer factor that fits -- but never one that leaves
+the tiles' nominal overlap narrower than 32 reduced pixels when refining, so
+there is still something to correlate (16 is the least that is correlated at
+all). The rule reads only the manifest, not the machine's free memory, so a
+replay picks the same factor. The panel shows the factor and the resulting
+pixel size once a run is open; an explicit factor that leaves the overlap too
+narrow is flagged there and in the log.
+
+**What is recorded.** The result carries ``downsample`` in its provenance
+summary (saved in the file's description) and ``tiling_downsample`` in its
+metadata: the requested value (``"auto"`` or the factor), the factor used,
+whether Auto chose it and why, the rule, the method, the recorded and the
+resulting pixel size and the pixel-centre offset ``(f−1)/2``. The mosaic's name
+says ``(1/f resolution)``. Parameter sets recorded before the option existed
+replay at full resolution.
+
+
+A timelapse of tilings
+----------------------
+
+The Timelapse panel's *tiling* kind runs a tiling at every timepoint. It
+writes one folder, ``timelapse_<YYYYMMDD_HHMMSS>``, holding ``timelapse.json``
+(the plan, the Tiling panel's settings, and one record per timepoint run so
+far: its folder, its scheduled start in seconds, whether it completed) and one
+tiling run per timepoint, ``t0/ t1/ ...`` (zero-padded to the width of the
+timepoint count), each exactly as above. The manifest is rewritten after every
+timepoint, so an interrupted run lists fewer records than planned: the others
+are *missing*; a timepoint whose tiling was stopped or failed is *incomplete*.
+
+The **Tiling mosaic** reconstructor recognises it. Open a tile of any
+timepoint, a timepoint folder, ``timelapse.json`` or the timelapse folder, and
+it reports how many timepoints there are, which are complete, incomplete or
+missing, their time stamps, and whether their grids agree (detector,
+alignment-tile and payload shape, grid, pixel size, orientation, stage
+positions); a timepoint whose grid differs is named and left out. The
+**Timepoints** box under the parameters chooses *This timepoint only*, *All
+timepoints* (the default for a timelapse) or a *Range*, with every n-th, and
+what to do about timepoints that are missing or incomplete: leave them out, or
+keep ``T`` regular with a plane of zeros or NaN. Either way they are listed.
+
+All timepoints give **one** result, ``T, [C, Z,] Y, X``. ``T`` is scaled from
+the recorded start times (their typical step, in seconds; the real time of every
+plane is in the metadata and, when saved, in each plane's ``DeltaT``). Every
+plane is drawn on the **same canvas** -- one origin, one shape, the union of
+what every timepoint occupies -- so nothing has to be cropped or shifted
+afterwards.
+
+``Align across time`` decides how the tiles are placed from one timepoint to
+the next (**Refine alignment** and **Max shift** still apply inside a mode):
+
+``Stage positions only``
+    The positions the manifests record, no registration. Identical geometry.
+``One shared layout`` (default)
+    One tile layout for every timepoint. For each overlapping pair of tiles the
+    cross-correlation surfaces of the overlaps are *added over the
+    timepoints*, and the peak of the sum is the pair's offset; the offsets go
+    through the same robust global solve as a single tiling. The sum is the
+    maximum-likelihood estimate of one common offset under independent noise
+    -- its peak grows with the number of timepoints while the noise floor grows
+    with its square root -- so a sample too faint for any single timepoint to
+    align is aligned by the series, where a median of per-timepoint offsets
+    would still need most of them to be right. A rigid drift moves both tiles
+    of a pair together and does not blur the sum. ``Layout from: Reference
+    timepoint only`` applies one timepoint's own registration to all.
+``Shared layout + drift``
+    The shared layout plus one rigid XY shift per timepoint against the
+    **reference timepoint** (the sample or stage moving between timepoints).
+    A few tiles spread over the grid are each correlated with the same tile at
+    the reference and combined by a confidence-weighted median; ``Smooth
+    drift`` takes a running median over timepoints. The canvas is padded once
+    for the whole drift range. The correction applied to every timepoint is a
+    column in the Results table, a trace in the Graph panel and in the
+    metadata.
+``Each timepoint on its own``
+    Today's registration, per timepoint. Tiles may jitter from one timepoint
+    to the next in this mode; they are still placed on the common canvas.
+
+The result is one array of ``T`` float32 planes, held in memory: its size is
+the ceiling. The memory estimate counts every plane; a run above the
+reconstruction budget is refused with the planes and bytes named (reconstruct a
+range, every n-th timepoint, one channel, or max-project Z) until the estimate
+is confirmed. Planes are assembled one timepoint at a time straight into the
+output, so only one timepoint's tiles are read at once, and Cancel stops
+between tiles. Correlation accumulators are held in batches of 256 MiB; more
+pairs than that cost one more read pass over the alignment images.
+
+The result's provenance (in the OME description, and the history of the result)
+names ``timelapse.json`` and every tiling manifest used with their
+fingerprints, the alignment mode, the layout that was applied (tile positions;
+the timepoints it was estimated from), the drift per timepoint, the canvas, and
+which timepoints were left out or filled and why, so the run can be replayed.
+It saves as OME-TIFF, HDF5 or Zarr. As a workflow step, bind the source to
+``timelapse.json`` (``source_kind: tiling-manifest``); the options are the
+step's ``time_alignment``, ``layout_source``, ``reference_timepoint``,
+``drift_smoothing``, ``max_drift_px`` and the series options ``_series``,
+``_series_first``, ``_series_last``, ``_series_step``, ``_series_missing``
+(see :doc:`improcess`). ``examples/improcess_workflows/tiling_timelapse_mosaic.yaml``
+is a worked example.
 
 Volumetric runs keep their Z planes; tiles are aligned on their projections and
 the whole stack moves together, since the tiles share a Z range.
@@ -508,6 +667,17 @@ on the microscope: overview, spots per tile, a confocal scan (the Scan panel's
 scan) on every tile with spots, most spots first.
 
 
+Spots per tile
+--------------
+
+The ImProcess processor ``tile-spots`` runs on a mosaic from the
+``tiling-mosaic`` reconstructor and counts diffraction-limited spots on the
+tiles behind it (the SMLM net-gradient detection ``spot-count`` uses), ranking
+the tiles by count with the stage position to revisit each. The workflow script
+``scripts/workflows/event_trigger/01_spot_tiles_confocal.py`` does the whole loop
+on the microscope: overview, spots per tile, a confocal scan (the Scan panel's
+scan) on every tile with spots, most spots first.
+
 Tiling troubleshooting
 ======================
 
@@ -535,6 +705,79 @@ Tiling troubleshooting
        measured across*; increase overlap so neighbouring tiles share more
        structure.
 
+
+Stage tilt Apply: safety limits
+-------------------------------
+
+**Apply** commands the compensation Z from a recorded plane.  These checks
+always run, before anything moves, whatever **Pre-check** says:
+
+* the calibration's X and Y slopes are within **Max slope** (default
+  15 µm/mm), the predicted Z never leaves the run's start Z by more than
+  **Max ΔZ** (default 30 µm) and never steps more than **Max step**
+  (default 5 µm) in one move -- the panel shows the calibration's date, RMS and
+  slopes and the predicted maximum excursion before **Start**;
+* every tile lies inside the calibrated XY area (no extrapolation), and the
+  run's span fits inside the calibrated span;
+* a Z positioner that needs referencing is referenced, and every target is
+  inside its output (DAC / NI-DAQ voltage) range.
+
+A calibration is only selectable when its fit passes the quality gate: at
+least four points, RMS ≤ 1 µm and worst residual ≤ 3 µm.  Recording rejects
+outliers (a residual above 3.5 robust sigmas and 0.2 µm, at most a quarter of
+the points) and reports them in ``tilt_fit.json``.  An older file that lacks
+the residuals the gate needs is refused with a request to re-record it.  A
+calibration recorded on another setup, without a setup name, or older than
+30 days needs an explicit confirmation when it is chosen; Apply never starts
+by itself.
+
+On the way back to the origin (end, Stop or error) XY returns in short
+segments with Z following the plane, so the objective tracks the sample
+surface the whole way: restoring Z first, or XY first, would each push the
+objective toward the sample by the full predicted ΔZ on one sign of tilt.  If
+the XY return fails, Z stays matched to the XY that was reached; the popup
+and the run result say where Z was left.  A Timelapse (workflow) run reports
+in its run result instead of a popup.  The XY stage and the compensation Z
+are reserved for the run, so a script or another action trying to move them
+is refused cleanly instead of colliding.  A run with neither **Build mosaic
+preview** nor **Save tiles** is refused (it would keep nothing), except a
+calibration-only recording.
+
+Focus lock during stage moves
+-----------------------------
+
+**Pause focus lock during moves** (Acquisition group, off by default) is for
+free-running tiling with an engaged focus lock.  Before each XY move the lock
+is paused (Z held, frames ignored); after the move and the settle time it is
+relocked to the kept setpoint in bounded steps (:ref:`focuslock-hold-relock`)
+before the tile is taken.  Each tile's status -- ``locked``, ``held``,
+``relock-failed`` or ``relock-cancelled`` -- goes into ``tiles.json`` under
+``focus_lock_tiles`` and into the run result.  A failed relock leaves Z at the
+last good position, the tile is taken there and marked, and the next tile
+tries again; the run message names the tiles that were not locked.  The return
+to the origin is paused the same way and relocked at the end; after a Stop the
+lock is left paused (Z held) and **Re-lock** in the Focus Lock panel brings it
+back.  **Stop** cancels a relock in flight.  Triggered tiling ignores the
+option: its scans already suspend and reacquire the lock.
+
+With the option **off** the lock keeps running through the moves, not paused.
+If it is found ``lost`` (held too long) before a tile, one relock is tried
+anyway before that tile, by the same bounded relock, and again before each
+following tile while the lock stays lost; once it relocks, later tiles do not
+try again.  A ``locked``, ``holding`` (it recovers by itself), ``paused``,
+``relocking`` or unlocked lock is never touched, and triggered tiling does
+nothing.  Such a tile appears in ``focus_lock_tiles`` with the same statuses,
+``"auto_relock": true`` and a reason beginning *automatic relock of a lost lock
+(pause option off)*; a failed one is taken at the last good Z and named in the
+run message.  A relock needs the lock's calibration: without one it fails with
+*no valid calibration* (logged once per run, then only in the per-tile
+records).  **Stop** cancels this relock too.
+
+With tilt **Record**, a point is sampled after the relock, so it records the Z
+the lock holds only when the relock succeeded (otherwise the sample is marked
+by the lock state).  **Apply** on the focus lock's own actuator still requires
+the lock to be unlocked, so the option has nothing to pause there; Apply on a
+different actuator and the pause option work together.
 
 .. seealso::
 

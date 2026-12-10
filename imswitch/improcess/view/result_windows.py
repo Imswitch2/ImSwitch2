@@ -31,7 +31,7 @@ from .image_window import ImageWindow
 
 #: Result kinds that have no image to put in a window (they live in the
 #: Results table / Graph panel / point-cloud display).
-_NO_IMAGE_KINDS = ("curve", "table", "localization")
+_NO_IMAGE_KINDS = ("curve", "table", "localization", "points", "value", "event")
 
 
 def has_window_image(result) -> bool:
@@ -81,6 +81,8 @@ class ResultWindowManager(QtCore.QObject):
     #: A window became active by the user's doing (click, Window menu): the
     #: result list should follow. Carries the window's result.
     sigWindowActivated = QtCore.Signal(object)
+    sigWindowViewChanged = QtCore.Signal(object)
+    sigWindowAxisChanged = QtCore.Signal(object, int, int)
     #: The set of open windows (or which is active) changed.
     sigWindowsChanged = QtCore.Signal()
 
@@ -142,6 +144,10 @@ class ResultWindowManager(QtCore.QObject):
             self._windows[id(result)] = window
             window.sigActivated.connect(lambda w=window: self._onActivated(w))
             window.sigClosed.connect(lambda w=window: self._onClosed(w))
+            window.sigViewChanged.connect(lambda w=window: self.sigWindowViewChanged.emit(w))
+            window.sigUserAxisChanged.connect(
+                lambda axis, step, w=window: self.sigWindowAxisChanged.emit(w, axis, step)
+            )
         self._active = window
         if activate or window.isHidden():
             self._programmatic = True

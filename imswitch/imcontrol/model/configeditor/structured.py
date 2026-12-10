@@ -13,7 +13,9 @@ import copy
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from .schemas import _blank_for_type, _infer_type_from_schema, _make_label, _options_from_schema
+from .schemas import (
+    _blank_for_type, _expects_of, _infer_type_from_schema, _make_label, _options_from_schema,
+)
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class StructuredFieldSpec:
     required: bool
     tooltip: str
     options: tuple
+    expects: str = ""
 
     def as_field_dict(self) -> dict[str, Any]:
         """Return the long-standing field-dict shape consumed by FieldWidget."""
@@ -41,6 +44,7 @@ class StructuredFieldSpec:
             "grp": "",
             "tip": self.tooltip,
             "opts": list(self.options),
+            "expects": self.expects,
         }
 
 
@@ -98,6 +102,7 @@ def flatten_object_schema(schema: Mapping[str, Any]) -> tuple[StructuredFieldSpe
                 required=key in required,
                 tooltip=str(prop.get("description") or ""),
                 options=_options_from_schema(prop, field_type),
+                expects=_expects_of(prop, field_type),
             ))
 
     walk(schema, prefix=(), section_titles=())

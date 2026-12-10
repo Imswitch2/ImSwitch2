@@ -17,6 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from imswitch.improcess.model.series import without_series_params
+from imswitch.improcess.reconstructors import series_run
 from imswitch.improcess.model.provenance import (
     describe_source,
     output_ref,
@@ -42,6 +44,55 @@ class InputContractError(ValueError):
     """The input does not fit what the reconstructor declared (``check_input``)."""
 
 
+def _reconstruct_one(reconstructor, source, requested: dict, context, progress, cancel):
+    """One source through the plugin's contract, auto-indexing and ``process``.
+
+    Returns ``(result, extra)``; the provenance node is recorded by the caller.
+    """
+    from imswitch.improcess.model import iteration
+    from imswitch.improcess.model.core_dims import ITERATE_PARAM, CoreDimsError
+
+    params = without_series_params(iteration.without_reserved(requested))
+    check = getattr(reconstructor, "check_input", None)
+    if callable(check):
+        problems = check(source, requested)
+        if problems:
+            raise InputContractError("; ".join(str(problem) for problem in problems))
+    match = None
+    if getattr(reconstructor, "core_dims_in", None):
+        handle = getattr(source, "data_handle", None)
+        shape = tuple(getattr(handle, "shape", ()) or ())
+        if shape:
+            try:
+                match = iteration.plan(reconstructor, getattr(source, "axis_labels", None) or [], shape, requested,
+                                       labels_declared=bool(getattr(source, "axis_labels_declared", True)))
+            except CoreDimsError as exc:
+                raise InputContractError(f"{getattr(reconstructor, 'name', '')}: {exc}") from exc
+    extra = None
+    if match is not None and match.iterates:
+        scope = getattr(source, "_improcess_timepoint_scope", None)
+        if scope is not None and any(str(label).casefold() in ("t", "time", "timepoint")
+                                     for label in match.loop_labels):
+            raise InputContractError(
+                "A resolved logical timepoint still has an outer time axis; "
+                "cannot auto-index it as another acquisition timepoint"
+            )
+        result = iteration.reconstruct_each(
+            reconstructor, source, params, match, context=context, progress=progress, cancel=cancel,
+        )
+        extra = {"iterated_over": iteration.iterated_over(match)}
+    else:
+        if context is not None:
+            result = reconstructor.process(source, params, context=context)
+        else:
+            result = reconstructor.process(source, params)
+        if ITERATE_PARAM in requested and not iteration.wants_iteration(requested):
+            # Not a parameter of the plugin, so not in ``params``; a replay
+            # must still hand it the whole stack.
+            extra = {"iterate": False}
+    return result, extra
+
+
 def run_reconstruction(reconstructor, source, params: dict | None, context=None, *,
                        progress=None, cancel=None) -> ReconstructionRun:
     """Call ``reconstructor.process`` and record the reconstruct node.
@@ -62,42 +113,28 @@ def run_reconstruction(reconstructor, source, params: dict | None, context=None,
     once per index.
     """
     from imswitch.improcess.model import iteration
-    from imswitch.improcess.model.core_dims import ITERATE_PARAM, CoreDimsError
     from imswitch.improcess.model.result_source import as_reconstruction_input
 
     source = as_reconstruction_input(source)
     requested = dict(params or {})
-    params = iteration.without_reserved(requested)
-    check = getattr(reconstructor, "check_input", None)
-    if callable(check):
-        problems = check(source, requested)
-        if problems:
-            raise InputContractError("; ".join(str(problem) for problem in problems))
-    match = None
-    if getattr(reconstructor, "core_dims_in", None):
-        handle = getattr(source, "data_handle", None)
-        shape = tuple(getattr(handle, "shape", ()) or ())
-        if shape:
-            try:
-                match = iteration.plan(reconstructor, getattr(source, "axis_labels", None) or [], shape, requested,
-                                       labels_declared=bool(getattr(source, "axis_labels_declared", True)))
-            except CoreDimsError as exc:
-                raise InputContractError(f"{getattr(reconstructor, 'name', '')}: {exc}") from exc
-    extra = None
-    if match is not None and match.iterates:
-        result = iteration.reconstruct_each(
-            reconstructor, source, params, match, context=context, progress=progress, cancel=cancel,
-        )
-        extra = {"iterated_over": iteration.iterated_over(match)}
-    else:
-        if context is not None:
-            result = reconstructor.process(source, params, context=context)
+    params = without_series_params(iteration.without_reserved(requested))
+    # A source that is one timepoint of a series may be asked for as a whole
+    # (see series_run). ``None`` -- not a series, or only this timepoint wanted --
+    # leaves everything below exactly as it was.
+    selection = series_run.plan_series(reconstructor, source, requested)
+    if selection is not None:
+        if getattr(reconstructor, "series_policy", "default") == "own":
+            result, extra = series_run.run_own(reconstructor, selection, source, params, context, progress, cancel)
         else:
-            result = reconstructor.process(source, params)
-        if ITERATE_PARAM in requested and not iteration.wants_iteration(requested):
-            # Not a parameter of the plugin, so not in ``params``; a replay
-            # must still hand it the whole stack.
-            extra = {"iterate": False}
+            member_requested = without_series_params(requested)
+
+            def reconstruct_one(member, member_context):
+                return _reconstruct_one(reconstructor, member, member_requested, member_context, None, cancel)
+
+            result, extra = series_run.run_default(
+                reconstructor, selection, source, context, progress, cancel, reconstruct_one)
+    else:
+        result, extra = _reconstruct_one(reconstructor, source, requested, context, progress, cancel)
     record_reconstruction(result, reconstructor, params, source, extra=extra)
     if getattr(source, "provenance_parent", None) is None:
         # The description just recorded (cached on the source), not a second

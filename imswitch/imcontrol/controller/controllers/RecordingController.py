@@ -98,6 +98,16 @@ class _ScanSeriesRequest:
     externallyPaced: bool = False
     # Who may stop the series (stopSeries). Defaults to ``source``.
     owner: Any = None
+    # Where and how the caller's recording is written, instead of the
+    # Recording panel's folder, file name and format (None: the panel's).
+    # A caller that names a folder always records to disk, whatever save
+    # mode the panel holds: its file is what it asked for.
+    folder: Optional[str] = None
+    fileName: Optional[str] = None
+    saveFormat: Optional[str] = None
+    # Attributes added to every recorded detector's metadata, as flat
+    # ``Category:key`` names (the SharedAttributes convention).
+    extraAttrs: Optional[Dict[str, Any]] = None
 
 
 def _dispatchWithoutLifecycle(dispatch, *args):
@@ -148,10 +158,11 @@ def unsupported_memory_save_mode(saveMode, saveFormat):
     )
 
 
-def _memory_save_mode_problem(widget):
-    """The refusal for the widget's selected save mode and format, or ``None``.
+def memory_save_mode_problem(widget):
+    """Why the widget's selected save mode and format cannot be recorded, or ``None``.
 
-    A widget that cannot answer (a bare test double) has no selection to check.
+    A widget that cannot answer (a bare test double, or none at all) has no
+    selection to check and is not refused.
     """
     try:
         saveMode = SaveMode(widget.getRecSaveMode())
@@ -222,6 +233,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         self._recordingFailureAwaitingScanEnd = False
         self._recordingFailedCurrent = False
         self._recordingCycleTerminalHandled = False
+        self._hdf5LapseStopAnchor = None
+        self._hdf5LapseCompleted = 0
+        self._hdf5LapseSealedIndices = set()
         self._shutdownRequested = False
         # See recordScanSeries: set only while a panel-requested recording runs.
         self._seriesRequest = None
@@ -484,28 +498,37 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if saveMode == SaveMode.RAM:
             self._widget.setsaveFormat(SaveFormat.TIFF.value)
 
-    def snap(self):
-        """ Take a snap and save it to a file. """
+    def snap(self, *, detectorNames=None):
+        """ Take a snap and save it to a file. ``detectorNames`` (for callers
+        other than the panel, such as a smart pipeline) snaps exactly those
+        detectors instead of the panel's selection, and returns the names of
+        those whose frame was taken. """
         if self.__dict__.get('_shutdownRequested', False):
             return False
         self.updateRecAttrs(isSnapping=True)
 
         folder = self._widget.getRecFolder()
-        if not os.path.exists(folder):
+        if (
+            SaveMode(self._widget.getSnapSaveMode()) != SaveMode.RAM
+            and not os.path.exists(folder)
+        ):
             os.makedirs(folder)
         time.sleep(0.01)
 
-        detectorNames = self.getDetectorNamesToCapture()
+        named = detectorNames is not None
+        detectorNames = list(detectorNames) if named else self.getDetectorNamesToCapture()
         savename = os.path.join(folder, self.getFileName()) + '_snap'
 
         attrs = {detectorName: self._commChannel.sharedAttrs.getHDF5Attributes()
                  for detectorName in detectorNames}
         
-        self._master.recordingManager.snap(detectorNames,
-                                           savename,
-                                           SaveMode(self._widget.getSnapSaveMode()),
-                                           SaveFormat(self._widget.getSaveSnapFormat()),
-                                           attrs)
+        images = self._master.recordingManager.snap(detectorNames,
+                                                    savename,
+                                                    SaveMode(self._widget.getSnapSaveMode()),
+                                                    SaveFormat(self._widget.getSaveSnapFormat()),
+                                                    attrs)
+        if named:
+            return [name for name in detectorNames if name in (images or {})]
         return True
         
     def snapNumpy(self):
@@ -638,12 +661,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 finally:
                     self._finalizingRecCycle = False
                 return
-            problem = _memory_save_mode_problem(
-                self.__dict__.get('_widget')
-            )
+            problem = memory_save_mode_problem(getattr(self, '_widget', None))
             if problem is not None:
-                # Refused before anything is armed, as the writer would fail
-                # (or silently skip the memory hand-over) after it started.
+                # Refused before anything is armed; keep the button honest
+                # without re-entering the stop path.
                 self.__logger.warning(problem)
                 self._lastRecordingFailure = problem
                 RecordingController._showRecordingStatus(
@@ -673,12 +694,19 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._recordingOperationActive = True
             # Auto detector mode is resolved once per recording (below).
             self._autoDetectorChoice = None
+            # Every point's manager session, for the lapse-level outcome a
+            # gracefully stopped lapse adds to its items at its end.
+            self._lapseGenerations = []
+            self._lapseStoppedGracefully = False
             RecordingController._registerStopParticipant(self)
             self._recordingManagerGeneration = None
             self._recordingFailureHandled = False
             self._recordingFailureAwaitingScanEnd = False
             self._recordingFailedCurrent = False
             self._recordingCycleTerminalHandled = False
+            self._hdf5LapseStopAnchor = None
+            self._hdf5LapseCompleted = 0
+            self._hdf5LapseSealedIndices = set()
             self._recordingBaseSavename = None
             self._recordingFilenameSuffix = None
             self._recordingFilenameSuffixFrozen = False
@@ -702,12 +730,24 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     )
                 self.updateRecAttrs(isSnapping=False)
 
-                folder = self._widget.getRecFolder()
-                if not os.path.exists(folder):
+                # A caller's series may name its own folder, file name and
+                # format (the smart pipeline's triggered scans); the
+                # Recording panel's otherwise.
+                request = self.__dict__.get('_seriesRequest')
+                requestFolder = getattr(request, 'folder', None)
+                folder = requestFolder or self._widget.getRecFolder()
+                saveMode = (SaveMode.Disk if requestFolder
+                            else SaveMode(self._widget.getRecSaveMode()))
+                saveFormat = SaveFormat(self._widget.getSaveFormat())
+                if getattr(request, 'saveFormat', None):
+                    saveFormat = SaveFormat[str(request.saveFormat).upper()]
+                # A recording kept in memory only writes nothing there; the
+                # folder is created when it is saved from ImProcess.
+                if saveMode != SaveMode.RAM and not os.path.exists(folder):
                     os.makedirs(folder)
                 time.sleep(0.01)
                 self._recordingBaseSavename = os.path.join(
-                    folder, self.getFileName()
+                    folder, getattr(request, 'fileName', None) or self.getFileName()
                 )
                 self.savename = _compose_recording_savename(
                     self._recordingBaseSavename
@@ -754,11 +794,13 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                     'detectorNames': detectorsBeingCaptured,
                     'recMode': self.recMode,
                     'savename': self.savename,
-                    'saveMode': SaveMode(self._widget.getRecSaveMode()),
-                    'saveFormat': SaveFormat(self._widget.getSaveFormat()),
+                    'saveMode': saveMode,
+                    'saveFormat': saveFormat,
                     'attrs': {
-                        detectorName:
-                            self._commChannel.sharedAttrs.getHDF5Attributes()
+                        detectorName: {
+                            **self._commChannel.sharedAttrs.getHDF5Attributes(),
+                            **dict(getattr(request, 'extraAttrs', None) or {}),
+                        }
                         for detectorName in detectorsBeingCaptured
                     },
                     'singleMultiDetectorFile': (
@@ -912,6 +954,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
             self.recording = True
         else:
+            # REC off is the immediate stop: whatever a graceful stop asked
+            # before, the lapse did not end gracefully.
+            self._lapseStoppedGracefully = False
             if (
                 self.recMode == RecMode.CameraLapse
                 and self.lapseCurrent != -1
@@ -1059,6 +1104,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         ``stopped_early`` -- instead of failing it; a lapse does not go on
         (plan scan-stop-now, Lenny 2026-10-18)."""
         self.stopRequested = True
+        self._lapseStoppedGracefully = False     # stopped now, not gracefully
         timer = self.__dict__.get('timer')
         self.timer = None
         if timer is not None:
@@ -1757,6 +1803,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 generation, bool
             ):
                 self._recordingManagerGeneration = generation
+                self.__dict__.setdefault('_lapseGenerations', []).append(generation)
             else:
                 managerGeneration = getattr(
                     self._master.recordingManager,
@@ -2996,6 +3043,18 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
 
     def _recordingEndedDetailed(self, generation):
         if self._recordingSignalMatches(generation):
+            # This signal is emitted only after the writer successfully
+            # finalized. A graceful scan-series STOP can occur *before* the
+            # active point finishes; an abort emits no successful terminal.
+            reason = getattr(self._master.recordingManager, 'stoppedEarlyReason', None)
+            outcome = reason(generation) if callable(reason) else None
+            interrupted = isinstance(outcome, str) and bool(outcome)
+            if interrupted and self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse):
+                self.stopRequested = True
+            if not interrupted and self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse):
+                getattr(self, '_hdf5LapseSealedIndices', set()).add(
+                    int(self.lapseCurrent)
+                )
             RecordingController._showRecordingOutcome(self, generation)
             self.recordingEnded()
 
@@ -3009,6 +3068,37 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         ):
             return
         self._recordingCycleTerminalHandled = True
+
+        # Count only sealed generations; an aborted current timepoint is never
+        # considered complete. The first public path identifies the operation
+        # for an optional terminal marker without rewriting scientific data.
+        arguments = getattr(self, 'recordingArgs', {}) or {}
+        disk_lapse = (
+            self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse)
+            and arguments.get('saveFormat') in (SaveFormat.HDF5, SaveFormat.ZARR)
+            and (arguments.get('saveMode') == SaveMode.Disk
+                 or (arguments.get('saveFormat') == SaveFormat.ZARR
+                     and arguments.get('saveMode') == SaveMode.DiskAndRAM))
+        )
+        sealed = int(self.lapseCurrent) in getattr(
+            self, '_hdf5LapseSealedIndices', set()
+        )
+        if disk_lapse and int(self.lapseCurrent) >= 0:
+            if ((sealed or not self.stopRequested)
+                    and not self.__dict__.get('_recordingFailedCurrent', False)):
+                self._hdf5LapseCompleted = max(
+                    int(getattr(self, '_hdf5LapseCompleted', 0)), self.lapseCurrent + 1
+                )
+            if getattr(self, '_hdf5LapseStopAnchor', None) is None:
+                manager = self._master.recordingManager
+                generation = self.__dict__.get('_recordingManagerGeneration')
+                try:
+                    locators = manager.payloadLocators(generation) if generation is not None else {}
+                    self._hdf5LapseStopAnchor = next(
+                        (locator.path for locator in locators.values()), None
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    self.__logger.warning('Could not capture lapse anchor', exc_info=True)
 
         # The point is finished here and not before: this terminal is reached
         # only once the writer has drained *and* the scan has completed. A
@@ -3183,6 +3273,42 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
                 )
             return
 
+        # A shared disk-HDF5 timelapse is physically staged across every
+        # timepoint. The writer finalized each completed scanN group, but
+        # only the *operation* terminal (normal completion or early STOP)
+        # may make the shared file visible under its final name.
+        recordingArgs = getattr(self, 'recordingArgs', {}) or {}
+        if (
+            self.recMode in (RecMode.ScanLapse, RecMode.CameraLapse)
+            and recordingArgs.get('singleLapseFile')
+            and recordingArgs.get('saveFormat') == SaveFormat.HDF5
+            and recordingArgs.get('saveMode') == SaveMode.Disk
+        ):
+            manager = self._master.recordingManager
+            publish = getattr(manager, 'publishPendingHdf5Lapse', None)
+            if callable(publish):
+                try:
+                    publish(generation=self.__dict__.get('_recordingManagerGeneration'))
+                except Exception as error:
+                    # The staged file is already finalized and must remain
+                    # recoverable. Publication failure is a terminal error,
+                    # not a reason to invoke writer-abort cleanup.
+                    self._recordingFailedCurrent = True
+                    self._lastRecordingFailure = str(error)
+                    self.__logger.error(
+                        'Could not publish finalized HDF5 lapse; staged data '
+                        'retained for recovery: %s', error, exc_info=True,
+                    )
+                    report = getattr(manager, 'reportRecordingFailure', None)
+                    if callable(report):
+                        try:
+                            report(error, self.__dict__.get('_recordingManagerGeneration'))
+                        except Exception:
+                            self.__logger.error(
+                                'Could not publish HDF5 publication failure',
+                                exc_info=True,
+                            )
+
         # A scan recording's public recordingEnded is published here, once,
         # when the writer has drained and the scan has ended. The worker
         # publishes only the detailed terminal in the scan modes: it has held
@@ -3198,6 +3324,25 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             )
         )
 
+        # HDF5 and Zarr both publish an operation-level terminal only after
+        # the writer has finalized/aborted its current physical partition.
+        # Each earlier scan remains independently sealed; this marker never
+        # grants readiness to absent or partially written frames.
+        if disk_lapse and self.stopRequested:
+            completed = int(getattr(self, '_hdf5LapseCompleted', 0))
+            anchor = getattr(self, '_hdf5LapseStopAnchor', None)
+            failed = bool(self.__dict__.get('_recordingFailedCurrent', False))
+            if anchor is not None and os.path.exists(anchor) and 0 <= completed < int(self.lapseTotal):
+                try:
+                    from imswitch.imcommon.model.hdf5_lapse_terminal import write_lapse_terminal
+                    write_lapse_terminal(
+                        anchor, completed=completed, planned=self.lapseTotal,
+                        outcome='aborted' if failed else 'stopped_early',
+                    )
+                except (OSError, ValueError) as error:
+                    self.__logger.error('Could not record lapse terminal: %s',
+                                        error, exc_info=True)
+
         # Clear authoritative operation/ownership state before best-effort UI
         # work. A deleted widget or plugin signal must never make this terminal
         # permanently unrepeatable with a live accepted owner still pinned.
@@ -3205,6 +3350,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         # Read before the flags below are cleared: the series' end callback is
         # told whether the series failed and why.
         seriesFailed = bool(self.__dict__.get('_recordingFailedCurrent', False))
+        try:
+            RecordingController._markGracefullyStoppedLapse(self, failed=seriesFailed)
+        except Exception:
+            # Best effort: the outcome of the files never blocks this terminal.
+            pass
         self._seriesEndOutcome = (
             seriesFailed,
             str(self.__dict__.get('_lastRecordingFailure', '') or '')
@@ -4332,7 +4482,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     def recordScanSeries(
         self, source, detectorNames, frames: int = 1, intervalSeconds: float = 0.0,
         singleFile: bool = True, *, externallyPaced: bool = False,
-        onEnded=None,
+        onEnded=None, folder: Optional[str] = None, fileName: Optional[str] = None,
+        saveFormat: Optional[str] = None, extraAttrs: Optional[Dict[str, Any]] = None,
     ) -> ScanSeriesRecordingResult:
         """Record ``frames`` scans of ``source`` at a snapshotted cadence.
 
@@ -4363,10 +4514,19 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         back, so it is refused unless a provider is installed. ``onEnded`` is
         called once as ``onEnded(failed, message)`` when an accepted series
         has ended; a refused one never calls it.
+
+        ``folder``, ``fileName`` and ``saveFormat`` ('HDF5', 'ZARR' or
+        'TIFF') put this recording elsewhere than the Recording panel says,
+        without changing the panel; with a ``folder`` it is always written to
+        disk. ``extraAttrs`` (flat ``Category:key`` names) are added to every
+        recorded detector's metadata. The written file's base name is
+        :attr:`savename` while the recording runs.
         """
         def refuse(reason):
             return ScanSeriesRecordingResult(False, reason)
 
+        if saveFormat is not None and str(saveFormat).upper() not in SaveFormat.__members__:
+            return refuse(f'Unknown recording format {saveFormat!r}; use HDF5, TIFF or ZARR.')
         try:
             frames_number = float(frames)
         except (TypeError, ValueError):
@@ -4429,6 +4589,10 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             previousMode=self.recMode,
             externallyPaced=bool(externallyPaced),
             owner=source,
+            folder=str(folder) if folder else None,
+            fileName=str(fileName) if fileName else None,
+            saveFormat=str(saveFormat).upper() if saveFormat else None,
+            extraAttrs=dict(extraAttrs) if extraAttrs else None,
         )
         self._publishScanSeriesActivity(source, True)
         self.recMode = RecMode.ScanOnce if frames == 1 else RecMode.ScanLapse
@@ -4660,6 +4824,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if self.__dict__.get('stopRequested', False):
             return True
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         # A single-shot retry timer that already fired stays referenced while
         # its point runs, so "a timer exists" does not mean "between points";
@@ -4713,6 +4878,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             return True
 
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         if timer is not None:
             self.timer = None
@@ -4769,6 +4935,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         starts; waiting between timepoints, the lapse ends now -- the same
         end REC-off gives it then."""
         self.stopRequested = True
+        self._lapseStoppedGracefully = True
         timer = self.__dict__.get('timer')
         self.timer = None
         if timer is not None:
@@ -4788,6 +4955,55 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
     # ------------------------------------------------------------------
     # The common Stop (docs/gui.rst, "Stop")
     # ------------------------------------------------------------------
+
+    def _markGracefullyStoppedLapse(self, *, failed: bool) -> None:
+        """A timelapse ended by a graceful stop (the common Stop's first
+        stage, a series' own Stop) before its last timepoint: its items say
+        so. Every recorded timepoint is complete; the lapse records
+        ``recording:lapse_completion_outcome = stopped_early`` with the
+        timepoints it has (``recording:actual_timepoints``) beside the plan
+        (``recording:num_timepoints``) and ``recording:stop_kind = graceful``
+        (acquisition_metadata.normalize_lapse_outcome). A lapse stopped now,
+        aborted or failed is not marked: its own outcomes already say it."""
+        from imswitch.imcommon.model.acquisition_metadata import (
+            LAPSE_ACTUAL_KEY, LAPSE_OUTCOME_KEY, LAPSE_STOP_KIND_KEY,
+            STOP_KIND_GRACEFUL,
+        )
+        graceful = bool(self.__dict__.get('_lapseStoppedGracefully', False))
+        self._lapseStoppedGracefully = False
+        generations = list(self.__dict__.get('_lapseGenerations') or ())
+        self._lapseGenerations = []
+        if (not graceful or failed
+                or getattr(self, 'recMode', None) not in (RecMode.ScanLapse, RecMode.CameraLapse)):
+            return
+        planned = int(self.__dict__.get('lapseTotal') or 0)
+        actual = len(generations)
+        if not generations or actual >= planned:
+            return      # it had already recorded its last timepoint
+        attrs = {
+            LAPSE_OUTCOME_KEY: 'stopped_early',
+            LAPSE_ACTUAL_KEY: actual,
+            LAPSE_STOP_KIND_KEY: STOP_KIND_GRACEFUL,
+        }
+        from imswitch.imcontrol.model.managers.recording_annotation import (
+            annotate_recorded_item,
+        )
+        manager = self._master.recordingManager
+        for generation in generations:
+            try:
+                locators = manager.payloadLocators(generation)
+            except Exception:
+                locators = {}
+            for locator in locators.values():
+                try:
+                    annotate_recorded_item(locator.path, locator.group, attrs)
+                except Exception:
+                    self.__logger.error(
+                        f'Could not mark {locator.path} as a timelapse stopped '
+                        f'after {actual} of {planned} timepoints', exc_info=True)
+        self.__logger.info(
+            f'Timelapse stopped by the user after {actual} of {planned} '
+            'timepoints; its files say so (recording:lapse_completion_outcome).')
 
     def _stopUnitForMode(self):
         return {
@@ -4832,6 +5048,11 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         if mode == RecMode.ScanLapse:
             return RecordingController._finishScanLapseAfterCurrentPoint(self)
         if mode == RecMode.CameraLapse:
+            request = self.__dict__.get('_seriesRequest')
+            if request is not None and getattr(request, 'kind', 'scan') == 'camera':
+                # A caller's camera series (the Timelapse panel's): its own
+                # graceful stop, which also releases a point held at the gate.
+                return self.stopSeries(request.owner)
             return RecordingController._finishCameraLapseAfterCurrentPoint(self)
         if mode == RecMode.ScanOnce:
             if self.__dict__.get('_awaitingScanSourceArm', False):

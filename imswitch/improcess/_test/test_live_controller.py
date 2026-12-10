@@ -3,6 +3,7 @@
 import time
 
 import numpy as np
+import pytest
 from types import SimpleNamespace
 from qtpy import QtCore, QtWidgets
 
@@ -129,7 +130,7 @@ class _FakeThread:
         self.running = True
         self.request_interruption_called = False
         self.quit_called = False
-        self.wait_called_with = None
+        self.wait_calls = 0
 
     def isRunning(self):
         return self.running
@@ -140,9 +141,11 @@ class _FakeThread:
     def quit(self):
         self.quit_called = True
 
-    def wait(self, timeout_ms):
-        self.wait_called_with = timeout_ms
-        self.running = False
+    def wait(self, timeout_ms=None):
+        # Waiting out the exit of a stopped thread is instant; waiting on a
+        # running one would block the GUI thread.
+        assert not self.running, "waited on a running QThread"
+        self.wait_calls += 1
         return True
 
 
@@ -198,6 +201,45 @@ def test_controller_streaming_path():
     assert controller._stream_thread is None
     assert controller._process_thread is None
     assert controller._raw_buffer is None
+
+
+class _PatternSession(_StreamingSession):
+    """A session that, like MoNaLISA's, knows the grid it assembles on."""
+
+    pattern_source = "auto"
+    pattern_params = {
+        "row_offset": 1.5, "col_offset": 2.5, "row_period": 10.0, "col_period": 11.0,
+    }
+
+
+class _PatternRecon(_StreamingRecon):
+    def make_session(self) -> StreamingSession:
+        return _PatternSession()
+
+
+def test_session_begun_announces_the_localized_pattern():
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _ = app
+    stack = np.arange(6 * 4 * 5, dtype=np.float32).reshape(6, 4, 5)
+    channel = CommunicationChannel()
+    announced = []
+    channel.sigLivePatternLocalized.connect(announced.append)
+    controller = LiveReconstructionController(channel)
+
+    assert controller.start(_PatternRecon(), _TestSource(stack, chunk_size=2), {}) is True
+    assert _wait_for_finished(controller)
+
+    assert announced == [{
+        "row_offset": 1.5, "col_offset": 2.5, "row_period": 10.0, "col_period": 11.0,
+        "source": "auto",
+    }]
+
+    # A session without a grid (every other reconstructor) announces nothing.
+    announced.clear()
+    controller = LiveReconstructionController(channel)
+    assert controller.start(_StreamingRecon(), _TestSource(stack, chunk_size=2), {}) is True
+    assert _wait_for_finished(controller)
+    assert announced == []
 
 
 def test_a_worker_signal_delivered_after_the_run_was_torn_down_is_ignored():
@@ -260,8 +302,8 @@ def test_controller_clean_stop():
     assert controller._running is False
 
 
-def test_controller_stop_quits_thread_event_loops():
-    """Stopping a run must quit Qt event-loop threads, not only interrupt them."""
+def test_controller_stop_quits_threads_without_dropping_live_qthread_refs():
+    """Teardown is non-blocking and owns QThreads until they really finish."""
     comm_channel = CommunicationChannel()
     controller = LiveReconstructionController(comm_channel)
     stream_thread = _FakeThread()
@@ -282,10 +324,24 @@ def test_controller_stop_quits_thread_event_loops():
     assert stream_worker.stopped is True
     assert stream_thread.request_interruption_called is True
     assert stream_thread.quit_called is True
-    assert stream_thread.wait_called_with == 2000
+    assert stream_thread.wait_calls == 0
     assert process_thread.request_interruption_called is True
     assert process_thread.quit_called is True
-    assert process_thread.wait_called_with == 2000
+    assert process_thread.wait_calls == 0
+
+    # The GUI call returns while the QThreads are still stopping. Their strong
+    # references and source/session resources remain owned until finished.
+    assert controller._running is True
+    assert controller._stream_thread is stream_thread
+    assert controller._process_thread is process_thread
+    assert source.closed is False
+
+    stream_thread.running = False
+    process_thread.running = False
+    controller._worker_thread_finished()
+
+    # Once both report stopped, their exit is waited out before release.
+    assert stream_thread.wait_calls == process_thread.wait_calls == 1
     assert source.closed is True
     assert controller._running is False
     assert controller._stream_thread is None
@@ -338,6 +394,7 @@ def test_stack_finished_emits_queue_signal_after_cleanup():
     assert controller._source is None
 
 
+@pytest.mark.timeout(30, method="thread")
 def test_controller_processes_two_streaming_sources_sequentially():
     """Sequential live files should not leave the previous QThreads running."""
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -363,6 +420,35 @@ def test_controller_processes_two_streaming_sources_sequentially():
         assert controller._running is False
         assert controller._stream_thread is None
         assert controller._process_thread is None
+
+
+def test_live_threads_have_exited_when_the_controller_reports_finished():
+    """``isRunning()`` is already False while a thread still runs its exit
+    code. Destroying its QThread then waits for that code with the GIL held,
+    which can deadlock the GUI thread, so the controller lets go of a thread
+    only once it has really exited."""
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    _ = app
+    controller = LiveReconstructionController(CommunicationChannel())
+    threads = []
+    complete = controller._complete_finish_run
+
+    def capture_then_complete():
+        threads[:] = [thread for thread in
+                      (controller._stream_thread, controller._process_thread)
+                      if thread is not None]
+        complete()
+
+    controller._complete_finish_run = capture_then_complete
+    exited = []
+    controller.sigFinished.connect(
+        lambda: exited.extend(thread.wait(0) for thread in threads))
+
+    stack = np.arange(4 * 3 * 3, dtype=np.float32).reshape(4, 3, 3)
+    assert controller.start(_StreamingRecon(), _TestSource(stack, chunk_size=2), {},
+                            source_arg="synthetic")
+    assert _wait_for_finished(controller)
+    assert exited == [True, True]
 
 
 def test_run_name_names_the_result_so_each_job_gets_its_own_entry():
@@ -625,11 +711,110 @@ def test_graceful_stop_does_not_block_the_calling_thread():
 
 
 def test_immediate_stop_tears_down_without_draining():
-    """graceful=False is still available for when a new run cannot wait."""
+    """graceful=False skips drain but QThread teardown remains asynchronous."""
     controller, recon, _ = _start_slow_run()
 
     controller.stop(graceful=False)
 
-    assert controller._running is False
+    assert _spin_until(lambda: controller._running is False)
     assert controller._stream_thread is None
 
+
+
+# -- Blocking shutdown for application close -----------------------------------
+#
+# stop() reports its end through sigFinished, which a closing application no
+# longer delivers. shutdown() is the bounded blocking counterpart.
+
+
+def test_shutdown_ends_the_run_without_an_event_loop():
+    controller, recon, _ = _start_slow_run()
+    finished = []
+    controller.sigFinished.connect(lambda: finished.append(True))
+    threads = (controller._stream_thread, controller._process_thread)
+
+    assert controller.shutdown(timeout_ms=5000) is True    # no processEvents in between
+
+    assert controller.is_running is False
+    assert controller._stream_thread is None and controller._process_thread is None
+    assert all(thread is None or not thread.isRunning() for thread in threads)
+    _spin_until(lambda: False, timeout_ms=100)
+    assert finished == []                                  # close does not advance a queue
+
+
+def test_shutdown_cuts_a_graceful_stop_short():
+    controller, recon, fps = _start_slow_run()
+    controller.stop()                                      # draining the timepoint in flight
+    assert controller.is_running
+
+    assert controller.shutdown(timeout_ms=5000) is True
+
+    assert controller.is_running is False
+    assert controller._stream_thread is None and controller._process_thread is None
+
+
+def test_shutdown_of_an_idle_controller_is_a_no_op():
+    _qapp()
+    controller = LiveReconstructionController(CommunicationChannel())
+    assert controller.shutdown() is True
+
+
+def test_shutdown_that_outlives_its_wait_keeps_the_thread_references():
+    """A thread still inside a long push is never dropped while it runs."""
+    controller, recon, _ = _start_slow_run()
+    recon.session.delay = 0.6
+
+    assert _spin_until(lambda: len(recon.session.pushed) >= 3)
+    stopped = controller.shutdown(timeout_ms=1)
+
+    if not stopped:
+        assert controller.is_running
+        assert controller._process_thread is not None
+    # Either way the teardown completes once the thread has ended.
+    assert _spin_until(lambda: controller.is_running is False)
+    assert controller._process_thread is None
+
+
+# -- The legacy direct-live session is used only when asked for by name --------
+
+
+class _LegacyCapableRecon(_StreamingRecon):
+    def __init__(self):
+        self.made = []
+
+    def make_session(self):
+        self.made.append("unified")
+        return _StreamingSession()
+
+    def make_legacy_live_session(self):
+        self.made.append("legacy")
+        return _StreamingSession()
+
+
+def test_a_unified_parameter_set_is_refused_on_the_direct_live_path_by_default():
+    _qapp()
+    recon = _LegacyCapableRecon()
+    controller = LiveReconstructionController(CommunicationChannel())
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+
+    assert controller.start(recon, source, {"preset": "Fast"}, source_arg="synthetic") is False
+    assert recon.made == []
+    assert controller.is_running is False
+
+
+def test_the_legacy_live_session_runs_a_unified_parameter_set_when_asked_for():
+    _qapp()
+    recon = _LegacyCapableRecon()
+    controller = LiveReconstructionController(CommunicationChannel())
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+
+    assert controller.start(
+        recon, source, {"preset": "Fast"}, source_arg="synthetic",
+        allow_legacy_live_session=True,
+    ) is True
+    assert recon.made == ["legacy"]
+    assert _wait_for_finished(controller)
+
+    # The permission belongs to one run, not to the controller.
+    source = _TestSource(np.zeros((4, 3, 3), dtype=np.float32), chunk_size=2)
+    assert controller.start(recon, source, {"preset": "Fast"}, source_arg="synthetic") is False

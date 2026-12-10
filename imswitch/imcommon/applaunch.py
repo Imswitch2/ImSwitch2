@@ -12,10 +12,13 @@ from .view.guitools.stylesheet import (
 )
 
 
-def prepareApp(scale=None):
+def prepareApp(scale=None, identity=None):
     """ This function must be called before any views are created.
 
     Args:
+        identity: The application this process presents itself as (a
+            ``launchmodes.LaunchIdentity``): its Windows taskbar identity and
+            its icon. ImSwitch2's when None.
         scale: Optional factor to scale the entire UI by (e.g. 0.8 for 80%).
             If None, the ``IMSWITCH_UI_SCALE`` environment variable is used
             instead; if that is also unset, an explicitly-set ``QT_SCALE_FACTOR``
@@ -52,8 +55,10 @@ def prepareApp(scale=None):
     QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_DisableHighDpiScaling, True) # proper scaling on Mac?
     #QtWidgets.QApplication.setAttribute(QtCore.Qt.AA_UseHighDpiPixmaps, True)
     app = QtWidgets.QApplication([])
-    applyApplicationIdentity()
-    applyApplicationIcon(app)
+    if identity is None:
+        from .model.launchmodes import IMSWITCH as identity
+    applyApplicationIdentity(identity.appUserModelId)
+    applyApplicationIcon(app, identity.iconName)
     applyApplicationStyle(app)
     return app
 
@@ -103,6 +108,8 @@ def launchApp(app, mainView, moduleMainControllers):
     # Show app
     mainView.showMaximized()
     mainView.show()
+    from .model import gui_diagnostics
+    gui_diagnostics.armNativeCaptureOnceRunning()
     exitCode = app.exec_()
 
     # Clean up

@@ -420,7 +420,12 @@ A reference is ``"step"`` (the step's only, or first, port) or
 ``"step.port"``. Step ids use letters, digits, ``_`` and ``-``. In a
 workflow file each step names its type with ``step:`` (``kind:`` is
 accepted as well). The seven kinds above are the built-ins of a **step-type
-registry** (``imswitch.improcess.workflows.steps.register_step_type``):
+registry** (``register_step_type`` in ``imswitch.imcommon.model.workflow.steps``,
+where the schema lives since it is shared with the workflow editor and
+ImControl; ``imswitch.improcess.workflows.steps`` re-exports it, as
+``imswitch.improcess.model.workfloweditor`` and
+``imswitch.improcess.view.workfloweditor`` re-export the editor from
+``imswitch.imcommon.model.workfloweditor`` and ``imswitch.imcommon.view.workfloweditor``):
 another package may register a kind of its own, with the class that
 represents it and a callable the runner hands such a step to, and
 ``step_kinds()`` lists what is known. A file naming a kind nobody
@@ -563,6 +568,23 @@ axes gets labels guessed from its rank, and is handed to the plugin whole,
 as before. The parameters are prepared once, from the whole input, and are
 the same for every index. The stacked result keeps only the attributes
 every index agrees on.
+
+**A series: a timelapse stored one source per timepoint.** A source that is one
+timepoint of a lapse recorded one file (or one group, or one tiling folder)
+per timepoint can be reconstructed whole: ``params: {_series: all}`` on the
+reconstruct step stacks every timepoint along ``T``, ``_series: range`` with
+``_series_first`` / ``_series_last`` / ``_series_step`` takes some, and
+``_series_missing`` (``skip``, ``zeros``, ``nan``) and ``_series_shapes``
+(``refuse``, ``pad_origin``, ``pad_center``) say what a missing timepoint and
+outputs of different sizes become. They are reserved like ``_iterate`` -- not
+among the plugin's own parameters, but accepted on every step whose plugin
+supports series, shown in the editor's form under *Series*, and recorded and
+replayed with the step. Without ``_series`` a step reconstructs the source it
+is bound to, as always; a source that is not part of a series ignores them.
+A series is the outermost loop and only exists across sources, so it composes
+with auto-indexing (each timepoint is looped over its own axes) and a ``map``
+body, whose inputs are results, never expands one. See :ref:`improcess-series`.
+The tiling mosaic reads a timelapse of tilings itself, on one common canvas.
 
 **2. map: a group of steps per index.** For a chain whose intermediates are
 only wanted frame by frame (or would not fit in memory for the whole
@@ -1374,8 +1396,10 @@ Building
   **frame** around the selected steps; drag its title to move it with what
   it holds, its corner to resize it, double-click the title to rename it.
 * **F** fits the workflow in the window, **H** (*Tidy up*) lays it out left
-  to right; the wheel zooms, the middle button or Space+drag pans. **Help →
-  Keyboard shortcuts** lists them all.
+  to right; the wheel zooms, dragging with the middle button (press the
+  wheel) or Space+drag pans (the empty canvas and the zoom controls' tooltip
+  say so). A sideways wheel (a tilted wheel, a mouse driver's auto-scroll)
+  does not move the canvas. **Help → Keyboard shortcuts** lists them all.
 
 The **inspector** on the right shows the selected step in words — what it
 does, what it takes and makes — then what it reads (each input with its

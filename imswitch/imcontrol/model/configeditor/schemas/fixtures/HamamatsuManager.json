@@ -9,7 +9,9 @@
       "cameraSerialNumber": "example",
       "hamamatsu": {},
       "mockRandomSeed": 1,
-      "mockSample": {}
+      "mockSample": {
+        "modality": "example"
+      }
     }
   }
 }

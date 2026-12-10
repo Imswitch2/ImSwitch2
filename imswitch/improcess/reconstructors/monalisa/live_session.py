@@ -12,7 +12,7 @@ from .gauss_processor import (
 )
 from .localizer import localization_from_pattern
 from .params import PRESET_LEGACY
-from .result import MonalisaProcessingResult
+from .canonical_result import MonalisaResult
 from .scan_geometry import get_orientation
 from .spot_settings import fwhm_to_sigma_px
 
@@ -86,6 +86,12 @@ class MonalisaLiveSession(StreamingSession):
         self.name = ""
         self.scan_params = {}
         self.output_pixel_size_nm = None
+        #: The grid this session assembles on (``LocalizationResult``), and
+        #: where it came from: ``auto`` (localized afresh on this session's
+        #: first stack, the live case) or ``explicit`` (the offline fast-Gauss
+        #: path passing the widget's pattern).
+        self.localization = None
+        self.pattern_source = None
         # GPU streaming path: accumulate the in-flight timepoint's output on the
         # device and copy back to ``reconstructed`` only at the viewer-refresh
         # cadence (see result()) or when the timepoint rolls over. Frames arrive
@@ -96,10 +102,20 @@ class MonalisaLiveSession(StreamingSession):
         self._frame_inds_gpu = None
         # Timepoint currently being written; see live_plane().
         self._current_timepoint = 0
+        # Set whenever the T axis grows. The existing streaming contract already
+        # lets live_plane() return None to request a fresh whole-result snapshot;
+        # use that once after a shape change, then resume cheap plane updates.
+        self._full_result_required = False
+        self._logical_output_count = 0
 
     @staticmethod
     def _geometry_from_recorded_layout(stack_info):
-        """``(nx_s, ny_s, timepoints, linesteps)`` from the resolved layout.
+        """``(nx_s, ny_s, linesteps)`` for one recorded partition.
+
+        Logical lapse extent deliberately does not come from
+        ``placement.n_time``. A ``scanN`` partition correctly has one local time
+        iteration even when its enclosing recording has many time partitions;
+        that enclosing extent belongs to ``StackInfo.planned_timepoints``.
 
         ``None`` when there is no usable layout, or when an *inferred* one
         describes a frame order this path cannot assemble.
@@ -165,7 +181,6 @@ class MonalisaLiveSession(StreamingSession):
         return (
             placement.cols,
             placement.rows,
-            placement.n_time,
             placement.n_conditions,
         )
 
@@ -256,14 +271,12 @@ class MonalisaLiveSession(StreamingSession):
                 (
                     self.nx_s,
                     self.ny_s,
-                    recorded_timepoints,
                     recorded_linesteps,
                 ) = resolved_geometry
                 # The layout outranks the ScanTTL attribute it may have been
-                # derived from.
+                # derived from for within-timepoint geometry only.
                 self.num_linesteps = recorded_linesteps
             else:
-                recorded_timepoints = None
                 self.nx_s, self.ny_s = self._resolve_scan_steps(
                     axis_startpos,
                     axis_length,
@@ -279,10 +292,8 @@ class MonalisaLiveSession(StreamingSession):
         self.num_frames_in_stack = (
             self.num_frames_per_condition * self.num_linesteps
         )
-        num_time_points = (
-            recorded_timepoints
-            if recorded_timepoints is not None
-            else self._resolve_num_timepoints(imswitch_meta, init_obj.stack_info)
+        num_time_points = self._resolve_num_timepoints(
+            imswitch_meta, init_obj.stack_info
         )
         num_output_conditions = num_time_points * self.num_linesteps
 
@@ -298,6 +309,10 @@ class MonalisaLiveSession(StreamingSession):
         )
 
         loc_result = self._resolve_localization(working_data, params)
+        self.localization = loc_result
+        self.pattern_source = (
+            "explicit" if params.get("_monalisa_pattern_params") else "auto"
+        )
         self.nx_c = loc_result.nx_c
         self.ny_c = loc_result.ny_c
 
@@ -377,8 +392,9 @@ class MonalisaLiveSession(StreamingSession):
         # count made the napari scale ~ny_c/nx_c too small.)
         self.output_pixel_size_nm = (step_y_nm, step_x_nm)
 
+        self._logical_output_count = int(num_output_conditions)
         self.reconstructed = np.zeros(
-            (1, 1, num_output_conditions, 1, recon_rows, recon_cols),
+            (1, 1, self._logical_output_count, 1, recon_rows, recon_cols),
             dtype=np.float32,
         )
 
@@ -428,6 +444,49 @@ class MonalisaLiveSession(StreamingSession):
             axis_scales=axis_scales,
         )
 
+    def _ensure_output_capacity(self, required: int) -> bool:
+        """Grow logical T extent/capacity instead of dropping valid later data.
+
+        ``planned_timepoints`` is an allocation hint, not permission to reject
+        a timepoint. The internal array grows geometrically, while the logical
+        output extent grows exactly to the newest observed output index. A shape
+        change requests one fresh whole-result snapshot; afterwards the existing
+        single-plane live updates resume.
+        """
+        if self.reconstructed is None:
+            return False
+        required = max(1, int(required))
+        old_capacity = int(self.reconstructed.shape[2])
+        old_logical = int(self._logical_output_count or old_capacity)
+        logical_grew = required > old_logical
+        if logical_grew:
+            self._logical_output_count = required
+            self._full_result_required = True
+            try:
+                time_axis = self.scan_params["dimensions"].index("Timepoints")
+                self.scan_params["steps"][time_axis] = required
+            except (KeyError, ValueError, IndexError, TypeError):
+                pass
+
+        if required <= old_capacity:
+            return logical_grew
+
+        if self.use_gpu and CUPY_AVAILABLE:
+            self._flush_hot_plane()
+
+        new_capacity = max(required, old_capacity * 2)
+        new_shape = list(self.reconstructed.shape)
+        new_shape[2] = new_capacity
+        grown = np.zeros(tuple(new_shape), dtype=self.reconstructed.dtype)
+        grown[:, :, :old_capacity] = self.reconstructed
+        self.reconstructed = grown
+
+        self._logger.info(
+            f"Expanded live output T capacity from {old_capacity} to {new_capacity} "
+            f"(logical extent {self._logical_output_count})"
+        )
+        return True
+
     def push(self, chunk: np.ndarray, start: int, end: int) -> None:
         """
         Process raw frames in the half-open range [start:end].
@@ -473,12 +532,7 @@ class MonalisaLiveSession(StreamingSession):
             # the timepoint from the global start and index frame_inds with
             # the LOCAL position within the stack.
             time_index = start // self.num_frames_in_stack
-            if time_index >= self.reconstructed.shape[2]:
-                self._logger.warning(
-                    f"Time index {time_index} exceeds allocated timepoints; "
-                    "skipping chunk"
-                )
-                return
+            self._ensure_output_capacity(time_index + 1)
 
             # The timepoint currently being filled; live_plane() hands this
             # one to the viewer. Frames arrive in order, so it only ever
@@ -524,20 +578,14 @@ class MonalisaLiveSession(StreamingSession):
         output_indices = acquisition_indices * self.num_linesteps + linestep_indices
 
         # live_plane() reads this; without it the viewer would sit on plane
-        # 0 for the whole run. Clamped so it can never name a plane that was
-        # never allocated, and guarded because an empty chunk has no max.
+        # 0 for the whole run. A valid later acquisition grows the output rather
+        # than being discarded because the initial plan was short.
         if output_indices.size:
-            self._current_timepoint = min(
-                int(output_indices.max()), self.reconstructed.shape[2] - 1
-            )
+            max_output_index = int(output_indices.max())
+            self._ensure_output_capacity(max_output_index + 1)
+            self._current_timepoint = max_output_index
 
         for output_index in np.unique(output_indices):
-            if output_index >= self.reconstructed.shape[2]:
-                self._logger.warning(
-                    f"Time/condition index {output_index} exceeds allocated output; "
-                    "skipping frames"
-                )
-                continue
             mask = output_indices == output_index
             pixel_indices = self.processor.frame_inds[physical_indices[mask]]
             flat_recon = self.reconstructed[0, 0, output_index, 0].reshape(-1)
@@ -688,6 +736,20 @@ class MonalisaLiveSession(StreamingSession):
             pass
         return DEFAULT_GAUSSIAN_SIGMA_PX
 
+    @property
+    def pattern_params(self) -> dict | None:
+        """The grid in the parameter widget's terms (row/col offset and period,
+        in pixels), or ``None`` before :meth:`begin`."""
+        loc = self.localization
+        if loc is None:
+            return None
+        return {
+            "row_offset": float(loc.yo),
+            "col_offset": float(loc.xo),
+            "row_period": float(loc.yp),
+            "col_period": float(loc.xp),
+        }
+
     @staticmethod
     def _resolve_localization(data: np.ndarray, params: dict):
         """Use explicit widget pattern params when provided; otherwise localize.
@@ -775,6 +837,12 @@ class MonalisaLiveSession(StreamingSession):
         ``"null"``. Treat those values as absent instead of letting them reach
         the output-buffer shape.
         """
+        planned = self._coerce_positive_int(
+            getattr(stack_info, "planned_timepoints", None)
+        )
+        if planned is not None:
+            return planned
+
         for key in ("recording:num_timepoints", "Rec:LapseTime"):
             timepoints = self._coerce_positive_int(metadata.get(key))
             if timepoints is not None:
@@ -1033,23 +1101,28 @@ class MonalisaLiveSession(StreamingSession):
         """
         if self.reconstructed is None:
             return None
+        if self._full_result_required:
+            # The viewer's existing result buffer cannot be resized by a single
+            # plane assignment. Returning None asks the generic worker to emit a
+            # whole snapshot, which replaces the same live result entry.
+            return None
 
         if self.use_gpu and CUPY_AVAILABLE:
             self._flush_hot_plane()
 
         index = self._current_timepoint
-        if not 0 <= index < self.reconstructed.shape[2]:
+        if not 0 <= index < self._logical_output_count:
             return None
         # Keep every axis (T has length 1) so the viewer can assign this
         # straight into the matching slice of its own buffer.
         return index, self.reconstructed[:, :, index:index + 1].copy()
 
-    def result(self) -> MonalisaProcessingResult:
+    def result(self) -> MonalisaResult:
         """
         Return a snapshot of the current reconstruction.
 
         Returns:
-            MonalisaProcessingResult wrapping the current output buffer.
+            MonalisaResult wrapping the current output buffer.
         """
         if self.reconstructed is None:
             raise RuntimeError("Session not initialized; call begin() first")
@@ -1060,13 +1133,15 @@ class MonalisaLiveSession(StreamingSession):
         if self.use_gpu and CUPY_AVAILABLE:
             self._flush_hot_plane()
 
-        return MonalisaProcessingResult(
+        result = MonalisaResult(
             name=self.name,
-            data=self.reconstructed.copy(),
+            data=self.reconstructed[:, :, :self._logical_output_count].copy(),
             scan_params=self.scan_params,
             axis_labels=["Dataset", "Base", "T", "Z", "Y", "X"],
             output_pixel_size_nm=self.output_pixel_size_nm,
         )
+        self._full_result_required = False
+        return result
 
     def close(self) -> None:
         """Free optional GPU resources."""

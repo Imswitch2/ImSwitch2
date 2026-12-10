@@ -50,6 +50,10 @@ class DetectorsManager(MultiManager, SignalInterface):
         self._framePollLock = threading.RLock()
         self._detectorStopLock = threading.RLock()
         self._detectorStopOperations = {}
+        # Detectors quarantined for a reason outside their own stop (their
+        # NI-DAQ input task stuck in the driver): name -> why. Released only
+        # by releaseQuarantine, when that reason is gone.
+        self._externalQuarantine = {}
 
         # Which detectors the user wants ImSwitch to acquire from. Seeds the
         # LIVE_VIEW and SCAN lease composition; explicit consumers (recording,
@@ -320,6 +324,74 @@ class DetectorsManager(MultiManager, SignalInterface):
                     self._detectorStopOperations.pop(detectorName, None)
 
             yield
+
+    def _quarantineReasons(self):
+        return self.__dict__.setdefault('_externalQuarantine', {})
+
+    def _faultLogger(self):
+        return (self.__dict__.get('_DetectorsManager__logger')
+                or logging.getLogger('imswitch'))
+
+    def quarantineDetector(self, detectorName: str, reason: str) -> bool:
+        """ Mark a detector FAULTED for ``reason``, a fault outside its own
+        stop (its NI-DAQ input task stuck in the driver): it is left out of
+        scans until :meth:`releaseQuarantine`. Returns whether it is one of
+        this manager's detectors. """
+        if detectorName not in self._subManagers:
+            return False
+        self._quarantineReasons()[detectorName] = str(reason)
+        self._leaseTable.markFaulted(detectorName)
+        self._faultLogger().error(
+            'Detector %s is left out of scans until its NI-DAQ task is free '
+            'again: %s', detectorName, reason)
+        return True
+
+    def releaseQuarantine(self, detectorName: str) -> bool:
+        """ The reason given to :meth:`quarantineDetector` is gone: bring the
+        detector back (:meth:`recoverDetector`). """
+        if self._quarantineReasons().pop(detectorName, None) is None:
+            return False
+        return self.recoverDetector(detectorName)
+
+    def faultReason(self, detectorName: str):
+        """ Why a FAULTED detector is quarantined, for the user; None when it
+        is not. """
+        if not self.isDetectorFaulted(detectorName):
+            return None
+        return self._quarantineReasons().get(
+            detectorName,
+            'its last hardware stop failed or did not finish in time')
+
+    def recoverDetector(self, detectorName: str) -> bool:
+        """ Bring a FAULTED detector back by itself, where that is safe: its
+        stop is retried (bounded) once no earlier stop of it is still running
+        and no outside reason holds it (a stuck NI-DAQ task). Returns whether
+        it is usable now. Called when a scan composes its detectors, so a
+        detector quarantined by a stop that was merely slow is back in the
+        next scan instead of until restart. """
+        if not self.isDetectorFaulted(detectorName):
+            return True
+        if detectorName in self._quarantineReasons():
+            return False
+        with self._detectorStopLock:
+            operation = self._detectorStopOperations.get(detectorName)
+            thread = None if operation is None else operation.get('thread')
+            if thread is not None and thread.is_alive():
+                return False  # its timed-out stop is still in the driver
+        try:
+            self.retryStop(detectorName)
+        except Exception as error:
+            self._faultLogger().error(
+                'Detector %s stays out of scans: stopping it again failed '
+                '(%s). Reconnect it in Hardware status or restart ImSwitch.',
+                detectorName, error)
+            return False
+        if self.isDetectorFaulted(detectorName):
+            return False
+        self._faultLogger().warning(
+            'Detector %s is back: its earlier stop fault is cleared and it '
+            'takes part in scans again.', detectorName)
+        return True
 
     def clearFaultAfterHardwareReplacement(self, detectorName: str) -> None:
         """Clear a stop quarantine after a lifecycle replaced the backend."""

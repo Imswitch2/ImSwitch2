@@ -28,6 +28,24 @@
         "example:number"
       ]
     },
+    "mockRandomSeed": {
+      "description": "Simulation only: seed of the ``mockSample`` frames' camera noise and blinking, for reproducible mock recordings. ``None`` draws fresh noise every run.",
+      "x-imswitch-kind": "integer",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "docs:integer"
+      ]
+    },
+    "mockSample": {
+      "description": "Simulation only: the mock camera images a virtual sample (a preset or a shipped or user ``image``) through a camera modality -- ``widefield`` (default), ``sim``, ``smlm`` or ``lightsheet`` -- its field moved by the ``stage`` positioners and lit by the ``excitation`` lasers as the Laser widget sets them, with the camera's noise. See :doc:`../virtual-microscope`. ``None`` serves synthetic noise.",
+      "x-imswitch-kind": "object",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "code:optional(get)",
+        "example:object"
+      ]
+    },
     "useMockOnFailure": {
       "description": "Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.",
       "x-imswitch-kind": "boolean",

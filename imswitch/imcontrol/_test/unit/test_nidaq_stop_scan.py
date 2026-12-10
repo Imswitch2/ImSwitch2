@@ -191,7 +191,10 @@ def test_a_position_the_driver_does_not_report_is_not_guessed():
     assert made['stopAnalogTask'].channels == ['Dev1/ao2']   # only the power's off
 
 
-def test_a_run_whose_tasks_do_not_close_writes_nothing_and_stays_busy():
+def test_a_run_whose_analog_task_does_not_close_still_puts_its_lines_off_and_stays_busy():
+    # The lines' own task closed, so they are free and go off; the analog
+    # channels are still held by the task that did not close: nothing is
+    # written there, and the manager stays busy.
     manager, made, ends = _manager()
     _run(manager)
 
@@ -199,9 +202,11 @@ def test_a_run_whose_tasks_do_not_close_writes_nothing_and_stays_busy():
         raise RuntimeError('close refused')
     made['ScanAOTask'].close = refuse
     manager.stopScan()
-    assert 'stopLinesTask' not in made and 'stopAnalogTask' not in made
+    assert made['stopLinesTask'].writes[-1][:, 0].tolist() == [False, True, False]
+    assert 'stopAnalogTask' not in made
     assert manager.busy                             # fail-closed, as a failed rollback
-    assert manager.lastStop()['errors']
+    assert any('analog output task did not close' in error
+               for error in manager.lastStop()['errors'])
     assert ends == ['stopped', 'done']
 
 
@@ -261,7 +266,7 @@ def test_a_run_ended_by_a_teardown_failure_puts_lines_and_lasers_to_rest():
     _assert_lines_and_lasers_at_rest(made)
 
 
-def test_a_failed_run_whose_tasks_do_not_close_writes_nothing():
+def test_a_failed_run_writes_nothing_to_an_output_whose_task_does_not_close():
     manager, made, _ = _manager()
     _run(manager)
 
@@ -271,7 +276,8 @@ def test_a_failed_run_whose_tasks_do_not_close_writes_nothing():
     manager._terminalScanFailure(RuntimeError('APD input task close failed'))
 
     assert manager.busy
-    assert 'stopLinesTask' not in made and 'stopAnalogTask' not in made
+    assert made['stopLinesTask'].writes[-1][:, 0].tolist() == [False, True, False]
+    assert 'stopAnalogTask' not in made
 
 
 def test_an_arm_that_fails_after_starting_its_outputs_puts_them_to_rest():
