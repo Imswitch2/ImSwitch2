@@ -513,7 +513,7 @@ def test_optional_dependency_controller_failure_keeps_placeholder(imcontrolApp, 
             getWidgetStatePersistence().register('BrokenFFT', self)
             raise PanelDependencyError('Install the optional test package')
 
-    monkeypatch.setattr(controllerTable, 'ConsoleController', MissingDependencyController, raising=False)
+    _replaceController(monkeypatch, 'ConsoleController', MissingDependencyController)
     app = imcontrolApp()
     assert 'Console' in app.view.docks
     assert 'Console' not in app.controller.controllers
@@ -832,7 +832,10 @@ def test_startup_without_optional_slmcore(imcontrolApp, monkeypatch, tmp_path, s
         assert app.controller.panelService.addPanel('SLMs') == 'shown'
         problems = app.controller.panelService.startupProblems()
         assert 'slmcore-microscopy[qt]==0.2.0' in problems['SLMs']
-        assert any('slmcore-microscopy[qt]==0.2.0' in text for _, text in app.warnings)
+        assert app.warnings == []
+        assert any(m.title == 'SLMs panel'
+                   and 'slmcore-microscopy[qt]==0.2.0' in m.detail
+                   for m in app.controller.startupMessages.messages())
     else:
         assert not attempts
         if slm_state == 'not_configured':
@@ -1077,3 +1080,56 @@ def test_slm_scripting_api_editor_and_fast_config(slmApp):
     api.setSLMControlMode('editor')
     assert api.getSLMControlMode() == 'editor'
     assert api.getSLMCurrentConfig(key) == session.current_config_path == sample
+
+
+def test_slm_hardware_status_reconnect_updates_panel(imcontrolApp, monkeypatch, tmp_path, qtbot):
+    """The real service and embedded session agree, without uploading on recovery."""
+    pytest.importorskip('slmcore.qt')
+    import threading
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.model.devices import HardwareDeviceId
+    from imswitch.imcontrol.model.managers.slms.HamamatsuSLMusbManager import HamamatsuSLMusbManager
+    from imswitch.imcontrol._test.unit.test_hamamatsu_usb_slm_fallback import FakeUsbDll
+
+    dll = FakeUsbDll()
+    def load(manager):
+        manager.dll = dll
+        manager.define_dll_prototypes()
+    monkeypatch.setattr(HamamatsuSLMusbManager, '_loadDll', load)
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+
+    def configure(data):
+        _mockSlmSetup(data)
+        data['slms']['test_slm']['managerProperties'] = {'dll': 'fake.dll'}
+        data['slms']['test_slm']['definition']['identity']['serial_number'] = 'CI-SLM'
+
+    app = imcontrolApp(BASE_WIDGETS + ['SLMs'], edit=configure)
+    controller = app.controller.controllers['SLMs']
+    session = controller._slm_qt_sessions['test_slm']
+    panel = session.panel
+    manager = app.master.slmsManager.getDevice('test_slm')
+    service = app.master.deviceLifecycleService
+    hardware_id = HardwareDeviceId('slm', 'slm:test_slm')
+    assert service.canReconnect(hardware_id)
+    assert not panel.connection_state and not manager.connected
+    assert dll.writes == 0
+
+    dll.serials = ('CI-SLM',)
+    results = []
+    worker = threading.Thread(target=lambda: results.append(service.reconnect(hardware_id)))
+    worker.start()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert len(results) == 1 and results[0].success
+    qtbot.waitUntil(lambda: panel.connection_state)
+    assert manager.connected and dll.writes == 0
+    assert session.host_services.can_upload_frame
+
+    assert session.upload_current_frame()
+    assert dll.writes == 1
+    dll.fail_slot = True
+    assert not session.upload_current_frame()
+    qtbot.waitUntil(lambda: not panel.connection_state)
+    assert not manager.connected and not session.host_services.can_upload_frame
+    assert manager.connectionFailureKind.value == 'connection_error'
+    assert dll.writes == 2
