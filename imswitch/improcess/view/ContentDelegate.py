@@ -26,6 +26,9 @@ OBJECT_ROLE = 1
 #: Item data role holding what a folded entry stands for (``"▸ 4 from this
 #: source"``), which the delegate adds to the end of the content line.
 FOLDED_TEXT_ROLE = QtCore.Qt.UserRole + 41
+#: Item data role holding when the entry joined its list (a running number),
+#: so a list regrouped for display can go back to the order of arrival.
+ARRIVAL_ROLE = QtCore.Qt.UserRole + 42
 
 _PAD_X = 6
 _PAD_Y = 3

@@ -1967,6 +1967,11 @@ The **Group** box under the list folds it:
 - **By sort category** groups by the category a Sorter pass filed the results
   under (below), in the same way. Results never sorted always show.
 
+While grouping is on, the entries of a group stand together in the list, the
+groups in the order of their oldest result; a new result joins its group
+instead of going to the end. **Group: off** puts the list back in the order
+the results arrived.
+
 Folding hides entries; it removes nothing. Select All and the actions that
 work on the selection only reach the entries that show.
 
