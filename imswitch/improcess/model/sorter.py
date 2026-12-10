@@ -33,6 +33,10 @@ MAX_CATEGORIES = 9
 KEY_BACK = "Backspace"
 
 
+#: The name the last category takes when it stars in the Session.
+FAVORITE_NAME = "Favorite"
+
+
 def default_category_names(count: int) -> list[str]:
     """``["Remove", "Keep"]`` for two categories, ``Category 1..N`` otherwise."""
     count = clamp_category_count(count)
@@ -79,6 +83,8 @@ class ResultsPlan:
     #: Item index -> category name, for the items that stay and are labelled.
     label: dict[int, str] = field(default_factory=dict)
     unsorted: list[int] = field(default_factory=list)
+    #: Items of the last category when it stars their dataset in the Session.
+    favorite: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -168,13 +174,23 @@ class SortSession:
 
     # -- plans -----------------------------------------------------------------
 
-    def results_plan(self, first_removes: bool) -> ResultsPlan:
+    def results_plan(self, first_removes: bool, last_favorites: bool = False) -> ResultsPlan:
         plan = ResultsPlan(unsorted=self.unsorted())
+        last = len(self.categories) - 1
+        # What is left to tell apart by a label once removal and the star
+        # have each taken a category.
+        named = len(self.categories) - int(bool(first_removes)) - int(bool(last_favorites))
         for index, decision in enumerate(self.decisions):
             if decision is None:
                 continue
             if decision == 0 and first_removes:
                 plan.remove.append(index)
+            elif decision == last and last_favorites:
+                # The star in the Session says it; the name stays as it is.
+                plan.favorite.append(index)
+            elif last_favorites:
+                if named > 1:
+                    plan.label[index] = self.categories[decision]
             elif not (first_removes and len(self.categories) == 2):
                 # Two categories with removal: the rest are simply kept and
                 # need no label; otherwise every category is named on its items.
@@ -228,12 +244,25 @@ def results_summary(plan: ResultsPlan, total: int) -> str:
         parts.append(f"Removed {len(plan.remove)} of {total} from the list (no file was touched)")
     if plan.label:
         parts.append(f"labelled {len(plan.label)} with their category")
-    if not parts:
+    if not parts and not plan.favorite:
         parts.append("Nothing to change")
-    text = "; ".join(parts) + "."
+    text = "; ".join(parts) + "." if parts else ""
     if plan.unsorted:
         text += f" {len(plan.unsorted)} not sorted, left as they were."
-    return text
+    return text.strip()
+
+
+def favorite_summary(starred: int, outside: int) -> str:
+    """What the starring category did: datasets starred, results of no dataset."""
+    parts = []
+    if starred:
+        parts.append(f"Starred {starred} dataset{'s' if starred != 1 else ''} in the Session.")
+    if outside:
+        parts.append(
+            f"{outside} favorite result{'s' if outside != 1 else ''} belong to no "
+            "dataset of the Session and could not be starred."
+        )
+    return " ".join(parts)
 
 
 def stack_summary(plan: StackPlan, total: int, axis_label: str = "") -> str:
