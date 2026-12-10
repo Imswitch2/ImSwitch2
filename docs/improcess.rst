@@ -1952,6 +1952,24 @@ draw it exactly:
 
 .. _improcess-sorter:
 
+Grouping the results list
+=========================
+
+Most processors add a result of their own, so the results list fills quickly.
+The **Group** box under the list folds it:
+
+- **By source** groups the results made from the same recording. The group of
+  the current result shows every entry; each other source shows one entry,
+  its newest result, with ``▸ 4 from this source`` on its second line.
+  Selecting that entry unfolds its source and folds the one left. A result
+  made from several recordings groups only with results of the same
+  recordings, and a result with no recorded source always shows.
+- **By sort category** groups by the category a Sorter pass filed the results
+  under (below), in the same way. Results never sorted always show.
+
+Folding hides entries; it removes nothing. Select All and the actions that
+work on the selection only reach the entries that show.
+
 Sorter panel
 ============
 
