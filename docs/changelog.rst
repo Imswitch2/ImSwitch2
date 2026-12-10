@@ -7,6 +7,7 @@ Unreleased
 
 **Changes**
 
+- **ImProcess Sorter: a category that stars in the Session.** With a Session open, *Data objects* sorting offers **Last category stars in the Session**: the last category becomes *Favorite*, and Apply marks the dataset of each result filed under it as a favorite (the star in the Session panel). The results keep their names; results that belong to no dataset of the Session are counted in the summary.
 - ``--scale`` **works on every launcher.** ``python -m imswitch.improcess``, ``python -m imswitch.imcontrol`` and the Config Studio ignored ``--scale FACTOR``; only ``imswitch`` took it. The Config Studio now also follows the ``IMSWITCH_UI_SCALE`` environment variable.
 - **ImProcess Results table: a Clear button.** Removes the selected rows, or every row when none are selected (Delete removes the selected rows). Only the table changes; no result or file is touched. Rows added by a measurement now also sort by their number when a header is clicked, like rows loaded from a CSV.
 - **ImProcess Results table: the plot controls are always there, and at the top.** The row that plots a column (histogram, line, scatter, 2D histogram) was only built when the Graph panel was switched on at startup (``graphPanel``, off by default), so a table of ROI measurements could not be plotted. The row is now always shown once the table has rows, sits above the table, and **Plot** opens the Graph panel when it is not open yet.

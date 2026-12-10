@@ -1984,6 +1984,14 @@ What Apply does:
   Files on disk are never touched. The results of the other categories (all
   of them when the option is off) get their category after their name in the
   list (``cells.0 [Category 2]``) and in their metadata (``sort_category``).
+- *Data objects*, with a Session open and **Last category stars in the
+  Session** ticked: the last category is named *Favorite*, and Apply marks the
+  dataset of each result filed under it as a favorite, which is the star in the
+  Session panel. Those results keep their names. A result that belongs to no
+  dataset of the Session cannot be starred; the line under the panel says how
+  many. With three categories and *First category removes* this gives
+  Remove / keep / Favorite in one pass. The option is not shown without a
+  Session, nor for *Current stack*.
 - *Current stack*: every category that received planes becomes a new result,
   ``<source> – <category>``, holding those planes in their original order,
   with the axis labels, the calibration and the pixel grid of the source.
