@@ -1,4 +1,6 @@
 """USB SLM connection fallback, upload errors and explicit reconnect."""
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from types import SimpleNamespace
 import threading
 
@@ -67,6 +69,39 @@ def make_manager(monkeypatch, fake_dll, **properties):
     info = SimpleNamespace(serial_number="SERIAL", managerProperties=props,
                            width=2, height=2, pixelSize=9.2)
     return usb_module.HamamatsuSLMusbManager(info, "USB A")
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_dll_path_is_independent_of_launch_directory(monkeypatch, tmp_path, override):
+    # Import a fresh module from a different launch directory. This exercises
+    # the real import-time default without changing the already loaded module
+    # or its cached path (and also works with a load-time default).
+    module_path = Path(usb_module.__file__).resolve()
+    launch_dir = tmp_path / "launch"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    spec = spec_from_file_location(usb_module.__name__ + "_path_test", module_path)
+    fresh_module = module_from_spec(spec)
+    spec.loader.exec_module(fresh_module)
+
+    base_dir = tmp_path / "vendor" if override else module_path.parents[2] / "interfaces"
+    properties = {"dll": "vendor/driver.dll"}
+    if override:
+        properties["dll_base_directory"] = str(base_dir)
+    dll = FakeUsbDll(serials=("SERIAL",))
+    loaded = []
+
+    def load(path):
+        loaded.append(Path(path))
+        return dll
+
+    monkeypatch.setattr(fresh_module.ctypes, "CDLL", load)
+    info = SimpleNamespace(serial_number="SERIAL", managerProperties=properties,
+                           width=2, height=2, pixelSize=9.2)
+    manager = fresh_module.HamamatsuSLMusbManager(info, "USB A")
+    assert loaded == [base_dir / "vendor" / "driver.dll"]
+    assert manager.connect_to_device()[0]
+    manager.finalize()
 
 
 def test_no_usb_device_enters_mock_and_uploads_do_not_retry(monkeypatch):

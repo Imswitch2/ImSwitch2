@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import ctypes
 import threading
@@ -16,11 +17,9 @@ from imswitch.imcontrol.model.devices.status import (
     DeviceFailureKind, DeviceManagerStatusMixin, DeviceNotConnectedError, DeviceRuntimeMode,
 )
 
-
-# NOTE: dll is expected to be in "imswitch/imcontrol/model/interfaces" so we define the "_dll_base_directory" like this.
+# NOTE: dll is expected to be in "imswitch/imcontrol/model/interfaces" 
 # But it can be override by providing "dll_base_directory" in the config file under "managerProperties"
-cwd = os.getcwd()
-_dll_base_directory = os.path.join(cwd, "imswitch", "imcontrol", "model", "interfaces")
+_dll_base_directory = Path(__file__).resolve().parents[2] / "interfaces"
 
 # Open_Dev enumerates all SLMs through the same vendor DLL. A Hardware Status
 # worker must not enumerate/close handles while another SLM is uploading.
