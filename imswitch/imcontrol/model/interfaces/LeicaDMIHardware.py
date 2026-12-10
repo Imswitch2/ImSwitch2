@@ -416,9 +416,10 @@ class RealLeicaDMIHardware:
                 self._mark_disconnected_on_error(exc)
                 raise
 
-    def _write(self, cmd, *, expected_position=None):
+    def _write(self, cmd, *, expected_position=None, expected_delta=None):
         # The DMI Z absolute-position completion may include the
         # reached position; accept it only if it matches the requested target.
+        # Relative moves may acknowledge the requested signed displacement.
         # Other setters retain the observed bare-code ACK contract until their
         # payload formats are verified on the actual stand.
         validate = None
@@ -433,6 +434,19 @@ class RealLeicaDMIHardware:
                 if position != target:
                     raise LeicaProtocolError(
                         f"Z completion for {cmd} reported {position}, expected {target}"
+                    )
+
+        elif expected_delta is not None:
+            delta = int(expected_delta)
+
+            def validate(payload):
+                try:
+                    acknowledged_delta = int(payload)
+                except ValueError as exc:
+                    raise LeicaProtocolError(f"Invalid Z movement acknowledgement for {cmd}: {payload!r}") from exc
+                if acknowledged_delta != delta:
+                    raise LeicaProtocolError(
+                        f"Z movement acknowledgement for {cmd} reported {acknowledged_delta}, expected {delta}"
                     )
 
         return self._query(cmd, expect_payload=False, validate=validate)
@@ -528,7 +542,7 @@ class RealLeicaDMIHardware:
                 cmd = self._command("move_z_relative", delta=delta)
                 if abs(delta) > 132 and self.__logger is not None:
                     self.__logger.warning("Leica DMI Z step bigger than 500 nm.")
-                self._write(cmd)
+                self._write(cmd, expected_delta=delta)
 
             self._position = target_position
             return self._position
@@ -593,7 +607,7 @@ class RealLeicaDMIHardware:
 
             if delta_du != 0:
                 cmd = self._command("move_z_relative", delta=delta_du)
-                self._write(cmd)
+                self._write(cmd, expected_delta=delta_du)
 
             self._position = target_position_du
             return self._device_units_to_um(self._position)
