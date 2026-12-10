@@ -147,7 +147,8 @@ class DllFastExtractionOperator:
     onto the current pipeline focus-coordinate order.  The Pipeline retains
     its own orientation and placement; this class never places pixels.
 
-    Gaussian amplitudes are *integrated* (2*pi*sigma**2), unlike Local/Joint.
+    Unlike the original DLL's integrated reference coefficients, the
+    production operator returns PEAK Gaussian amplitudes like Local/Joint.
     ``background='constant'`` is represented by the DLL's 9999-nm wide
     Gaussian basis, which is the implementation of the *Constant* menu choice.
     """
@@ -218,6 +219,12 @@ class DllFastExtractionOperator:
             np.empty((0, height, width), dtype=np.uint16),
             self.pattern, sigmas, self.grid_shape, _return_matrices=True,
         )
+        # The DLL reference matrices contain INTEGRATED coefficients. Keep
+        # that standalone reference unchanged, but divide the production
+        # matrices once so all downstream corrections operate on peak units.
+        # Each basis (including the broad BG Gaussian) uses ITS OWN sigma.
+        for matrix, basis_sigma in zip(self._weights, self.sigmas_px):
+            matrix.data /= 2.0 * np.pi * float(basis_sigma) ** 2
         for matrix in self._weights:
             self.pixels_per_focus[self.valid] = np.diff(matrix.indptr)[selected]
         if not np.any(self.pixels_per_focus[self.valid] > 0):

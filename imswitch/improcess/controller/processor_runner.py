@@ -11,7 +11,8 @@ the same order:
 * :meth:`ProcessorRunner.cancel` never blocks. It asks the run's
   :class:`CancelToken` to stop; a processor that calls ``checkpoint()`` stops at
   its next one.
-* One that does not is interrupted: after ``escalateAfterMs`` the watchdog
+* Unless ``processor.cooperative_cancel_only`` is set, one that does not is
+  interrupted: after ``escalateAfterMs`` the watchdog
   injects ``OperationCancelled`` into the worker thread, and again every
   ``reinjectAfterMs`` until the run ends, in case the code caught the first.
   The injection lands at the next bytecode, so a long call into C code ends
@@ -50,6 +51,7 @@ class _Worker(QtCore.QObject):
     """Runs the processor on its thread and reports once how it ended."""
 
     sigOutput = QtCore.Signal(str)
+    sigProgress = QtCore.Signal(object)
     sigFinished = QtCore.Signal(object)     # RunOutcome
 
     def __init__(self, processor, inputs, params, logger, token, stream_output, execute=execute_run):
@@ -87,6 +89,7 @@ class _Worker(QtCore.QObject):
                 self._processor, self._inputs, self._params, self._logger,
                 token=self._token,
                 on_output=self.sigOutput.emit if self._stream else None,
+                on_progress=self.sigProgress.emit,
             )
         except OperationCancelled:
             return RunOutcome(cancelled=True)
@@ -109,6 +112,8 @@ class ProcessorRunner(QtCore.QObject):
 
     sigOutput = QtCore.Signal(str)
     """What the running processor printed, as it printed it (only when asked for)."""
+    sigProgress = QtCore.Signal(object)
+    """Structured progress events, delivered to the GUI thread."""
     sigFinished = QtCore.Signal(object)
     """``RunOutcome``, on the thread this object lives on (the GUI thread)."""
 
@@ -120,6 +125,7 @@ class ProcessorRunner(QtCore.QObject):
         self._thread = None
         self._worker = None
         self._token = None
+        self._cooperativeOnly = False
         self._cancelRequestedAt = None
         self._lastInjectionAt = None
         self._watchdog = QtCore.QTimer(self)
@@ -155,12 +161,14 @@ class ProcessorRunner(QtCore.QObject):
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.sigOutput.connect(self.sigOutput)
+        worker.sigProgress.connect(self.sigProgress)
         worker.sigFinished.connect(self._onWorkerFinished)
         worker.sigFinished.connect(thread.quit)
         # A method of this object, not a lambda: a lambda would run on the
         # emitting (worker) thread, and the release belongs on this one.
         thread.finished.connect(self._onThreadFinished)
         self._thread, self._worker, self._token = thread, worker, token
+        self._cooperativeOnly = bool(getattr(processor, "cooperative_cancel_only", False))
         self._cancelRequestedAt = self._lastInjectionAt = None
         thread.start()
         return True
@@ -207,12 +215,13 @@ class ProcessorRunner(QtCore.QObject):
         if token.requestStop():
             self._cancelRequestedAt = time.monotonic()
             self._lastInjectionAt = None
-            self._watchdog.start()
+            if not self._cooperativeOnly:
+                self._watchdog.start()
         return True
 
     def _onWatchdogTick(self) -> None:
         worker = self._worker
-        if worker is None or self._cancelRequestedAt is None:
+        if self._cooperativeOnly or worker is None or self._cancelRequestedAt is None:
             self._watchdog.stop()
             return
         now = time.monotonic()
@@ -241,7 +250,7 @@ class ProcessorRunner(QtCore.QObject):
         deadline = time.monotonic() + wait_ms / 1000
         escalateAt = time.monotonic() + min(self._escalateAfterS, wait_ms / 2000)
         while not threadEnded(thread) and time.monotonic() < deadline:
-            if time.monotonic() >= escalateAt:
+            if not self._cooperativeOnly and time.monotonic() >= escalateAt:
                 worker.interrupt()
             thread.wait(50)
         finished = threadEnded(thread)

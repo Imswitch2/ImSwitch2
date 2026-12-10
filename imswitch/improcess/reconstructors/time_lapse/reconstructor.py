@@ -247,6 +247,11 @@ class TimeLapseReconstructor(Reconstructor):
 
     name = "Time lapse"
     id = "time-lapse"
+    result_role = "inspection"
+    supports_session_manual = True
+    supports_session_auto = True
+    # process() discovers and assembles the entire logical acquisition.
+    consumes_logical_lapse = True
 
     #: Discovers the time-lapse from the recording's files and groups.
     core_dims_in = WHOLE_INPUT

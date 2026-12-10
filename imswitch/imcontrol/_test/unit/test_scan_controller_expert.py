@@ -905,7 +905,12 @@ def test_each_scan_of_a_lapse_keeps_its_own_measurements(rig, tmp_path):
     for index in range(2):
         _record_spiral(rig, tmp_path, SaveFormat.HDF5, singleLapseFile=True, recLapseTotal=2,
                        recLapseIndex=index)
-    with h5py.File(next(tmp_path.rglob('*.hdf5')), 'r') as f:
+    path = tmp_path / 'spiral_APD.hdf5'
+    staged = path.with_name(path.name + '.partial')
+    assert staged.is_file() and not path.exists()
+    rig.master.recordingManager.publishPendingHdf5Lapse()
+    assert path.is_file() and not staged.exists()
+    with h5py.File(path, 'r') as f:
         scans = [_measurement_group(f[f'scan{index}/APD']) for index in range(2)]
     for data, reduction, arrays, _ in scans:
         np.testing.assert_allclose(np.reshape(data, (1, -1)),
