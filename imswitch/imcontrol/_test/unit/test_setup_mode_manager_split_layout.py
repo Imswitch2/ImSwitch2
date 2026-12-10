@@ -85,3 +85,58 @@ def test_manager_uses_resizable_inspector_and_inline_edit_actions(qtbot, monkeyp
         ],
         selectedName="3D 600",
     )
+
+
+def test_manager_can_clear_shortcut_and_save_or_discard(qtbot, monkeypatch):
+    widget = SetupModesWidget({})
+    qtbot.addWidget(widget)
+    mode = {"name": "3D", "groupId": "general", "shortcut": "F5"}
+    saved = []
+    widget.sigManagerSaveDraft.connect(lambda name, draft: saved.append((name, draft)))
+
+    def inspect(dialog):
+        dialog.show()
+        QtWidgets.QApplication.processEvents()
+        controls = widget._setupModeManagerWidgets
+        clear = controls["clearShortcutButton"]
+        editor = controls["shortcutEditor"]
+        save = controls["saveDraftButton"]
+        assert clear.isHidden()
+        assert controls["shortcutLabel"].text() == "F5"
+
+        widget._beginManagerEdit()
+        assert not clear.isHidden()
+        assert widget._shortcutEditorText(editor) == "F5"
+        assert not save.isEnabled()
+        qtbot.mouseClick(clear, QtCore.Qt.LeftButton)
+        assert widget._shortcutEditorText(editor) == ""
+        assert save.isEnabled()
+        assert not saved  # Clearing changes only the draft.
+        qtbot.mouseClick(controls["discardDraftButton"], QtCore.Qt.LeftButton)
+        assert clear.isHidden()
+        assert controls["shortcutLabel"].text() == "F5"
+        assert not saved
+
+        widget._beginManagerEdit()
+        assert widget._shortcutEditorText(editor) == "F5"
+        qtbot.mouseClick(clear, QtCore.Qt.LeftButton)
+        qtbot.mouseClick(save, QtCore.Qt.LeftButton)
+        assert len(saved) == 1
+        name, draft = saved[0]
+        assert name == "3D"
+        assert draft["shortcut"] == ""
+
+        # Acknowledge the successful save and refresh as the controller does.
+        widget.finishManagerDraft()
+        widget.updateSetupModeManager([{**mode, "shortcut": None}], selectedName="3D")
+        assert clear.isHidden()
+        assert controls["shortcutLabel"].text() == "None"
+        widget._beginManagerEdit()
+        assert not save.isEnabled()
+        qtbot.mouseClick(clear, QtCore.Qt.LeftButton)
+        assert not save.isEnabled()  # Clearing an empty shortcut is a no-op.
+        widget._discardManagerDraft()
+        dialog.close()
+
+    monkeypatch.setattr(widget, "_execDialog", inspect)
+    widget.showSetupModeManagerDialog([mode], selectedName="3D")
