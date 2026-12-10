@@ -290,14 +290,16 @@ class ResultsTableWidget(QtWidgets.QWidget):
             return
 
         first_row = self.table.rowCount()
+        first_record = len(self._records)
         self._records.extend(incoming)
         self.table.setRowCount(first_row + len(incoming))
         for offset, record in enumerate(incoming):
             for column_index, column in enumerate(self._columns):
-                self.table.setItem(
-                    first_row + offset, column_index,
-                    QtWidgets.QTableWidgetItem(format_table_value(record.get(column, ""))),
-                )
+                value = record.get(column, "")
+                item = _SortableItem(format_table_value(value), _number_of(value))
+                if column_index == 0:
+                    item.setData(_RECORD_INDEX_ROLE, first_record + offset)
+                self.table.setItem(first_row + offset, column_index, item)
 
         self.table.resizeColumnsToContents()
         if self._sort_column_name is not None:

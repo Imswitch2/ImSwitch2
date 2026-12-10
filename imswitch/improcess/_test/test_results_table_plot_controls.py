@@ -332,7 +332,7 @@ def test_clear_removes_the_selected_rows_of_a_sorted_table(qtbot):
     w = ResultsTableWidget(show_clear=True)
     qtbot.addWidget(w)
     w.append_records(["area"], [{"area": 10}, {"area": 2}, {"area": 33}, {"area": 4}])
-    w.table.sortItems(0, QtCore.Qt.AscendingOrder)               # shown as 2, 4, 10, 33
+    w.table.horizontalHeader().sectionClicked.emit(0)            # shown as 2, 4, 10, 33
     assert [w.table.item(r, 0).text() for r in range(4)] == ["2", "4", "10", "33"]
     w.table.selectRow(0)
     w.clearButton.click()
