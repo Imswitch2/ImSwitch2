@@ -10,7 +10,7 @@ from imswitch.improcess.model.content_summary import describe_result
 from imswitch.improcess.model.contrast import safe_display_levels
 from imswitch.improcess.model.lazy_array import is_dask_array
 from . import guitools
-from .ContentDelegate import ContentDelegate
+from .ContentDelegate import ARRIVAL_ROLE, FOLDED_TEXT_ROLE, ContentDelegate
 from .NapariStormDisplay import NapariStormDisplay
 from .gallery_view import GalleryView, is_gallery_layer
 
@@ -255,6 +255,30 @@ class ReconstructionView(QtWidgets.QFrame):
         rightLayout.setContentsMargins(0, 0, 0, 0)
         rightLayout.setSpacing(2)
         rightLayout.addWidget(self.reconList, 1)
+        self.groupCombo = QtWidgets.QComboBox()
+        self.groupCombo.addItem('Group: off', '')
+        self.groupCombo.addItem('Group: by source', 'source')
+        self.groupCombo.addItem('Group: by sort category', 'category')
+        self.groupCombo.setToolTip(
+            'Fold the list into groups. The group of the current result shows '
+            'every entry; each other group shows one (its newest result), and '
+            'selecting that entry unfolds its group. Nothing is removed: folded '
+            'results stay in the list.\n'
+            'By source: the results made from the same recording.\n'
+            'By sort category: the categories of a Sorter pass.'
+        )
+        self.groupCombo.currentIndexChanged.connect(
+            lambda _index: self.setGrouping(self.groupCombo.currentData())
+        )
+        rightLayout.addWidget(self.groupCombo)
+        self._grouping = ''
+        self._refolding = False
+        self.reconList.currentItemChanged.connect(self._refold)
+        self.reconList.model().rowsInserted.connect(self._refold)
+        self.reconList.model().rowsRemoved.connect(self._refold)
+        # A relabelled entry (the Sorter's Apply) may have changed its group.
+        self.reconList.itemChanged.connect(self._refold)
+        self.reconList.itemSelectionChanged.connect(self._deselectFolded)
         rightLayout.addWidget(removeReconBtn)
         rightLayout.addWidget(removeAllReconBtn)
         # Keep the pane from being squeezed below readable width while still
@@ -1307,6 +1331,99 @@ class ReconstructionView(QtWidgets.QFrame):
         if rows:
             self._takeRows(sorted(rows, reverse=True))
         return len(rows)
+
+    # -- grouping by source --------------------------------------------------
+
+    def grouping(self) -> str:
+        """``""`` (off), ``"source"`` or ``"category"``."""
+        return self._grouping
+
+    def setGrouping(self, mode) -> None:
+        """Fold the list by source or by sort category, or show every entry."""
+        mode = str(mode or '')
+        index = self.groupCombo.findData(mode)
+        if index < 0:
+            mode, index = '', 0
+        self._grouping = mode
+        if self.groupCombo.currentIndex() != index:
+            self.groupCombo.setCurrentIndex(index)
+        self._refold()
+
+    def _refold(self, *_args) -> None:
+        """Show or hide the entries for the current row (see ``result_groups``)."""
+        if self._refolding:
+            return
+        self._refolding = True
+        try:
+            from imswitch.improcess.model.result_groups import (
+                fold_plan, folded_text, group_key, grouped_order,
+            )
+
+            count = self.reconList.count()
+            # Members of a group stand together while grouping is on; off,
+            # the list is back in the order the results arrived.
+            arrival = []
+            for row in range(count):
+                item = self.reconList.item(row)
+                number = item.data(ARRIVAL_ROLE)
+                if not isinstance(number, int):
+                    number = self._nextArrival = getattr(self, '_nextArrival', 0) + 1
+                    item.setData(ARRIVAL_ROLE, number)
+                arrival.append(number)
+            keys = [group_key(self.reconList.item(row).data(1), self._grouping)
+                    if self._grouping else None for row in range(count)]
+            order = grouped_order(keys, arrival)
+            if order != list(range(count)):
+                self._reorderRows(order)
+                keys = [keys[row] for row in order]
+            if self._grouping:
+                current = self.reconList.currentRow()
+                visible, folded = fold_plan(keys, current if current >= 0 else None)
+            else:
+                visible, folded = [True] * count, {}
+            for row in range(count):
+                item = self.reconList.item(row)
+                if item.isHidden() == visible[row]:
+                    item.setHidden(not visible[row])
+                wanted = (
+                    folded_text(folded[row], self._grouping, keys[row])
+                    if row in folded else None
+                )
+                if item.data(FOLDED_TEXT_ROLE) != wanted:
+                    item.setData(FOLDED_TEXT_ROLE, wanted)
+        finally:
+            self._refolding = False
+
+    def _reorderRows(self, order) -> None:
+        """Put the rows in ``order`` (old row numbers), keeping the current
+        entry and the selection; no signal says anything changed, because
+        nothing but the position of the entries did."""
+        widget = self.reconList
+        current = widget.currentItem()
+        selected = [item for item in widget.selectedItems()]
+        blocked = widget.blockSignals(True)
+        try:
+            items = [widget.item(row) for row in order]
+            while widget.count():
+                widget.takeItem(0)
+            for item in items:
+                widget.addItem(item)
+            if current is not None:
+                widget.setCurrentItem(current, QtCore.QItemSelectionModel.NoUpdate)
+            widget.clearSelection()
+            for item in selected:
+                item.setSelected(True)
+        finally:
+            widget.blockSignals(blocked)
+
+    def _deselectFolded(self) -> None:
+        """Select All must not reach entries that are folded away: an action
+        on the selection would then act on results nobody can see."""
+        if not self._grouping:
+            return
+        for item in self.reconList.selectedItems():
+            if item.isHidden():
+                item.setSelected(False)
 
     def _takeRows(self, rows) -> None:
         """Take ``rows`` (highest first) out of the list and say so once."""

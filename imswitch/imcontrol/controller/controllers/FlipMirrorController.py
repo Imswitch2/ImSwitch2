@@ -389,7 +389,10 @@ class FlipMirrorController(StatefulComponentMixin, ImConWidgetController):
                     self.__logger.debug(f"Could not check flip mirror {name} state: {e}")
             
             if links:
-                warnings.append("Flip mirror links not restored in startup mode.")
+                # By design at start-up, not a failure: logged, not shown.
+                from imswitch.imcommon.model.state_contracts import RestoreWarning
+                warnings.append(RestoreWarning(
+                    "Flip mirror links not restored in startup mode.", critical=False))
             
         elif applyMode == ComponentStateApplyMode.SETUP_MODE_APPLY:
             # SETUP_MODE_APPLY: Full restoration (current behavior)

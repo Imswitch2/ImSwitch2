@@ -3724,7 +3724,11 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
             applyMode == ComponentStateApplyMode.STARTUP_RESTORE
             and any(laserState.get('enabled', False) for laserState in lasers.values())
         ):
-            warnings.append('Laser enable states not restored in startup mode.')
+            # By design (a start never switches a laser on), so it is not
+            # a failure to report at every start: logged, not shown.
+            from imswitch.imcommon.model.state_contracts import RestoreWarning
+            warnings.append(RestoreWarning(
+                'Laser enable states not restored in startup mode.', critical=False))
 
         # Restore preset selections without applying their powers. Selection
         # identities are independent so changing the configured laser power mode

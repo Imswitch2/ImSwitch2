@@ -162,7 +162,7 @@ def _result(name, data, labels=("Z", "Y", "X"), scales=None):
     )
 
 
-def _rig(qapp, results, displayed=("Z", "Y", "X"), confirm=lambda *_: True):
+def _rig(qapp, results, displayed=("Z", "Y", "X"), confirm=lambda *_: True, sessionController=None):
     pane, channel = _Pane(), _Channel()
     for result in results:
         pane.addNamedData(result, result.name)
@@ -178,6 +178,7 @@ def _rig(qapp, results, displayed=("Z", "Y", "X"), confirm=lambda *_: True):
     controller = SorterController(
         channel, widget=widget, factory=None, moduleCommChannel=None,
         reconstructionController=recon, keyScope=[viewer], confirm=confirm,
+        sessionController=sessionController,
     )
     return SimpleNamespace(pane=pane, channel=channel, viewer=viewer, widget=widget,
                            controller=controller, produced=produced)
@@ -395,3 +396,114 @@ def test_an_image_window_of_the_sorted_data_takes_the_keys_typing_does_not(qapp,
     assert rig.controller.session.decisions[0] is None
     qtbot.keyClick(mine, QtCore.Qt.Key_Right)
     assert rig.controller.session.decisions[0] == 1
+
+
+# -- starring in the Session ---------------------------------------------------
+
+
+class _SessionStub:
+    """What the Sorter asks of the Session panel's controller."""
+
+    def __init__(self, owners, open_=True):
+        self.session = object() if open_ else None
+        self._owners = owners          # id(result) -> dataset id
+        self.starred = []
+
+    def datasetIdForResult(self, result):
+        return self._owners.get(id(result))
+
+    def setDatasetsFavorite(self, dataset_ids, favorite=True):
+        self.starred.append((list(dataset_ids), favorite))
+        return len(dataset_ids)
+
+
+def test_the_starring_category_is_offered_only_with_a_session_in_results_mode(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(2)]
+    session = _SessionStub({}, open_=False)
+    rig = _rig(qapp, results, sessionController=lambda: session)
+    qtbot.addWidget(rig.widget)
+    rig.widget.show()
+    assert not rig.widget.lastFavoritesCheck.isVisible()
+    session.session = object()
+    rig.channel.sigCurrentResultChanged.emit(results[0])
+    assert rig.widget.lastFavoritesCheck.isVisible()
+    rig.widget.lastFavoritesCheck.setChecked(True)
+    assert rig.widget.settings()["last_favorites"]
+    assert rig.widget.categoryNames()[-1] == "Favorite"
+    rig.widget.setMode("stack")
+    assert not rig.widget.lastFavoritesCheck.isVisible()
+    assert not rig.widget.settings()["last_favorites"]
+    assert rig.widget.categoryNames()[-1] != "Favorite"
+
+
+def test_the_last_category_stars_the_datasets_and_leaves_the_names(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(4)]
+    # r1 and r2 are two results of one dataset; r3 belongs to none.
+    session = _SessionStub({id(results[0]): "a", id(results[1]): "b", id(results[2]): "b"})
+    rig = _rig(qapp, results, sessionController=session)
+    qtbot.addWidget(rig.widget)
+    rig.widget.setCategoryCount(3)                      # Remove / keep / Favorite
+    rig.widget.firstRemovesCheck.setChecked(True)
+    rig.widget.lastFavoritesCheck.setChecked(True)
+    rig.controller.start()
+    for category in (0, 2, 2, 2):
+        rig.controller.decide(category)
+    rig.controller.apply()
+    assert session.starred == [(["b"], True)]
+    assert _names(rig.pane) == ["r1", "r2", "r3"]        # r0 removed, no label added
+    summary = rig.widget.summaryLabel.text()
+    assert "Starred 1 dataset" in summary and "1 favorite result" in summary
+
+
+def test_two_categories_keep_or_star_without_removing(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(2)]
+    session = _SessionStub({id(results[0]): "a", id(results[1]): "b"})
+    rig = _rig(qapp, results, sessionController=session)
+    qtbot.addWidget(rig.widget)
+    rig.widget.firstRemovesCheck.setChecked(False)
+    rig.widget.lastFavoritesCheck.setChecked(True)
+    rig.controller.start()
+    rig.controller.decide(0)
+    rig.controller.decide(1)
+    rig.controller.apply()
+    assert session.starred == [(["b"], True)]
+    assert _names(rig.pane) == ["r0", "r1"]              # one category left: no label
+
+
+def test_without_the_option_nothing_is_starred(qapp, qtbot):
+    results = [_result(f"r{i}", np.zeros((2, 4, 4))) for i in range(2)]
+    session = _SessionStub({id(results[0]): "a", id(results[1]): "b"})
+    rig = _rig(qapp, results, sessionController=session)
+    qtbot.addWidget(rig.widget)
+    rig.controller.start()
+    rig.controller.decide(1)
+    rig.controller.decide(1)
+    rig.controller.apply()
+    assert session.starred == []
+
+
+def test_the_session_controller_names_a_results_dataset_and_stars_it():
+    from imswitch.improcess.controller.ProcessingSessionController import (
+        ProcessingSessionController,
+    )
+
+    starred, renders = [], []
+    known = {"a": object()}
+    session = SimpleNamespace(
+        dataset_by_id=known.get,
+        set_favorite=lambda ids, favorite: starred.append((list(ids), favorite)),
+    )
+    loaded, claimed, stranger = object(), SimpleNamespace(_session_dataset_id="a"), object()
+    gone = SimpleNamespace(_session_dataset_id="zz")
+    controller = SimpleNamespace(
+        _session=session, _loadedResultOwners={id(loaded): "a"},
+        _render=lambda: renders.append(1),
+    )
+    idFor = lambda result: ProcessingSessionController.datasetIdForResult(controller, result)  # noqa: E731
+    assert idFor(loaded) == "a" and idFor(claimed) == "a"
+    assert idFor(stranger) is None and idFor(gone) is None
+    assert ProcessingSessionController.setDatasetsFavorite(controller, ["a", "a", ""]) == 1
+    assert starred == [(["a"], True)] and renders == [1]
+    controller._session = None
+    assert idFor(loaded) is None
+    assert ProcessingSessionController.setDatasetsFavorite(controller, ["a"]) == 0

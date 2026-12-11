@@ -12,10 +12,12 @@ from __future__ import annotations
 
 from qtpy import QtWidgets
 
+from imswitch.improcess.model.result_groups import CATEGORY_METADATA_KEY
 from imswitch.improcess.model.sorter import (
     MODE_RESULTS,
     MODE_STACK,
     SortSession,
+    favorite_summary,
     labelled_name,
     results_summary,
     sortable_axes,
@@ -23,9 +25,6 @@ from imswitch.improcess.model.sorter import (
 )
 
 from .basecontrollers import ImProcessWidgetController
-
-#: Metadata key a labelled result records its category under.
-CATEGORY_METADATA_KEY = "sort_category"
 
 
 def _confirmRemoval(parent, count: int, total: int) -> bool:
@@ -44,9 +43,14 @@ def _confirmRemoval(parent, count: int, total: int) -> bool:
 class SorterController(ImProcessWidgetController):
     """Run a sorting pass over the results or the planes of the current stack."""
 
-    def __init__(self, *args, reconstructionController, keyScope=(), confirm=None, **kwargs):
+    def __init__(self, *args, reconstructionController, keyScope=(), confirm=None,
+                 sessionController=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._recon = reconstructionController
+        #: The Session panel's controller, or a callable giving it (it may be
+        #: made after this panel); None when there is no Session panel.
+        self._sessionSource = sessionController
+        self._lastFavorites = False
         self._confirm = confirm or _confirmRemoval
         self._session: SortSession | None = None
         self._mode = MODE_RESULTS
@@ -72,9 +76,21 @@ class SorterController(ImProcessWidgetController):
     def session(self) -> SortSession | None:
         return self._session
 
+    def _sessionController(self):
+        source = self._sessionSource
+        try:
+            return source() if callable(source) else source
+        except Exception:
+            return None
+
+    def _sessionOpen(self) -> bool:
+        controller = self._sessionController()
+        return controller is not None and getattr(controller, "session", None) is not None
+
     def _refreshAxes(self) -> None:
         if self._session is not None:
             return
+        self._widget.setSessionAvailable(self._sessionOpen())
         result = self._activeResult()
         choices = []
         data = getattr(result, "data", None)
@@ -91,7 +107,10 @@ class SorterController(ImProcessWidgetController):
     # -- the pass -------------------------------------------------------------
 
     def start(self) -> None:
+        # A Session opened or closed since the panel last looked.
+        self._widget.setSessionAvailable(self._sessionOpen())
         settings = self._widget.settings()
+        self._lastFavorites = bool(settings.get("last_favorites"))
         self._mode = settings["mode"]
         self._firstRemoves = bool(settings["first_removes"])
         try:
@@ -201,9 +220,15 @@ class SorterController(ImProcessWidgetController):
         self._widget.setSummary(summary)
 
     def _applyResults(self, session: SortSession):
-        plan = session.results_plan(self._firstRemoves)
+        plan = session.results_plan(self._firstRemoves, self._lastFavorites)
         if plan.remove and not self._confirm(self._widget, len(plan.remove), session.count):
             return None
+        starred = self._starFavorites([self._items[index][1] for index in plan.favorite])
+        for index in plan.favorite:
+            # Not in the name, but recorded, so the list can group by it.
+            metadata = getattr(self._items[index][1], "metadata", None)
+            if isinstance(metadata, dict):
+                metadata[CATEGORY_METADATA_KEY] = session.categories[-1]
         for index, category in plan.label.items():
             name, result = self._items[index]
             metadata = getattr(result, "metadata", None)
@@ -212,7 +237,28 @@ class SorterController(ImProcessWidgetController):
             self._recon.relabelResult(result, labelled_name(name, category))
         if plan.remove:
             self._recon.removeResults([self._items[index][1] for index in plan.remove])
-        return results_summary(plan, session.count)
+        return " ".join(part for part in (results_summary(plan, session.count), starred) if part)
+
+    def _starFavorites(self, results) -> str:
+        """Star the Session dataset of each of ``results``; what happened, in words."""
+        if not results:
+            return ""
+        controller = self._sessionController()
+        if controller is None or getattr(controller, "session", None) is None:
+            return "The Session was closed: no dataset was starred."
+        datasetIds, outside = [], 0
+        for result in results:
+            datasetId = controller.datasetIdForResult(result)
+            if datasetId is None:
+                outside += 1
+            elif datasetId not in datasetIds:
+                datasetIds.append(datasetId)
+        try:
+            starred = controller.setDatasetsFavorite(datasetIds, True) if datasetIds else 0
+        except Exception as exc:
+            self._logger.exception("Could not star the sorted datasets in the Session")
+            return f"Could not star in the Session: {exc}"
+        return favorite_summary(starred, outside)
 
     def _applyStack(self, session: SortSession) -> str:
         from imswitch.improcess.processors.stack_subset.processor import planes_result

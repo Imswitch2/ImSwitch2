@@ -8161,7 +8161,41 @@ def dark_theme(app, palette):
 # =============================================================================
 # Entry point
 # =============================================================================
+def _take_scale_argument(argv):
+    """Remove ``--scale FACTOR`` (or ``--scale=FACTOR``) from ``argv`` and
+    return the factor, or None. The folder stays the first plain argument."""
+    scale = None
+    kept = [argv[0]] if argv else []
+    rest = list(argv[1:])
+    while rest:
+        argument = rest.pop(0)
+        if argument == '--scale' and rest:
+            scale = rest.pop(0)
+        elif argument.startswith('--scale='):
+            scale = argument[len('--scale='):]
+        else:
+            kept.append(argument)
+    argv[:] = kept
+    return scale
+
+
+def _apply_ui_scale(scale):
+    """Same rule as the main application: ``--scale``, else the
+    ``IMSWITCH_UI_SCALE`` environment variable; must precede the QApplication."""
+    if scale is None:
+        scale = os.environ.get('IMSWITCH_UI_SCALE')
+    if scale is None:
+        return
+    try:
+        factor = float(scale)
+    except (TypeError, ValueError):
+        return
+    if factor > 0:
+        os.environ['QT_SCALE_FACTOR'] = repr(factor)
+
+
 def main():
+    _apply_ui_scale(_take_scale_argument(sys.argv))
     app = QApplication(sys.argv)
     from imswitch.imcommon.model.launchmodes import CONFIG_STUDIO
     app.setApplicationName(CONFIG_STUDIO.windowTitle)
