@@ -28,9 +28,10 @@ from imswitch.imcontrol.model.scan_parameters import (
 from imswitch.imcontrol.model.scan_program import PolicyError, resolve_policy
 from imswitch.imcontrol.model.scan_program.advanced import (
     AdvancedConversionError, axis_order_refusal, program_scan_signals, scan_timing_policy,
-    schedule_summary, timing_note, uses_program_features,
+    schedule_summary, timing_note, uses_program_features, parse_axis_order,
 )
 from ..basecontrollers import SuperScanController
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 
 # Optional: only if you want wavelength-based colors like MoNaLISA
 from imswitch.imcommon.view.guitools import colorutils
@@ -119,6 +120,8 @@ class ScanControllerAdvanced(SuperScanController):
       sequence_time: float   # dwell time per pixel (sec)
       advanced_mode: bool
     """
+
+    setupModeGroupedScan = True
 
 
     def __init__(self, *args, **kwargs):
@@ -395,12 +398,23 @@ class ScanControllerAdvanced(SuperScanController):
             state['analogParameterDict'], state['digitalParameterDict']))
         return state
 
+    def _prepareMergedScanSetupState(self, state):
+        stage = self._stage_parameters(state['analogParameterDict'], state['digitalParameterDict'])
+        for order in stage.get('axis_order') or ():
+            parse_axis_order(order)
+        if uses_program_features(stage, stage):
+            refusal = axis_order_refusal(self._setupInfo)
+            if refusal:
+                raise ValueError(refusal)
+        state['timingPolicy'] = scan_timing_policy(stage)
+        return state
+
     def applyComponentState(self, state, *, applyMode):
         if isinstance(state, dict) and 'timingPolicy' in state:
             try:
                 resolve_policy(state['timingPolicy'])
             except PolicyError as error:
-                return [f'{error} Scan state was not applied.']
+                return [ComponentStateRefusal(f'{error} Scan state was not applied.')]
         return super().applyComponentState(state, applyMode=applyMode)
 
     def _refreshTimingNote(self):

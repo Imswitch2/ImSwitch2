@@ -1,4 +1,5 @@
 import platform
+import time
 import numpy as np
 import os
 import sys
@@ -113,21 +114,37 @@ class StandaMotor():
         wait_for_stop) until the motor has stopped; without it the position
         is read as it is now, which never blocks. """
         if wait:
-            self.wait_for_stop(interval=10, timeout_s=timeout_s)
+            if not self.wait_for_stop(interval=10, timeout_s=timeout_s):
+                raise TimeoutError("Standa motion did not stop or status could not be verified")
+        return self._read_pos()
+
+    def get_pos_if_idle(self):
+        if self.is_moving() is not False:
+            return None
+        angle = self._read_pos()
+        return angle if self.is_moving() is False else None
+
+    def _read_pos(self):
         x_pos = pyximc.get_position_t()
-        _ = pyximc.lib.get_position(self._device_id, byref(x_pos))
+        result = pyximc.lib.get_position(self._device_id, byref(x_pos))
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa position read failed: {result}")
         pos_deg = self.dist_translate_inv(x_pos.Position, x_pos.uPosition)
         return pos_deg
 
     def moverel(self, d_move_deg):
         d_move, d_move_u = self.dist_translate(d_move_deg)
         #self.__logger.debug(f'Move relative {d_move_deg} deg / {d_move} st, {d_move_u} ust')
-        pyximc.lib.command_movr(self._device_id, d_move, d_move_u)
+        result = pyximc.lib.command_movr(self._device_id, d_move, d_move_u)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa relative movement failed: {result}")
 
     def moveabs(self, pos_move):
         d_move, d_move_u = self.dist_translate(pos_move)
         #self.__logger.debug(f'Position absolute {pos_move} deg / {d_move} st, {d_move_u} ust')
-        pyximc.lib.command_move(self._device_id, d_move, d_move_u)
+        result = pyximc.lib.command_move(self._device_id, d_move, d_move_u)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa absolute movement failed: {result}")
 
     #: Longest wait for a move to end, seconds. libximc's own
     #: ``command_wait_for_stop`` has no limit: a motor left rotating, waiting
@@ -155,7 +172,6 @@ class StandaMotor():
         Returns True when it has stopped, False when it is still moving at the
         deadline or its status cannot be read (logged; never blocks for
         longer). """
-        import time
         timeout_s = self.STOP_TIMEOUT_S if timeout_s is None else float(timeout_s)
         deadline = time.monotonic() + max(0.0, timeout_s)
         pause = max(0.001, float(interval) / 1000.0)
@@ -174,7 +190,9 @@ class StandaMotor():
             time.sleep(pause)
 
     def set_zero_pos(self):
-        pyximc.lib.command_zero(self._device_id)
+        result = pyximc.lib.command_zero(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa zero command failed: {result}")
 
     def dist_translate(self, d_deg):
         d = d_deg/360 * self._steps_per_turn
@@ -215,10 +233,16 @@ class StandaMotor():
         pyximc.lib.set_move_settings(self._device_id, x_move_settings)
     
     def start_cont_rot(self):
-        pyximc.lib.command_right(self._device_id)
+        result = pyximc.lib.command_right(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa continuous start failed: {result}")
 
     def stop_cont_rot(self):
-        pyximc.lib.command_sstp(self._device_id)
+        result = pyximc.lib.command_sstp(self._device_id)
+        if result != pyximc.Result.Ok:
+            raise RuntimeError(f"Standa continuous stop failed: {result}")
+        if not self.wait_for_stop(interval=10):
+            raise TimeoutError("Standa stop could not be verified")
 
     def __initiate_library(self, lib_loc):
         """ Initiate ximc library, necessary for communicating with motor controller. 
@@ -275,4 +299,20 @@ class MockStandaMotor():
         pass
 
     def stopmove(self):
+        pass
+
+    # Same optional operation surface as the real motor.
+    def set_zero_pos(self):
+        pass
+
+    def set_rot_speed(self, speed):
+        pass
+
+    def start_cont_rot(self):
+        pass
+
+    def stop_cont_rot(self):
+        pass
+
+    def set_sync_in_settings(self, abs_pos_deg, rel_shift=True, enabled=True):
         pass

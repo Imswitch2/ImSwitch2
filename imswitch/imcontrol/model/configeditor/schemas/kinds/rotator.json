@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": true,
-  "description": "The top-level keys of a rotator entry in a setup file, as imswitch.imcontrol.model.SetupInfo.DeviceInfo declares them. managerProperties is described per manager under managers/. Keys the dataclass does not declare are kept but not read.",
+  "description": "The top-level keys of a rotator entry in a setup file, as imswitch.imcontrol.model.SetupInfo.RotatorInfo declares them. managerProperties is described per manager under managers/. Keys the dataclass does not declare are kept but not read.",
   "properties": {
     "analogChannel": {
       "default": null,
@@ -63,6 +63,28 @@
         "dataclass:DeviceInfo.managerProperties: Dict[str, Any]"
       ]
     },
+    "namedPositions": {
+      "default": null,
+      "description": "Stable position IDs mapped to labels and calibrated angles; null means no named positions.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "x-imswitch-kind": "object",
+      "x-imswitch-nullable": true,
+      "x-imswitch-source": [
+        "dataclass:RotatorInfo.namedPositions: Optional[Dict[str, RotatorNamedPositionInfo]]"
+      ]
+    },
+    "positionToleranceDeg": {
+      "default": 0.1,
+      "description": "Maximum absolute readback error in degrees for a named position.",
+      "type": "number",
+      "x-imswitch-kind": "number",
+      "x-imswitch-source": [
+        "dataclass:RotatorInfo.positionToleranceDeg: float"
+      ]
+    },
     "preparation": {
       "default": null,
       "description": "Time from the request of the device's state (the line's edge, or the command) until it is ready (a shutter fully open, a laser emitting at its set level): ``\"notRequired\"``, ``{\"durationS\": seconds}`` or ``\"unknown\"``. Absent is not zero: see the scan-program plan, §2.4.",
@@ -102,10 +124,11 @@
   "required": [
     "managerName"
   ],
-  "title": "rotator device entry (DeviceInfo)",
+  "title": "rotator device entry (RotatorInfo)",
   "type": "object",
   "x-imswitch-classes": [
+    "RotatorInfo",
     "DeviceInfo"
   ],
-  "x-imswitch-info-class": "DeviceInfo"
+  "x-imswitch-info-class": "RotatorInfo"
 }

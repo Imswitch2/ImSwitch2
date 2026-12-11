@@ -1,7 +1,26 @@
 from imswitch.imcontrol.model.devices.status import DeviceManagerStatusMixin
 from abc import ABC, abstractmethod
 
-from typing import Dict, List
+from dataclasses import dataclass, fields, replace
+from contextlib import contextmanager
+import math
+import time
+from imswitch.imcontrol.model.SetupInfo import (
+    DeviceInfo, RotatorInfo, validateRotatorPositions,
+)
+from imswitch.imcontrol.model.devices.status import device_usable
+
+
+
+@dataclass(frozen=True)
+class RotatorCapabilities:
+    """Optional operations, explicitly declared by each manager."""
+
+    positionReadback: bool = False
+    setZero: bool = False
+    setSpeed: bool = False
+    continuousRotation: bool = False
+    syncInMovement: bool = False
 
 
 class RotatorManager(DeviceManagerStatusMixin, ABC):
@@ -11,7 +30,12 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
     #: Mutating commands admitted through the resource registry
     #: (``imcontrol/model/resources.py``): refused while another owner
     #: reserves this device; ``owner=<token>`` passes a reservation.
-    _GUARDED_METHODS = ('move_abs', 'move_rel')
+    capabilities = RotatorCapabilities()
+
+    _GUARDED_METHODS = (
+        'move_abs', 'move_rel', 'set_zero_pos', 'set_rot_speed',
+        'start_cont_rot', 'stop_cont_rot', 'set_sync_in_set',
+    )
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)
@@ -29,6 +53,122 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
         self._rotatorInfo = rotatorInfo
         self._position = 0
         self.__name = name
+
+    @property
+    def positionToleranceDeg(self):
+        return getattr(self._rotatorInfo, 'positionToleranceDeg', 0.1)
+
+    def getNamedPositions(self):
+        """Return only explicitly configured named positions, never workflow aliases."""
+        return dict(getattr(self._rotatorInfo, 'namedPositions', None) or {})
+
+    def matchNamedPosition(self, angle):
+        """Unique match in native (not modulo 360) angular coordinates."""
+        matches = self.matchingNamedPositionIds(angle)
+        return matches[0] if len(matches) == 1 else None
+
+    def matchingNamedPositionIds(self, angle):
+        """All matches, including ambiguity; callers must not pick the first."""
+        if angle is None or not math.isfinite(angle):
+            return ()
+        return tuple(key for key, pos in self.getNamedPositions().items()
+                     if self._withinTolerance(angle, pos.angleDeg))
+
+    def _withinTolerance(self, measured, target):
+        error = abs(measured - target)
+        tolerance = self.positionToleranceDeg
+        return error <= tolerance or math.isclose(error, tolerance, rel_tol=1e-12)
+
+    @contextmanager
+    def namedPositionTransaction(self, owner=None):
+        """Keep movement, verification or calibration commit under one reservation."""
+        from imswitch.imcontrol.model.resources import get_resource_registry, rotator_key
+        registry = get_resource_registry()
+        key = rotator_key(self.name)
+        reservation = None
+        if owner is None:
+            reservation = registry.reserve([key], f'Rotator {self.name} named position')
+            owner = reservation.token
+        try:
+            # An explicit token must own this rotator, not merely be active.
+            holder = registry.holder(key)
+            if holder is None or holder.token != owner:
+                raise RuntimeError(f'Owner does not reserve rotator {self.name}')
+            ticket = registry.admit(key, owner, label='named position transaction', reentrant=False)
+            try:
+                yield owner
+            finally:
+                registry.release_ticket(ticket)
+        finally:
+            if reservation is not None:
+                registry.release(reservation.token)
+
+    def _requirePhysicalPosition(self):
+        if not device_usable(self) or self.isSimulated:
+            raise RuntimeError(f'Rotator {self.name}: real hardware unavailable')
+        if not self.capabilities.positionReadback or self.isContinuouslyRotating:
+            raise RuntimeError(f'Rotator {self.name}: stationary position readback unavailable')
+
+    def readCalibrationAngle(self):
+        self._requirePhysicalPosition()
+        angle = self.readPosition()
+        self._requirePhysicalPosition()
+        if angle is None or not math.isfinite(angle):
+            raise RuntimeError(f'Rotator {self.name}: no valid measured angle')
+        return float(angle)
+
+    def getCurrentNamedPosition(self, *, owner=None):
+        try:
+            with self.namedPositionTransaction(owner):
+                return self.matchNamedPosition(self.readCalibrationAngle())
+        except Exception:
+            return None
+
+    def readVerifiedAngle(self, *, owner=None):
+        """Fresh physical observation under the same admission rules as calibration."""
+        with self.namedPositionTransaction(owner):
+            return self.readCalibrationAngle()
+
+    def moveToVerifiedAngle(self, angle, *, owner=None):
+        """Absolute movement with physical verification, also for unnamed targets."""
+        with self.namedPositionTransaction(owner) as token:
+            return self._moveVerifiedAngle(angle, token)
+
+    def moveToNamedPosition(self, positionId, *, owner=None):
+        with self.namedPositionTransaction(owner) as token:
+            target = self.getNamedPositions()[positionId].angleDeg
+            return self._moveVerifiedAngle(target, token)
+
+    def _moveVerifiedAngle(self, target, token):
+        if isinstance(target, bool) or not isinstance(target, (int, float)) or not math.isfinite(target):
+            raise ValueError('Angle must be a finite number')
+        self._requirePhysicalPosition()
+        self.move_abs(target, owner=token)
+        # Drivers normally complete synchronously. Bounded retry for delayed readback.
+        deadline = time.monotonic() + 2.0
+        while True:
+            self._requirePhysicalPosition()
+            angle = self.readPosition()
+            self._requirePhysicalPosition()
+            if angle is not None and math.isfinite(angle) and self._withinTolerance(angle, target):
+                return float(angle)
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f'Rotator {self.name}: expected {target}°, measured {angle}°')
+            time.sleep(0.05)
+
+    def namedPositionInfo(self, positions):
+        """Build a validated candidate without changing the active calibration."""
+        positions = dict(positions)
+        validateRotatorPositions(positions, self.positionToleranceDeg)
+        info = self._rotatorInfo
+        if not isinstance(info, RotatorInfo):
+            info = RotatorInfo(**{f.name: getattr(info, f.name) for f in fields(DeviceInfo)})
+        return replace(info, namedPositions=positions)
+
+    def setNamedPositions(self, positions, *, owner=None):
+        """Replace runtime calibration; persistence is the controller's responsibility."""
+        with self.namedPositionTransaction(owner):
+            self._rotatorInfo = self.namedPositionInfo(positions)
 
     @property
     def name(self) -> str:
@@ -58,6 +198,25 @@ class RotatorManager(DeviceManagerStatusMixin, ABC):
         """ Fresh position read from the hardware (degrees), or ``None`` when
         this rotator cannot read back. Unlike :attr:`position`, never cached. """
         return None
+
+    @property
+    def isContinuouslyRotating(self) -> bool:
+        return False
+
+    def set_zero_pos(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support setting zero')
+
+    def set_rot_speed(self, speed, *, owner=None):
+        raise NotImplementedError('This rotator does not support setting speed')
+
+    def start_cont_rot(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support continuous rotation')
+
+    def stop_cont_rot(self, *, owner=None):
+        raise NotImplementedError('This rotator does not support continuous rotation')
+
+    def set_sync_in_set(self, abs_pos_deg, rel_shift, enabled, *, owner=None):
+        raise NotImplementedError('This rotator does not support sync-in movement')
 
     @property
     def isSimulated(self) -> bool:

@@ -176,6 +176,80 @@ class LaserWidget(Widget):
         self.setPowerContext('live', emitSignal=False)
         self.setPresetNames([], selected=None)
 
+    def showPresetRenameDialog(self, oldName, referencedModeNames=None):
+        """Rename a preset and optionally keep setup-mode references linked."""
+        referencedModeNames = list(referencedModeNames or [])
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle('Rename laser preset')
+        layout = QtWidgets.QVBoxLayout(dialog)
+
+        form = QtWidgets.QFormLayout()
+        oldLabel = QtWidgets.QLabel(str(oldName))
+        nameEdit = QtWidgets.QLineEdit(str(oldName))
+        nameEdit.selectAll()
+        form.addRow('Current name:', oldLabel)
+        form.addRow('New name:', nameEdit)
+        layout.addLayout(form)
+
+        updateReferencesCheck = None
+        if referencedModeNames:
+            warning = QtWidgets.QLabel(
+                f'This preset is referenced by {len(referencedModeNames)} setup mode'
+                f'{"s" if len(referencedModeNames) != 1 else ""}: '
+                + ', '.join(referencedModeNames)
+            )
+            warning.setWordWrap(True)
+            layout.addWidget(warning)
+            updateReferencesCheck = QtWidgets.QCheckBox(
+                'Update preset references in setup modes'
+            )
+            updateReferencesCheck.setChecked(True)
+            updateReferencesCheck.setToolTip(
+                'Uncheck to intentionally decouple existing setup modes. They will '
+                'keep the old preset name and use their saved fallback powers.'
+            )
+            layout.addWidget(updateReferencesCheck)
+
+        buttons = QtWidgets.QDialogButtonBox(
+            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        if dialog.exec() != QtWidgets.QDialog.Accepted:
+            return None
+        newName = nameEdit.text().strip()
+        if not newName:
+            return None
+        return {
+            'name': newName,
+            'updateSetupModeReferences': (
+                updateReferencesCheck.isChecked()
+                if updateReferencesCheck is not None else True
+            ),
+        }
+
+    def confirmPresetDelete(self, presetName, referencedModeNames=None):
+        referencedModeNames = list(referencedModeNames or [])
+        if referencedModeNames:
+            text = (
+                f'The preset "{presetName}" is referenced by {len(referencedModeNames)} '
+                f'setup mode{"s" if len(referencedModeNames) != 1 else ""}: '
+                + ', '.join(referencedModeNames)
+                + '.\n\nIf it is deleted, those setup modes will use their saved '
+                  'fallback powers. Delete it?'
+            )
+        else:
+            text = f'Are you sure you want to delete the preset "{presetName}"?'
+        return (
+            QtWidgets.QMessageBox.question(
+                self, 'Delete laser preset?', text,
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No,
+            ) == QtWidgets.QMessageBox.Yes
+        )
+
     def _contextClicked(self, context):
         if context == self._powerContext:
             return
@@ -226,7 +300,7 @@ class LaserWidget(Widget):
             lambda value: self.sigValueChanged.emit(laserName, value)
         )
 
-        if all(num > 0 for num in frequencyRange):
+        if control.supportsModulation:
             control.sigModEnabledChanged.connect(
                 lambda enabled: self.sigModEnabledChanged.emit(laserName, enabled)
             )
@@ -306,6 +380,10 @@ class LaserWidget(Widget):
     def setLaserActive(self, laserName, active, emitSignal=True):
         self.laserModules[laserName].setActive(active, emitSignal=emitSignal)
 
+    def setLaserEnableUnverified(self, laserName, unverified):
+        button = self.laserModules[laserName].enableButton
+        button.setEmissionUnverified(unverified)
+
     def setLaserActivatable(self, laserName, activatable):
         self.laserModules[laserName].setActivatable(activatable)
 
@@ -356,6 +434,11 @@ class LaserWidget(Widget):
     ):
         self.laserModules[laserName].setSecondaryStatus(
             text, emphasized=emphasized, muted=muted, tooltip=tooltip, badge=badge
+        )
+
+    def setModulationEnabled(self, laserName, enabled, emitSignal=True):
+        self.laserModules[laserName].setModulationEnabled(
+            enabled, emitSignal=emitSignal
         )
 
     def setModulationFrequency(self, laserName, value):
@@ -436,11 +519,21 @@ class _LaserEmissionSwitch(QtWidgets.QPushButton):
         self.onIcon = instrumentIcon('laser-switch-on')
         self.setIcon(self.offIcon)
         self.toggled.connect(self.updateStateLabel)
+        self._emissionUnverified = False
         self.setToolTip('Switch live laser emission on or off')
         self.setSizePolicy(QtWidgets.QSizePolicy.Fixed, QtWidgets.QSizePolicy.Fixed)
 
+    def setEmissionUnverified(self, unverified):
+        self._emissionUnverified = bool(unverified)
+        self.setToolTip(
+            'Emission state unverified; last accepted ON/OFF state shown. '
+            'Check the hardware before proceeding.' if unverified else
+            'Switch live laser emission on or off')
+        self.updateStateLabel(self.isChecked())
+
     def updateStateLabel(self, active):
-        self.setText('On' if active else 'Off')
+        self.setText(('On' if active else 'Off') +
+                     (' ?' if self._emissionUnverified else ''))
         self.setIcon(self.onIcon if active else self.offIcon)
 
 
@@ -460,7 +553,9 @@ class LaserModule(QtWidgets.QWidget):
         self.valueDecimals = valueDecimals
         self.valueUnits = valueUnits
         self.isBinary = valueRange is None
-        self.isModulated = all(num > 0 for num in frequencyRange)
+        self.isModulated = all(
+            num is not None and num > 0 for num in frequencyRange
+        )
         self._context = 'live'
 
         isBinary = self.isBinary
@@ -657,6 +752,20 @@ class LaserModule(QtWidgets.QWidget):
         uses. """
         return float(self.setPointEdit.text())
     
+    @property
+    def supportsModulation(self):
+        """Whether this row has usable frequency-modulation controls.
+
+        Keep setup-mode persistence tied to the controls that actually exist,
+        rather than to manager metadata that may describe a zero/disabled
+        frequency range.
+        """
+        return bool(self.isModulated and self.modulationGroup is not None)
+
+    def isModulationEnabled(self):
+        """Return the current modulation-enable UI state."""
+        return bool(self.supportsModulation and self.modulationEnable.isChecked())
+
     def getFrequency(self):
         """ Returns the selected frequency of the laser.
         """
@@ -666,6 +775,20 @@ class LaserModule(QtWidgets.QWidget):
         """ Returns the selected duty cycle of the laser.
         """
         return int(self.modulationDutyCycleEdit.text())
+
+    def setModulationEnabled(self, enabled, emitSignal=True):
+        """Set modulation enabled state when modulation controls exist."""
+        if not self.supportsModulation:
+            return
+        if emitSignal:
+            self.modulationEnable.setChecked(bool(enabled))
+            return
+
+        self.modulationEnable.blockSignals(True)
+        try:
+            self.modulationEnable.setChecked(bool(enabled))
+        finally:
+            self.modulationEnable.blockSignals(False)
 
     def setActive(self, active, emitSignal=True):
         """ Sets whether the laser is powered on.

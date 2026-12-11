@@ -6,6 +6,7 @@ import threading
 import traceback
 
 from abc import abstractmethod
+from dataclasses import dataclass
 from contextlib import contextmanager
 
 from qtpy import QtCore
@@ -34,6 +35,10 @@ from imswitch.imcontrol.model.stop_coordinator import (
     AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL,
     request_common_stop, start_refusal, stop_coordinator_of,
 )
+from .setup_mode_diff import describe_state_changes
+from .setup_mode_bindings import bindingCaptureOptions
+from . import scan_setup_groups as scanGroups
+from .setup_mode_apply_refusal import ComponentStateRefusal
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model.setup_patch import writeTextAtomically
 from imswitch.imcommon.model.gui_diagnostics import timedStep
@@ -157,6 +162,48 @@ class SetupModeApplyPriority:
     DEFAULT = 1000
 
 
+@dataclass(frozen=True)
+class SetupModeStateItemSpec:
+    """Stable semantic setup-mode item exposed by a stateful component.
+
+    Setup Mode core treats ``id`` as an opaque, controller-owned identifier.
+    Components remain responsible for translating the identifier to/from their
+    native state payload and for enforcing application safety.
+
+    ``editor`` is optional Manager metadata.  It deliberately describes only
+    simple, safe value editors (``bool``, ``int``, ``float``, ``string`` or
+    ``enum``), or controller-owned validated semantic editors (e.g. ``roi``).
+    Compound mappings may opt into a one-level form with ``kind: fields``,
+    ``presentation: dialog`` and field descriptors (key, label, kind, optional
+    limits/units/choices). A ``compound_binding`` uses the same canonical
+    Fixed/Follow envelope and provides a ``fixedEditor`` fields descriptor.
+    Only captured fields are editable; arbitrary state remains read-only.
+    """
+
+    id: str
+    label: str
+    section: str | None = None
+    description: str | None = None
+    editor: dict | None = None
+
+
+@dataclass(frozen=True)
+class SetupModeComponentApplyResult:
+    """Optional explicit apply result for components with hard failures.
+
+    Legacy components return list[str] warnings unchanged. A controller may
+    instead report failed=True for a required hardware operation that could
+    not be established, without relying on fragile warning-string parsing.
+    The consumer still reports warnings and leaves subsequent non-dependent
+    component application to the existing component ordering.
+    """
+
+    warnings: tuple[str, ...] = ()
+    failed: bool = False
+    failureReason: str = ''
+    failures: tuple[ComponentStateRefusal, ...] = ()
+
+
 class StatefulComponentMixin:
     """Mixin for controllers that provide unified component state snapshots.
     
@@ -193,7 +240,7 @@ class StatefulComponentMixin:
         state: dict,
         *,
         applyMode: 'ComponentStateApplyMode',
-    ) -> list[str]:
+    ) -> list[str] | SetupModeComponentApplyResult:
         """Restore component state from a snapshot.
         
         Args:
@@ -201,9 +248,10 @@ class StatefulComponentMixin:
             applyMode: Controls which actions are permitted (see spec Section 2).
         
         Returns:
-            A list of warning strings for recoverable issues (e.g., missing
-            devices, value clamps, skipped unavailable presets). An empty list
-            indicates full success.
+            A list of warnings for recoverable issues (e.g., unavailable
+            optional devices, value clamps). For a definite failed operation,
+            return SetupModeComponentApplyResult(failed=True, ...), or raise.
+            An empty list indicates full success.
         
         Raises:
             MUST NOT raise for recoverable schema mismatches, missing optional
@@ -268,6 +316,182 @@ class StatefulComponentMixin:
             the current SetupModesController._getHighPowerLaserEntries logic.
         """
         raise NotImplementedError
+
+    def getSetupModeStateItems(self) -> list[SetupModeStateItemSpec]:
+        """Return semantic setup-mode items supported by this component.
+
+        Returning an empty list means the component is intentionally
+        indivisible and can only be controlled as ``All settings``.  This is
+        the backwards-compatible default for every existing controller.
+        """
+        return []
+
+    def selectSetupModeStateItems(
+        self,
+        state: dict,
+        *,
+        selectedItems: list[str],
+        previousState: dict | None = None,
+    ) -> dict:
+        """Project native setup-mode state onto selected semantic items.
+
+        Components that expose granular items must override this method.  The
+        returned payload remains component-native; Setup Mode core never
+        edits arbitrary JSON paths.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} exposes no granular setup-mode state projector'
+        )
+
+    def applySetupModeState(
+        self,
+        state: dict,
+        *,
+        applyMode: 'ComponentStateApplyMode',
+        selectedItems: list[str] | None = None,
+    ) -> list[str]:
+        """Apply setup-mode state, optionally restricted to semantic items.
+
+        Whole-component state delegates to :meth:`applyComponentState`,
+        preserving current behavior.  Components that expose granular items
+        override this method to implement safe partial application.
+        """
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        raise NotImplementedError(
+            f'{type(self).__name__} exposes no granular setup-mode state apply'
+        )
+
+    def getSetupModeStateItemValues(self, state: dict) -> dict[str, object]:
+        """Return Manager-facing values for semantic setup-mode items.
+
+        Controllers should return only values they can represent meaningfully.
+        Missing items remain visible but display as unavailable/read-only.
+        """
+        return {}
+
+    def getSetupModeBindingItems(self, state: dict):
+        """Opt in to shared effective-value comparison for this component.
+
+        Return a mapping of semantic item IDs to BindingItem (including saved
+        bindings whose references/readback are unavailable), or None to retain
+        legacy behavior. The mapping may be empty for a scope with only plain
+        settings. getSetupModeExpectedItemValues must expose the remaining
+        saved semantic controls; bindings override the values for their IDs. Adapters resolve in
+        the context of this saved state, not an unrelated mode's configuration.
+        """
+        return None
+
+    def getSetupModeExpectedItemValues(self, state: dict):
+        """Plain comparison controls; default to the Manager projection.
+
+        A binding-enabled component may omit metadata that it does not apply,
+        or expose additional applied settings not available as granular items.
+        BindingItems take precedence over this projection.
+        """
+        return self.getSetupModeStateItemValues(state)
+
+    def getSetupModeObservedItemValues(self, rawState: dict):
+        """Observed semantic values, never a prepared/captured Setup Mode.
+
+        Binding-enabled components must override this if raw state needs
+        special projection or hardware availability checks. Omit unreadable
+        items (including when a runtime value is not certified by hardware).
+        """
+        return self.getSetupModeStateItemValues(rawState)
+
+    def patchSetupModeStateItemValues(
+        self, state: dict, values: dict[str, object]
+    ) -> dict:
+        """Patch saved semantic item values without touching live hardware.
+
+        The default rejects direct editing.  Controllers opt in only for
+        values whose validation and native-state mapping are well defined.
+        """
+        raise NotImplementedError(
+            f'{type(self).__name__} does not support direct setup-mode value editing'
+        )
+
+    def getSetupModeCaptureOptions(self, previousState: dict | None = None):
+        """Return optional component-specific setup-mode capture metadata.
+
+        Item descriptors explicitly opting into bindings use a shared schema.
+        Grouped components such as Laser may provide additional capture options.
+        """
+        items = self.getSetupModeStateItems()
+        if not any((item.editor or {}).get('binding') for item in items):
+            return None
+        previous = self.getSetupModeBindingItems(previousState) if previousState else None
+        return bindingCaptureOptions(items, previous)
+
+    def prepareSetupModeState(
+        self,
+        fullState: dict,
+        *,
+        captureOptions: dict | None = None,
+        previousState: dict | None = None,
+    ) -> dict:
+        """Convert canonical runtime state into setup-mode state.
+
+        Startup persistence continues to use :meth:`getComponentState` directly.
+        This hook exists only for named setup modes so component-specific capture
+        semantics do not leak into generic runtime persistence.
+        """
+        return fullState
+
+    def getSetupModeUpdateCaptureOptions(self, previousState: dict | None = None):
+        """Return component-owned capture options for the Update workflow.
+
+        By default Update uses the same options as Save. Components whose
+        capture semantics depend on the *current* configuration (notably Laser)
+        can override this without teaching the generic setup-mode layer about
+        their state schema.
+        """
+        return self.getSetupModeCaptureOptions(previousState)
+
+    def describeSetupModeUpdate(
+        self, oldState: dict | None, candidateState: dict | None
+    ) -> dict:
+        """Return an ordered, optionally-sectioned Update preview.
+
+        The default contract is deliberately flat. Components may override it
+        to expose meaningful subsections while the setup-mode controller stays
+        schema-agnostic.
+        """
+        oldLines = list(self.describeComponentState(oldState or {})) if oldState else []
+        newLines = (
+            list(self.describeComponentState(candidateState or {}))
+            if candidateState is not None else []
+        )
+
+        removed = [line for line in oldLines if line not in newLines]
+        added = [line for line in newLines if line not in oldLines]
+        lines = [*(f"- {line}" for line in removed), *(f"+ {line}" for line in added)]
+        if oldState != candidateState and not lines:
+            # Some controllers summarize only the main user-facing settings;
+            # do not hide real changes in other saved fields.
+            lines = describe_state_changes(oldState, candidateState)
+        return {
+            'changed': oldState != candidateState,
+            'lines': lines,
+            'sections': [],
+            'notice': None,
+        }
+
+    def mergeSetupModeState(
+        self,
+        oldState: dict | None,
+        candidateState: dict,
+        *,
+        selectedParts=None,
+    ) -> dict:
+        """Merge an Update candidate with an existing saved payload.
+
+        Generic setup-mode components are indivisible: selecting the component
+        replaces it with the candidate. Components with meaningful partial
+        state may override this hook.
+        """
+        return candidateState
 
 
 class LiveUpdatedController(ImConWidgetController):
@@ -425,6 +649,27 @@ class ScanLifecycleMixin:
             self._logger.error(
                 'A scan-actuator listener failed', exc_info=True
             )
+
+
+def scan_state_restore_busy(controller):
+    """An acquisition can retain ownership while no iteration is running."""
+    state = controller.__dict__
+    return bool(controller.isRunning or state.get('_scanRunToken') is not None
+                or state.get('_triggerScopeRunToken') is not None
+                or state.get('_repeatPending', False)
+                or state.get('awaitingPipeline', False))
+
+
+def legacy_scan_state_refusal(state):
+    """Whole-only panels must not reinterpret a partial or richer snapshot."""
+    if not isinstance(state, dict):
+        return ComponentStateRefusal('Saved scan state is not a dictionary.')
+    if scanGroups.MARKER in state:
+        return ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')
+    required = state.get('requiredFeatures', {})
+    if not isinstance(required, dict) or required:
+        return ComponentStateRefusal('This scan panel cannot restore additional required features; scan state was not applied.')
+    return None
 
 
 class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidgetController):
@@ -2602,7 +2847,7 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         instead of quietly running part of it. A state without the key (every
         file the other panels write) is unaffected.
         """
-        required = state.get('requiredFeatures') or {}
+        required = state.get('requiredFeatures', {})
         if not isinstance(required, dict):
             return 'Saved scan state declares its required features in an unreadable form; it was not applied.'
         unsupported = [
@@ -2618,6 +2863,136 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             f'This scan needs {"; ".join(unsupported)}, which the {panel} scan '
             f'panel cannot run. Scan state was not applied.'
         )
+
+    # Only scan panels with an audited native dictionary layout opt in.
+    setupModeGroupedScan = False
+
+    def getSetupModeStateItems(self):
+        if not self.setupModeGroupedScan:
+            return []
+        return [SetupModeStateItemSpec(id=item, label=label) for item, label in scanGroups.GROUPS.items()]
+
+    def getSetupModeCaptureOptions(self, previousState=None):
+        if not self.setupModeGroupedScan:
+            return None
+        return {'kind': 'snapshot_groups', 'allowAll': True,
+                'items': [{'id': item, 'label': label} for item, label in scanGroups.GROUPS.items()]}
+
+    def getSetupModeUpdateCaptureOptions(self, previousState=None):
+        return None  # The existing ownership, not new capture choices, governs Update.
+
+    def getSetupModeExplicitItemScope(self, state):
+        if scanGroups.MARKER in (state or {}):
+            return list(state[scanGroups.MARKER])
+        return None
+
+    def prepareScopedSetupModeState(self, fullState, *, captureOptions=None,
+                                    previousState=None, selectedItems=None):
+        if captureOptions and captureOptions.get('kind') == 'snapshot_groups':
+            if not self.setupModeGroupedScan:
+                raise ValueError('This scan panel supports All settings only.')
+            if not captureOptions.get('all', False):
+                requested = list(captureOptions.get('items') or [])
+                if not requested:
+                    raise ValueError('Select at least one Scan setting.')
+                if selectedItems is not None and not set(requested) <= set(selectedItems):
+                    raise ValueError('Requested Scan settings exceed group permissions.')
+                selectedItems = requested
+        if selectedItems is None:
+            return fullState, []
+        return self.selectSetupModeStateItems(fullState, selectedItems=selectedItems), []
+
+    def getSetupModeStateItemValues(self, state):
+        return scanGroups.group_values(state) if self.setupModeGroupedScan else {}
+
+    def selectSetupModeStateItems(self, state, *, selectedItems, previousState=None):
+        if not self.setupModeGroupedScan:
+            raise ValueError('This scan panel supports All settings only.')
+        projected = scanGroups.project(state, selectedItems)
+        if set(selectedItems) != set(projected[scanGroups.MARKER]):
+            raise ValueError('Cannot capture the requested Scan controls.')
+        return projected
+
+    def selectSetupModeHazardState(self, state, *, selectedItems):
+        # Scan's existing hazard hook does not depend on selected groups. Do
+        # not run the capture validator during hazard preflight: an invalid
+        # saved scan must reach the structured refusal in applySetupModeState.
+        # Passing the entire payload is conservative if hazards are added later.
+        return state
+
+    def prepareSetupModeItemDraft(self, state, *, selectedItems):
+        # Manager add/remove never promotes a sparse snapshot to All settings.
+        return scanGroups.project(state, selectedItems)
+
+    def _scanStateRestoreBusy(self):
+        # isRunning alone is false at some repeat/axial/pipeline boundaries.
+        # A retained run token covers deferred and graceful-stop completion.
+        return scan_state_restore_busy(self)
+
+    def _prepareMergedScanSetupState(self, state):
+        """Controller hook for metadata derived from the combined native state."""
+        return state
+
+    def applySetupModeState(self, state, *, applyMode, selectedItems=None):
+        if selectedItems is None:
+            return self.applyComponentState(state, applyMode=applyMode)
+        if not self.setupModeGroupedScan:
+            return [ComponentStateRefusal('This scan panel supports All settings only; scan state was not applied.')]
+        if self._scanStateRestoreBusy():
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
+        try:
+            merged = scanGroups.merge(self.getComponentState(), state, selectedItems, for_apply=True)
+            merged = self._prepareMergedScanSetupState(merged)
+        except (ValueError, TypeError, KeyError, IndexError, ArithmeticError) as error:
+            return [ComponentStateRefusal(f'Scan state was not applied: {error}')]
+        return self.applyComponentState(merged, applyMode=applyMode)
+
+    def mergeSetupModeState(self, oldState, candidateState, *, selectedParts=None):
+        if selectedParts is None:
+            return copy.deepcopy(candidateState)
+        return scanGroups.merge(oldState, candidateState, selectedParts)
+
+    def describeSetupModeUpdate(self, oldState, candidateState):
+        # All settings intentionally remains a full snapshot, including any
+        # controller-specific extras that do not belong to these three groups.
+        if not self.setupModeGroupedScan or scanGroups.MARKER not in (oldState or {}):
+            return super().describeSetupModeUpdate(oldState, candidateState)
+        old = scanGroups.group_values(oldState)
+        new = scanGroups.group_values(candidateState)
+        sections = []
+        for item, label in scanGroups.GROUPS.items():
+            if item not in old and item not in new:
+                continue
+            before, after = old.get(item), new.get(item)
+            changed = before != after
+            oldLines = self.describeComponentState(before or {}) if before else []
+            newLines = self.describeComponentState(after or {}) if after else []
+            lines = ([f'- {line.strip()}' for line in oldLines if line not in newLines] +
+                     [f'+ {line.strip()}' for line in newLines if line not in oldLines]) if changed else []
+            if changed and not lines:
+                lines = describe_state_changes(before, after)
+            sections.append({'id': item, 'label': label, 'changed': changed, 'lines': lines})
+        return {'changed': any(s['changed'] for s in sections), 'lines': [],
+                'sections': sections, 'itemScoped': True, 'notice': None}
+
+    def getSetupModeItemValueText(self, item, value):
+        if item == scanGroups.GEOMETRY:
+            return self.getSetupModeCompactSummary(value).removeprefix('Scan · ')
+        if item == scanGroups.PULSES:
+            analog = value.get('analogParameterDict') or {}
+            digital = value.get('digitalParameterDict') or {}
+            dwell = analog.get('sequence_time', digital.get('sequence_time'))
+            devices = digital.get('target_device') or []
+            parts = [self._fmtMilliseconds(dwell)] if dwell is not None else []
+            if devices:
+                parts.append(', '.join(map(str, devices)))
+            if digital.get('n_linesteps') is not None:
+                parts.append(f"{digital['n_linesteps']} line step(s)")
+            return ' · '.join(parts) or 'Captured pulse program'
+        if item == scanGroups.MODE:
+            return ' · '.join(line.strip() for line in self._summarizeSavedScanMode(value.get('mode') or {}))
+        return None
 
     def applyComponentState(self, state: dict, *, applyMode: ComponentStateApplyMode) -> list[str]:
         """Apply scan parameter dictionaries from component state.
@@ -2635,15 +3010,19 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if self._scanStateRestoreBusy():
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
         if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+            return [ComponentStateRefusal('Saved scan state is not a dictionary.')]
+
+        if scanGroups.MARKER in state:
+            return [ComponentStateRefusal('A grouped Scan snapshot requires explicit item ownership; not applied.')]
 
         refusal = self._unsupportedStateFeatureRefusal(state)
         if refusal:
-            return [refusal]
+            return [ComponentStateRefusal(refusal)]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -2658,28 +3037,34 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         digitalParameterDict = copy.deepcopy(state.get('digitalParameterDict', {}))
 
         if not isinstance(analogParameterDict, dict):
-            return warnings + ['Saved analog scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved analog scan parameters are not a dictionary.')]
         if not isinstance(digitalParameterDict, dict):
-            return warnings + ['Saved digital scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved digital scan parameters are not a dictionary.')]
+
+        for parameters, key in ((analogParameterDict, 'target_device'),
+                                (analogParameterDict, 'scan_dim_target_device'),
+                                (digitalParameterDict, 'target_device')):
+            if key in parameters and not isinstance(parameters[key], (list, tuple)):
+                return warnings + [ComponentStateRefusal(f'Saved scan device selection {key!r} is invalid.')]
 
         missingPositioners = self._getMissingScanDevices(
             analogParameterDict.get('target_device', []),
             set(self.positioners.keys())
         )
         if missingPositioners:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan positioner(s): {", ".join(missingPositioners)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         scanDimDevices = analogParameterDict.get('scan_dim_target_device', [])
         missingScanDims = self._getMissingScanDevices(scanDimDevices, set(self.positioners.keys()))
         if missingScanDims:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing scan dimension positioner(s): {", ".join(missingScanDims)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
 
         missingTTLDevices = self._getMissingScanDevices(
@@ -2687,27 +3072,25 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
             set(self.TTLDevices.keys())
         )
         if missingTTLDevices:
-            warnings.append(
+            warnings.append(ComponentStateRefusal(
                 f'Missing TTL device(s): {", ".join(missingTTLDevices)}. '
                 'Scan state was not applied.'
-            )
+            ))
             return warnings
-
-        self._analogParameterDict = analogParameterDict
-        self._digitalParameterDict = digitalParameterDict
 
         positionersScan = state.get(
             'positionersScan',
             analogParameterDict.get('scan_dim_target_device', self._positionersScan)
         )
+        if positionersScan is not None and not isinstance(positionersScan, (list, tuple)):
+            return warnings + [ComponentStateRefusal('Saved scan dimension selection is invalid; scan state was not applied.')]
+        mode = state.get('mode', {}) or {}
+        if not isinstance(mode, dict):
+            return warnings + [ComponentStateRefusal('Saved scan mode is not a dictionary.')]
+        self._analogParameterDict = analogParameterDict
+        self._digitalParameterDict = digitalParameterDict
         if isinstance(positionersScan, (list, tuple)):
             self._positionersScan = list(positionersScan)
-        elif positionersScan is not None:
-            warnings.append(
-                'Saved scan dimension selection is invalid; keeping the current selection.'
-            )
-
-        mode = state.get('mode', {}) or {}
         try:
             if mode.get('scanMode') is True and hasattr(self._widget, 'setScanMode'):
                 self._widget.setScanMode()
@@ -2735,9 +3118,37 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         except Exception as e:
             self._logger.error('Failed to apply scan component state')
             self._logger.error(traceback.format_exc())
-            warnings.append(f'Failed to apply scan state: {e}')
+            warnings.append(ComponentStateRefusal(f'Failed to apply scan state: {e}'))
 
         return warnings
+
+    def getSetupModeCompactSummary(self, state: dict) -> str:
+        """Scanner-agnostic, saved-only overview for the Setup Mode Manager.
+
+        Scanner-specific controllers can override this hook. Avoid assuming
+        units or the XY/YZ mapping of a particular scanner implementation.
+        """
+        state = state or {}
+        analog = state.get('analogParameterDict') or {}
+        title = state.get('scanWidgetType') or state.get('controller') or 'Scan'
+        parts = [str(title)]
+        axes = state.get('positionersScan') or analog.get('scan_dim_target_device')
+        if axes:
+            if isinstance(axes, (list, tuple)):
+                parts.append('axes: ' + ', '.join(map(str, axes)))
+            else:
+                parts.append('axes: ' + str(axes))
+        steps = analog.get('axis_step_size')
+        if steps is not None and steps != []:
+            if isinstance(steps, (list, tuple)):
+                parts.append('steps: ' + ', '.join(map(str, steps)))
+            else:
+                parts.append('step: ' + str(steps))
+        if not axes and not steps and isinstance(state.get('mode'), dict):
+            scanMode = state['mode'].get('scanMode')
+            if scanMode is not None:
+                parts.append('mode: ' + str(scanMode))
+        return ' · '.join(parts[:3])
 
     def describeComponentState(self, state: dict) -> list[str]:
         """Generate a human-readable summary of a saved scan state.
@@ -2746,6 +3157,13 @@ class SuperScanController(StatefulComponentMixin, ScanLifecycleMixin, ImConWidge
         """
         if not isinstance(state, dict) or not state:
             return ["  no scan state"]
+
+        if scanGroups.MARKER in state:
+            lines = []
+            for item, value in scanGroups.group_values(state).items():
+                lines.append(f'  {scanGroups.GROUPS[item]}:')
+                lines.extend('  ' + line for line in self.describeComponentState(value))
+            return lines or ['  no scan state']
 
         analog = state.get("analogParameterDict") or {}
         digital = state.get("digitalParameterDict") or {}

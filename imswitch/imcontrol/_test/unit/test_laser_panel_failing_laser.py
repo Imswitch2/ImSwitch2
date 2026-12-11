@@ -183,3 +183,23 @@ def test_shutdown_attempts_every_laser_even_when_one_raises(qtbot):
     bad.calls.clear()
     controller.closeEvent()                         # a late success is fine
     assert bad.calls[0] == ('setEnabled', False)
+
+
+def test_rejected_off_keeps_last_accepted_toggle_with_uncertainty_indicator(qtbot):
+    laser = _Laser('488')
+    controller, widget = _build(qtbot, {'488': laser})
+    controller.setLaserActive('488', True)
+    button = widget.laserModules['488'].enableButton
+    assert button.isChecked() and button.text() == 'On'
+
+    original = laser.setEnabled
+    laser.setEnabled = lambda enabled: False
+    controller.setLaserActive('488', False)
+    assert button.isChecked() and button.text() == 'On ?'
+    assert 'unverified' in button.toolTip()
+    assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is True
+
+    laser.setEnabled = original
+    controller.setLaserActive('488', False)
+    assert not button.isChecked() and button.text() == 'Off'
+    assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is False

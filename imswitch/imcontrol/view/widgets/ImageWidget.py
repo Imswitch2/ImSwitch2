@@ -1087,11 +1087,17 @@ class ImageWidget(QtWidgets.QWidget):
             overlays.remove(item)
 
     def getLayerVisibilityState(self):
-        """Return JSON-safe napari layer visibility without storing layer data."""
+        """Snapshot live cameras once, separately from other Napari layers.
+
+        The ``Live: CAM`` Napari layer is already represented by ``CAM`` in
+        ``liveLayers``. Saving it again under ``layers`` duplicates controls
+        and lets two independently stored booleans fight over one layer.
+        """
+        liveLayerIds = {id(layer) for layer in self.imgLayers.values()}
         layers = {}
         for layer in self.napariViewer.layers:
             name = getattr(layer, 'name', None)
-            if name:
+            if name and id(layer) not in liveLayerIds:
                 layers[name] = bool(getattr(layer, 'visible', True))
 
         liveLayers = {}
@@ -1103,10 +1109,29 @@ class ImageWidget(QtWidgets.QWidget):
         for detectorName, layer in self.imgLayers.items():
             liveLayers[detectorName] = bool(getattr(layer, 'visible', True))
 
+        selected = getattr(self.napariViewer.layers.selection, 'active', None)
         return {
             'layers': layers,
             'liveLayers': liveLayers,
+            'activeLayer': getattr(selected, 'name', None),
         }
+
+    def getSelectableLayerNames(self):
+        """Return all actual Napari layer names, including live cameras.
+
+        Live layers are excluded from generic visibility snapshots, but must
+        remain selectable as the active layer in Setup Mode's editor.
+        """
+        return [str(layer.name) for layer in self.napariViewer.layers
+                if getattr(layer, 'name', None)]
+
+    def selectActiveLayer(self, name):
+        """Select a layer by name without forcing its visibility or the detector."""
+        layer = self._findLayerByName(name)
+        if layer is None:
+            return [f'Napari layer {name!r} is not available.']
+        self.napariViewer.layers.selection.active = layer
+        return []
 
     def applyLayerVisibilityState(self, state):
         """Apply saved napari visibility to layers that currently exist."""
@@ -1115,10 +1140,14 @@ class ImageWidget(QtWidgets.QWidget):
             return ['Layer visibility state is not a mapping; skipped.']
 
         liveLayers = state.get('liveLayers', {})
+        # Old snapshots may still contain the same live layer in ``layers``.
+        # When both forms exist the detector-keyed entry is authoritative.
+        controlledLiveIds = set()
         if isinstance(liveLayers, dict):
             for detectorName, visible in liveLayers.items():
                 layer = self.imgLayers.get(detectorName)
                 if layer is not None:
+                    controlledLiveIds.add(id(layer))
                     self._setLayerVisible(layer, visible)
                 else:
                     self._setPendingVisibility(detectorName, visible)
@@ -1130,9 +1159,13 @@ class ImageWidget(QtWidgets.QWidget):
             for layerName, visible in layers.items():
                 layer = self._findLayerByName(layerName)
                 if layer is not None:
-                    self._setLayerVisible(layer, visible)
+                    if id(layer) not in controlledLiveIds:
+                        self._setLayerVisible(layer, visible)
                 elif str(layerName).startswith('Live: '):
-                    self._setPendingVisibility(str(layerName)[len('Live: '):], visible)
+                    detectorName = str(layerName)[len('Live: '):]
+                    # The detector-keyed entry is authoritative here too.
+                    if not (isinstance(liveLayers, dict) and detectorName in liveLayers):
+                        self._setPendingVisibility(detectorName, visible)
         else:
             warnings.append('Saved layer visibility is not a mapping; skipped.')
 

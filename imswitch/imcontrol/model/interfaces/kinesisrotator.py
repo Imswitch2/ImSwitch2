@@ -35,7 +35,7 @@ class KinesisMotor:
 
     def wait_move(self) -> None:
         """Block until the current move completes."""
-        self._stage.wait_move()
+        self._stage.wait_move(timeout=60.0)
 
     def home(self) -> None:
         """Home the motor to zero position."""

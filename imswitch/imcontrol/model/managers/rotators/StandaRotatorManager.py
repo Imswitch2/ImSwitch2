@@ -1,15 +1,27 @@
+from threading import RLock
+
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.resources import (
+    get_resource_registry, rotator_key, ResourceReservedError, ReservationExpiredError,
+)
 from imswitch.imcontrol.model.devices.status import backend_attribute
-from .RotatorManager import RotatorManager
+from .RotatorManager import RotatorCapabilities, RotatorManager
 
 
 class StandaRotatorManager(RotatorManager):
     """ StandaMotorManager that deals with a Standa-branded motor controller,
     for example 8SMC5 for a motorized rotation mount. 
     """
+    capabilities = RotatorCapabilities(
+        positionReadback=True, setZero=True, setSpeed=True,
+        continuousRotation=True, syncInMovement=True,
+    )
+
     def __init__(self, rotatorInfo, name, *args, **kwargs):
         super().__init__(rotatorInfo, name, *args, **kwargs)
         self.__logger = initLogger(self)
+        self._continuousLock = RLock()
+        self._continuousHold = None
 
         if rotatorInfo is None:
             return
@@ -34,9 +46,19 @@ class StandaRotatorManager(RotatorManager):
             self.get_pos(wait=False)
 
     def readPosition(self):
-        """ Fresh position in degrees (waits until the motor has stopped). """
-        self.get_pos()
-        return self._position
+        """Fresh position at rest; unknown during commanded continuous rotation."""
+        with self._continuousLock:
+            if self.isContinuouslyRotating:
+                return None
+            read_if_idle = getattr(self._motor, 'get_pos_if_idle', None)
+            if callable(read_if_idle):
+                angle = read_if_idle()
+                if angle is None:
+                    return None
+                self._position = angle
+            else:
+                self.get_pos()
+            return self._position
 
     #: The driver, read from the backend holder: a reconnect replaces it.
     _motor = backend_attribute()
@@ -75,17 +97,60 @@ class StandaRotatorManager(RotatorManager):
         self.get_pos()
 
     def set_zero_pos(self):
+        if self.getNamedPositions():
+            self.__logger.warning('Redefining zero may invalidate named position calibration; recalibrate as needed.')
         self._motor.set_zero_pos()
         self.get_pos()
 
     def set_rot_speed(self, speed):
         self._motor.set_rot_speed(speed)
 
-    def start_cont_rot(self):
-        self._motor.start_cont_rot()
+    @property
+    def isContinuouslyRotating(self):
+        return self._continuousHold is not None
 
-    def stop_cont_rot(self):
-        self._motor.stop_cont_rot()
+    def start_cont_rot(self, *, owner=None):
+        # Unlike a synchronous move, the command remains in flight after Start
+        # returns. An exclusive hold prevents moves, reconnect and reservations.
+        with self._continuousLock:
+            registry = get_resource_registry()
+            ticket = registry.admit(rotator_key(self.name), owner,
+                                    label='continuous rotation',
+                                    reentrant=False, exclusive=True)
+            try:
+                start = self._motor.start_cont_rot  # absent backend raises before sending
+            except Exception:
+                registry.release_ticket(ticket)
+                raise
+            self._continuousHold = (registry, ticket)
+            # A failed vendor call can leave motion uncertain. Retain the hold
+            # until a successful Stop rather than assume the motor is idle.
+            start()
+
+    def stop_cont_rot(self, *, owner=None):
+        with self._continuousLock:
+            if self._continuousHold is None:
+                with get_resource_registry().command(rotator_key(self.name), owner,
+                                                     label='stop rotation'):
+                    self._motor.stop_cont_rot()
+                return
+            registry, ticket = self._continuousHold
+            holder = registry.holder(ticket.key)
+            if owner is not None and not registry.is_active(owner):
+                raise ReservationExpiredError(f'reservation {owner} has ended')
+            if holder is not None and holder.token != owner:
+                raise ResourceReservedError(f'{ticket.key} is reserved by {holder.owner}')
+            if ticket.token is not None and registry.is_active(ticket.token) and owner != ticket.token:
+                raise ResourceReservedError(f'{ticket.key} continuous rotation belongs to another owner')
+            # Stop must remain possible even if a reservation is pending on
+            # the running command. Only release after the motor has stopped.
+            self._motor.stop_cont_rot()
+            self._continuousHold = None
+            registry.release_ticket(ticket)
+
+    # These two commands implement admission themselves to retain the ticket.
+    start_cont_rot.__resource_guarded__ = True
+    stop_cont_rot.__resource_guarded__ = True
 
     def set_sync_in_set(self, abs_pos_deg, rel_shift, enabled):
         self._motor.set_sync_in_settings(abs_pos_deg, rel_shift, enabled)
@@ -112,12 +177,21 @@ class StandaRotatorManager(RotatorManager):
 
     def _lifecycleProbe(self):
         """Check: a fresh position read (Hardware status -> Check)."""
+        if self.isContinuouslyRotating:
+            raise RuntimeError('Stop continuous rotation before checking position')
         self.get_pos()
         return f'Standa motor {self._device_id} answers: {self._position:.2f} deg'
 
+    def finalize(self):
+        with self._continuousLock:
+            if self.isContinuouslyRotating:
+                self.stop_cont_rot()
+            if self.backendHolder is not None:
+                self.backendHolder.close(suppress_errors=False)
+            self._setFinalizedStatus()
+
     def close(self):
-        self.backendHolder.close(suppress_errors=False)
-        self._setFinalizedStatus()
+        self.finalize()
 
 
 # Copyright (C) 2020-2023 ImSwitch developers

@@ -615,3 +615,22 @@ def test_setup_mode_controller_tracks_last_applied_mode_name():
     # applySetupMode sets self._lastAppliedModeName = mode['name'] before return.
     controller._lastAppliedModeName = 'Some applied mode'
     assert controller.getLastAppliedModeName() == 'Some applied mode'
+
+
+def test_rotator_role_revalidates_instead_of_skipping_stale_clean_marker():
+    service, backend = _makeService(ROLE_CONFIG, modes=ALL_MODES,
+                                   hardwareCriticalComponents={'Rotator'})
+    role = 'scouting'
+    name = 'Snouty widefield scouting'
+    service.applyRole('EtSnouty', role)
+    backend.canSkipSetupModeReapply = lambda _: True
+    assert not service.applyRole('EtSnouty', role).applied
+    # A manual move or recalibration invalidates the physical equality even
+    # though the old last-applied marker remains unchanged.
+    backend.canSkipSetupModeReapply = lambda _: False
+    assert service.applyRole('EtSnouty', role).applied
+    backend._warningsByMode[name] = ['Rotator: target not reached']
+    backend._warningComponentsByMode[name] = ['Rotator']
+    result = service.applyRole('EtSnouty', role)
+    assert result.applied and not result.ok
+    assert result.failedComponents == ['Rotator']

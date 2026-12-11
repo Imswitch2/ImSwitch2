@@ -15,6 +15,8 @@ from ..basecontrollers import (
 )
 from ._triggerscope_scan_geometry import TriggerScopeScanGeometryMixin
 from ._triggerscope_scan_lifecycle import TriggerScopeScanLifecycleMixin
+from ..basecontrollers import scan_state_restore_busy, legacy_scan_state_refusal
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 
 
 class LightSheetMulticolorController(
@@ -335,11 +337,13 @@ class LightSheetMulticolorController(
         """
         warnings = []
 
-        if self.isRunning:
-            return ['Scan is currently running; scan parameters were not changed.']
+        if scan_state_restore_busy(self):
+            return [ComponentStateRefusal('Scan is currently running; scan parameters were not changed.' if self.isRunning else 'A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
-        if not isinstance(state, dict):
-            return ['Saved scan state is not a dictionary.']
+        refusal = legacy_scan_state_refusal(state)
+        if refusal:
+            return [refusal]
 
         savedWidgetType = state.get('scanWidgetType')
         currentWidgetType = getattr(getattr(self._setupInfo, 'scan', None), 'scanWidgetType', None)
@@ -353,9 +357,9 @@ class LightSheetMulticolorController(
         deviceParameterDict = state.get('deviceParameterDict', {})
 
         if not isinstance(scanParameterDict, dict):
-            return warnings + ['Saved scan parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved scan parameters are not a dictionary.')]
         if not isinstance(deviceParameterDict, dict):
-            return warnings + ['Saved device parameters are not a dictionary.']
+            return warnings + [ComponentStateRefusal('Saved device parameters are not a dictionary.')]
 
         # Validate scan positioner devices
         positionerDeviceKeys = ['roScanDevice', 'MulticolorScanDevice', 'cycleScanDevice']
@@ -366,10 +370,10 @@ class LightSheetMulticolorController(
                 missingPositioners.append(device)
 
         if missingPositioners:
-            return warnings + [
+            return warnings + [ComponentStateRefusal(
                 f'Missing scan positioner(s): {", ".join(set(missingPositioners))}. '
                 'Scan parameters were not applied.'
-            ]
+            )]
 
         # Validate TTL devices (lasers and camera)
         ttlDeviceKeys = ['Laser1', 'Laser2', 'Laser3', 'Laser4', 'Laser5', 'CameraTTL']
@@ -380,10 +384,10 @@ class LightSheetMulticolorController(
                 missingTTLDevices.append(device)
 
         if missingTTLDevices:
-            return warnings + [
+            return warnings + [ComponentStateRefusal(
                 f'Missing TTL device(s): {", ".join(set(missingTTLDevices))}. '
                 'Scan parameters were not applied.'
-            ]
+            )]
 
         # Apply the state
         self._scanParameterDict = dict(scanParameterDict)
@@ -394,7 +398,7 @@ class LightSheetMulticolorController(
         except Exception as e:
             self._logger.error('Failed to apply LightSheet Multicolor component state')
             self._logger.error(traceback.format_exc())
-            return warnings + [f'Failed to apply scan state: {e}']
+            return warnings + [ComponentStateRefusal(f'Failed to apply scan state: {e}')]
 
         try:
             self.setAllSharedAttr()

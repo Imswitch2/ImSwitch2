@@ -7,6 +7,7 @@ import dataclasses
 import math
 
 from imswitch.imcontrol.controller.basecontrollers import SuperScanController
+from ..setup_mode_apply_refusal import ComponentStateRefusal
 from imswitch.imcontrol.model import (
     LaserPowerMode,
     configfiletools,
@@ -2385,9 +2386,10 @@ class ScanControllerSimpleMoNaLISA(ScanCloakController, ScanControllerAdvanced):
     def applyComponentState(self, state, *, applyMode):
         """Load backend first; re-bind Simple only when provenance still matches."""
         original_page = self.scanPage()
-        if self._isBusy():
+        if self._scanStateRestoreBusy():
             self.__dict__['_stateApplied'] = False
-            return ['A scan acquisition is active; scan parameters were not changed.']
+            return [ComponentStateRefusal('A scan acquisition is active; scan parameters were not changed.',
+                                          operation='restore', code='acquisition_active')]
 
         # Applying while Advanced prevents ScanCloakController.setParameters()
         # from interpreting/recompiling the incoming dictionaries before they
