@@ -161,3 +161,38 @@ def test_a_default_scan_that_is_not_found_is_a_warning():
     assert (message.level, message.title) == (WARNING, 'Default scan')
     assert "'no_such_scan_anywhere' not found" in message.text
     controller._ImConMainController__logger.warning.assert_called_once()
+
+
+# ---------------------------------------------------------------- dismissing
+def test_a_dismissed_message_is_hidden_until_its_problem_comes_back():
+    collector = StartupMessages()
+    collector.setSource(SOURCE_DEVICES, deviceMessages([_STAGE_DOWN, _CAMERA_MOCKED]))
+    collector.report(WARNING, "Not applied", "trigger mode", source="settings")
+    stage = next(row for row in collector.rows() if row[1] == "Stage")
+
+    assert collector.dismiss([stage]) == 1
+    assert "Stage" not in [row[1] for row in collector.rows()]
+    assert len(collector.rows()) == 2
+    # A refresh that still reports it keeps it hidden.
+    collector.setSource(SOURCE_DEVICES, deviceMessages([_STAGE_DOWN, _CAMERA_MOCKED]))
+    assert "Stage" not in [row[1] for row in collector.rows()]
+    # Gone (reconnected) and failing again: shown again.
+    collector.setSource(SOURCE_DEVICES, deviceMessages([_CAMERA_MOCKED]))
+    collector.setSource(SOURCE_DEVICES, deviceMessages([_STAGE_DOWN, _CAMERA_MOCKED]))
+    assert "Stage" in [row[1] for row in collector.rows()]
+
+    assert collector.dismiss() == 3 and collector.rows() == []
+    assert collector.dismiss() == 0
+
+
+def test_what_start_up_leaves_off_by_design_is_not_a_critical_warning():
+    """A start never switches a laser on or links flip mirrors: saying so at
+    every start would bury the warnings that matter."""
+    import inspect
+    from imswitch.imcontrol.controller.controllers import (
+        FlipMirrorController, LaserController,
+    )
+    for module in (LaserController, FlipMirrorController):
+        source = inspect.getsource(inspect.getmodule(module))
+        index = source.index("not restored in startup mode")
+        assert "critical=False" in source[index:index + 120]
