@@ -51,6 +51,7 @@ class FakeLeicaRS232:
         self.queued_replies = []
         self.read_count = 0
         self.next_reply = None
+        self.relative_move_bare_ack = False
 
     def query(self, cmd):
         self.commands.append(cmd)
@@ -66,6 +67,7 @@ class FakeLeicaRS232:
             return "ZLIMIT 100000"
         if code == "ZMOVE":
             self.position_du += int(args[0])
+            return code if self.relative_move_bare_ack else f"{code} {args[0]}"
         if code == "ZSET":
             self.position_du = int(args[0])
             return f"ZSET {self.position_du}"
@@ -436,7 +438,41 @@ def test_invalid_position_reply_latches_protocol_failure(reply):
     assert rs232.commands == before
 
 
-@pytest.mark.parametrize('reply', ['ZMOVE bad', 'ZMOVE 0', '!ZMOVE'])
+@pytest.mark.parametrize('bare_ack', [False, True])
+@pytest.mark.parametrize('method, scale', [
+    ('move_z_relative_device_units', 1),
+    ('move_z_relative_um', 0.004),
+])
+def test_relative_move_accepts_bare_ack_and_matching_signed_delta(bare_ack, method, scale):
+    rs232 = FakeLeicaRS232()
+    rs232.relative_move_bare_ack = bare_ack
+    hardware = LeicaDMIHardware.createLeicaDMIHardware(rs232)
+    move = getattr(hardware, method)
+    before = len(rs232.commands)
+    assert move(263 * scale) == pytest.approx(1263 * scale)
+    assert move(-263 * scale) == pytest.approx(1000 * scale)
+    # The acknowledged displacement must match the clamped command, not the
+    # original request (which would travel past the lower limit).
+    assert move(-2000 * scale) == 0
+    assert rs232.commands[before:] == ['ZMOVE 263', 'ZMOVE -263', 'ZMOVE -1000']
+    assert rs232.position_du == hardware._position == 0
+    assert hardware.isConnected()
+    assert hardware.get_z_position_device_units() == 0
+
+
+def test_relative_move_ignores_event_before_matching_ack():
+    rs232 = FakeLeicaRS232()
+    hardware = LeicaDMIHardware.createLeicaDMIHardware(rs232)
+    rs232.next_reply = '!ZMOVE -263'
+    rs232.queued_replies = ['ZMOVE -263']
+    before = len(rs232.commands)
+    assert hardware.move_z_relative_device_units(-263) == 737
+    assert rs232.commands[before:] == ['ZMOVE -263']
+    assert rs232.read_count == 1
+    assert hardware.isConnected()
+
+
+@pytest.mark.parametrize('reply', ['ZMOVE bad', 'ZMOVE 0', 'ZMOVE -250', 'ZMOVE 250 1', '!ZMOVE'])
 def test_ambiguous_relative_move_is_not_replayed(reply):
     rs232 = FakeLeicaRS232()
     hardware = LeicaDMIHardware.createLeicaDMIHardware(rs232)

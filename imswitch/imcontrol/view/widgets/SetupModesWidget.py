@@ -578,9 +578,14 @@ class SetupModesWidget(Widget):
         shortcutEditor = self._makeShortcutEditor('')
         shortcutEditor.setMaximumWidth(130)
         shortcutEditor.hide()
+        clearShortcutButton = BetterPushButton("Clear", icon=instrumentIcon('clear'))
+        clearShortcutButton.setToolTip('Remove the preset shortcut on Save changes')
+        clearShortcutButton.clicked.connect(lambda: self._clearShortcutEditor(shortcutEditor))
+        clearShortcutButton.hide()
         header.addWidget(shortcutCaption)
         header.addWidget(shortcutLabel)
         header.addWidget(shortcutEditor)
+        header.addWidget(clearShortcutButton)
         updatedLabel = QtWidgets.QLabel("Updated: —")
         updatedLabel.setStyleSheet('color: palette(mid);')
         header.addWidget(updatedLabel)
@@ -745,7 +750,8 @@ class SetupModesWidget(Widget):
             'groupLabel': groupLabel, 'nameLabel': nameLabel,
             'nameEditor': nameEditor, 'editPresetButton': editPresetButton,
             'activeLabel': activeLabel, 'shortcutLabel': shortcutLabel,
-            'shortcutEditor': shortcutEditor, 'updatedLabel': updatedLabel,
+            'shortcutEditor': shortcutEditor, 'clearShortcutButton': clearShortcutButton,
+            'updatedLabel': updatedLabel,
             'descriptionLabel': descriptionLabel, 'descriptionEditor': descriptionEditor,
             'smartRolesLabel': smartRolesLabel, 'smartRolesButton': smartRolesButton,
             'requirementsLabel': requirementsLabel,
@@ -1086,6 +1092,7 @@ class SetupModesWidget(Widget):
         widgets['nameEditor'].show()
         widgets['shortcutLabel'].hide()
         widgets['shortcutEditor'].show()
+        widgets['clearShortcutButton'].show()
         widgets['descriptionLabel'].hide()
         widgets['descriptionEditor'].show()
         widgets['requirementsLabel'].hide()
@@ -1523,7 +1530,7 @@ class SetupModesWidget(Widget):
                     'loadButton', 'updateModeButton', 'presetMoreButton',
                     'smartRolesButton'):
             widgets[key].show()
-        for key in ('nameEditor', 'shortcutEditor', 'descriptionEditor',
+        for key in ('nameEditor', 'shortcutEditor', 'clearShortcutButton', 'descriptionEditor',
                     'requirementsEditor', 'addSettingsButton',
                     'saveDraftButton', 'discardDraftButton'):
             widgets[key].hide()

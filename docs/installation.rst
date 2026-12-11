@@ -134,7 +134,8 @@ Launch:
 ``--debug`` turns on DEBUG-level logging from every manager, and
 ``--scale 0.8`` draws the whole interface at 80 % (the
 ``IMSWITCH_UI_SCALE`` environment variable does the same; the flag wins).
-``--scale`` is also taken by ``python -m imswitch.improcess`` and
+``--scale`` is also taken by ``imswitch-improcess``, ``imswitch-config-studio``,
+``python -m imswitch.config``, ``python -m imswitch.improcess`` and
 ``python -m imswitch.imcontrol``.
 ``--setup simple_mock_setup.json`` starts with that hardware setup for this run
 only: the setup ImSwitch normally starts with stays as it is. The setup is a
