@@ -392,6 +392,10 @@ class IC4Camera:
         honoured ends up describing frames the camera is not producing.
         """
         pm, pid = self._pm, self._ic4.PropId
+        # While OffsetAutoCenter is on (it is in the Default user set of many
+        # models) the camera owns OffsetX / OffsetY and every write to them
+        # fails with "node was locked", stream stopped or not.
+        self._release_offset_auto_center()
         # Offsets to zero first, so a larger width/height is never rejected for
         # overflowing the sensor while an old offset is still applied. The
         # size constraints are read in that state for the same reason.
@@ -410,6 +414,17 @@ class IC4Camera:
             int(pm.get_value_int(pid.WIDTH)),
             int(pm.get_value_int(pid.HEIGHT)),
         )
+
+    def _release_offset_auto_center(self) -> None:
+        """Switch ``OffsetAutoCenter`` off so the ROI offsets can be written.
+        A model without the property has nothing locking them."""
+        prop_id = getattr(self._ic4.PropId, "OFFSET_AUTO_CENTER", "OffsetAutoCenter")
+        for off in ("Off", False):      # an enumeration on most models
+            try:
+                if self._pm.try_set_value(prop_id, off):
+                    return
+            except Exception as e:
+                logger.debug(f"OffsetAutoCenter={off!r} not taken: {e}")
 
     # -- trigger ----------------------------------------------------------
 
