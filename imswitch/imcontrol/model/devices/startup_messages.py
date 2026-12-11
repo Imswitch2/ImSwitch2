@@ -140,6 +140,7 @@ class StartupMessages:
     def __init__(self):
         self._sources = {}       # source -> tuple of messages, in insertion order
         self._listeners = []
+        self._dismissed = set()  # (level, title, text) the user dismissed
 
     # -- producers -----------------------------------------------------------
 
@@ -153,6 +154,9 @@ class StartupMessages:
             self._sources[source] = new
         else:
             self._sources.pop(source, None)
+        # A dismissed message that went away is forgotten: when the same
+        # problem comes back (a device fails again) it is shown again.
+        self._dismissed &= {_shown(m) for ms in self._sources.values() for m in ms}
         self._changed()
         return True
 
@@ -169,10 +173,27 @@ class StartupMessages:
             self._changed()
         return message
 
+    def dismiss(self, rows=None) -> int:
+        """Hide messages the user has read: ``rows`` as :meth:`rows` gives
+        them (only level, title and text count), or everything shown when
+        None. The devices keep their state; a dismissed message returns when
+        its problem went away and came back. Returns how many were hidden."""
+        shown = {_shown(m) for m in self.messages()}
+        wanted = shown if rows is None else {tuple(row[:3]) for row in rows} & shown
+        if not wanted:
+            return 0
+        self._dismissed |= wanted
+        self._changed()
+        return len(wanted)
+
+    def dismissedCount(self) -> int:
+        return len(self._dismissed)
+
     # -- readers -------------------------------------------------------------
 
     def messages(self) -> Tuple[StartupMessage, ...]:
-        everything = _unique(m for messages in self._sources.values() for m in messages)
+        everything = _unique(m for messages in self._sources.values() for m in messages
+                             if _shown(m) not in self._dismissed)
         return tuple(sorted(everything, key=lambda m: LEVELS.index(m.level)))
 
     def count(self, level: str) -> int:
@@ -190,6 +211,11 @@ class StartupMessages:
                 listener(self)
             except Exception:
                 pass
+
+
+def _shown(message) -> tuple:
+    """What the user sees of a message (a row without its detail)."""
+    return (message.level, message.title, message.text)
 
 
 def _unique(messages) -> tuple:
