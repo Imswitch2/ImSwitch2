@@ -705,10 +705,23 @@ always run, before anything moves, whatever **Pre-check** says:
   **Max ΔZ** (default 30 µm) and never steps more than **Max step**
   (default 5 µm) in one move -- the panel shows the calibration's date, RMS and
   slopes and the predicted maximum excursion before **Start**;
-* every tile lies inside the calibrated XY area (no extrapolation), and the
-  run's span fits inside the calibrated span;
+* every tile lies inside the calibrated XY area, and the run's span fits
+  inside the calibrated span -- or you confirmed otherwise for this run (see
+  below);
 * a Z positioner that needs referencing is referenced, and every target is
   inside its output (DAC / NI-DAQ voltage) range.
+
+**Tiles outside the calibrated area.**  When the run would leave the area the
+calibration was recorded over, the panel says so under the calibration and
+**Start** asks: the message names what is outside and the Z the run would
+command, and **No** is the default.  **Yes** starts this one run with the
+plane extrapolated beyond the measured points; nothing was measured there, so
+the correction may be wrong, and ``tilt_validation.json`` records
+``outside_calibrated_area_confirmed``.  The answer is not remembered: the next
+Start asks again.  All other limits above still apply to the extrapolated
+plan and are not open to confirmation.  Only the panel's Start asks; a run
+started by a timelapse or a workflow is still refused, because nobody is
+there to answer.
 
 A calibration is only selectable when its fit passes the quality gate: at
 least four points, RMS ≤ 1 µm and worst residual ≤ 3 µm.  Recording rejects

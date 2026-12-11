@@ -1,6 +1,6 @@
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Optional, Tuple
 import json
@@ -40,7 +40,8 @@ from imswitch.imcontrol.model.workflows.tilt_preferences import (
 )
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.workflows.stage_tilt_compensation import (
-    TiltCompensationRecorder, TiltSafetyLimits, load_tilt_plane, plan_compensation,
+    TiltAreaError, TiltCompensationRecorder, TiltSafetyLimits, load_tilt_plane,
+    plan_compensation,
     require_reference_signal, return_path, validate_z_target,
 )
 from imswitch.imcontrol.model.workflows.tile_dataset import (
@@ -72,6 +73,10 @@ _FRAME_POLL_S = 0.005
 _OVERVIEW_EMIT_INTERVAL_S = 0.2  # throttle live overview repaints
 _CHUNK_CONSUMER_KEY = 'tiling'
 _SCAN_TIMEOUT_S = 300.0  # generous: one tile is a whole scan
+
+
+class _TiltStartDeclined(Exception):
+    """The user answered No to starting outside the calibrated tilt area."""
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,9 @@ class TilingRunSettings:
     tilt_sample_ny: Optional[int] = None
     tilt_plane: object = None
     precheck_tilt: bool = False
+    #: The user confirmed, for this run, extrapolating the tilt plane beyond
+    #: the area it was recorded over. Never set without that confirmation.
+    tilt_allow_outside_area: bool = False
     #: Free-running: pause the focus lock for each XY move and relock per tile.
     pause_focus_lock: bool = False
 
@@ -692,13 +700,25 @@ class TilingController(ImConWidgetController):
             return
         try:
             plane = self._validateSelectedTiltPlane(path)
-            plan = plan_compensation(
-                plane, moves=tile_moves(widget.getNTilesX(), widget.getNTilesY(),
-                                        widget.getPattern()),
-                step_um=widget.getTileStepUm(), limits=self._tiltLimits())
+            moves = list(tile_moves(widget.getNTilesX(), widget.getNTilesY(),
+                                    widget.getPattern()))
+            outside = ''
+            try:
+                plan = plan_compensation(
+                    plane, moves=moves, step_um=widget.getTileStepUm(),
+                    limits=self._tiltLimits())
+            except TiltAreaError as error:
+                # Not a refusal: Start asks before extrapolating the plane.
+                outside = str(error).replace('; refusing to extrapolate', '')
+                plan = plan_compensation(
+                    plane, moves=moves, step_um=widget.getTileStepUm(),
+                    limits=self._tiltLimits(), allow_outside_area=True)
             note = self._tiltNeedsConfirmation(plane)
             setter(f'{plane.summary()}\nPredicted: {plan.describe()}'
-                   + (f'\nNeeds confirmation: {"; ".join(note)}' if note else ''), True)
+                   + (f'\n{outside}. Start will ask before extrapolating.'
+                      if outside else '')
+                   + (f'\nNeeds confirmation: {"; ".join(note)}' if note else ''),
+                   not outside)
         except Exception as error:
             setter(f'Apply refused: {error}', False)
 
@@ -993,7 +1013,7 @@ class TilingController(ImConWidgetController):
             self._logger.warning(refusal)
             return
         try:
-            settings = self.snapshotRunSettings()
+            settings = self._confirmTiltOutsideArea(self.snapshotRunSettings())
             if (not settings.build_overview and not settings.save_tiles
                     and not settings.tilt_calibration_only):
                 raise RuntimeError(
@@ -1036,6 +1056,13 @@ class TilingController(ImConWidgetController):
             self._commChannel._tilingActive = True
             self._registerStopParticipant()
             self._scanThread.start()
+        except _TiltStartDeclined:
+            # Nothing was started and nothing went wrong: no error, no dialog.
+            with self._getActivityLock():
+                self._scanning = False
+                self._scanThread = None
+            self._logger.info('Tiling: not started; the run would leave the '
+                              'calibrated tilt area and this was declined')
         except Exception as e:
             self._endStopParticipant()
             self._commChannel._tilingActive = False
@@ -1053,6 +1080,51 @@ class TilingController(ImConWidgetController):
                 self._showTiltCompensationError(str(e))
             elif 'Nothing would be kept' in str(e):
                 QtWidgets.QMessageBox.warning(self._widget, 'Tiling not started', str(e))
+
+    def _confirmTiltOutsideArea(self, settings: TilingRunSettings) -> TilingRunSettings:
+        """Ask before a run that leaves the calibrated tilt area (GUI thread).
+
+        Only this interactive Start asks. Yes returns settings that allow the
+        plane to be extrapolated for this one run; No raises
+        ``_TiltStartDeclined``. Every other limit is checked here on the
+        extrapolated plan, so a run that would exceed one is refused as
+        before, and again by the worker before anything moves.
+        """
+        plane = settings.tilt_plane
+        if plane is None:
+            return settings
+        tilingInfo = self._setupInfo.tiling
+        stage = self._master.positionersManager[tilingInfo.xyPositioner]
+        axes = tuple(self._setupInfo.positioners[tilingInfo.xyPositioner].axes[:2])
+        self._syncPositionerFromHardware(stage)
+        origin_xy = (float(stage.position[axes[0]]), float(stage.position[axes[1]]))
+        moves = list(tile_moves(settings.n_tiles_x, settings.n_tiles_y, settings.pattern))
+        limits = self._tiltLimits()
+        try:
+            plan_compensation(plane, moves=moves, step_um=settings.step_um,
+                              limits=limits, origin_xy=origin_xy)
+            return settings
+        except TiltAreaError as error:
+            reason = str(error).replace('; refusing to extrapolate', '')
+        plan = plan_compensation(plane, moves=moves, step_um=settings.step_um,
+                                 limits=limits, origin_xy=origin_xy,
+                                 allow_outside_area=True)
+        answer = QtWidgets.QMessageBox.warning(
+            self._widget, 'Tiles outside the calibrated tilt area',
+            f'{reason}.\n\n'
+            'Outside that area the plane is extrapolated: nothing was measured '
+            'there, so the Z correction may be wrong.\n\n'
+            f'Predicted for this run: {plan.describe()} on '
+            f'{plane.focus_positioner!r} (within the Max ΔZ and Max step limits).'
+            '\n\nStart anyway?',
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+            QtWidgets.QMessageBox.No)
+        if answer != QtWidgets.QMessageBox.Yes:
+            raise _TiltStartDeclined()
+        self._logger.warning(
+            'Tiling: starting outside the calibrated tilt area after confirmation '
+            '(%s); %s', reason, plan.describe())
+        return replace(settings, tilt_allow_outside_area=True)
 
     def snapshotRunSettings(self) -> TilingRunSettings:
         """Take one GUI-thread snapshot, including tilt and preview choices.
@@ -1178,6 +1250,8 @@ class TilingController(ImConWidgetController):
                 tilt_plane=settings.tilt_plane,
                 precheck_tilt=settings.precheck_tilt,
             )
+            if settings.tilt_allow_outside_area:
+                kwargs['tilt_allow_outside_area'] = True
         if settings.pause_focus_lock:
             kwargs['pause_focus_lock'] = True
         kwargs.update(overrides)
@@ -1752,6 +1826,7 @@ class TilingController(ImConWidgetController):
         tilt_bidirectional: bool = False,
         tilt_plane=None,
         precheck_tilt: bool = False,
+        tilt_allow_outside_area: bool = False,
         mode: str = MODE_FREE_RUNNING,
         scan_source_key=None,
         detector_name=None,
@@ -1948,13 +2023,14 @@ class TilingController(ImConWidgetController):
                 originZ = float(focusZPositioner.get_abs('Z'))
                 lastCompensatedZ = originZ
                 # Mandatory, whatever Pre-check says: slope, total excursion,
-                # step per move, XY bounds (no extrapolation), the actuator's
-                # reference and output range for every target -- all before
-                # anything moves.
+                # step per move, XY bounds (no extrapolation unless the user
+                # confirmed it for this run), the actuator's reference and
+                # output range for every target -- all before anything moves.
                 tiltLimits = self._tiltLimits()
                 tiltPlan = plan_compensation(
                     tilt_plane, moves=tile_moves(n_tiles_x, n_tiles_y, pattern),
-                    step_um=step_um, limits=tiltLimits, origin_xy=origin_xy)
+                    step_um=step_um, limits=tiltLimits, origin_xy=origin_xy,
+                    allow_outside_area=tilt_allow_outside_area)
                 validate_z_target(focusZPositioner, originZ, strict_limits=True)
                 for planned in tiltPlan.deltas_um:
                     validate_z_target(focusZPositioner, originZ + planned, strict_limits=True)
@@ -1978,6 +2054,9 @@ class TilingController(ImConWidgetController):
                     origin_z_um=originZ, origin_signal_px=reference_signal,
                     n_tiles=n_tiles,
                 )
+                if tilt_allow_outside_area:
+                    compensationRecorder.metadata[
+                        'outside_calibrated_area_confirmed'] = True
 
             focusPauser = self._focusPauser(pause_focus_lock, mode)
             lostRelocker = None if pause_focus_lock else self._lostLockRelocker(mode)

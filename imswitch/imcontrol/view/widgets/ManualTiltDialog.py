@@ -25,8 +25,8 @@ class ManualTiltDialog(QtWidgets.QDialog):
         intro = QtWidgets.QLabel(
             'Move to a place on the sample, focus by hand, then click '
             '<b>Add current position</b>. Record about five places that enclose '
-            'the area you will tile (its corners and its centre): tiling does '
-            'not extrapolate beyond them. Nothing moves from this dialog.')
+            'the area you will tile (its corners and its centre): outside them '
+            'tiling asks before extrapolating. Nothing moves from this dialog.')
         intro.setWordWrap(True)
         layout.addWidget(intro)
 

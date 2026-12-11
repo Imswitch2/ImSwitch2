@@ -112,8 +112,8 @@ Use this when Focus Lock is not available or does not hold on the sample.
    position**. The dialog reads the tiling XY positioner's position and the Z
    actuator's `get_abs('Z')` (µm). Record about **five** places that
    **enclose the area you will tile**, for example its four corners and its
-   centre: Apply refuses a tile outside the recorded XY range instead of
-   extrapolating. A second point within 0.5 µm of an existing one is refused.
+   centre: for a tile outside the recorded XY range, Start asks for
+   confirmation before extrapolating the plane. A second point within 0.5 µm of an existing one is refused.
 4. The table shows each point and its distance from the fitted plane; the
    picture shows the points and the plane in 3-D and the residuals from
    above. With three non-collinear points there is a plane to look at; **Save
