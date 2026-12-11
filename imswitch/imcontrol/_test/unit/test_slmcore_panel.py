@@ -140,3 +140,49 @@ def test_legacy_slm_configuration_reports_migration():
 
     with pytest.raises(ValueError, match=r"tools/migrate_slmcore\.py"):
         SLMsController._read_slm_configuration("left", SimpleNamespace(definition={}))
+
+
+@pytest.mark.parametrize('end', ['frame', 'timeout', 'cancel', 'error'])
+def test_usb_slm_measurement_holds_maintenance_guard(qapp, end):
+    from qtpy import QtCore
+    from imswitch.imcontrol.controller.controllers.SLMsController import _SlmMeasurementProvider
+    from imswitch.imcontrol.model.devices.acquisition_gate import (
+        AcquisitionBlockedError, MaintenanceBlockedError, get_acquisition_gate,
+    )
+
+    class Source(QtCore.QObject):
+        sigUpdateImage = QtCore.Signal(object, object, object, object, bool)
+
+    source = Source()
+    gate = get_acquisition_gate()
+    result = Mock()
+    error = Mock()
+    measurement = Mock(side_effect=ValueError('bad frame') if end == 'error' else None)
+    provider = _SlmMeasurementProvider(master=SimpleNamespace(), comm_channel=source,
+                                       measurement_factory=measurement, guard_maintenance=True)
+    def acquire():
+        return provider.acquire('sec', 'CAM', metadata=None, on_result=result, on_error=error)
+
+    with gate.maintenance('USB reconnect'):
+        with pytest.raises(AcquisitionBlockedError):
+            acquire()
+    request = acquire()
+    try:
+        with pytest.raises(MaintenanceBlockedError, match='SLM measurement'):
+            with gate.maintenance('USB reconnect'):
+                pass
+        if end == 'cancel':
+            request.cancel()
+        elif end == 'timeout':
+            request._request._on_timeout()
+            error.assert_called_once()
+        else:
+            source.sigUpdateImage.emit('CAM', object(), None, None, True)
+            if end == 'frame':
+                result.assert_called_once()
+            else:
+                error.assert_called_once()
+        with gate.maintenance('USB reconnect'):
+            pass
+    finally:
+        request.cancel()

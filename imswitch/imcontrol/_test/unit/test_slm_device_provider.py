@@ -126,3 +126,14 @@ def test_dvi_needs_no_connection_but_mock_skips_upload(provider_factory, mock):
 def test_dvi_missing_display_is_not_uploadable(provider_factory):
     manager = SimpleNamespace(requires_device_connection=False, mockermode=False, _windowShown=False)
     assert not provider_factory(manager).can_upload_frame()
+
+
+def test_usb_provider_suppresses_upload_availability_during_recovery(provider_factory):
+    manager = UsbManager()
+    manager.hardware_present = True
+    provider = provider_factory(manager)
+    assert provider.connect()[0]
+    manager.connection_transition_active = True
+    assert not provider.can_upload_frame()
+    manager.connection_transition_active = False
+    assert provider.can_upload_frame()

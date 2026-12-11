@@ -28,6 +28,7 @@ from ..basecontrollers import (
 from imswitch.imcommon.model import APIExport, dirtools,initLogger, signaltools
 from imswitch.imcontrol.model import configfiletools,getWidgetStatePersistence
 from imswitch.imcontrol.model.panels import PanelDependencyError
+from imswitch.imcontrol.model.devices.acquisition_gate import get_acquisition_gate
 
 
 OBSERVATION_ITEM = "slm/observation_plane"
@@ -65,6 +66,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         self._slm_display_names: dict[str,str] = {}
         self._slm_infos: dict[str,Any] = {}
         self._slm_qt_sessions: dict[str,SLMQtSession] = {}
+        self._slm_device_subscriptions = {}
         self._interaction_settings = DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS
 
         self._measurement_factory = create_image_measurement
@@ -827,7 +829,9 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             self._slm_qt_sessions[slm_key] = qt_session
             self._slm_qt_group.add_session(qt_session,key=slm_key)
             self._install_session_signals(slm_key,qt_session)
+            self._install_device_status_sync(slm_key,slm_manager,qt_session)
         except Exception:
+            self._remove_device_status_sync(slm_key)
             self._slm_qt_group.remove_session(slm_key)
             self._widget.remove_slm(slm_key)
             self._slm_display_names.pop(slm_key,None)
@@ -874,6 +878,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             self._slm_workspace_coordinator=None
 
         for slm_key,qt_session in tuple(getattr(self, "_slm_qt_sessions", {}).items()):
+            self._remove_device_status_sync(slm_key)
             try:
                 self._slm_qt_group.remove_session(slm_key)
             except Exception:
@@ -920,6 +925,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             measurement_provider=_SlmMeasurementProvider(
                 master=self._master,comm_channel=self._commChannel,
                 measurement_factory=self._measurement_factory,
+                guard_maintenance=bool(getattr(slm_manager,"requires_device_connection",False)),
             ),
         )
 
@@ -956,6 +962,63 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         qt_session.sigInteractionSettingsChanged.connect(
             self.on_interaction_settings_changed,
         )
+
+    def _install_device_status_sync(self, slm_key, manager, session):
+        """Bridge external USB recovery/faults to the reusable Qt session."""
+        subscribe = getattr(manager, 'addStatusListener', None)
+        set_allowed = getattr(manager, 'setReconnectAllowed', None)
+        if not callable(subscribe) or not callable(set_allowed):
+            return  # DVI and adapters without a runtime lifecycle are unchanged.
+
+        needs_reapply = False
+
+        def refresh():
+            nonlocal needs_reapply
+            if (getattr(self, '_sessions_disposed', False)
+                    or self._slm_qt_sessions.get(slm_key) is not session):
+                return
+            connected = session.host_services.device.can_upload_frame
+            session.panel.set_connection_state(connected)
+            session.calibration_manager.refresh_live_acquisition_all()
+            if connected and manager.currently_displayed is None:
+                # Hardware Status reconnect is connection-only, unlike an
+                # explicit Connect in the SLMCore panel. Never upload here.
+                session.panel.set_status(
+                    'Reconnected; reapply the desired SLM pattern.', warning=True)
+                needs_reapply = True
+            elif needs_reapply:
+                # Clear our own recovery reminder when the first real upload
+                # succeeds; do not mask SLMCore's upload error on a fault.
+                if connected:
+                    session.panel.set_status('SLM pattern uploaded.')
+                elif session.last_upload_error is None:
+                    session.panel.set_status('USB SLM disconnected.')
+                needs_reapply = False
+
+        def status_changed(_name):
+            # Always queue: even a GUI-originated status change may occur in
+            # the middle of SLMCore's connect/upload transaction.
+            self._invokeOnControllerThread(refresh)
+
+        # This public SLMCore availability includes CGH computation, automatic
+        # feedback and embedded calibration workflows. Keep its value cached
+        # on the manager so worker threads never access Qt objects.
+        set_allowed(session.can_change_control_mode)
+        session.sigControlModeAvailabilityChanged.connect(set_allowed)
+        self._slm_device_subscriptions[slm_key] = (manager, status_changed, session, set_allowed)
+        subscribe(status_changed)
+
+    def _remove_device_status_sync(self, slm_key):
+        subscription = getattr(self, '_slm_device_subscriptions', {}).pop(slm_key, None)
+        if subscription is None:
+            return
+        manager, listener, session, set_allowed = subscription
+        manager.removeStatusListener(listener)
+        try:
+            session.sigControlModeAvailabilityChanged.disconnect(set_allowed)
+        except (TypeError, RuntimeError):
+            pass
+        set_allowed(True)
 
     # ------------------------------------------------------------------
     # ImSwitch-owned persistence of canonical SLM startup preferences
@@ -1051,6 +1114,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
             return self._master.slmsManager.execOn(
                 slm_key,lambda manager: (
                     not getattr(manager,"mockermode",False)
+                    and not getattr(manager,"connection_transition_active",False)
                     and (bool(getattr(manager,"connected",False)) if requires_connection
                          else bool(getattr(manager,"_windowShown",True)))
                 ),
@@ -1083,6 +1147,7 @@ class _SlmMeasurementProvider:
         additional_sources: Callable[[],Sequence[str]] | None=None,
         preferred_fallback: Callable[[str,Sequence[str]],str | None] | None=None,
         timeout_ms: int=1000,
+        guard_maintenance: bool=False,
     ) -> None:
         self._master = master
         self._comm_channel = comm_channel
@@ -1090,6 +1155,7 @@ class _SlmMeasurementProvider:
         self._additional_sources = additional_sources
         self._preferred_fallback = preferred_fallback
         self._timeout_ms = int(timeout_ms)
+        self._guard_maintenance = guard_maintenance
 
     def available_sources(self,section_key: str) -> tuple[str,...]:
         del section_key
@@ -1180,11 +1246,26 @@ class _SlmMeasurementProvider:
         if not source:
             raise ValueError("Select a detector before acquisition.")
 
+        # USB SLM measurements must not overlap lifecycle maintenance. The
+        # ticket lives until the one-shot frame, error, timeout or cancellation.
+        gate = get_acquisition_gate() if self._guard_maintenance else None
+        ticket = gate.admit(f"SLM measurement ({section_key})") if gate else None
+
+        def release():
+            if gate is not None:
+                gate.release(ticket)  # idempotent, including cancellation after completion
+
+        def finish(callback, value):
+            try:
+                callback(value)
+            finally:
+                release()
+
         def handle_image(
             detector=None,image=None,is_current_detector=None,timeout=False,
         ):
             if timeout:
-                on_error(TimeoutError(f"No image received from {source}."))
+                finish(on_error, TimeoutError(f"No image received from {source}."))
                 return False
             if image is None or not self._matches(
                 source,detector,bool(is_current_detector),section_key,
@@ -1203,9 +1284,9 @@ class _SlmMeasurementProvider:
                     metadata=metadata,
                 )
             except Exception as error:
-                on_error(error)
+                finish(on_error, error)
                 return True
-            on_result(measurement)
+            finish(on_result, measurement)
             return True
 
         def wrapper_slot(detector,image,_init,_scale,is_current_detector):
@@ -1218,13 +1299,20 @@ class _SlmMeasurementProvider:
         wrapper_slot._timeout_handler = (
             lambda timeout=False:handle_image(timeout=timeout)
         )
-        return signaltools.OneShotConnection(
-            signal=self._comm_channel.sigUpdateImage,
-            slot=wrapper_slot,
-            timeout_ms=self._timeout_ms,
-            notify_timeout=True,
-            wait_for_success=True,
-        )
+        try:
+            request = signaltools.OneShotConnection(
+                signal=self._comm_channel.sigUpdateImage,
+                slot=wrapper_slot,
+                timeout_ms=self._timeout_ms,
+                notify_timeout=True,
+                wait_for_success=True,
+            )
+        except Exception:
+            release()
+            raise
+        if gate is None:
+            return request
+        return _SlmMeasurementHandle(request, release)
 
     def _matches(
         self,
@@ -1256,6 +1344,20 @@ class _SlmMeasurementProvider:
                 return str(item).strip()
         text = str(value).strip()
         return text or None
+
+
+class _SlmMeasurementHandle:
+    """SLMCore's cancellation contract plus acquisition-ticket cleanup."""
+
+    def __init__(self, request, release):
+        self._request = request
+        self._release = release
+
+    def cancel(self):
+        try:
+            self._request.cancel()
+        finally:
+            self._release()
 
 
 __all__ = ["SLMsController","CURRENT_DETECTOR_LABEL"]
