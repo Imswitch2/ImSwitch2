@@ -96,6 +96,41 @@ plus fit statistics and metadata; if the PNG is absent, the metadata remains
 available. **Open calibration folder** opens the selected file's parent folder,
 including calibrations loaded from outside the workspace.
 
+## Calibrate from manually focused points (no Focus Lock)
+
+Use this when Focus Lock is not available or does not hold on the sample.
+
+1. In **Tiling**, **Stage tilt**, click **Manual points…**. The dialog stays
+   open beside the main window, so the stage and focus can be moved from their
+   own panels. Nothing moves from the dialog itself.
+2. Choose the **Z actuator**: the Z positioner you focus with and that tiling
+   will move when the calibration is applied. Every configured Z-capable
+   positioning device is listed; the Focus Lock actuator is preselected. The
+   choice is fixed once a point is recorded (**Clear** frees it), because Z
+   values of two actuators do not share a frame.
+3. Move to a place on the sample, focus by hand, and click **Add current
+   position**. The dialog reads the tiling XY positioner's position and the Z
+   actuator's `get_abs('Z')` (µm). Record about **five** places that
+   **enclose the area you will tile**, for example its four corners and its
+   centre: Apply refuses a tile outside the recorded XY range instead of
+   extrapolating. A second point within 0.5 µm of an existing one is refused.
+4. The table shows each point and its distance from the fitted plane; the
+   picture shows the points and the plane in 3-D and the residuals from
+   above. With three non-collinear points there is a plane to look at; **Save
+   calibration** needs at least **four** points and the same fit quality gate
+   as a recording (RMS ≤ 1 µm, worst residual ≤ 3 µm). The same outlier rule
+   applies and a point it leaves out is marked. **Remove selected** drops a
+   bad point.
+5. **Save calibration** writes `tilt_measurements.csv`, `tilt_fit.json`
+   (`"source": "manual_points"`, with the points) and `tilt_fit.png` to a new
+   folder under `ImSwitchConfig/imcontrol/tilt_calibrations/` and selects the
+   calibration, exactly like a finished recording. Switch **Mode** to
+   **Apply** to use it; all Apply limits below hold unchanged.
+
+No point can be recorded while a tiling run is in progress. The accuracy is
+that of your manual focusing: use a criterion you can repeat (the same
+structure sharp at every point).
+
 ## Apply the calibration
 
 1. Focus at the first tile. Choose **Apply** in the Stage tilt section.
