@@ -29,6 +29,9 @@ from imswitch.imcontrol.model.workflows.tilt_sampling import calibration_visits
 from imswitch.imcontrol.model.workflows.stage_tilt_calibration import (
     StageTiltRecorder, new_tilt_calibration_folder, tilt_calibrations_root,
 )
+from imswitch.imcontrol.model.workflows.manual_tilt_calibration import (
+    ManualTiltPoints, points_and_plane_png,
+)
 from imswitch.imcontrol.model.workflows.tilt_calibration_labels import (
     calibration_display_name, save_calibration_name,
 )
@@ -58,6 +61,7 @@ from imswitch.imcontrol.view.widgets.TilingWidget import (
     MODE_TRIGGERED,
     TiltCalibrationDetailsDialog,
 )
+from imswitch.imcontrol.view.widgets.ManualTiltDialog import ManualTiltDialog
 from ..basecontrollers import ImConWidgetController
 from .._fresh_frame import grab_fresh_frame
 
@@ -630,6 +634,7 @@ class TilingController(ImConWidgetController):
         self._widget.sigOpenTiltCalibrationFolder.connect(self._openTiltCalibrationFolder)
         self._widget.sigSetDefaultTiltCalibration.connect(self._setDefaultTiltCalibration)
         self._widget.sigTiltRecordModeSelected.connect(self._updateTiltRecordActuator)
+        self._widget.sigManualTiltCalibration.connect(self._openManualTiltCalibration)
         self.sigTiltCompensationError.connect(self._showTiltCompensationError)
         self.sigTiltCalibrationCreated.connect(self._onTiltCalibrationCreated)
         self._widget.sigParamsChanged.connect(self._updateTiltPreview)
@@ -837,6 +842,133 @@ class TilingController(ImConWidgetController):
                 self._widget, 'Calibration folder',
                 f'Could not open {folder}'
             )
+
+    # -- Tilt calibration from manually focused points -------------------
+
+    def _manualTiltZActuators(self) -> list:
+        """Z positioners Apply could drive: the ones a manual point may use."""
+        names = []
+        for name, info in self._setupInfo.positioners.items():
+            if 'Z' not in info.axes or not getattr(info, 'forPositioning', True):
+                continue
+            try:
+                positioner = self._master.positionersManager[name]
+            except KeyError:
+                continue
+            if callable(getattr(positioner, 'get_abs', None)) and callable(
+                    getattr(positioner, 'move', None)):
+                names.append(name)
+        return names
+
+    def _openManualTiltCalibration(self) -> None:
+        dialog = self.__dict__.get('_manualTiltDialog')
+        if dialog is not None:
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+            return
+        actuators = self._manualTiltZActuators()
+        if not actuators:
+            QtWidgets.QMessageBox.warning(
+                self._widget, 'Stage tilt from manual points',
+                'This setup has no Z positioner that reports its position and '
+                'can be moved, so there is nothing to record or to compensate with.')
+            return
+        focus = getattr(self._commChannel, '_focusLock', None)
+        self._manualTiltPoints = ManualTiltPoints()
+        dialog = ManualTiltDialog(
+            actuators, getattr(focus, 'positioner', '') if focus is not None else '',
+            self._setupInfo.tiling.xyPositioner, parent=self._widget)
+        dialog.sigAddPoint.connect(self._addManualTiltPoint)
+        dialog.sigRemovePoint.connect(self._removeManualTiltPoint)
+        dialog.sigClearPoints.connect(self._clearManualTiltPoints)
+        dialog.sigSave.connect(self._saveManualTiltCalibration)
+        self._manualTiltDialog = dialog
+        self._refreshManualTiltDialog()
+        dialog.show()
+
+    def _readManualTiltPosition(self, z_actuator: str):
+        """Stage X, Y and the Z actuator's position (µm). Reads only."""
+        if self._scanning:
+            raise RuntimeError('Tiling is running; record points when it has finished.')
+        xy_name = self._setupInfo.tiling.xyPositioner
+        axes = tuple(self._setupInfo.positioners[xy_name].axes[:2])
+        if len(axes) != 2:
+            raise RuntimeError('A tilt calibration needs two XY stage axes')
+        stage = self._master.positionersManager[xy_name]
+        z = self._master.positionersManager[z_actuator]
+        for name, device in ((xy_name, stage), (z_actuator, z)):
+            if getattr(device, 'isAvailable', True) is False:
+                raise RuntimeError(f'Positioner {name!r} is not available')
+        self._syncPositionerFromHardware(stage)
+        position = stage.position
+        return float(position[axes[0]]), float(position[axes[1]]), float(z.get_abs('Z'))
+
+    def _addManualTiltPoint(self) -> None:
+        dialog = self._manualTiltDialog
+        try:
+            self._manualTiltPoints.add(*self._readManualTiltPosition(dialog.getZActuator()))
+        except Exception as error:
+            self._logger.warning('Tiling: manual tilt point not recorded: %s', error)
+            QtWidgets.QMessageBox.warning(dialog, 'Point not recorded', str(error))
+            return
+        self._refreshManualTiltDialog()
+
+    def _removeManualTiltPoint(self, row: int) -> None:
+        try:
+            self._manualTiltPoints.remove(row)
+        except IndexError:
+            return
+        self._refreshManualTiltDialog()
+
+    def _clearManualTiltPoints(self) -> None:
+        self._manualTiltPoints.clear()
+        self._refreshManualTiltDialog()
+
+    def _refreshManualTiltDialog(self) -> None:
+        dialog, points = self._manualTiltDialog, self._manualTiltPoints
+        model = points.fit()
+        problem = points.problem(model)
+        outliers = [n for n in (model or {}).get('outlier_tile_indices', [])]
+        dialog.setPoints(points.points, points.residuals_um(model), outliers)
+        if model is None:
+            status = problem
+        else:
+            status = (
+                f'Plane through {model["n_fit_points"]} of {len(points)} points: slopes '
+                f'X {model["slope_x_um_per_um"] * 1000:+.2f}, '
+                f'Y {model["slope_y_um_per_um"] * 1000:+.2f} µm/mm, '
+                f'RMS {model["rms_residual_um"]:.3g} µm, '
+                f'worst {model["max_abs_residual_um"]:.3g} µm.'
+                + (f' Left out as outlier: point {", ".join(map(str, outliers))}.'
+                   if outliers else '')
+                + (f'\n{problem}' if problem else ''))
+        dialog.setStatus(status, not problem)
+        try:
+            dialog.setPlotPng(points_and_plane_png(points.points, model))
+        except Exception as error:
+            # The picture is a convenience; the numbers above still stand.
+            self._logger.warning('Tiling: manual tilt picture unavailable: %s', error)
+            dialog.setPlotPng(b'')
+
+    def _saveManualTiltCalibration(self) -> None:
+        dialog = self._manualTiltDialog
+        name = dialog.getName()
+        try:
+            path = self._manualTiltPoints.save(
+                new_tilt_calibration_folder(name),
+                focus_positioner=dialog.getZActuator(),
+                xy_positioner=self._setupInfo.tiling.xyPositioner,
+                setup_file_name=self.__dict__.get('_setupNameForTilt', ''))
+            if name:
+                save_calibration_name(path, name)
+        except (OSError, ValueError, TypeError) as error:
+            QtWidgets.QMessageBox.warning(dialog, 'Calibration not saved', str(error))
+            return
+        self._logger.info('Tiling: manual tilt calibration saved to %s', path)
+        self._onTiltCalibrationCreated(str(path))
+        dialog.setSavedMessage(
+            f'Saved and selected for Apply: {path.parent}')
 
     @APIExport(runOnUIThread=True)
     def startTiling(self) -> None:
