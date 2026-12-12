@@ -41,6 +41,7 @@
    "1624b572dc93bb52a7767100d63f5cf74dc4b3a2658c6332d8dcea5dcfeb44ec"
   ],
   "calibrations/sim/sim-647exc-storm-demo.calib.json": [
+   "a1c40b86341f547c475989b351a0d974b03191370f6a84d9aa6e66419e8bd5dc",
    "efa3fdcf2bbd7c231d9c629f26ce19b4babcb7810af90b351033137a7029ab6a"
   ],
   "calibrations/sim/sim-775sted-sted-demo.calib.json": [
@@ -277,7 +278,8 @@
    "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
   ],
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
-   "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298"
+   "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
+   "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"
