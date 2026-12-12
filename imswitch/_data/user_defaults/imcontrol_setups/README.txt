@@ -27,6 +27,8 @@ mock/<modality>/           Hardware-free setups: simulated cameras, stages,
                            simple_monalisa_mock_scan_setup.json,
                            hamamatsu_mock_scan_setup.json
   lightsheet/              example_snouty_smart_modes.json
+  smlm/                    storm_mock_setup.json (STORM: blinking Alexa 647
+                           single molecules on a camera, 647 and 405 nm lasers)
   time_tagger/             galvo_flim_mock_scan_setup.json (a simulated Swabian
                            Time Tagger with a FLIM detector),
                            galvo_two_apd_counting_mock_setup.json,

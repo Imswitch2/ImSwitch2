@@ -541,6 +541,11 @@ Ready-to-use hardware-free setup files, all under
   reconstructs to cells and beads; the sample switches with the profile's
   ON/OFF/readout TTLs, so the RESOLFT mode reconstructs sharper than the
   confocal one. Simulated NI-DAQ axes and lasers.
+* ``storm_mock_setup.json`` — STORM: a mock camera (``AVManager``) in the
+  ``smlm`` modality on the ``tubulin`` cell, blinking Alexa 647 single
+  molecules, a 647 nm readout and a 405 nm activation laser on a simulated
+  NI-DAQ, mock X/Y stages, and the SMLM processors of ImProcess
+  (:ref:`virtual-storm`).
 * ``example_mock.json`` — minimal mock camera (``AVManager``) + mock XY
   stage, general-purpose GUI smoke setup.
 * ``example_no_hardware.json`` — the baseline profile for

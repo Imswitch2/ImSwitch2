@@ -50,10 +50,11 @@ What it simulates
      - ``AVManager`` (``"sim"``)
      - A sinusoidal pattern fixed to the camera stepping through phases and
        angles, one per frame.
-   * - Single-molecule localisation
+   * - Single-molecule localisation (STORM)
      - ``AVManager`` (``"smlm"``)
-     - Single molecules drawn from the specimen that blink, come back with
-       activation light and bleach.
+     - Single molecules drawn from the specimen that blink with Alexa 647's
+       published switching, come back with activation light and bleach
+       (below).
    * - Light sheet
      - ``AVManager`` (``"lightsheet"``)
      - A Gaussian sheet lights only the planes near focus.
@@ -182,7 +183,8 @@ A stain's dye (``"fluorophore"`` in the manifest, or the block's
 absorption at the laser's wavelength, the laser manager's ``wavelength`` or
 the block's ``wavelengthNm`` -- and what share of its emission the detector's
 ``detectionBandNm`` collects. The library has ``DAPI``, ``AF488``, ``EGFP``,
-``rsEGFP2``, ``AF568``, ``ATTO647N`` and ``AF647``; ``generic`` (the presets'
+``rsEGFP2``, ``AF568``, ``ATTO647N``, ``AF647`` and ``AF647-BME`` (Alexa 647
+as it blinks in MEA and in β-mercaptoethanol, below); ``generic`` (the presets'
 default) is excited by every laser and seen by every detector, and so is
 ``TetraSpeck`` (multicolour beads). Spectra are
 modelled: an asymmetric Gaussian absorption, an emission that rises as a
@@ -418,6 +420,13 @@ measurement:
    * - ``sim-488exc-monalisa-demo``
      - 38.4 mW
      - 2.4 kW/cm² over the field, MoNaLISA readout (~10 %)
+   * - ``sim-647exc-storm-demo``
+     - 64 mW
+     - 4 kW/cm² over the field, STORM readout (the demo reference is
+       1 kW/cm² at 25 %)
+   * - ``sim-405act-storm-demo``
+     - 0.5 mW
+     - ~30 W/cm² over the field, STORM activation
 
 The MoNaLISA lasers are calibrated as strong lasers, with the published
 rsEGFP2 MoNaLISA intensities at a fraction of their range. The demo keeps
@@ -499,15 +508,7 @@ at 640/775 nm, the vimentin and the beads, in STED.
   ``V0 + m Re(exp(i(k.r + phi)) E_k)``, ``E_k`` the specimen under the PSF
   times ``exp(-i k.u)``: one cached view per angle, no FFT per frame.
 * **smlm** -- ``smlmMolecules`` (200 000) molecules drawn from the density;
-  they start on (as in dSTORM), the ``excitation`` light switches them off
-  (an on-time ``on_time_s`` at full power, shorter with more light), they
-  return slowly (``dark_time_s``) or faster with the ``activation`` lasers,
-  and bleach after some ``events``. Switching is in time, with on-times
-  inside a frame: a switching event gives the dye's ``photons_per_event``
-  whatever the exposure or power (a shorter exposure spreads it over more
-  frames). Each on molecule is a spot of its mean photons; the camera draws
-  the shot noise. ``AF647``: 20 ms on, 20 s dark, 15 events, 4000 photons
-  (Dempsey et al. 2011), on ``smlmBackground``.
+  see :ref:`virtual-storm`.
 * **lightsheet** -- ``sheetFwhmUm`` (2 µm at the waist; it widens along x
   over its Rayleigh range), ``sheetWavelengthNm``; the detection is focused
   on the sheet.
@@ -519,6 +520,96 @@ the EMCCD excess noise), ``darkCurrent``, ``fullWellElectrons``,
 ``bitDepth`` (16) and ``pixelVariation`` (an sCMOS's per-pixel offset, read
 noise and gain, seeded: the same hot pixels every run; Huang et al.,
 *Nat. Methods* 10, 653 (2013)). ``mockRandomSeed`` seeds it.
+
+.. _virtual-storm:
+
+STORM
+=====
+
+``"modality": "smlm"`` on a mock camera. ``smlmMolecules`` (200 000) single
+molecules are drawn from the specimen's density, and each one switches in
+time: it starts on (as in dSTORM, where the first frames are a widefield
+image), the ``excitation`` light switches it off, it comes back after a dark
+time -- sooner with the ``activation`` lasers -- and at every switching
+event it has one chance in its number of switching cycles to bleach. A
+switching event gives the dye's photons whatever the exposure or the power: a
+shorter exposure spreads them over more frames, more power packs them into a
+shorter on-time. On-times fall inside a frame, so a molecule that comes on
+late in a frame is dim in it. Each on molecule is a spot of its mean photons
+under the detection PSF; the camera draws the shot noise.
+``smlmBackground`` (15) is the background, in photons per pixel in 100 ms at
+the reference intensity; it follows the excitation, so the camera is dark
+with the lasers off.
+
+**Alexa Fluor 647.** The four published inputs per buffer are from Table 1
+of Dempsey et al. (2011). Their single-molecule measurements used 647 nm
+excitation at 0.8 kW/cm² and a frame rate of 33 Hz. The on and dark times
+in the last column are model-derived:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 14 14 14 14 14 14
+
+   * - Dye
+     - Buffer
+     - Photons per switching event
+     - On-off duty cycle
+     - Survival after 400 s
+     - Switching cycles
+     - Derived: on / dark
+   * - ``AF647``
+     - MEA
+     - 3823
+     - 0.0005
+     - 0.83
+     - 14
+     - 77 ms / 153 s
+   * - ``AF647-BME``
+     - βME
+     - 5202
+     - 0.0012
+     - 0.73
+     - 26
+     - 59 ms / 49 s
+
+The photons are detected photons, on their microscope; the camera's
+``quantumEfficiency`` (1) applies on top. The paper tabulates no on-time.
+It follows from the four numbers: a molecule that bleaches with one chance
+in 14 per event and of which 83 % are left after 400 s lives 2150 s on
+average, so a cycle takes 153 s, and 0.0005 of that is 77 ms on. That is
+about 50 000 detected photons per second while on. Neither these times nor
+the activation gain (``activation_gain = 30``) were measured in the paper.
+
+**Power.** An excitation level of 1 is the demo's reference intensity,
+1 kW/cm² at 25 % readout power. The on-time is inversely proportional to
+the level and the dark
+time does not depend on it, so more power makes events shorter and the
+frames sparser, at the same photons per event. A laser's ``efficiency`` in
+the block says how far above the reference its full range reaches:
+``"excitation": {"647 (EXC)": 4.0}`` is a laser of four times the reference.
+
+**The sample.** Any specimen can be the sample. A stain whose dye does not
+blink (the shipped samples are ATTO 647N) is taken as restained with the
+block's ``fluorophore`` -- ``AF647`` by default -- so swapping the sample is
+changing ``"image"``; a manifest can also carry its own blinking dye
+(``"fluorophores": {"MyDye": {"like": "AF647", "blinking": {"onTimeS": 0.03,
+"darkTimeS": 60, "events": 10, "photonsPerEvent": 2500}}}``).
+
+**The demo.** ``python -m imswitch.demo storm`` (``storm_mock_setup.json``):
+a mock camera of 100 nm pixels and 20 ms exposure on the ``tubulin`` cell,
+500 000 molecules of ``AF647``, a 647 nm laser calibrated to 64 mW at the
+sample (4 kW/cm² over a 40 µm field) and a 405 nm laser. The lasers start
+off and the camera is dark. Raise the 647 nm laser: the cell lights up,
+goes dark within a few frames, and blinks -- at 25 % (the demo reference)
+events of 77 ms over four frames, at 100 % of 19 ms in one or two, some 60
+molecules on at a time over the whole cell. Raise the 405 nm laser when the
+frames get sparse. Record a few thousand frames and localise them in
+ImProcess (``smlm-localizer``; the setup loads the SMLM processors): the
+localisations have about 3800 photons and trace the microtubules. The
+camera logs at start-up what it runs on::
+
+    Virtual SMLM on Camera: 500000 molecules of AF647: 3823 photons per
+    switching event, on for 77 ms, duty cycle 0.0005, 14 switching cycles.
 
 Shipped setups and demos
 ========================
@@ -532,6 +623,8 @@ Shipped setups and demos
 * ``python -m imswitch.demo monalisa`` -- the MoNaLISA camera on the
   ``omp25`` mitochondria (rsEGFP2), in planes with a 412 nm axial response
   (``axialFwhmUm``).
+* ``python -m imswitch.demo storm`` -- blinking Alexa 647 on the ``tubulin``
+  cell (:ref:`virtual-storm`).
 * ``python -m imswitch.demo widefield`` -- the ``tubulin`` cell on a camera
   whose field follows the XY stage.
 * The default no-hardware setup: its mock camera sees the ``cells`` its APD
@@ -559,8 +652,10 @@ What is left out
   under the PSF (pySTED thins integer molecules); between two power settings
   the PSF is quantised to 3 % in power.
 * Camera bleaching is per frame and spread evenly over the lit field.
-* SMLM molecules blink once per frame (no sub-frame on-times); SIM patterns
-  are two-beam (2-D SIM), ideal sinusoids.
+* SMLM molecules make at most one transition each way per frame, are all in
+  focus (no z, no astigmatism) and do not drift; the off rate is linear in
+  the power and the dark time independent of it; the activation gain is
+  modelled. SIM patterns are two-beam (2-D SIM), ideal sinusoids.
 * Spectra are modelled curves, not measured ones.
 * RSFP switching rates come from the dye's state model only for calibrated
   lasers, at the intensity of the pattern's maxima (a uniform power over the
