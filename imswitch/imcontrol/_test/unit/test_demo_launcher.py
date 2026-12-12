@@ -10,7 +10,7 @@ from imswitch.imcontrol.model import configfiletools, setupfolder
 
 def test_every_offered_demo_names_a_shipped_setup_that_parses():
     offered = demo.availableDemos()
-    assert {'widefield', 'monalisa', 'sted'} <= {d.name for d in offered}
+    assert {'widefield', 'monalisa', 'sted', 'storm'} <= {d.name for d in offered}
     for d in offered:
         relName, path = demo.shippedSetupOf(d)
         assert relName.replace('\\', '/').startswith('mock/'), relName
@@ -19,7 +19,7 @@ def test_every_offered_demo_names_a_shipped_setup_that_parses():
 
 
 def test_the_point_scanning_and_monalisa_demos_scan_a_virtual_sample():
-    for name in ('sted', 'monalisa'):
+    for name in ('sted', 'monalisa', 'storm'):
         _relName, path = demo.shippedSetupOf(demo.findDemo(name))
         with open(path, encoding='utf-8') as f:
             assert 'mockSample' in f.read(), name

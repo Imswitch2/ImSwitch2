@@ -513,7 +513,8 @@ def test_the_corpus_is_what_the_plan_says():
     # Tagger card. 31: etsted_advanced_mock_setup.json, the etSTED rehearsal
     # (camera + APD on one virtual sample, Advanced scan, EtSTED panel).
     # 32: sted_mock_setup.json, the STED mock of the virtual microscope.
-    assert len(shipped_setups()) == 32
+    # 33: storm_mock_setup.json, the STORM mock (a camera in the SMLM modality).
+    assert len(shipped_setups()) == 33
     # + the four scan engines, + the step-board positioner and laser managers;
     # + main's mock power meter, mock PAX, Thorlabs PM100 and PAX1000.
     assert len(generated_fixtures()) == 72
