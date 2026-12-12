@@ -53,6 +53,11 @@ def test_slmcore_panel_embeds_and_disposes(qapp, tmp_path, monkeypatch):
                                     widget=widget, factory=None, moduleCommChannel=None)
         assert controller.slm_host_bridge.section_addresses()
         assert widget.get_panel("left") is not None
+        # Each pattern row is told apart by its name, not a generic "Active".
+        from qtpy import QtWidgets
+        row_names = {box.text() for box in
+                     widget.get_panel("left").findChildren(QtWidgets.QCheckBox)}
+        assert {"Top Hat", "Vortex", "Lens Phase"} <= row_names
         persistence.register.assert_called_once_with("SLMs", controller)
         manager.upload_pattern.assert_not_called()
     finally:
