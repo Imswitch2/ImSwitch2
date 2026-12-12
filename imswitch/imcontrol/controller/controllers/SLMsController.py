@@ -55,6 +55,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
                 SLMQtSessionFactory, SLMQtSessionGroup, SLMWorkspaceCoordinator,
             )
             from .slm_host_bridge import SLMHostBridge
+            from .slm_pattern_names import install_named_pattern_views
         except ImportError as error:
             raise PanelDependencyError(
                 'SLMCore could not be loaded. Install the supported version:\n'
@@ -69,6 +70,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         self._slm_device_subscriptions = {}
         self._interaction_settings = DEFAULT_RUNTIME_VIEW_INTERACTION_SETTINGS
 
+        install_named_pattern_views()
         self._measurement_factory = create_image_measurement
         self._initialize_storage(SLMWorkspace)
         self._slm_qt_factory = SLMQtSessionFactory(
