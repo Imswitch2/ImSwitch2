@@ -1,0 +1,122 @@
+{
+  "__comment__": "Hardware-free STORM (dSTORM): a widefield camera, a 647 nm readout laser and a 405 nm activation laser, everything simulated, on the shipped 'tubulin' virtual sample (a COS-7-like cell's microtubules) stained with Alexa Fluor 647. The camera's mockSample uses the SMLM modality (virtual_microscope/camera.py): 500 000 single molecules drawn from the sample, blinking with Alexa 647's switching in MEA as Dempsey et al., Nat. Methods 8, 1027 (2011), Table 1, measured it at about 1 kW/cm2: 3823 detected photons per switching event, an on-off duty cycle of 0.0005, 14 switching cycles before a molecule bleaches, 83 % left after 400 s -- which makes an event 77 ms long and a dark period 153 s. Like a real instrument the lasers start off: the camera is dark until the 647 nm laser is raised. Every molecule starts on (a widefield image of the cell), the 647 nm light switches them off within a few frames, and what is left blinks. The laser reaches 4 kW/cm2: at 25 % (the paper's intensity) an event lasts 77 ms, at 100 % 19 ms -- one 20 ms frame -- with the same photons. The 405 nm laser brings dark molecules back sooner (up to 30 times at full power): raise it when the frames get sparse. Record some thousand 20 ms frames and localize them in ImProcess (the smlm-localizer reconstructor). To image another sample, change mockSample.image to another virtual sample (docs/virtual-microscope.rst, 'Your own samples'); mockSample.fluorophore is the dye a sample that does not blink is restained with ('AF647': in MEA; 'AF647-BME': in beta-mercaptoethanol, 5202 photons, duty cycle 0.0012, 26 cycles). The lasers are 0-5 V analog lines with simulated power calibrations (calibrationId: records in ImSwitchConfig/calibrations/sim): 0-64 mW at the sample at 647 nm (4 kW/cm2 over a 40 x 40 um field) and 0-0.5 mW at 405 nm (about 30 W/cm2).",
+  "detectors": {
+    "Camera": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "AVManager",
+      "managerProperties": {
+        "cameraListIndex": "mock",
+        "cameraPixelSizeUm": 0.1,
+        "avcam": {
+          "exposure": 20,
+          "gain": 1
+        },
+        "mockSample": {
+          "image": "tubulin",
+          "modality": "smlm",
+          "fluorophore": "AF647",
+          "stage": {
+            "x": ["Mock X", "X"],
+            "y": ["Mock Y", "Y"]
+          },
+          "excitation": {
+            "647 (EXC)": 4.0
+          },
+          "activation": [
+            "405 (ACT)"
+          ],
+          "smlmMolecules": 500000,
+          "smlmBackground": 100,
+          "detectionBandNm": [660, 740],
+          "readNoiseCounts": 1.6
+        }
+      },
+      "forAcquisition": true,
+      "forFocusLock": false
+    }
+  },
+  "lasers": {
+    "647 (EXC)": {
+      "analogChannel": "Dev1/ao4",
+      "digitalLine": "Dev1/port0/line1",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-647exc-storm-demo"
+      },
+      "wavelength": 647,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    },
+    "405 (ACT)": {
+      "analogChannel": "Dev1/ao5",
+      "digitalLine": "Dev1/port0/line2",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-405act-storm-demo"
+      },
+      "wavelength": 405,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    }
+  },
+  "positioners": {
+    "Mock X": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "MockPositionerManager",
+      "managerProperties": {},
+      "axes": ["X"],
+      "forPositioning": true,
+      "forScanning": false,
+      "resetOnClose": false
+    },
+    "Mock Y": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "MockPositionerManager",
+      "managerProperties": {},
+      "axes": ["Y"],
+      "forPositioning": true,
+      "forScanning": false,
+      "resetOnClose": false
+    }
+  },
+  "rs232devices": {},
+  "slms": {},
+  "nidaq": {
+    "timerCounterChannel": null,
+    "startTrigger": false,
+    "simulation": true
+  },
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "Laser",
+    "Positioner",
+    "ViewerTools",
+    "LineProfile"
+  ],
+  "widgetLayout": {
+    "right": [],
+    "left": [
+      ["Settings"],
+      ["View"],
+      ["Laser"],
+      ["Positioner"],
+      ["ViewerTools", "LineProfile"],
+      ["Recording"]
+    ]
+  },
+  "processing": {
+    "graphPanel": true,
+    "roiManagerPanel": true,
+    "roiStatsPanel": true,
+    "napariStormViewer": true,
+    "smlmRenderPanel": true,
+    "reconstructors": ["smlm-localizer", "view-only"],
+    "processors": ["smlm-drift", "smlm-filter", "smlm-group", "smlm-render", "table-to-localizations", "frc"]
+  }
+}
