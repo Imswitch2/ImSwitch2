@@ -9,6 +9,7 @@ import pytest
 
 from imswitch.imcontrol.model import DetectorInfo
 from imswitch.imcontrol.model.managers.detectors.AVManager import AVManager
+from imswitch.imcontrol.model.virtual_microscope import fluorophores as dyes
 from imswitch.imcontrol.model.virtual_microscope.camera import (
     CameraOptics, FrameState, VirtualCamera,
 )
@@ -162,8 +163,9 @@ def test_sim_frames_carry_the_pattern_and_add_up_to_widefield():
 def test_smlm_molecules_blink_and_bleach():
     camera = _camera({'preset': 'filaments', 'modality': 'smlm', 'fluorophore': 'AF647',
                       'smlmMolecules': 20000, 'excitation': ['640'], 'activation': ['405']})
-    # 10 ms frames: AF647 stays on ~20 ms under full readout light.
-    state = FrameState(stage_um=(0.0, 0.0, 0.0), exposure_s=0.01, excitation=(1.0,),
+    # Frames of half an on-time at the reference readout light.
+    onTime = dyes.get('AF647').blinking.on_time_s
+    state = FrameState(stage_um=(0.0, 0.0, 0.0), exposure_s=0.5 * onTime, excitation=(1.0,),
                        activation=(0.0,))
     camera.expected((100, 100), state)
     on = [int((camera._molecules['state'] == 1).sum())]
@@ -171,7 +173,7 @@ def test_smlm_molecules_blink_and_bleach():
         camera.expected((100, 100), state, advance=True)
         on.append(int((camera._molecules['state'] == 1).sum()))
     # They start on (dSTORM) and the readout drives them off within a few
-    # on-times, to a sparse steady state (duty cycle ~0.001).
+    # on-times, to a sparse steady state (duty cycle 0.0005).
     assert on[0] == 20000 and 0.3 * 20000 < on[2] < 0.5 * 20000
     assert on[-1] < 0.02 * 20000
     bleached = int((camera._molecules['state'] == -1).sum())
@@ -183,6 +185,86 @@ def test_smlm_molecules_blink_and_bleach():
     assert (camera._molecules['state'] == 1).sum() > 3 * on[-1]
     # A bleached molecule never returns.
     assert (camera._molecules['state'] == -1).sum() >= bleached
+
+
+def test_alexa_647_blinks_as_dempsey_2011_measured_it():
+    """Table 1 of Dempsey et al., Nat. Methods 8, 1027 (2011): photons per
+    switching event, duty cycle, survival after 400 s, switching cycles."""
+    for name, thiol in (('AF647', 'MEA'), ('AF647-BME', 'BME'), ('Alexa 647', 'MEA')):
+        photons, duty, survival, cycles = dyes.AF647_DEMPSEY_2011[thiol]
+        blinking = dyes.get(name).blinking
+        assert blinking.photons_per_event == photons and blinking.events == cycles
+        assert blinking.duty_cycle() == pytest.approx(duty)
+        # One chance in `cycles` per cycle: what is left after 400 s.
+        period = blinking.on_time_s + blinking.dark_time_s
+        assert np.exp(-400.0 / (cycles * period)) == pytest.approx(survival)
+    mea = dyes.get('AF647').blinking
+    assert (mea.photons_per_event, mea.events) == (3823.0, 14.0)
+    assert mea.on_time_s == pytest.approx(0.0767, abs=1e-4)
+    assert mea.dark_time_s == pytest.approx(153.3, abs=0.1)
+    # More readout light: shorter events, a lower duty cycle; activation raises it.
+    assert mea.duty_cycle(4.0) == pytest.approx(0.0005 / 4, rel=0.01)
+    assert mea.duty_cycle(1.0, activation=1.0) > 20 * mea.duty_cycle()
+    with pytest.raises(ValueError, match='duty cycle'):
+        dyes.Blinking.from_dempsey(3823, 1.5, 0.83, 14)
+
+
+def test_smlm_frames_have_the_dyes_duty_cycle_and_photons_per_event():
+    """In the frames themselves: the share of molecules on at equilibrium is
+    the duty cycle, and the photons of all frames over the switching events
+    in them are the dye's photons per event -- at the reference readout and
+    at four times it (shorter events, the same photons)."""
+    blinking = dyes.get('AF647').blinking
+    for level in (1.0, 4.0):
+        camera = _camera({'preset': 'filaments', 'modality': 'smlm', 'fluorophore': 'AF647',
+                          'smlmMolecules': 200000, 'smlmBackground': 0,
+                          'excitation': {'647': level}, 'activation': ['405']}, seed=5)
+        state = FrameState(exposure_s=0.02, excitation=(level,), activation=(0.0,))
+        shape = (700, 700)                       # the whole 60 um specimen
+        for _ in range(60):                      # past the first switch-off
+            camera.expected(shape, state, advance=True)
+        states = camera._molecules['state']
+        drawn = []
+        draw = camera._smlm_time_on
+        camera._smlm_time_on = lambda *a, **kw: drawn.append(draw(*a, **kw)) or drawn[-1]
+        onShare, photons, events = [], 0.0, 0
+        for _ in range(400):
+            before = states.copy()
+            photons += float(camera.expected(shape, state, advance=True).sum())
+            # An event begins when a dark molecule is on for part of the
+            # frame, whether or not it is still on at its end.
+            events += int(((before == 0) & (drawn[-1] > 0)).sum())
+            onShare.append(float((states == 1).sum()) / float((states >= 0).sum()))
+        assert np.mean(onShare) == pytest.approx(blinking.duty_cycle(level), rel=0.2)
+        # Events that began before the window pay into it, those that begin
+        # at its end pay out of it: equal on average.
+        assert photons / events == pytest.approx(blinking.photons_per_event, rel=0.25)
+
+
+def test_smlm_restains_a_sample_whose_dye_does_not_blink():
+    """The shipped samples are ATTO 647N: in the SMLM modality the block's
+    ``fluorophore`` is the dye they blink as (Alexa 647 in MEA by default),
+    so any specimen can be the STORM sample."""
+    for block, dye in (({}, 'AF647'), ({'fluorophore': 'AF647-BME'}, 'AF647-BME'),
+                       ({'fluorophore': 'ATTO647N'}, 'AF647')):
+        camera = _camera(dict({'image': 'tubulin', 'modality': 'smlm', 'smlmMolecules': 1000},
+                              **block))
+        assert camera.sample.specimen.channels[0].fluorophore == 'ATTO647N'
+        assert [d.name for d in camera._smlm_dyes(camera.sample.specimen)] == [dye]
+        assert f'1000 molecules of {dye}' in camera.smlm_summary()
+
+
+def test_the_smlm_camera_is_dark_with_its_lasers_off():
+    camera = _camera({'preset': 'filaments', 'modality': 'smlm', 'smlmMolecules': 5000,
+                      'smlmBackground': 100, 'excitation': ['647']})
+    off = FrameState(exposure_s=0.02, excitation=(0.0,))
+    on = FrameState(exposure_s=0.02, excitation=(1.0,))
+    assert camera.expected((64, 64), off, advance=True).max() == 0.0
+    # Nothing switched while it was dark: every molecule is still on.
+    assert (camera._molecules['state'] == 1).all()
+    lit = camera.expected((64, 64), on)
+    assert lit.min() == pytest.approx(20.0)      # 100 per 100 ms, in 20 ms
+    assert lit.max() > 100.0
 
 
 # ── a mock camera in ImSwitch ──────────────────────────────────────────────
