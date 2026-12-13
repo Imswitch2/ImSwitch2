@@ -5476,3 +5476,31 @@ def test_interrupted_shared_hdf5_keeps_completed_and_partial_points(tmp_path):
         assert partial.shape[0] == 2 and np.all(partial[:] == 2)
         assert complete.attrs['recording:completion_outcome'] in ('complete', b'complete')
         assert partial.attrs['recording:completion_outcome'] in ('stopped_early', b'stopped_early')
+
+
+def test_the_recorded_pixel_size_is_that_of_the_binned_frame():
+    # pixelSizeUm is the unbinned pixel; at 2x2 binning the files said half
+    # the true size (Tiling already corrected for this, recordings did not).
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.managers.RecordingManager import framePixelSizeUm
+
+    camera = SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15], binning=2)
+    assert framePixelSizeUm(camera) == [1.0, 0.3, 0.3]
+    assert framePixelSizeUm(SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15], binning=1)) \
+        == [1.0, 0.15, 0.15]
+    assert framePixelSizeUm(SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15])) == [1.0, 0.15, 0.15]
+    scanned = SimpleNamespace(pixelSizeUm=[1.0, 0.05, 0.05], binning=4, isScanDriven=True)
+    assert framePixelSizeUm(scanned) == [1.0, 0.05, 0.05]
+
+    class _Binned:
+        def __getitem__(self, name):
+            detector = _OmeMetaDetector()
+            detector.binning = 2
+            return detector
+
+        def execOnAll(self, func, *, condition=None):
+            return {}
+
+    plain = RecordingManager(_OmeMetaDetectors()).buildOmeMeta('Cam', MODE_TIMELAPSE, 4)
+    binned = RecordingManager(_Binned()).buildOmeMeta('Cam', MODE_TIMELAPSE, 4)
+    assert binned.scale[-2:] == [2 * value for value in plain.scale[-2:]]
