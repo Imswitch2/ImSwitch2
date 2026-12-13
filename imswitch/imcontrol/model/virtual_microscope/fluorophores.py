@@ -30,7 +30,8 @@ doi:10.1038/s42256-024-00903-w; the gym-sted defaults), on the bleaching model
 of Oracz et al., Sci. Rep. 7, 11354 (2017). ``EGFP``'s are pySTED's library
 defaults. The other values are typical literature values (FPbase, the dye
 makers' data sheets) to within some percent; the SMLM blinking of ``AF647``
-follows Dempsey et al., Nat. Methods 8, 1027 (2011).
+(in MEA) and ``AF647-BME`` is Table 1 of Dempsey et al., Nat. Methods 8,
+1027 (2011).
 
 ``generic`` (no spectra) is excited by every laser alike and seen by every
 detector: what the virtual sample always was.
@@ -56,24 +57,77 @@ def cross_section_m2(extinction_per_m_cm: float) -> float:
 
 @dataclass(frozen=True)
 class Blinking:
-    """Single-molecule blinking (SMLM), in time, at full readout power.
+    """Single-molecule blinking (SMLM), in time, at the reference readout
+    intensity (a readout level of 1).
 
     A molecule that is on stays on for ``on_time_s`` on average (shorter in
     proportion to more readout light: it is switched off by the light that
-    reads it) and gives ``photons_per_event`` photons in that time whatever
-    the power -- the dye's photon budget per switching event. One that is
-    off comes back after ``dark_time_s`` on average, ``activation_gain``
-    times sooner at full activation power; it bleaches after ``events``
-    switching events on average. AF647 in a thiol buffer (Dempsey et al.,
-    Nat. Methods 8, 1027 (2011)): about 4000 photons per event, a duty cycle
-    of about 0.001, some 15 events.
+    reads it) and gives ``photons_per_event`` detected photons in that time
+    whatever the power -- the dye's photon budget per switching event. One
+    that is off comes back after ``dark_time_s`` on average,
+    ``activation_gain`` times sooner at full activation power; it bleaches
+    after ``events`` switching events on average.
+
+    Dempsey et al., Nat. Methods 8, 1027 (2011), Table 1, characterise a
+    dye by four numbers measured on single molecules. Their methods used
+    647 nm excitation at 0.8 kW/cm2 and acquired frames at 33 Hz:
+    detected photons per switching event, the equilibrium on-off duty cycle
+    (the share of time a molecule is on, 400-600 s into the movie, without
+    activation light), the survival fraction after 400 s and the number of
+    switching cycles before it bleaches. The paper tabulates no on-time;
+    :meth:`from_dempsey` derives it, and the dark time, from the four.
     """
 
-    on_time_s: float = 0.02
-    dark_time_s: float = 20.0
-    events: float = 15.0
-    photons_per_event: float = 4000.0
+    on_time_s: float = 0.077
+    dark_time_s: float = 153.0
+    events: float = 14.0
+    photons_per_event: float = 3823.0
     activation_gain: float = 30.0
+
+    @classmethod
+    def from_dempsey(cls, photons_per_event: float, duty_cycle: float, survival_400s: float,
+                     cycles: float, activation_gain: float = 30.0) -> 'Blinking':
+        """From a row of Dempsey et al.'s Table 1.
+
+        A molecule that bleaches with one chance in ``cycles`` per event and
+        of which ``survival_400s`` are left after 400 s lives
+        ``-400 / ln(survival)`` s on average, so one cycle (on and dark)
+        takes that over ``cycles``, and the duty cycle is the on-time's
+        share of it. For Alexa 647 in MEA: 2150 s, 153 s a cycle, 77 ms on
+        -- about 50 000 detected photons per second while on. These derived
+        times are applied at the demo's chosen reference intensity; the
+        activation gain is a model parameter, not a Table 1 measurement.
+        """
+        if not (0 < duty_cycle < 1 and 0 < survival_400s < 1 and cycles > 0):
+            raise ValueError('a duty cycle and a survival fraction are between 0 and 1, '
+                             'the switching cycles positive')
+        period = -400.0 / math.log(float(survival_400s)) / float(cycles)
+        on = float(duty_cycle) * period
+        return cls(on_time_s=on, dark_time_s=period - on, events=float(cycles),
+                   photons_per_event=float(photons_per_event),
+                   activation_gain=float(activation_gain))
+
+    def duty_cycle(self, readout: float = 1.0, activation: float = 0.0) -> float:
+        """The share of time an unbleached molecule is on at equilibrium, at
+        a readout level (1: the reference) and an activation level (0-1)."""
+        if readout <= 0:
+            return 1.0
+        on = self.on_time_s / float(readout)
+        dark = self.dark_time_s / (1.0 + self.activation_gain * float(activation))
+        return on / (on + dark)
+
+
+#: Alexa Fluor 647's rows of Table 1 of Dempsey et al. (2011), by thiol:
+#: (detected photons per switching event, equilibrium on-off duty cycle,
+#: survival fraction after 400 s, switching cycles).
+AF647_DEMPSEY_2011 = {
+    'MEA': (3823.0, 0.0005, 0.83, 14.0),
+    'BME': (5202.0, 0.0012, 0.73, 26.0),
+}
+
+
+def _af647_blinking(thiol: str) -> Blinking:
+    return Blinking.from_dempsey(*AF647_DEMPSEY_2011[thiol])
 
 
 #: Planck constant (J s) and speed of light (m/s).
@@ -378,9 +432,13 @@ LIBRARY: Dict[str, Fluorophore] = {f.name: f for f in (
                 sigma_abs_m2=3.2e-21 / math.exp(-0.5 * (11 / 35.0) ** 2),
                 sigma_ste_m2=3.0e-22, sted_reference_nm=750,
                 bleach_k1=2.9e-16, bleach_b=1.66, bleach_per_excitation=1e-6),
+    # The dSTORM dye. Blinking in MEA (the usual dSTORM buffer) and, as
+    # AF647-BME, in beta-mercaptoethanol: brighter events, more of them, at
+    # more than twice the duty cycle (Dempsey et al. 2011, Table 1).
     Fluorophore('AF647', 650, 665, extinction=239000, quantum_yield=0.33, lifetime_ns=1.0,
-                blinking=Blinking(on_time_s=0.02, dark_time_s=20.0, events=15.0,
-                                  photons_per_event=4000.0, activation_gain=30.0)),
+                blinking=_af647_blinking('MEA')),
+    Fluorophore('AF647-BME', 650, 665, extinction=239000, quantum_yield=0.33, lifetime_ns=1.0,
+                blinking=_af647_blinking('BME')),
     # Multicolour beads (TetraSpeck-like: four dyes, 360-660 nm): every laser
     # excites them and every detector sees them -- the fiducials a
     # registration between two detection arms uses.
@@ -413,14 +471,14 @@ def get(name: Optional[str]) -> Fluorophore:
         if found is not None:
             return found
     aliases = {'alexa488': 'AF488', 'alexafluor488': 'AF488', 'alexa568': 'AF568',
-               'alexa647': 'AF647', 'alexafluor647': 'AF647', 'atto647n': 'ATTO647N',
+               'alexa647': 'AF647', 'alexafluor647': 'AF647', 'af647mea': 'AF647', 'atto647n': 'ATTO647N',
                'gfp': 'EGFP'}
     if key in aliases:
         return LIBRARY[aliases[key]]
     raise ValueError(f'no fluorophore {name!r}; known: {", ".join(sorted(LIBRARY))}')
 
 
-__all__ = ['Blinking', 'Fluorophore', 'GENERIC', 'LIBRARY', 'RsfpStates', 'cross_section_m2',
+__all__ = ['AF647_DEMPSEY_2011', 'Blinking', 'Fluorophore', 'GENERIC', 'LIBRARY', 'RsfpStates', 'cross_section_m2',
            'get', 'register']
 
 

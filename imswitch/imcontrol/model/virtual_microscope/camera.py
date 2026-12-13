@@ -24,7 +24,11 @@ camera's noise (:class:`.detection.CameraNoise`).
   ``activation`` lasers) and bleached after some cycles
   (:class:`.fluorophores.Blinking`; Sage et al., Nat. Methods 16, 387
   (2019); Dempsey et al., Nat. Methods 8, 1027 (2011)). Molecules start on,
-  as in dSTORM, and the readout light drives them off.
+  as in dSTORM, and the readout light drives them off. A stain whose dye
+  does not blink is taken as restained with the block's ``fluorophore``
+  (``AF647``, Alexa 647 in MEA, by default), so any specimen can be the
+  sample. An excitation level of 1 is the dye's reference intensity; a
+  laser with an ``efficiency`` above 1 reaches beyond it.
 * ``lightsheet`` -- a Gaussian sheet (``sheetFwhmUm`` thick at its waist,
   widening along x over its Rayleigh range) lights only the planes near
   focus: out-of-focus planes are dimmed by the sheet, not blurred in.
@@ -560,18 +564,43 @@ class VirtualCamera:
             }
         return self._molecules
 
+    def _smlm_dyes(self, specimen: Specimen):
+        """The dye each stain blinks as: its own if that blinks, else the
+        block's ``fluorophore`` (the sample restained for SMLM), else
+        Alexa 647 in MEA."""
+        fallback = dyes.get(self.optics.fluorophore or 'AF647')
+        if fallback.blinking is None:
+            fallback = dyes.get('AF647')
+        stains = [dyes.get(c.fluorophore) if c.fluorophore else fallback
+                  for c in specimen.channels]
+        return [d if d.blinking is not None else fallback for d in stains]
+
+    def smlm_summary(self, readout: float = 1.0, activation: float = 0.0) -> str:
+        """What the SMLM camera runs on, for the log."""
+        specimen = self.sample.specimen
+        mol = self._smlm_molecules(specimen)
+        parts = []
+        for k, dye in enumerate(self._smlm_dyes(specimen)):
+            b = dye.blinking
+            n = int((mol['channel'] == k).sum())
+            parts.append(
+                f'{n} molecules of {dye.name}: {b.photons_per_event:.0f} photons per switching '
+                f'event, on for {1e3 * b.on_time_s / max(readout, 1e-9):.0f} ms, duty cycle '
+                f'{b.duty_cycle(readout, activation):.2g}, {b.events:.0f} switching cycles')
+        return '; '.join(parts)
+
     def _smlm(self, specimen, X, Y, state, scale, advance):
         optics = self.optics
         mol = self._smlm_molecules(specimen)
         rows, cols = X.shape
+        dye_of = self._smlm_dyes(specimen)
+        readout = np.array([self._stain_light(d, state.excitation) for d in dye_of])
+        # The background is what the readout light makes of the sample and
+        # the buffer: none with the lasers off.
         photons = np.full((rows, cols), optics.smlm_background * state.exposure_s
-                          / REFERENCE_EXPOSURE_S)
+                          / REFERENCE_EXPOSURE_S * float(readout.max(initial=0.0)))
         if mol['x'].size == 0:
             return photons
-        dye_of = [dyes.get(c.fluorophore or optics.fluorophore or 'AF647')
-                  for c in specimen.channels]
-        dye_of = [d if d.blinking is not None else dyes.get('AF647') for d in dye_of]
-        readout = np.array([self._stain_light(d, state.excitation) for d in dye_of])
         activation = 0.0 if state.activation is None else sum(state.activation)
         timeOn = self._smlm_time_on(mol, dye_of, readout, activation, state.exposure_s, advance)
         x0, y0 = X[0, 0], Y[0, 0]
@@ -611,23 +640,31 @@ class VirtualCamera:
             rate = np.maximum(offRate[isOn], 1e-12)
             timeOn[isOn] = (1.0 - np.exp(-rate * T)) / rate
             return timeOn
+        # Drawn only for the molecules a draw can change: most are dark, and
+        # few of those return in a frame.
         timeOn = np.zeros(state.size)
-        leave = rng.exponential(1.0, state.size) / np.maximum(offRate, 1e-12)
+        on = np.flatnonzero(isOn)
         # On at the start: on until it leaves or the frame ends.
-        timeOn[isOn] = np.minimum(T, leave[isOn])
-        goes = isOn & (leave < T)
-        # Off at the start: it may come back during the frame, then stay on
+        leave = rng.exponential(1.0, on.size) / np.maximum(offRate[on], 1e-12)
+        timeOn[on] = np.minimum(T, leave)
+        goes = on[leave < T]
+        # Off at the start: it may come back during the frame (at a time
+        # drawn from the exponential cut at the frame's end), then stay on
         # until it leaves (drawn afresh) or the frame ends.
-        back = rng.exponential(1.0, state.size) / np.maximum(backRate, 1e-12)
-        returns = isOff & (back < T)
-        stay = rng.exponential(1.0, state.size) / np.maximum(offRate, 1e-12)
-        timeOn[returns] = np.minimum(T - back[returns], stay[returns])
-        leavesAgain = returns & (back + stay < T)
-        state[returns & ~leavesAgain] = 1
-        left = goes | leavesAgain
-        bleached = left & (rng.random(state.size) < bleachShare)
+        off = np.flatnonzero(isOff)
+        rate = np.maximum(backRate[off], 1e-12)
+        comes = -np.expm1(-rate * T)                     # P(back within the frame)
+        picked = rng.random(off.size) < comes
+        returns = off[picked]
+        back = -np.log1p(-rng.random(returns.size) * comes[picked]) / rate[picked]
+        stay = rng.exponential(1.0, returns.size) / np.maximum(offRate[returns], 1e-12)
+        timeOn[returns] = np.minimum(T - back, stay)
+        leavesAgain = back + stay < T
+        state[returns[~leavesAgain]] = 1
+        left = np.concatenate([goes, returns[leavesAgain]])
+        bleached = rng.random(left.size) < bleachShare[left]
         state[left] = 0
-        state[bleached] = -1
+        state[left[bleached]] = -1
         return timeOn
 
 
