@@ -2,13 +2,21 @@
 Changelog
 *********
 
-v0.4.0 (release candidate 2, 2026-12-07)
-========================================
+v0.4.0 (Unreleased)
+===================
 
-The first release candidate, ``v0.4.0rc1``, was published on 2026-10-29 and was never followed by a final release. Version 0.4.0 holds everything since 0.3.0; in each list below the entries that were already in ``rc1`` come last.
+Version 0.4.0 holds everything since 0.3.0. A release candidate, ``v0.4.0rc1``, was published on 2026-10-29 and is superseded by this release; in each list below the entries that were already in it come last.
 
 **Changes**
 
+- **Choosing the modules in ImSwitch sticks.** A choice of *Hardware Control only* in the module picker was undone at the next start: the file it wrote was identical to a default an earlier version shipped, so the defaults update replaced it with all modules. A chosen ``modules.json`` now carries ``"chosen": true`` and is left alone.
+- **The pixel size written to a recording is that of the binned frame.** With camera binning the OME, NGFF and ``element_size_um`` metadata of recordings and snaps still carried the unbinned pixel size (half the true value at 2x2); tiling already allowed for it. Files recorded with binning before this release need their pixel size multiplied by the binning, which is in the file's attributes. Scan-driven detectors are unchanged.
+- **A recording can be started the moment the previous one ends.** Starting the next recording from ``recordingEnded`` (the idiom of the scripting tutorials) or with a quick second click on REC was refused with *still shutting down* on real cameras, which take up to about 2 s to stop; the start now waits for the previous recording to let go, at most 3 s. Simulated only.
+- **Cobolt 06-01: a laser that does not take its start-up commands is shown as not connected.** When the port opened but the safe-state commands failed, a simulated laser took its place without ``useMockOnFailure``: the row could be operated while the real laser was out of reach. It is now switched off as far as possible and left not connected, as when its port does not open. Simulated only.
+- **Remote server: one long call no longer holds up every other client**, a laser-off included; and starting it on an address other than this computer logs a warning that it has no authentication.
+- **SNOUTY: data that lies entirely below the camera offset is refused.** Such a stack (simulated or offset-corrected data under the default offset of 100) deskewed into a volume of zeros without a word; the run now fails saying so and naming ``camera_offset``.
+- **Start-up: a user folder that cannot be created or written is named in the error**, and on Windows a Documents folder that cannot be found no longer puts ``ImSwitchConfig`` into the folder ImSwitch was started from; the home folder is used.
+- **Piezoconcept Z (PiezoconceptZManager2): a target outside** ``range_um`` **is refused.** Absolute and relative moves beyond 0 to ``range_um`` are not sent, with an error in the log, and the stage stays where it is. The move to the middle of the range at start-up is unchanged and now pinned by a test. Simulated only.
 - **Closing: a laser that lost its connection while ImSwitch ran is switched off too.** One failed serial exchange marks a laser as not connected, and the close then took it for absent and sent it no switch-off, while it could still be emitting; for lasers whose only switch-off is this one (AA AOTF, CoolLED, ESP32 LED, GRBL) nothing else sent it either. Such a laser is now asked to switch emission off first; if that command does not get through, the remaining ones are not tried, so a dead port costs one timeout at close. A laser that never connected is still not asked. Simulated only.
 - **Start-up: the saved power of a laser without an emission switch is not restored.** A laser driven by an analog line alone (NI-DAQ, TriggerScope, StepBoard or pulse generator laser with no digital line) emits as soon as its value is set, so restoring the saved value switched it on at every start. It now stays at its dark start-up value and *Start-up messages* says so; setup modes set its power as before. Lasers with a digital line or their own on/off are unchanged. Simulated only.
 - **Closing: a panel that fails while closing no longer keeps the hardware from being shut down.** Any controller that raised in its close was waited for until the 30 s limit and then no device was finalized (lasers, NI-DAQ, cameras). It is now waited for only if it reports work still running. Simulated only.
