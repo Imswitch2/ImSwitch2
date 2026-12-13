@@ -20,6 +20,9 @@ class TriggerScopeLaserManager(LaserManager):
         self._triggerScopeManager = lowLevelManagers['triggerScopeManager']
         self._minVolt = laserInfo.managerProperties['minVolt']
         self._maxVolt = laserInfo.managerProperties['maxVolt']
+        #: Without a digital line, emission has no switch (analog only).
+        getDigitalLine = getattr(laserInfo, 'getDigitalLine', None)
+        self._hasEmissionSwitch = not callable(getDigitalLine) or getDigitalLine() is not None
         super().__init__(laserInfo, name,
                          isBinary=laserInfo.getAnalogChannel() is None,
                          valueUnits='V', valueDecimals=2)
