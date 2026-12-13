@@ -79,3 +79,26 @@ def test_an_unreadable_modules_file_counts_as_none_and_is_kept_aside(tmp_path, m
 
     path.write_text('{"enabled": ["imcontrol"]}', encoding='utf-8')
     assert tools._readModulesFile().enabled == ['imcontrol']
+
+
+def test_names_that_are_no_module_of_this_imswitch_are_left_out(tmp_path, monkeypatch):
+    # Every enabled id is imported at startup. A modules.json from upstream
+    # ImSwitch (same user folder) names imreconstruct, which ended the start
+    # with ModuleNotFoundError before any window existed.
+    path = tmp_path / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    path.write_text(json.dumps({'enabled': [
+        'imcontrol', 'imreconstruct', 'im-control', 'demo', 'imcontrol', 'imscripting',
+    ]}), encoding='utf-8')
+
+    assert tools._readModulesFile().enabled == ['imcontrol', 'imscripting']
+    assert not (tmp_path / 'modules.json.bad').exists()
+
+
+def test_a_modules_file_that_names_no_module_at_all_counts_as_none(tmp_path, monkeypatch):
+    path = tmp_path / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    path.write_text('{"enabled": ["imreconstruct"]}', encoding='utf-8')
+
+    assert tools._readModulesFile() is None
+    assert (tmp_path / 'modules.json.bad').exists()

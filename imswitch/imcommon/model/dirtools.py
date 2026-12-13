@@ -153,7 +153,7 @@ def syncUserDefaults(sourceRoot, userRoot, history, *, trash=None):
     report = UserDefaultsReport()
 
     shipped = {}
-    for file in glob.glob(os.path.join(sourceRoot, '**'), recursive=True):
+    for file in glob.glob(os.path.join(glob.escape(str(sourceRoot)), '**'), recursive=True):
         filePath = Path(file)
         if filePath.is_file():
             relativePath = filePath.relative_to(sourceRoot).as_posix()

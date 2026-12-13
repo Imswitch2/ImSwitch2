@@ -240,3 +240,15 @@ def test_the_history_file_is_valid_json_with_a_files_map():
     path = Path(imswitch.__file__).parent / '_data' / 'user_defaults_history.json'
     files = json.loads(path.read_text(encoding='utf-8'))['files']
     assert all(isinstance(hashes, list) and hashes for hashes in files.values())
+
+
+def test_an_install_folder_with_brackets_in_its_name_still_gets_its_defaults(tmp_path):
+    # glob read "[lab]" as a character class and found nothing, so a first
+    # start from such a folder had no setups at all.
+    source, user = tmp_path / '[lab]' / 'user_defaults', tmp_path / 'ImSwitchConfig'
+    _write(source / 'imcontrol_setups' / 'mock.json', NEW)
+
+    report = dirtools.syncUserDefaults(source, user, {}, trash=_Trash())
+
+    assert report.copied == ['imcontrol_setups/mock.json']
+    assert (user / 'imcontrol_setups' / 'mock.json').read_bytes() == NEW

@@ -176,6 +176,28 @@ dirtools.initUserFilesIfNeeded()
 _modulesFilePath = os.path.join(dirtools.UserFileDirs.Config, 'modules.json')
 
 
+def _knownModuleIds(enabled):
+    """ ``enabled`` without repeats and without names that are no module of
+    this ImSwitch. Every enabled id is imported at startup, before a window
+    exists, so one unknown name -- a modules.json left by another ImSwitch
+    version in the shared user folder, a typo -- ended the start with a
+    traceback. Raises ValueError when no module is left. """
+    available = getAvailableModules()
+    known, unknown = [], []
+    for moduleId in enabled:
+        if moduleId in known:
+            continue
+        (known if moduleId in available else unknown).append(moduleId)
+    if unknown:
+        initLogger('modules config').warning(
+            f'{_modulesFilePath} enables {", ".join(map(repr, unknown))}, which '
+            f'this ImSwitch does not have; ignored. There are: '
+            f'{", ".join(sorted(available))}')
+    if enabled and not known:
+        raise ValueError('"enabled" names no module of this ImSwitch')
+    return known
+
+
 def _readModulesFile():
     """ The modules modules.json enables, or None when there is no such
     file. It is read at import, before any window or log file exists: a
@@ -190,6 +212,7 @@ def _readModulesFile():
         if not isinstance(enabled, list) or not all(
                 isinstance(moduleId, str) for moduleId in enabled):
             raise ValueError('"enabled" is not a list of module names')
+        data = dict(data, enabled=_knownModuleIds(enabled))
         return _Modules.from_dict(data, infer_missing=True)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         badPath = _modulesFilePath + '.bad'

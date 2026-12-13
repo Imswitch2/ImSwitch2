@@ -44,7 +44,12 @@ class ImSwitchServer(Worker):
         self._uvicorn_loop = None
 
     def run(self):
-        self.createAPI()
+        try:
+            self.createAPI()
+        except Exception:
+            # Without this the thread died here and neither server started.
+            self.__logger.exception("Couldn't build the REST API; the REST "
+                                    "server will miss some or all calls.")
         
         # Start FastAPI/uvicorn server in non-blocking mode on configured host/port
         # Use port+1000 for uvicorn to avoid conflict with Pyro daemon
@@ -117,7 +122,11 @@ class ImSwitchServer(Worker):
         functions = api_dict.keys()
 
         def includeAPI(str, func):
-            @app.get(str)
+            # response_model=None: FastAPI otherwise builds a response model
+            # from the export's return annotation and refuses the ones it
+            # cannot describe (np.ndarray, signal objects), which stopped
+            # the whole server from starting.
+            @app.get(str, response_model=None)
             @wraps(func)
             async def wrapper(*args, **kwargs):
                 return serializeApiResult(func(*args, **kwargs))
