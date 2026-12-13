@@ -51,6 +51,12 @@ class ImSwitchServer(Worker):
             self.__logger.exception("Couldn't build the REST API; the REST "
                                     "server will miss some or all calls.")
         
+        if str(self._host) not in ('127.0.0.1', 'localhost', '::1'):
+            self.__logger.warning(
+                f'The remote server listens on {self._host}, not only on this '
+                f'computer: anyone who can reach it on the network can switch '
+                f'lasers and move stages. It has no authentication.')
+
         # Start FastAPI/uvicorn server in non-blocking mode on configured host/port
         # Use port+1000 for uvicorn to avoid conflict with Pyro daemon
         uvicorn_port = self._port + 1000
@@ -128,7 +134,11 @@ class ImSwitchServer(Worker):
             # the whole server from starting.
             @app.get(str, response_model=None)
             @wraps(func)
-            async def wrapper(*args, **kwargs):
+            def wrapper(*args, **kwargs):
+                # A plain function, which FastAPI runs in its thread pool: as
+                # a coroutine it ran on the server's one event loop, so a
+                # long call (a recording, a move) kept every other client
+                # waiting -- including the one asking to switch a laser off.
                 return serializeApiResult(func(*args, **kwargs))
             return wrapper
 
@@ -145,8 +155,8 @@ class ImSwitchServer(Worker):
             else:
                 module = func.__module__.split('.')[-1]
             includeAPI("/"+module+"/"+f, func)
-            # Pyro calls the function directly: the FastAPI wrapper is a
-            # coroutine function. Pyro only exposes members of the class, under
+            # Pyro calls the function directly, not through the FastAPI
+            # wrapper. Pyro only exposes members of the class, under
             # the API function's own name.
             setattr(type(self), f, includePyro(func))
 

@@ -55,3 +55,23 @@ def test_the_rest_routes_are_built_for_exports_fastapi_cannot_describe(qtbot):
     from imswitch.imcontrol.controller.server.ImSwitchServer import app
     served = {route.path.rsplit('/', 1)[-1] for route in app.routes}
     assert {'snapFrame', 'frameSignals'} <= served
+
+
+def test_a_rest_call_does_not_run_on_the_servers_event_loop(qtbot):
+    # As coroutines the handlers ran one at a time on the single event loop:
+    # a long call kept every other client waiting, a laser-off included.
+    import inspect
+
+    class _Slow:
+        @APIExport()
+        def recordForAWhile(self) -> list:
+            return []
+
+    info = SimpleNamespace(pyroServerInfo=SimpleNamespace(
+        name='ImSwitchServer', host='127.0.0.1', port=54335))
+    ImSwitchServer(generateAPI([_Slow()]), info).createAPI()
+
+    from imswitch.imcontrol.controller.server.ImSwitchServer import app
+    endpoints = [route.endpoint for route in app.routes
+                 if route.path.endswith('/recordForAWhile')]
+    assert endpoints and not any(inspect.iscoroutinefunction(e) for e in endpoints)
