@@ -176,23 +176,34 @@ dirtools.initUserFilesIfNeeded()
 _modulesFilePath = os.path.join(dirtools.UserFileDirs.Config, 'modules.json')
 
 
+def _isModulePackage(moduleId):
+    """ Whether ``imswitch.<moduleId>`` is a package of this ImSwitch. It is
+    looked up, not imported: this runs at import, and importing the modules
+    here would load ImControl in a run that asked for ImProcess alone. """
+    if not moduleId.isidentifier():
+        return False
+    try:
+        spec = importlib.util.find_spec(f'imswitch.{moduleId}')
+    except (ImportError, ValueError):
+        return False
+    return spec is not None and spec.submodule_search_locations is not None
+
+
 def _knownModuleIds(enabled):
-    """ ``enabled`` without repeats and without names that are no module of
+    """ ``enabled`` without repeats and without names that are no package of
     this ImSwitch. Every enabled id is imported at startup, before a window
     exists, so one unknown name -- a modules.json left by another ImSwitch
     version in the shared user folder, a typo -- ended the start with a
     traceback. Raises ValueError when no module is left. """
-    available = getAvailableModules()
     known, unknown = [], []
     for moduleId in enabled:
         if moduleId in known:
             continue
-        (known if moduleId in available else unknown).append(moduleId)
+        (known if _isModulePackage(moduleId) else unknown).append(moduleId)
     if unknown:
         initLogger('modules config').warning(
             f'{_modulesFilePath} enables {", ".join(map(repr, unknown))}, which '
-            f'this ImSwitch does not have; ignored. There are: '
-            f'{", ".join(sorted(available))}')
+            f'this ImSwitch does not have; ignored.')
     if enabled and not known:
         raise ValueError('"enabled" names no module of this ImSwitch')
     return known
