@@ -15,8 +15,7 @@ Every pull request runs the linter and the no-hardware tests in three lanes
 that runs them locally the way CI does.  Tests that need a display
 (``imswitch/imcontrol/_test/ui`` and ``imswitch/test_no_hardware_ui_smoke.py``)
 are not in CI; they run in the manually started ``imswitch-test`` workflow or
-locally.  ``imswitch/improcess/_test/test_snouty.py`` is excluded from CI
-because of a known failure in the SNOUTY CPU deskew.
+locally.
 
 These tests validate configuration parsing, mock and simulated manager
 construction, controller and model contracts, and no-hardware workflow logic.

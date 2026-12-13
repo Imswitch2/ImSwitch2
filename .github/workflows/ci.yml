@@ -60,9 +60,7 @@ jobs:
           - lane: improcess
             python: "3.10"
             paths: imswitch/improcess/_test
-            # TODO: drop this ignore once the SNOUTY CPU deskew all-zero-output
-            # failure is fixed (pre-existing failure on main).
-            extra: "--ignore=imswitch/improcess/_test/test_snouty.py"
+            extra: ""
           - lane: core
             python: "3.10"
             # imcommon (API export/threading contracts, framework wrappers,

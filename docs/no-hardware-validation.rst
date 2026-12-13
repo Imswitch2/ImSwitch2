@@ -19,8 +19,7 @@ CI runs the no-hardware tests on every pull request in three lanes
 * ``unit``: ``imswitch/test_no_hardware_profile.py``,
   ``imswitch/imcommon/_test``, ``imswitch/imcontrol/_test/unit`` and
   ``imswitch/imcontrol/controller/_test``;
-* ``improcess``: ``imswitch/improcess/_test``, without
-  ``imswitch/improcess/_test/test_snouty.py``;
+* ``improcess``: ``imswitch/improcess/_test``;
 * ``core``: ``imswitch/imcommon/_test`` and ``imswitch/imscripting/_test``.
 
 To run all three the way CI does, from the repository root after
@@ -32,8 +31,7 @@ To run all three the way CI does, from the repository root after
    python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout -n auto --timeout=180 \
        imswitch/test_no_hardware_profile.py imswitch/imcontrol/_test/unit \
        imswitch/imcontrol/controller/_test imswitch/improcess/_test \
-       imswitch/imcommon/_test imswitch/imscripting/_test \
-       --ignore=imswitch/improcess/_test/test_snouty.py
+       imswitch/imcommon/_test imswitch/imscripting/_test
 
 ``QT_QPA_PLATFORM=offscreen`` keeps Qt headless, and ``MPLBACKEND=Agg`` keeps
 matplotlib from loading an interactive backend. This is required for CI and

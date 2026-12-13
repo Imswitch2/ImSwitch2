@@ -68,8 +68,7 @@ CI does, after ``pip install -e ".[test]"``:
    python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout -n auto --timeout=180 \
        imswitch/test_no_hardware_profile.py imswitch/imcontrol/_test/unit \
        imswitch/imcontrol/controller/_test imswitch/improcess/_test \
-       imswitch/imcommon/_test imswitch/imscripting/_test \
-       --ignore=imswitch/improcess/_test/test_snouty.py
+       imswitch/imcommon/_test imswitch/imscripting/_test
 
 A new test directory runs in CI only once it is added to one of the lanes.  The UI tests in
 ``imswitch/imcontrol/_test/ui`` need a display and run in the manually started

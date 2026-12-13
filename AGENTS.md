@@ -294,7 +294,7 @@ new directory runs in CI only once a lane lists it):
 | Lane | Paths |
 |---|---|
 | unit | `imswitch/test_no_hardware_profile.py`, `imswitch/imcontrol/_test/unit`, `imswitch/imcontrol/controller/_test` |
-| improcess | `imswitch/improcess/_test` (ignores `test_snouty.py`) |
+| improcess | `imswitch/improcess/_test` |
 | core | `imswitch/imcommon/_test`, `imswitch/imscripting/_test` |
 | plugins | `examples/plugins/*/tests` |
 | not in CI | `imswitch/imcontrol/_test/ui`, `imswitch/test_no_hardware_ui_smoke.py`, `-m glviewer` |
