@@ -1,0 +1,90 @@
+{
+  "schema": "imswitch.calibration",
+  "schemaVersion": 1,
+  "id": "sim-405act-storm-demo",
+  "kind": "laser_power",
+  "device": {
+    "name": "405 (ACT)",
+    "wavelengthNm": 405.0,
+    "managerClass": "NidaqLaserManager",
+    "identifier": "analog Dev1/ao5"
+  },
+  "input": {
+    "quantity": "drive",
+    "unit": "V"
+  },
+  "output": {
+    "quantity": "optical power",
+    "unit": "mW"
+  },
+  "validRange": [
+    0.0,
+    5.0
+  ],
+  "extrapolation": "refuse",
+  "measuredAt": "sample (simulated)",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STORM demo activation: 0.5 mW at full range, about 30 W/cm2 over a 40 x 40 um field; the virtual microscope takes full range to bring dark Alexa 647 back 30 times sooner (modelled, not measured).",
+  "provenance": {
+    "created": "2026-12-12T00:00:00+00:00",
+    "tool": "virtual microscope (simulated calibration)",
+    "referenceInstrument": "",
+    "sourceRun": "",
+    "sourceFile": "",
+    "imswitchVersion": "",
+    "header": {},
+    "comments": []
+  },
+  "data": {
+    "columns": [
+      "drive_V",
+      "power_mW"
+    ],
+    "table": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.5,
+        0.05
+      ],
+      [
+        1.0,
+        0.1
+      ],
+      [
+        1.5,
+        0.15
+      ],
+      [
+        2.0,
+        0.2
+      ],
+      [
+        2.5,
+        0.25
+      ],
+      [
+        3.0,
+        0.3
+      ],
+      [
+        3.5,
+        0.35
+      ],
+      [
+        4.0,
+        0.4
+      ],
+      [
+        4.5,
+        0.45
+      ],
+      [
+        5.0,
+        0.5
+      ]
+    ]
+  },
+  "contentHash": "sha256:af09ef3ab296aa34845f633ae8efc9ccbf0669a4f905e2c55771654d1c17bf8c"
+}
