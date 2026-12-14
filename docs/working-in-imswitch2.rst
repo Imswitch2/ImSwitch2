@@ -17,12 +17,12 @@ side; the shell loads whichever are enabled in ``modules.json`` (see
 .. image:: ./images/imcontrol-window.png
    :alt: The ImSwitch2 window with the module tabs — Hardware Control,
          Image Processing and Scripting — running down the left edge, and
-         the Hardware Control module open on a simulated point-scanning
-         microscope.
+         the Hardware Control module open on a MoNaLISA microscope showing
+         a live image of mitochondria.
    :align: center
 
-ImSwitch2 running a simulated point-scanning microscope (the image is the
-virtual tubulin and vimentin sample).  The tabs down the left edge
+ImSwitch2 running a MoNaLISA microscope (the live image is OMP25, a protein
+of the outer mitochondrial membrane, in a cell).  The tabs down the left edge
 switch between modules — **Hardware Control** (ImControl), **Image
 Processing** (ImProcess) and **Scripting** (ImScripting) — and the module
 that is open fills the rest of the window.  Here that is ImControl.

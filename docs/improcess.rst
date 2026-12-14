@@ -11,14 +11,16 @@ WidefieldSTARSS, SNOUTY lightsheet — can be opened, viewed and
 post-processed with the same shell.
 
 .. image:: ./images/improcess-window.png
-   :alt: The ImProcess module of ImSwitch2 showing a reassembled tiling
-         mosaic
+   :alt: The ImProcess module of ImSwitch2 showing a MoNaLISA reconstruction
+         of OMP25 on the outer mitochondrial membrane, with a line profile
+         fitted by two Gaussians
    :align: center
 
-The ImProcess window after reassembling a tiling run: the active
-reconstructor's parameters (here *Tiling mosaic*), the actions and the
-current data on the left, and the napari viewer with the result and its
-layer controls in the middle.
+The ImProcess window after a MoNaLISA reconstruction of OMP25, a protein of
+the outer mitochondrial membrane: the active reconstructor's parameters (here
+*MoNaLISA*), the loaded data and the raw frames on the left, a line profile
+across the reconstruction with a two-Gaussian fit in the middle, the
+reconstructed image on the right, and the results table below.
 
 .. toctree::
     :hidden:
