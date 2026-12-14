@@ -46,12 +46,12 @@ Where the calibrations are
      - Coordinate transforms of the EtSTED panel: the transform functions
        (``poly3.py``) and the coefficient files a calibration saves. Up to
        0.3.0 this was ``imcontrol_etsted/transform_pipelines/``.
+       ``calibrations/etmonalisa/`` and ``calibrations/etsnouty/`` are the
+       same for those panels (an EtSNOUTY working directory set with
+       ``IMSWITCH_ETSNOUTY_ROOT`` keeps its own ``transform_pipelines``).
    * - ``calibrations/rotation_scan/``
      - Polarization calibrations of the Rotation Scan panel. Up to 0.3.0
        this was ``imcontrol_rotscan/``.
-   * - ``imcontrol_etsnouty/transform_pipelines/``
-     - Coordinate transforms of the EtSNOUTY panel
-       (``imcontrol_etmonalisa/`` likewise).
    * - ``sessions/``
      - Journals of the MoNaLISA calibration locked during an ImProcess
        session, for recovery after a crash.
@@ -59,7 +59,7 @@ Where the calibrations are
 New calibrations of ImControl go under ``calibrations/``, in a subfolder
 named after their kind.
 
-The EtSTED and Rotation Scan folders are taken over the first time the panel
+The event-triggered panels' and the Rotation Scan folders are taken over the first time the panel
 is opened in 0.4.0: files in the old folder are moved to the new one, a file
 that differs from one already there is left where it is with a warning in
 the log, and the old folder is removed once empty. An ImSwitch2 0.3.0
@@ -141,7 +141,7 @@ versions installed side by side share it. A file that moves is a file an
 older version, or a saved path, no longer finds. So only locations that no
 release has shipped were changed freely for 0.4.0 (the tilt calibrations
 and the replay device choices), each with the old location still read. The
-EtSTED and Rotation Scan calibration folders, which no rig was known to rely
-on, were moved with their files. Gathering the remaining entries (the other
-event-triggered panels, the settings files loose in the folder) is planned
-for a later version.
+calibration folders of the event-triggered panels and of Rotation Scan,
+which no rig was known to rely on, were moved with their files. Gathering
+the remaining entries (the settings files loose in the folder, the mixed
+folder names) is planned for a later version.

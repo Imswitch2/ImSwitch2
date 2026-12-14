@@ -1,7 +1,7 @@
 """Calibration folders of panels that used to keep their own folder.
 
 Calibrations live under ``<ImSwitchConfig>/calibrations/<kind>/`` (see
-``docs/user-folder.rst``). Two panels wrote theirs elsewhere up to 0.3.0;
+``docs/user-folder.rst``). Four panels wrote theirs elsewhere up to 0.3.0;
 their folder is taken over the first time the panel asks for it, so a rig
 keeps its calibrations without anyone moving a file by hand.
 """
@@ -83,3 +83,22 @@ def etstedTransformsFolder() -> str:
     (``poly3.py``) and the coefficient files a calibration writes
     (``imcontrol_etsted/transform_pipelines`` up to 0.3.0)."""
     return _folder('etsted', 'imcontrol_etsted', 'transform_pipelines')
+
+
+def etMonalisaTransformsFolder() -> str:
+    """Coordinate transforms of the EtMONALISA panel
+    (``imcontrol_etmonalisa/transform_pipelines`` up to 0.3.0)."""
+    return _folder('etmonalisa', 'imcontrol_etmonalisa', 'transform_pipelines')
+
+
+def etSnoutyTransformsFolder() -> str:
+    """Coordinate transforms of the EtSNOUTY panel
+    (``imcontrol_etsnouty/transform_pipelines`` up to 0.3.0). A working
+    directory chosen with ``IMSWITCH_ETSNOUTY_ROOT`` is somebody's explicit
+    choice and keeps its own ``transform_pipelines``."""
+    from .EtSnoutyPaths import ETSNOUTY_ROOT_ENV, getEtSnoutyPath
+    if os.environ.get(ETSNOUTY_ROOT_ENV):
+        folder = getEtSnoutyPath('transform_pipelines')
+        os.makedirs(folder, exist_ok=True)
+        return folder
+    return _folder('etsnouty', 'imcontrol_etsnouty', 'transform_pipelines')

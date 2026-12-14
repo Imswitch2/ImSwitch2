@@ -82,3 +82,32 @@ def test_nothing_is_overwritten_and_a_duplicate_of_a_shipped_file_is_dropped(tmp
 def test_a_missing_legacy_folder_is_not_an_error(tmp_path):
     assert adoptLegacyFolder(tmp_path / 'never_there', tmp_path / 'new') == []
     assert not (tmp_path / 'new').exists()
+
+
+def test_etmonalisa_and_etsnouty_transforms_are_moved_too(userFolder, monkeypatch):
+    from imswitch.imcontrol.model.calibrationfolders import (
+        etMonalisaTransformsFolder, etSnoutyTransformsFolder,
+    )
+    from imswitch.imcontrol.model.EtSnoutyPaths import ETSNOUTY_ROOT_ENV
+    monkeypatch.delenv(ETSNOUTY_ROOT_ENV, raising=False)
+    for panel in ('imcontrol_etmonalisa', 'imcontrol_etsnouty'):
+        legacy = userFolder / panel / 'transform_pipelines'
+        legacy.mkdir(parents=True)
+        (legacy / 'rig.csv').write_text(panel)
+
+    assert etMonalisaTransformsFolder() == str(userFolder / 'calibrations' / 'etmonalisa')
+    assert etSnoutyTransformsFolder() == str(userFolder / 'calibrations' / 'etsnouty')
+    assert (userFolder / 'calibrations' / 'etmonalisa' / 'rig.csv').read_text() == 'imcontrol_etmonalisa'
+    assert (userFolder / 'calibrations' / 'etsnouty' / 'rig.csv').read_text() == 'imcontrol_etsnouty'
+
+
+def test_an_etsnouty_working_directory_chosen_by_environment_keeps_its_transforms(
+        userFolder, monkeypatch, tmp_path_factory):
+    from imswitch.imcontrol.model.calibrationfolders import etSnoutyTransformsFolder
+    from imswitch.imcontrol.model.EtSnoutyPaths import ETSNOUTY_ROOT_ENV
+    chosen = tmp_path_factory.mktemp('etsnouty')
+    monkeypatch.setenv(ETSNOUTY_ROOT_ENV, str(chosen))
+
+    assert etSnoutyTransformsFolder() == str(chosen / 'transform_pipelines')
+    assert (chosen / 'transform_pipelines').is_dir()
+    assert not (userFolder / 'calibrations' / 'etsnouty').exists()

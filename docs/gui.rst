@@ -2432,7 +2432,8 @@ the stand's fluorescence (widefield) mode, then a scan of the event in its
 confocal-scanning mode.  List ``EtMonalisa`` in ``availableWidgets``.  Like
 EtSTED it needs the ``scan`` section and the ``Scan`` widget, and for
 *Experiment* mode a ``microscopeStand`` (see :doc:`devices/stands`).  Its files
-live in ``imcontrol_etmonalisa`` in the user directory, its logs in
+live in ``imcontrol_etmonalisa`` in the user directory (its coordinate
+transforms in ``calibrations/etmonalisa``), its logs in
 ``recordings/logs_etmonalisa``.
 
 In *Experiment* mode it switches the stand itself: fluorescence mode with the
@@ -2471,7 +2472,8 @@ Multicolor** (``TriggerScopePLSRMulticolor``) or **TriggerScope Scan**
 in ``availableWidgets``.  Without setup-mode switching it selects the
 *Widefield imaging* and *Light sheet imaging* configurations of the **Setup
 Status** widget (``SetupStatus``), which must then be loaded too.  Its files
-live in ``imcontrol_etsnouty`` in the user directory (or in
+live in ``imcontrol_etsnouty`` in the user directory, its coordinate
+transforms in ``calibrations/etsnouty`` (or all of them in
 ``$IMSWITCH_ETSNOUTY_ROOT``), its logs in ``recordings/logs_et``.
 
 At an event it switches to light-sheet imaging, turns the fast laser on and
