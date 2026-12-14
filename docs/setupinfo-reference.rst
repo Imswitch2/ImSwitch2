@@ -1822,6 +1822,8 @@ See the bundled example configurations in
   stages plus a simulated galvo/APD point scanner on the ``Advanced`` panel
   (``Galvo X``/``Galvo Y``, ``Mock point detector`` with a ``mockSample``, ``Mock 488 laser``);
   no physical hardware
+* ``widefield_mock_setup.json`` — complete hardware-free widefield microscope
+  (camera, laser, XY stage, focus drive; Tiling, Autofocus, Timelapse)
 * ``example_mock.json`` — minimal mock camera + positioner
 * ``example_monalisa.json`` — MoNaLISA (parallelized RESOLFT) microscope:
   two Hamamatsu cameras, stage scanning with ``BetaScanDesigner`` on the

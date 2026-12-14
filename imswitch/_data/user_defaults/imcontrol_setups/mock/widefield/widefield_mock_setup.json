@@ -1,0 +1,108 @@
+{
+  "__comment__": "Hardware-free widefield microscope with every panel a camera rig uses: a camera on the shipped 'tubulin' virtual sample (a COS-7-like cell's microtubules, docs/virtual-microscope.rst), a 488 nm laser that lights it, a motorized XY stage and a Z focus drive, everything simulated. Like a real instrument the laser starts off: the camera is dark until the 488 nm laser is switched on and raised in the Laser panel. The Positioner panel moves the field over the cell (X, Y) and through focus (Z). Tiling builds an overview from the XY stage, Autofocus finds focus with the Z drive, Timelapse repeats camera frames or tilings, and Setup Modes stores laser and camera presets. To image another sample, change mockSample.image (docs/virtual-microscope.rst, 'Your own samples').",
+  "detectors": {
+    "Camera": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "AVManager",
+      "managerProperties": {
+        "cameraListIndex": "mock",
+        "cameraPixelSizeUm": 0.03,
+        "avcam": {
+          "exposure": 100,
+          "gain": 1
+        },
+        "mockSample": {
+          "image": "tubulin",
+          "stage": {
+            "x": ["Stage XY", "X"],
+            "y": ["Stage XY", "Y"],
+            "z": ["Focus Z", "Z"]
+          },
+          "excitation": ["640"],
+          "peakCounts": 1500
+        }
+      },
+      "forAcquisition": true,
+      "forFocusLock": false
+    }
+  },
+  "lasers": {
+    "640": {
+      "analogChannel": "Dev1/ao0",
+      "digitalLine": "Dev1/port0/line1",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {},
+      "wavelength": 640,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    }
+  },
+  "positioners": {
+    "Stage XY": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "KinesisStageManager",
+      "managerProperties": {
+        "snr": "MOCK_MLS203",
+        "homeOnInit": false
+      },
+      "axes": ["X", "Y"],
+      "forPositioning": true,
+      "forScanning": false,
+      "resetOnClose": false
+    },
+    "Focus Z": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "MockPositionerManager",
+      "managerProperties": {},
+      "axes": ["Z"],
+      "forPositioning": true,
+      "forScanning": false,
+      "resetOnClose": false
+    }
+  },
+  "rs232devices": {},
+  "slms": {},
+  "nidaq": {
+    "timerCounterChannel": null,
+    "startTrigger": false,
+    "simulation": true
+  },
+  "tiling": {
+    "xyPositioner": "Stage XY",
+    "camera": "Camera",
+    "defaultTileStepUm": 15.0,
+    "defaultTilesX": 3,
+    "defaultTilesY": 3
+  },
+  "autofocus": {
+    "camera": "Camera",
+    "positioner": "Focus Z",
+    "updateFreq": 10,
+    "frameCropx": 0,
+    "frameCropy": 0,
+    "frameCropw": 512,
+    "frameCroph": 512
+  },
+  "timelapse": {
+    "defaultKind": "camera",
+    "defaultTimepoints": 5,
+    "defaultIntervalS": 2.0
+  },
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "Laser",
+    "Positioner",
+    "Autofocus",
+    "Tiling",
+    "Timelapse",
+    "SetupModes",
+    "ViewerTools",
+    "LineProfile"
+  ]
+}
