@@ -250,42 +250,34 @@ class RS232Info:
 
 @dataclass(frozen=True, kw_only=True)
 class SLMsInfo(DeviceInfo):
-    monitorIdx: int
-    """ Index of the monitor in the system list of monitors (indexing starts at
-    0). """
+    definition: Dict[str, Any] = field(default_factory=dict)
+    """ Canonical SLMCore identity, geometry and section layout. """
 
-    width: int
-    """ Width of SLM, in pixels. """
+    startup_preferences: Dict[str, Any] = field(default_factory=dict)
+    """ SLMCore startup/session preferences; stored by ImSwitch. """
 
-    height: int
-    """ Height of SLM, in pixels. """
+    monitorIdx: Optional[int] = None
+    """ Host-specific display index for DVI SLMs. """
 
-    wavelength: int
-    """ Wavelength of the laser line used with the SLM. """
-
-    pixelSize: float
-    """ Pixel size or pixel pitch of the SLM, in millimetres. """
-
-    correctionPatternsDir: str
-    """ Directory of .bmp images provided by Hamamatsu for flatness correction
-    at various wavelengths. A combination will be chosen based on the
-    wavelength. """
-
-    wavelengthTableFile: str
-    """ Name of JSON file with table of wavelength correction values to transform
-    2pi modulation into gray values (given my manufacturer.) File is expected to be
-    in the same direction than `correctionPatternsDir """
-
+    # Retain old JSON keys for explicit migration, not for the new runtime.
+    width: Optional[int] = None
+    """ Legacy SLM width (migration input only). """
+    height: Optional[int] = None
+    """ Legacy SLM height (migration input only). """
+    wavelength: Optional[int] = None
+    """ Legacy illumination wavelength in nm (migration input only). """
+    pixelSize: Optional[float] = None
+    """ Legacy SLM pixel pitch (migration input only). """
+    correctionPatternsDir: Optional[str] = None
+    """ Legacy correction resource directory (migration input only). """
+    wavelengthTableFile: Optional[str] = None
+    """ Legacy wavelength table filename (migration input only). """
     nSections: Optional[int] = None
-    """ Numbers of sections the SLM is divided into (e.g. 2 for double-pass).
-    If none, considered as single section. """
-
-    widgetOptions: Optional[Dict[str,Any]] = None
-    """ Widget options just as which patterns to display """
-
+    """ Legacy section count (migration input only). """
+    widgetOptions: Optional[Dict[str, Any]] = None
+    """ Legacy widget options (migration input only). """
     serial_number: Optional[str] = None
-    """ Unique n° of the SLM head you use. ``null``/omitted if not needed
-    (e.g. simulated SLMs). """
+    """ Legacy serial number (migration input only). """
 
 @dataclass(frozen=True)
 class FocusLockInfo:

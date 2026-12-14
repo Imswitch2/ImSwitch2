@@ -411,12 +411,26 @@ SLMs
 ~~~~
 
 ``HamamatsuSLMdviManager`` / ``HamamatsuSLMusbManager`` expose an explicit
-``mockermode`` manager property. ``HamamatsuSLMusbManager`` whose DLL cannot
-be loaded (or lacks the expected functions) is reported not connected:
-``upload_pattern`` refuses with the SLM's name and the SLM panel's Connect
-retries the DLL and the USB device (it never uploads by itself). With
-``useMockOnFailure: true`` it switches to a reported mock instead. The DVI
-manager mocks only when ``mockermode`` is set.
+``mockermode`` manager property. A USB SLM with a missing DLL, failed USB
+connection or failed real pattern upload is reported not connected. A failed
+real upload raises and retires the connection; subsequent uploads cannot reach
+that handle. With ``useMockOnFailure: true`` the USB manager instead enters a
+reported mock fallback (the default is ``false``). Use **Reconnect** in
+Hardware Status or **Connect** in the SLM panel to retry real hardware;
+explicit mock mode cannot reconnect. Hardware Status recovery does not upload
+an SLM pattern: reapply the desired pattern after reconnecting. The two panels
+share the manager's connection state. Reconnect is blocked during acquisition,
+SLM automatic feedback, active calibration workflows and CGH computation.
+The DVI manager mocks only when ``mockermode`` is set.
+
+``sted_slm_mock_setup.json`` (``python -m imswitch.demo slm``) is the STED
+mock with one DVI SLM in ``mockermode`` and the ``SLMs`` panel: the real
+SLMCore panel, with two sections, on a device that opens no display and
+uploads nothing. Patterns, corrections, saved configurations, Fast Config,
+the Setup Modes bindings and the scripting calls (``getSLMNames``,
+``loadSLMConfig``, ...) can be tried on it. The virtual STED microscope does
+not look at the SLM: its donut comes from the STED model, so the mask does
+not change the image.
 
 Flip mirrors / stands / serial
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
