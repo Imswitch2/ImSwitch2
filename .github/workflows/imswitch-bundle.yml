@@ -65,6 +65,30 @@ jobs:
         with:
           python-version: '3.12'
 
+      # The same check imswitch-pypi.yml makes before it uploads.  Without it
+      # the v0.4.0rc1 release got installers built from a tree that said
+      # 0.4.0: the PyPI upload was refused, the installers were attached, and
+      # an rc1 install never sees the final 0.4.0 as newer.
+      - name: Check the release tag against the package version
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          python - <<'EOF'
+          import os
+          import pathlib
+          import sys
+
+          ns = {}
+          exec(pathlib.Path('imswitch/__init__.py').read_text(encoding='utf-8'), ns)
+          tag, version = os.environ['RELEASE_TAG'], ns['__version__']
+          if tag != f'v{version}':
+              sys.exit(f'release tag {tag!r} does not match the package version {version!r}; '
+                       'bump imswitch.__version__ or retag')
+          print(f'{version} for release {tag}')
+          EOF
+
       # Installing the built wheel rather than the source tree keeps the
       # editable-install import hook out of PyInstaller's module graph, and is
       # the only way the bundle gets correct `imswitch2` distribution metadata

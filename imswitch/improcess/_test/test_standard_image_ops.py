@@ -322,3 +322,14 @@ def test_calculator_dialog_disables_ok_with_reason_for_mismatch(qapp):
 
     assert not dialog.buttons.button(QtWidgets.QDialogButtonBox.Ok).isEnabled()
     assert dialog.statusLabel.text()
+
+
+def test_resizing_does_not_blank_the_last_row_or_column():
+    import numpy as np
+    from imswitch.improcess.processors.scale_type.processor import resize_image
+
+    for shape, factor in (((64, 48), 0.5), ((512, 512), 0.1), ((256, 256), 3)):
+        for interpolation in ("nearest", "bilinear", "cubic"):
+            out = resize_image(np.full(shape, 7.0, dtype=np.float32), factor,
+                               interpolation=interpolation)
+            assert np.allclose(out, 7.0), (shape, factor, interpolation)

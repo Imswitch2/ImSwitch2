@@ -14,6 +14,14 @@ from imswitch.imcommon.model import initLogger
 from .result import DriftCorrectedResult
 
 
+def _shifted_dtype(data: np.ndarray) -> np.dtype:
+    """The dtype a sub-pixel shifted copy of ``data`` is held in: floating
+    point. A Fourier shift rings slightly below zero around bright spots, and
+    written back into an unsigned integer stack those values wrapped to the
+    top of the range (about 65535 for uint16)."""
+    return np.result_type(data.dtype, np.float32)
+
+
 class DriftCorrectProcessor(Processor):
     """
     Drift correction using phase cross-correlation.
@@ -272,7 +280,7 @@ class DriftCorrectProcessor(Processor):
             corrected_data: Drift-corrected data with same shape as input
         """
         n_frames = data.shape[0]
-        corrected_data = np.zeros_like(data)
+        corrected_data = np.zeros_like(data, dtype=_shifted_dtype(data))
         
         for i in range(n_frames):
             frame = data[i]
@@ -298,7 +306,7 @@ class DriftCorrectProcessor(Processor):
             ).real
         
         # Higher-dimensional case: apply shift to each 2D slice
-        result = np.zeros_like(data)
+        result = np.zeros_like(data, dtype=_shifted_dtype(data))
         
         # Iterate over all slices in extra dimensions
         if data.ndim == 3:
@@ -324,7 +332,7 @@ class DriftCorrectProcessor(Processor):
             extra_shape = data.shape[:-2]
             n_extra = np.prod(extra_shape)
             flat_data = data.reshape(n_extra, *data.shape[-2:])
-            flat_result = np.zeros_like(flat_data)
+            flat_result = np.zeros_like(flat_data, dtype=_shifted_dtype(flat_data))
             
             for i in range(n_extra):
                 flat_result[i] = np.fft.ifftn(

@@ -20,7 +20,8 @@ from imswitch.imcontrol.model import (
 from copy import deepcopy
 from imswitch.imcontrol.view import guitools
 from imswitch.imcontrol.model.devices.status import (
-    DeviceNotConnectedError, device_usable, not_connected_reason,
+    DeviceNotConnectedError, DeviceRuntimeMode, _AbsentBackend, device_usable,
+    not_connected_reason,
 )
 from ..setup_mode_bindings import (
     BindingItem, BindingSpec, ReferenceUnavailable, captureBinding,
@@ -53,6 +54,18 @@ def _laserValueRange(manager):
         bounds.append(bound if isNumber and math.isfinite(bound) else None)
     units = getattr(manager, 'valueUnits', '')
     return bounds[0], bounds[1], units if isinstance(units, str) else ''
+
+
+def _neverConnected(manager) -> bool:
+    """Whether ``manager`` has no device behind it at all (declared absent,
+    or it never opened), as opposed to one that was connected and then
+    failed. Only the former can be taken to be dark at shutdown."""
+    if getattr(manager, 'runtimeMode', None) is DeviceRuntimeMode.ABSENT:
+        return True
+    if getattr(manager, '__dict__', {}).get('_absent', False):
+        return True
+    holder = getattr(manager, 'backendHolder', None)
+    return holder is not None and isinstance(holder.backend, _AbsentBackend)
 
 
 def _laserValueRefusal(laserName, manager, value):
@@ -251,20 +264,30 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
         # unless it is one whose switch-off failed or that we marked failed.
         failed = self.__dict__.get('_failedLasers', {})
         for name, manager in self._master.lasersManager:
-            if not device_usable(manager) and name not in failed:
+            usable = device_usable(manager)
+            if not usable and name not in failed and _neverConnected(manager):
                 continue   # absent: dark
             actions = [lambda l: l.setScanModeActive(False),
                        lambda l: l.setValue(0),
                        lambda l: l.setEnabled(False)]
-            if name in failed:
+            # A laser that was connected and then lost its connection (one
+            # serial timeout marks it unusable) may well be emitting, and
+            # this is the only switch-off of a laser whose manager has no
+            # finalize: it is asked too, emission off first. If that first
+            # command does not get through, the rest is not tried (each
+            # would wait for its own timeout on a port that is gone).
+            doubtful = name in failed or not usable
+            if doubtful:
                 actions.reverse()   # the one that matters (emission off) first
-            for action in actions:
+            for index, action in enumerate(actions):
                 try:
                     action(manager)
                 except Exception as exc:
                     self._logger.error(
                         f'Laser {name}: could not be switched off at '
                         f'shutdown: {type(exc).__name__}: {exc}')
+                    if index == 0 and not usable and name not in failed:
+                        break
 
     def _initialiseLaserHardware(self, lName, lManager, valueRangeMin):
         """Ensure the laser/LED is off and at zero power on startup,
@@ -3649,6 +3672,21 @@ class LaserController(LaserCalibrationMixin, ImConWidgetController, StatefulComp
                     # Do not write a new setpoint if darkness could not be
                     # established first.
                     continue
+
+            if (applyMode == ComponentStateApplyMode.STARTUP_RESTORE
+                    and not savedBinary and value is not None
+                    and not getattr(self._master.lasersManager[lName],
+                                    'hasEmissionSwitch', True)):
+                # The value of a laser without an emission switch (an analog
+                # line alone) is its emission: restoring it would switch the
+                # laser on at start-up. It stays at its dark start-up value.
+                numericValue = self._asFloat(value)
+                if numericValue is not None and numericValue > 0:
+                    warnings.append(
+                        f'Laser "{lName}" has no emission switch: its saved '
+                        f'power ({numericValue:g}) was not restored at '
+                        f'start-up, it stays off until you set it.')
+                value = None
 
             if not savedBinary and value is not None:
                 value, notice, refusal = self._resolveSavedLaserPower(lName, laserState)

@@ -229,7 +229,10 @@ def resize_image(
     zoom = [1.0] * data.ndim
     zoom[spatial_axes[0]] = factor
     zoom[spatial_axes[1]] = factor
-    return ndimage.zoom(data, zoom, order=order)
+    # mode='nearest': with the default ('constant') a sample that rounding puts
+    # a hair past the far edge reads 0, which blanked the last row or column
+    # for some sizes (e.g. 64x48 at 0.5).
+    return ndimage.zoom(data, zoom, order=order, mode='nearest')
 
 
 def convert_type(data: np.ndarray, target: str, *, rescale: bool = True) -> np.ndarray:
