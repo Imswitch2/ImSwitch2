@@ -2,8 +2,8 @@
 
 <!-- Absolute URL: this README is also the PyPI project page, where a relative path is a broken image. -->
 <picture>
-  <source srcset="docs/images/imswitch2_logo.png"/>
-  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo.png" alt="ImSwitch²" width="320"/>
+  <source srcset="docs/images/imswitch2_logo_classic.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imswitch2_logo_classic.png" alt="ImSwitch²" width="320"/>
 </picture>
 
 <!-- 80-second tour: temporarily taken out because the film shows the previous interface
@@ -29,11 +29,11 @@
 -->
 
 <picture>
-  <source srcset="docs/images/midnight-microscope.png"/>
-  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/midnight-microscope.png" alt="ImControl with the Midnight Porcelain napari viewer displaying a quantitative phase image" width="960"/>
+  <source srcset="docs/images/imcontrol-window.png"/>
+  <img src="https://raw.githubusercontent.com/Imswitch2/Imswitch2/main/docs/images/imcontrol-window.png" alt="ImControl on a MoNaLISA microscope, with a live image of OMP25 on the outer mitochondrial membrane of a cell" width="960"/>
 </picture>
 
-<sub>ImControl with a simulated microscope and the public-domain cell-in-saline image from scikit-image.</sub>
+<sub>ImControl on a MoNaLISA microscope during live imaging of OMP25, a protein of the outer mitochondrial membrane.</sub>
 
 </div>
 
