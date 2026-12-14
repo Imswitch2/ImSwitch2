@@ -5476,3 +5476,69 @@ def test_interrupted_shared_hdf5_keeps_completed_and_partial_points(tmp_path):
         assert partial.shape[0] == 2 and np.all(partial[:] == 2)
         assert complete.attrs['recording:completion_outcome'] in ('complete', b'complete')
         assert partial.attrs['recording:completion_outcome'] in ('stopped_early', b'stopped_early')
+
+
+def test_the_recorded_pixel_size_is_that_of_the_binned_frame():
+    # pixelSizeUm is the unbinned pixel; at 2x2 binning the files said half
+    # the true size (Tiling already corrected for this, recordings did not).
+    from types import SimpleNamespace
+    from imswitch.imcontrol.model.managers.RecordingManager import framePixelSizeUm
+
+    camera = SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15], binning=2)
+    assert framePixelSizeUm(camera) == [1.0, 0.3, 0.3]
+    assert framePixelSizeUm(SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15], binning=1)) \
+        == [1.0, 0.15, 0.15]
+    assert framePixelSizeUm(SimpleNamespace(pixelSizeUm=[1.0, 0.15, 0.15])) == [1.0, 0.15, 0.15]
+    scanned = SimpleNamespace(pixelSizeUm=[1.0, 0.05, 0.05], binning=4, isScanDriven=True)
+    assert framePixelSizeUm(scanned) == [1.0, 0.05, 0.05]
+
+    class _Binned:
+        def __getitem__(self, name):
+            detector = _OmeMetaDetector()
+            detector.binning = 2
+            return detector
+
+        def execOnAll(self, func, *, condition=None):
+            return {}
+
+    plain = RecordingManager(_OmeMetaDetectors()).buildOmeMeta('Cam', MODE_TIMELAPSE, 4)
+    binned = RecordingManager(_Binned()).buildOmeMeta('Cam', MODE_TIMELAPSE, 4)
+    assert binned.scale[-2:] == [2 * value for value in plain.scale[-2:]]
+
+
+def test_a_recording_started_as_the_previous_one_ends_waits_for_its_worker_to_let_go():
+    # recordingEnded comes before the worker has released the camera and
+    # ended; starting the next recording from that signal was refused with
+    # "still shutting down" on real cameras.
+    from types import SimpleNamespace
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+
+    class _Manager:
+        record = False
+        recordingGeneration = 3
+
+        def __init__(self, busyChecks):
+            self.busyChecks = busyChecks
+            self.started = 0
+
+        def shutdownComplete(self):
+            self.busyChecks -= 1
+            return self.busyChecks < 0
+
+        def startRecording(self, **kwargs):
+            if not self.shutdownComplete():
+                raise RuntimeError('still shutting down')
+            self.started += 1
+            self.recordingGeneration += 1
+            return self.recordingGeneration
+
+    manager = _Manager(busyChecks=5)
+    failures = []
+    controller = SimpleNamespace(
+        _master=SimpleNamespace(recordingManager=manager), recordingArgs={},
+        _handleRecordingFailure=lambda *a, **k: failures.append(a))
+
+    assert RecordingController._startManagerRecording(controller) is True, failures
+    assert manager.started == 1 and failures == []

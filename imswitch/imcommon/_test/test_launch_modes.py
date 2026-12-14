@@ -86,7 +86,8 @@ def test_a_module_choice_is_saved_and_the_restart_drops_modules(modulesFile, mon
     path, _ = modulesFile
     tools.useModulesForThisRun(['improcess'])
     tools.setEnabledModuleIds(['imcontrol', 'improcess'])
-    assert json.loads(path.read_text()) == {'enabled': ['imcontrol', 'improcess']}
+    assert json.loads(path.read_text()) == {'enabled': ['imcontrol', 'improcess'],
+                                            'chosen': True}
     assert tools.getEnabledModuleIds() == ['improcess']     # until this run ends
 
     monkeypatch.setattr(sys, 'argv', ['imswitch', '--debug', '--modules', 'improcess',
