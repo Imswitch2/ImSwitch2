@@ -277,6 +277,9 @@
    "75d49bcb2f52676f35a7f485a6a026f36ba4c6e1d341c0aa0bf8c544c758b1e4",
    "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
   ],
+  "imcontrol_setups/mock/point_scanning/sted_slm_mock_setup.json": [
+   "4fee68c9456c9898617079c0149181374d010799f9684b798b8e3de0953fd01a"
+  ],
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
    "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
    "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0"

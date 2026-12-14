@@ -43,6 +43,11 @@ class SetupModesController(ImConWidgetController):
         # with warnings must remain selectable/updatable without being marked
         # as cleanly applied in the backend.
         self._selectedModeNames = {}
+        self._slmHostBridge = None
+        # No timer or SLM subscription is needed on setups without SLMs.
+        self._slmStateRefreshTimer = None
+        self._slmStructureChanged = False
+        self._slmUploadNeedsVerification = False
         # Compatibility alias for the default/general group.
         self._activeModeName = None
         self._safetySettingsPath = os.path.join(
@@ -95,6 +100,85 @@ class SetupModesController(ImConWidgetController):
         self._widget.sigDeleteMode.connect(self.deleteMode)
         self._widget.sigRevealFolder.connect(self.revealModesFolder)
 
+    def setSlmHostBridge(self, bridge):
+        """Observe SLM changes without taking ownership or reapplying modes."""
+        previous = self._slmHostBridge
+        if previous is bridge:
+            return
+        if previous is not None:
+            try:
+                previous.sigStateChanged.disconnect(self._onSlmStateChanged)
+            except (RuntimeError, TypeError):
+                pass
+        self._slmHostBridge = bridge
+        self._slmUploadNeedsVerification = False
+        if self._slmStateRefreshTimer is not None:
+            self._slmStateRefreshTimer.stop()
+        if bridge is not None:
+            if self._slmStateRefreshTimer is None:
+                self._slmStateRefreshTimer = QtCore.QTimer(self._widget)
+                self._slmStateRefreshTimer.setSingleShot(True)
+                self._slmStateRefreshTimer.timeout.connect(self._refreshForSlmChange)
+            self._slmUploadNeedsVerification = bridge.has_upload_errors()
+            bridge.sigStateChanged.connect(self._onSlmStateChanged)
+            self._slmStructureChanged = True
+            if not self._slmStateRefreshTimer.isActive():
+                self._slmStateRefreshTimer.start(120)
+
+    def _onSlmStateChanged(self, event):
+        if self._setupModeController is None:
+            return
+        kind = getattr(event, 'kind', None)
+        # Frame publication normally does not change controlled settings.
+        # An earlier upload failure is the exception: SLMCore publishes the
+        # next frame *before* attempting the upload, so recheck the result on
+        # the deferred timer, without rebuilding preset descriptions.
+        if kind == 'frame' and not self._slmUploadNeedsVerification:
+            return
+        if kind == 'upload_failed':
+            self._slmUploadNeedsVerification = True
+        if kind in ('session_added', 'session_removed', 'observation_plane_catalog'):
+            self._slmStructureChanged = True
+        elif kind not in (
+            'section', 'parameters', 'configuration', 'measurement_plane',
+            'control_mode', 'upload_failed', 'parameter_error', 'frame',
+        ):
+            return
+        if not self._slmStructureChanged and not self._selectedModeNames:
+            return
+        # Coalesce a burst without postponing the refresh indefinitely when
+        # section synchronization events continue arriving during computation.
+        if not self._slmStateRefreshTimer.isActive():
+            self._slmStateRefreshTimer.start(120)
+
+    def _refreshForSlmChange(self):
+        if self._setupModeController is None:
+            return
+        if self._slmStructureChanged:
+            self._slmStructureChanged = False
+            self.refreshModes()
+            # Catalog changes also affect the Manager's enum choices. Its
+            # existing update method deliberately preserves an active draft.
+            selected_manager = getattr(self._widget, 'getSetupModeManagerSelectedName', None)
+            if callable(selected_manager):
+                name = selected_manager()
+                if name is not None:
+                    self._refreshModeManager(name)
+            return
+        selected = dict(getattr(self, '_selectedModeNames', {}))
+        if not selected:
+            return
+        statuses = self._selectionStatuses(selected)
+        if self._slmUploadNeedsVerification and self._slmHostBridge is not None:
+            self._slmUploadNeedsVerification = self._slmHostBridge.has_upload_errors()
+        update = getattr(self._widget, 'setModeStatuses', None)
+        if callable(update):
+            update(statuses, selectedNames=selected,
+                   activeNames=self._activeModeMapping())
+        else:
+            # Compatibility with older or nonstandard Setup Modes widgets.
+            self.refreshModes()
+
     def setSetupModeController(self, setupModeController):
         self._setupModeController = setupModeController
         self._widget.setBackendAvailable(True)
@@ -117,6 +201,7 @@ class SetupModesController(ImConWidgetController):
         self._smartModeService = smartModeService
 
     def closeEvent(self):
+        self.setSlmHostBridge(None)
         self._clearShortcuts()
 
     def refreshModes(self, selectedName=None):
