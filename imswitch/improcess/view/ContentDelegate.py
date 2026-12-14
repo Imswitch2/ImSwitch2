@@ -23,6 +23,12 @@ from imswitch.improcess.view.icons import namedIcon
 
 #: Item data role the lists keep their object (result / DataObj) under.
 OBJECT_ROLE = 1
+#: Item data role holding what a folded entry stands for (``"▸ 4 from this
+#: source"``), which the delegate adds to the end of the content line.
+FOLDED_TEXT_ROLE = QtCore.Qt.UserRole + 41
+#: Item data role holding when the entry joined its list (a running number),
+#: so a list regrouped for display can go back to the order of arrival.
+ARRIVAL_ROLE = QtCore.Qt.UserRole + 42
 
 _PAD_X = 6
 _PAD_Y = 3
@@ -129,8 +135,12 @@ class ContentDelegate(QtWidgets.QStyledItemDelegate):
         detail_rect = QtCore.QRect(text_left, icon_rect.top(), rect.right() - text_left, icon_side)
         painter.setFont(detail_font)
         painter.setPen(muted)
+        detail = summary.line
+        suffix = index.data(FOLDED_TEXT_ROLE)
+        if suffix and isinstance(suffix, str):
+            detail = f"{detail}  ·  {suffix}" if detail else suffix
         painter.drawText(detail_rect, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter,
-                         detail_metrics.elidedText(summary.line, QtCore.Qt.TextElideMode.ElideRight,
+                         detail_metrics.elidedText(detail, QtCore.Qt.TextElideMode.ElideRight,
                                                    detail_rect.width()))
         painter.restore()
 

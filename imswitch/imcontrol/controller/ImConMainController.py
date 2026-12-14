@@ -121,6 +121,10 @@ class ImConMainController(MainController):
         self._startupCollector()
         self._reportSetupFileFixes()
         self.hardwareStatusController.addRefreshListener(self._updateHardwareNotice)
+        dismissSignal = getattr(self.__mainView.hardwareStatusWidget,
+                                'sigStartupDismissRequested', None)
+        if dismissSignal is not None:
+            dismissSignal.connect(self._dismissStartupMessages)
         self._updateHardwareNotice(self.__masterController.deviceSupervisor.getHardwareStatuses())
 
         self.controllers = {}
@@ -507,6 +511,14 @@ class ImConMainController(MainController):
         except Exception:
             self.__logger.debug('Could not record a start-up message', exc_info=True)
 
+    def _dismissStartupMessages(self, rows=None):
+        """Hardware status > Dismiss / Dismiss all: take the messages off
+        every list (a publish follows through the collector's listener)."""
+        try:
+            self._startupCollector().dismiss(rows)
+        except Exception:
+            self.__logger.debug('Could not dismiss start-up messages', exc_info=True)
+
     def _reportSetupFileFixes(self):
         """Setup-file values the loader replaced by their default (logged by
         configfiletools when the file was read)."""
@@ -560,6 +572,8 @@ class ImConMainController(MainController):
         issues = startupIssues(self.__dict__.get('_lastHardwareStatuses', ()))
         text = startupMessagesNoticeText(
             issues, self.__dict__.get('failedPanels', {}), collector.count('warning'))
+        if not messages and collector.dismissedCount():
+            text = ''    # everything was read and dismissed: no notice either
         detail = formatStartupMessages(messages)
         rows = [message.row() for message in messages]
         key = (text, detail, tuple(rows))

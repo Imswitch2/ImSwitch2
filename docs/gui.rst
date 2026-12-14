@@ -488,7 +488,11 @@ view, a snap, a loaded image), so the same messages are also:
   *Dismiss* hides it until the messages change;
 * in **Hardware status**, under *Start-up messages* (above the device tree),
   errors and warnings alike, devices and the rest (panels, settings,
-  calibrations);
+  calibrations). **Dismiss** takes the selected messages off the list and
+  **Dismiss all** every one, also from the welcome background and the
+  notice. Only the message goes: the device tree keeps showing each device's
+  state, and a dismissed message returns if its problem went away and came
+  back;
 * in the log, at the level they always had.
 
 Two message boxes that used to interrupt start-up are gone: *Some settings

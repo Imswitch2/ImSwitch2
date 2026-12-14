@@ -302,3 +302,23 @@ def test_check_button_appears_only_for_devices_that_can_be_probed(qtbot):
     assert not widget.probeButton.isVisible()
     widget.setReconnectBusy(True, "Checking device…")
     assert not widget.probeButton.isEnabled()
+
+
+def test_start_up_messages_can_be_dismissed_selected_or_all(qtbot):
+    widget = HardwareStatusWidget(None)
+    qtbot.addWidget(widget)
+    rows = [("error", "Stage", "not connected", "USB gone"),
+            ("warning", "Not applied", "trigger mode", "")]
+    widget.setStartupMessages(rows)
+    asked = []
+    widget.sigStartupDismissRequested.connect(asked.append)
+
+    assert not widget.dismissButton.isEnabled()
+    widget.startupList.item(1).setSelected(True)
+    assert widget.dismissButton.isEnabled()
+    widget.dismissButton.click()
+    widget.dismissAllButton.click()
+    assert asked == [[rows[1]], None]
+
+    widget.setStartupMessages([rows[0]])
+    assert widget.startupList.count() == 1 and not widget.dismissButton.isEnabled()

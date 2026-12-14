@@ -777,6 +777,9 @@ class ImProcessMainController(MainController):
                     widget,
                     reconstructionController=self.mainViewController.reconstructionController,
                     keyScope=[reconWidget],
+                    sessionController=lambda: getattr(
+                        self.mainViewController, 'processingSessionController', None
+                    ),
                 )
             return
         if processor_id == "metadata":

@@ -322,3 +322,39 @@ def test_the_main_results_table_offers_plotting_without_a_graph_panel():
     assert "show_plot=self.graphWidget is not None" not in source
     handler = inspect.getsource(ImProcessMainView._onTablePlotRequested)
     assert "sigLoadProcessorRequested.emit('graph')" in handler
+
+
+def _areas(widget):
+    return sorted(record["area"] for record in widget.get_records())
+
+
+def test_clear_removes_the_selected_rows_of_a_sorted_table(qtbot):
+    w = ResultsTableWidget(show_clear=True)
+    qtbot.addWidget(w)
+    w.append_records(["area"], [{"area": 10}, {"area": 2}, {"area": 33}, {"area": 4}])
+    w.table.horizontalHeader().sectionClicked.emit(0)            # shown as 2, 4, 10, 33
+    assert [w.table.item(r, 0).text() for r in range(4)] == ["2", "4", "10", "33"]
+    w.table.selectRow(0)
+    w.clearButton.click()
+    assert _areas(w) == [4, 10, 33]
+    assert [w.table.item(r, 0).text() for r in range(3)] == ["4", "10", "33"]
+    w.append_records(["area"], [{"area": 1}])
+    w.table.clearSelection()
+    w.table.selectRow(0)                                           # the appended 1 sorts first
+    assert w.remove_selected_rows() == 1
+    assert _areas(w) == [4, 10, 33]
+
+
+def test_clear_without_a_selection_empties_the_table(qtbot):
+    w = ResultsTableWidget(show_clear=True)
+    qtbot.addWidget(w)
+    w.set_records(["area"], [{"area": 1.0}, {"area": 2.0}])
+    w.clearButton.click()
+    assert w.get_records() == [] and w.get_columns() == []
+    assert w.table.rowCount() == 0
+
+
+def test_the_clear_button_is_left_out_unless_asked_for(qtbot):
+    w = ResultsTableWidget()
+    qtbot.addWidget(w)
+    assert not hasattr(w, "clearButton")

@@ -4,7 +4,15 @@ from imswitch.imcommon.controller import ModuleCommunicationChannel
 
 
 def main():
-    app = prepareApp()
+    """ ``python -m imswitch.imcontrol``: the module alone in a bare window.
+    ``--scale FACTOR`` scales the interface as it does for ``imswitch``. """
+    import argparse
+    parser = argparse.ArgumentParser(prog='python -m imswitch.imcontrol', allow_abbrev=False)
+    parser.add_argument('--scale', type=float, default=None, metavar='FACTOR',
+                        help='Scale the entire UI by this factor (e.g. 0.8 for 80%%). '
+                             'Overrides the IMSWITCH_UI_SCALE environment variable.')
+    args, _unused = parser.parse_known_args()
+    app = prepareApp(scale=args.scale)
     moduleCommChannel = ModuleCommunicationChannel()
     moduleCommChannel.register(imcontrol)
     mainView, mainController = imcontrol.getMainViewAndController(moduleCommChannel)

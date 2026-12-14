@@ -514,7 +514,7 @@ class ImProcessMainView(QtWidgets.QMainWindow):
         # The plot controls are there whether or not the Graph panel was opened
         # at startup (``graphPanel`` is off by default): Plot opens the panel.
         self.resultsTableWidget = ResultsTableWidget(
-            show_filter=True, show_csv=True, show_plot=True
+            show_filter=True, show_csv=True, show_plot=True, show_clear=True
         )
         self.resultsTableWidget.sigPlotRequested.connect(self._onTablePlotRequested)
 

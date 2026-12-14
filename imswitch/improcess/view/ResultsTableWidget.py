@@ -65,6 +65,10 @@ PANEL_MARGINS = (4, 4, 4, 4)
 TOOLBAR_SPACING = 2
 
 
+#: Where a row's first cell keeps the index of its record.
+_RECORD_INDEX_ROLE = QtCore.Qt.UserRole + 1
+
+
 class _SortableItem(QtWidgets.QTableWidgetItem):
     """A cell that sorts by its number when it holds one, else by its text.
 
@@ -117,7 +121,8 @@ class ResultsTableWidget(QtWidgets.QWidget):
     )
 
     def __init__(
-        self, *args, show_filter=True, show_csv=True, show_plot=False, show_copy=True, **kwargs
+        self, *args, show_filter=True, show_csv=True, show_plot=False, show_copy=True, show_clear=False,
+        **kwargs
     ):
         super().__init__(*args, **kwargs)
 
@@ -169,7 +174,16 @@ class ResultsTableWidget(QtWidgets.QWidget):
             self.loadCsvButton.clicked.connect(self._on_load_csv)
             toolbar.addWidget(self.csvButton)
             toolbar.addWidget(self.loadCsvButton)
-        if show_filter or show_copy or show_csv:
+        if show_clear:
+            self.clearButton = iconButton(
+                "clear",
+                "Clear",
+                "Remove the selected rows, or every row when none are selected "
+                "(Delete). Only the table changes; no result or file is touched.",
+            )
+            self.clearButton.clicked.connect(self.clear_selected_or_all)
+            toolbar.addWidget(self.clearButton)
+        if show_filter or show_copy or show_csv or show_clear:
             layout.addLayout(toolbar)
 
         # The plot controls sit above the table: below it they fall out of
@@ -188,6 +202,10 @@ class ResultsTableWidget(QtWidgets.QWidget):
         QtWidgets.QShortcut(
             QtGui.QKeySequence.Copy, self.table, self.copy_to_clipboard
         ).setContext(QtCore.Qt.WidgetShortcut)
+        if show_clear:
+            QtWidgets.QShortcut(
+                QtGui.QKeySequence.Delete, self.table, self.remove_selected_rows
+            ).setContext(QtCore.Qt.WidgetShortcut)
 
     def _make_result_table(self) -> QtWidgets.QTableWidget:
         """Creates a QTableWidget configured exactly like the reference implementation."""
@@ -272,14 +290,16 @@ class ResultsTableWidget(QtWidgets.QWidget):
             return
 
         first_row = self.table.rowCount()
+        first_record = len(self._records)
         self._records.extend(incoming)
         self.table.setRowCount(first_row + len(incoming))
         for offset, record in enumerate(incoming):
             for column_index, column in enumerate(self._columns):
-                self.table.setItem(
-                    first_row + offset, column_index,
-                    QtWidgets.QTableWidgetItem(format_table_value(record.get(column, ""))),
-                )
+                value = record.get(column, "")
+                item = _SortableItem(format_table_value(value), _number_of(value))
+                if column_index == 0:
+                    item.setData(_RECORD_INDEX_ROLE, first_record + offset)
+                self.table.setItem(first_row + offset, column_index, item)
 
         self.table.resizeColumnsToContents()
         if self._sort_column_name is not None:
@@ -299,6 +319,34 @@ class ResultsTableWidget(QtWidgets.QWidget):
         self.table.horizontalHeader().setSortIndicatorShown(False)
         self._repaint_table()
     
+    def remove_selected_rows(self) -> int:
+        """Remove the selected rows from the table; returns how many went.
+
+        A sorted table shows its rows in another order than the records are
+        kept in, so each row carries the index of its record.
+        """
+        rows = {index.row() for index in self.table.selectedIndexes()}
+        gone = set()
+        for row in rows:
+            item = self.table.item(row, 0)
+            index = item.data(_RECORD_INDEX_ROLE) if item is not None else None
+            if isinstance(index, int) and 0 <= index < len(self._records):
+                gone.add(index)
+        if not gone:
+            return 0
+        self._records = [r for i, r in enumerate(self._records) if i not in gone]
+        if not self._records:
+            self.clear_records()
+        else:
+            self._repaint_table()
+            self.apply_filter(self._current_filter)
+        return len(gone)
+
+    def clear_selected_or_all(self) -> None:
+        """The Clear button: the selected rows, or the whole table without a selection."""
+        if not self.remove_selected_rows():
+            self.clear_records()
+
     def apply_filter(self, query: str):
         """Public; hides non-matching rows (case-insensitive substring across all columns)."""
         self._current_filter = query
@@ -385,6 +433,8 @@ class ResultsTableWidget(QtWidgets.QWidget):
             for column_index, column in enumerate(self._columns):
                 value = record.get(column, "")
                 item = _SortableItem(format_table_value(value), _number_of(value))
+                if column_index == 0:
+                    item.setData(_RECORD_INDEX_ROLE, row_index)
                 self.table.setItem(row_index, column_index, item)
         
         self.table.resizeColumnsToContents()
