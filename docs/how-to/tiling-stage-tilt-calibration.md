@@ -41,7 +41,7 @@ does not affect non-tiling stage movements or triggered scanning.
    physical readback for Leica and software-tracked commanded Z for
    NI-DAQ/Serial DAC.
 3. Completed (or interrupted) calibration files are saved under
-   `ImSwitchConfig/imcontrol/tilt_calibrations/calibration_<timestamp>_<name>/`
+   `ImSwitchConfig/calibrations/tilt/calibration_<timestamp>_<name>/`
    when a name is provided (or `calibration_<timestamp>/` otherwise):
    `tilt_measurements.csv`, `tilt_fit.json`, and, if a plane is fitted,
    `tilt_fit.png`. The original snapshot metadata is preserved, including the
@@ -123,7 +123,7 @@ Use this when Focus Lock is not available or does not hold on the sample.
    bad point.
 5. **Save calibration** writes `tilt_measurements.csv`, `tilt_fit.json`
    (`"source": "manual_points"`, with the points) and `tilt_fit.png` to a new
-   folder under `ImSwitchConfig/imcontrol/tilt_calibrations/` and selects the
+   folder under `ImSwitchConfig/calibrations/tilt/` and selects the
    calibration, exactly like a finished recording. Switch **Mode** to
    **Apply** to use it; all Apply limits below hold unchanged.
 

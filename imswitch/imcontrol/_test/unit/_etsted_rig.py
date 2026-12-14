@@ -61,10 +61,12 @@ class EtSTEDRig:
         # What the user-defaults sync puts in the user folder on first start.
         etsted_dir = root / 'imcontrol_etsted'
         shutil.copytree(SHIPPED_ETSTED, etsted_dir)
+        transforms_dir = root / 'calibrations' / 'etsted'
+        shutil.copytree(SHIPPED_ETSTED.parent / 'calibrations' / 'etsted', transforms_dir)
         for name, source in (pipelines or {}).items():
             (etsted_dir / 'analysis_pipelines' / f'{name}.py').write_text(source)
         if coefficients is not None:
-            (etsted_dir / 'transform_pipelines' / 'rig.csv').write_text(
+            (transforms_dir / 'rig.csv').write_text(
                 '\n'.join(repr(float(x)) for x in coefficients) + '\n')
 
         setup = json.loads(Path(setup_path).read_text())

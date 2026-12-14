@@ -1488,7 +1488,7 @@ A calibration maps each polarization angle to a position of every mount.
 Rotator widget and press **Save, next position**.  At present the first
 **Save, next position** fails with a ``TypeError`` in the log, so a new
 calibration cannot be recorded from the widget.  **Calibration file** lists
-the calibrations in the ``imcontrol_rotscan`` folder of the user directory as
+the calibrations in the ``calibrations/rotation_scan`` folder of the user directory as
 they were when ImSwitch2 started; **Load calibration** loads the selected
 one.
 
@@ -2432,7 +2432,8 @@ the stand's fluorescence (widefield) mode, then a scan of the event in its
 confocal-scanning mode.  List ``EtMonalisa`` in ``availableWidgets``.  Like
 EtSTED it needs the ``scan`` section and the ``Scan`` widget, and for
 *Experiment* mode a ``microscopeStand`` (see :doc:`devices/stands`).  Its files
-live in ``imcontrol_etmonalisa`` in the user directory, its logs in
+live in ``imcontrol_etmonalisa`` in the user directory (its coordinate
+transforms in ``calibrations/etmonalisa``), its logs in
 ``recordings/logs_etmonalisa``.
 
 In *Experiment* mode it switches the stand itself: fluorescence mode with the
@@ -2471,7 +2472,8 @@ Multicolor** (``TriggerScopePLSRMulticolor``) or **TriggerScope Scan**
 in ``availableWidgets``.  Without setup-mode switching it selects the
 *Widefield imaging* and *Light sheet imaging* configurations of the **Setup
 Status** widget (``SetupStatus``), which must then be loaded too.  Its files
-live in ``imcontrol_etsnouty`` in the user directory (or in
+live in ``imcontrol_etsnouty`` in the user directory, its coordinate
+transforms in ``calibrations/etsnouty`` (or all of them in
 ``$IMSWITCH_ETSNOUTY_ROOT``), its logs in ``recordings/logs_et``.
 
 At an event it switches to light-sheet imaging, turns the fast laser on and
@@ -2527,7 +2529,7 @@ image to scan positions.
    pairs the beads itself (again at least ten), fills both point layers and
    reports the number matched and the fit residual beside the button.
 #. **Save calibration** fits the polynomial to the pairs and saves the
-   coefficients as a date-stamped ``.csv`` in ``transform_pipelines``, which
+   coefficients as a date-stamped ``.csv`` in ``calibrations/etsted``, which
    **Transform coefficients** then offers; the points and coefficients also go
    to the logs folder as JSON.  Red crosses (``transf_points``) show where the
    fit places each low-resolution bead on the high-resolution image.
@@ -2540,14 +2542,14 @@ image to scan positions.
    top-level entry, which in ImSwitch2 files is the detector group, not the
    image.
 
-The **Transform pipeline** is a Python file in ``transform_pipelines`` that
+The **Transform pipeline** is a Python file in ``calibrations/etsted`` that
 defines a function with the file's name, taking the event coordinates and the
 20 coefficients and returning the scan position.  For the polynomial the
 window fits:
 
 .. code-block:: python
 
-   # transform_pipelines/poly3.py
+   # calibrations/etsted/poly3.py
    from imswitch.imcontrol.model.EtSTEDTransformService import EtSTEDTransformService
 
    def poly3(coords, coefficients):
@@ -3327,7 +3329,7 @@ pipeline that returns plain array indices needs ``coord_offset_px`` 0. The
 pipeline's own numbers stay in the point's ``etsted_c1`` (column) and
 ``etsted_c2`` (row) columns, and in the event log. The camera → scan calibration
 of the transform step is the same one you would use for any other camera
-points; an etSTED calibration (the 20 coefficients of ``transform_pipelines``)
+points; an etSTED calibration (the 20 coefficients of ``calibrations/etsted``)
 becomes one with ``imswitch.imcontrol.model.smartpipeline.calibrations.et_polynomial``
 (a calibration made in the etSTED panel is saved so, too, in ``calibrations/``
 as ``etsted_<name>``, mapping ``detector:<camera>`` into the frame

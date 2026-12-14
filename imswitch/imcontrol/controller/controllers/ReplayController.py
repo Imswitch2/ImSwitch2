@@ -357,15 +357,27 @@ class ReplayController(ImConWidgetController):
 
     @staticmethod
     def _mappingsPath() -> str:
+        return os.path.join(dirtools.UserFileDirs.Config, REPLAY_MAPPINGS_FILENAME)
+
+    @staticmethod
+    def _legacyMappingsPath() -> str:
+        """Where the file was written before 0.4.0 was released: loose in the
+        user folder instead of in its ``config`` folder."""
         return os.path.join(dirtools.UserFileDirs.Root, REPLAY_MAPPINGS_FILENAME)
 
     def _loadMappings(self) -> Dict[str, Dict[str, Optional[str]]]:
-        try:
-            with open(self._mappingsPath(), encoding='utf-8') as file:
-                data = json.load(file)
+        # The legacy file is read until a file exists at the current path; it
+        # is never deleted, the next save simply writes the current one.
+        for path in (self._mappingsPath(), self._legacyMappingsPath()):
+            try:
+                with open(path, encoding='utf-8') as file:
+                    data = json.load(file)
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                return {}
             return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return {}
 
     def _rememberedTargets(self, sourceHash: Optional[str]) -> Optional[Dict[str, Optional[str]]]:
         key = replay.mappingMemoryKey(sourceHash, self._setupHash)

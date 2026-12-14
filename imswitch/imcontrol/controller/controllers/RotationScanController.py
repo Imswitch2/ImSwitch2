@@ -7,6 +7,7 @@ import scipy.interpolate as interp
 
 from imswitch.imcommon.framework import Thread, Worker
 from imswitch.imcommon.model import dirtools, initLogger, APIExport
+from imswitch.imcontrol.model.calibrationfolders import rotationScanCalibrationsFolder
 from ..basecontrollers import ImConWidgetController
 from datetime import datetime
 
@@ -41,9 +42,7 @@ class RotationScanController(ImConWidgetController):
         # Initiate parameters used during calibration
         self.__calibration_range = 250
         self.__calibrationPolSteps = np.arange(0,self.__calibration_range+1,10).tolist()
-        self.__calibration_dir = os.path.join(dirtools.UserFileDirs.Root, 'imcontrol_rotscan') 
-        if not os.path.exists(self.__calibration_dir):
-            os.makedirs(self.__calibration_dir)
+        self.__calibration_dir = rotationScanCalibrationsFolder()
 
         #initate manual Scan parameter
         self.manualBool = False

@@ -8,6 +8,7 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtWidgets
 
 from imswitch.imcontrol.model.EtSnoutyPaths import getEtSnoutyPath
+from imswitch.imcontrol.model.calibrationfolders import etSnoutyTransformsFolder
 from imswitch.imcontrol.view import guitools
 from imswitch.imcommon.view.guitools import naparitools
 from .basewidgets import Widget
@@ -24,7 +25,7 @@ class EtSnoutyWidget(Widget):
         super().__init__(*args, **kwargs)
 
         self.analysisDir = getEtSnoutyPath('analysis_pipelines')
-        self.transformDir = getEtSnoutyPath('transform_pipelines')
+        self.transformDir = etSnoutyTransformsFolder()
 
         if not os.path.exists(self.analysisDir):
             os.makedirs(self.analysisDir)
