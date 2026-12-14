@@ -68,7 +68,7 @@ Paths in brackets are under `_test/` unless they start with `imswitch/`.
 
 ## Tests
 
-Lane `improcess` (`imswitch/improcess/_test`, `test_snouty.py` ignored in CI).
+Lane `improcess` (`imswitch/improcess/_test`).
 Registry-wide guards iterate every built-in, so a new plugin is tested by
 `test_output_kinds.py`, `test_plugin_param_contract.py`,
 `test_param_spec_matches_widgets.py`, `test_result_kind_matrix.py`,

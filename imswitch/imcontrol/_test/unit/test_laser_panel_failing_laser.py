@@ -203,3 +203,41 @@ def test_rejected_off_keeps_last_accepted_toggle_with_uncertainty_indicator(qtbo
     controller.setLaserActive('488', False)
     assert not button.isChecked() and button.text() == 'Off'
     assert controller._commChannel.sharedAttrs[('Laser', '488', 'Enabled')] is False
+
+
+def test_a_laser_that_lost_its_connection_while_running_is_switched_off_at_shutdown(qtbot):
+    # One serial timeout marks a laser not usable. It was treated as absent
+    # ("dark") at close and got no switch-off at all, while it may be on.
+    lost, good = _Laser('561'), _Laser('488')
+    controller, widget = _build(qtbot, {'561': lost, '488': good})
+    lost._setConnectionError(TimeoutError('No reply'))
+    lost.calls.clear()
+
+    controller.closeEvent()
+
+    assert lost.calls[0] == ('setEnabled', False)      # emission off first
+    assert ('setValue', 0) in lost.calls
+
+
+def test_a_lost_laser_that_does_not_answer_the_switch_off_is_asked_once(qtbot):
+    lost = _Laser('561')
+    controller, widget = _build(qtbot, {'561': lost})
+    lost._setConnectionError(TimeoutError('No reply'))
+    lost.fail = {'setEnabled', 'setValue', 'setScanModeActive'}
+    lost.calls.clear()
+
+    controller.closeEvent()                             # must not raise
+
+    assert lost.calls == [('setEnabled', False)]        # no further timeouts
+
+
+def test_a_laser_that_was_never_there_is_not_asked_at_shutdown(qtbot):
+    absent = _Laser('561')
+    controller, widget = _build(qtbot, {'561': absent})
+    absent._absent = True
+    absent._setConnectionError(OSError('port not found'))
+    absent.calls.clear()
+
+    controller.closeEvent()
+
+    assert absent.calls == []

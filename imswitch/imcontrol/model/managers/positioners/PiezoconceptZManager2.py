@@ -47,7 +47,10 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
                 summary="Piezoconcept RS232 backend unavailable; mock fallback active",
                 mock_active=True,
             )
-        # Try to retrieve range and move to center!
+        # Try to retrieve range and move to center! The centring at start-up
+        # is wanted (maintainer, 2026-12-13): the piezo then has travel in
+        # both directions. It is the one move this manager makes by itself.
+        self._range = None
         try:
             self._range = positionerInfo.managerProperties['range_um']
             self.setPosition(self._range//2, None)
@@ -70,7 +73,27 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
             rs232_name=str(rs232_name),
         )
 
+    def _refusesTarget(self, target) -> bool:
+        """Whether ``target`` (µm, absolute) lies outside the travel given by
+        ``range_um``; says so in the log. Nothing is sent for such a target
+        and the stage stays where it is. Without ``range_um`` there is no
+        range to check against."""
+        travel = self._range
+        if travel is None:
+            return False
+        try:
+            inside = 0 <= float(target) <= float(travel)
+        except (TypeError, ValueError):
+            inside = False
+        if not inside:
+            self.__logger.error(
+                f'Position {target} µm is outside the travel of this piezo '
+                f'(0 to {travel} µm); not moved.')
+        return not inside
+
     def move(self, value, _):
+        if self._refusesTarget(self._position[self.axes[0]] + float(value)):
+            return
         if float(value) > 0:
             cmd = 'MOVRZ +' + str(round(float(value), 3))[0:6] + 'u'
         elif float(value) < 0:
@@ -82,6 +105,8 @@ class PiezoconceptZManager2(PiezoconceptZSerialMixin, PositionerManager):
             self._position[self.axes[0]] = self._position[self.axes[0]] + value
 
     def setPosition(self, value, _):
+        if self._refusesTarget(value):
+            return
         cmd = 'MOVEZ ' + str(round(float(value), 3)) + 'u'
         with self._piezoconceptSerialLock:
             self._queryPiezoconceptMove(cmd)

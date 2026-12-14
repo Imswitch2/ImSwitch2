@@ -29,7 +29,8 @@ def test_the_file_is_replaced_in_one_step_and_only_when_it_changes(tmp_path, mon
     assert len(seen) == 1
 
     tools.setEnabledModuleIds(['imcontrol', 'improcess'])
-    assert json.loads(path.read_text()) == {'enabled': ['imcontrol', 'improcess']}
+    assert json.loads(path.read_text()) == {'enabled': ['imcontrol', 'improcess'],
+                                            'chosen': True}
     assert len(seen) == 2 and seen[1][1] is True
 
 
@@ -78,4 +79,48 @@ def test_an_unreadable_modules_file_counts_as_none_and_is_kept_aside(tmp_path, m
         assert (tmp_path / 'modules.json.bad').read_text(encoding='utf-8') == broken
 
     path.write_text('{"enabled": ["imcontrol"]}', encoding='utf-8')
+    assert tools._readModulesFile().enabled == ['imcontrol']
+
+
+def test_names_that_are_no_module_of_this_imswitch_are_left_out(tmp_path, monkeypatch):
+    # Every enabled id is imported at startup. A modules.json from upstream
+    # ImSwitch (same user folder) names imreconstruct, which ended the start
+    # with ModuleNotFoundError before any window existed.
+    path = tmp_path / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    path.write_text(json.dumps({'enabled': [
+        'imcontrol', 'imreconstruct', 'im-control', 'demo', 'imcontrol', 'imscripting',
+    ]}), encoding='utf-8')
+
+    assert tools._readModulesFile().enabled == ['imcontrol', 'imscripting']
+    assert not (tmp_path / 'modules.json.bad').exists()
+
+
+def test_a_modules_file_that_names_no_module_at_all_counts_as_none(tmp_path, monkeypatch):
+    path = tmp_path / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    path.write_text('{"enabled": ["imreconstruct"]}', encoding='utf-8')
+
+    assert tools._readModulesFile() is None
+    assert (tmp_path / 'modules.json.bad').exists()
+
+
+def test_modules_picked_in_imswitch_survive_the_next_defaults_sync(tmp_path, monkeypatch):
+    # "Hardware Control only" wrote a file identical to the first shipped
+    # default, so the next start's sync replaced it with all three modules.
+    from imswitch.imcommon.model import dirtools
+
+    userRoot = tmp_path / 'ImSwitchConfig'
+    history = dirtools.loadDefaultsHistory()
+    dirtools.syncUserDefaults(dirtools.DataFileDirs.UserDefaults, userRoot, history,
+                              trash=lambda p: None)
+    path = userRoot / 'config' / 'modules.json'
+    monkeypatch.setattr(tools, '_modulesFilePath', str(path))
+    monkeypatch.setattr(tools, '_modules', tools._readModulesFile())
+
+    tools.setEnabledModuleIds(['imcontrol'])
+    report = dirtools.syncUserDefaults(dirtools.DataFileDirs.UserDefaults, userRoot,
+                                       history, trash=lambda p: None)
+
+    assert 'config/modules.json' not in report.updated
     assert tools._readModulesFile().enabled == ['imcontrol']

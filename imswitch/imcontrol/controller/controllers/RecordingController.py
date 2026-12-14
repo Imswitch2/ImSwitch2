@@ -34,6 +34,37 @@ from ._acquisition_layout_source import with_lapse_partition
 # the next timelapse timepoint (see nextLapse). Small so a Freq=0 lapse advances
 # as soon as the previous recording clears, without busy-spinning the GUI thread.
 _LAPSE_RECORDING_DRAIN_RETRY_MS = 25
+# How long a new recording waits for the previous one's worker to release
+# its detector and end (bounded at about 2 s in the manager).
+_PREVIOUS_RECORDING_LET_GO_S = 3.0
+
+
+def _waitForPreviousRecordingToLetGo(manager) -> None:
+    """Give the previous recording's worker a moment to finish leaving.
+
+    ``recordingEnded`` is emitted before the worker has released the
+    detector (a camera stop, up to about 2 s on real cameras) and its
+    thread has ended; until then the manager refuses a new recording. A
+    script that starts the next recording from that signal, or a quick
+    second click on REC, was refused with "still shutting down" on real
+    cameras (a mock stops at once). The wait needs no event loop and is
+    bounded; if the worker is still there afterwards the manager's own
+    refusal says so. The lapse paths have their own retry and arrive
+    here with nothing to wait for."""
+    shutdownComplete = getattr(manager, 'shutdownComplete', None)
+    if not callable(shutdownComplete):
+        return
+    deadline = time.monotonic() + _PREVIOUS_RECORDING_LET_GO_S
+    try:
+        while (not getattr(manager, 'record', False)
+               and not shutdownComplete()
+               and time.monotonic() < deadline):
+            time.sleep(0.01)
+    except Exception:
+        # startRecording asks again and reports what it finds.
+        pass
+
+
 _EXTERNALLY_PACED_NEEDS_PROVIDER = (
     'An externally paced series needs a positioning provider to hold each '
     'point until it is due.'
@@ -1790,6 +1821,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             self._recordingGenerationBeforeOperation = managerGeneration
         self._recordingManagerGeneration = None
         self._pendingScanBoundary = None
+        _waitForPreviousRecordingToLetGo(self._master.recordingManager)
         try:
             boundary = _recordingScanBoundary(
                 getattr(self, 'recMode', None),

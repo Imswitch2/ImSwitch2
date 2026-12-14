@@ -76,7 +76,23 @@ class WidgetControllerFactory:
                 except Exception:
                     self.__logger.error(f'Error closing {type(controller).__name__}')
                     self.__logger.error(traceback.format_exc())
-                    pending.append(controller)
+                    # A controller that raised is waited for only if it says
+                    # it still has work running (shutdownComplete() False).
+                    # One with nothing to wait for used to stay pending for
+                    # good: the close then froze for the whole timeout and
+                    # no hardware was finalized -- lasers left as they were
+                    # because a panel failed to tidy up.
+                    try:
+                        shutdownComplete = getattr(
+                            controller, 'shutdownComplete', None
+                        )
+                        stillBusy = (callable(shutdownComplete)
+                                     and not shutdownComplete())
+                    except Exception:
+                        self.__logger.error(traceback.format_exc())
+                        stillBusy = True
+                    if stillBusy:
+                        pending.append(controller)
 
         deadline = time.monotonic() + max(0.0, float(waitTimeoutS))
         while pending and time.monotonic() < deadline:

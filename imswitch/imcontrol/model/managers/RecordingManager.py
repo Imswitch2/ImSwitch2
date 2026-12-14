@@ -91,6 +91,29 @@ RECORDING_THREAD_STOP_TIMEOUT_MS = 30000
 WRITER_QUEUE_MAX_BYTES = 512 * 1024 * 1024
 
 
+def framePixelSizeUm(detector) -> list:
+    """The size in the sample of one pixel of the frames ``detector``
+    delivers, as ``[..., Y, X]`` in micrometres: its ``pixelSizeUm`` times
+    its binning in Y and X.
+
+    ``pixelSizeUm`` is the *unbinned* pixel size (``setBinning`` changes the
+    frame, not that parameter), so a recording at 2x2 binning was written
+    with half the true pixel size in its OME, NGFF and ``element_size_um``
+    metadata. A scan-driven detector's pixel size is the scan step and has
+    no binning."""
+    sizes = [float(value) for value in detector.pixelSizeUm]
+    if getattr(detector, 'isScanDriven', False):
+        return sizes
+    try:
+        binning = max(1, int(getattr(detector, 'binning', 1) or 1))
+    except (TypeError, ValueError):
+        binning = 1
+    if binning != 1:
+        for index in range(max(0, len(sizes) - 2), len(sizes)):
+            sizes[index] *= binning
+    return sizes
+
+
 def _writerQueueMaxBytes() -> int:
     """The writer budget in force: ``memory.writerQueueMB`` if set, else the literal."""
     return memory_limits.effectiveBytes('writerQueueBytes', WRITER_QUEUE_MAX_BYTES)
@@ -905,7 +928,7 @@ class ZarrStorer(Storer):
 
         dataset.attrs['detector_name'] = detectorName
         dataset.attrs['element_size_um'] = self._zarr_attr_value(
-            self.detectorManager[detectorName].pixelSizeUm
+            framePixelSizeUm(self.detectorManager[detectorName])
         )
         dataset.attrs['axes'] = [name.upper()
                                  for name in self._dimension_names(detectorName, dataset.ndim)]
@@ -954,7 +977,7 @@ class ZarrStorer(Storer):
         )
         dataset.attrs['detector_name'] = detectorName
         dataset.attrs['element_size_um'] = self._zarr_attr_value(
-            self.detectorManager[detectorName].pixelSizeUm
+            framePixelSizeUm(self.detectorManager[detectorName])
         )
         dataset.attrs['axes'] = [name.upper()
                                  for name in self._dimension_names(detectorName, dataset.ndim)]
@@ -1527,7 +1550,7 @@ class HDF5Storer(Storer):
         size in the leading slot; the time interval is a temporal quantity and
         does not belong in the spatial ``element_size_um``.
         """
-        detector_px = list(self.detectorManager[detectorName].pixelSizeUm)
+        detector_px = framePixelSizeUm(self.detectorManager[detectorName])
         while len(detector_px) < 3:
             detector_px.insert(0, 1.0)
         meta = (self.omeMeta or {}).get(detectorName)
@@ -2181,7 +2204,7 @@ class TiffStorer(Storer):
         if image is not None:
             n_frames = 1 if np.asarray(image).ndim == 2 else int(np.asarray(image).shape[0])
         mode = _ome.MODE_SNAP if (n_frames or 1) <= 1 else _ome.MODE_TIMELAPSE
-        pix = list(det.pixelSizeUm)
+        pix = framePixelSizeUm(det)
         py = pix[1] if len(pix) > 1 else 1.0
         px = pix[2] if len(pix) > 2 else py
         return _ome.build_ome_image_meta(
@@ -3678,7 +3701,7 @@ class RecordingManager(SignalInterface):
         axis labeling), and ``scanStepSizes`` is ``(x, y, z)``. Scan steps are
         authoritative spatial calibration for scan-driven detectors."""
         det = self.__detectorsManager[detectorName]
-        pix = list(det.pixelSizeUm)
+        pix = framePixelSizeUm(det)
         py = pix[1] if len(pix) > 1 else 1.0
         px = pix[2] if len(pix) > 2 else py
         z_step = pix[0] if (pix and pix[0]) else 1.0

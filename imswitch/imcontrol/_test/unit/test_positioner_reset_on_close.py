@@ -56,3 +56,31 @@ def test_only_a_positioner_that_asks_for_it_is_moved_to_zero():
 
     assert manager['Resetting'].position['X'] == 0
     assert manager['Staying'].position['Y'] == 4.0
+
+
+def test_a_stage_that_cannot_be_reset_does_not_stop_the_others_or_the_close():
+    # closeEvent raising keeps the whole hardware from being finalized
+    # (the controller counts as still closing), so it must not.
+    manager = _positioners({
+        'Broken': {'managerName': 'MockPositionerManager', 'axes': ['X'],
+                   'forPositioning': True, 'resetOnClose': True},
+        'Resetting': {'managerName': 'MockPositionerManager', 'axes': ['Y'],
+                      'forPositioning': True, 'resetOnClose': True},
+    })
+    manager['Resetting'].setPosition(3.0, 'Y')
+
+    def unplugged(*args, **kwargs):
+        raise RuntimeError('port is gone')
+    manager['Broken'].setPosition = unplugged
+
+    ctrl = PositionerController.__new__(PositionerController)
+    ctrl._PositionerController__logger = MagicMock()
+    ctrl._master = SimpleNamespace(positionersManager=manager)
+    ctrl._widget = MagicMock()
+    ctrl._joystickAutoReenableTimers = {}
+    ctrl._joystickAutoReenablePendingAxes = {}
+    ctrl._liveUpdateTimer = SimpleNamespace(isActive=lambda: False)
+    ctrl.closeEvent()
+
+    assert manager['Resetting'].position['Y'] == 0
+    ctrl._PositionerController__logger.exception.assert_called_once()

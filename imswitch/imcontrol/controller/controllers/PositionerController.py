@@ -804,9 +804,19 @@ class PositionerController(ImConWidgetController, StatefulComponentMixin):
         self._cancelAllJoystickAutoReenable()
         if hasattr(self, '_liveUpdateTimer') and self._liveUpdateTimer.isActive():
             self._liveUpdateTimer.stop()
+        # One stage that cannot be reset (absent, port gone) must not stop
+        # the others from being reset, nor raise out of closeEvent: a
+        # controller that raises here keeps the hardware from being finalized.
+        def resetPositioner(p):
+            try:
+                for axis in p.axes:
+                    p.setPosition(0, axis)
+            except Exception:
+                self.__logger.exception(
+                    f'Could not reset positioner {p.name} to 0 on close')
+
         self._master.positionersManager.execOnAll(
-            lambda p: [p.setPosition(0, axis) for axis in p.axes],
-            condition = lambda p: p.resetOnClose
+            resetPositioner, condition=lambda p: p.resetOnClose
         )
 
     def _deviceLifecycleChanged(self, result):

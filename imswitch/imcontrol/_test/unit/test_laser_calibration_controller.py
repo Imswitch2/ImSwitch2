@@ -286,3 +286,47 @@ def test_annotation_edit_does_not_count_as_another_calibration():
     assert compare_calibration_identity(
         table.identity(1.0), LaserPowerTable(edited, drive_unit='V').identity(None)).status == 'same'
     assert np.isfinite(table.drive_for_percent(50))
+
+
+# -- start-up restore of a laser without an emission switch -------------------------------------
+
+
+def _analogOnly(qtbot):
+    from imswitch.imcontrol.model.managers.lasers.NidaqLaserManager import NidaqLaserManager
+    info = rig.laser_info()
+    info.getDigitalLine = lambda: None                    # an analog line alone
+    daq = rig.RecordingDaq()
+    manager = NidaqLaserManager(info, '488', nidaqManager=daq)
+    controller, widget = rig.laser_controller({'488': manager}, qtbot)
+    return controller, manager, daq
+
+
+def test_start_up_does_not_restore_the_power_of_a_laser_without_an_emission_switch(qtbot):
+    # Its value is its emission: writing the saved 2 V at start-up switched
+    # the laser on before anyone touched the panel.
+    controller, manager, daq = _analogOnly(qtbot)
+    assert manager.hasEmissionSwitch is False
+    saved = {'lasers': {'488': {'enabled': False, 'value': 2.0, 'isBinary': False,
+                                'valueUnits': 'V'}}}
+    writes = len(daq.analog)
+
+    warnings = controller.applyComponentState(
+        saved, applyMode=ComponentStateApplyMode.STARTUP_RESTORE)
+
+    assert len(daq.analog) == writes
+    assert any('no emission switch' in w and 'not restored' in w for w in warnings)
+
+
+def test_a_setup_mode_still_sets_the_power_of_a_laser_without_an_emission_switch(qtbot):
+    controller, manager, daq = _analogOnly(qtbot)
+    saved = {'lasers': {'488': {'enabled': False, 'value': 2.0, 'isBinary': False,
+                                'valueUnits': 'V'}}}
+
+    controller.applyComponentState(saved, applyMode=ComponentStateApplyMode.SETUP_MODE_APPLY)
+
+    assert daq.analog[-1] == pytest.approx(2.0)
+
+
+def test_a_laser_with_a_digital_line_has_an_emission_switch(rig488):
+    controller, widget, manager, daq = rig488
+    assert manager.hasEmissionSwitch is True

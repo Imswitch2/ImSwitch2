@@ -51,13 +51,12 @@ facade = api.imcontrol.buildWorkflowFacade(
 # ---------------------------------------------------------------------------
 # 1. Read current FOV from the camera
 # ---------------------------------------------------------------------------
-detector = api.imcontrol.detectorsManager["Kiralux"]
-sample_frame = detector.getLatestFrameShared()
+sample_frame = api.imcontrol.getDetectorLatestFrame("Kiralux")
 if sample_frame is None or sample_frame.size == 0:
     raise RuntimeError("No frame available from camera — start a live view first.")
 
 frame_shape = sample_frame.shape[:2]                 # (H, W)
-pixel_size_um = float(detector.pixelSizeUm[-1])      # x pixel size
+pixel_size_um = float(api.imcontrol.getDetectorPixelSize("Kiralux")[-1])  # x pixel size
 fov_x_um = frame_shape[1] * pixel_size_um
 fov_y_um = frame_shape[0] * pixel_size_um
 step_um = min(fov_x_um, fov_y_um) * (1.0 - OVERLAP_FRACTION)
