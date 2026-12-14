@@ -11,6 +11,7 @@ from .icons import improcessIcon
 
 
 _FAVORITE_COL_W = 24
+_FAVORITE_ON_COLOR = "#d08b28"
 _ACQUISITION_COL_W = 118
 _STATUS_COL_W = 80
 _RESULT_ICON_COL_W = 16
@@ -246,6 +247,44 @@ class _CompactDatasetTree(QtWidgets.QTreeWidget):
         header.resizeSection(3, _STATUS_COL_W)
         header.resizeSection(4, _RESULT_ICON_COL_W)
         self.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
+        self._emptyMessage = ""
+
+    def emptyMessage(self) -> str:
+        return self._emptyMessage
+
+    def setEmptyMessage(self, message: str) -> None:
+        """Explain, below the rows, why the list shows no datasets ('' for none)."""
+        message = str(message or "")
+        if message != self._emptyMessage:
+            self._emptyMessage = message
+            self.viewport().update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._emptyMessage:
+            return
+        viewport = self.viewport()
+        top = 0
+        if self.topLevelItemCount():
+            # Folder rows stay listed above the message.
+            last = self.visualItemRect(self.topLevelItem(self.topLevelItemCount() - 1))
+            top = max(0, last.bottom() + 1)
+        rect = viewport.rect().adjusted(12, top + 10, -12, -4)
+        if rect.height() <= 0 or rect.width() <= 0:
+            return
+        palette = self.palette()
+        try:
+            color = palette.color(QtGui.QPalette.PlaceholderText)
+        except AttributeError:
+            color = palette.color(QtGui.QPalette.Mid)
+        painter = QtGui.QPainter(viewport)
+        painter.setPen(color)
+        painter.drawText(
+            rect,
+            int(QtCore.Qt.AlignHCenter | QtCore.Qt.AlignTop | QtCore.Qt.TextWordWrap),
+            self._emptyMessage,
+        )
+        painter.end()
 
     def fitAuxiliaryColumns(self) -> None:
         """Give spare width to the dataset name, not empty status/icon columns."""
@@ -1013,11 +1052,18 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         datasets_layout.setSpacing(4)
 
         self.favoriteOnlyBtn = QtWidgets.QToolButton()
-        self.favoriteOnlyBtn.setText("★")
+        self.favoriteOnlyBtn.setObjectName("sessionFavoriteOnlyBtn")
         self.favoriteOnlyBtn.setCheckable(True)
         self.favoriteOnlyBtn.setAutoRaise(True)
         self.favoriteOnlyBtn.setMinimumWidth(0)
-        self.favoriteOnlyBtn.setToolTip("Show favorites only")
+        # The star alone gave no sign of being on: say it in shape (☆/★, as in
+        # the rows below), colour and tooltip.
+        self.favoriteOnlyBtn.setStyleSheet(
+            "QToolButton#sessionFavoriteOnlyBtn:checked {"
+            f" color: {_FAVORITE_ON_COLOR}; font-weight: bold;"
+            f" border: 1px solid {_FAVORITE_ON_COLOR}; border-radius: 3px; }}"
+        )
+        self._syncFavoriteOnlyButton()
 
         dataset_controls = QtWidgets.QHBoxLayout()
         dataset_controls.setContentsMargins(0, 0, 0, 0)
@@ -1282,6 +1328,7 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         self.datasetList.itemDoubleClicked.connect(self._dataset_double_clicked)
         self.datasetList.customContextMenuRequested.connect(self._dataset_context_menu)
         self.datasetSearchEdit.textChanged.connect(self._applyDatasetView)
+        self.favoriteOnlyBtn.toggled.connect(self._syncFavoriteOnlyButton)
         self.favoriteOnlyBtn.toggled.connect(self._applyDatasetView)
         self.datasetOrderGroup.triggered.connect(self._datasetOrderChanged)
         self.dimensionFilterCombo.currentIndexChanged.connect(self._applyDatasetView)
@@ -2295,6 +2342,9 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
             # activate the first visible recording just because the list changed.
             self.datasetList.setCurrentItem(None, 0, QtCore.QItemSelectionModel.NoUpdate)
         self.datasetList.blockSignals(False)
+        self.datasetList.setEmptyMessage(
+            "" if entries else self._emptyDatasetMessage(favorites_only)
+        )
         if restore_current is None:
             self._notifyDatasetSelection()
         else:
@@ -2307,6 +2357,28 @@ class ProcessingSessionFrame(QtWidgets.QFrame):
         if reset:
             scroll_bar.setValue(0)
         self._update_selection_summary()
+
+    def _syncFavoriteOnlyButton(self, *_args) -> None:
+        checked = bool(self.favoriteOnlyBtn.isChecked())
+        self.favoriteOnlyBtn.setText("★" if checked else "☆")
+        self.favoriteOnlyBtn.setToolTip(
+            "Showing favorites only. Click to show all datasets."
+            if checked else "Show favorites only"
+        )
+
+    def _emptyDatasetMessage(self, favorites_only: bool) -> str:
+        """Why no dataset row is shown although the folder has datasets."""
+        if not self._datasetEntries:
+            return ""
+        if not favorites_only:
+            return "No datasets match the filters."
+        if any(bool(entry.get("favorite", False)) for entry in self._datasetEntries):
+            return "No favorites match the other filters."
+        return (
+            "No favorites in this folder yet.\n"
+            "Click the ☆ in front of a dataset to mark it as a favorite, "
+            "or click ★ above to show all datasets again."
+        )
 
     def _updateDatasetItem(self, item, entry: dict) -> None:
         dataset_id = entry.get("id")
