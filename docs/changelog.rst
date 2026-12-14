@@ -2,7 +2,7 @@
 Changelog
 *********
 
-v0.4.0 (Unreleased)
+v0.4.0 (2026-12-14)
 ===================
 
 Version 0.4.0 holds everything since 0.3.0. A release candidate, ``v0.4.0rc1``, was published on 2026-10-29 and is superseded by this release; in each list below the entries that were already in it come last.
