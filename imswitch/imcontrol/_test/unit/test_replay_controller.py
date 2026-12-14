@@ -380,3 +380,43 @@ def test_unattended_replay_applies_only_exact_in_range_values(rig, tmp_path, sto
 
 # ------------------------------------------------------- remembered mapping
 
+
+@pytest.fixture
+def userFolder(monkeypatch, tmp_path):
+    from imswitch.imcommon.model import dirtools
+    root = tmp_path / 'ImSwitchConfig'
+    (root / 'config').mkdir(parents=True)
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(root))
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Config', str(root / 'config'))
+    return root
+
+
+def _rememberWithKey(monkeypatch, controller, key, targets):
+    from imswitch.imcontrol.model import replay
+    monkeypatch.setattr(replay, 'mappingMemoryKey', lambda *_: key)
+    monkeypatch.setattr(replay, 'rememberableTargets', lambda plan: targets)
+    controller._rememberTargets(SimpleNamespace(parsed=SimpleNamespace(setupHash='source')))
+
+
+def test_the_remembered_device_choices_are_saved_in_the_config_folder(rig, userFolder, monkeypatch):
+    _rememberWithKey(monkeypatch, rig.controller, 'a->b', {'laser:488': '488'})
+
+    saved = userFolder / 'config' / 'imcontrol_replay_mappings.json'
+    assert json.loads(saved.read_text()) == {'a->b': {'laser:488': '488'}}
+    assert not (userFolder / 'imcontrol_replay_mappings.json').exists()
+
+
+def test_choices_saved_loose_in_the_user_folder_are_still_found_and_carried_over(
+        rig, userFolder, monkeypatch):
+    legacy = userFolder / 'imcontrol_replay_mappings.json'
+    legacy.write_text(json.dumps({'old': {'laser:561': None}}))
+
+    assert rig.controller._loadMappings() == {'old': {'laser:561': None}}
+
+    _rememberWithKey(monkeypatch, rig.controller, 'a->b', {'laser:488': '488'})
+    saved = userFolder / 'config' / 'imcontrol_replay_mappings.json'
+    assert json.loads(saved.read_text()) == {
+        'old': {'laser:561': None}, 'a->b': {'laser:488': '488'}}
+    # The old file is left as it was; the file in config now wins.
+    assert json.loads(legacy.read_text()) == {'old': {'laser:561': None}}
+    assert rig.controller._loadMappings() == json.loads(saved.read_text())

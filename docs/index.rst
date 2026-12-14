@@ -139,6 +139,7 @@ start-up, managers, signal buses, the recording path — see
     :caption: Use ImControl
 
     working-in-imswitch2
+    user-folder
     modules
     imcontrol
 

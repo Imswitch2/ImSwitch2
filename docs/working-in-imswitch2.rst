@@ -105,7 +105,8 @@ Two menus belong to the window rather than to a module:
 * **Preferences** — *Set active modules…* chooses which modules load (see
   :doc:`modules`; ImSwitch2 restarts to apply it), and *Open user files
   folder* opens ``ImSwitchConfig``, where setup files, scripts, saved
-  widget states and preferences live.
+  widget states and preferences live (:doc:`user-folder` says what is
+  where).
 * **Help** — *Documentation*, *Check for updates…* and *About*.
 
 ImControl adds its own menus, each holding one kind of thing:

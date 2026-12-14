@@ -125,6 +125,7 @@ import name `imswitch`, entry `python -m imswitch`.
 | `imswitch/imscripting/` | script editor/runner, script scope -> `imswitch/imscripting/AGENTS.md` |
 | `imswitch/pluginapi/` | stable import surface for out-of-tree device plugins |
 | `imswitch/_data/user_defaults/` | shipped setups, scripts, tutorials, `config/modules.json`; copied to `~/ImSwitchConfig` |
+| `docs/user-folder.rst` | what lives where in `~/ImSwitchConfig`; new calibrations go under `calibrations/<kind>/`, new settings files into `config/`, and a released location is never moved without reading the old one |
 | `examples/plugins/` | pip-installable device plugin packages (own CI job) |
 | `tools/` | generators and checkers (table below) |
 | `docs/` | Sphinx site; `docs/architecture.rst` is the developer map |
