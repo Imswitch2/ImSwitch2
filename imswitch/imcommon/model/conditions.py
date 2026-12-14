@@ -18,8 +18,6 @@ Qt-free and hardware-free.
 
 from __future__ import annotations
 
-from imswitch.imcommon.model.smartpipeline.frames import fired_of, kind_of, points_of, value_of
-
 #: The parameters a condition reads; any other key is not the condition's.
 CONDITION_PARAMS = ("min", "max", "min_count", "invert")
 
@@ -48,6 +46,10 @@ def normalise_condition(params: dict, *, owner: str = "condition") -> dict:
 def evaluate_condition(value, params: dict | None = None) -> tuple[bool, str]:
     """Whether ``value`` passes the condition ``params`` describe, and why,
     in words for a log (``"3 point(s), need 1"``, ``"inverted: not fired"``)."""
+    # Imported here: the smart pipeline package reads this module while it
+    # is itself being imported (its gate normalises with normalise_condition).
+    from imswitch.imcommon.model.smartpipeline.frames import fired_of, kind_of, points_of, value_of
+
     params = params or {}
     kind = kind_of(value)
     if kind == "points":

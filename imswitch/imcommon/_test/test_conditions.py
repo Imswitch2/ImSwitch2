@@ -8,6 +8,18 @@ from imswitch.imcommon.model.smartpipeline import Event, Gate, Points, Value
 from imswitch.imcommon.model.workflow.steps import WorkflowError
 
 
+def test_the_module_imports_first_in_a_fresh_interpreter():
+    """It is read by the smart pipeline package and reads that package's value
+    readers: importing it before anything else must not be a circular import."""
+    import subprocess
+    import sys
+
+    code = ("from imswitch.imcommon.model.conditions import evaluate_condition; "
+            "assert evaluate_condition(3.0, {'min': 1.0})[0]")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
 def test_points_pass_when_there_are_at_least_min_count_of_them():
     none, two = Points(np.zeros((0, 2))), Points([[1.0, 2.0], [3.0, 4.0]])
     assert evaluate_condition(two) == (True, "2 point(s), need 1")
