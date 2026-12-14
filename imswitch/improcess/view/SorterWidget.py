@@ -22,6 +22,7 @@ from qtpy import QtCore, QtWidgets
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.model.sorter import (
+    FAVORITE_NAME,
     MAX_CATEGORIES,
     MIN_CATEGORIES,
     MODE_RESULTS,
@@ -115,6 +116,15 @@ class SorterWidget(QtWidgets.QWidget):
             "(never a file).\nCurrent stack: the first category's planes go to no substack."
         )
         form.addRow(self.firstRemovesCheck)
+        self.lastFavoritesCheck = QtWidgets.QCheckBox("Last category stars in the Session")
+        self.lastFavoritesCheck.setToolTip(
+            "Data objects, with a Session open: Apply marks the dataset of each "
+            "result filed under the last category as a favorite (the star in "
+            "the Session panel). The result keeps its name."
+        )
+        self.lastFavoritesCheck.toggled.connect(self._lastFavoritesChanged)
+        self._sessionAvailable = False
+        form.addRow(self.lastFavoritesCheck)
         layout.addWidget(self.settingsBox)
 
         # -- run buttons ------------------------------------------------------------
@@ -201,7 +211,38 @@ class SorterWidget(QtWidgets.QWidget):
             "axis": self.axisCombo.currentData() if self.mode() == MODE_STACK else None,
             "names": self.categoryNames(),
             "first_removes": self.firstRemovesCheck.isChecked(),
+            "last_favorites": self.lastFavorites(),
         }
+
+    def lastFavorites(self) -> bool:
+        """Whether the last category stars in the Session (results mode, Session open)."""
+        return (
+            self._sessionAvailable
+            and self.mode() == MODE_RESULTS
+            and self.lastFavoritesCheck.isChecked()
+        )
+
+    def setSessionAvailable(self, available: bool) -> None:
+        """Offer the starring category only while a Session is open."""
+        self._sessionAvailable = bool(available)
+        self._updateFavoriteOption()
+
+    def _updateFavoriteOption(self) -> None:
+        offered = self._sessionAvailable and self.mode() == MODE_RESULTS
+        self.lastFavoritesCheck.setVisible(offered)
+        self._lastFavoritesChanged()
+
+    def _lastFavoritesChanged(self, *_args) -> None:
+        """Name the last category after what it does, unless the user named it."""
+        if not self.nameEdits:
+            return
+        edit = self.nameEdits[-1]
+        default = default_category_names(len(self.nameEdits))[-1]
+        if self.lastFavorites():
+            if edit.text().strip() in ("", default):
+                edit.setText(FAVORITE_NAME)
+        elif edit.text().strip() == FAVORITE_NAME:
+            edit.setText(default)
 
     def setAxisChoices(self, choices) -> None:
         """``(index, label)`` of the axes the current stack can be sorted along."""
@@ -219,6 +260,7 @@ class SorterWidget(QtWidgets.QWidget):
         stack = self.mode() == MODE_STACK
         self.axisLabel.setVisible(stack)
         self.axisCombo.setVisible(stack)
+        self._updateFavoriteOption()
         self._updateEnabled()
         self.sigModeChanged.emit(self.mode())
 
@@ -240,6 +282,7 @@ class SorterWidget(QtWidgets.QWidget):
             self._keyLabels.append(keyLabel)
         self.firstRemovesCheck.setChecked(first_removes_default(count))
         self._bindings = key_bindings(count)
+        self._lastFavoritesChanged()
         self._rebuildCategoryButtons()
 
     def _namesChanged(self, *_args) -> None:

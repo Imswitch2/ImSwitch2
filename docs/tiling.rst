@@ -666,18 +666,6 @@ the tiles by count with the stage position to revisit each. The workflow script
 on the microscope: overview, spots per tile, a confocal scan (the Scan panel's
 scan) on every tile with spots, most spots first.
 
-
-Spots per tile
---------------
-
-The ImProcess processor ``tile-spots`` runs on a mosaic from the
-``tiling-mosaic`` reconstructor and counts diffraction-limited spots on the
-tiles behind it (the SMLM net-gradient detection ``spot-count`` uses), ranking
-the tiles by count with the stage position to revisit each. The workflow script
-``scripts/workflows/event_trigger/01_spot_tiles_confocal.py`` does the whole loop
-on the microscope: overview, spots per tile, a confocal scan (the Scan panel's
-scan) on every tile with spots, most spots first.
-
 Tiling troubleshooting
 ======================
 

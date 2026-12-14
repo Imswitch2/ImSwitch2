@@ -35,6 +35,8 @@ DEMOS = (
          ('sted_slm_mock_setup.json',)),
     Demo('etsted', 'Event-triggered STED: widefield events on a cell trigger STED close-ups.',
          ('etsted_advanced_mock_setup.json',)),
+    Demo('storm', 'STORM: blinking Alexa 647 single molecules on a virtual cell (tubulin).',
+         ('storm_mock_setup.json',)),
     Demo('flim', 'Point scanning with a simulated time tagger: lifetime imaging.',
          ('galvo_flim_mock_scan_setup.json',)),
 )

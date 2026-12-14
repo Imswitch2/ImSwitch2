@@ -102,6 +102,11 @@ class AVManager(DetectorManager):
                 CameraOptics.from_property(mockSampleProperty, seed=seed),
                 self.pixelSizeUm[-1], seed=seed,
             )
+            if self._virtualCamera.optics.modality == 'smlm':
+                # At the reference readout (the dye's published conditions),
+                # no activation: what the Laser widget then changes.
+                self.__logger.info(f'Virtual SMLM on {name}: '
+                                   f'{self._virtualCamera.smlm_summary()}.')
 
     @property
     def imagesVirtualSample(self):

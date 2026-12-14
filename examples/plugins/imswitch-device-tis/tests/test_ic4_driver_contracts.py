@@ -361,3 +361,33 @@ def test_mock_emits_the_shape_hardware_emits():
 
     assert frame.ndim == 2
     assert frame.dtype == np.uint8
+
+
+def test_offset_auto_center_is_released_before_the_roi_offsets_are_written():
+    """With OffsetAutoCenter on, the camera locks OffsetX / OffsetY and the
+    first ROI write fails with "node was locked" (seen on a rig, the camera
+    used for the focus lock)."""
+    class Ids(_FakePropIds):
+        OFFSET_AUTO_CENTER = 'OffsetAutoCenter'
+        OFFSET_X, OFFSET_Y, WIDTH, HEIGHT = 'OffsetX', 'OffsetY', 'Width', 'Height'
+
+    class Module:
+        PropId = Ids
+
+    class Locking(_RecordingPropertyMap):
+        def set_value(self, prop_id, value):
+            if prop_id in ('OffsetX', 'OffsetY') and self.values.get('OffsetAutoCenter') != 'Off':
+                raise RuntimeError('Writing failed because node was locked')
+            super().set_value(prop_id, value)
+
+        def find_integer(self, prop_id):
+            return _FakeIntProperty(0, 2448, 4)
+
+        def get_value_int(self, prop_id):
+            return int(self.values[prop_id])
+
+    pm = Locking(values={'OffsetAutoCenter': 'On'})
+    camera = _camera_with(pm)
+    camera._ic4 = Module
+    assert camera.set_roi(100, 200, 640, 480) == (100, 200, 640, 480)
+    assert pm.writes[0] == ('OffsetAutoCenter', 'Off')

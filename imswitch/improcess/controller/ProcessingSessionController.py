@@ -3011,6 +3011,28 @@ class ProcessingSessionController(ImProcessWidgetController):
         self._session.set_favorite([str(dataset_id)], bool(favorite))
         self._render()
 
+    def datasetIdForResult(self, result) -> str | None:
+        """The id of the open Session's dataset that ``result`` belongs to, or None."""
+        if self._session is None or result is None:
+            return None
+        dataset_id = self._loadedResultOwners.get(id(result))
+        if dataset_id is None:
+            dataset_id = getattr(result, "_session_dataset_id", None)
+        if dataset_id is None or self._session.dataset_by_id(str(dataset_id)) is None:
+            return None
+        return str(dataset_id)
+
+    def setDatasetsFavorite(self, dataset_ids, favorite: bool = True) -> int:
+        """Star (or unstar) these datasets of the open Session; returns how many."""
+        if self._session is None:
+            return 0
+        wanted = list(dict.fromkeys(str(item) for item in dataset_ids if item))
+        if not wanted:
+            return 0
+        self._session.set_favorite(wanted, bool(favorite))
+        self._render()
+        return len(wanted)
+
     def setSelectedDatasetsFavorite(self, favorite: bool) -> None:
         if self._session is None:
             return

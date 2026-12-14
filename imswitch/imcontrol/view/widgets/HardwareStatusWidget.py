@@ -54,6 +54,9 @@ _HEALTH_LABELS = {
 }
 
 
+_STARTUP_ROW_ROLE = QtCore.Qt.UserRole + 1
+
+
 def _isNotConnected(status) -> bool:
     """Intentionally not connected (a transient instrument): not an issue."""
     return (
@@ -207,6 +210,9 @@ class HardwareStatusWidget(Widget):
     sigConnectRequested = QtCore.Signal(object)
     sigDisconnectRequested = QtCore.Signal(object)
     sigProbeRequested = QtCore.Signal(object)
+    #: The start-up messages to dismiss, as ``setStartupMessages`` rows;
+    #: None for all of them.
+    sigStartupDismissRequested = QtCore.Signal(object)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -252,9 +258,28 @@ class HardwareStatusWidget(Widget):
         # welcome background shows until a layer hides it.
         self.startupGroup = QtWidgets.QGroupBox("Start-up messages")
         self.startupList = QtWidgets.QListWidget()
-        self.startupList.setSelectionMode(QtWidgets.QAbstractItemView.NoSelection)
+        self.startupList.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         self.startupList.setWordWrap(True)
-        QtWidgets.QVBoxLayout(self.startupGroup).addWidget(self.startupList)
+        self.startupList.itemSelectionChanged.connect(self._updateDismissButtons)
+        # Dismissing only takes a message off the lists (here, the notice,
+        # the viewer's welcome background); the device tree keeps its state.
+        self.dismissButton = QtWidgets.QPushButton("Dismiss", icon=instrumentIcon('cancel'))
+        self.dismissButton.setToolTip(
+            "Take the selected messages off the list. The devices keep their state.")
+        self.dismissButton.setEnabled(False)
+        self.dismissButton.clicked.connect(self._requestDismissSelected)
+        self.dismissAllButton = QtWidgets.QPushButton("Dismiss all", icon=instrumentIcon('clear'))
+        self.dismissAllButton.setToolTip(
+            "Take all messages off the list. The devices keep their state.")
+        self.dismissAllButton.clicked.connect(
+            lambda: self.sigStartupDismissRequested.emit(None))
+        startupButtons = QtWidgets.QHBoxLayout()
+        startupButtons.addStretch(1)
+        startupButtons.addWidget(self.dismissButton)
+        startupButtons.addWidget(self.dismissAllButton)
+        startupLayout = QtWidgets.QVBoxLayout(self.startupGroup)
+        startupLayout.addWidget(self.startupList)
+        startupLayout.addLayout(startupButtons)
         self.startupGroup.hide()
 
         detailsGroup = QtWidgets.QGroupBox("Details")
@@ -305,6 +330,7 @@ class HardwareStatusWidget(Widget):
             symbol, word, color = STARTUP_LEVEL_STYLE[level]
             item = QtWidgets.QListWidgetItem(f"{symbol} {word} \u2014 {title}: {text}")
             item.setData(QtCore.Qt.UserRole, level)
+            item.setData(_STARTUP_ROW_ROLE, (level, title, text, detail))
             item.setForeground(QtGui.QBrush(QtGui.QColor(color)))
             item.setToolTip(detail or text)
             self.startupList.addItem(item)
@@ -314,6 +340,15 @@ class HardwareStatusWidget(Widget):
         self.startupGroup.setTitle(
             f"Start-up messages ({len(rows)})" if rows else "Start-up messages")
         self.startupGroup.setVisible(bool(rows))
+        self._updateDismissButtons()
+
+    def _updateDismissButtons(self) -> None:
+        self.dismissButton.setEnabled(bool(self.startupList.selectedItems()))
+
+    def _requestDismissSelected(self) -> None:
+        rows = [item.data(_STARTUP_ROW_ROLE) for item in self.startupList.selectedItems()]
+        if rows:
+            self.sigStartupDismissRequested.emit(rows)
 
     def setStatuses(self, statuses, reconnectableHardwareIds=(),
                     connectableHardwareIds=(), disconnectableHardwareIds=(),

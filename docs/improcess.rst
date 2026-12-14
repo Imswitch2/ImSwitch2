@@ -1952,6 +1952,29 @@ draw it exactly:
 
 .. _improcess-sorter:
 
+Grouping the results list
+=========================
+
+Most processors add a result of their own, so the results list fills quickly.
+The **Group** box under the list folds it:
+
+- **By source** groups the results made from the same recording. The group of
+  the current result shows every entry; each other source shows one entry,
+  its newest result, with ``▸ 4 from this source`` on its second line.
+  Selecting that entry unfolds its source and folds the one left. A result
+  made from several recordings groups only with results of the same
+  recordings, and a result with no recorded source always shows.
+- **By sort category** groups by the category a Sorter pass filed the results
+  under (below), in the same way. Results never sorted always show.
+
+While grouping is on, the entries of a group stand together in the list, the
+groups in the order of their oldest result; a new result joins its group
+instead of going to the end. **Group: off** puts the list back in the order
+the results arrived.
+
+Folding hides entries; it removes nothing. Select All and the actions that
+work on the selection only reach the entries that show.
+
 Sorter panel
 ============
 
@@ -1984,6 +2007,14 @@ What Apply does:
   Files on disk are never touched. The results of the other categories (all
   of them when the option is off) get their category after their name in the
   list (``cells.0 [Category 2]``) and in their metadata (``sort_category``).
+- *Data objects*, with a Session open and **Last category stars in the
+  Session** ticked: the last category is named *Favorite*, and Apply marks the
+  dataset of each result filed under it as a favorite, which is the star in the
+  Session panel. Those results keep their names. A result that belongs to no
+  dataset of the Session cannot be starred; the line under the panel says how
+  many. With three categories and *First category removes* this gives
+  Remove / keep / Favorite in one pass. The option is not shown without a
+  Session, nor for *Current stack*.
 - *Current stack*: every category that received planes becomes a new result,
   ``<source> – <category>``, holding those planes in their original order,
   with the axis labels, the calibration and the pixel grid of the source.
