@@ -31,6 +31,8 @@ DEMOS = (
          ('sted_mock_setup.json', 'simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
     Demo('confocal', 'Confocal point scanning with galvos and an APD on a virtual sample.',
          ('simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
+    Demo('slm', 'STED with a simulated SLM: the SLMs panel (SLMCore) without hardware.',
+         ('sted_slm_mock_setup.json',)),
     Demo('etsted', 'Event-triggered STED: widefield events on a cell trigger STED close-ups.',
          ('etsted_advanced_mock_setup.json',)),
     Demo('storm', 'STORM: blinking Alexa 647 single molecules on a virtual cell (tubulin).',

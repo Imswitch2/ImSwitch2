@@ -1,8 +1,7 @@
 """Role rules: properties read by a consumer other than the device's manager.
 
 ``GalvoScanDesigner`` reads ``vel_max``/``acc_max`` from every scanning
-positioner whose name does not contain ``mock``; ``SLMsController`` reads
-``startConfig`` from any SLM. Neither manager knows these keys, so no
+positioner whose name does not contain ``mock``. The manager does not know these keys, so no
 manager schema lists them, and whether they are *required* depends on the
 consumer and its own exemptions. A role rule (``schemas/roles/<role>.json``,
 hand-written) states the consumer's condition as a small predicate and what
