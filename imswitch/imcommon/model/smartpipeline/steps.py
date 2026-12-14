@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from imswitch.imcommon.model.conditions import normalise_condition
 from imswitch.imcommon.model.kinds import EVENT_KIND, POINTS_KIND, UNKNOWN_KIND
 from imswitch.imcommon.model.workflow.steps import (
     DEFAULT_PORT,
@@ -30,6 +31,8 @@ SINK_KINDS = ("event-log", "overlay")
 
 #: The port a gate's yes/no leaves on.
 FIRED_PORT = "fired"
+#: The port a gate's input leaves on when the gate did not open.
+ELSE_PORT = "else"
 #: The port an action's completion leaves on.
 DONE_PORT = "done"
 #: A min-interval gate's seconds and a count-limit gate's count when the
@@ -120,11 +123,15 @@ class Transform:
 @dataclass
 class Gate:
     """Pure logic on one input: lets the tick through (``out``, the input
-    unchanged) or not, and says so (``fired``, an event).
+    unchanged) or not, and says so (``fired``, an event). On a tick the gate
+    does not open, the input leaves on ``else`` instead: what is wired to
+    ``out`` runs when the gate opens, what is wired to ``else`` when it does
+    not, never both.
 
     Rules: ``condition`` (points: at least ``min_count`` of them, 1 by
     default; a value: within ``min``..``max``; an event: fired; ``invert``
-    opens when the condition does not hold),
+    opens when the condition does not hold; the condition is
+    :func:`imswitch.imcommon.model.conditions.evaluate_condition`),
     ``min-interval`` (at most once per ``seconds``, counted from when the gate
     opened, or with ``from_end`` from the end of the action that opening
     started: etSTED's cooldown), ``once`` (the first
@@ -141,7 +148,7 @@ class Gate:
     inputs: list[Ref] = field(default_factory=list)
 
     kind = "gate"
-    ports = (DEFAULT_PORT, FIRED_PORT)
+    ports = (DEFAULT_PORT, FIRED_PORT, ELSE_PORT)
 
     def __post_init__(self):
         self.id = _check_id(self.id)
@@ -167,16 +174,13 @@ class Gate:
             if "count" in self.params:
                 self.params["count"] = count
         elif self.rule == "condition":
-            for key in ("min", "max"):
-                if self.params.get(key) is not None:
-                    self.params[key] = float(self.params[key])
-            if self.params.get("min_count") is not None:
-                self.params["min_count"] = max(0, int(self.params["min_count"]))
-            if "invert" in self.params:
-                self.params["invert"] = bool(self.params["invert"])
+            try:
+                normalise_condition(self.params, owner=self.id)
+            except ValueError as exc:
+                raise WorkflowError(str(exc)) from None
 
     def declared_kind(self, kinds: dict) -> str:
-        """``out`` carries what the input carries."""
+        """``out`` carries what the input carries, and so does ``else``."""
         if not self.inputs:
             return UNKNOWN_KIND
         return str(kinds.get(self.inputs[0].step, UNKNOWN_KIND))
@@ -269,6 +273,7 @@ del _cls
 
 __all__ = [
     "DONE_PORT",
+    "ELSE_PORT",
     "FIRED_PORT",
     "GATE_RULES",
     "LIVE_MODES",

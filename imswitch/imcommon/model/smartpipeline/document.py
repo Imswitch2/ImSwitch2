@@ -37,6 +37,7 @@ from imswitch.imcommon.model.kinds import EVENT_KIND, POINTS_KIND, RESULT_KINDS,
 from imswitch.imcommon.model.smartpipeline.actions import ActionCatalog
 from imswitch.imcommon.model.smartpipeline.frames import CoordinateError, FrameTag
 from imswitch.imcommon.model.smartpipeline.steps import (
+    ELSE_PORT,
     FIRED_PORT,
     Action,
     Gate,
@@ -46,6 +47,7 @@ from imswitch.imcommon.model.smartpipeline.steps import (
 )
 from imswitch.imcommon.model.smartpipeline.transforms import Orientation, TransformRegistry, oriented
 from imswitch.imcommon.model.workflow.steps import (
+    DEFAULT_PORT,
     Issue,
     Process,
     Ref,
@@ -338,7 +340,18 @@ def validate_pipeline(workflow: Workflow, *, registry=None, actions: ActionCatal
         if isinstance(step, Live) and not step.detector:
             issues.append(Issue(step.id, "a live source names a detector"))
     kinds = pipeline_kinds(workflow, registry)
+    gates = {step.id for step in steps if isinstance(step, Gate)}
     for step in steps:
+        # A gate hands its input to ``out`` or to ``else``, never both: a step
+        # that reads both of one gate would be suppressed on every tick.
+        branches: dict[str, set] = {}
+        for ref in getattr(step, "inputs", None) or []:
+            if ref.step in gates and ref.port != FIRED_PORT:
+                branches.setdefault(ref.step, set()).add(ELSE_PORT if ref.port == ELSE_PORT else DEFAULT_PORT)
+        for gate_id, read in branches.items():
+            if len(read) > 1:
+                issues.append(Issue(step.id, f"reads both 'out' and 'else' of gate {gate_id!r}; a gate fills only "
+                                             f"one of them per tick, so this step would never run"))
         if isinstance(step, (Transform, Gate, Sink)) and len(step.inputs) != 1:
             issues.append(Issue(step.id, f"a {step.kind} step takes exactly one input, got {len(step.inputs)}"))
             continue

@@ -16,6 +16,7 @@ from imswitch.imcommon.model.param_spec import ParamField, spec_from_defaults
 from imswitch.imcommon.model.smartpipeline.actions import ActionCatalog
 from imswitch.imcommon.model.smartpipeline.steps import (
     DONE_PORT,
+    ELSE_PORT,
     FIRED_PORT,
     GATE_RULES,
     LIVE_MODES,
@@ -173,10 +174,11 @@ def pipeline_descriptors(*, detectors=(), transforms=(), actions: ActionCatalog 
         StepDescriptor(
             "gate", "Gate", PIPELINE_CATEGORY,
             "Lets the tick through or not: a condition on the input, a minimum interval, once, a count, "
-            "or not while an action runs. 'out' is the input unchanged; 'fired' says whether it opened.",
+            "or not while an action runs. 'out' is the input unchanged when the gate opens, 'else' the input "
+            "when it does not; 'fired' says whether it opened.",
             attributes=(ParamField("rule", "select", "condition", label="Rule", options=GATE_RULES),),
             fields_for=gate_fields,
-            min_inputs=1, max_inputs=1, ports=(DEFAULT_PORT, FIRED_PORT), make=make_gate,
+            min_inputs=1, max_inputs=1, ports=(DEFAULT_PORT, FIRED_PORT, ELSE_PORT), make=make_gate,
         ),
         StepDescriptor(
             "action", "Action", PIPELINE_CATEGORY,
