@@ -255,13 +255,8 @@ class TestRolePredicates:
         assert sorted(scan_axes_missing_limits(
             setup_info_module.SetupInfo.from_dict(GALVO, infer_missing=True).positioners)) == ["Bare", "ND-GalvoY"]
 
-    def test_the_slm_role_reads_what_the_controller_reads(self):
-        [role] = [r for r in resources.roles() if r["role"] == "slm"]
-        assert role["requires"] == [] and [r["key"] for r in role["reads"]] == ["startConfig"]
-        controller = (_REPO / "imswitch" / "imcontrol" / "controller" / "controllers" / "SLMsController.py").read_text(encoding="utf-8")
-        assert 'managerProperties.get("startConfig")' in controller
-        findings = roles_module.evaluate(role, {"slms": {"slm": {"managerName": "X", "managerProperties": {}}}})
-        assert [f.missing_required for f in findings] == [()] and findings[0].missing_reads[0].fallback is None
+    def test_slm_startup_configuration_is_not_a_manager_property(self):
+        assert not any(role["role"] == "slm" for role in resources.roles())
 
 
 class TestRoleDiagnostics:
