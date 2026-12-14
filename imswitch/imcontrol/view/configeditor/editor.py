@@ -4124,7 +4124,7 @@ def _load_widget_registry() -> dict:
             ("Recording",   "Recording panel"),
             ("ViewerTools", "Napari viewer tools"),
             ("LineProfile", "Line profile tool"),
-            ("Console",     "Python scripting console"),
+            ("Console",     "Python console (empty namespace, without the scripting api)"),
         ],
         "Control": [
             ("Laser",        "Laser / LED power control"),
@@ -4218,6 +4218,17 @@ def _load_widget_registry() -> dict:
         group = _WIDGET_GROUP_MAP.get(widget_name, "Other")
         groups[group].append((widget_name, description))
     return {k: v for k, v in groups.items() if v}
+
+
+def _experimental_widgets() -> dict:
+    """``{widget name: what does not work yet}`` for the panels that ship
+    unfinished (``experimental`` in ``model/panels.py``). Empty when the
+    editor runs without the ImSwitch package beside it."""
+    try:
+        from imswitch.imcontrol.model.panels import PANELS
+    except Exception:
+        return {}
+    return {key: spec.experimental for key, spec in PANELS.items() if spec.experimental}
 
 
 WIDGET_GROUPS = _load_widget_registry()  # auto-discovered from ViewSetupInfo.py
@@ -5201,6 +5212,7 @@ class WidgetPickerDialog(QDialog):
         self._inner_lay.setContentsMargins(4, 4, 4, 4)
 
         enabled_set = set(enabled)
+        experimental = _experimental_widgets()
 
         for group_name, members in WIDGET_GROUPS.items():
             # Bold group header
@@ -5211,6 +5223,10 @@ class WidgetPickerDialog(QDialog):
 
             for widget_name, description in members:
                 cb = QCheckBox(f"{widget_name}  —  {description}")
+                not_working = experimental.get(widget_name)
+                if not_working:
+                    cb.setText(f"{cb.text()}  (experimental)")
+                    cb.setToolTip(f"Experimental: {not_working}")
                 cb.setChecked(widget_name in enabled_set)
                 cb.setStyleSheet("font-size:9pt;")
                 self._checkboxes[widget_name] = cb
