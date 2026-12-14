@@ -181,6 +181,7 @@ class TilingWidget(Widget):
     sigOpenTiltCalibrationFolder = QtCore.Signal()
     sigSetDefaultTiltCalibration = QtCore.Signal()
     sigTiltRecordModeSelected = QtCore.Signal()
+    sigManualTiltCalibration = QtCore.Signal()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -435,6 +436,16 @@ class TilingWidget(Widget):
             'in the selected calibration.'
         )
         grid.addWidget(self.tiltModeCombo, 0, 1)
+        self.tiltManualButton = QtWidgets.QPushButton('Manual points…')
+        self.tiltManualButton.setToolTip(
+            'Make a tilt calibration without Focus Lock: focus by hand at a few\n'
+            'positions, record each, and fit a plane through them. The result is\n'
+            'selected for Apply.'
+        )
+        self.tiltManualButton.clicked.connect(
+            lambda *_: self.sigManualTiltCalibration.emit()
+        )
+        grid.addWidget(self.tiltManualButton, 0, 2)
         self.precheckTiltCheck = QtWidgets.QCheckBox('Pre-check')
         self.precheckTiltCheck.setToolTip(
             'Kept for compatibility: the full-route check of calibrated XY limits,\n'
@@ -984,6 +995,7 @@ class TilingWidget(Widget):
         self.stopButton.setEnabled(running)
         self.tiltModeCombo.setEnabled(not running)
         self.tiltCalibrationButton.setEnabled(not running)
+        self.tiltManualButton.setEnabled(not running)
         self._updateTiltActionMenu()
         self.tiltNameEdit.setEnabled(not running)
         self.tiltCalibrationOnlyCheck.setEnabled(not running)

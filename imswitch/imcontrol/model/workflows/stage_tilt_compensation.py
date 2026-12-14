@@ -22,6 +22,13 @@ class TiltSafetyError(ValueError):
     """A tilt calibration or a planned compensation exceeds a safety limit."""
 
 
+class TiltAreaError(TiltSafetyError):
+    """The run leaves the XY area the calibration was recorded over.
+
+    The one refusal a person at the panel may overrule (the plane is then
+    extrapolated); the slope, excursion, step and output limits still hold."""
+
+
 @dataclass(frozen=True)
 class TiltSafetyLimits:
     """Limits that always apply to Apply (not only with Pre-check).
@@ -131,7 +138,7 @@ class TiltPlane:
         tolerance_um = 1.0  # allow small stage re-positioning differences, not a new FOV
         if not (self.x_bounds[0] - tolerance_um <= x_um <= self.x_bounds[1] + tolerance_um
                 and self.y_bounds[0] - tolerance_um <= y_um <= self.y_bounds[1] + tolerance_um):
-            raise ValueError(
+            raise TiltAreaError(
                 f'Tile XY ({x_um:.3f}, {y_um:.3f}) µm is outside the calibrated '
                 f'area X={self.x_bounds}, Y={self.y_bounds} µm'
             )
@@ -159,18 +166,23 @@ class TiltPlane:
         cal_x = self.x_bounds[1] - self.x_bounds[0]
         cal_y = self.y_bounds[1] - self.y_bounds[0]
         if span_x > cal_x + 1.0 or span_y > cal_y + 1.0:
-            raise TiltSafetyError(
+            raise TiltAreaError(
                 f'The tiling area ({span_x:.0f} × {span_y:.0f} µm) is larger than the '
                 f'calibrated area ({cal_x:.0f} × {cal_y:.0f} µm); refusing to extrapolate')
 
 
 def plan_compensation(plane: TiltPlane, *, moves, step_um: float,
-                      limits: TiltSafetyLimits, origin_xy=None) -> CompensationPlan:
+                      limits: TiltSafetyLimits, origin_xy=None,
+                      allow_outside_area: bool = False) -> CompensationPlan:
     """Predict every commanded Z offset and refuse anything over a limit.
 
     Called before any movement (and for the panel's preview without an
     origin). With ``origin_xy`` the XY bounds/extrapolation check is
     included; it is mandatory at run start.
+
+    ``allow_outside_area`` skips only the two area checks (``TiltAreaError``),
+    for a run whose user confirmed extrapolating the plane; every other limit
+    is still enforced on the extrapolated offsets.
     """
     limits.validate()
     for label, slope in (('X', plane.slope_x), ('Y', plane.slope_y)):
@@ -179,8 +191,9 @@ def plan_compensation(plane: TiltPlane, *, moves, step_um: float,
                 f'Calibration {label} slope {slope * 1000:+.2f} µm/mm exceeds the '
                 f'{limits.max_abs_slope_um_per_mm:g} µm/mm limit')
     moves = list(moves)
-    plane.check_span(moves=moves, step_um=step_um)
-    if origin_xy is not None:
+    if not allow_outside_area:
+        plane.check_span(moves=moves, step_um=step_um)
+    if origin_xy is not None and not allow_outside_area:
         plane.check_grid(origin_xy=origin_xy, moves=moves, step_um=step_um)
     gx = gy = 0
     deltas, previous, max_step = [], 0.0, 0.0
