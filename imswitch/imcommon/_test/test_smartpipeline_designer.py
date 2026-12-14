@@ -110,13 +110,13 @@ def test_ports_cables_and_boxes():
     doc.add_step("action", after="tran1")
     doc.add_step("sink", inputs=["gate1.fired"])
     labels = [option.label for option in doc.port_options(None)]
-    assert labels == ["live1 (data)", "gate1.out", "gate1.fired", "tran1 (out)", "acti1 (done)"]
+    assert labels == ["live1 (data)", "gate1.out", "gate1.fired", "gate1.else", "tran1 (out)", "acti1 (done)"]
     kinds = kinds_of(doc)
     assert kinds["live1"] == "image" and kinds["tran1"] == "points" and kinds["acti1"] == "event"
     infos = node_infos(doc)
     assert infos["live1"].title == "Live detector · Camera" and infos["live1"].inputs == ()
-    assert [slot.port for slot in infos["gate1"].outputs] == ["out", "fired"]
-    assert [slot.kind for slot in infos["gate1"].outputs] == ["image", "event"]
+    assert [slot.port for slot in infos["gate1"].outputs] == ["out", "fired", "else"]
+    assert [slot.kind for slot in infos["gate1"].outputs] == ["image", "event", "image"]
     assert infos["sink1"].outputs == () and infos["sink1"].title == "Sink · event-log"
     assert infos["acti1"].title == "Action · move-to" and infos["acti1"].category == PIPELINE_CATEGORY
     assert infos["gate1"].summary == ("Rule  condition",)

@@ -5,7 +5,9 @@ in file order: the source port carries the frame (as the step runner's
 image result), processing steps run through the step runner, a transform
 through the transform registry, a gate decides, a sink logs. A step whose
 input is missing -- because a gate upstream did not open, or because the
-step that made it failed -- is *suppressed* for the tick; so is an action
+step that made it failed -- is *suppressed* for the tick (a closed gate hands
+its input to its ``else`` port instead, so what is wired there runs on exactly
+those ticks); so is an action
 whose input is an event that did not fire (a closed gate's ``fired`` port
 carries ``False`` for observers, it never triggers an action). Then the **action
 chain**: the first action whose inputs are all there starts; the tick ends;
@@ -85,9 +87,16 @@ from imswitch.imcommon.model.smartpipeline import (
     validate_pipeline,
     value_of,
 )
+from imswitch.imcommon.model.conditions import evaluate_condition
 from imswitch.imcommon.model.smartpipeline.frames import finite_value
 from imswitch.imcommon.model.smartpipeline.transforms import subset_points
-from imswitch.imcommon.model.smartpipeline.steps import DEFAULT_COUNT, DEFAULT_INTERVAL_S, DONE_PORT, FIRED_PORT
+from imswitch.imcommon.model.smartpipeline.steps import (
+    DEFAULT_COUNT,
+    DEFAULT_INTERVAL_S,
+    DONE_PORT,
+    ELSE_PORT,
+    FIRED_PORT,
+)
 from imswitch.imcommon.model.workflow.steps import DEFAULT_PORT, SOURCE_PORT, Ref, Save, Source, Workflow
 from imswitch.imcontrol.model.smartpipeline.boxes import map_boxes, mappable_rows, transform_record
 from imswitch.imcontrol.model.smartpipeline.ports import (
@@ -866,26 +875,7 @@ class Engine:
         params = step.params
         reason = ""
         if step.rule == "condition":
-            kind = kind_of(value)
-            if kind == "points":
-                count = int(points_of(value).shape[0])
-                need = int(params.get("min_count", 1) or 0)
-                open_ = count >= need
-                reason = f"{count} point(s), need {need}"
-            elif kind == "value":
-                number = value_of(value)
-                low, high = params.get("min"), params.get("max")
-                open_ = (low is None or number >= low) and (high is None or number <= high)
-                reason = f"{number:g} in [{low}, {high}]"
-            elif kind == "event":
-                open_ = bool(fired_of(value))
-                reason = "fired" if open_ else "not fired"
-            else:
-                open_ = bool(value is not None)
-                reason = kind
-            if params.get("invert"):
-                open_ = not open_
-                reason = f"inverted: {reason}"
+            open_, reason = evaluate_condition(value, params)
         elif step.rule == "min-interval":
             seconds = float(params.get("seconds", DEFAULT_INTERVAL_S))
             open_ = state.last_t is None or now - state.last_t >= seconds
@@ -927,7 +917,9 @@ class Engine:
             self.summary.gates_fired += 1
         self.log.append(tick, now, step.id, "open" if open_ else "closed", rule=step.rule, why=reason)
         event = Event(open_, {"rule": step.rule, "why": reason}, name=step.id)
-        return {DEFAULT_PORT: value, FIRED_PORT: event} if open_ else {FIRED_PORT: event}
+        # Open: the input on ``out``. Closed: the input on ``else``. Never both,
+        # so what is wired to the one is suppressed on the ticks of the other.
+        return {DEFAULT_PORT if open_ else ELSE_PORT: value, FIRED_PORT: event}
 
     # -- sinks ----------------------------------------------------------------
 

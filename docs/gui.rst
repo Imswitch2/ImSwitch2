@@ -2751,6 +2751,29 @@ wired to it starts only on the ticks the gate opened. A ``sink`` of kind ``overl
 marks the points it receives (in the detector's pixels) on the live view
 while the pipeline runs.
 
+**If and else.** A gate has a third port, ``else``. On a tick the gate opens,
+its input leaves on ``out``; on a tick it does not, the same input leaves on
+``else``. So a step wired to ``<gate>.else`` runs exactly on the ticks the
+steps wired to ``<gate>`` are suppressed, whichever rule the gate has (the
+frames between two openings of a ``min-interval`` gate, every tick after a
+``once`` gate has opened, the ticks a ``condition`` does not hold):
+
+.. code-block:: json
+
+   [
+     {"step": "gate", "id": "cell", "rule": "condition", "inputs": ["detect"]},
+     {"step": "action", "id": "scan", "action": "run-scan", "inputs": ["to_scanner"]},
+     {"step": "gate", "id": "idle", "rule": "min-interval", "params": {"seconds": 30}, "inputs": ["cell.else"]},
+     {"step": "action", "id": "note", "action": "log", "params": {"message": "no cell for this frame"}, "inputs": ["idle"]}
+   ]
+
+(``to_scanner`` is the transform of ``cell``'s points.) Only one of the two
+ports is filled per tick, so a step that reads both of one gate is refused
+when the pipeline is checked. The actions on both branches belong to the one
+action chain: the first whose inputs the tick has starts, as before. The
+``condition`` rule itself is unchanged (points: at least ``min_count``; a
+value: within ``min``..``max``; an event: fired; ``invert``).
+
 **Time.** A ``wait`` action does nothing for ``seconds`` (the chain goes on
 afterwards; the pipeline is busy meanwhile). A gate of rule ``delay`` starts
 a timer when a trigger arrives (a fired event, points that are there, any
