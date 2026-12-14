@@ -1192,10 +1192,10 @@ class SetupModesWidget(Widget):
         if editorKind == 'power_binding':  # older editor descriptors
             editorKind = 'compound_binding'
         kind = initial.get('kind', 'fixed')
-        referenceKey = {'roi': 'preset', 'scalar_binding': 'positionId',
-                        'compound_binding': 'reference'}[editorKind]
-        valueKey = {'roi': 'coordinates', 'scalar_binding': 'angleDeg',
-                    'compound_binding': 'value'}[editorKind]
+        referenceKey = spec.get('referenceKey', {'roi': 'preset', 'scalar_binding': 'positionId',
+                        'compound_binding': 'reference'}[editorKind])
+        valueKey = spec.get('valueKey', {'roi': 'coordinates', 'scalar_binding': 'angleDeg',
+                    'compound_binding': 'value'}[editorKind])
         reference = initial.get(referenceKey)
         fixed = initial.get(valueKey)
         if fixed is None:
