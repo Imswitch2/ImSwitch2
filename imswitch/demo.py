@@ -22,8 +22,9 @@ class Demo:
 
 #: A demo whose setup this installation does not ship is not offered.
 DEMOS = (
-    Demo('widefield', 'Camera and stage on a virtual cell (tubulin): live view, snap, recording.',
-         ('example_mock.json',)),
+    Demo('widefield', 'Widefield: a camera, a laser, an XY stage and a focus drive on a virtual '
+                      'cell (tubulin); tiling, autofocus, timelapse.',
+         ('widefield_mock_setup.json', 'example_mock.json')),
     # The two setups with a virtual sample: what is scanned shows structure.
     Demo('monalisa', 'MoNaLISA: a scanned foci lattice on virtual rsEGFP2 mitochondria.',
          ('simple_monalisa_mock_scan_setup.json', 'mock_scan_monalisa_live.json')),

@@ -240,8 +240,7 @@
     "Positioner",
     "Scan",
     "FocusLock",
-    "Rotator",
-    "RotationScan"
+    "Rotator"
   ],
 
   "scan": {

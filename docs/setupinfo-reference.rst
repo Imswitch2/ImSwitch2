@@ -1341,6 +1341,12 @@ pyroServerInfo
 Optional :class:`PyroServerInfo` object.
 Controls the Pyro remote control server for scripting access.
 
+.. note::
+
+   The remote server is experimental in 0.4.0: no authentication, no client
+   package and every REST route a GET.  See "What 0.4.0 Does Not Do" in
+   :doc:`current-state-and-known-issues`.
+
 Key fields:
 
 * ``name`` (str): Server name (default ``"ImSwitchServer"``)
@@ -1824,6 +1830,8 @@ See the bundled example configurations in
   stages plus a simulated galvo/APD point scanner on the ``Advanced`` panel
   (``Galvo X``/``Galvo Y``, ``Mock point detector`` with a ``mockSample``, ``Mock 488 laser``);
   no physical hardware
+* ``widefield_mock_setup.json`` — complete hardware-free widefield microscope
+  (camera, laser, XY stage, focus drive; Tiling, Autofocus, Timelapse)
 * ``example_mock.json`` — minimal mock camera + positioner
 * ``example_monalisa.json`` — MoNaLISA (parallelized RESOLFT) microscope:
   two Hamamatsu cameras, stage scanning with ``BetaScanDesigner`` on the

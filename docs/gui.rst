@@ -420,9 +420,11 @@ not at once.
 
 .. warning::
 
-   BF timelapse currently takes no images.  Each tick calls a
+   Experimental: BF timelapse currently takes no images.  Each tick calls a
    ``setTLshutter`` method that the stand manager does not provide, so it fails
-   with an error in the log before anything is snapped.
+   with an error in the log before anything is snapped.  The Config Studio's
+   widget picker marks the panel *(experimental)*, and ImControl logs a warning
+   when a setup lists it.
 
 .. image:: ./images/auto/BFTimelapseWidget.png
    :align: center
@@ -1466,6 +1468,14 @@ read it with ``getRotatorPosition(name)``; see :doc:`api/api.imcontrol`.
 Rotation scan widget
 --------------------
 
+.. warning::
+
+   Experimental: a new polarization calibration cannot be recorded from the
+   widget, and disarming does not stop the per-frame stepping (both described
+   below).  No shipped setup lists the panel; the Config Studio's widget
+   picker marks it *(experimental)*, and ImControl logs a warning when a setup
+   lists it.
+
 Steps the polarization through a list of angles during a scan, one angle per
 frame, by turning every mount in ``rotators`` (for example a half- and a
 quarter-wave plate) to calibrated positions.  It is loaded by
@@ -1592,11 +1602,13 @@ The panel, **Glycerol motCorr [%]** with **Range: 0-100%**, has a vertical
 slider from 0 to 100 and a text field; moving the slider, or typing a value
 and pressing Enter, sends the collar position in percent.
 
-The widget currently fails to build: it calls ``setSingleStep(0.1)`` on the
-slider, and Qt accepts only whole numbers there.  ImControl does not skip a
-panel that fails, so listing ``MotCorr`` in ``availableWidgets`` stops the
-whole ImControl module from loading; it shows a load error instead.  Leave it
-out until this is fixed.
+.. warning::
+
+   Experimental: the widget currently fails to build.  It calls
+   ``setSingleStep(0.1)`` on the slider, and Qt accepts only whole numbers
+   there.  ImControl leaves a panel that fails out and starts without it, with
+   the error in the log, so listing ``MotCorr`` in ``availableWidgets`` gives
+   no panel.  The Config Studio's widget picker marks it *(experimental)*.
 
 
 Scanning widget
@@ -3517,7 +3529,8 @@ the image, only as wide as the image.
 Code typed at the ``>>>`` prompt runs in the ImSwitch2 process itself, on the
 thread that draws the window, so a long command freezes the GUI until it
 returns.  Its namespace starts empty: the ``api`` object that scripts receive
-is not defined here.  **History** lists earlier commands; **Exceptions..**
+is not defined here.  For a prompt with ``api``, use the console of the
+Scripting module (see :doc:`scripting`).  **History** lists earlier commands; **Exceptions..**
 opens pyqtgraph's panel for inspecting exceptions and their stack traces.
 
 .. image:: ./images/auto/ConsoleWidget.png
