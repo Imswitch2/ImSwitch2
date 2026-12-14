@@ -90,8 +90,8 @@ Two ways in: a ready-made installer, or `pip`.
 
 | | Download | Size |
 |---|---|---|
-| **Windows** (64-bit) | [**ImSwitch2-win64-setup.exe**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-win64-setup.exe) | ~135 MB |
-| **macOS** (Apple Silicon) | [**ImSwitch2-macOS-arm64.dmg**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-macOS-arm64.dmg) | ~175 MB |
+| **Windows** (64-bit) | [**ImSwitch2-win64-setup.exe**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-win64-setup.exe) | ~340 MB |
+| **macOS** (Apple Silicon) | [**ImSwitch2-macOS-arm64.dmg**](https://github.com/Imswitch2/Imswitch2/releases/latest/download/ImSwitch2-macOS-arm64.dmg) | ~300 MB |
 
 Each installs three applications: **ImSwitch2** (everything), **ImSwitch2 ImProcess** (image processing alone, no hardware) and **ImSwitch2 Config Studio** (the setup editor).  Windows puts them in the Start Menu; on macOS drag all three from the disk image into *Applications*.
 
