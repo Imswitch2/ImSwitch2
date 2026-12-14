@@ -814,7 +814,7 @@ colocalization          Processor      Pearson, Manders and overlap channel colo
 frc                     Processor      Fourier ring correlation and single-image FRC resolution estimates
 multicolor-registration Processor      Three-color X-strip bead calibration and alignment HDF5 export
 multicolor-apply        Processor      Apply saved three-color X-strip alignment to deskewed sample volumes
-denoise                 Processor      UNet / UNet+RCAN neural-network denoising (requires torch)
+denoise                 Processor      UNet / UNet+RCAN neural-network denoising (experimental: requires torch and a model you trained; none is shipped)
 deconvolve-rl           Processor      2D Richardson-Lucy deconvolution with a theoretical (Airy or Gaussian) PSF
 smlm-render             Processor      Render a localization table into a super-resolved image/volume
 smlm-filter             Processor      Keep or drop the localizations inside a band of one property (histogram-guided)
@@ -997,8 +997,12 @@ its second input), and ``pick`` accepts only ``points``.
        intermediate axes, then applies the same shift to every slice.
    * - ``denoise``
      - Restoration
-     - Any rank >= 2 image-like result; requires an installed denoising model
-       and torch/torchvision.
+     - Any rank >= 2 image-like result; requires torch/torchvision and a
+       denoising model.  Experimental: ImSwitch2 ships no model and cannot
+       download one.  Put the folder of a model you trained, with its
+       ``config_train.json`` and ``model_best_state_dict.pt``, under
+       ``ImSwitchConfig/denoising_models`` in your user folder and give its
+       name as *Model name*.
      - ``DenoisedResult``.  With padding enabled the original shape is
        preserved; without padding the output can become a cropped plane or
        frame stack depending on the selected frame-like axis.

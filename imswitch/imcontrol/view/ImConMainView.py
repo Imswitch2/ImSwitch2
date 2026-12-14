@@ -864,6 +864,9 @@ class ImConMainView(QtWidgets.QMainWindow):
                     f'widgetLayout names "{widgetKey}", which is not a known'
                     f' widget; skipping it.')
                 continue
+            experimentalNote = panels.experimentalNote(widgetKey)
+            if experimentalNote:
+                self.__logger.warning(f'{experimentalNote} See docs/gui.rst.')
             try:
                 self._createPanelWidget(widgetKey)
             except Exception as e:

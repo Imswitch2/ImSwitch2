@@ -134,13 +134,16 @@ class ViewSetupInfo(SetupInfo):
       Swabian TimeTagger detector)
       (``FLIMHist``, the panel's old key, is renamed to ``Lifetime`` when
       the setup loads, with a log line)
-    - ``Console`` (Python console widget)
+    - ``Console`` (Python console widget; its namespace starts empty, without the
+      scripting ``api``)
     - ``EtSTED`` (etSTED widget)
     - ``Rotator`` (Rotator widget; requires "Rotator" field to be defined)
-    - ``RotationScan`` (Rotation scan widget; requires "Rotator" field to be defined)
+    - ``RotationScan`` (Rotation scan widget; requires "Rotator" field to be defined;
+      experimental: a new calibration cannot be recorded)
     - ``FlipMirror`` (motorized flip mirror widget; requires ``flipMirrors`` field to be defined)
-    - ``MotCorr`` (Leica motorized correction collar widget; requires rs232 stand device to be defined)
-    - ``BFTimelapse`` (BFTimelapse widget)
+    - ``MotCorr`` (Leica motorized correction collar widget; requires rs232 stand device to be defined;
+      experimental: the panel fails to build and is left out)
+    - ``BFTimelapse`` (BFTimelapse widget; experimental: it takes no images)
     - ``Tiling`` (spiral tiling scan widget; requires ``tiling`` field to be defined)
     - ``Timelapse`` (timelapse of camera frames, scans or tilings, with lasers on
       only for each timepoint; optional ``timelapse`` field for its defaults)
