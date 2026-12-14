@@ -423,6 +423,15 @@ share the manager's connection state. Reconnect is blocked during acquisition,
 SLM automatic feedback, active calibration workflows and CGH computation.
 The DVI manager mocks only when ``mockermode`` is set.
 
+``sted_slm_mock_setup.json`` (``python -m imswitch.demo slm``) is the STED
+mock with one DVI SLM in ``mockermode`` and the ``SLMs`` panel: the real
+SLMCore panel, with two sections, on a device that opens no display and
+uploads nothing. Patterns, corrections, saved configurations, Fast Config,
+the Setup Modes bindings and the scripting calls (``getSLMNames``,
+``loadSLMConfig``, ...) can be tried on it. The virtual STED microscope does
+not look at the SLM: its donut comes from the STED model, so the mask does
+not change the image.
+
 Flip mirrors / stands / serial
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

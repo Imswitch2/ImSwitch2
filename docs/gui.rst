@@ -1031,6 +1031,10 @@ physical optics. Configuration loads from Setup Modes require complete
 restoration; a committed configuration or preview is not proof of physical
 upload. Check Hardware Status and the SLM panel before acquisition.
 
+To try the panel without an SLM, start ``python -m imswitch.demo slm``
+(``sted_slm_mock_setup.json``): the STED mock with one SLM in mock mode, which
+opens no display and uploads nothing.
+
 Existing pre-SLMCore multiple-SLM setups require the one-time, reversible
 migration described in :doc:`slmcore-migration`. The panel reports missing
 SLMCore or legacy configuration errors without adding a separate startup
