@@ -37,6 +37,58 @@ microscope before it merges.  The main open workstream is the scanning engine wo
 plan is ``docs/design/plans/scan-engines-rig-test-plan.md``) and the remaining
 galvo/DAQ items below.
 
+.. _what-0-4-0-does-not-do:
+
+What 0.4.0 Does Not Do
+----------------------
+
+Read this before planning an experiment around ImSwitch2 0.4.0.  Each of
+these is a capability a user of another acquisition program may expect and
+will not find; none is a defect of something that is there.
+
+**One description of a whole experiment.**  There is no single place to say
+"these channels, this Z range, these time points, these positions" and get
+one dataset.  Z-stack, time lapse, tiling and multi-colour are separate
+panels and workflows that combine in fixed pairs only: a time lapse of camera
+frames, of one scan or of a tiling (:doc:`timelapse`).  In particular:
+
+- A time lapse has one illumination state per timepoint; a channel sequence
+  (488 nm then 640 nm at each timepoint) is not supported.
+- On a camera rig without a hardware-timed scan engine, a Z-stack is run from
+  a script (:doc:`zstack-workflow`), not from a panel.  The Expert scan panel
+  (:doc:`expert-scanning`) nests timepoints, cycles, planes, tiles and positions in
+  one program, but only on a hardware-timed scan engine.
+- The Tiling targets list is the only position list, and no other
+  acquisition reads it.
+
+**Hardware beyond the microscopes it was built on.**  The device managers
+cover the hardware of the maintainers' rigs (the *Devices* pages list them).
+There is no bridge to Micro-Manager's device adapters, no objective concept
+(the pixel size is one fixed value per camera, ``cameraPixelSizeUm``), and no
+filter wheel, shutter or objective turret device of its own: the only
+multi-position device kind is the flip mirror, for Thorlabs MFF mounts.
+Other hardware needs a device plugin (:doc:`devices/plugins`,
+:doc:`adding-device-support`).
+
+**Remote control as a feature.**  The remote server (``pyroServerInfo`` in
+:doc:`setupinfo-reference`) is experimental.  It is off by default and
+listens on this computer only; it has no authentication, every REST route is
+a GET, including those that move hardware, and no client package or example
+ships with it.  ImSwitch2 has no headless mode and no command-line option
+that runs a script and exits.  For work away from the microscope, use a
+remote desktop.
+
+**Panels that ship unfinished.**  Rotation scan, BF timelapse and the
+correction collar (``MotCorr``) panels are experimental and do not work as
+they stand; :doc:`gui` says what fails in each.  The Config Studio's widget
+picker marks them *(experimental)*, ImControl logs a warning when a setup
+lists one, and no shipped setup does.  The ImProcess Denoise processor needs
+a model you trained yourself: none is shipped and none can be downloaded
+(:doc:`improcess`).
+
+Combined acquisition and wider hardware support are on the roadmap after
+0.4.0.
+
 Known Issues and Limitations
 ----------------------------
 

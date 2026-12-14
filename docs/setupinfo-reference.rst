@@ -1339,6 +1339,12 @@ pyroServerInfo
 Optional :class:`PyroServerInfo` object.
 Controls the Pyro remote control server for scripting access.
 
+.. note::
+
+   The remote server is experimental in 0.4.0: no authentication, no client
+   package and every REST route a GET.  See "What 0.4.0 Does Not Do" in
+   :doc:`current-state-and-known-issues`.
+
 Key fields:
 
 * ``name`` (str): Server name (default ``"ImSwitchServer"``)
