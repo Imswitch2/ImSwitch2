@@ -1,7 +1,7 @@
 """Write an etSTED transform coefficient file from a 2x3 affine map.
 
     python tools/etsted_affine_to_csv.py --matrix A00 A01 A02 A10 A11 A12 \\
-        --out ~/ImSwitchConfig/imcontrol_etsted/transform_pipelines/my_rig.csv
+        --out ~/ImSwitchConfig/calibrations/etsted/my_rig.csv
 
 ``[scan_1, scan_2] = A @ [row, col, 1]``: the camera pixel (row = index along
 axis 0, col = index along axis 1 of the frame array) to the centres, in um, of

@@ -59,7 +59,7 @@ class AutoCalibrationResult:
     ----------
     coefficients : (20,) ndarray
         Polynomial coefficients in the same format as the existing
-        ``transform_pipelines/*.csv`` files.
+        ``calibrations/etsted/*.csv`` files.
     lo_coords_px : (N, 2) ndarray
         Low-resolution bead pixel coordinates (y, x) of the matched
         inlier set, in the lo-res image's pixel coordinate system.

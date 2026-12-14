@@ -7,6 +7,12 @@
   "calibrations/camera_to_mock_xy.json": [
    "1809881d83c830c1d4160ceb2c329952749207687886813328027f1c761dce8e"
   ],
+  "calibrations/etsted/mock_rehearsal_only.csv": [
+   "d58b6c84a3a90d1828d9dc1998a1392e72e8331dc56168a7f47ee39d41816eb0"
+  ],
+  "calibrations/etsted/poly3.py": [
+   "e28df790eab9fad24bc96df33d9d01afda470339fc9730b370aaf21077c13cee"
+  ],
   "calibrations/sim-405on-monalisa-demo.calib.json": [
    "c51b15af9d59de5404240c1a8113ec985462df7329c5456b231c97bd5eb66a0d"
   ],

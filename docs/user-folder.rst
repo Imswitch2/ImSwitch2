@@ -42,17 +42,28 @@ Where the calibrations are
      - Everything of the SLMs panel. ImSwitch2 only chooses this folder; the
        layout below it (``configs/``, ``corrections/``, ``calibrations/``)
        belongs to SLMCore. See :doc:`slmcore-migration`.
-   * - ``imcontrol_etsted/transform_pipelines/``
-     - Coordinate transform calibrations of the EtSTED panel
-       (``imcontrol_etsnouty/`` and ``imcontrol_etmonalisa/`` likewise).
-   * - ``imcontrol_rotscan/``
-     - Polarization calibrations of the Rotation Scan panel.
+   * - ``calibrations/etsted/``
+     - Coordinate transforms of the EtSTED panel: the transform functions
+       (``poly3.py``) and the coefficient files a calibration saves. Up to
+       0.3.0 this was ``imcontrol_etsted/transform_pipelines/``.
+   * - ``calibrations/rotation_scan/``
+     - Polarization calibrations of the Rotation Scan panel. Up to 0.3.0
+       this was ``imcontrol_rotscan/``.
+   * - ``imcontrol_etsnouty/transform_pipelines/``
+     - Coordinate transforms of the EtSNOUTY panel
+       (``imcontrol_etmonalisa/`` likewise).
    * - ``sessions/``
      - Journals of the MoNaLISA calibration locked during an ImProcess
        session, for recovery after a crash.
 
 New calibrations of ImControl go under ``calibrations/``, in a subfolder
 named after their kind.
+
+The EtSTED and Rotation Scan folders are taken over the first time the panel
+is opened in 0.4.0: files in the old folder are moved to the new one, a file
+that differs from one already there is left where it is with a warning in
+the log, and the old folder is removed once empty. An ImSwitch2 0.3.0
+installed beside 0.4.0 no longer finds them in its own folder.
 
 
 Settings and remembered state
@@ -128,8 +139,9 @@ Why it is not tidier
 A rig's options and setup modes name files in this folder, and two ImSwitch2
 versions installed side by side share it. A file that moves is a file an
 older version, or a saved path, no longer finds. So only locations that no
-release has shipped were changed for 0.4.0 (the tilt calibrations and the
-replay device choices), each with the old location still read. Gathering the
-older entries (the ``imcontrol_*`` folders with calibrations in them, the
-settings files loose in the folder) needs a migration step and is planned
+release has shipped were changed freely for 0.4.0 (the tilt calibrations
+and the replay device choices), each with the old location still read. The
+EtSTED and Rotation Scan calibration folders, which no rig was known to rely
+on, were moved with their files. Gathering the remaining entries (the other
+event-triggered panels, the settings files loose in the folder) is planned
 for a later version.
