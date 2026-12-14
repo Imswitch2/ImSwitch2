@@ -32,10 +32,16 @@ def getSystemUserDir():
             SHGFP_TYPE_CURRENT = 0  # Current value
 
             buf = ctypes.create_unicode_buffer(ctypes.wintypes.MAX_PATH)
-            ctypes.windll.shell32.SHGetFolderPathW(0, CSIDL_PERSONAL, 0, SHGFP_TYPE_CURRENT, buf)
+            result = ctypes.windll.shell32.SHGetFolderPathW(
+                0, CSIDL_PERSONAL, 0, SHGFP_TYPE_CURRENT, buf)
 
-            return buf.value
-        except ImportError:
+            # A failed lookup (Documents redirected to a share that is
+            # offline) leaves the buffer empty; returned as it was, the user
+            # folder became a relative "ImSwitchConfig" in whatever folder
+            # ImSwitch was started from. Fall back to the home folder.
+            if result == 0 and buf.value:
+                return buf.value
+        except (ImportError, AttributeError, OSError):
             pass
         #TOOD: How can we ensure that configuration files are updated automatically.. 
     return os.path.expanduser('~')  # Non-Windows system, return home directory
@@ -153,7 +159,7 @@ def syncUserDefaults(sourceRoot, userRoot, history, *, trash=None):
     report = UserDefaultsReport()
 
     shipped = {}
-    for file in glob.glob(os.path.join(sourceRoot, '**'), recursive=True):
+    for file in glob.glob(os.path.join(glob.escape(str(sourceRoot)), '**'), recursive=True):
         filePath = Path(file)
         if filePath.is_file():
             relativePath = filePath.relative_to(sourceRoot).as_posix()
@@ -241,7 +247,17 @@ def initUserFilesIfNeeded():
 
     # Initialize directories
     for userFileDir in UserFileDirs.list():
-        os.makedirs(userFileDir, exist_ok=True)
+        try:
+            os.makedirs(userFileDir, exist_ok=True)
+        except OSError as error:
+            # This runs at import, before a log file or a window exists: the
+            # message is all the user gets, so it names the folder and the
+            # way out instead of a bare errno from deep inside os.makedirs.
+            raise OSError(
+                f'ImSwitch cannot create or use its user folder "{userFileDir}" '
+                f'({type(error).__name__}: {error}). Check that '
+                f'"{_baseUserFilesDir}" is a folder you can write to.'
+            ) from error
 
     if _userDefaultsSynced:
         return

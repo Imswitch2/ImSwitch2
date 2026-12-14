@@ -19,6 +19,13 @@ from imswitch.imcommon.model import dirtools, initLogger
 @dataclass(frozen=True)
 class _Modules:
     enabled: List[str]
+    #: True once the modules were picked in ImSwitch (setEnabledModuleIds).
+    #: It is written to the file only then, and is what keeps the file from
+    #: being byte-identical to a default some version shipped: a picked
+    #: "imcontrol only" was exactly the first shipped default, so the
+    #: defaults sync took it for untouched and put all modules back at the
+    #: next start.
+    chosen: bool = False
 
 
 def getEnabledModuleIds():
@@ -40,7 +47,7 @@ def setEnabledModuleIds(moduleIds):
     Modules given with ``--modules`` stay in force until this run ends, so
     restart with restartArgumentsForModuleChoice() to come up with them. """
     global _modules
-    _modules = dataclasses.replace(_modules, enabled=list(moduleIds))
+    _modules = dataclasses.replace(_modules, enabled=list(moduleIds), chosen=True)
     _writeModulesFile()
 
 
@@ -110,10 +117,16 @@ def _writeModulesFile():
     the shipped one: a rewrite that differs from the shipped file only in
     its layout made syncUserDefaults take it for one the user edited, and
     updates of the default never arrived. """
-    text = _modules.to_json(indent=4) + '\n'
+    content = _modules.to_dict()
+    if not content.get('chosen'):
+        del content['chosen']      # an unpicked file stays the shipped default
+    text = json.dumps(content, indent=4) + '\n'
     try:
         with open(_modulesFilePath, 'r', encoding='utf-8') as modulesFile:
-            if json.loads(modulesFile.read()) == json.loads(text):
+            existing = json.loads(modulesFile.read())
+            if isinstance(existing, dict) and not existing.get('chosen'):
+                existing.pop('chosen', None)
+            if existing == content:
                 return
     except (OSError, ValueError):
         pass
@@ -176,6 +189,39 @@ dirtools.initUserFilesIfNeeded()
 _modulesFilePath = os.path.join(dirtools.UserFileDirs.Config, 'modules.json')
 
 
+def _isModulePackage(moduleId):
+    """ Whether ``imswitch.<moduleId>`` is a package of this ImSwitch. It is
+    looked up, not imported: this runs at import, and importing the modules
+    here would load ImControl in a run that asked for ImProcess alone. """
+    if not moduleId.isidentifier():
+        return False
+    try:
+        spec = importlib.util.find_spec(f'imswitch.{moduleId}')
+    except (ImportError, ValueError):
+        return False
+    return spec is not None and spec.submodule_search_locations is not None
+
+
+def _knownModuleIds(enabled):
+    """ ``enabled`` without repeats and without names that are no package of
+    this ImSwitch. Every enabled id is imported at startup, before a window
+    exists, so one unknown name -- a modules.json left by another ImSwitch
+    version in the shared user folder, a typo -- ended the start with a
+    traceback. Raises ValueError when no module is left. """
+    known, unknown = [], []
+    for moduleId in enabled:
+        if moduleId in known:
+            continue
+        (known if _isModulePackage(moduleId) else unknown).append(moduleId)
+    if unknown:
+        initLogger('modules config').warning(
+            f'{_modulesFilePath} enables {", ".join(map(repr, unknown))}, which '
+            f'this ImSwitch does not have; ignored.')
+    if enabled and not known:
+        raise ValueError('"enabled" names no module of this ImSwitch')
+    return known
+
+
 def _readModulesFile():
     """ The modules modules.json enables, or None when there is no such
     file. It is read at import, before any window or log file exists: a
@@ -190,6 +236,7 @@ def _readModulesFile():
         if not isinstance(enabled, list) or not all(
                 isinstance(moduleId, str) for moduleId in enabled):
             raise ValueError('"enabled" is not a list of module names')
+        data = dict(data, enabled=_knownModuleIds(enabled))
         return _Modules.from_dict(data, infer_missing=True)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         badPath = _modulesFilePath + '.bad'

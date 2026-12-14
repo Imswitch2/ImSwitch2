@@ -107,6 +107,14 @@ class LaserManager(DeviceManagerStatusMixin, ABC):
         return self.__name
 
     @property
+    def hasEmissionSwitch(self) -> bool:
+        """ Whether emission has a switch of its own (``setEnabled``). False
+        for a laser driven by an analog line alone: its value *is* its
+        emission, so a start-up must not restore it. Managers of such lasers
+        set ``_hasEmissionSwitch``. """
+        return bool(self.__dict__.get('_hasEmissionSwitch', True))
+
+    @property
     def isBinary(self) -> bool:
         """ Whether the laser can only be turned on and off, and its value
         cannot be changed. """

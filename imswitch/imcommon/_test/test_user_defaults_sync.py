@@ -240,3 +240,34 @@ def test_the_history_file_is_valid_json_with_a_files_map():
     path = Path(imswitch.__file__).parent / '_data' / 'user_defaults_history.json'
     files = json.loads(path.read_text(encoding='utf-8'))['files']
     assert all(isinstance(hashes, list) and hashes for hashes in files.values())
+
+
+def test_an_install_folder_with_brackets_in_its_name_still_gets_its_defaults(tmp_path):
+    # glob read "[lab]" as a character class and found nothing, so a first
+    # start from such a folder had no setups at all.
+    source, user = tmp_path / '[lab]' / 'user_defaults', tmp_path / 'ImSwitchConfig'
+    _write(source / 'imcontrol_setups' / 'mock.json', NEW)
+
+    report = dirtools.syncUserDefaults(source, user, {}, trash=_Trash())
+
+    assert report.copied == ['imcontrol_setups/mock.json']
+    assert (user / 'imcontrol_setups' / 'mock.json').read_bytes() == NEW
+
+
+def test_a_user_folder_that_cannot_be_created_is_named_in_the_error(tmp_path, monkeypatch):
+    # This happens at import, before any log or window: the message is all
+    # the user sees.
+    blocker = tmp_path / 'not-a-folder'
+    blocker.write_text('a file where the user folder should be')
+
+    class _Dirs:
+        @staticmethod
+        def list():
+            return [str(blocker / 'ImSwitchConfig' / 'config')]
+
+    monkeypatch.setattr(dirtools, 'UserFileDirs', _Dirs)
+    monkeypatch.setattr(dirtools, '_baseUserFilesDir', str(blocker / 'ImSwitchConfig'))
+
+    with pytest.raises(OSError, match='cannot create or use its user folder') as raised:
+        dirtools.initUserFilesIfNeeded()
+    assert 'not-a-folder' in str(raised.value)
