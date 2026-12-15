@@ -40,6 +40,8 @@ Notes on the differences from the ImSwitch 1.x spec this replaces:
 """
 
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -251,6 +253,39 @@ for _distribution, _package in BUNDLED_DEVICE_PLUGINS:
     hiddenimports += _optional(collect_submodules, _package)
     datas += _optional(collect_data_files, _package)
     datas += _optional(copy_metadata, _distribution)
+
+# ---------------------------------------------------------------------------
+# Device plugins the device store offers
+# ---------------------------------------------------------------------------
+# Not part of the bundle's code: wheels the device store of ImControl
+# (Hardware > Install device packages…) unpacks into
+# ImSwitchConfig/python_packages when the user asks for one.  Built here from
+# the checkout, so the store offers the plugins of the commit the installer
+# was built from, with no network and no release assets.  The names are those
+# of imcontrol/model/plugins/store_catalog.py (`shipped`); a test keeps the two
+# lists equal.  pip is there: the build scripts install the wheel with it.
+STORE_DEVICE_PLUGINS = [
+    'imswitch-device-thorlabs',
+    'imswitch-zhinst-devices',
+]
+_store_wheels = PROJECT_ROOT / 'build' / 'device_plugin_wheels'
+if _store_wheels.exists():
+    shutil.rmtree(_store_wheels)
+for _distribution in STORE_DEVICE_PLUGINS:
+    subprocess.check_call([
+        sys.executable, '-m', 'pip', 'wheel', '--no-deps', '--quiet',
+        '--wheel-dir', str(_store_wheels),
+        str(PROJECT_ROOT / 'examples' / 'plugins' / _distribution),
+    ])
+for _wheel in sorted(_store_wheels.glob('*.whl')):
+    datas.append((str(_wheel), os.path.join('imswitch', '_data', 'device_plugins')))
+print(f'[imswitch.spec] device store wheels: '
+      f'{", ".join(path.name for path in sorted(_store_wheels.glob("*.whl")))}')
+# packaging reads wheel tags and requirement markers for the store; its
+# modules are imported inside functions, which static analysis follows, but
+# name them so a refactoring cannot drop them from the bundle unnoticed.
+hiddenimports += ['packaging.tags', 'packaging.utils', 'packaging.requirements',
+                  'packaging.markers', 'packaging.version', 'packaging.specifiers']
 
 hiddenimports += [
     'matplotlib.backends.backend_qt5agg',

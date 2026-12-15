@@ -272,8 +272,9 @@ A bundle adds one folder to its import path at start-up:
 on Windows, ``~/ImSwitchConfig`` elsewhere).  It is for what the bundle does
 not contain -- vendor wrappers (``thorlabs_tsi_sdk``, ``imagingcontrol4``),
 a device plugin that is not bundled, a module a script needs -- and it needs
-no rebuild.  ImSwitch2 never creates it.  Fill it from any Python on the
-machine, which only downloads and unpacks:
+no rebuild.  The device store fills it from the GUI (`The device store`_);
+by hand, fill it from any Python on the machine, which only downloads and
+unpacks:
 
 .. code-block:: bash
 
@@ -319,6 +320,64 @@ Limits: packages must be built for the bundle's Python (3.12) and platform
 (``win_amd64`` or ``macosx_*_arm64``); a compiled package built against
 another numpy than the bundled one may fail to import; and vendor drivers
 still have to be installed as usual.
+
+
+The device store
+================
+
+**Hardware > Install device packages…** in ImControl fills the user packages
+folder without a Python on the machine.  The same entry is in the window that
+appears when a setup fails to load, which is where a setup naming a plugin that
+is not installed ends up.  It lists:
+
+* **The catalog** (``imswitch/imcontrol/model/plugins/store_catalog.py``):
+
+  - *IC Imaging Control 4* -- ``imagingcontrol4`` from PyPI, the vendor package
+    the bundled ``tis.camera-ic4`` plugin needs for a real camera.  It is
+    proprietary; the dialog says so and asks before downloading.
+  - *Thorlabs device plugin* and *Zurich Instruments lock-in plugin* -- wheels
+    of ``examples/plugins`` that the installer carries
+    (``imswitch/_data/device_plugins``, built by ``imswitch.spec`` from the
+    checkout), so they install without network and are those of the installed
+    ImSwitch2.  The Thorlabs plugin takes over the names ``ThorCamTSIManager``
+    and ``KinesisStageManager`` of existing setups; the dialog says so before
+    installing it.  The Zurich Instruments one also fetches ``zhinst-toolkit``.
+
+* **Everything else in the folder**, whoever put it there, with *Remove*.
+
+**Install from PyPI…** takes any package name (``name``, ``name>=1.2``,
+``name[extra]``), and **Install from file…** takes wheel files: a vendor's
+``.whl``, or one fetched elsewhere for a computer without internet.
+**Check for updates** asks PyPI for newer versions.  A shipped plugin shows
+*Update available* when the installed copy is not the one this ImSwitch2 came
+with -- after an ImSwitch2 update that changed the plugin, or for a copy once
+installed by hand.
+
+What it does (``imswitch/imcommon/model/packagestore.py``; no pip is involved):
+
+* It picks the wheel for the bundle's Python and platform, checks the download
+  against the SHA-256 PyPI lists, and unpacks it with its ``.dist-info``.
+* Requirements are followed.  One that ImSwitch2 already contains is left
+  alone, whatever version was asked for, since the bundled copy is the one
+  that is imported; the dialog names what it left alone.
+* A package the bundle contains is refused, as is a wheel for another Python,
+  and a wheel that would overwrite a file of another package.
+* Removing goes by the package's ``RECORD``, so it also works for what ``pip
+  install --target`` put there.
+* **Nothing takes effect before a restart**, which the dialog offers.  The work
+  runs beside the running session; files that have to go are moved to
+  ``.trash`` in the folder (Windows does not delete a DLL that is loaded) and
+  deleted at the next start.
+
+What it cannot do: build a package that PyPI has as source only (it says so;
+use the pip command above with a Python 3.12), run a package's install
+scripts, or install a vendor driver.  In a pip or source installation the
+dialog opens but installs nothing: such an installation does not read the
+folder, and ``pip install`` is the way there.
+
+Not yet tried from a standalone bundle on a rig; the bundle self-test
+(``device store``) installs the shipped wheels into a scratch folder on the
+build runners.
 
 
 Building on Windows
@@ -459,6 +518,7 @@ A passing run::
    ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
    ok    hardware packages (nidaqmx 1.7.0, pyvisa 1.16.2 with @py, pylablib 1.4.5, microscope, numba 0.68.1)
    ok    bundled device plugins (tis.camera-ic4 (imswitch-device-tis 0.1.0))
+   ok    device store (2 shipped wheel(s) install, Python 3.12 on Windows AMD64)
    ok    user packages folder (.../ImSwitchConfig/python_packages: not added, no such folder)
    ok    launch mode (ImSwitch2 -> imswitch)
    ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)

@@ -369,6 +369,32 @@ def _selftest(expected_mode=None):
                          f'{contribution.plugin_version})')
         return ', '.join(found)
 
+    def _device_store():
+        # The store unpacks wheels into the user packages folder.  What a
+        # bundle can get wrong: the wheels it offers were not collected, or
+        # `packaging` cannot tell what this interpreter loads.  Installing one
+        # into a scratch folder exercises both, and the unpacking.
+        import tempfile
+
+        from imswitch.imcommon.model import packagestore
+        from imswitch.imcontrol.model.plugins import store_catalog
+
+        if not packagestore.supportedTags():
+            raise RuntimeError('packaging reports no wheel tags for this interpreter')
+        shipped = [entry for entry in store_catalog.CATALOG if entry.shipped]
+        with tempfile.TemporaryDirectory() as folder:
+            for entry in shipped:
+                if store_catalog.shippedWheel(entry.shipped) is None:
+                    raise RuntimeError(f'no wheel of {entry.shipped} in '
+                                       f'{store_catalog.shippedWheelsFolder()}')
+                store_catalog.installEntry(
+                    store_catalog.CatalogEntry(entry.id, entry.name, '', shipped=entry.shipped),
+                    folder)
+                state = store_catalog.statusOf(entry, folder).state
+                if state != store_catalog.INSTALLED:
+                    raise RuntimeError(f'{entry.shipped} installed, but shows as {state}')
+        return f'{len(shipped)} shipped wheel(s) install, {packagestore.describePython()}'
+
     def _user_packages():
         # The hook ran at import of this script.  Absent on a build machine:
         # that is fine, and what is reported.  A bundle that left out `site`
@@ -455,6 +481,7 @@ def _selftest(expected_mode=None):
     check('scipy.sparse.linalg', _scipy)
     check('hardware packages', _hardware_packages)
     check('bundled device plugins', _device_plugins)
+    check('device store', _device_store)
     check('user packages folder', _user_packages)
     check('launch mode', _launch_mode)
     check('ImProcess application', _improcess_application)

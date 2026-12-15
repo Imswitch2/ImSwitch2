@@ -118,9 +118,19 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
         editAction.triggered.connect(self.openConfigEditor)
         hardwareMenu.addAction(editAction)
 
+        # A setup that names a plugin which is not installed ends up here,
+        # so this is where installing it has to be possible.
+        storeAction = QtWidgets.QAction('Install device packages…', self)
+        storeAction.setToolTip(
+            'Install, update or remove device plugins and vendor Python packages.')
+        storeAction.triggered.connect(self.openDeviceStore)
+        hardwareMenu.addAction(storeAction)
+
         # Kept as attributes for tests and for parity with the normal ImControl view.
         self.pickSetupAction = pickAction
         self.configEditorAction = editAction
+        self.deviceStoreAction = storeAction
+        self._deviceStoreDialog = None
 
     def _resolveActiveSetupPath(self):
         try:
@@ -181,6 +191,18 @@ class ImControlLoadErrorView(ModuleLoadErrorView):
             return
 
         self._restartAfterShutdown(setupChosen=True)
+
+    def openDeviceStore(self):
+        """Show the device store without the failed ImControl controller."""
+        if self._deviceStoreDialog is None:
+            from imswitch.imcontrol.view.DeviceStoreDialog import DeviceStoreDialog
+            self._deviceStoreDialog = DeviceStoreDialog(
+                self, restart=self._restartAfterShutdown)
+        else:
+            self._deviceStoreDialog.refresh()
+        self._deviceStoreDialog.show()
+        self._deviceStoreDialog.raise_()
+        self._deviceStoreDialog.activateWindow()
 
     def openConfigEditor(self):
         """Open Config Studio even though the normal ImControl controller failed."""

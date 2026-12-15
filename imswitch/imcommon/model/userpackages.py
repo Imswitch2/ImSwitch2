@@ -121,6 +121,10 @@ def addUserPackagesFolder(folder=None, *, frozen=None, logger=None):
             logger.info(f'User packages folder {folder}: not present (optional; packages '
                         f'for this bundle\'s {pythonTag} can be installed there)')
             return report
+        # What the device store moved aside while a session had it loaded
+        # (see packagestore): nothing is imported yet, so it can go now.
+        from . import packagestore
+        packagestore.purgeTrash(folder)
         packages = topLevelNames(folder)
     except Exception as e:  # unreadable folder: say so and start without it
         report.reason = f'cannot be read: {e}'

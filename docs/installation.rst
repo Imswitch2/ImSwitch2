@@ -32,7 +32,10 @@ Python packages the bundle lacks -- a vendor wrapper such as
 ``thorlabs_tsi_sdk`` or ``imagingcontrol4``, another device plugin, a module
 a script needs -- go into
 ``ImSwitchConfig/python_packages``, which the installed applications add to
-their import path at start-up:
+their import path at start-up.  **Hardware > Install device packages…** does
+that from the GUI (the vendor package for The Imaging Source cameras, the
+Thorlabs and Zurich Instruments plugins, any package on PyPI, or a wheel
+file).  By hand:
 
 .. code-block:: bash
 
