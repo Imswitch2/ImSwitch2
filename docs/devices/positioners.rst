@@ -19,10 +19,10 @@ For the manager-writing-side perspective see
 
 **Vendor libraries.**  The ``hardware`` extra (``pip install -e
 ".[hardware]"``, see :doc:`../installation`) installs ``pylablib``
-(Kinesis), ``nidaqmx`` and ``pyvisa`` / ``pyvisa-py`` (RS-232 devices).
+(Kinesis), ``nidaqmx``, ``pyvisa`` / ``pyvisa-py`` (RS-232 devices) and
 ``thorlabs_apt_device``, which ``BSC203StageManager`` and
-``KDC101PositionerManager`` need, is in no extra: install it with ``pip
-install thorlabs_apt_device``.  The PI wrapper is bundled; the SmarACT
+``KDC101PositionerManager`` need; the standalone installers carry them
+too.  The PI wrapper is bundled; the SmarACT
 ``MCSControl`` library comes from the vendor's installer.
 
 

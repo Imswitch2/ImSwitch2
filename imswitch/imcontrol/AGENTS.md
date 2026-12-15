@@ -17,6 +17,7 @@ Paths below are relative to this package.
 | `model/managers/MultiManager.py` | per-device instantiation by `managerName` |
 | `model/managers/<family>/` | `detectors`, `lasers`, `positioners`, `rotators`, `rs232`, `slms`, `stands`, `flipMirrors`, `instruments`, `pulsegen`; base class per family beside the concrete ones |
 | `model/plugins/` | `DevicePluginRegistry` (`registry.py`), `builtins.py`, entry-point discovery, `manifest.py` kinds, `validate-setup` CLI (`__main__.py`) |
+| `model/plugins/store_catalog.py`, `view/DeviceStoreDialog.py` | the device store (Hardware > Install device packages…): what it offers and its dialog; the installing is `imswitch/imcommon/model/packagestore.py`, Qt-free; lists that must agree are pinned by `_test/unit/test_device_store.py` |
 | `model/interfaces/`, `model/lantzdrivers/` | vendor drivers and their `*_mock.py` |
 | `model/devices/` | device status, graph, lifecycle (reconnect), acquisition gate |
 | `model/resources.py` | `ResourceRegistry`: reservations and command admission |

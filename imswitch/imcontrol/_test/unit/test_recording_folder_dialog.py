@@ -186,6 +186,7 @@ def test_each_menu_holds_one_kind_of_thing(mainView):
                               'Load parameters from saved Zarr store…',
                               'Save Widget States…', 'Load Widget States…']
     assert menus['&Hardware'] == ['Pick hardware setup…', 'Edit hardware configuration…',
+                                  'Install device packages…',
                                   'What this setup can scan…', 'Hardware status…',
                                   'Calibrations…']
     assert menus['&View'] == ['Add panel…', 'Log', 'Reset panel layout']
