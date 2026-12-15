@@ -2,6 +2,13 @@
 Changelog
 *********
 
+v0.4.1 (Unreleased)
+===================
+
+**Changes**
+
+- **Tiling mosaic: a single mosaic saves as HDF5 or OME-Zarr too.** The result of the **Tiling mosaic** reconstructor could be saved as OME-TIFF only, unless it was a timelapse; the save dialog, auto-save and a workflow's Save step refused the other formats. Nothing in the file writing required this: the limit was left from before the mosaic used the shared image writer. A 2-D or volumetric mosaic now saves in all three formats, with its pixel size (and Z step) and the stitching provenance (manifest, detector, layout, shading, downsampling) in the HDF5 or Zarr attributes, as in the OME description of the TIFF. Simulated only.
+
 v0.4.0 (2026-12-14)
 ===================
 

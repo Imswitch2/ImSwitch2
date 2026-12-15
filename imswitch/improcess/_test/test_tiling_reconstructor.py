@@ -183,6 +183,48 @@ def test_result_saves_as_ome_tiff_with_its_calibration(tmp_path):
     assert 'PhysicalSizeX="0.25"' in xml
 
 
+@pytest.mark.parametrize('depth', [1, 4])
+def test_result_saves_as_hdf5_and_zarr_with_its_calibration(tmp_path, depth):
+    """A single mosaic, flat or volumetric, is an image in every container."""
+    import h5py
+    import zarr
+
+    rng = np.random.default_rng(0)
+    shape = (8, 8) if depth == 1 else (depth, 8, 8)
+    folder = _write_run(
+        tmp_path / 'tiling_1',
+        [
+            ('a.tiff', rng.integers(0, 1000, shape).astype(np.uint16), (0, 0)),
+            ('b.tiff', rng.integers(0, 1000, shape).astype(np.uint16), (0, 8)),
+        ],
+        depth=depth, z_step=0.6 if depth > 1 else 0.0,
+    )
+    data_obj = SimpleNamespace(dataPath=str(folder / 'a.tiff'))
+    result = TilingReconstructor().process(data_obj, _params())
+    assert result.supported_formats == ('tiff', 'hdf5', 'zarr')
+    expected = np.asarray(result.data)
+    labels = 'Y,X' if depth == 1 else 'Z,Y,X'
+    scales = [0.25, 0.25] if depth == 1 else [0.6, 0.25, 0.25]
+
+    result.save(tmp_path / 'mosaic.h5')
+    with h5py.File(tmp_path / 'mosaic.h5', 'r') as handle:
+        np.testing.assert_array_equal(handle['data'][...], expected)
+        assert handle['data'].attrs['axis_labels'] == labels
+        # Fiji's convention: always (z, y, x).
+        assert list(handle['data'].attrs['element_size_um'])[-2:] == [0.25, 0.25]
+        assert 'PhysicalSizeX="0.25"' in handle.attrs['ome_xml']
+        assert json.loads(handle.attrs['tiling_downsample'])['factor'] == 1
+
+    result.save(tmp_path / 'mosaic.ome.zarr')
+    root = zarr.open_group(str(tmp_path / 'mosaic.ome.zarr'), mode='r')
+    np.testing.assert_array_equal(root['0'][...], expected)
+    multiscale = dict(root.attrs['ome'])['multiscales'][0]
+    assert [axis['name'] for axis in multiscale['axes']] == labels.lower().split(',')
+    transform = multiscale['datasets'][0]['coordinateTransformations'][0]
+    assert list(transform['scale']) == scales
+    assert json.loads(root.attrs['tiling_downsample'])['factor'] == 1
+
+
 def test_v2_detector_changes_reuse_alignment_only_layout(monkeypatch, tmp_path):
     """Payload intensity/selection cannot trigger a second geometry solve."""
     import importlib

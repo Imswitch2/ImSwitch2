@@ -194,9 +194,6 @@ class TilingMosaicResult(ProcessingResult):
         #: For a timelapse: the record of what was used (manifests with
         #: fingerprints, alignment mode, layout, drift), JSON-safe.
         self.timelapse = timelapse
-        if timelapse is not None:
-            # A stack along T goes through the shared writer in every container.
-            self.supported_formats = ("tiff", "hdf5", "zarr")
         #: ``(T, 2)`` drift correction (row, col pixels) per plane, or ``None``.
         self.drift_yx = None if drift_yx is None else np.asarray(drift_yx, dtype=float)
         self.output_origin_yx = tuple(output_origin_yx)
@@ -207,12 +204,15 @@ class TilingMosaicResult(ProcessingResult):
         self.manifest = str(manifest) if manifest is not None else None
 
 
-    supported_formats = ("tiff",)
+    #: A mosaic is an image: 2-D, volumetric or a stack along T, it goes
+    #: through the shared writer in every container.
+    supported_formats = ("tiff", "hdf5", "zarr")
 
     def write_files(self, plan, document) -> None:
         if plan.fmt not in self.supported_formats:
             raise ValueError(
-                f'TilingMosaicResult only supports fmt="tiff", got "{plan.fmt}"'
+                f"TilingMosaicResult supports fmt in {self.supported_formats}, "
+                f'got "{plan.fmt}"'
             )
         from imswitch.improcess.model.result_io import save_image_result
 

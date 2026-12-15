@@ -498,10 +498,21 @@ def test_a_timelapse_mosaic_saves_in_every_container_with_its_time_axis(tmp_path
     result.save(str(tmp_path / "out.ome.zarr"))
     root = zarr.open_group(str(tmp_path / "out.ome.zarr"), mode="r")
     assert root["0"].shape == shape and list(root.attrs["t_seconds"]) == [0.0, 20.0, 40.0]
-    # A single tiling still saves as TIFF only.
+    # One timepoint of it is a single mosaic, and saves in the same containers.
     single = run_reconstruction(TilingReconstructor(), _source(manifest.parent / "t0" / "tiles.json"),
                                 _params(refine=False, _series="this")).result
-    assert single.supported_formats == ("tiff",)
+    assert single.supported_formats == ("tiff", "hdf5", "zarr")
+    single.save(str(tmp_path / "single.h5"))
+    with h5py.File(tmp_path / "single.h5", "r") as handle:
+        assert handle["data"].shape == shape[1:] and "t_seconds" not in handle
+        assert handle.attrs["kind"] == "imswitch-tiling-mosaic-provenance/1"
+        assert handle.attrs["manifest"] == str(manifest.parent / "t0" / "tiles.json")
+        assert "placement_path" in handle.attrs["layout"]
+    single.save(str(tmp_path / "single.ome.zarr"))
+    root = zarr.open_group(str(tmp_path / "single.ome.zarr"), mode="r")
+    assert root["0"].shape == shape[1:]
+    assert root.attrs["kind"] == "imswitch-tiling-mosaic-provenance/1"
+    assert root.attrs["manifest"] == str(manifest.parent / "t0" / "tiles.json")
 
 
 def test_the_reconstructor_runs_as_a_workflow_step_on_the_timelapse_manifest(tmp_path, scene, jitter):
