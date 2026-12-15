@@ -115,6 +115,8 @@ def test_setup_template_builds_a_working_detector_manager():
     try:
         detector = manager["TISCam"]
         handle = manager.startAcquisition(liveView=False)
+        # Frames are kept only while a chunk consumer is registered.
+        detector.startChunkConsumer("recording")
         detector._camera.simulate_hardware_trigger(4)
 
         frames = detector.readChunk("recording")
