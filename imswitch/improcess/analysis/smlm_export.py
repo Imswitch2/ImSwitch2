@@ -206,6 +206,78 @@ def _read_pixelsize_yaml(path: Path) -> float | None:
     return None
 
 
+def thunderstorm_columns(result: LocalizationResult) -> list[tuple[str, np.ndarray]]:
+    """``(header, values)`` per column of a ThunderSTORM table for ``result``.
+
+    The header fields are the ones ThunderSTORM itself writes and
+    :func:`~imswitch.improcess.analysis.smlm_import.read_thunderstorm_csv`
+    reads back: ``id``, ``frame``, ``x [nm]``, ``y [nm]``, ``z [nm]`` (3D
+    only), ``sigma [nm]`` or ``sigma1 [nm]``/``sigma2 [nm]``,
+    ``intensity [photon]``, and ``uncertainty [nm]`` (2D) or
+    ``uncertainty_xy [nm]``/``uncertainty_z [nm]`` (3D).
+
+    * **Frames and ids count from 1**, as ThunderSTORM's do; the table counts
+      frames from 0.
+    * **Everything is in nanometres**, declared in the header, so the file
+      reads the same whatever pixel size the reader is told.
+    * **One width when the PSF is round.** ``sigma`` when the x and y widths
+      agree in every row, ``sigma1``/``sigma2`` (x, y) otherwise.
+    * **ThunderSTORM has one lateral uncertainty.** Where the x and y
+      precisions differ their root mean square is written; the axial width
+      (``sigma_z_nm``) has no ThunderSTORM column and is not written. Use the
+      Picasso or ImSwitch2 HDF5 formats to keep those.
+    """
+    locs = result.locs
+    three_d = result.dims == "3D"
+    count = len(locs)
+    columns: list[tuple[str, np.ndarray]] = [
+        ("id", np.arange(1, count + 1, dtype=np.int64)),
+        ("frame", np.asarray(locs.frame, dtype=np.int64) + 1),
+        ("x [nm]", np.asarray(locs.x_nm)),
+        ("y [nm]", np.asarray(locs.y_nm)),
+    ]
+    if three_d:
+        columns.append(("z [nm]", np.asarray(locs.z_nm)))
+    sigma_x, sigma_y = np.asarray(locs.sigma_x_nm), np.asarray(locs.sigma_y_nm)
+    if np.array_equal(sigma_x, sigma_y, equal_nan=True):
+        columns.append(("sigma [nm]", sigma_x))
+    else:
+        columns += [("sigma1 [nm]", sigma_x), ("sigma2 [nm]", sigma_y)]
+    columns.append(("intensity [photon]", np.asarray(locs.photons)))
+    lp_x = np.asarray(locs.lp_x_nm, dtype=np.float64)
+    lp_y = np.asarray(locs.lp_y_nm, dtype=np.float64)
+    # Exactly the stored value where both axes agree (the usual case), so a
+    # round trip does not pick up a rounding step from the mean.
+    lateral = np.where(lp_x == lp_y, lp_x, np.sqrt((lp_x ** 2 + lp_y ** 2) / 2.0))
+    if three_d:
+        columns += [("uncertainty_xy [nm]", lateral),
+                    ("uncertainty_z [nm]", np.asarray(locs.lp_z_nm))]
+    else:
+        columns.append(("uncertainty [nm]", lateral))
+    return columns
+
+
+def export_thunderstorm_csv(result: LocalizationResult, path: Path) -> Path:
+    """Write ``result`` as a ThunderSTORM-style CSV; returns the path written.
+
+    See :func:`thunderstorm_columns` for the columns and what they hold.
+    Values are written with nine significant digits, enough to read a
+    float32 back unchanged.
+    """
+    path = Path(path)
+    columns = thunderstorm_columns(result)
+    header = ",".join(f'"{name}"' for name, _values in columns)
+    integer = {"id", "frame"}
+    table = np.column_stack(
+        [np.asarray(values, dtype=np.float64) for _name, values in columns]
+    )
+    np.savetxt(
+        str(path), table, delimiter=",", header=header, comments="",
+        fmt=["%d" if name in integer else "%.9g" for name, _values in columns],
+    )
+    return path
+
+
 def open_in_napari_storm(result: LocalizationResult, path: Path | None = None) -> Path:
     """Export ``result`` and open it in napari-storm if installed.
 
@@ -238,7 +310,9 @@ def open_in_napari_storm(result: LocalizationResult, path: Path | None = None) -
 
 __all__ = [
     "export_picasso_hdf5",
+    "export_thunderstorm_csv",
     "read_picasso_hdf5",
+    "thunderstorm_columns",
     "to_picasso_recarray",
     "open_in_napari_storm",
 ]

@@ -159,7 +159,7 @@ selected results…*, *Run workflow over files…*; see
 :doc:`improcess-workflows`).  **Preferences → Default folders…** sets
 where the open and save dialogs start (see :ref:`improcess-saving`).  The
 *File tools*
-toolbar carries quick load, virtual load, *Save reconstruction…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
+toolbar carries quick load, virtual load, *Save result…* and *Export figure…*. When the Graph panel is loaded, *Export graph…* saves its current plot as PNG or SVG.
 *Virtual load data* opens the selected TIFF/OME-TIFF, HDF5 or Zarr dataset
 as a lazy current-data source so the raw-data panel can show the mean image
 and individual frames without materializing the whole stack first.  Normal
@@ -354,8 +354,8 @@ mention is placed by the same rule.
 
 The **Shortcuts** menu lists the current key bindings and opens the editor
 (*Configure shortcuts…*).  The defaults follow Fiji: ``Ctrl+O`` quick load,
-``Ctrl+Shift+O`` virtual load, ``Ctrl+S`` save reconstruction,
-``Ctrl+Shift+S`` save all reconstructions, ``Ctrl+Shift+C``
+``Ctrl+Shift+O`` virtual load, ``Ctrl+S`` save result,
+``Ctrl+Shift+S`` save all results, ``Ctrl+Shift+C``
 brightness/contrast, ``Ctrl+Shift+Z`` channels, ``Ctrl+Shift+D`` duplicate,
 ``Ctrl+Shift+X`` crop/substack, ``Ctrl+H`` graph, ``Ctrl+K`` profile,
 ``Ctrl+T`` ROI manager and ``Ctrl+M`` ROI stats; the ROI manager adds its
@@ -403,14 +403,31 @@ confirmation still guards against flooding napari with layers.
 Saving results
 ==============
 
-*File → Save reconstruction…* (``Ctrl+S``) saves the active result.  The file
-suffix picks the format, and the dialog offers OME-TIFF (``.ome.tif``) first,
-then HDF5 (``.h5``) and OME-Zarr (``.ome.zarr``); pixel size, axis labels and
-units are written with the pixels.  *Save all reconstructions…* writes every
-result in the list into one chosen folder as ``<name>.reconstruction.tiff``,
-numbering a name that already exists.  *Save coefficients of
-reconstruction…* and *Save all coefficients…* apply to MoNaLISA results
-only.
+*File → Save result…* (``Ctrl+S``) saves the active result; right-clicking an
+entry of the result list and choosing *Save result…* saves that entry.  The
+dialog offers the formats of that result and no others, the usual one first:
+
+* an image offers OME-TIFF (``.ome.tif``), then HDF5 (``.h5``) and OME-Zarr
+  (``.ome.zarr``); pixel size, axis labels and units are written with the
+  pixels;
+* a localization table offers Picasso HDF5, CSV, ThunderSTORM CSV and
+  ImSwitch2 HDF5 (see :ref:`improcess-saving-localizations`);
+* other tables, points and masks offer what their kind can be written as
+  (CSV, HDF5, JSON, TIFF).
+
+**The entry selected in the dialog decides the format**, not the suffix of the
+name typed: two entries can share a suffix.  A name typed without a fitting
+suffix gets the entry's suffix appended.  When the save succeeds the status bar
+names every file written; when it fails a message says why, and nothing is
+left half-written.
+
+*Save all results…* writes every result in the list into one chosen folder,
+each in the first format of its kind, as ``<name>.reconstruction<suffix>``
+(``.ome.tif`` for an image, ``.hdf5`` for a localization table), numbering a
+name that already exists.  A result that cannot be saved does not stop the
+others: the status bar says how many were saved and a message names the ones
+that failed.  *Save coefficients of reconstruction…* and *Save all
+coefficients…* apply to MoNaLISA results only.
 
 **Preferences → Default folders…** chooses where the dialogs start.
 *Open data from* sets the folder for *Quick load*, *Virtual load* and
@@ -2877,6 +2894,8 @@ value entered under *Enter below*, and with *From the recording* it works in
 1 nm pixels.  Enter the pixel size for live runs, or re-run the batch
 reconstruction on the saved data afterwards.
 
+.. _improcess-importing-localizations:
+
 Importing localization tables
 =============================
 
@@ -2912,6 +2931,46 @@ themselves are exact either way — the pixel size only sets the scale of a
 later Picasso export, and the preview histogram's bin floor when no preview
 pixel size was chosen — but nothing downstream should report the assumed
 value as measured.
+
+.. _improcess-saving-localizations:
+
+Saving localization tables
+--------------------------
+
+*File → Save result…* (or *Save result…* on the entry in the result list)
+with a localization table active offers four formats.  Which to pick:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 76
+
+   * - To open the table in
+     - Pick
+   * - Picasso, napari-storm
+     - **Picasso HDF5** (``.hdf5``), the first entry.  A ``locs`` dataset
+       with positions in camera pixels (z in nm) and a ``.yaml`` beside it
+       that carries the pixel size; keep the two files together.
+   * - ThunderSTORM, and tools that read its tables
+     - **ThunderSTORM CSV** (``.csv``).  The header ThunderSTORM writes
+       (``"frame","x [nm]","y [nm]"``, ``"sigma [nm]"``,
+       ``"intensity [photon]"``, ``"uncertainty [nm]"``, ...), everything in
+       nanometres and frames counted from 1.
+   * - A spreadsheet, pandas, MATLAB
+     - **CSV** (``.csv``).  The table as it is held: one column per field
+       (``frame``, ``x_nm``, ``y_nm``, ...), frames counted from 0.
+   * - ImSwitch2 again, with nothing lost
+     - **ImSwitch2 HDF5** (``.h5``).  The table in nanometres under
+       ``localizations``, with the pixel size and the processing history.
+
+Picasso HDF5 and ImSwitch2 HDF5 are both HDF5 files with different contents,
+and the two CSV entries share ``.csv``, which is why the entry picked in the
+dialog decides and not the suffix.  ThunderSTORM has one lateral uncertainty
+and no axial PSF width: where the x and y precisions of a row differ, their
+root mean square is written, and ``sigma_z_nm`` is not written.  The Picasso
+and ThunderSTORM files open again through
+:ref:`Importing localization tables <improcess-importing-localizations>`.
+In a workflow the same formats are the ``save`` step's ``fmt``: ``picasso``,
+``thunderstorm``, ``csv`` and ``hdf5``.
 
 .. _improcess-comet-drift:
 

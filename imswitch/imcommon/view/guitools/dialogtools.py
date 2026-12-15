@@ -163,15 +163,27 @@ def askForTextInput(widget, title, label, suggested=None):
     return result if okClicked else None
 
 
-def askForFilePath(widget, caption=None, defaultFolder=None, nameFilter=None, isSaving=False,multiFiles=False):
+def askForFilePath(widget, caption=None, defaultFolder=None, nameFilter=None, isSaving=False,multiFiles=False,
+                   initialFilter=None, returnSelectedFilter=False):
     """ Asks the user to pick a file path. Returns the file path if "OK" is
-    clicked, None otherwise. """
+    clicked, None otherwise.
+
+    With ``returnSelectedFilter`` the answer is ``(path, selectedFilter)``:
+    the name filter the user left selected, for a caller whose filters stand
+    for formats that a suffix alone does not tell apart. ``initialFilter``
+    preselects one of the filters in ``nameFilter``. """
     func = (QtWidgets.QFileDialog().getOpenFileName if not isSaving and not multiFiles
             else QtWidgets.QFileDialog().getOpenFileNames if not isSaving
             else QtWidgets.QFileDialog().getSaveFileName)
 
-    result = func(widget, caption=caption, directory=defaultFolder, filter=nameFilter)[0]
-    return result if result else None
+    kwargs = {'initialFilter': initialFilter} if initialFilter else {}
+    result, selectedFilter = func(
+        widget, caption=caption, directory=defaultFolder, filter=nameFilter, **kwargs
+    )
+    result = result if result else None
+    if returnSelectedFilter:
+        return result, (selectedFilter or None)
+    return result
 
 
 def askForFolderPath(widget, caption=None, defaultFolder=None):

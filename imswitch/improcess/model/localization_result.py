@@ -277,13 +277,31 @@ class LocalizationResult(ProcessingResult):
     # -- persistence ------------------------------------------------------
 
 
-    supported_formats = ("csv", "hdf5", "picasso")
+    supported_formats = ("csv", "hdf5", "picasso", "thunderstorm")
+
+    def save_choices(self):
+        """Picasso HDF5 first: it is what Picasso and napari-storm open.
+
+        ``.hdf5`` and ``.csv`` each name two different layouts here, which is
+        why the dialog entry decides the format and not the suffix: the
+        Picasso file (``locs`` dataset, pixels, a ``.yaml`` beside it) against
+        this program's own table (``localizations`` dataset, nanometres), and
+        the plain column dump against the ThunderSTORM header.
+        """
+        from imswitch.improcess.model.save_protocol import FORMAT_CHOICES, SaveChoice
+
+        return (
+            FORMAT_CHOICES["picasso"],
+            FORMAT_CHOICES["csv"],
+            FORMAT_CHOICES["thunderstorm"],
+            SaveChoice("ImSwitch2 HDF5", "hdf5", ".h5", (".hdf5", ".hdf")),
+        )
 
     def plan_save(self, path: Path, fmt: str):
         from imswitch.improcess.model.save_protocol import SavePlan, companion_json_path
 
         path = Path(path)
-        if fmt == "csv":
+        if fmt in ("csv", "thunderstorm"):
             # CSV has no metadata slot and its first line is the column header
             # contract; the provenance rides in a listed companion.
             return SavePlan(path, fmt, (companion_json_path(path),))
@@ -298,6 +316,12 @@ class LocalizationResult(ProcessingResult):
 
         if plan.fmt == "csv":
             self._save_csv(plan.primary)
+            write_companion_json(plan.primary, document)
+        elif plan.fmt == "thunderstorm":
+            # Deferred import to avoid a model -> analysis import cycle.
+            from imswitch.improcess.analysis.smlm_export import export_thunderstorm_csv
+
+            export_thunderstorm_csv(self, plan.primary)
             write_companion_json(plan.primary, document)
         elif plan.fmt == "hdf5":
             self._save_hdf5(plan.primary)
@@ -315,8 +339,8 @@ class LocalizationResult(ProcessingResult):
                 info.write_text("", encoding="utf-8")
         else:
             raise ValueError(
-                f"LocalizationResult supports CSV, HDF5, or picasso/napari-storm, "
-                f"got {plan.fmt!r}"
+                f"LocalizationResult supports CSV, ThunderSTORM CSV, HDF5, or "
+                f"picasso/napari-storm, got {plan.fmt!r}"
             )
 
     @classmethod
