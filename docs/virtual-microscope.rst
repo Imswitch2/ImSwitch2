@@ -618,7 +618,8 @@ Shipped setups and demos
   APD in STED mode and a widefield camera on the ``vimentin`` cell; a 640 nm
   excitation and a 775 nm STED laser with analog power lines. Raise the STED
   laser and the image sharpens from about 205 nm to about 60 nm and dims, and
-  the donut bleaches what it scans.
+  the donut bleaches what it scans. It has the Live Reconstruction panel
+  (*View only* on the APD: switch **Live** on and run a scan).
 * ``python -m imswitch.demo confocal`` -- the confocal point-scanning mock.
 * ``python -m imswitch.demo monalisa`` -- the MoNaLISA camera on the
   ``omp25`` mitochondria (rsEGFP2), in planes with a 412 nm axial response

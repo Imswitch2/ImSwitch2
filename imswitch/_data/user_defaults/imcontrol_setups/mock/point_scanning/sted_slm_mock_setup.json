@@ -167,6 +167,7 @@
     "Image",
     "Laser",
     "Scan",
+    "LiveRecon",
     "SLMs",
     "SetupModes"
   ],
@@ -182,8 +183,8 @@
     "colocalizationPanel": false,
     "multicolorPanel": false,
     "reconstructors": [
-      "monalisa",
-      "view-only"
+      "view-only",
+      "monalisa"
     ],
     "processors": []
   }

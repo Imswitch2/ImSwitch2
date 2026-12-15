@@ -137,7 +137,8 @@
     "Recording",
     "Image",
     "Laser",
-    "Scan"
+    "Scan",
+    "LiveRecon"
   ],
   "processing": {
     "graphPanel": false,
@@ -151,8 +152,8 @@
     "colocalizationPanel": false,
     "multicolorPanel": false,
     "reconstructors": [
-      "monalisa",
-      "view-only"
+      "view-only",
+      "monalisa"
     ],
     "processors": []
   }
