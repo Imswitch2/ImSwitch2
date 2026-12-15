@@ -2,12 +2,21 @@
 Changelog
 *********
 
+<<<<<<< HEAD
 Unreleased
 ==========
 
 **Changes**
 
 - **SMLM localizer: the progress bar follows the frames.** A localization run reported nothing until it was done, so the bar sat at 0 and then jumped to the end. It now advances with the frames localized and says ``frame 1200/5000, 8431 localizations``, and **Cancel** stops the run at the next frame instead of after the whole movie. The table it produces is unchanged.
+=======
+v0.4.1 (Unreleased)
+===================
+
+**Changes**
+
+- **SMLM render panel: the controls work with napari-storm 3.3.** napari-storm 3.3 renamed colour-by-depth in its settings, and ``pip install "imswitch2[storm]"`` installs it since its release. With it a localization result fell back to its histogram preview instead of the point cloud, and every change in the *SMLM render* panel (width mode, sigma, crop range, colour by depth) was refused, with only a warning in the log. The viewer now speaks to 3.1 and 3.3 alike; with 3.3, colour-by-depth keeps the summed image, so dense regions stay brighter. The panel has no *Apply* button because every change is drawn at once. Where nothing can draw the change, the panel is disabled and says why (napari-storm not installed, as in the installers; ``napariStormViewer`` off in the setup; or a graphics session the viewer cannot start on) instead of offering controls that do nothing, and a change the renderer refuses is reported in the status bar. Tested against napari-storm 3.1.0 and 3.3.0 without a GPU; not yet on a rig.
+>>>>>>> a41e181c (SMLM render panel: work with napari-storm 3.3, and say when nothing can draw)
 
 v0.4.0 (2026-12-14)
 ===================

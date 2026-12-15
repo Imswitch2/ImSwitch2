@@ -284,19 +284,23 @@ class SmlmRenderWidget(QtWidgets.QWidget):
         has_uncertainty: bool = False,
         name: str = "",
         count: int = 0,
+        problem: str = "",
     ) -> None:
         """Enable and shape the controls for the selected result.
 
         A control the data cannot support is disabled, and says why in its
         tooltip. The fixed-width rows are hidden while the width comes from
         the localization precision, since they cannot apply in that mode.
+
+        ``problem`` says why the selected result is not drawn as a point
+        cloud at all; the controls are then disabled and it is shown instead.
         """
         self.setEnabled(available)
         if not available:
-            self._status.setText(
+            self._status.setText(problem or (
                 "No localization result selected. Select one to control how it "
                 "is rendered."
-            )
+            ))
             return
 
         self._status.setText(

@@ -58,6 +58,7 @@ class NapariStormDisplay:
         self._select_renderer = None
         self._budget = None
         self._import_failed = False
+        self._renderer_failed = False
         # Ids are handed out once and never reissued: a recycled id is how a
         # stale handle gets mistaken for a live one.
         self._ids = itertools.count(1)
@@ -78,6 +79,23 @@ class NapariStormDisplay:
     def importable(self) -> bool:
         """Whether napari-storm can be imported at all."""
         return self._load() is not None
+
+    @property
+    def problem(self) -> str:
+        """Why nothing can be drawn, in words for the user; empty when it can."""
+        if self._renderer_failed:
+            return (
+                "The point-cloud viewer could not start on this graphics "
+                "session (see the log), so these controls have nothing to "
+                "change."
+            )
+        if self._load() is not None:
+            return ""
+        return (
+            "The point-cloud viewer needs the napari-storm package, which is "
+            "not installed (pip install \"imswitch2[storm]\"), so these "
+            "controls have nothing to change."
+        )
 
     def _load(self):
         """Import napari-storm lazily; ``None`` when it is not installed."""
@@ -106,6 +124,7 @@ class NapariStormDisplay:
         except Exception as exc:  # noqa: BLE001 - never take the viewer down
             self._logger.warning("Could not create a napari-storm renderer: %s", exc)
             self._import_failed = True
+            self._renderer_failed = True
             return None
         return self._renderer
 
@@ -249,22 +268,41 @@ class NapariStormDisplay:
         Read from the settings actually planned with, which may have refused
         the override. A napari-storm that predates the choice always windows
         per localization, so there is nothing to tell it.
-        """
-        if not self._summed_contrast_supported():
-            return
-        settings = self._settings(self._traits(result))
-        self._renderer.set_appearance(
-            dataset_id,
-            self._core.LayerAppearance(
-                summed_contrast=not bool(settings.z_color_encoding)
-            ),
-        )
 
-    def _summed_contrast_supported(self) -> bool:
-        appearance = getattr(self._core, "LayerAppearance", None)
-        return appearance is not None and "summed_contrast" in {
-            field.name for field in fields(appearance)
-        }
+        From napari-storm 3.3 the renderer can colour-code through the sum
+        itself (``color_coded``): overlapping localizations blend to the mean
+        of their colours and the window sets brightness only, so the summed
+        image stays on and is told that the values are colours.
+        """
+        names = self._field_names("LayerAppearance")
+        if "summed_contrast" not in names:
+            return
+        depth = self._depth_coloured(self._settings(self._traits(result)))
+        if "color_coded" in names:
+            appearance = self._core.LayerAppearance(
+                summed_contrast=True, color_coded=depth
+            )
+        else:
+            appearance = self._core.LayerAppearance(summed_contrast=not depth)
+        self._renderer.set_appearance(dataset_id, appearance)
+
+    def _field_names(self, value_object: str) -> frozenset:
+        """The fields the installed napari-storm gives one of its value objects.
+
+        Asked of the package rather than assumed, because they differ between
+        the releases this viewer runs on (see :meth:`_settings`).
+        """
+        cls = getattr(self._core, value_object, None)
+        if cls is None:
+            return frozenset()
+        return frozenset(field.name for field in fields(cls))
+
+    @staticmethod
+    def _depth_coloured(settings) -> bool:
+        """Whether planned settings colour by depth, in either spelling."""
+        if hasattr(settings, "z_color_encoding"):
+            return bool(settings.z_color_encoding)
+        return getattr(settings, "color_by", None) == "z"
 
     def _traits(self, result):
         """Declare what this table actually recorded, not what it could have.
@@ -295,25 +333,40 @@ class NapariStormDisplay:
         applied on top and then sanity-checked against ``traits``, because the
         planner *raises* on variable mode without uncertainty or z-colour
         without a z axis, and a stale control must not be able to cause that.
+
+        Overrides are kept in this viewer's own vocabulary and translated to
+        the installed napari-storm's here: colour-by-depth is the boolean
+        ``z_color_encoding`` up to 3.1 and ``color_by="z"`` from 3.3. A key
+        the installed release does not know is left out rather than passed
+        on, since one unknown keyword would refuse every redraw.
         """
         core = self._core
         if traits.uncertainty_defined:
-            fields: dict[str, Any] = {"mode": 1}
+            chosen: dict[str, Any] = {"mode": 1}
         else:
-            fields = {
+            chosen = {
                 "mode": 0,
                 "fixed_sigma_xy_nm": FALLBACK_SIGMA_NM,
                 "fixed_sigma_z_nm": FALLBACK_SIGMA_NM,
             }
-        fields.update(self._overrides)
+        chosen.update(self._overrides)
 
-        if fields.get("mode") == 1 and not traits.uncertainty_defined:
-            fields["mode"] = 0
-        if fields.get("z_color_encoding"):
-            # Colour-by-depth is fixed-mode only, and needs a z axis to read.
-            if not traits.zdim_present or fields.get("mode") != 0:
-                fields["z_color_encoding"] = False
-        return core.GaussianSettings(**fields)
+        if chosen.get("mode") == 1 and not traits.uncertainty_defined:
+            chosen["mode"] = 0
+        # Colour-by-depth is fixed-mode only, and needs a z axis to read.
+        depth = (
+            bool(chosen.pop("z_color_encoding", False))
+            and traits.zdim_present
+            and chosen.get("mode") == 0
+        )
+        known = self._field_names("GaussianSettings")
+        if "z_color_encoding" in known:
+            chosen["z_color_encoding"] = depth
+        elif "color_by" in known:
+            chosen["color_by"] = "z" if depth else None
+        return core.GaussianSettings(
+            **{key: value for key, value in chosen.items() if key in known}
+        )
 
     # -- live controls ----------------------------------------------------
 
