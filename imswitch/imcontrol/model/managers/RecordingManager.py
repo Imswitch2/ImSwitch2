@@ -147,6 +147,62 @@ def _describeMemory(nbytes) -> str:
         return f'{nbytes / 1024 ** 3:.1f} GiB'
     return memory_limits.describeBytes(nbytes)
 
+def _processMemoryBytes() -> Tuple[Optional[int], Optional[int]]:
+    """(memory this process holds now, the most it has held), in bytes; None
+    for what cannot be read. The peak is only known on Windows."""
+    try:
+        import psutil
+        info = psutil.Process().memory_info()
+        return int(info.rss), (int(info.peak_wset) if hasattr(info, 'peak_wset') else None)
+    except Exception:
+        return None, None
+
+
+def memoryAfterRecordingLine(recordingManager, detectorNames) -> str:
+    """One log line saying what holds memory once a recording has ended.
+
+    "RAM stayed high after the scan" cannot be diagnosed from a report: the
+    line names the process's memory and, of what ImSwitch can account for,
+    who holds it -- each detector's queues, latest frame and driver
+    buffers, and the recordings kept in memory for ImProcess. What the
+    process holds beyond that sum is held elsewhere (another panel, ImProcess,
+    a vendor library).
+    """
+    describe = _describeMemory
+    parts = []
+    accounted = 0
+    try:
+        # Every detector, not only the recorded ones: a camera left running
+        # beside the recording holds memory too.
+        names = list(recordingManager.detectorsManager.getAllDeviceNames())
+    except Exception:
+        names = list(detectorNames or ())
+    for name in names:
+        try:
+            held = recordingManager.detectorsManager[name].memoryHeld()
+        except Exception:
+            continue
+        held = {what: int(nbytes) for what, nbytes in held.items() if nbytes}
+        accounted += sum(held.values())
+        parts.append(f'{name}: ' + (', '.join(
+            f'{what} {describe(nbytes)}' for what, nbytes in held.items()) or 'nothing'))
+    try:
+        kept = int(recordingManager.heldMemoryRecordingBytes())
+    except Exception:
+        kept = 0
+    accounted += kept
+    parts.append(f'recordings kept in memory: {describe(kept)}')
+    rss, peak = _processMemoryBytes()
+    available = _availableMemoryBytes()
+    process = 'process memory unknown' if rss is None else f'process holds {describe(rss)}'
+    if peak is not None:
+        process += f' (peak {describe(peak)})'
+    if available is not None:
+        process += f', {describe(available)} free on this computer'
+    return (f'Memory after the recording: {process}. Accounted for by the recording '
+            f'side, {describe(accounted)}: ' + '; '.join(parts) + '.')
+
+
 # Finishing a recording drains whatever the writer queue holds -- up to
 # WRITER_QUEUE_MAX_BYTES of full-size camera frames, minutes of writing on a
 # slow disk -- so the drain is bounded by *progress*, not by a deadline: a
@@ -4761,9 +4817,11 @@ class RecordingWorker(Worker):
                     detectorNames, LeasePurpose.RECORDING
                 )
             self._record()
+            self._logMemoryAfterRecording(detectorNames)
 
         except Exception as e:
             self.__logger.error(f'Recording failed: {e}', exc_info=True)
+            self._logMemoryAfterRecording(detectorNames)
             signalFailure = getattr(
                 self.__recordingManager, '_signalRecordingFailed', None
             )
@@ -5675,6 +5733,14 @@ class RecordingWorker(Worker):
             )
         except Exception as exc:
             self.__logger.debug(f'No memory estimate for this recording: {exc!r}')
+
+    def _logMemoryAfterRecording(self, detectorNames) -> None:
+        """Say in the log what holds memory now that the recording is over."""
+        try:
+            self.__logger.info(
+                memoryAfterRecordingLine(self.__recordingManager, detectorNames))
+        except Exception as exc:
+            self.__logger.debug(f'No memory line for this recording: {exc!r}')
 
     def releaseScanBoundary(self):
         """The scan's frame boundary (see RecordingManager.markScanBoundary).

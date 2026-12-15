@@ -7,6 +7,10 @@ v0.4.1 (Unreleased)
 
 **Changes**
 
+- **A recording says in the log what holds memory when it ends.** One line after every recording (*Memory after the recording: …*) gives the memory the ImSwitch process holds (on Windows also the most it has held), the memory free on the computer, and what the recording side accounts for: per detector the frames waiting for a reader, the latest frame and, for a Hamamatsu camera, the driver's reserved frame ring, plus the recordings kept in memory for ImProcess. Memory the process holds beyond that sum is held elsewhere. Added to find RAM that stayed high after scans on a MoNaLISA rig with Hamamatsu cameras; that cause is not found yet.
+
+- **The latest frame of a camera no longer keeps a whole block of frames in memory.** A camera driver hands the frames since the last read over as one block (the Hamamatsu driver: every frame since then, gigabytes after a backlog). The frame kept for the live view was a view of that block, so the block stayed in memory until the next read, after its frames were written. The kept frame is now a copy of its own. Simulated only.
+
 - **TIS (IC4) camera: only the newest frame is kept while nothing reads the queue.** The camera plugin kept every frame in a 256-frame queue, copying each delivered frame, although a camera used for the focus lock or live view only ever reads the newest one. With a microsecond exposure the queue overflowed in every session and the window stalled for seconds. Frames are now kept (up to ``maxQueuedFrames``) only while a chunk consumer is registered (a recording, BeadRec, live reconstruction, a workflow); with none, each frame replaces the one before and the camera callback copies only the newest frame of a burst. A consumer that registers starts at fresh frames. A real overflow while recording is logged at most once every 10 s, with the number of frames lost, instead of once per session. The memory of that queue (256 full frames per camera, about 1.3 GB for a 5 megapixel 8-bit camera) is also no longer held after a recording or scan ends. Simulated with the mock camera; not checked at kHz frame rates.
 
 v0.4.0 (2026-12-14)
