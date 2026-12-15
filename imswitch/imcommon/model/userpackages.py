@@ -1,7 +1,7 @@
 """ Python packages a user adds to a standalone bundle, without rebuilding it.
 
 A frozen ImSwitch2 has no site-packages and no pip: everything it can import
-was decided at build time.  Vendor wrappers that are not on PyPI
+was decided at build time.  Vendor wrappers the bundle may not carry
 (``thorlabs_tsi_sdk``, ``imagingcontrol4``), device plugins and modules a
 script needs can still be added, by installing them into
 ``ImSwitchConfig/python_packages`` with any Python of the bundle's version::

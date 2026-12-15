@@ -2,6 +2,13 @@
 Changelog
 *********
 
+v0.4.1 (Unreleased)
+===================
+
+**Changes**
+
+- **The installers carry the TIS (IC4) camera plugin and** ``thorlabs_apt_device``. A setup that names ``tis.camera-ic4`` loads in an installed ImSwitch2 without a manual ``pip install --target`` of the plugin, and the plugin is updated with every ImSwitch2 release instead of staying at the copy once put into ``ImSwitchConfig/python_packages`` (such a copy is no longer used and can be deleted). The vendor's ``imagingcontrol4`` package is proprietary and is still installed into that folder, as is the IC4 GenTL producer by the vendor's installer. ``thorlabs-apt-device`` (KDC101, BSC203, flip mirrors) joins the ``hardware`` extra and so the installers. The Thorlabs example plugin is not bundled: it would take over ``ThorCamTSIManager`` and ``KinesisStageManager`` in existing setups. Checked by the bundle self-test on the build runners; not yet tried from an installed bundle on a rig.
+
 v0.4.0 (2026-12-14)
 ===================
 

@@ -98,6 +98,14 @@ _HARDWARE_MODULES = (
     'pyvisa', 'pyvisa_py',
     'pylablib', 'pylablib.devices.Thorlabs',
     'microscope', 'microscope.abc', 'microscope.lights.cobolt',
+    'thorlabs_apt_device', 'thorlabs_apt_device.devices.kdc101',
+    'thorlabs_apt_device.devices.bsc',
+)
+
+# Device plugins the bundle carries (imswitch.spec, BUNDLED_DEVICE_PLUGINS),
+# as (kind, manager id) the plugin registry must resolve, and the class too.
+_BUNDLED_DEVICE_MANAGERS = (
+    ('detector', 'tis.camera-ic4'),
 )
 
 
@@ -341,6 +349,26 @@ def _selftest(expected_mode=None):
         return (f'nidaqmx {nidaqmx.__version__}, pyvisa {pyvisa.__version__} with @py, '
                 f'pylablib {pylablib.__version__}, microscope, numba {numba.__version__}')
 
+    def _device_plugins():
+        # A bundled plugin is found through its `imswitch.manifest` entry
+        # point (its .dist-info), read from its manifest (a data file) and
+        # loaded by name: three things static analysis sees none of.  Loading
+        # the class needs no vendor SDK; a plugin imports that when a device
+        # opens.
+        from imswitch.imcontrol.model.plugins.registry import build_default_registry
+
+        registry = build_default_registry(discover=True)
+        found = []
+        for kind, managerId in _BUNDLED_DEVICE_MANAGERS:
+            contribution = registry.resolve(kind, managerId)
+            if contribution is None:
+                raise RuntimeError(f'{kind} manager {managerId} is not registered; was '
+                                   f'its plugin installed before the bundle was built?')
+            registry.load_manager_class(kind, managerId)
+            found.append(f'{managerId} ({contribution.plugin_name} '
+                         f'{contribution.plugin_version})')
+        return ', '.join(found)
+
     def _user_packages():
         # The hook ran at import of this script.  Absent on a build machine:
         # that is fine, and what is reported.  A bundle that left out `site`
@@ -426,6 +454,7 @@ def _selftest(expected_mode=None):
     check('module packages', _module_packages)
     check('scipy.sparse.linalg', _scipy)
     check('hardware packages', _hardware_packages)
+    check('bundled device plugins', _device_plugins)
     check('user packages folder', _user_packages)
     check('launch mode', _launch_mode)
     check('ImProcess application', _improcess_application)

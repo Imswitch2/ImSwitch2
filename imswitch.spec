@@ -189,7 +189,7 @@ hiddenimports += collect_submodules('pyqtgraph.console')
 # The `hardware` extra
 # ---------------------------------------------------------------------------
 # The build scripts install the wheel with its `hardware` extra (setup.cfg:
-# nidaqmx, pylablib, pyvisa, pyvisa-py, microscope).  Everything here goes
+# nidaqmx, pylablib, pyvisa, pyvisa-py, microscope, thorlabs-apt-device).  Everything here goes
 # through _optional, so a build environment without the extra still builds --
 # a bundle without hardware support, as before.  Vendor drivers (NI-DAQmx,
 # NI-VISA, Thorlabs Kinesis/FTDI, DCAM, ...) are NOT bundled: every package
@@ -228,6 +228,30 @@ hiddenimports += _optional(collect_submodules, 'pylablib',
 # (it is nidaqmx's own `grpc` extra) and its stubs would only add warnings.
 hiddenimports += _optional(collect_submodules, 'nidaqmx',
                            filter=lambda name: '_grpc' not in name and '._stubs' not in name)
+# thorlabs_apt_device (KDC101, BSC203, flip mirrors) is imported inside
+# functions and try blocks; its device modules are small and pure Python.
+hiddenimports += _optional(collect_submodules, 'thorlabs_apt_device')
+datas += _optional(copy_metadata, 'thorlabs-apt-device')
+
+# ---------------------------------------------------------------------------
+# Bundled device plugins
+# ---------------------------------------------------------------------------
+# Device plugins of examples/plugins that the build scripts install beside the
+# wheel (distribution name, import package).  A plugin is found through its
+# `imswitch.manifest` entry point, so its .dist-info has to come along, and
+# its manifest, schemas and setup templates are data files.  Only plugins that
+# take no manager name from an in-tree manager belong here: a bundled plugin
+# with aliases would change which code drives a device of an existing setup.
+# The vendor SDK a plugin drives is not bundled (imagingcontrol4 is
+# proprietary); it goes into ImSwitchConfig/python_packages.
+BUNDLED_DEVICE_PLUGINS = [
+    ('imswitch-device-tis', 'imswitch_device_tis'),
+]
+for _distribution, _package in BUNDLED_DEVICE_PLUGINS:
+    hiddenimports += _optional(collect_submodules, _package)
+    datas += _optional(collect_data_files, _package)
+    datas += _optional(copy_metadata, _distribution)
+
 hiddenimports += [
     'matplotlib.backends.backend_qt5agg',
     'PyQt5.Qsci',          # imscripting's editor; imported through qtpy

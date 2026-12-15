@@ -155,12 +155,14 @@ explicit about, because each one looks like a bug when you hit it:
 
 **The hardware Python packages are bundled; vendor drivers are not.**
     See `Hardware support`_.  The bundle carries the ``hardware`` extra
-    (``nidaqmx``, ``pylablib``, ``pyvisa``, ``pyvisa-py``, ``microscope``) and
-    pyserial, but not the drivers and SDKs those talk to (NI-DAQmx, NI-VISA,
-    Hamamatsu DCAM, the Thorlabs ThorCam / Kinesis software, ...), nor vendor
-    Python packages that are not on PyPI (``thorlabs_tsi_sdk``,
-    ``imagingcontrol4``).  A bundled ImSwitch2 drives hardware on a machine
-    whose drivers are already in place.
+    (``nidaqmx``, ``pylablib``, ``pyvisa``, ``pyvisa-py``, ``microscope``,
+    ``thorlabs-apt-device``), pyserial and the device plugin
+    ``imswitch-device-tis`` (`Bundled device plugins`_), but not the drivers
+    and SDKs those talk to (NI-DAQmx, NI-VISA, Hamamatsu DCAM, the Thorlabs
+    ThorCam / Kinesis software, ...), nor vendor Python packages that are not
+    on PyPI (``thorlabs_tsi_sdk``) or are proprietary (``imagingcontrol4``).
+    A bundled ImSwitch2 drives hardware on a machine whose drivers are
+    already in place.
 
 **ImProcess drop-in plugins still work.**
     Those are loaded by file path out of ``ImSwitchConfig/improcess_plugins``,
@@ -201,6 +203,10 @@ microscope      Its submodules (not the test suite, not ``microscope.gui``):
 pylablib        Its submodules but ``pylablib.legacy``, so scripts can use
                 any pylablib device; ImSwitch2 itself uses
                 ``pylablib.devices.Thorlabs`` (Kinesis, Elliptec, MFF).
+thorlabs-apt-   Its submodules: ``KDC101PositionerManager``,
+device          ``BSC203StageManager`` and the flip mirrors import
+                ``thorlabs_apt_device.devices.<controller>`` inside functions
+                and try blocks.  Pure Python on pyserial.
 ==============  ==========================================================
 
 None of them loads a driver at import: nidaqmx loads the NI-DAQmx C library
@@ -220,8 +226,42 @@ Still installed separately, on the machine that runs the bundle: the vendor
 drivers and SDKs -- NI-DAQmx, NI-VISA (or use ``visaBackend: "@py"``),
 Hamamatsu DCAM, the Thorlabs Kinesis / ThorCam software and FTDI driver, The
 Imaging Source's IC4 runtime, ... -- and the vendor Python packages that are
-not on PyPI (``thorlabs_tsi_sdk``, ``imagingcontrol4``).  NI-DAQmx has no
+not on PyPI (``thorlabs_tsi_sdk``) or that their licence keeps out of a GPL
+installer (``imagingcontrol4``, which is on PyPI).  NI-DAQmx has no
 macOS driver at all, so on macOS ``nidaqmx`` imports but cannot open a device.
+
+
+Bundled device plugins
+======================
+
+The installers carry the device plugin ``imswitch-device-tis`` (The Imaging
+Source cameras on IC Imaging Control 4, manager ``tis.camera-ic4``) from
+``examples/plugins``.  ``imswitch-bundle.yml`` and both build scripts install
+it from the checkout beside the wheel (``pip install --no-deps
+./examples/plugins/imswitch-device-tis``, not editable), so a release ships the
+plugin of its own commit, and ``BUNDLED_DEVICE_PLUGINS`` in ``imswitch.spec``
+collects its modules, its data files (manifest, schema, setup template) and its
+``.dist-info``, through which the plugin registry finds it.
+
+What it means on a rig:
+
+* A setup that names ``tis.camera-ic4`` loads in an installed ImSwitch2 with
+  nothing added.  A real camera still needs the vendor's Python package, which
+  is proprietary and not bundled, in the user packages folder (``pip install
+  --target "<ImSwitchConfig>/python_packages" --python-version 3.12
+  --only-binary=:all: imagingcontrol4``), and the IC4 GenTL producer from The
+  Imaging Source's installer.  Without them the detector starts on its mock
+  camera and says why.
+* The plugin is updated with ImSwitch2.  A copy of ``imswitch_device_tis``
+  left in ``ImSwitchConfig/python_packages`` by an earlier manual install is
+  no longer used -- the bundle's own modules always win -- and the start-up
+  log names it as duplicating a bundled package.  It can be deleted;
+  ``imagingcontrol4`` beside it must stay.
+
+Only a plugin that takes no manager name from an in-tree manager is bundled.
+``imswitch-device-thorlabs`` declares the aliases ``ThorCamTSIManager`` and
+``KinesisStageManager``; bundled, it would replace the in-tree managers of
+existing setups, so it stays an install from a source checkout.
 
 
 Adding Python packages to a bundle
@@ -230,8 +270,8 @@ Adding Python packages to a bundle
 A bundle adds one folder to its import path at start-up:
 ``ImSwitchConfig/python_packages`` (``%USERPROFILE%\Documents\ImSwitchConfig``
 on Windows, ``~/ImSwitchConfig`` elsewhere).  It is for what the bundle does
-not contain -- vendor wrappers that are not on PyPI (``thorlabs_tsi_sdk``,
-``imagingcontrol4``), a device plugin, a module a script needs -- and it needs
+not contain -- vendor wrappers (``thorlabs_tsi_sdk``, ``imagingcontrol4``),
+a device plugin that is not bundled, a module a script needs -- and it needs
 no rebuild.  ImSwitch2 never creates it.  Fill it from any Python on the
 machine, which only downloads and unpacks:
 
@@ -418,6 +458,7 @@ A passing run::
    ok    module packages (imcontrol, improcess, imscripting)
    ok    scipy.sparse.linalg (SciPy 1.18.1, Python 3.12.x)
    ok    hardware packages (nidaqmx 1.7.0, pyvisa 1.16.2 with @py, pylablib 1.4.5, microscope, numba 0.68.1)
+   ok    bundled device plugins (tis.camera-ic4 (imswitch-device-tis 0.1.0))
    ok    user packages folder (.../ImSwitchConfig/python_packages: not added, no such folder)
    ok    launch mode (ImSwitch2 -> imswitch)
    ok    ImProcess application (ImSwitch2.ImProcess, standalone defaults)
@@ -434,7 +475,7 @@ Every check runs; the process exits non-zero if any failed.
 ``hardware packages`` imports the ``hardware`` extra and pyserial as the
 device managers do (``nidaqmx``, ``nidaqmx.system``, ``pyvisa``,
 ``pyvisa_py``, ``pylablib.devices.Thorlabs``, ``microscope.lights.cobolt``,
-``serial.tools.list_ports``, ...), checks that NidaqManager accepts nidaqmx,
+``serial.tools.list_ports``, ``thorlabs_apt_device.devices.kdc101``, ...), checks that NidaqManager accepts nidaqmx,
 creates and closes a pyvisa ``@py`` resource manager, and has numba compile a
 one-line function (llvmlite's library loads).  None of that needs a driver,
 which is why it can run on the CI runners; it fails on a bundle built without
