@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**Changes**
+
+- **SMLM localizer: the progress bar follows the frames.** A localization run reported nothing until it was done, so the bar sat at 0 and then jumped to the end. It now advances with the frames localized and says ``frame 1200/5000, 8431 localizations``, and **Cancel** stops the run at the next frame instead of after the whole movie. The table it produces is unchanged.
+
 v0.4.0 (2026-12-14)
 ===================
 
