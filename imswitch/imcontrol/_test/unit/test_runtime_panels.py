@@ -774,6 +774,74 @@ def test_adding_autofocus_takes_no_camera_lease(imcontrolApp, monkeypatch):
 
 
 # --------------------------------------------------------------------------
+# Live Reconstruction, Bead Rec, Smart Pipeline: built without touching a
+# detector, and working once added
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize('key', ['LiveRecon', 'BeadRec', 'SmartPipeline'])
+def test_adding_an_acquisition_tool_takes_no_lease_and_no_frame_queue(
+        imcontrolApp, monkeypatch, key):
+    """These panels lease a detector and read its frame queue while they
+    run. Adding one must do neither: the camera keeps doing what it does."""
+    app = imcontrolApp()
+    detectors = app.master.detectorsManager
+    touched = []
+    realAcquire = detectors.acquire
+    monkeypatch.setattr(detectors, 'acquire',
+                        lambda names, purpose: (touched.append(('acquire', names, purpose)),
+                                                realAcquire(names, purpose))[1])
+    camera = detectors['Camera']
+    realStart = camera.startChunkConsumer
+    monkeypatch.setattr(camera, 'startChunkConsumer',
+                        lambda *args, **kwargs: (touched.append(('consumer', args)),
+                                                 realStart(*args, **kwargs))[1])
+
+    assert app.controller.addPanel(key) == 'added'
+
+    assert app.ui.warnings == []
+    assert type(app.controller.controllers[key]).__name__ == f'{key}Controller'
+    assert app.dockedInArea(key)
+    assert touched == []
+
+
+def test_a_runtime_smart_pipeline_panel_gets_the_mode_service(imcontrolApp):
+    app = imcontrolApp()
+
+    assert app.controller.addPanel('SmartPipeline') == 'added'
+
+    assert app.controller.controllers['SmartPipeline']._smartModeService \
+        is app.controller.smartModeService
+
+
+def test_a_live_reconstruction_added_later_reconstructs_the_camera_stream(imcontrolApp, qtbot):
+    """Added on a running session, the panel offers the setup's detector and
+    reconstructors, and a free-running View only run on the mock camera
+    receives frames, holds a result and gives its lease back when stopped."""
+    from imswitch.imcontrol.view.widgets.LiveReconWidget import MODE_FREE
+
+    app = imcontrolApp()
+    assert app.controller.addPanel('LiveRecon') == 'added'
+    live = app.controller.controllers['LiveRecon']
+    widget = app.view.widgets['LiveRecon']
+    assert widget.selectedDetector() == 'Camera'
+    assert 'view-only' in live._offered
+    # It is one of the controllers setup modes and the close sequence see.
+    assert app.controller.setupModeController._controllers['LiveRecon'] is live
+
+    live.selectReconstructor('view-only')
+    widget.setMode(MODE_FREE)
+    widget.setFramesPerUpdate(2)
+    live.setLiveEnabled(True)
+    try:
+        assert live._run is not None, widget.statusText()
+        qtbot.waitUntil(lambda: live._heldResult is not None, timeout=30000)
+    finally:
+        live.setLiveEnabled(False)
+    qtbot.waitUntil(lambda: live._run is None, timeout=30000)
+    assert live._heldResult is not None
+
+
+# --------------------------------------------------------------------------
 # SLMCore: optional package boundary and full Setup Mode round trips
 # --------------------------------------------------------------------------
 
