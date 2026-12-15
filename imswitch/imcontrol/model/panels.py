@@ -127,6 +127,11 @@ class PanelSpec:
     layoutOnly: bool = False
     """ Built only where the setup's ``widgetLayout`` places it. """
 
+    experimental: str = ''
+    """ What does not work yet, for a panel that ships unfinished; empty for
+    every other panel. The Config Studio's widget picker shows it, and
+    ImControl logs it at startup when a setup lists the panel. """
+
     @property
     def zone(self) -> DockZone:
         return STACKS[self.stack].zone
@@ -206,7 +211,9 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     _spec('BeadRec', 'Bead Rec', 'Analysis', _S, _UNCHECKED,
           stack='tools'),
     _spec('BFTimelapse', 'BFTimelapse', 'Analysis', _S, _HARDWARE,
-          stack='acquisition', layoutOnly=True),
+          stack='acquisition', layoutOnly=True,
+          experimental='It takes no images: each tick fails on a shutter call '
+                       'the stand manager does not provide.'),
     # -- Advanced -------------------------------------------------------------
     _spec('Watcher', 'File Watcher', 'Advanced', _L,
           stack='acquisition', tabRank=6),
@@ -246,10 +253,13 @@ PANELS: Dict[str, PanelSpec] = {spec.key: spec for spec in (
     _spec('Rotator', 'Rotator', 'Control', _S, _HARDWARE,
           stack='stage', size=_SC),
     _spec('RotationScan', 'RotationScan', 'Control', _S, _HARDWARE,
-          stack='acquisition'),
+          stack='acquisition',
+          experimental='A new polarization calibration cannot be recorded (the first '
+                       'step fails), and disarming does not stop the per-frame stepping.'),
     _spec('MotCorr', 'Motorized Correction Collar', 'Control', _S, _HARDWARE,
           section='microscopeStand',
-          stack='stage', size=_SC),
+          stack='stage', size=_SC,
+          experimental='The panel fails to build and is left out.'),
     _spec('Scan', 'Scan', 'Control', _S, _SCAN, section='scan',
           stack='acquisition', tabRank=1),
     # -- Other ----------------------------------------------------------------
@@ -308,6 +318,15 @@ def defaultPlacement(key: str) -> Placement:
     return Placement(zone=stack.zone, stack=stack.name, position=stack.position,
                      tabRank=spec.tabRank if spec is not None else DEFAULT_TAB_RANK,
                      order=_TABLE_ORDER.get(key, len(_TABLE_ORDER)), related=stack.name)
+
+
+def experimentalNote(key: str) -> str:
+    """What does not work yet in an experimental panel, as one sentence
+    naming it; ``''`` for every other panel and for unknown keys."""
+    spec = PANELS.get(key)
+    if spec is None or not spec.experimental:
+        return ''
+    return f'{spec.displayName} ({key}) is experimental. {spec.experimental}'
 
 
 def isFatalAtStartup(key: str) -> bool:

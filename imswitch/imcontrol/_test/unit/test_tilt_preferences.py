@@ -38,7 +38,7 @@ def test_calibration_uses_workspace_not_recording_root(monkeypatch, tmp_path):
     from imswitch.imcommon.model import dirtools
     monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
     path = new_tilt_calibration_folder()
-    assert path.parent == tmp_path / 'imcontrol' / 'tilt_calibrations'
+    assert path.parent == tmp_path / 'calibrations' / 'tilt'
     assert path.name.startswith('calibration_')
 
 
@@ -46,7 +46,7 @@ def test_named_calibration_folder_is_searchable_and_windows_safe(monkeypatch, tm
     from imswitch.imcommon.model import dirtools
     monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
     folder = new_tilt_calibration_folder('  Coverslip #7 / 40× objective: test?  ')
-    assert folder.parent == tmp_path / 'imcontrol' / 'tilt_calibrations'
+    assert folder.parent == tmp_path / 'calibrations' / 'tilt'
     assert folder.name.startswith('calibration_')
     assert folder.name.endswith('_Coverslip_#7_40×_objective_test')
     assert not any(char in folder.name for char in '<>:"/\\|?*')
@@ -64,3 +64,27 @@ def test_named_calibration_folder_is_searchable_and_windows_safe(monkeypatch, tm
     save_calibration_name(fit_path, 'Renamed / calibration')
     assert calibration_name(fit_path) == 'Renamed / calibration'
     assert fit_path.parent == folder
+
+
+def test_load_dialog_starts_where_the_calibrations_are(monkeypatch, tmp_path):
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.model.workflows.stage_tilt_calibration import (
+        legacy_tilt_calibrations_root, tilt_calibrations_browse_folder,
+        tilt_calibrations_root,
+    )
+    monkeypatch.setattr(dirtools.UserFileDirs, 'Root', str(tmp_path))
+    current, legacy = tilt_calibrations_root(), legacy_tilt_calibrations_root()
+    assert legacy == tmp_path / 'imcontrol' / 'tilt_calibrations'
+
+    # A new installation: neither folder exists yet.
+    assert tilt_calibrations_browse_folder() == current
+
+    # A rig whose calibrations were all recorded before the folder moved.
+    (legacy / 'calibration_old').mkdir(parents=True)
+    assert tilt_calibrations_browse_folder() == legacy
+    current.mkdir(parents=True)
+    assert tilt_calibrations_browse_folder() == legacy
+
+    # Once a calibration is recorded in the current folder, it starts there.
+    (current / 'calibration_new').mkdir()
+    assert tilt_calibrations_browse_folder() == current

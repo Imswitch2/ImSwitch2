@@ -261,8 +261,19 @@ class WidgetStatePersistence:
             # Save to legacy path: imcontrol_widget_states/<controller_name>/default.json
             # Use the ORIGINAL registration key for the file path (not canonical name)
             file_path = self._getStatePath(controller_name, state_name)
-            with open(file_path, 'w', encoding='utf-8') as f:
-                json.dump(full_state, f, indent=2)
+            # Serialize first, then replace the file in one step: written in
+            # place, a state that fails to serialize half-way or a kill while
+            # ImSwitch closes left a truncated file, and the next start
+            # silently came up with defaults.
+            text = json.dumps(full_state, indent=2)
+            temporary = f'{file_path}.{os.getpid()}.tmp'
+            try:
+                with open(temporary, 'w', encoding='utf-8') as f:
+                    f.write(text)
+                os.replace(temporary, file_path)
+            finally:
+                if os.path.exists(temporary):
+                    os.remove(temporary)
             
             self._logger.debug(f'Saved widget state: {controller_name} -> {state_name}')
             return True

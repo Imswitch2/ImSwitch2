@@ -7,6 +7,12 @@
   "calibrations/camera_to_mock_xy.json": [
    "1809881d83c830c1d4160ceb2c329952749207687886813328027f1c761dce8e"
   ],
+  "calibrations/etsted/mock_rehearsal_only.csv": [
+   "d58b6c84a3a90d1828d9dc1998a1392e72e8331dc56168a7f47ee39d41816eb0"
+  ],
+  "calibrations/etsted/poly3.py": [
+   "e28df790eab9fad24bc96df33d9d01afda470339fc9730b370aaf21077c13cee"
+  ],
   "calibrations/sim-405on-monalisa-demo.calib.json": [
    "c51b15af9d59de5404240c1a8113ec985462df7329c5456b231c97bd5eb66a0d"
   ],
@@ -41,6 +47,7 @@
    "1624b572dc93bb52a7767100d63f5cf74dc4b3a2658c6332d8dcea5dcfeb44ec"
   ],
   "calibrations/sim/sim-647exc-storm-demo.calib.json": [
+   "a1c40b86341f547c475989b351a0d974b03191370f6a84d9aa6e66419e8bd5dc",
    "efa3fdcf2bbd7c231d9c629f26ce19b4babcb7810af90b351033137a7029ab6a"
   ],
   "calibrations/sim/sim-775sted-sted-demo.calib.json": [
@@ -276,8 +283,12 @@
    "75d49bcb2f52676f35a7f485a6a026f36ba4c6e1d341c0aa0bf8c544c758b1e4",
    "9ed8ea89c057d1dd58155eb723da053ff9772d866c1361e8fc4a5007ad8482eb"
   ],
+  "imcontrol_setups/mock/point_scanning/sted_slm_mock_setup.json": [
+   "4fee68c9456c9898617079c0149181374d010799f9684b798b8e3de0953fd01a"
+  ],
   "imcontrol_setups/mock/smlm/storm_mock_setup.json": [
-   "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298"
+   "0a24513994386c472fb3c85e3b052335af721f44b01b7360b0aabefdfbbf2298",
+   "7669940539a5b1b81edffd30f07133fed37c4f0805439f6a7e34f540d7579ea0"
   ],
   "imcontrol_setups/mock/step_boards/expert_step_boards_mock_setup.json": [
    "cb584a9f1c6425dd795adc6a587d13d185fbd53e672bef2c19c4ee61af82f330"
@@ -297,6 +308,9 @@
    "0fa55175ee5ef8fc3ae931fd7ff0324d9d79f3327aacf392207e85dcd147be7a",
    "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
    "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a"
+  ],
+  "imcontrol_setups/mock/widefield/widefield_mock_setup.json": [
+   "316dd71c1836d9caceb6638cbe51ce0ace02d9eb444da86023669fc0d5a283b2"
   ],
   "imcontrol_setups/mock_scan_monalisa_live.json": [
    "1b6365a2a9296eed5d1fe20e9dd29a67b5a5dea1e447e4f2c9610ef3d6832516",
@@ -361,7 +375,8 @@
   ],
   "imcontrol_setups/real/sted/example_sted.json": [
    "1dae5ce50373fcf42c5c9c2d34ef88110d47ce51a55429cfb769ba4c023f7ca6",
-   "883f2d198ca0f0ec0379f6395d9bcfe0d079cf3617e0b1ac88ec579a9e48e05a"
+   "883f2d198ca0f0ec0379f6395d9bcfe0d079cf3617e0b1ac88ec579a9e48e05a",
+   "9ef094de450595d5c705e17f7e42885516e2efa002c95142dfeeec81396b30fd"
   ],
   "imcontrol_setups/real/widefield/example_coolLED.json": [
    "2c09bd28d3eabf74f43ec4aeef8fb1102219263dfcd9ecfb8786c65b25a66256",
@@ -831,6 +846,7 @@
    "0b8756a496a8bae8f54d6389aaed3dc14b41db57523e36816fb7ece3d10a9abc"
   ],
   "scripts/workflows/wfs/09_AutoWidefieldSTARSS_example.py": [
+   "6c09f40f439a55b154183618d0f32a5b020b3bf6bb3d9fd4b0b8aebde8e71321",
    "b5eed2b829b0b28142a9a087e23cbf868425238a96811b717afb4955d9b0c88a"
   ],
   "scripts/workflows/wfs/10_photoswitching_kinetics.py": [

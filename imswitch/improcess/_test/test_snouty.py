@@ -242,6 +242,25 @@ class TestSnoutyReconstructor:
         assert np.max(result.data) > 0
         assert np.max(result.data) < 1000  # ~10x background-corrected signal
     
+    def test_data_entirely_below_the_camera_offset_is_refused_not_returned_as_zeros(
+            self, tmp_path):
+        """A simulated or offset-corrected stack under the default offset of
+        100 deskewed into a volume of zeros without a message."""
+        h5_path = tmp_path / "below_offset.h5"
+        with h5py.File(h5_path, 'w') as f:
+            f.create_dataset('data', data=np.full((8, 16, 16), 90.0, dtype=np.float32))
+            f.attrs['Detector:Cam:Camera pixel size'] = 0.1
+        params = DEFAULT_PARAMS.copy()
+        params['device'] = 'CPU'
+        params['n_timepoints'] = 1
+
+        with pytest.raises(ValueError, match='camera offset'):
+            SnoutyReconstructor().process(DataObj(str(h5_path), "below"), params)
+
+        params['camera_offset'] = 0.0
+        result = SnoutyReconstructor().process(DataObj(str(h5_path), "below"), params)
+        assert np.max(result.data) > 0
+
     def test_process_multi_timepoint(self, data_obj_3d):
         """Test multi-timepoint timelapse deskew."""
         reconstructor = SnoutyReconstructor()

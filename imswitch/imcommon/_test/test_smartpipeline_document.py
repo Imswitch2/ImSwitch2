@@ -234,6 +234,29 @@ def test_an_action_input_of_the_wrong_kind_is_refused():
     assert any("'snap' takes event on input 1; tf carries points" in m for m in messages)
 
 
+def test_a_gates_else_port_carries_what_its_input_carries_and_round_trips():
+    workflow = Workflow("p", [Live("cam", detector="Camera"), Process("rp", "regionprops", {}, inputs=["cam"]),
+                              Gate("g", "condition", inputs=["rp"]),
+                              Gate("none", "min-interval", {"seconds": 5.0}, inputs=["g.else"]),
+                              Action("say", "log", {"message": "no cell"}, inputs=["none"])])
+    assert validate_pipeline(workflow, actions=CATALOG) == []
+    assert Gate.ports == ("out", "fired", "else")
+    assert workflow.step("g").port_kind("else", {"rp": "points"}) == "points"
+    assert workflow.step("g").port_kind("fired", {"rp": "points"}) == "event"
+    again = SmartPipelineDocument.from_dict(SmartPipelineDocument(workflow).to_dict())
+    assert [str(r) for r in again.workflow.step("none").inputs] == ["g.else"]
+
+
+def test_a_step_that_reads_both_branches_of_one_gate_is_refused():
+    workflow = Workflow("p", [Live("cam", detector="Camera"), Process("b", "brightness", {}, inputs=["cam"]),
+                              Gate("g", "condition", {"min": 1.0}, inputs=["b"]),
+                              Process("sum", "math", {}, inputs=["g", "g.else"]),
+                              Process("ok", "math", {}, inputs=["g.else", "g.fired"])])
+    messages = [str(i) for i in validate_pipeline(workflow)]
+    assert any("sum" in m and "reads both 'out' and 'else' of gate 'g'" in m for m in messages)
+    assert not any("ok" in m and "reads both" in m for m in messages)
+
+
 def test_a_replay_source_is_an_improcess_source(tmp_path):
     workflow = Workflow("p", [Source("raw", path=str(tmp_path / "rec.h5")), Gate("g", "once", inputs=["raw"]),
                               Sink("log", "event-log", inputs=["g.fired"])])

@@ -185,3 +185,67 @@ def test_piezoconcept_serializes_move_and_position_queries(managerClass):
 
     assert all(not thread.is_alive() for thread in threads)
     assert rs232.maxActiveQueries == 1
+
+
+class _AnsweringRS232:
+    """A serial port that acknowledges every move and records what was sent."""
+
+    def __init__(self):
+        self.commands = []
+
+    def query(self, command):
+        self.commands.append(command)
+        return '0.000 um' if command == 'GET_Z' else 'Ok'
+
+    def read(self):
+        return None
+
+
+def _piezo2(range_um=300):
+    rs232 = _AnsweringRS232()
+    properties = {'rs232device': 'piezo'}
+    if range_um is not None:
+        properties['range_um'] = range_um
+    manager = PiezoconceptZManager2(
+        _positioner_info(properties), 'Z-piezo', rs232sManager={'piezo': rs232})
+    return manager, rs232
+
+
+def test_the_stage_goes_to_the_middle_of_its_range_once_at_start_up():
+    # Wanted, not an accident: centred, the piezo has travel both ways. This
+    # pins it so that it is not removed as a "nothing moves at start-up" fix.
+    manager, rs232 = _piezo2(range_um=300)
+
+    assert rs232.commands == ['MOVEZ 150.0u']
+    assert manager._position['Z'] == 150
+
+
+def test_without_a_range_the_stage_is_not_moved_at_start_up():
+    manager, rs232 = _piezo2(range_um=None)
+
+    assert rs232.commands == []
+
+
+@pytest.mark.parametrize('target', [-0.5, 300.5, float('nan')])
+def test_an_absolute_target_outside_the_travel_is_refused_and_nothing_is_sent(target):
+    manager, rs232 = _piezo2(range_um=300)
+    rs232.commands.clear()
+
+    manager.setPosition(target, 'Z')
+
+    assert rs232.commands == []
+    assert manager._position['Z'] == 150               # where it was
+
+
+def test_a_relative_move_that_would_leave_the_travel_is_refused():
+    manager, rs232 = _piezo2(range_um=300)
+    rs232.commands.clear()
+
+    manager.move(200, 'Z')                              # 150 + 200 > 300
+    manager.move(-151, 'Z')                             # 150 - 151 < 0
+    assert rs232.commands == [] and manager._position['Z'] == 150
+
+    manager.move(100, 'Z')
+    manager.setPosition(300, 'Z')                       # the ends are inside
+    manager.setPosition(0, 'Z')
+    assert rs232.commands == ['MOVRZ +100.0u', 'MOVEZ 300.0u', 'MOVEZ 0.0u']

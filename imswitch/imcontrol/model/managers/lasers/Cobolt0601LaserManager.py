@@ -96,6 +96,33 @@ class Cobolt0601LaserManager(LantzLaserManager):
                     # The shipped mock must satisfy the legacy manager API. If
                     # it does not, startup cannot provide a usable manager.
                     raise
+                if not self.__dict__.get('_useMockOnFailure', False):
+                    # No mock unless the setup asks for one: a mock here made
+                    # the row operable while the real laser, whose emission
+                    # state is unknown, was out of reach. It is left not
+                    # connected, as when its port does not open.
+                    self.__logger.warning(
+                        'Cobolt initialization failed after opening hardware; '
+                        'left not connected: %s', exc
+                    )
+                    try:
+                        self._bestEffortDarken()
+                    except Exception:
+                        pass
+                    self._closeBackend(getattr(self, '_laser', None))
+                    from imswitch.imcontrol.model.devices.status import _AbsentBackend
+
+                    self._laser = _AbsentBackend(self, self._label)
+                    self._backendIsMock = False
+                    self._absent = True
+                    self._digitalMod = False
+                    self._enabled = False
+                    self._setConnectionError(
+                        RuntimeError(
+                            f'{exc}. Physical emission state could not be verified.'),
+                        summary=f'{self._label} not connected')
+                    self._lifecycle = _LegacyCobolt0601Lifecycle(self)
+                    return
                 self.__logger.warning(
                     'Cobolt initialization failed after opening hardware; '
                     'falling back to mock: %s', exc

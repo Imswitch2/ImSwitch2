@@ -28,6 +28,8 @@ class StepBoardLaserManager(LaserManager):
         self._engineNamed = lowLevelManagers.get('scanEngineNamed')
         self._line = laserInfo.getDigitalLine()
         self._analog = laserInfo.getAnalogChannel()
+        #: Without a digital line, emission has no switch (analog only).
+        self._hasEmissionSwitch = self._line is not None
         self._level = laserInfo.ttlLevel if laserInfo.ttlActiveLevel else (lambda on: on)
         # The calibration in force is this manager's (the scan engines play
         # its power levels through it, MasterController._laserPowerCalibration);

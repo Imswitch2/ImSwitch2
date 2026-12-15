@@ -18,11 +18,18 @@ example_no_hardware.json   The default: preselected on a first start, and the
 
 mock/<modality>/           Hardware-free setups: simulated cameras, stages,
                            lasers and NI-DAQ, for trying ImSwitch and for tests.
-  widefield/               example_mock.json
+  widefield/               widefield_mock_setup.json (a complete widefield
+                           microscope: camera, 640 nm laser, XY stage and
+                           focus drive on a virtual cell, with the Laser,
+                           Positioner, Autofocus, Tiling, Timelapse and Setup
+                           Modes panels), example_mock.json (camera and stage
+                           only)
   point_scanning/          simple_mock_setup.json, galvo_apd_mock_scan_setup.json,
                            galvo_apd_simple_mock_scan_setup.json,
                            mixed_hamamatsu_apd_mock_scan_setup.json,
-                           expert_mock_scan_setup.json (the Expert scan panel)
+                           expert_mock_scan_setup.json (the Expert scan panel),
+                           sted_slm_mock_setup.json (the STED mock with a
+                           simulated SLM and the SLMs panel; needs SLMCore)
   monalisa/                mock_scan_setup.json, mock_scan_monalisa_live.json,
                            simple_monalisa_mock_scan_setup.json,
                            hamamatsu_mock_scan_setup.json

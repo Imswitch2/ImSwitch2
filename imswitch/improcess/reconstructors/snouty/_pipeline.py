@@ -148,6 +148,20 @@ def load_restack_deskew_timelapse(
     }
     processor = processor_class(processor_params)
 
+    # The deskew subtracts the camera offset and clips at 0. Data that lies
+    # at or below the offset everywhere (a simulated camera, a stack whose
+    # offset was already removed; the default offset is 100) came out as a
+    # volume of zeros with no word of why.
+    offset = float(processor_params['camera_offset'] or 0.0)
+    if offset > 0 and stack.size:
+        brightest = float(stack.max())
+        if 0 < brightest <= offset:
+            raise ValueError(
+                f'SNOUTY: no pixel is above the camera offset ({offset:g}); the '
+                f'brightest is {brightest:g}, so the result would be all zeros. '
+                f'Set "camera_offset" to the dark level of this data (0 for '
+                f'simulated or offset-corrected stacks).')
+
     # Split into timepoints along axis 0 and process each. np.array_split
     # accepts an uneven division and hands back timepoints of different
     # depths, which deskews into silently inconsistent volumes.

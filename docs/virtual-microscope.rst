@@ -422,8 +422,8 @@ measurement:
      - 2.4 kW/cm² over the field, MoNaLISA readout (~10 %)
    * - ``sim-647exc-storm-demo``
      - 64 mW
-     - 4 kW/cm² over the field, STORM readout (Alexa 647's switching was
-       measured at ~1 kW/cm², 25 %)
+     - 4 kW/cm² over the field, STORM readout (the demo reference is
+       1 kW/cm² at 25 %)
    * - ``sim-405act-storm-demo``
      - 0.5 mW
      - ~30 W/cm² over the field, STORM activation
@@ -541,9 +541,10 @@ under the detection PSF; the camera draws the shot noise.
 the reference intensity; it follows the excitation, so the camera is dark
 with the lasers off.
 
-**Alexa Fluor 647.** The numbers are Table 1 of Dempsey et al. (2011), who
-measured single molecules at 647 nm, about 1 kW/cm², in a thiol buffer with
-an oxygen scavenger:
+**Alexa Fluor 647.** The four published inputs per buffer are from Table 1
+of Dempsey et al. (2011). Their single-molecule measurements used 647 nm
+excitation at 0.8 kW/cm² and a frame rate of 33 Hz. The on and dark times
+in the last column are model-derived:
 
 .. list-table::
    :header-rows: 1
@@ -576,14 +577,12 @@ The photons are detected photons, on their microscope; the camera's
 It follows from the four numbers: a molecule that bleaches with one chance
 in 14 per event and of which 83 % are left after 400 s lives 2150 s on
 average, so a cycle takes 153 s, and 0.0005 of that is 77 ms on. That is
-some 50 000 detected photons a second while on -- what the dye's extinction
-and quantum yield give at 1 kW/cm² with a few percent of the emission
-detected -- and four to five of the paper's 60 Hz frames per event. The
-activation is modelled, not from the paper: full activation power brings a
-dark molecule back ``activation_gain`` (30) times sooner.
+about 50 000 detected photons per second while on. Neither these times nor
+the activation gain (``activation_gain = 30``) were measured in the paper.
 
-**Power.** An excitation level of 1 is the dye's reference intensity (the
-paper's). The on-time is inversely proportional to the level and the dark
+**Power.** An excitation level of 1 is the demo's reference intensity,
+1 kW/cm² at 25 % readout power. The on-time is inversely proportional to
+the level and the dark
 time does not depend on it, so more power makes events shorter and the
 frames sparser, at the same photons per event. A laser's ``efficiency`` in
 the block says how far above the reference its full range reaches:
@@ -601,7 +600,7 @@ a mock camera of 100 nm pixels and 20 ms exposure on the ``tubulin`` cell,
 500 000 molecules of ``AF647``, a 647 nm laser calibrated to 64 mW at the
 sample (4 kW/cm² over a 40 µm field) and a 405 nm laser. The lasers start
 off and the camera is dark. Raise the 647 nm laser: the cell lights up,
-goes dark within a few frames, and blinks -- at 25 % (the paper's intensity)
+goes dark within a few frames, and blinks -- at 25 % (the demo reference)
 events of 77 ms over four frames, at 100 % of 19 ms in one or two, some 60
 molecules on at a time over the whole cell. Raise the 405 nm laser when the
 frames get sparse. Record a few thousand frames and localise them in

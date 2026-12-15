@@ -20,8 +20,30 @@ import numpy as np
 
 
 def tilt_calibrations_root() -> Path:
-    """Reusable calibrations live in the ImSwitch workspace, not tile datasets."""
+    """Where new tilt calibrations are written: with the other calibrations,
+    in ``<ImSwitchConfig>/calibrations/tilt``, not in a tile dataset."""
+    return Path(dirtools.UserFileDirs.Root) / 'calibrations' / 'tilt'
+
+
+def legacy_tilt_calibrations_root() -> Path:
+    """Where tilt calibrations were written before 0.4.0 was released
+    (``<ImSwitchConfig>/imcontrol/tilt_calibrations``). Nothing is written
+    there any more. Calibrations in it stay valid where they are: a setup's
+    default calibration is remembered by its full path."""
     return Path(dirtools.UserFileDirs.Root) / 'imcontrol' / 'tilt_calibrations'
+
+
+def tilt_calibrations_browse_folder() -> Path:
+    """The folder a "load calibration" dialog starts in: the current folder
+    once it holds a calibration, else the legacy folder when that one does,
+    so a rig whose calibrations all predate the move still lands on them."""
+    for root in (tilt_calibrations_root(), legacy_tilt_calibrations_root()):
+        try:
+            if any(root.iterdir()):
+                return root
+        except OSError:
+            continue
+    return tilt_calibrations_root()
 
 
 def new_tilt_calibration_folder(name: str = '') -> Path:

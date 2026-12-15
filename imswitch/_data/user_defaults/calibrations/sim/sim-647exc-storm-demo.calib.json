@@ -23,7 +23,7 @@
   ],
   "extrapolation": "refuse",
   "measuredAt": "sample (simulated)",
-  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STORM demo readout: 64 mW at full range, 4 kW/cm2 over a 40 x 40 um field; Alexa 647's switching was measured at about 1 kW/cm2 (Dempsey et al. 2011) -- 25 %.",
+  "comment": "Simulated: the mock laser of a shipped no-hardware setup has no power of its own; this calibration says what the virtual microscope takes its 0-5 V drive to mean at the sample. STORM demo readout: 64 mW at full range, 4 kW/cm2 over a 40 x 40 um field; The demo reference is 1 kW/cm2 at 25%; Dempsey et al. (2011) used 0.8 kW/cm2 for their single-molecule measurements.",
   "provenance": {
     "created": "2026-12-12T00:00:00+00:00",
     "tool": "virtual microscope (simulated calibration)",

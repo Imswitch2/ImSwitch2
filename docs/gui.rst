@@ -420,9 +420,11 @@ not at once.
 
 .. warning::
 
-   BF timelapse currently takes no images.  Each tick calls a
+   Experimental: BF timelapse currently takes no images.  Each tick calls a
    ``setTLshutter`` method that the stand manager does not provide, so it fails
-   with an error in the log before anything is snapped.
+   with an error in the log before anything is snapped.  The Config Studio's
+   widget picker marks the panel *(experimental)*, and ImControl logs a warning
+   when a setup lists it.
 
 .. image:: ./images/auto/BFTimelapseWidget.png
    :align: center
@@ -1035,6 +1037,10 @@ physical optics. Configuration loads from Setup Modes require complete
 restoration; a committed configuration or preview is not proof of physical
 upload. Check Hardware Status and the SLM panel before acquisition.
 
+To try the panel without an SLM, start ``python -m imswitch.demo slm``
+(``sted_slm_mock_setup.json``): the STED mock with one SLM in mock mode, which
+opens no display and uploads nothing.
+
 Existing pre-SLMCore multiple-SLM setups require the one-time, reversible
 migration described in :doc:`slmcore-migration`. The panel reports missing
 SLMCore or legacy configuration errors without adding a separate startup
@@ -1462,6 +1468,14 @@ read it with ``getRotatorPosition(name)``; see :doc:`api/api.imcontrol`.
 Rotation scan widget
 --------------------
 
+.. warning::
+
+   Experimental: a new polarization calibration cannot be recorded from the
+   widget, and disarming does not stop the per-frame stepping (both described
+   below).  No shipped setup lists the panel; the Config Studio's widget
+   picker marks it *(experimental)*, and ImControl logs a warning when a setup
+   lists it.
+
 Steps the polarization through a list of angles during a scan, one angle per
 frame, by turning every mount in ``rotators`` (for example a half- and a
 quarter-wave plate) to calibrated positions.  It is loaded by
@@ -1474,7 +1488,7 @@ A calibration maps each polarization angle to a position of every mount.
 Rotator widget and press **Save, next position**.  At present the first
 **Save, next position** fails with a ``TypeError`` in the log, so a new
 calibration cannot be recorded from the widget.  **Calibration file** lists
-the calibrations in the ``imcontrol_rotscan`` folder of the user directory as
+the calibrations in the ``calibrations/rotation_scan`` folder of the user directory as
 they were when ImSwitch2 started; **Load calibration** loads the selected
 one.
 
@@ -1588,11 +1602,13 @@ The panel, **Glycerol motCorr [%]** with **Range: 0-100%**, has a vertical
 slider from 0 to 100 and a text field; moving the slider, or typing a value
 and pressing Enter, sends the collar position in percent.
 
-The widget currently fails to build: it calls ``setSingleStep(0.1)`` on the
-slider, and Qt accepts only whole numbers there.  ImControl does not skip a
-panel that fails, so listing ``MotCorr`` in ``availableWidgets`` stops the
-whole ImControl module from loading; it shows a load error instead.  Leave it
-out until this is fixed.
+.. warning::
+
+   Experimental: the widget currently fails to build.  It calls
+   ``setSingleStep(0.1)`` on the slider, and Qt accepts only whole numbers
+   there.  ImControl leaves a panel that fails out and starts without it, with
+   the error in the log, so listing ``MotCorr`` in ``availableWidgets`` gives
+   no panel.  The Config Studio's widget picker marks it *(experimental)*.
 
 
 Scanning widget
@@ -2416,7 +2432,8 @@ the stand's fluorescence (widefield) mode, then a scan of the event in its
 confocal-scanning mode.  List ``EtMonalisa`` in ``availableWidgets``.  Like
 EtSTED it needs the ``scan`` section and the ``Scan`` widget, and for
 *Experiment* mode a ``microscopeStand`` (see :doc:`devices/stands`).  Its files
-live in ``imcontrol_etmonalisa`` in the user directory, its logs in
+live in ``imcontrol_etmonalisa`` in the user directory (its coordinate
+transforms in ``calibrations/etmonalisa``), its logs in
 ``recordings/logs_etmonalisa``.
 
 In *Experiment* mode it switches the stand itself: fluorescence mode with the
@@ -2455,7 +2472,8 @@ Multicolor** (``TriggerScopePLSRMulticolor``) or **TriggerScope Scan**
 in ``availableWidgets``.  Without setup-mode switching it selects the
 *Widefield imaging* and *Light sheet imaging* configurations of the **Setup
 Status** widget (``SetupStatus``), which must then be loaded too.  Its files
-live in ``imcontrol_etsnouty`` in the user directory (or in
+live in ``imcontrol_etsnouty`` in the user directory, its coordinate
+transforms in ``calibrations/etsnouty`` (or all of them in
 ``$IMSWITCH_ETSNOUTY_ROOT``), its logs in ``recordings/logs_et``.
 
 At an event it switches to light-sheet imaging, turns the fast laser on and
@@ -2511,7 +2529,7 @@ image to scan positions.
    pairs the beads itself (again at least ten), fills both point layers and
    reports the number matched and the fit residual beside the button.
 #. **Save calibration** fits the polynomial to the pairs and saves the
-   coefficients as a date-stamped ``.csv`` in ``transform_pipelines``, which
+   coefficients as a date-stamped ``.csv`` in ``calibrations/etsted``, which
    **Transform coefficients** then offers; the points and coefficients also go
    to the logs folder as JSON.  Red crosses (``transf_points``) show where the
    fit places each low-resolution bead on the high-resolution image.
@@ -2524,14 +2542,14 @@ image to scan positions.
    top-level entry, which in ImSwitch2 files is the detector group, not the
    image.
 
-The **Transform pipeline** is a Python file in ``transform_pipelines`` that
+The **Transform pipeline** is a Python file in ``calibrations/etsted`` that
 defines a function with the file's name, taking the event coordinates and the
 20 coefficients and returning the scan position.  For the polynomial the
 window fits:
 
 .. code-block:: python
 
-   # transform_pipelines/poly3.py
+   # calibrations/etsted/poly3.py
    from imswitch.imcontrol.model.EtSTEDTransformService import EtSTEDTransformService
 
    def poly3(coords, coefficients):
@@ -2734,6 +2752,29 @@ decision on every tick, yes or no: a sink on it logs both, while an action
 wired to it starts only on the ticks the gate opened. A ``sink`` of kind ``overlay``
 marks the points it receives (in the detector's pixels) on the live view
 while the pipeline runs.
+
+**If and else.** A gate has a third port, ``else``. On a tick the gate opens,
+its input leaves on ``out``; on a tick it does not, the same input leaves on
+``else``. So a step wired to ``<gate>.else`` runs exactly on the ticks the
+steps wired to ``<gate>`` are suppressed, whichever rule the gate has (the
+frames between two openings of a ``min-interval`` gate, every tick after a
+``once`` gate has opened, the ticks a ``condition`` does not hold):
+
+.. code-block:: json
+
+   [
+     {"step": "gate", "id": "cell", "rule": "condition", "inputs": ["detect"]},
+     {"step": "action", "id": "scan", "action": "run-scan", "inputs": ["to_scanner"]},
+     {"step": "gate", "id": "idle", "rule": "min-interval", "params": {"seconds": 30}, "inputs": ["cell.else"]},
+     {"step": "action", "id": "note", "action": "log", "params": {"message": "no cell for this frame"}, "inputs": ["idle"]}
+   ]
+
+(``to_scanner`` is the transform of ``cell``'s points.) Only one of the two
+ports is filled per tick, so a step that reads both of one gate is refused
+when the pipeline is checked. The actions on both branches belong to the one
+action chain: the first whose inputs the tick has starts, as before. The
+``condition`` rule itself is unchanged (points: at least ``min_count``; a
+value: within ``min``..``max``; an event: fired; ``invert``).
 
 **Time.** A ``wait`` action does nothing for ``seconds`` (the chain goes on
 afterwards; the pipeline is busy meanwhile). A gate of rule ``delay`` starts
@@ -3288,7 +3329,7 @@ pipeline that returns plain array indices needs ``coord_offset_px`` 0. The
 pipeline's own numbers stay in the point's ``etsted_c1`` (column) and
 ``etsted_c2`` (row) columns, and in the event log. The camera → scan calibration
 of the transform step is the same one you would use for any other camera
-points; an etSTED calibration (the 20 coefficients of ``transform_pipelines``)
+points; an etSTED calibration (the 20 coefficients of ``calibrations/etsted``)
 becomes one with ``imswitch.imcontrol.model.smartpipeline.calibrations.et_polynomial``
 (a calibration made in the etSTED panel is saved so, too, in ``calibrations/``
 as ``etsted_<name>``, mapping ``detector:<camera>`` into the frame
@@ -3490,7 +3531,8 @@ the image, only as wide as the image.
 Code typed at the ``>>>`` prompt runs in the ImSwitch2 process itself, on the
 thread that draws the window, so a long command freezes the GUI until it
 returns.  Its namespace starts empty: the ``api`` object that scripts receive
-is not defined here.  **History** lists earlier commands; **Exceptions..**
+is not defined here.  For a prompt with ``api``, use the console of the
+Scripting module (see :doc:`scripting`).  **History** lists earlier commands; **Exceptions..**
 opens pyqtgraph's panel for inspecting exceptions and their stack traces.
 
 .. image:: ./images/auto/ConsoleWidget.png

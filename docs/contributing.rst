@@ -68,8 +68,7 @@ To run the three base lanes without SLMCore the way CI does, after ``pip install
    python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout -n auto --timeout=180 \
        imswitch/test_no_hardware_profile.py imswitch/imcontrol/_test/unit \
        imswitch/imcontrol/controller/_test imswitch/improcess/_test \
-       imswitch/imcommon/_test imswitch/imscripting/_test \
-       --ignore=imswitch/improcess/_test/test_snouty.py
+       imswitch/imcommon/_test imswitch/imscripting/_test
 
 The ``slm`` lane adds the published optional SLMCore wheel and repeats only the
 relevant integration tests. See :doc:`no-hardware-validation` for the focused

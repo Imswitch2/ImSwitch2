@@ -8,7 +8,7 @@ this folder, e.g. ``transforms/<id>.json`` from the bead calibration).
 Subfolders (``transforms/``) are not read as pipeline transforms. :func:`load_calibrations` reads a folder
 into a registry; :func:`save_calibration` writes one; :func:`et_polynomial`
 turns an EtSTED calibration -- the 20 coefficients its procedure writes to
-``transform_pipelines/<timestamp>.csv`` and the setup's swap/invert flags --
+``calibrations/etsted/<timestamp>.csv`` and the setup's swap/invert flags --
 into a ``polynomial3`` transform, so the existing calibrations drive a
 pipeline without being redone. Qt-free.
 """

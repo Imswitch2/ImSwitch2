@@ -69,8 +69,8 @@ class Blinking:
     after ``events`` switching events on average.
 
     Dempsey et al., Nat. Methods 8, 1027 (2011), Table 1, characterise a
-    dye by four numbers measured on single molecules at 647 nm, about
-    1 kW/cm2, 60 Hz frames, in a thiol buffer with an oxygen scavenger:
+    dye by four numbers measured on single molecules. Their methods used
+    647 nm excitation at 0.8 kW/cm2 and acquired frames at 33 Hz:
     detected photons per switching event, the equilibrium on-off duty cycle
     (the share of time a molecule is on, 400-600 s into the movie, without
     activation light), the survival fraction after 400 s and the number of
@@ -94,9 +94,9 @@ class Blinking:
         ``-400 / ln(survival)`` s on average, so one cycle (on and dark)
         takes that over ``cycles``, and the duty cycle is the on-time's
         share of it. For Alexa 647 in MEA: 2150 s, 153 s a cycle, 77 ms on
-        -- some 50 000 detected photons a second while on, what the dye's
-        extinction and quantum yield give at 1 kW/cm2 with a few percent
-        detected.
+        -- about 50 000 detected photons per second while on. These derived
+        times are applied at the demo's chosen reference intensity; the
+        activation gain is a model parameter, not a Table 1 measurement.
         """
         if not (0 < duty_cycle < 1 and 0 < survival_400s < 1 and cycles > 0):
             raise ValueError('a duty cycle and a survival fraction are between 0 and 1, '

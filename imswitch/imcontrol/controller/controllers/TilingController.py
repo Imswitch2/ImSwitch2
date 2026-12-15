@@ -27,7 +27,7 @@ from imswitch.imcontrol.model.workflows.spiral import SPIRAL, tile_moves
 from imswitch.imcontrol.model.workflows.target import TargetList
 from imswitch.imcontrol.model.workflows.tilt_sampling import calibration_visits
 from imswitch.imcontrol.model.workflows.stage_tilt_calibration import (
-    StageTiltRecorder, new_tilt_calibration_folder, tilt_calibrations_root,
+    StageTiltRecorder, new_tilt_calibration_folder, tilt_calibrations_browse_folder,
 )
 from imswitch.imcontrol.model.workflows.manual_tilt_calibration import (
     ManualTiltPoints, points_and_plane_png,
@@ -781,7 +781,7 @@ class TilingController(ImConWidgetController):
     def _loadTiltCalibrationFile(self) -> None:
         filename, _ = QtWidgets.QFileDialog.getOpenFileName(
             self._widget, 'Load stage tilt calibration',
-            str(tilt_calibrations_root()),
+            str(tilt_calibrations_browse_folder()),
             'Tilt calibration (tilt_fit.json);;JSON files (*.json)'
         )
         if not filename:

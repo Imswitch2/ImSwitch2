@@ -1,8 +1,11 @@
 # The ImControl window picture in the docs
 
-`docs/images/imcontrol-window.png` is made by these scripts: ImControl on a
-hardware-free two-colour confocal setup, after a real scan of a simulated
-tubulin + vimentin sample, grabbed with real OpenGL rendering.
+Since 0.4.0 `docs/images/imcontrol-window.png` is a screenshot taken by hand
+on a MoNaLISA microscope (live imaging of OMP25), so these scripts no longer
+produce the picture the docs show. They made the earlier one and are kept for
+a hardware-free full-window picture: ImControl on a two-colour confocal
+setup, after a real scan of a simulated tubulin + vimentin sample, grabbed
+with real OpenGL rendering.
 
 Files:
 

@@ -438,6 +438,59 @@ def test_the_event_log_writes_csv_and_json_with_a_footer(tmp_path):
     assert payload["footer"]["mode"] == "validate" and len(payload["entries"]) == len(eng.log)
 
 
+def test_a_closed_gate_hands_its_input_to_the_else_port_and_an_open_one_does_not():
+    document = SmartPipelineDocument(Workflow("p", [
+        Live("cam", detector="Camera"),
+        Process("b", "brightness", {}, inputs=["cam"]),
+        Gate("bright", "condition", {"min": 50.0}, inputs=["b"]),
+        Gate("yes", "condition", inputs=["bright"]),
+        Gate("no", "condition", inputs=["bright.else"]),
+    ]))
+    eng = engine(document, mode="visualize")
+    ticks = []
+    eng.arm()
+    for frame in ArrayFrameSource(FRAMES).frames():
+        ticks.append(eng.tick(frame))
+    # the three frames: bright, dark, bright
+    assert [e.event for e in eng.log.events(step="bright")] == ["open", "closed", "open"]
+    for result, opened in zip(ticks, (True, False, True)):
+        assert ("bright.out" in result.values) is opened
+        assert ("bright.else" in result.values) is not opened
+        # what is wired to the branch not taken is suppressed, the other runs
+        assert ("no" in result.suppressed) is opened and ("yes" in result.suppressed) is not opened
+    # the else port carries the gate's input unchanged
+    assert ticks[1].values["bright.else"] is ticks[1].values["b.out"]
+
+
+def test_an_action_on_the_else_port_starts_only_on_the_ticks_the_gate_stayed_closed():
+    document = SmartPipelineDocument(Workflow("p", [
+        Live("cam", detector="Camera"),
+        Process("c", "centroid", {}, inputs=["cam"]),
+        Gate("g", "condition", inputs=["c"]),
+        Action("found", "log", {"message": "a cell"}, inputs=["g"]),
+        Action("nothing", "log", {"message": "no cell"}, inputs=["g.else"]),
+    ]))
+    document.settings = PipelineSettings(roles={"scouting": "widefield", "idle": "off"})
+    eng = engine(document, mode="experiment")
+    summary = eng.run()
+    assert summary.ok, summary.error
+    assert [e.event for e in eng.log.events(step="g")] == ["open", "closed", "open"]
+    assert [(r.step_id, r.tick) for r in eng.actions.requests] == [("found", 1), ("nothing", 2), ("found", 3)]
+
+
+def test_every_gate_rule_fills_the_else_port_when_it_does_not_open():
+    document = SmartPipelineDocument(Workflow("p", [
+        Live("cam", detector="Camera"),
+        Process("c", "centroid", {}, inputs=["cam"]),
+        Gate("first", "once", inputs=["c"]),
+        Gate("later", "condition", {"min_count": 0}, inputs=["first.else"]),
+    ]))
+    eng = engine(document, mode="visualize")
+    eng.run()
+    assert [e.event for e in eng.log.events(step="first")] == ["open", "closed", "closed"]
+    assert [e.tick for e in eng.log.events(step="later")] == [2, 3]
+
+
 @pytest.mark.parametrize("action, params", [("snap", {"detector": "Camera"}),
                                             ("run-scan", {"mode": "overview"})])
 def test_an_action_wired_to_a_gates_fired_port_starts_only_when_the_gate_opened(action, params):

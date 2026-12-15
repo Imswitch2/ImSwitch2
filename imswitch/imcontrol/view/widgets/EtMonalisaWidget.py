@@ -7,6 +7,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from imswitch.imcommon.model import dirtools
+from imswitch.imcontrol.model.calibrationfolders import etMonalisaTransformsFolder
 from imswitch.imcontrol.view import guitools
 from imswitch.imcommon.view.guitools import naparitools
 from .basewidgets import Widget#, NapariHybridWidget
@@ -22,7 +23,7 @@ class EtMonalisaWidget(Widget):
         super().__init__(*args, **kwargs)
 
         self.analysisDir = os.path.join(_etMonalisaDir, 'analysis_pipelines')
-        self.transformDir = os.path.join(_etMonalisaDir, 'transform_pipelines')
+        self.transformDir = etMonalisaTransformsFolder()
         
         if not os.path.exists(self.analysisDir):
             os.makedirs(self.analysisDir)

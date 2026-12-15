@@ -12,6 +12,10 @@ class Denoiser:
             getSystemUserDir(), "ImSwitchConfig", "denoising_models"
         )
         self.__logger = initLogger(self, tryInheritParent=False)
+        # The other methods use these names too, so they are module globals:
+        # as locals of __init__ every later use raised NameError and the
+        # processor could not run even with PyTorch installed.
+        global torch, transforms, UNet_PosEncod, UNetRCAN
         try:
             import torch
             from torchvision import transforms
@@ -96,7 +100,7 @@ class Denoiser:
         self.model.eval()
 
         if len(data.shape) == 2:
-            np.expand_dims(data,axis=0)
+            data = np.expand_dims(data,axis=0)
         
         if crop_size % 16 !=0:
             crop_size = crop_size - crop_size % 16

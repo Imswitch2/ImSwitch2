@@ -22,8 +22,9 @@ class Demo:
 
 #: A demo whose setup this installation does not ship is not offered.
 DEMOS = (
-    Demo('widefield', 'Camera and stage on a virtual cell (tubulin): live view, snap, recording.',
-         ('example_mock.json',)),
+    Demo('widefield', 'Widefield: a camera, a laser, an XY stage and a focus drive on a virtual '
+                      'cell (tubulin); tiling, autofocus, timelapse.',
+         ('widefield_mock_setup.json', 'example_mock.json')),
     # The two setups with a virtual sample: what is scanned shows structure.
     Demo('monalisa', 'MoNaLISA: a scanned foci lattice on virtual rsEGFP2 mitochondria.',
          ('simple_monalisa_mock_scan_setup.json', 'mock_scan_monalisa_live.json')),
@@ -31,6 +32,8 @@ DEMOS = (
          ('sted_mock_setup.json', 'simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
     Demo('confocal', 'Confocal point scanning with galvos and an APD on a virtual sample.',
          ('simple_mock_setup.json', 'galvo_apd_mock_scan_setup.json')),
+    Demo('slm', 'STED with a simulated SLM: the SLMs panel (SLMCore) without hardware.',
+         ('sted_slm_mock_setup.json',)),
     Demo('etsted', 'Event-triggered STED: widefield events on a cell trigger STED close-ups.',
          ('etsted_advanced_mock_setup.json',)),
     Demo('storm', 'STORM: blinking Alexa 647 single molecules on a virtual cell (tubulin).',

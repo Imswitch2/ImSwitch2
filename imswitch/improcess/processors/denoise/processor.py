@@ -20,7 +20,7 @@ from .result import DenoisedResult
 
 
 class DenoiseProcessor(Processor):
-    """Apply a trained UNet / UNet+RCAN denoising model to a 2D image stack."""
+    """Apply a UNet / UNet+RCAN denoising model you trained to a 2D image stack (experimental: no model is shipped)."""
 
     name = "Denoise"
     id = "denoise"
@@ -169,8 +169,10 @@ class DenoiseProcessor(Processor):
         self._denoiser.load_model(model_name)
         if self._denoiser.model is None:
             raise RuntimeError(
-                f"Failed to load denoising model {model_name!r}; check the "
-                "model directory and config_train.json."
+                f"Failed to load denoising model {model_name!r} from "
+                f"{self._denoiser.models_dir}. ImSwitch ships no denoising "
+                "model: put the folder of a model you trained there, with its "
+                "config_train.json and model_best_state_dict.pt."
             )
 
         prediction = self._denoiser.predict(

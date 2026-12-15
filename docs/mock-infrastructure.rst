@@ -423,6 +423,15 @@ share the manager's connection state. Reconnect is blocked during acquisition,
 SLM automatic feedback, active calibration workflows and CGH computation.
 The DVI manager mocks only when ``mockermode`` is set.
 
+``sted_slm_mock_setup.json`` (``python -m imswitch.demo slm``) is the STED
+mock with one DVI SLM in ``mockermode`` and the ``SLMs`` panel: the real
+SLMCore panel, with two sections, on a device that opens no display and
+uploads nothing. Patterns, corrections, saved configurations, Fast Config,
+the Setup Modes bindings and the scripting calls (``getSLMNames``,
+``loadSLMConfig``, ...) can be tried on it. The virtual STED microscope does
+not look at the SLM: its donut comes from the STED model, so the mask does
+not change the image.
+
 Flip mirrors / stands / serial
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -551,6 +560,14 @@ Ready-to-use hardware-free setup files, all under
   molecules, a 647 nm readout and a 405 nm activation laser on a simulated
   NI-DAQ, mock X/Y stages, and the SMLM processors of ImProcess
   (:ref:`virtual-storm`).
+* ``widefield_mock_setup.json`` — a complete widefield microscope
+  (``python -m imswitch.demo widefield``): a mock camera (``AVManager``) on
+  the ``tubulin`` cell, a 640 nm laser on a simulated NI-DAQ that lights it,
+  a mock XY stage (``KinesisStageManager``, ``MOCK_MLS203``) and a mock Z
+  focus drive, which move the field over the cell and through focus. It
+  lists every panel a camera rig uses: Laser, Positioner, Autofocus, Tiling,
+  Timelapse and Setup Modes beside the core ones. The tile step (15 µm) is
+  smaller than the 24 µm field, so a 3 x 3 tiling covers the cell.
 * ``example_mock.json`` — minimal mock camera (``AVManager``) + mock XY
   stage, general-purpose GUI smoke setup.
 * ``example_no_hardware.json`` — the baseline profile for

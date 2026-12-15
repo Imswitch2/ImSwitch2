@@ -3,6 +3,7 @@ import os
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.view import guitools as guitools
 from imswitch.imcommon.model import dirtools, initLogger
+from imswitch.imcontrol.model.calibrationfolders import rotationScanCalibrationsFolder
 from .basewidgets import Widget
 
 
@@ -28,9 +29,7 @@ class RotationScanWidget(Widget):
         self.enabled = True
         self.manual = False
 
-        self.calibration_dir = os.path.join(dirtools.UserFileDirs.Root, 'imcontrol_rotscan')
-        if not os.path.exists(self.calibration_dir):
-            os.makedirs(self.calibration_dir)
+        self.calibration_dir = rotationScanCalibrationsFolder()
 
 
     def initControls(self):

@@ -35,8 +35,7 @@ Quick Start
       python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout -n auto --timeout=180 \
           imswitch/test_no_hardware_profile.py imswitch/imcontrol/_test/unit \
           imswitch/imcontrol/controller/_test imswitch/improcess/_test \
-          imswitch/imcommon/_test imswitch/imscripting/_test \
-          --ignore=imswitch/improcess/_test/test_snouty.py
+          imswitch/imcommon/_test imswitch/imscripting/_test
 
    :doc:`no-hardware-validation` explains what these tests cover and what
    they cannot.
@@ -160,8 +159,7 @@ Run these checks locally before pushing:
       python -m pytest -p xdist.plugin -p pytestqt.plugin -p pytest_timeout -n auto --timeout=180 \
           imswitch/test_no_hardware_profile.py imswitch/imcontrol/_test/unit \
           imswitch/imcontrol/controller/_test imswitch/improcess/_test \
-          imswitch/imcommon/_test imswitch/imscripting/_test \
-          --ignore=imswitch/improcess/_test/test_snouty.py
+          imswitch/imcommon/_test imswitch/imscripting/_test
 
    The display-dependent UI tests (``imswitch/imcontrol/_test/ui`` and
    ``imswitch/test_no_hardware_ui_smoke.py``) are not in CI; run them locally

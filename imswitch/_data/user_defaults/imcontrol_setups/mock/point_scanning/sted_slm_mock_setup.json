@@ -1,0 +1,190 @@
+{
+  "__comment__": "Hardware-free STED with a spatial light modulator: sted_mock_setup.json (galvos, an APD and a 775 nm donut on the 'vimentin' virtual sample; see that file's comment for the STED physics) plus one simulated SLM and the SLMs panel. The SLM is a Hamamatsu DVI SLM in mock mode (managerProperties.mockermode): no display is opened and no pattern leaves the computer, but the panel is the real one, so patterns, aberration corrections, saved configurations, Fast Config and the Setup Modes bindings can be tried and scripted (api.imcontrol.getSLMNames(), loadSLMConfig(...)). The SLMs panel needs SLMCore: pip install \"slmcore-microscopy[qt]==0.2.0\" (part of the hardware extra); without it the panel reports that and the rest of the setup runs. The definition is that of a 1272 x 1024 pixel, 12.5 um pitch LCOS panel split into two sections side by side, as a STED beam path with a donut and a top-hat half uses it. Not simulated: the virtual STED microscope does not look at the SLM. Its donut comes from the STED model (mockSample), so changing the mask does not change the image.",
+  "detectors": {
+    "APD": {
+      "managerName": "APDManager",
+      "managerProperties": {
+        "ctrInputLine": "Dev1/ctr0",
+        "terminal": "PFI0",
+        "displayRotation": "0",
+        "displayFlipX": "False",
+        "displayFlipY": "False",
+        "mockSample": {
+          "axes": {
+            "X": 5.0,
+            "Y": 5.0
+          },
+          "image": "vimentin",
+          "modality": "sted",
+          "excitation": [
+            "640 (EXC)"
+          ],
+          "depletion": [
+            "775 (STED)"
+          ],
+          "darkCountRate": 250
+        }
+      },
+      "analogChannel": null,
+      "digitalLine": null,
+      "forAcquisition": true,
+      "forFocusLock": false
+    }
+  },
+  "lasers": {
+    "640 (EXC)": {
+      "analogChannel": "Dev1/ao4",
+      "digitalLine": "Dev1/port0/line1",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-640exc-sted-demo"
+      },
+      "wavelength": 640,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    },
+    "775 (STED)": {
+      "analogChannel": "Dev1/ao5",
+      "digitalLine": "Dev1/port0/line3",
+      "managerName": "NidaqLaserManager",
+      "managerProperties": {
+        "calibrationId": "sim-775sted-sted-demo"
+      },
+      "wavelength": 775,
+      "valueRangeMin": 0,
+      "valueRangeMax": 5
+    }
+  },
+  "positioners": {
+    "X": {
+      "analogChannel": "Dev1/ao0",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 5.0,
+        "minVolt": -10,
+        "maxVolt": 10,
+        "vel_max": 0.1,
+        "acc_max": 0.0001
+      },
+      "axes": [
+        "X"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    },
+    "Y": {
+      "analogChannel": "Dev1/ao1",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 5.0,
+        "minVolt": -10,
+        "maxVolt": 10,
+        "vel_max": 0.1,
+        "acc_max": 0.0001
+      },
+      "axes": [
+        "Y"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    },
+    "Z": {
+      "analogChannel": "Dev1/ao2",
+      "digitalLine": null,
+      "managerName": "NidaqPositionerManager",
+      "managerProperties": {
+        "conversionFactor": 1.0,
+        "minVolt": 0,
+        "maxVolt": 10,
+        "vel_max": 1000.0,
+        "acc_max": 1000.0,
+        "smoothScan": false
+      },
+      "axes": [
+        "Z"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    }
+  },
+  "slms": {
+    "STED SLM": {
+      "managerName": "HamamatsuSLMdviManager",
+      "managerProperties": {
+        "mockermode": true
+      },
+      "monitorIdx": 1,
+      "definition": {
+        "identity": {
+          "serial_number": "MOCK-STED-SLM",
+          "display_name": "STED SLM (mock)"
+        },
+        "geometry": {
+          "width": 1272,
+          "height": 1024,
+          "pixel_size_um": 12.5
+        },
+        "sections": {
+          "layout": {
+            "n_sections": 2,
+            "axis": "x",
+            "mode": "even"
+          },
+          "customizable": false
+        }
+      },
+      "startup_preferences": {}
+    }
+  },
+  "scan": {
+    "scanWidgetType": "Advanced",
+    "cloak": "SimplePointScan",
+    "scanDesigner": "GalvoScanDesigner",
+    "scanDesignerParams": {},
+    "TTLCycleDesigner": "AdvancedScanTTLCycleDesigner",
+    "TTLCycleDesignerParams": {},
+    "sampleRate": 100000,
+    "maxScanTimeMin": 0,
+    "lineClockLine": null,
+    "frameStartClockLine": null,
+    "frameEndClockLine": null,
+    "simplePointScan": {
+      "objectiveNA": 1.4,
+      "overviewFrameTimeS": 1.0
+    }
+  },
+  "nidaq": {
+    "timerCounterChannel": null,
+    "startTrigger": false,
+    "simulation": true
+  },
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "Laser",
+    "Scan",
+    "SLMs",
+    "SetupModes"
+  ],
+  "processing": {
+    "graphPanel": false,
+    "profilePanel": false,
+    "frcPanel": false,
+    "projectionPanel": false,
+    "roiStatsPanel": false,
+    "roiManagerPanel": false,
+    "segmentationPanel": false,
+    "psfResolutionPanel": false,
+    "colocalizationPanel": false,
+    "multicolorPanel": false,
+    "reconstructors": [
+      "monalisa",
+      "view-only"
+    ],
+    "processors": []
+  }
+}

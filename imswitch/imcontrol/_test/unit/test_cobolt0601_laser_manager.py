@@ -429,3 +429,30 @@ def test_lantz_open_is_atomic_across_linked_ports(monkeypatch):
     assert isinstance(result.laser, lantzlasers.LinkedLantzLaser)
     assert [laser.port for laser in result.laser.lasers] == ['COM1', 'COM2']
     assert all(isinstance(laser, MockDriver) for laser in result.laser.lasers)
+
+
+@pytest.mark.nohardware
+def test_a_laser_whose_safe_state_init_fails_is_absent_not_a_mock(monkeypatch):
+    # The port opened but the laser did not take the start-up commands. A
+    # mock in its place made the row operable while the real laser, in an
+    # unknown emission state, was out of reach.
+    real = FakeLifecycleCobolt(fail_enable_values=(False,))
+    _patch_openers(monkeypatch, real, mock=FakeLifecycleCobolt())
+
+    manager = Cobolt0601LaserManager(FakeLaserInfo(), '488')
+
+    assert manager._absent is True and manager._backendIsMock is False
+    assert manager.runtimeMode.value == 'real' and not manager.isUsable
+    assert 'could not be verified' in manager.connectionStatusDetails
+    assert real.finalized                               # the port was closed
+    manager.finalize()
+
+
+@pytest.mark.nohardware
+def test_a_failed_safe_state_init_still_gives_a_mock_when_the_setup_asks_for_one(monkeypatch):
+    real = FakeLifecycleCobolt(fail_enable_values=(False,))
+    _patch_openers(monkeypatch, real, mock=FakeLifecycleCobolt())
+
+    manager = Cobolt0601LaserManager(FakeLaserInfo(useMockOnFailure=True), '488')
+
+    assert manager._backendIsMock is True and manager.isUsable

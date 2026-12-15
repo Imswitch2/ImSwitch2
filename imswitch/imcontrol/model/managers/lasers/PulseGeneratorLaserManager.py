@@ -64,6 +64,8 @@ class PulseGeneratorLaserManager(LaserManager):
         # boots (matches the PulseStreamerLaserManager fall-through).
         self._digitalChannel: Optional[int] = getattr(laserInfo, 'digitalLine', None)
         self._analogChannel: Optional[int] = getattr(laserInfo, 'analogChannel', None)
+        #: Without a digital line, emission has no switch (analog only).
+        self._hasEmissionSwitch = self._digitalChannel is not None
 
         if self._isMock:
             self._logger.warning(
