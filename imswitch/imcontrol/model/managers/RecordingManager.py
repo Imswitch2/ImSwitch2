@@ -1427,14 +1427,18 @@ class ZarrStorer(Storer):
                 )
 
         # Last, when every image is complete: list them in the collection.
-        finished: Dict[Any, list] = {}
-        for detectorName, dataset in self._datasets.items():
-            parent = self._groupPaths.get(detectorName)
-            finished.setdefault(self._fileDests[detectorName], []).append((
-                f'{parent}/{detectorName}' if parent else detectorName,
-                detectorName, tuple(int(size) for size in dataset.shape)))
-        for dest, images in finished.items():
-            self._publish_collection(self._roots[dest], dest, images)
+        try:
+            finished: Dict[Any, list] = {}
+            for detectorName, dataset in self._datasets.items():
+                parent = self._groupPaths.get(detectorName)
+                finished.setdefault(self._fileDests[detectorName], []).append((
+                    f'{parent}/{detectorName}' if parent else detectorName,
+                    detectorName, tuple(int(size) for size in dataset.shape)))
+            for dest, images in finished.items():
+                self._publish_collection(self._roots[dest], dest, images)
+        except Exception as error:
+            # The pixels are written; collection metadata never fails a recording.
+            logger.warning(f'Zarr finalize: collection metadata not written: {error}')
 
         for store in self._stores.values():
             self._close_store(store)

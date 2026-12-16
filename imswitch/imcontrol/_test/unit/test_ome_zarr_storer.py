@@ -304,3 +304,19 @@ def test_a_store_above_the_image_cap_stops_rewriting_the_xml_and_warns_once(
     capped = [r for r in caplog.records if 'is no longer updated' in r.getMessage()]
     assert len(capped) == 1
     assert 'ome' in dict(zarr.open(path, mode='r')['scan3']['Cam'].attrs)
+
+
+def test_collection_metadata_can_never_fail_a_recording(
+        detman, tmp_path, monkeypatch, caplog):
+    path = str(tmp_path / 'one.zarr')
+    storer = _stream(_lapse_storer(detman, path), path, ('Cam',))
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('boom')
+    monkeypatch.setattr(storer, '_publish_collection', broken)
+    with caplog.at_level('WARNING'):
+        storer.finalizeStream({'Cam': 2}, {'Cam': path}, None, SaveMode.Disk)
+
+    assert any('collection metadata not written' in r.getMessage()
+               for r in caplog.records)
+    assert zarr.open(path, mode='r')['Cam']['data'].shape[0] == 2
