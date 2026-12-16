@@ -2206,8 +2206,10 @@ class TilingController(ImConWidgetController):
                 # The settings in force while this tile was acquired, not
                 # whatever they are when it is written.
                 tileSharedAttrs = self._sharedAttrsSnapshot()
-                if frame is None and self._stopRequested:
-                    # Stopped now: the tile in flight was dropped on purpose.
+                if self._stopRequested and (frame is None or not wasFresh):
+                    # Stopped now: the tile in flight was dropped on purpose. A
+                    # grab cut short by the stop hands back only the buffered
+                    # frame (possibly of the previous position), not a tile.
                     self._logger.info(
                         f'Tiling: stopped during tile {i + 1}/{n_tiles}; it is '
                         'not kept'
