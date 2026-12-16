@@ -1935,7 +1935,8 @@ Annotating
 *Tools → Visualization → Annotations* opens the panel for the selected
 result. Its toolbar holds the tools: **Select** (move, resize and select with
 napari's own tools), **Text** (adds a label in the middle of the view;
-type its text in the *Text* box below the list), **Arrow** (drag from the
+type its text in the *Text* box below the list; dragging a corner of a
+selected text changes its font size), **Arrow** (drag from the
 tail to the tip), **Line**, **Rectangle**, **Ellipse**, **Freehand** (hold
 the mouse button and drag) and **Scale bar** (places a bar of a round length
 at the bottom right of the view; type another length in the box below the

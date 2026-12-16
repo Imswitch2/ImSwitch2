@@ -44,6 +44,8 @@ from imswitch.improcess.model.annotations import (
     SCALEBAR,
     TEXT,
     DEFAULT_SCALEBAR_THICKNESS_PT,
+    MAX_FONT_SIZE_PT,
+    MIN_FONT_SIZE_PT,
     Annotation,
     AnnotationSet,
     AnnotationStyle,
@@ -84,6 +86,11 @@ TEXT_BOX_HEIGHT_EM = 1.4
 #: A line is never drawn thinner than this many screen pixels: napari drops
 #: thinner ones, and a hairline of the export would vanish from the view.
 MIN_SCREEN_LINE_PX = 1.0
+#: Dragging a text's handle changes its font size once the box is this much
+#: taller or shorter than the text (less is the rounding of a move).
+TEXT_RESIZE_TOLERANCE = 0.02
+#: Font sizes set by dragging are rounded to this many points.
+TEXT_RESIZE_STEP_PT = 0.5
 #: Most undo steps kept.
 UNDO_DEPTH = 100
 #: Significant digits a scale bar drawn by hand is rounded to.
@@ -537,7 +544,7 @@ class AnnotationLayerSync:
                     continue
                 self.annotations.items.append(item)
                 changed = True
-            elif self._update_geometry(item, vertices):
+            elif self._update_geometry(item, vertices, self.world_per_pt()):
                 changed = True
             seen.add(item.id)
         removed = [item_id for item_id in self._displayed_ids if item_id not in seen]
@@ -574,11 +581,19 @@ class AnnotationLayerSync:
         return None
 
     @staticmethod
-    def _update_geometry(item: Annotation, vertices: np.ndarray) -> bool:
-        old = (list(item.points), item.length)
+    def _update_geometry(item: Annotation, vertices: np.ndarray, k: float = 0.0) -> bool:
+        old = (list(item.points), item.length, item.style.font_size_pt)
         if item.kind == TEXT:
             center = vertices.mean(axis=0)
             item.points = [(float(center[0]), float(center[1]))]
+            # Resizing the box resizes the text: its height is the font's.
+            if k > 0 and len(vertices) == 4:
+                drawn = TEXT_BOX_HEIGHT_EM * float(item.style.font_size_pt) * k
+                height = float(np.linalg.norm(vertices[3] - vertices[0]))
+                if drawn > 0 and abs(height / drawn - 1.0) > TEXT_RESIZE_TOLERANCE:
+                    size = height / (TEXT_BOX_HEIGHT_EM * k)
+                    size = round(size / TEXT_RESIZE_STEP_PT) * TEXT_RESIZE_STEP_PT
+                    item.style.font_size_pt = float(min(max(size, MIN_FONT_SIZE_PT), MAX_FONT_SIZE_PT))
         elif item.kind == SCALEBAR:
             left = vertices[np.argmin(vertices[:, 1])]
             right = vertices[np.argmax(vertices[:, 1])]
@@ -586,7 +601,7 @@ class AnnotationLayerSync:
             item.length = float(right[1] - left[1])
         else:
             item.points = [(float(y), float(x)) for y, x in vertices]
-        if len(old[0]) != len(item.points):
+        if len(old[0]) != len(item.points) or old[2] != item.style.font_size_pt:
             return True
         same = np.allclose(np.asarray(old[0]), np.asarray(item.points)) and np.isclose(old[1], item.length)
         return not same

@@ -61,6 +61,8 @@ RESULT_ATTRIBUTE = "_improcess_annotation_set"
 DEFAULT_COLOR = "#ffff00"
 DEFAULT_LINE_WIDTH_PT = 1.5
 DEFAULT_FONT_SIZE_PT = 10.0
+MIN_FONT_SIZE_PT = 4.0
+MAX_FONT_SIZE_PT = 72.0
 DEFAULT_FILL_OPACITY = 0.3
 DEFAULT_SCALEBAR_THICKNESS_PT = 3.0
 #: Before a scale bar had a thickness of its own it was this many times its
@@ -412,6 +414,8 @@ __all__ = [
     "KIND_LABELS",
     "LINE",
     "MAX_ARROW_HEAD_PT",
+    "MAX_FONT_SIZE_PT",
+    "MIN_FONT_SIZE_PT",
     "POLYLINE",
     "RECTANGLE",
     "SCALEBAR",
