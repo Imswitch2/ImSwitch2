@@ -518,3 +518,91 @@ def test_conflict_marking_appears_and_clears(qapp, qtbot, mock_main_view, shortc
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+# -- right-click actions tab ------------------------------------------------
+
+@pytest.fixture
+def viewer_registry(tmp_path):
+    from imswitch.imcommon.model import viewer_actions as va
+
+    path = str(tmp_path / 'viewer_actions.json')
+    registry = va.ViewerActionRegistry(configLoader=lambda: va.ViewerActionConfig.load(path))
+    for actionId, label, gestures, group in [
+            ('stage.move', 'Move here', (va.POINT,), 'Stage'),
+            ('stage.center', 'Center here', (va.POINT,), 'Stage'),
+            ('camera.roi', 'Camera ROI', (va.RECT,), 'Camera'),
+            ('measure.profile', 'Line profile', (va.LINE,), 'Measure')]:
+        registry.register(va.ViewerAction(actionId, label, gestures, lambda c: None, group=group))
+    return registry, path
+
+
+def test_no_tab_without_registry(qapp, qtbot, mock_main_view, shortcut_manager):
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager)
+    qtbot.addWidget(dialog)
+    assert dialog._tabs is None
+    assert dialog.windowTitle() == 'Configure Keyboard Shortcuts'
+
+
+def test_actions_tab_saves_on_ok(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    from imswitch.imcommon.model.viewer_actions import ViewerActionConfig
+
+    registry, path = viewer_registry
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    assert dialog._tabs.count() == 2
+    assert dialog.windowTitle() == 'Shortcuts and right-click actions'
+    assert set(dialog._actionGroups) == {'Stage', 'Camera', 'Measure'}
+
+    dialog._actionItems['camera.roi'].setCheckState(0, QtCore.Qt.Unchecked)
+    dialog._actionTree.setCurrentItem(dialog._actionItems['stage.move'])
+    dialog._moveAction(-1)
+    combo = dialog._directCombos['point']
+    combo.setCurrentIndex(combo.findData('stage.move'))
+    # 'rect' offers Menu and the rect action only
+    assert [dialog._directCombos['rect'].itemData(i) for i in range(2)] == [None, 'camera.roi']
+    assert dialog._directCombos['rect'].count() == 2
+
+    # nothing written before OK
+    assert ViewerActionConfig.load(path) == ViewerActionConfig()
+    dialog._onApply()
+    assert ViewerActionConfig.load(path) == ViewerActionConfig()
+    dialog._onOk()
+
+    saved = ViewerActionConfig.load(path)
+    assert saved.hidden == ['camera.roi']
+    assert saved.direct == {'point': 'stage.move'}
+    assert saved.order[:2] == ['stage.move', 'stage.center']
+
+
+def test_actions_tab_cancel_discards(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    import os
+
+    registry, path = viewer_registry
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    dialog._actionItems['stage.move'].setCheckState(0, QtCore.Qt.Unchecked)
+    dialog._onCancel()
+    assert not os.path.exists(path)
+
+
+def test_actions_tab_loads_existing_config(qapp, qtbot, mock_main_view, shortcut_manager, viewer_registry):
+    from imswitch.imcommon.model.viewer_actions import ViewerActionConfig
+
+    registry, path = viewer_registry
+    ViewerActionConfig(hidden=['measure.profile', 'gone.action'], order=['stage.center'],
+                       direct={'rect': 'camera.roi'}).save(path)
+    dialog = ShortcutEditorDialog(mock_main_view, shortcut_manager,
+                                  viewerActionRegistry=registry, viewerConfigPath=path)
+    qtbot.addWidget(dialog)
+    assert dialog._actionItems['measure.profile'].checkState(0) == QtCore.Qt.Unchecked
+    assert dialog._actionItems['stage.move'].checkState(0) == QtCore.Qt.Checked
+    stage = dialog._actionGroups['Stage']
+    assert stage.child(0).data(0, QtCore.Qt.UserRole) == 'stage.center'
+    assert dialog._directCombos['rect'].currentData() == 'camera.roi'
+    dialog._onOk()
+    saved = ViewerActionConfig.load(path)
+    assert 'gone.action' in saved.hidden and 'measure.profile' in saved.hidden
+    assert saved.order == ['stage.center'] and saved.direct == {'rect': 'camera.roi'}
