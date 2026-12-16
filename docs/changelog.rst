@@ -8,6 +8,7 @@ Unreleased
 **Bug Fixes**
 
 - **ImProcess: an image window shows no slider for an axis with one position.** A z stack recorded to HDF5 or Zarr is stored as one frame, ``(1, Z, Y, X)``, and opened with a *T* slider that read 1/1 above the *Z* slider. Such an axis keeps its place in the result and its label, but has no slider row and is not listed in the status line; a live result gets its *T* slider when its second timepoint arrives. The napari view already hid such sliders.
+- **Recordings: OME-XML states a time increment only where one is known.** ``TimeIncrement="1.0"`` (one second) was written for the one-frame axis around a snap or a single scan in HDF5, and for a recording whose camera declares no frame interval; the frames of a scan carried the camera's frame interval. ``TimeIncrement`` is now written only for a time series with a known interval (the camera's declared frame interval, or the lapse interval of a camera timelapse) and left out otherwise. OME-Zarr needs a scale for every axis, so such an axis has scale 1 there. A reader that took the missing value as an interval now finds none; ImProcess reads the T scale as 1 in that case, as before.
 
 v0.4.0 (2026-12-14)
 ===================

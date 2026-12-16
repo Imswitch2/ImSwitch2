@@ -3655,12 +3655,12 @@ class RecordingManager(SignalInterface):
     def _declaredFrameIntervalSeconds(self, det) -> Optional[float]:
         """The frame interval a detector itself declares, or ``None``.
 
-        No fallback here on purpose. The OME metadata below substitutes one
-        second when nothing is declared, which is a harmless placeholder in a
-        file's time axis and a wrong basis for anything that acts on it: a
-        watchdog that took that placeholder as "this camera frames every
-        second" would have given every undeclared detector a three-second
-        allowance it never earned.
+        No fallback here on purpose. One second substituted for an undeclared
+        interval is a wrong basis for anything that acts on it: a watchdog
+        that took it as "this camera frames every second" would have given
+        every undeclared detector a three-second allowance it never earned,
+        and the OME metadata below would claim a time increment nobody
+        measured. With ``None`` it writes none.
         """
         params = getattr(det, 'parameters', {}) or {}
         for key in ('Internal frame interval', 'Frame interval', 'Real exposure time',
@@ -3677,10 +3677,6 @@ class RecordingManager(SignalInterface):
         except Exception:
             pass
         return None
-
-    def _detectorFrameIntervalSeconds(self, det) -> float:
-        declared = self._declaredFrameIntervalSeconds(det)
-        return declared if declared is not None else 1.0
 
     @staticmethod
     def _scanStep(scanStepSizes, axis) -> float:
@@ -3720,8 +3716,10 @@ class RecordingManager(SignalInterface):
             px = xStep or px
             py = yStep or py
         z_step = zStep or z_step
+        # None when neither the caller nor the detector declares one: the
+        # file then claims no time increment instead of an invented second.
         t_interval = (float(frameIntervalS) if frameIntervalS is not None
-                      else self._detectorFrameIntervalSeconds(det))
+                      else self._declaredFrameIntervalSeconds(det))
         return _ome.build_ome_image_meta(
             detectorName, mode, nFrames,
             pixel_size_yx_um=(py, px), scan_dims=scanDims,

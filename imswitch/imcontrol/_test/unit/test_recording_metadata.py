@@ -64,6 +64,54 @@ def test_axes_scale_length_mismatch_raises():
         OmeImageMeta(name='x', axes=[OmeAxis('y', 'space', 'µm')], scale=[1.0, 2.0])
 
 
+# --- the time increment is written only when it is known ------------------------
+
+def test_a_single_scan_does_not_claim_a_time_increment():
+    """HDF5 and Zarr store one scan as ``(1, Nz, Y, X)``; the leading axis is a wrapper."""
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    meta = build_ome_image_meta(
+        'APD', MODE_SCAN, 2, scan_dims=(20, 20, 5),
+        pixel_size_yx_um=(0.2, 0.1), z_step_um=0.75, t_interval_s=0.02,
+        dtype=np.uint16)
+    stored = meta.padded_to(4)
+    assert stored.axes_string == 'TZYX'
+    xml = build_ome_xml(stored, (1, 5, 20, 20))
+    assert 'TimeIncrement' not in xml
+    assert 'SizeT="1"' in xml and 'SizeZ="5"' in xml and 'PhysicalSizeZ="0.75"' in xml
+    assert 'TimeIncrement' not in stored.tiff_metadata((1, 5, 20, 20))
+    # OME-NGFF needs a scale per axis; the wrapper keeps the neutral 1.0.
+    scale = stored.ngff_ome_metadata(ndim=4)['multiscales'][0]['datasets'][0][
+        'coordinateTransformations'][0]['scale']
+    assert scale == [1.0, 0.75, 0.2, 0.1]
+
+
+def test_a_snap_stored_with_a_frame_axis_does_not_claim_a_time_increment():
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    meta = build_ome_image_meta('Cam', MODE_SNAP, 1, pixel_size_yx_um=(0.2, 0.1),
+                                dtype=np.uint16)
+    assert 'TimeIncrement' not in build_ome_xml(meta.padded_to(3), (1, 8, 8))
+
+
+def test_a_time_lapse_keeps_its_interval_and_an_undeclared_one_is_left_out():
+    from imswitch.imcontrol.model.managers.recording_metadata import build_ome_xml
+
+    timed = build_ome_image_meta('Cam', MODE_TIMELAPSE, 10, t_interval_s=0.05,
+                                 pixel_size_yx_um=(0.15, 0.15), dtype=np.uint16)
+    assert timed.time_interval_known
+    assert timed.tiff_metadata()['TimeIncrement'] == 0.05
+    assert 'TimeIncrement="0.05"' in build_ome_xml(timed, (10, 8, 8))
+    # Padding that adds no T keeps the series timed (line-step planes: T, C, Y, X).
+    assert 'TimeIncrement="0.05"' in build_ome_xml(timed.padded_to(4), (10, 2, 8, 8))
+
+    unknown = build_ome_image_meta('Cam', MODE_TIMELAPSE, 10,
+                                   pixel_size_yx_um=(0.15, 0.15), dtype=np.uint16)
+    assert unknown.axes_string == 'TYX' and unknown.scale[0] == 1.0
+    assert 'TimeIncrement' not in unknown.tiff_metadata()
+    assert 'TimeIncrement' not in build_ome_xml(unknown, (10, 8, 8))
+
+
 # --- serializers --------------------------------------------------------------
 
 def test_tiff_metadata_zstack():

@@ -128,7 +128,7 @@ def build_ome_image_meta(
     pixel_size_yx_um: Sequence[float] = (1.0, 1.0),
     scan_dims: Optional[Sequence[int]] = None,
     z_step_um: float = 1.0,
-    t_interval_s: float = 1.0,
+    t_interval_s: Optional[float] = None,
     dtype: Any = None,
     channels: Optional[List[Dict[str, Any]]] = None,
     acquisition_time: Optional[str] = None,
@@ -138,12 +138,20 @@ def build_ome_image_meta(
     """Build an :class:`OmeImageMeta` from recording context.
 
     ``pixel_size_yx_um`` is ``(y, x)`` (matches ``DetectorManager.pixelSizeUm[1:]``);
-    ``z_step_um`` is the scan Z step, ``t_interval_s`` the frame interval.
+    ``z_step_um`` is the scan Z step, ``t_interval_s`` the frame interval of a
+    time series, or ``None`` when nobody declared one.
+
+    A time increment is claimed only for a ``timelapse`` whose interval is
+    given. The ``t`` axis of a scan's frame stream or of a multi-plane snap is
+    a sequence, not a clock, and an undeclared interval is unknown: those get
+    the placeholder scale 1.0 (OME-NGFF needs a number per axis) and
+    ``time_interval_known`` False, so no ``TimeIncrement`` is written.
     """
     axes_names = axes_for_recording(mode, n_frames, scan_dims)
     axes: List[OmeAxis] = []
     scale: List[float] = []
     py, px = float(pixel_size_yx_um[0]), float(pixel_size_yx_um[1])
+    timed = mode == MODE_TIMELAPSE and t_interval_s is not None
     for nm in axes_names:
         if nm == 'x':
             axes.append(OmeAxis('x', 'space', _SPACE_UNIT)); scale.append(px)
@@ -152,7 +160,7 @@ def build_ome_image_meta(
         elif nm == 'z':
             axes.append(OmeAxis('z', 'space', _SPACE_UNIT)); scale.append(float(z_step_um))
         elif nm == 't':
-            axes.append(OmeAxis('t', 'time', _TIME_UNIT)); scale.append(float(t_interval_s))
+            axes.append(OmeAxis('t', 'time', _TIME_UNIT)); scale.append(float(t_interval_s) if timed else 1.0)
 
     return OmeImageMeta(
         name=name,
@@ -166,6 +174,7 @@ def build_ome_image_meta(
             tuple(float(v) for v in stage_position_um)
             if stage_position_um is not None else None
         ),
+        time_interval_known=timed,
     )
 
 

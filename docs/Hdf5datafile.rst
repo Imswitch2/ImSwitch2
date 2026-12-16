@@ -53,6 +53,12 @@ Key properties:
   Point-detector recordings that keep their line-step planes have an extra
   ``C`` axis, ``(T, C, Y, X)``.  Axes are not reversed.  HDF5 writes
   ``axes`` only when OME metadata is available.
+* **Time increment.**  The OME-XML carries ``TimeIncrement`` only when
+  ``T`` is a time series with a known interval: the frame interval the
+  camera declares, or the lapse interval of a camera timelapse.  It is
+  left out for a one-frame ``T``, for the frames of a scan and for a
+  camera that declares no interval.  OME-Zarr needs a scale for every
+  axis, so there such a ``T`` has scale 1.
 * **Pixel size.**  HDF5's ``element_size_um`` takes the calibrated sizes
   from the OME metadata, including the scan Z step of a z-stack.  Zarr's
   ``element_size_um`` is the detector's static pixel size; OME-Zarr readers

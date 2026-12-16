@@ -85,6 +85,14 @@ class OmeImageMeta:
     #: transformation in OME-NGFF. This is what makes a set of tiles a
     #: reconstructable mosaic rather than unrelated images.
     stage_position_um: Optional[Tuple[float, float, float]] = None
+    #: Whether the ``t`` axis is a timed series whose scale is its measured or
+    #: commanded interval in seconds. False for a ``t`` axis that only wraps
+    #: the data (the recorder's one-frame axis around a snap or an assembled
+    #: scan image), for the frames of a scan, and for a series whose interval
+    #: nobody declared. Such an axis still needs a scale entry in OME-NGFF,
+    #: which stays 1.0, but OME-XML gets no ``TimeIncrement``: an optional
+    #: attribute left out says "unknown", a 1.0 written there says one second.
+    time_interval_known: bool = True
 
     def __post_init__(self):
         if len(self.axes) != len(self.scale):
@@ -136,9 +144,12 @@ class OmeImageMeta:
         if len(axes) > ndim:
             axes = axes[len(axes) - ndim:]
             scale = scale[len(scale) - ndim:]
+        # A ``t`` added here is the container's wrapper, not a time series.
+        timed = self.time_interval_known and not any(
+            axis.name == 't' for axis in additions)
         return OmeImageMeta(self.name, axes, scale, self.dtype, self.channels,
                             self.acquisition_time, self.annotations,
-                            self.stage_position_um)
+                            self.stage_position_um, timed)
 
     # ---- serializers -------------------------------------------------------
 
@@ -197,7 +208,7 @@ class OmeImageMeta:
                 md['PhysicalSizeY'] = float(size); md['PhysicalSizeYUnit'] = axis.unit
             elif axis.name == 'z':
                 md['PhysicalSizeZ'] = float(size); md['PhysicalSizeZUnit'] = axis.unit
-            elif axis.name == 't':
+            elif axis.name == 't' and self.time_interval_known:
                 md['TimeIncrement'] = float(size); md['TimeIncrementUnit'] = axis.unit
         if self.channels:
             md['Channel'] = {'Name': [c.get('name', self.name) for c in self.channels]}
@@ -256,6 +267,8 @@ class OmeImageMeta:
         ``ndim`` pads/truncates the axes to match the stored array's rank -- some
         stores always carry a leading frame axis (e.g. a 2D snap stored as
         ``(1, Y, X)``), so a leading ``t`` axis (scale 1) is prepended as needed.
+        NGFF requires a scale entry for every axis, so a ``t`` axis whose
+        interval is unknown (:attr:`time_interval_known` False) carries 1.0.
         """
         src = self.padded_to(ndim) if ndim is not None else self
         axes_objs = list(src.axes)
@@ -337,7 +350,7 @@ def build_ome_xml(
             md['PhysicalSizeY'] = float(size); md['PhysicalSizeYUnit'] = axis.unit
         elif axis.name == 'z':
             md['PhysicalSizeZ'] = float(size); md['PhysicalSizeZUnit'] = axis.unit
-        elif axis.name == 't':
+        elif axis.name == 't' and meta.time_interval_known:
             md['TimeIncrement'] = float(size); md['TimeIncrementUnit'] = axis.unit
 
     # Same channel serialization as tiff_metadata(): this XML REPLACES the
