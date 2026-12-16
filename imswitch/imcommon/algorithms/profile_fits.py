@@ -70,7 +70,7 @@ class GaussianFit(ProfileFit):
         if amplitude0 <= 0:
             return None
         center0 = float(x[np.nanargmax(y)])
-        sigma0 = max(float((x.max() - x.min()) / 6.0), 1.0)
+        sigma0 = _initial_sigma(x, y, offset0, amplitude0)
 
         try:
             popt, _ = curve_fit(
@@ -795,6 +795,23 @@ def full_width_at_half_maximum(x: np.ndarray, y: np.ndarray) -> float | None:
     if left is None or right is None:
         return None
     return float(right - left)
+
+
+def _initial_sigma(x: np.ndarray, y: np.ndarray, offset: float, amplitude: float) -> float:
+    """A Gaussian's sigma to start from, in the units of ``x``.
+
+    From the stretch of the profile above half height. The start used to be
+    a sixth of the span but never less than 1, which is pixels: on a profile
+    in micrometres a peak 0.05 wide was started 20 times too wide, and one
+    fit in five to ten then ended on the baseline.
+    """
+    span = float(x.max() - x.min())
+    above = np.asarray(y) >= offset + amplitude / 2.0
+    step = span / max(x.size - 1, 1)
+    width = float(np.count_nonzero(above)) * step
+    if 0 < width < span:
+        return max(width / 2.354820045, step / 2.0)
+    return max(span / 6.0, 1e-12)
 
 
 def _initial_two_peak_centers(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:

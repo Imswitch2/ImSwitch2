@@ -9,6 +9,7 @@ from imswitch.imcommon.algorithms.profile_fits import (
     CubicSplineFit,
     CustomFit,
     ExpressionError,
+    GaussianFit,
     estimate_noise,
     full_width_at_half_maximum,
     parse_fit_expression,
@@ -310,3 +311,32 @@ def test_candidates_too_large_to_square_are_skipped_not_raised():
     result = CustomFit("a*exp(b*x)+c").fit(x, 5.0 * np.exp(0.0004 * x) + 3.0)
 
     assert result.metrics["fit_b"] == pytest.approx(0.0004, rel=1e-3)
+
+
+# -- the Gaussian fit on scaled profiles ---------------------------------------
+
+@pytest.mark.parametrize("step", [1.0, 0.02, 0.001, 65.0])
+def test_the_gaussian_fit_does_not_assume_positions_are_pixels(step):
+    """Its starting width was at least 1, far too wide for a peak in micrometres."""
+    rng = np.random.default_rng(0)
+    found = 0
+    for _ in range(60):
+        count = int(rng.integers(40, 200))
+        x = np.arange(count) * step
+        length = count * step
+        center = rng.uniform(0.2, 0.8) * length
+        sigma = rng.uniform(0.02, 0.1) * length
+        amplitude = rng.uniform(20.0, 500.0)
+        y = (
+            amplitude * np.exp(-(x - center) ** 2 / (2 * sigma ** 2))
+            + rng.uniform(0.0, 300.0)
+            + rng.normal(0.0, 0.03 * amplitude, count)
+        )
+        result = GaussianFit().fit(x, y)
+        found += bool(
+            result is not None
+            and abs(result.metrics["fit_center"] - center) < 0.3 * sigma
+            and abs(result.metrics["fit_sigma"] - sigma) < 0.3 * sigma
+        )
+
+    assert found == 60
