@@ -621,7 +621,9 @@ _ZARR_TEXT_FILE_MAX_BYTES = 4 * 1024 * 1024
 
 
 def _zarr_text_files(group: Any, path: str, context: _WalkContext, depth: int) -> list[MetadataNode]:
-    root = getattr(getattr(group, "store", None), "root", None)
+    store = getattr(group, "store", None)
+    # zarr 3's LocalStore names its directory ``root``, zarr 2's DirectoryStore ``path``.
+    root = getattr(store, "root", None) or getattr(store, "path", None)
     if root is None:
         return []
     try:
