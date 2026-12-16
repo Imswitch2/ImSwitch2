@@ -956,6 +956,7 @@ def _axis_scales_from_tiff_attrs(
     scales = [1.0] * ndim
     units = []
     any_scale = False
+    any_physical_size = False
     for axis_name in ("X", "Y", "Z"):
         size_key = f"ome:PhysicalSize{axis_name}"
         if size_key not in attrs or axis_name not in axis_labels:
@@ -966,6 +967,7 @@ def _axis_scales_from_tiff_attrs(
             continue
         scales[axis_labels.index(axis_name)] = scale
         any_scale = True
+        any_physical_size = True
         unit = attrs.get(f"ome:PhysicalSize{axis_name}Unit")
         if unit:
             units.append(_normalize_unit(str(unit)))
@@ -986,7 +988,10 @@ def _axis_scales_from_tiff_attrs(
         return None, None
     unique_units = [unit for unit in units if unit]
     if not unique_units:
-        return scales, "px"
+        # OME: PhysicalSize*Unit defaults to µm, and most writers leave the
+        # default out. Calling it "px" drew a scale bar of "2 px" over 20
+        # pixels of 0.1 µm.
+        return scales, ("um" if any_physical_size else "px")
     if len(set(unique_units)) == 1:
         return scales, unique_units[0]
     return scales, unique_units[-1]

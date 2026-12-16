@@ -34,6 +34,16 @@ def test_get_image_levels_and_geometry_without_a_layer(rig):
     assert widget.getImage('Camera').max() == 9
 
 
+def test_the_first_frame_of_a_detector_is_shown_with_its_own_levels(rig):
+    """The layer is created by the first frame, after the point where a new
+    run's levels are set: without setting them again the first live view of a
+    session stayed at napari's 0 to 1 and showed every pixel saturated."""
+    rig.controller.update('Camera', np.full((32, 32), 900, np.uint16), False,
+                          [0.1, 0.1], False)             # init False: a run's first frame
+    low, high = rig.widget.getImageDisplayLevels('Camera')
+    assert (low, high) == (0, 902)
+
+
 def test_saved_visibility_for_a_missing_layer_is_applied_when_it_appears(rig):
     warnings = rig.widget.applyLayerVisibilityState(
         {'liveLayers': {'Camera': False}, 'layers': {'Live: APDred': False}})

@@ -105,6 +105,11 @@ class View:
         fc = c - c0
         fr = r - r0
         flat = self.values.ravel()
+        if rows < 2 or cols < 2:
+            # Nothing to interpolate between: the one row or column there is.
+            r0 = np.clip(r0, 0, rows - 1).astype(np.intp)
+            c0 = np.clip(c0, 0, cols - 1).astype(np.intp)
+            return np.take(flat, r0 * cols + c0).reshape(shape)
         if self.wrap:
             c0 = np.mod(c0, cols).astype(np.intp)
             r0 = np.mod(r0, rows).astype(np.intp)
@@ -157,6 +162,9 @@ def _blur_gaussian(density: np.ndarray, texel_um: float, origin, sigma_um: float
     factor = 1
     if sigma_texels > _COARSE_ABOVE_TEXELS:
         factor = int(sigma_texels // (_COARSE_ABOVE_TEXELS / 2))
+        # A blur wider than the specimen (a focus drive tens of µm off) must
+        # still leave a grid a bilinear lookup can read: 2 x 2 at the least.
+        factor = max(1, min(factor, min(density.shape) // 2))
     grid = _coarsen(density, factor)
     s = sigma_texels / factor
     values = gaussian_filter(grid, s, truncate=4.0, mode='wrap' if wrap else 'constant')
