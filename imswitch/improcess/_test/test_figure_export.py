@@ -122,6 +122,40 @@ def test_arrow_has_a_shaft_and_a_filled_head_ending_at_the_tip():
     assert float(line.get("x2")) < tip_x  # the shaft stops at the head
 
 
+def _head_size(style):
+    spec = _spec(annotations=[Annotation(ARROW, [(5.0, 2.0), (5.0, 12.0)], style)])
+    head = _root(spec).find(f".//{SVG}g[@id='annotations']").find(f"{SVG}polygon")
+    tip, left, right = ([float(v) for v in point.split(",")] for point in head.get("points").split())
+    return tip[0] - left[0], abs(left[1] - right[1])
+
+
+def test_arrowhead_takes_a_fractional_length_and_width_in_points():
+    from imswitch.improcess.model.annotations import AnnotationStyle
+
+    length, width = _head_size(AnnotationStyle(head_length_pt=2.25, head_width_pt=0.75))
+    assert length == pytest.approx(2.25)
+    assert width == pytest.approx(0.75)
+
+
+def test_a_set_arrowhead_is_not_held_at_the_automatic_minimum():
+    from imswitch.improcess.model.annotations import AnnotationStyle
+    from imswitch.improcess.model.figure_export import ARROW_HEAD_MIN_LENGTH_PT
+
+    automatic, _ = _head_size(AnnotationStyle(line_width_pt=0.25))
+    assert automatic == pytest.approx(ARROW_HEAD_MIN_LENGTH_PT)
+    length, width = _head_size(AnnotationStyle(line_width_pt=0.25, head_length_pt=1.5))
+    assert length == pytest.approx(1.5)
+    assert width == pytest.approx(1.2)  # the width follows the length when it is automatic
+
+
+def test_arrowhead_longer_than_its_arrow_keeps_its_proportions():
+    from imswitch.improcess.model.figure_export import arrow_geometry
+
+    base, triangle = arrow_geometry((0.0, 0.0), (5.0, 0.0), 1.0, head_length_pt=10.0, head_width_pt=4.0)
+    assert base == pytest.approx((0.0, 0.0))
+    assert abs(triangle[1][1] - triangle[2][1]) == pytest.approx(2.0)
+
+
 def test_scale_bar_length_is_exact():
     spec = _spec(scale_bar=ScaleBarSpec(length=5.0, position="bottom-left"))
     bar = _root(spec).find(f".//{SVG}g[@id='scale-bar']/{SVG}rect")
