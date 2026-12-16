@@ -61,6 +61,13 @@ def _lapseController(sharedAttrs, *, positioned=None):
     return ctrl, started
 
 
+def _legacy(attrs):
+    """The attributes without the participants block every file now carries
+    (``test_recording_participants.py`` pins the block itself)."""
+    return {key: value for key, value in attrs.items()
+            if not str(key).startswith('Participants:')}
+
+
 def test_every_scan_lapse_timepoint_records_the_settings_current_at_that_point():
     sharedAttrs = _SharedAttrs()
     ctrl, started = _lapseController(sharedAttrs)
@@ -83,7 +90,8 @@ def test_a_positioned_lapse_point_adds_its_own_attributes_to_the_current_ones():
     ctrl.lapseCurrent = 1
     assert ctrl.nextLapse() is True
 
-    assert started == [
+    assert [{name: _legacy(attrs) for name, attrs in point.items()}
+            for point in started] == [
         {'det': {'Laser:488:Value': 10.0, 'Tile:Index': 0}},
         {'det': {'Laser:488:Value': 50.0, 'Tile:Index': 1}},
     ]
