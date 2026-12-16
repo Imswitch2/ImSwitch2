@@ -24,6 +24,7 @@ v0.4.1 (Unreleased)
 - **Live reconstruction follows a camera timelapse recorded as one file per timepoint.** The live reader only recognised sibling files named ``scan<N>``, so recordings named ``..._rec_time<N>_...`` stayed at the first timepoint (and later files were queued as extra results). They now fill one result in place.
 - **ImProcess says so when a tiling run is opened and nothing loaded can read it.** Opening ``tiles.json`` with only View only loaded left an empty window and one log line; the status bar now names what the source is and what to load (Tiling mosaic).
 - **Scripts: ``api.imcontrol.setPositionerStepSize`` works.** It always raised ``TypeError`` (the controller called the widget without the axis). It sets the step of every axis of the positioner now.
+- **Demos: a frame taken right after an autofocus or tiling step shows the new plane.** The virtual camera read the stage from the copy the Positioner panel publishes on a GUI timer, so a move made by a search off the GUI thread reached the picture only up to that period later and the autofocus sometimes scored the previous plane (its curve showed one value twice, and a search could end a step off). It now reads where the positioner was sent. Simulation only; real cameras are unaffected.
 
 **Fixes**
 
