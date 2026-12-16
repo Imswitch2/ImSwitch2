@@ -67,7 +67,8 @@ class _Pane(QtWidgets.QWidget):
 
     sigResultsRemoved = QtCore.Signal()
     for _name in ("addNamedData", "replaceData", "removeData", "removeResults", "_takeRows",
-                  "selectData", "setGrouping", "grouping", "_refold", "_deselectFolded", "_reorderRows"):
+                  "selectData", "setGrouping", "grouping", "_refold", "_deselectFolded",
+                  "_reorderRows"):
         locals()[_name] = getattr(ReconstructionView, _name)
 
     def __init__(self):
@@ -110,6 +111,19 @@ def pane(qtbot):
         pane.addNamedData(result, name)
     pane.selectData(pane.results["b2"])
     return pane
+
+
+def test_a_new_result_is_the_only_selected_entry(pane):
+    """Every added result used to join the selection, so an operation on "the
+    selected results" ran on everything made so far."""
+    assert [item.text() for item in pane.reconList.selectedItems()] == ["b2"]
+
+    pane.addNamedData(_result("new"), "new")
+    assert [item.text() for item in pane.reconList.selectedItems()] == ["new"]
+    assert pane.reconList.currentItem().text() == "new"
+
+    pane.selectData(pane.results["a0"])
+    assert [item.text() for item in pane.reconList.selectedItems()] == ["a0"]
 
 
 def test_the_list_folds_and_unfolds_with_the_selection(pane):
