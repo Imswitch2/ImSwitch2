@@ -20,6 +20,17 @@ Unreleased
 - **Tests that use it:** every shipped mock setup is started, its stages moved, lasers switched, camera snapped and recorded and scan run, and what it declares compared with what the program built (``test_every_shipped_setup.py``, discovered from disk); and acquire-then-process stories on the widefield, MoNaLISA, STED, STORM and FLIM demos (a timelapse, a tiling, drift workflows, a live reconstruction while recording, autofocus, setup modes, an in-memory hand-over). A new CI job (``apps``) runs them with the window tests of ``imcontrol/_test/ui``, which no lane ran before; the UI smoke test and ``tools/recording_replay`` join existing lanes.
 - **Tighter tests.** The free-running mock camera test runs on its own clock, the timed message box and recording tests wait for what they expect instead of a fixed time, the processor runner tests no longer fail on a loaded machine, and the UI tests that asserted nothing now assert that every panel of the setup was built.
 
+**Fixes**
+
+- **ImProcess keeps its window layout and ROI sets between sessions.** The dock layout, the tool panels opened while it ran and the ROI sets were meant to be saved on closing and restored on starting, but the registry refused both adapters and only a debug line said so, so nothing was ever kept.
+- **ImProcess: ROI measurements and Multi Measure use the image's calibration.** napari hands out a layer's scale as an array, and the ROI manager's check on it raised an error that was swallowed: the measured frame was missing, so Multi Measure said *This image has no stack axis to step* and the geometry check had nothing to compare. An ROI that cannot be measured no longer adds empty ``area_pixels`` and ``finite_pixels`` columns to the exported CSV.
+- **ImProcess: the Segment button is off for a result that is not an image, and a result whose axis labels do not match its data is refused** with a warning instead of raising from napari on every redraw. A localization table saved as HDF5 or CSV by ImProcess opens again as localizations, and an HDF5 localization file takes the preview bin that was asked for.
+- **Tiling and Timelapse remember their settings, and the View panel remembers which detectors are ticked under** *Acquire with*. The grid, step, options, orientation, timepoints and interval were lost at every restart.
+- **Scripts and panels refuse input that did harm later.** ``setDetectorParameter`` with an exposure of zero or less, ``setPositionerStepSize`` with a step of zero or less, ``setRecFolder('')``, ``setDetectorToRecord`` with a name the setup does not have, ``addTarget`` with a NaN position, a blank laser preset name, and a recording length of zero or less raise or say why on the status line. An empty, text or NaN step in the Positioner panel no longer moves the stage to NaN. *Open* in the Recording panel without a file manager logs a warning instead of an error.
+- **Tiling: stopping during a tile no longer logs that tiles fell back to a buffered frame.**
+- **Tests: 17 Snouty tests failed under debug logging** (a dict passed as the only argument of a log call), and the curve CSV test failed whenever another library had narrowed numpy's print precision.
+
+
 v0.4.0 (2026-12-14)
 ===================
 
