@@ -397,3 +397,15 @@ def test_segmentation_result_without_source_image_falls_back_to_labels_only():
     layers = result.display_layers()
     assert len(layers) == 1
     assert layers[0].kind == "labels" and layers[0].role == "primary"
+
+
+def test_a_radius_wider_than_the_image_says_so_instead_of_blaming_scikit_image():
+    import pytest
+
+    from imswitch.improcess.analysis.segmentation import segment_image
+
+    image = np.zeros((32, 48))
+    image[10:20, 10:20] = 1.0
+    for kwargs in ({"background_radius": 500.0}, {"morphology_radius": 500}):
+        with pytest.raises(ValueError, match=r"larger than the image \(32 x 48 px\)"):
+            segment_image(image, **kwargs)
