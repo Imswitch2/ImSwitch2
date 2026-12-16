@@ -100,6 +100,7 @@ class ViewerGestureHandler(QtCore.QObject):
         return (values[-2], values[-1])
 
     def _finish(self, context: GestureContext):
+        self._registry.refresh()
         direct = self._registry.directAction(context)
         if direct is not None:
             self._run(direct, context)
