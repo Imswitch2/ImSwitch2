@@ -1282,9 +1282,16 @@ results.
 The Graph panel's buttons are icons, so the panel fits a docked width of 340 px;
 hover one for its name.  In order: *Overlay*, *Clear pushed*, *Measure Δx*,
 *Push to table*, **log Y** (the vertical axis on a logarithmic scale; values at
-or below zero are not drawn), *Export image…* and *Export on white*.  With
-*Export on white* on, *Export image…* writes a white background with dark axes,
-text and legend; the panel on screen is not changed.
+or below zero are not drawn), *Save data…*, *Export image…* and *Export on
+white*.  With *Export on white* on, *Export image…* writes a white background
+with dark axes, text and legend; the panel on screen is not changed.
+
+*Save data…* writes the numbers behind the plot shown, or behind every plot
+when *Overlay* is on: a pushed line profile and its fit, an FRC curve, a
+table plot.  HDF5 and Zarr hold each curve's x and y with its name, the axis
+labels and the plot's parameters (:ref:`improcess-saving-non-images`), and
+such a file reopens in ImProcess as a measurement; CSV holds the curves side
+by side, an x and a y column each.
 
 The Results table has the same compact toolbar: the filter, then *Copy*, *Save
 CSV…* and *Load CSV…* as icons.  *Copy* (also Ctrl+C) puts the selected cells,
