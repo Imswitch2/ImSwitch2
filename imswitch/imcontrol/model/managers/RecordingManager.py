@@ -892,6 +892,16 @@ class ZarrStorer(Storer):
             det_group.attrs['ome'] = meta.ngff_ome_metadata(path='data', ndim=dataset.ndim)
         except Exception as e:
             logger.debug(f'Could not write OME-NGFF metadata for {detectorName}: {e}')
+        try:
+            # NGFF gives every axis a scale, so its 1.0 for ``t`` cannot say
+            # "no interval known" the way a left-out TimeIncrement does. This
+            # plain attribute says it; ImProcess reads it when it saves again.
+            padded = meta.padded_to(dataset.ndim)
+            if (not padded.time_interval_known
+                    and any(axis.name == 't' for axis in padded.axes)):
+                det_group.attrs['time_interval_known'] = False
+        except Exception as e:
+            logger.debug(f'Could not mark the time interval of {detectorName}: {e}')
 
     def _createDetectorGroup(self, root: Any, detectorName: str, dtype: Any,
                              attrs: Dict[str, Any], *, data: Any = None,

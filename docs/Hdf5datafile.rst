@@ -63,7 +63,13 @@ Key properties:
   camera declares, or the lapse interval of a camera timelapse.  It is
   left out for a one-frame ``T``, for the frames of a scan and for a
   camera that declares no interval.  OME-Zarr needs a scale for every
-  axis, so there such a ``T`` has scale 1.
+  axis, so there such a ``T`` has scale 1 and the detector group has the
+  attribute ``time_interval_known`` = ``false``.  ImProcess keeps this
+  when it saves a result again: a ``T`` scale of 1 that comes from a file
+  stating no interval is written without ``TimeIncrement`` and without
+  ``time_increment_s`` (HDF5), and with ``time_interval_known`` =
+  ``false`` in Zarr.  A foreign OME-Zarr without the attribute is taken
+  at its word (one second).
 * **Pixel size.**  HDF5's ``element_size_um`` takes the calibrated sizes
   from the OME metadata, including the scan Z step of a z-stack.  Zarr's
   ``element_size_um`` is the detector's static pixel size; OME-Zarr readers

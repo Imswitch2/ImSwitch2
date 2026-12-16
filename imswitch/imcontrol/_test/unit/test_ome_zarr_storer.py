@@ -108,3 +108,29 @@ def test_zstack_ngff_dimension_names_and_scale(detman, tmp_path):
     assert g['data'].attrs['axes'] == ['Z', 'Y', 'X']
     assert _zarr_json(os.path.join(path, 'Cam', 'data', 'zarr.json'))['dimension_names'] == [
         'z', 'y', 'x']
+
+
+def test_a_time_axis_without_a_known_interval_is_marked_as_such(detman, tmp_path):
+    """NGFF's scale of 1.0 for ``t`` cannot say "unknown"; the marker does,
+    so ImProcess does not write the 1.0 back as one second."""
+    storer = ZarrStorer(str(tmp_path / 'snap'), detman)
+    storer.omeMeta = {'Cam': build_ome_image_meta(
+        'Cam', MODE_SNAP, 1, pixel_size_yx_um=(0.2, 0.1), dtype=np.uint16)}
+    storer.snap({'Cam': np.ones((48, 32), np.uint16)})
+    wrapped = zarr.open(str(tmp_path / 'snap.zarr'), mode='r')['Cam']
+    assert [a['name'] for a in _multiscales(wrapped)['axes']] == ['t', 'y', 'x']
+    assert dict(wrapped.attrs)['time_interval_known'] is False
+
+    for name, mode, kwargs in (
+            ('lapse', MODE_TIMELAPSE, {'t_interval_s': 0.05}),              # a stated interval
+            ('z', MODE_SCAN, {'scan_dims': (32, 32, 4), 'z_step_um': 0.7})):  # no t axis
+        path = str(tmp_path / f'{name}.zarr')
+        storer = ZarrStorer(str(tmp_path / name), detman)
+        storer.omeMeta = {'Cam': build_ome_image_meta(
+            'Cam', mode, 4, pixel_size_yx_um=(0.2, 0.1), dtype=np.uint16, **kwargs)}
+        storer.openStream({'Cam': path}, ['Cam'], {'Cam': (48, 32)}, {'Cam': {}},
+                          singleMultiDetectorFile=False, singleLapseFile=False,
+                          saveMode=SaveMode.Disk)
+        storer.writeFrames('Cam', np.ones((4, 48, 32), np.uint16))
+        storer.finalizeStream({'Cam': 4}, {'Cam': path}, None, SaveMode.Disk)
+        assert 'time_interval_known' not in dict(zarr.open(path, mode='r')['Cam'].attrs), name
