@@ -1364,12 +1364,22 @@ running).  ``settleTimeMs``
 sharpness is computed over the whole frame: the ``frameCrop*`` and
 ``updateFreq`` keys that section requires are not read by this widget.
 
-**Autofocus** runs one search over **Focus search range (nm)** in steps of
-**Stepsize (nm)** and reads *Focusing...* until it is done; the plot then shows
-sharpness (*Contrast*) against Z (*Motion*).  Both values are passed to the positioner in its own unit,
-which is µm on most stages, whatever the labels say: the defaults, 100 and 10,
-sweep 100 µm in 10 µm steps.  The camera view beside the plot and the
-**Position (µm)** field are not connected to anything.
+**Autofocus** runs one search: Z moves through **Range (µm)**, half below and
+half above where it is now, in steps of **Step (µm)**, a frame is taken at each
+position, and Z ends on the sharpest one, refined between the frames around
+the peak.  The button reads *Focusing...* until it is done.  Both values are
+in the unit of the Z positioner, which is µm on the stages ImSwitch drives;
+the defaults are 10 and 0.5 (21 frames).  A search of more than 400 frames is
+refused, as a step typed in nm would be.
+
+The line under the button says what the search did: *Focus at Z = 12.30 µm
+(was 12.80)*, or why it did not start or failed and where Z is now.  When the
+sharpest frame was the first or the last of the range it says so, because the
+focus may then lie beyond the range: search again from there, or with a
+larger range.  The plot shows sharpness against Z for the last search, with a
+line at the Z it ended on.  The result cannot be finer than the step allows:
+for a high-NA objective follow a coarse search with a fine one (for example
+2 and 0.1).
 
 A search cannot start while a scan is running, and a scan that starts during a
 search cancels it and leaves Z where the scan found it.  A search that fails

@@ -5,6 +5,10 @@ Changelog
 Unreleased
 ==========
 
+**Behaviour Changes**
+
+- ``api.imcontrol.autoFocus()`` **without arguments searches 10 µm in 0.5 µm steps**, as the Autofocus panel now does by default. It was 100 in steps of 10, in the unit of the Z positioner: a 100 µm sweep. A script that passes both values is not affected.
+
 **Bug Fixes**
 
 - **A setup mode's keyboard shortcut works after a restart.** The shortcut of a saved mode was only registered when the mode list was next refreshed (a mode saved, renamed or deleted), so after starting ImSwitch the key did nothing. It is now registered at start-up, and the start-up warning *ShortcutManager not injected; mode shortcuts disabled* is gone. Simulated only.
@@ -13,6 +17,7 @@ Unreleased
 - **The shipped no-hardware setups start without warnings.** ``expert_mock_scan_setup.json`` and ``expert_step_boards_mock_setup.json`` now declare their camera's ``cameraPixelSizeUm`` (0.15, the value that was assumed with a warning), an Elliptec rotator on a ``MOCK`` port no longer tries to open that port and warn that it failed (``example_no_hardware.json``), and a flip mirror configured as ``ThorlabsMFFMockManager`` says so as information, not as a warning. A warning at the start of a shipped demo now means something is wrong.
 - **The first live view of a session is shown with fitting contrast.** A detector's layer is created by its first frame, and the levels of a new run were set just before that, on a layer that was not there yet: the image appeared against limits of 0 to 1, every pixel saturated (solid red), until *Auto levels* was pressed or live view was started a second time. Simulated only.
 - **Auto levels works without selecting a layer first, and the Min/Max boxes show the real limits.** In the levels box of the image display (ImControl and ImProcess) *Auto levels* and *Set range* acted on the selected layers only: with no layer selected, as after the first live frame, or with the ROI overlay selected after drawing a ROI, they did nothing. They now fall back to every visible image layer. The *Min* and *Max* boxes stayed at 0 and 1 whatever the image showed, so *Set range* blanked a 16-bit image; they now follow the layer's limits, and Enter in a box applies it.
+- **Autofocus panel: units, defaults and a result.** The panel labelled its range and step *nm* but passed them to the Z positioner unchanged, in µm: the defaults, 100 and 10, swept 100 µm in 10 µm steps. The fields now read **Range (µm)** and **Step (µm)** with defaults of 10 and 0.5, and a search of more than 400 frames is refused. A line under the button says what the search did (*Focus at Z = … µm (was …)*, why it did not start, or that it failed and where Z is now) and warns when the sharpest frame was at the end of the range. The focus is estimated from the sharpest frame and its two neighbours instead of one parabola through the whole sweep, which the flat wings of a wide sweep pulled off the peak. The plot marks the Z the search ended on, and the camera view and **Position (µm)** field, which were connected to nothing, are gone. On the widefield demo the search now works: it failed on every frame, because the simulated camera raised an error that far from focus. Simulated only; on a rig, check first with a small range that Z moves by what the panel says.
 
 v0.4.0 (2026-12-14)
 ===================

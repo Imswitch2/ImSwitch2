@@ -16,6 +16,38 @@ _CLOSE_JOIN_TIMEOUT_S = 2.0
 # because blocking a scan indefinitely on a wedged positioner call is worse than
 # the brief overlap it prevents.
 _SCAN_HANDOFF_TIMEOUT_S = 2.0
+# The panel's and the API's search when none is given, in the unit of the Z
+# positioner (µm): the same numbers as AutofocusWidget.DEFAULT_*.
+_DEFAULT_RANGE = 10.0
+_DEFAULT_STEP = 0.5
+# More frames than this in one search is a typing mistake (a step in nm), and
+# would hold the camera and the Z axis for minutes.
+_MAX_STEPS = 400
+
+
+def estimateFocus(zPositions, sharpness):
+    """``(z, atEdge)``: where the sharpness curve of a search peaks.
+
+    The sharpest position, refined by the parabola through it and its two
+    neighbours (never beyond them). One parabola through the whole sweep, as
+    was fitted before, is pulled off a narrow peak by the flat wings on either
+    side of it. ``atEdge`` says the sharpest frame was the first or the last
+    one: the focus may lie outside the range that was searched.
+    """
+    z = np.asarray(zPositions, dtype=float)
+    values = np.asarray(sharpness, dtype=float)
+    best = int(np.argmax(values))
+    if best == 0 or best == len(z) - 1:
+        return float(z[best]), True
+    z0, z1, z2 = z[best - 1:best + 2]
+    y0, y1, y2 = values[best - 1:best + 2]
+    denominator = (z0 - z1) * (z0 - z2) * (z1 - z2)
+    a = (z2 * (y1 - y0) + z1 * (y0 - y2) + z0 * (y2 - y1)) / denominator
+    b = (z2 * z2 * (y0 - y1) + z1 * z1 * (y2 - y0) + z0 * z0 * (y1 - y2)) / denominator
+    if not np.isfinite(a) or not np.isfinite(b) or a >= 0:
+        return float(z1), False
+    vertex = -b / (2 * a)
+    return float(np.clip(vertex, min(z0, z2), max(z0, z2))), False
 
 
 class AutofocusController(ImConWidgetController):
@@ -23,6 +55,7 @@ class AutofocusController(ImConWidgetController):
 
     sigFocusDone = QtCore.Signal(float)  # optimal z position
     sigFocusStopped = QtCore.Signal()
+    sigFocusMessage = QtCore.Signal(str)  # what the search did, for the panel
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -63,6 +96,7 @@ class AutofocusController(ImConWidgetController):
         self._widget.focusButton.clicked.connect(self._onFocusButton)
         self.sigFocusDone.connect(self._onFocusDone)
         self.sigFocusStopped.connect(self._onFocusStopped)
+        self.sigFocusMessage.connect(self._showStatus)
 
         self._commChannel.sigScanStarting.connect(self._onScanStarting)
         self._commChannel.sigScanEnded.connect(self._onScanEnded)
@@ -196,9 +230,7 @@ class AutofocusController(ImConWidgetController):
             rangez = float(rangez)
             resolutionz = float(resolutionz)
         except (TypeError, ValueError):
-            self._logger.warning(
-                'Autofocus range and step size must be finite positive numbers.'
-            )
+            self._refuse('Autofocus range and step size must be finite positive numbers.')
             return None
         if (
             not np.isfinite(rangez)
@@ -206,19 +238,38 @@ class AutofocusController(ImConWidgetController):
             or rangez <= 0
             or resolutionz <= 0
         ):
-            self._logger.warning(
-                'Autofocus range and step size must be finite positive numbers.'
-            )
+            self._refuse('Autofocus range and step size must be finite positive numbers.')
+            return None
+        if rangez / resolutionz > _MAX_STEPS:
+            self._refuse(
+                f'Autofocus not started: a range of {rangez:g} in steps of '
+                f'{resolutionz:g} is {int(np.ceil(rangez / resolutionz))} frames '
+                f'(at most {_MAX_STEPS}). Both are in the unit of the Z positioner.')
             return None
         return rangez, resolutionz
 
-    @APIExport(runOnUIThread=True)
-    def autoFocus(self, rangez: float = 100.0, resolutionz: float = 10.0) -> None:
-        """Start an autofocus scan asynchronously.
+    def _refuse(self, message):
+        self._logger.warning(message)
+        self._showStatus(message)
 
-        Scans +-rangez/2 around the current Z in steps of resolutionz,
-        fits a parabola to the gradient-variance focus metric, and moves
-        to the estimated peak.
+    @QtCore.Slot(str)
+    def _showStatus(self, message):
+        if self.__dict__.get('_closed', False):
+            return
+        setStatus = getattr(self.__dict__.get('_widget'), 'setStatus', None)
+        if callable(setStatus):
+            setStatus(message)
+
+    @APIExport(runOnUIThread=True)
+    def autoFocus(self, rangez: float = _DEFAULT_RANGE,
+                  resolutionz: float = _DEFAULT_STEP) -> None:
+        """Start an autofocus search and return at once.
+
+        Moves Z through ``rangez`` (half below and half above where it is now)
+        in steps of ``resolutionz``, both in the unit of the Z positioner
+        (µm), takes a frame at each, and ends on the sharpest position
+        (gradient variance, refined between the frames around the peak). The
+        panel's defaults are the defaults here: 10 and 0.5.
         """
         values = self._validateFocusInputs(rangez, resolutionz)
         if values is None:
@@ -232,7 +283,7 @@ class AutofocusController(ImConWidgetController):
             # Autofocus sweeps Z from a worker thread. On a rig where it
             # targets the same actuator a scan is driving, that is the same
             # conflict the focus lock yields for.
-            self._logger.warning(
+            self._refuse(
                 'Autofocus cannot start while a scan is running; it would '
                 'drive the Z axis against the scan waveform.'
             )
@@ -242,9 +293,12 @@ class AutofocusController(ImConWidgetController):
         self._focusCancel.clear()
         self._yieldActuator = False
         if not self._startFocusCameraAcquisition():
+            self._showStatus(f'Autofocus could not start its camera '
+                             f'{self.__dict__.get("camera")}; see the log.')
             self._onFocusStopped()
             return
         self._focusing = True
+        self._showStatus(f'Searching {rangez:g} µm in steps of {resolutionz:g} µm…')
         self._widget.focusButton.setText('Focusing...')
         self._widget.focusButton.setEnabled(False)
 
@@ -295,6 +349,7 @@ class AutofocusController(ImConWidgetController):
         positioner = None
         current_z = None
         completed = False
+        failure = None
         try:
             positioner = self._master.positionersManager[self.positioner]
             detector = self._master.detectorsManager[self.camera]
@@ -337,12 +392,7 @@ class AutofocusController(ImConWidgetController):
 
             if self._focusCancel.is_set():
                 return
-            coeffs = np.polyfit(z_positions, focus_vals, 2)
-            if coeffs[0] < 0:
-                z_focus = float(-coeffs[1] / (2 * coeffs[0]))
-                z_focus = float(np.clip(z_focus, min(z_positions), max(z_positions)))
-            else:
-                z_focus = z_positions[int(np.argmax(focus_vals))]
+            z_focus, at_edge = estimateFocus(z_positions, focus_vals)
 
             if self._focusCancel.is_set():
                 return
@@ -350,19 +400,29 @@ class AutofocusController(ImConWidgetController):
             if self._focusCancel.is_set():
                 return
             completed = True
-            self._logger.debug(f'Autofocus: optimal Z = {z_focus:.2f}')
+            message = f'Focus at Z = {z_focus:.2f} µm (was {current_z:.2f})'
+            if at_edge:
+                message += (
+                    '. The sharpest frame was at the end of the range: the '
+                    'focus may lie beyond it. Search again from here, or '
+                    'with a larger range.')
+                self._logger.warning(f'Autofocus: {message}')
+            else:
+                self._logger.info(f'Autofocus: {message}')
 
             if not self._closed:
                 QtCore.QMetaObject.invokeMethod(
                     self, '_updatePlot',
                     QtCore.Qt.QueuedConnection,
-                    QtCore.Q_ARG('PyQt_PyObject', z_positions),
+                    QtCore.Q_ARG('PyQt_PyObject', z_positions + [z_focus]),
                     QtCore.Q_ARG('PyQt_PyObject', focus_vals),
                 )
+                self._emitMessage(message)
                 self.sigFocusDone.emit(z_focus)
 
         except Exception as e:
             self._logger.error(f'Autofocus failed: {e}', exc_info=True)
+            failure = f'Search failed: {e}'
         finally:
             if self.__dict__.get('_yieldActuator', False):
                 # A scan took the axis. Restoring our starting Z here would be
@@ -378,11 +438,17 @@ class AutofocusController(ImConWidgetController):
             ):
                 try:
                     positioner.setPosition(current_z, _Z_AXIS)
+                    restored = f'Z is back at {current_z:.2f} µm.'
                 except Exception as e:
                     self._logger.error(
                         f'Autofocus could not restore the starting Z position: {e}',
                         exc_info=True,
                     )
+                    restored = f'Z could not be put back at {current_z:.2f} µm: {e}'
+                if not self._closed:
+                    self._emitMessage(f'{failure or "Search stopped."} {restored}')
+            elif not completed and failure and not self._closed:
+                self._emitMessage(failure)
             self._focusing = False
             if self._closed:
                 self._releaseFocusLease()
@@ -402,9 +468,21 @@ class AutofocusController(ImConWidgetController):
             declared = None
         return _SETTLE_S if declared is None else float(declared) / 1000.0
 
+    def _emitMessage(self, message):
+        try:
+            self.sigFocusMessage.emit(message)
+        except RuntimeError:
+            pass                  # a bare controller shell (tests), as below
+
     @QtCore.Slot(object, object)
     def _updatePlot(self, z_positions, focus_vals):
-        self._widget.focusPlotCurve.setData(z_positions, focus_vals)
+        # The Z the search ended on rides behind the swept positions.
+        z_positions, z_focus = z_positions[:-1], z_positions[-1]
+        showSearch = getattr(self._widget, 'showSearch', None)
+        if callable(showSearch):
+            showSearch(z_positions, focus_vals, z_focus)
+        else:
+            self._widget.focusPlotCurve.setData(z_positions, focus_vals)
 
     @QtCore.Slot(float)
     def _onFocusDone(self, z_focus: float):
