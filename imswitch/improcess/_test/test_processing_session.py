@@ -1182,6 +1182,9 @@ def test_a_corrupt_manifest_is_kept_aside_before_a_fresh_one_is_written(tmp_path
     assert len(reopened.datasets) == 1          # the set-aside file is not a dataset or a result
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any(str(session.manifest_path) in text and kept[0].name in text for text in warnings)
+    # The user is told too (the Session status line shows this), not only the log.
+    assert kept[0].name in reopened.manifest_notice and "not valid JSON" in reopened.manifest_notice
+    assert ProcessingSession(raw, results).manifest_notice is None
 
 
 @pytest.mark.parametrize("schema", [ProcessingSession.schema + 1, "six", None])
