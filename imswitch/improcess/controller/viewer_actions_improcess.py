@@ -281,12 +281,13 @@ class ImProcessViewerActions:
         panel.drawLine(context.points[0], context.points[1])
 
     def _crop(self, context: GestureContext, copy: bool):
-        r0, c0, r1, c1 = (context.toData((a, b)) for a, b in
-                          ((context.bounds[0], context.bounds[1]),
-                           (context.bounds[2], context.bounds[3])))
+        lo = context.toData(context.bounds[:2])
+        hi = context.toData(context.bounds[2:])
+        r0, r1 = sorted((lo[0], hi[0]))
+        c0, c1 = sorted((lo[1], hi[1]))
         done = self._toolbar.cropRegion(
-            (int(np.floor(min(r0, r1))), int(np.ceil(max(r0, r1)))),
-            (int(np.floor(min(c0, c1))), int(np.ceil(max(c0, c1)))), copy=copy)
+            (int(np.floor(r0)), int(np.ceil(r1))),
+            (int(np.floor(c0)), int(np.ceil(c1))), copy=copy)
         if not done:
             raise RuntimeError('Nothing to crop.')
 
