@@ -28,6 +28,7 @@ class SmlmRenderController(ImProcessWidgetController):
         self._widget.sigAppearanceChanged.connect(self._onAppearanceChanged)
         self._widget.sigOpenInNapariStormRequested.connect(self._onOpenInNapariStorm)
         self._commChannel.sigCurrentResultChanged.connect(self.setResult)
+        self._commChannel.sigNapariStormAvailabilityChanged.connect(self._refreshNapariStormContext)
 
         # The panel is usually opened after a result is already selected, and
         # the signal above only reports *future* changes — seed from whatever
@@ -52,8 +53,7 @@ class SmlmRenderController(ImProcessWidgetController):
         # Opening in napari-storm's own dock does not depend on the embedded
         # point-cloud viewer, so it is offered even when that one is off.
         self._stormResult = result
-        stormProblem = self._napariStormProblem()
-        self._widget.setNapariStormContext(available=not stormProblem, reason=stormProblem)
+        self._refreshNapariStormContext()
 
         problem = self._viewerProblem()
         if problem:
@@ -80,6 +80,16 @@ class SmlmRenderController(ImProcessWidgetController):
         except Exception as exc:
             self._logger.debug("Could not ask for the point-cloud viewer: %s", exc)
             return ""
+
+    def _refreshNapariStormContext(self) -> None:
+        """Enable or disable *Open in napari-storm* for the held result."""
+        if getattr(self, "_stormResult", None) is None:
+            self._widget.setNapariStormContext(
+                available=False, reason="Select a localization result first."
+            )
+            return
+        problem = self._napariStormProblem()
+        self._widget.setNapariStormContext(available=not problem, reason=problem)
 
     def _napariStormProblem(self) -> str:
         """Why the result cannot be opened in napari-storm, or "" when it can."""

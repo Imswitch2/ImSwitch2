@@ -84,9 +84,10 @@ def ensure_dock(viewer, widget_name: str = WIDGET_NAME, cls=None):
     """The napari-storm dock of ``viewer``, opened if it is not there yet.
 
     A dock its reader hook made is registered under the viewer and found by
-    ``get_instance``; one from the plugin menu is not (napari hands plugins a
-    proxy of the viewer), but ``add_plugin_dock_widget`` returns the existing
-    one instead of building another, and shows it.
+    ``get_instance``; one from the plugin menu may not be (napari can hand
+    plugins a proxy of the viewer), but ``add_plugin_dock_widget`` returns
+    the existing one instead of building another. It does not show a dock
+    the user closed, so that is done here.
     """
     cls = cls if cls is not None else dock_class()
     finder = getattr(cls, "get_instance", None)
@@ -102,18 +103,38 @@ def ensure_dock(viewer, widget_name: str = WIDGET_NAME, cls=None):
     add = getattr(window, "add_plugin_dock_widget", None)
     if not callable(add):
         raise StormHandoffError("this viewer cannot hold a napari plugin dock")
-    _wrapper, dock = add(PLUGIN_NAME, widget_name or WIDGET_NAME)
+    try:
+        wrapper, dock = add(PLUGIN_NAME, widget_name or WIDGET_NAME)
+    except Exception as exc:  # noqa: BLE001 - an import error of the plugin lands here
+        raise StormHandoffError(
+            f"napari-storm's dock could not be opened ({exc}); reinstall it with "
+            'pip install "imswitch2[storm]"'
+        ) from exc
+    if dock is None:
+        raise StormHandoffError("napari-storm's dock could not be opened")
+    _reveal(dock, wrapper)
     return dock
 
 
-def _reveal(dock) -> None:
-    """Bring a dock that was closed or tabbed away back in front."""
+def _reveal(dock, wrapper=None) -> None:
+    """Bring a dock that was closed or tabbed away back in front.
+
+    ``wrapper`` is napari's dock around the plugin widget when the caller
+    has it; otherwise the widget's ancestors are walked up to the first
+    ``QDockWidget``.
+    """
     try:
-        holder = dock.parent()
-        for widget in (holder, dock):
-            if widget is not None:
-                widget.show()
+        chain = [dock]
+        holder = wrapper
+        if holder is None:
+            holder = dock.parent()
+            while holder is not None and not hasattr(holder, "toggleViewAction"):
+                chain.append(holder)
+                holder = holder.parent()
+        for widget in chain:
+            widget.show()
         if holder is not None:
+            holder.show()
             holder.raise_()
     except Exception:  # noqa: BLE001 - cosmetic
         pass

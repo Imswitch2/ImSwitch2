@@ -408,6 +408,18 @@ class CommunicationChannel(SignalInterface):
     Listeners: NapariEndpointController
     """
 
+    sigNapariStormAvailabilityChanged = Signal()
+    """Whether results can be opened in napari-storm may have changed.
+
+    Emitted when the endpoint controller registers and after every rescan
+    of the installed napari plugins, so the render-controls panel can
+    re-ask :meth:`getNapariStormProblem` without waiting for the next
+    selection.
+
+    Emitters: NapariEndpointController
+    Listeners: SmlmRenderController
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.__resultProvider = None

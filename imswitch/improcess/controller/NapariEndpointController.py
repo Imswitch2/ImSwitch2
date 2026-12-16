@@ -25,6 +25,7 @@ from qtpy import QtCore
 from imswitch.imcommon.model import initLogger
 from imswitch.improcess.model import napari_storm_handoff
 from imswitch.improcess.model.napari_endpoints import (
+    NAPARI_STORM_ENDPOINT_ID,
     InstalledPlugins,
     NapariEndpoint,
     availability,
@@ -214,6 +215,7 @@ class NapariEndpointController(QtCore.QObject):
         register = getattr(commChannel, "setNapariStormOpener", None)
         if callable(register):
             register(self)
+        self._announceStormAvailability()
 
     # -- discovery ------------------------------------------------------------
 
@@ -236,6 +238,17 @@ class NapariEndpointController(QtCore.QObject):
             self._logger.warning("Ignored napari endpoint config entry: %s", error)
         for note in notes:
             self._logger.info("napari endpoints: %s", note)
+        self._announceStormAvailability()
+
+    def _announceStormAvailability(self) -> None:
+        """Tell the render panel its "Open in napari-storm" button may have changed."""
+        changed = getattr(self._commChannel, "sigNapariStormAvailabilityChanged", None)
+        if changed is None:
+            return
+        try:
+            changed.emit()
+        except Exception:
+            self._logger.debug("Could not announce napari-storm availability", exc_info=True)
 
     def offeredEndpoints(self, result) -> list[tuple[NapariEndpoint, bool, str]]:
         """``(endpoint, available, reason)`` for every endpoint a result may go to."""
@@ -386,7 +399,7 @@ class NapariEndpointController(QtCore.QObject):
         """The endpoint "Open in napari-storm" uses, or None when there is none."""
         candidates = [e for e in self._endpoints if self._storm.handles(e)]
         for endpoint in candidates:
-            if endpoint.id == "napari-storm:reader":
+            if endpoint.id == NAPARI_STORM_ENDPOINT_ID:
                 return endpoint
         return candidates[0] if candidates else None
 
@@ -435,13 +448,11 @@ class NapariEndpointController(QtCore.QObject):
         viewer = self._viewer()
         if viewer is None:
             raise RuntimeError("no napari viewer is available")
+        # Feature detection on the class, before anything is opened or
+        # written. A napari-storm that cannot be imported has no in-memory
+        # route either; the file route then reports why its dock cannot open.
         cls = self._storm.dock_class()
-        if cls is None:
-            raise RuntimeError(
-                "napari-storm is installed but could not be imported (see the log); "
-                'reinstall it with pip install "imswitch2[storm]"'
-            )
-        if self._storm.supports_in_memory(cls):
+        if cls is not None and self._storm.supports_in_memory(cls):
             try:
                 dock = self._storm.ensure_dock(viewer, endpoint.widget_name, cls)
                 datasets = self._loadIntoStorm(

@@ -255,19 +255,27 @@ BUILTIN_ENDPOINTS: tuple[NapariEndpoint, ...] = (
 )
 
 
+#: The built-in that loads a localization result into napari-storm's dock.
+NAPARI_STORM_ENDPOINT_ID = "napari-storm:reader"
+
 #: Built-in ids that no longer exist, and the built-in that took their place.
 #: ``napari-storm:dock`` added the localizations as a Points layer and opened
 #: napari-storm's dock beside it; the dock keeps its own dataset list and does
 #: not read layers, so it stayed empty. A setup file or drop-in adapter that
 #: still names a retired id is accepted and gets the replacement.
 RETIRED_ENDPOINT_IDS: dict[str, str] = {
-    "napari-storm:dock": "napari-storm:reader",
+    "napari-storm:dock": NAPARI_STORM_ENDPOINT_ID,
 }
 
-#: Plugins whose dock widgets do not read the viewer's layers, so offering
-#: them as an (unverified) dock that "receives the result's layers" would
-#: offer something that cannot work.
-PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS = frozenset({"napari-storm"})
+#: Plugins whose dock widgets do not read the viewer's layers, and the
+#: endpoint that does hand them data. A dock endpoint for one of them
+#: ("add the result's layers, open the dock beside them") would offer
+#: something that cannot work, whatever id it is written under, so it is
+#: replaced the same way as a retired id; an installed widget of such a
+#: plugin is not listed as an unverified dock either.
+PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS: dict[str, str] = {
+    "napari-storm": NAPARI_STORM_ENDPOINT_ID,
+}
 
 
 # --------------------------------------------------------------------------
@@ -475,22 +483,38 @@ def discover_endpoints(
     neither is a widget of a plugin whose docks read no layers
     (:data:`PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS`).
 
-    An entry that names a retired built-in id (:data:`RETIRED_ENDPOINT_IDS`)
-    is not an error: the built-in that replaced it is offered instead, and a
-    sentence saying so is appended to ``notes`` when a list is passed.
+    An entry that names a retired built-in id (:data:`RETIRED_ENDPOINT_IDS`),
+    or that is a dock of a plugin whose docks read no layers, is not an
+    error: the built-in that replaced it is offered instead, and a sentence
+    saying so is appended to ``notes`` when a list is passed. So is a
+    sentence for every entry that redefines a built-in under its own id.
     """
     installed = installed if installed is not None else inspect_installed_plugins()
     by_id: dict[str, NapariEndpoint] = {endpoint.id: endpoint for endpoint in builtin}
+    builtin_ids = frozenset(by_id)
 
     def accept(endpoint: NapariEndpoint, origin: str) -> None:
         replacement = RETIRED_ENDPOINT_IDS.get(endpoint.id)
+        why = "which no longer exists"
+        if replacement is None and endpoint.lane == "dock":
+            replacement = PLUGINS_WHOSE_DOCKS_READ_NO_LAYERS.get(endpoint.plugin_name)
+            why = f"a dock of {endpoint.plugin_name}, which does not read the viewer's layers"
         if replacement is None:
+            if notes is not None and endpoint.id in builtin_ids:
+                notes.append(
+                    f"{origin} redefines the built-in endpoint {endpoint.id!r} "
+                    f"as {endpoint.label!r}"
+                )
+            by_id[endpoint.id] = endpoint
+            return
+        if endpoint.id == replacement and replacement not in builtin_ids:
+            # Nothing to fall back on (a caller passed its own built-ins).
             by_id[endpoint.id] = endpoint
             return
         if notes is not None:
             current = by_id.get(replacement)
             notes.append(
-                f"{origin} names the endpoint {endpoint.id!r}, which no longer exists; "
+                f"{origin} names the endpoint {endpoint.id!r}, {why}; "
                 + (f"{current.label!r} ({replacement}) is offered instead"
                    if current is not None else f"use {replacement!r}")
             )
@@ -689,6 +713,7 @@ __all__ = [
     "InstalledPlugins",
     "InstalledWidget",
     "LANES",
+    "NAPARI_STORM_ENDPOINT_ID",
     "NapariEndpoint",
     "NapariWriterFormat",
     "OutputMapping",
