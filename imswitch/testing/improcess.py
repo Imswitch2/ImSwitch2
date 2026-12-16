@@ -216,6 +216,12 @@ class ImProcess:
             return _table(result, columns)
         return self._gui(read)
 
+    def attribute(self, attribute, name=None):
+        """A public attribute of a result object as a numpy array: what a
+        result type carries beside its pixels (``'drift_xy'`` of a
+        drift-corrected stack, in pixels as ``(dy, dx)`` per frame)."""
+        return self._gui(lambda: np.array(getattr(self._find(name)[1], attribute)))
+
     def remove(self, name):
         """Remove a result from the list (the file, if any, stays)."""
         self._gui(lambda: self._private.resultList().removeResult(self._find(name)[1]))

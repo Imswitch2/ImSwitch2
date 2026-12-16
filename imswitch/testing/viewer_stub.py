@@ -115,6 +115,15 @@ def install_viewer_stubs(*, matplotlib=True):
             self.active_layer = layer
             return layer
 
+        def _add_layer(self, data=None, **kwargs):
+            layer = _Layer([] if data is None else data, **kwargs)
+            self.layers.append(layer)
+            return layer
+
+        # Panels that mark positions or regions (etSTED, the ROI tools) add
+        # these layers when they are built; nothing is drawn here.
+        add_points = add_shapes = add_labels = _add_layer
+
         def reset_view(self):
             pass
 
