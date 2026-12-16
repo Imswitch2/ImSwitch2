@@ -2,6 +2,7 @@
 
 from imswitch.imcontrol.model.devices.status import backend_attribute
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from .PositionerManager import PositionerManager
 
 
@@ -21,6 +22,11 @@ class KinesisStageManager(PositionerManager):
           by the pylablib driver. Use this only when pylablib falls back to
           internal encoder counts. The manager does not reinterpret ImSwitch's
           position unit; it preserves the existing PositionerManager contract.
+
+    ``simulate`` (device setting): ``"off"`` (default) leaves a stage that
+    cannot be opened not connected; ``"onFailure"`` runs a reported mock
+    then; ``"always"`` runs the mock without touching the hardware (``snr``
+    is then only a label).
     """
 
     def __init__(self, positionerInfo, name: str, **lowLevelManagers):
@@ -40,18 +46,17 @@ class KinesisStageManager(PositionerManager):
             positionerInfo.managerProperties
         )
 
-        properties = positionerInfo.managerProperties
-        is_mock = str(self._snr).upper().startswith('MOCK')
+        simulate = simulationOf(positionerInfo)
+        self._simulate = simulate
         open_stage = lambda: self._getStageObj(self._snr, self._scale, self._is_rack_system)
         self._installBackend(
             open_stage,
-            # A MOCK_ serial is a configured mock, opened by the same factory
-            # (which returns the mock for it); the fallback mock is separate.
-            open_stage if is_mock else (
+            # A configured mock is opened by the same factory (which returns
+            # the mock for it); the fallback mock is separate.
+            open_stage if simulate == SIMULATE_ALWAYS else (
                 lambda: self._getMockStageObj(self._snr, self._scale, self._is_rack_system)),
             label=f'Kinesis stage {self._snr}',
-            configured_mock=is_mock,
-            use_mock_on_failure=bool(properties.get('useMockOnFailure', False)),
+            simulate=simulate,
             transient=bool(getattr(positionerInfo, 'transient', False)),
             connect_on_startup=bool(getattr(positionerInfo, 'connectOnStartup', False)),
         )
@@ -169,8 +174,9 @@ class KinesisStageManager(PositionerManager):
     def _getStageObj(self, snr: str, scale: str, is_rack_system: bool):
         """Open the real stage driver; raises when the hardware is absent.
         The backend holder decides what happens then (not connected, or a
-        mock on ``useMockOnFailure``)."""
-        if str(snr).upper().startswith('MOCK'):
+        mock when ``simulate`` is ``"onFailure"``). With ``"always"`` it is the
+        mock and the hardware is never touched."""
+        if self._simulate == SIMULATE_ALWAYS:
             return self._getMockStageObj(snr, scale, is_rack_system)
         from imswitch.imcontrol.model.interfaces.kinesisstage import KinesisStage
         stage = KinesisStage(snr, scale=scale, is_rack_system=is_rack_system)

@@ -5,8 +5,7 @@
     "managerProperties": {
       "homeOnInit": true,
       "snr": "example",
-      "unitsPerDegree": 1.5,
-      "useMockOnFailure": true
+      "unitsPerDegree": 1.5
     }
   }
 }

@@ -1,11 +1,12 @@
 import importlib
+from imswitch.imcontrol.model.setup_migration import simulationOf
 from .LaserManager import LaserManager
 from imswitch.imcommon.model import pythontools, initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
 
 
 class _NullLaser:
-    """The reported mock (``useMockOnFailure``): accepts and drops commands."""
+    """The reported mock (``simulate`` "onFailure" or "always"): accepts and drops commands."""
     power = 0.0
 
     def enable(self):
@@ -28,10 +29,11 @@ class PyMicroscopeLaserManager(LaserManager):
         and the class name, e.g. ``toptica.TopticaiBeam``
     - ``digitalPorts`` -- string describing the COM port
         to connect to, e.g. ``["COM4"]``
-    - ``useMockOnFailure`` -- default ``false``: a laser that cannot be
-        opened is left not connected (reported, commands refused,
-        reconnectable from Hardware status; it comes back OFF). ``true``
-        runs a reported mock instead.
+
+    ``simulate`` (device setting): ``"off"`` (default): a laser that cannot be
+    opened is left not connected (reported, commands refused, reconnectable
+    from Hardware status; it comes back OFF). ``"onFailure"`` runs a reported
+    mock instead; ``"always"`` runs it without opening the laser.
     """
     def __init__(self, laserInfo, name, **_lowLevelManager) -> None:
         super().__init__(laserInfo, name, isBinary=False, valueUnits='mW', valueDecimals=1)
@@ -39,10 +41,6 @@ class PyMicroscopeLaserManager(LaserManager):
         self.__port = laserInfo.managerProperties.get("digitalPorts", "Unknown")
         self.__driver = str(laserInfo.managerProperties.get("pyMicroscopeDriver", "Unknown"))
         self.__maxPower = float(laserInfo.valueRangeMax)
-        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
-
         def open_real():
             driver = self.__driver.split(".")
             if len(driver) != 2:
@@ -59,7 +57,7 @@ class PyMicroscopeLaserManager(LaserManager):
         self._installBackend(
             open_real, _NullLaser,
             label=f'Python Microscope laser {name} ({self.__driver} on {self.__port})',
-            use_mock_on_failure=bool(useMock),
+            simulate=simulationOf(laserInfo),
             close=lambda laser: laser.shutdown(),
         )
 

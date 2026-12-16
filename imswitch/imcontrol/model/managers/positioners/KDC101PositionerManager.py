@@ -2,6 +2,7 @@
 
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.devices.status import backend_attribute
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, simulationOf
 from .PositionerManager import PositionerManager
 
 
@@ -48,9 +49,12 @@ class KDC101PositionerManager(PositionerManager):
         - homeOnInit (bool, default False): If true, home during construction
           (only when the stage is connected then; a reconnect never homes).
 
-    A stage that cannot be opened (``thorlabs_apt_device`` missing, the port
-    held by another program) is left absent: reported not connected, every
-    command refused with its name, reconnectable from Hardware status.
+    ``simulate`` (device setting): ``"off"`` (default) leaves a stage that
+    cannot be opened (``thorlabs_apt_device`` missing, the port held by
+    another program) absent: reported not connected, every command refused
+    with its name, reconnectable from Hardware status. ``"onFailure"`` runs a
+    reported mock then; ``"always"`` runs the mock without touching the port
+    (``port`` is then only a label).
     """
 
     def __init__(self, positionerInfo, name: str, **lowLevelManagers):
@@ -71,7 +75,9 @@ class KDC101PositionerManager(PositionerManager):
         self._axis = axis
         properties = positionerInfo.managerProperties
         self.positionUnit = properties.get('positionUnit', properties.get('unit', 'um'))
-        self._port = properties['port']
+        self._simulate = simulationOf(positionerInfo)
+        self._port = properties.get('port', '') if self._simulate == SIMULATE_ALWAYS \
+            else properties['port']
         self._posConvFac = float(properties['posConvFac'])
         self._velConvFac = float(properties['velConvFac'])
         self._accConvFac = float(properties['accConvFac'])
@@ -82,7 +88,7 @@ class KDC101PositionerManager(PositionerManager):
         self._installBackend(
             lambda: self._getDeviceObj(self._port), _MockKDC101,
             label=f'KDC101 positioner {name} on {self._port}',
-            configured_mock=str(self._port).upper().startswith('MOCK'),
+            simulate=self._simulate,
             close=lambda device: device.close() if hasattr(device, 'close') else None,
         )
 
@@ -201,9 +207,10 @@ class KDC101PositionerManager(PositionerManager):
     def _getDeviceObj(self, port: str):
         """Open the vendor device; raises when it cannot be opened (the
         backend holder records that as the device not being connected).
-        A ``MOCK_`` port is a configured mock (the shipped no-hardware
-        setups): a stateful in-process stand-in, reported as a mock."""
-        if str(port).upper().startswith('MOCK'):
+        With ``simulate`` ``"always"`` (the shipped no-hardware setups) it is
+        a stateful in-process stand-in, reported as a mock, and the port is
+        never opened."""
+        if self._simulate == SIMULATE_ALWAYS:
             return _MockKDC101()
         try:
             from thorlabs_apt_device.devices.kdc101 import KDC101

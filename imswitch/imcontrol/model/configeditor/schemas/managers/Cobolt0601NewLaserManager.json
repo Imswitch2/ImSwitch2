@@ -68,27 +68,11 @@
         "code:optional(get)"
       ]
     },
-    "simulation": {
-      "description": "Defaults to ``false``. When ``true`` the real serial transport is never",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
-    },
     "startupControl": {
       "description": "``\"external\"`` (the default) never sends a software-start command.",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
         "code:default:string",
-        "code:optional(get)"
-      ]
-    },
-    "useMockOnFailure": {
-      "description": "Defaults to ``false``. When the configured port cannot be opened the",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
         "code:optional(get)"
       ]
     }

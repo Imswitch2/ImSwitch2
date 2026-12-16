@@ -81,8 +81,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 67 with main's instruments: the four instrument managers read
     # self._managerProperties, which their base binds from the InstrumentInfo,
     # so all four list their keys.
-    assert report.reads_any == 67
-    assert report.with_keys == 67
+    # 66 since setup format 2: the device-level simulate setting replaced
+    # useMockOnFailure, the only property StandaRotatorManager-like managers read.
+    assert report.reads_any == 66
+    assert report.with_keys == 66
     # Nine of the spellings are APD/PMT snake_case aliases of camelCase
     # properties and fold into one property each.
     # 218 before the merge with the acquisition-layout branch: the removed
@@ -132,7 +134,10 @@ def test_the_coverage_the_plan_is_built_on(report):
     # On dev, with main's Hamamatsu camera identity (#107): cameraModel and cameraSerialNumber.
     # 293 with the virtual microscope: the AVManager's mockSample and
     # mockRandomSeed (a mock camera images it).
-    assert report.keys == 291
+    # 262 with setup format 2: one device-level simulate replaced the per-manager
+    # useMockOnFailure, simulation, simulation_mode and mockermode reads, and
+    # the mock-only camera index of the AV, PiCam and Photometrics cameras.
+    assert report.keys == 262
     assert report.alias_spellings == 10
     # 70 before the removed camera managers took their 8 required keys.
     # 63: the step-board positioner's conversionFactor. 65 with main's
@@ -142,10 +147,13 @@ def test_the_coverage_the_plan_is_built_on(report):
     # RS232-backed laser. 62 with Lifetime 2.0: SwabianTimeTagger's three
     # channels are read only without a timeTagger block, so the schema no
     # longer requires them. 64 with main's instruments: PM100/PAX serial.
-    assert report.required == 63, ("60 under the guard-aware rule, RS232Manager's port and "
+    # 58 with setup format 2: an address is not needed by a simulated device,
+    # so the AV, Photometrics and TIS camera index, the PiCam host and the
+    # KDC101 port are read only when the hardware is opened.
+    assert report.required == 58, ("60 under the guard-aware rule, RS232Manager's port and "
                                    "recv_termination, the step-board positioner's "
                                    "conversionFactor, CoolLED/MPB rs232device, PM100/PAX "
-                                   "serial, minus the three Swabian channels")
+                                   "serial, minus the three Swabian channels, minus five addresses a simulation does not need")
     # +7 simulated step, +2 pulse-generator, +4 step-protocol engine properties,
     # +3 step-board positioner and laser properties, +9 pulse generators' and
     # the pulse-generator laser's; -2 CoolLED/MPB rs232device, now required;
@@ -161,7 +169,7 @@ def test_the_coverage_the_plan_is_built_on(report):
     # useMockOnFailure flags and the Hamamatsu's mockSample.
     # 225 with main's #96: its 13 new properties, all optional.
     # 230: the AVManager's mockSample and mockRandomSeed.
-    assert report.optional == 228
+    assert report.optional == 204  # 228 before setup format 2 removed the per-manager simulation switches
     assert report.refs == 14
     # +2 defaultReferenceVoltage, +1 mockSample, +4 simulated step engine
     # properties read with .get(): no default is guessed for a board. 37:
@@ -216,7 +224,8 @@ def test_the_coverage_the_plan_is_built_on(report):
     # 206: the two calibrationId rows. 208: Marzhauser velocity/acceleration.
     # 208 with main's #96: the device cards' rows for 12 of its properties.
     # 212: the AVManager's mockSample and mockRandomSeed rows.
-    assert (report.docs_agree, report.docs_documented) == (210, 210)
+    # 184 with setup format 2: the per-manager simulation switches left the cards.
+    assert (report.docs_agree, report.docs_documented) == (184, 184)
 
 
 def test_kinds_come_from_code_then_examples_then_docs(report):
@@ -235,7 +244,7 @@ def test_kinds_come_from_code_then_examples_then_docs(report):
     # 136: the Swabian detector's measurement, read through str().
     # the seven useMockOnFailure reads through bool().
     # 139 with main's #96: its 13 new properties are read through bool().
-    assert report.typed_by_code == 139
+    assert report.typed_by_code == 116  # 139 before simulate replaced the per-manager switches
     assert report.typed_with_examples > report.typed_by_code
     assert report.typed_with_docs > report.typed_with_examples
     assert report.typed_with_docs <= report.keys

@@ -1,5 +1,7 @@
 from imswitch.imcommon.model import initLogger
-from imswitch.imcontrol.model.interfaces.lantzlasers import openLantzLaser
+from imswitch.imcontrol.model.interfaces.lantzlasers import (
+    LantzLaserOpenResult, openLantzLaser, openMockLantzLaser)
+from imswitch.imcontrol.model.setup_migration import SIMULATE_ALWAYS, SIMULATE_OFF, simulationOf
 from .LaserManager import LaserManager, normalise_ports
 
 
@@ -14,9 +16,11 @@ class LantzLaserManager(LaserManager):
 
     - ``digitalPorts`` -- a string array containing the COM ports to connect
       to, e.g. ``["COM4"]``
-    - ``useMockOnFailure`` -- default ``false``: a laser that cannot be opened
-      is left absent (reported, commands refused, reconnectable from
-      Hardware status). ``true`` runs a reported mock instead.
+
+    ``simulate`` (device setting): ``"off"`` (default): a laser that cannot be
+    opened is left absent (reported, commands refused, reconnectable from
+    Hardware status). ``"onFailure"`` runs a reported mock instead;
+    ``"always"`` runs the mock without opening the ports.
     """
 
     def __init__(self, laserInfo, name, isBinary, valueUnits, valueDecimals, driver,
@@ -29,22 +33,27 @@ class LantzLaserManager(LaserManager):
         # Open linked lasers atomically. A failed real port makes the complete
         # logical laser absent (or, as an explicit opt-in, a mock) rather than
         # a real/mock mixture.
-        useMock = laserInfo.managerProperties.get('useMockOnFailure', False)
-        if isinstance(useMock, str):
-            useMock = useMock.strip().lower() in ('1', 'true', 'yes', 'on')
-        self._useMockOnFailure = bool(useMock)
+        simulate = simulationOf(laserInfo)
+        # Whether a failure (here or on a later reconnect) may become a mock;
+        # the subclasses read it.
+        self._useMockOnFailure = simulate != SIMULATE_OFF
         self._numLasers = len(self._ports)
         self._absent = False
         self._label = f'laser {name!r} on {", ".join(map(str, self._ports))}'
         try:
-            result = openLantzLaser(driver, self._ports,
-                                    allowMockFallback=self._useMockOnFailure)
+            if simulate == SIMULATE_ALWAYS:
+                # The mock, without touching the ports.
+                result = LantzLaserOpenResult(
+                    openMockLantzLaser(driver, self._ports), True, None)
+            else:
+                result = openLantzLaser(driver, self._ports,
+                                        allowMockFallback=self._useMockOnFailure)
         except Exception as exc:
             from imswitch.imcontrol.model.devices.status import _AbsentBackend
 
             self.__logger.warning(
                 f'Could not open {self._label}: {exc}. The laser is left absent; '
-                f'reconnect it from Hardware status (useMockOnFailure true for a mock).')
+                f'reconnect it from Hardware status (simulate "onFailure" for a mock).')
             self._laser = _AbsentBackend(self, self._label)
             self._backendIsMock = False
             self._backendOpenError = exc
@@ -57,7 +66,9 @@ class LantzLaserManager(LaserManager):
         self._backendIsMock = bool(result.is_mock)
         self._backendOpenError = result.error
 
-        if self._backendIsMock:
+        if self._backendIsMock and simulate == SIMULATE_ALWAYS:
+            self._setMockActive(f'{self._label}: simulation configured')
+        elif self._backendIsMock:
             self._setConnectionError(
                 result.error or 'Real laser backend unavailable',
                 summary='Laser hardware unavailable; mock fallback active',

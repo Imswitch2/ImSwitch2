@@ -151,7 +151,7 @@ def test_recording_marks_frames_from_a_mock_detector(monkeypatch, tmp_path):
 
 
 def test_detector_without_mock_opt_in_is_reported_not_mocked(monkeypatch):
-    with pytest.raises(DeviceNotConnectedError, match="useMockOnFailure"):
+    with pytest.raises(DeviceNotConnectedError, match='simulate setting to "onFailure"'):
         _av(monkeypatch, opens=False, useMockOnFailure=False)
 
 
@@ -245,7 +245,7 @@ def test_stage_on_a_missing_rs232_device_is_not_silently_mocked():
 
     info = PositionerInfo(managerName="MHXYStageManager", axes=["X", "Y"], forPositioning=True,
                           managerProperties={"rs232device": "nope"})
-    with pytest.raises(RuntimeError, match="'nope' is not available.*useMockOnFailure"):
+    with pytest.raises(RuntimeError, match="'nope' is not available.*simulate"):
         MHXYStageManager(info, "xy", rs232sManager={})
 
 

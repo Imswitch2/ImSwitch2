@@ -11,6 +11,7 @@ Paths below are relative to this package.
 |---|---|
 | `__init__.py` | `getMainViewAndController`: options, setup picker, `ViewSetupInfo`, view, controller |
 | `model/SetupInfo.py` | setup-file dataclasses (`dataclasses_json`); unknown top-level keys -> `_catchAll` |
+| `model/setup_migration.py` | setup format versions: format 1 files and entries upgraded on load (`DEVICE_RULES`); a device's `simulate` via `simulationOf` (`docs/setup-format.rst`) |
 | `view/guitools/ViewSetupInfo.py` | view fields: `availableWidgets`, `widgetLayout` |
 | `model/Options.py` | per-computer options (`~/ImSwitchConfig/config/imcontrol_options.json`): setup file, recordings folder, memory |
 | `controller/MasterController.py` | builds every manager from the setup; low-level managers first; finalize order in `closeEvent` |

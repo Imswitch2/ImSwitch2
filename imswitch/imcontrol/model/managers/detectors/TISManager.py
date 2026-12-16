@@ -6,6 +6,10 @@ from imswitch.imcontrol.model.devices import (
     DeviceLifecycleNotSupportedError, DeviceLifecycleResult,
     DeviceRuntimeMode, HardwareDeviceId,
 )
+from imswitch.imcontrol.model.devices.status import DeviceNotConnectedError
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, SIMULATE_ON_FAILURE, simulationOf,
+)
 from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberParameter
 
 
@@ -99,8 +103,12 @@ class TISManager(DetectorManager):
     Manager properties:
 
     - ``cameraListIndex`` -- the camera's index in the TIS camera list (list
-      indexing starts at 0); set this string to an invalid value, e.g. the
-      string "mock" to load a mocker
+      indexing starts at 0). Default: 0.
+    - ``simulate`` (device setting, beside ``managerName``) -- default
+      ``"onFailure"``: a camera that cannot be opened is replaced by the mock
+      camera (reported as a fallback) until a reconnect finds it. ``"always"``
+      uses the mock without trying the camera; ``"off"`` raises a
+      device-named error instead.
     - ``tis`` -- dictionary of TIS camera properties. Only ``image_width``
       and ``image_height`` are used. ``exposure``, ``gain`` and ``brightness``
       are not applied at startup: the camera keeps its own settings, and the
@@ -114,7 +122,8 @@ class TISManager(DetectorManager):
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
 
-        self._cameraId = detectorInfo.managerProperties['cameraListIndex']
+        self._cameraId = detectorInfo.managerProperties.get('cameraListIndex', 0)
+        self._simulate = simulationOf(detectorInfo, SIMULATE_ON_FAILURE)
         # .items(): config-editor extraction then sees the vendor dict as an object.
         tisProperties = dict(detectorInfo.managerProperties['tis'].items())
         self._startupCameraProperties = {
@@ -303,7 +312,7 @@ class TISManager(DetectorManager):
 
     @property
     def _configuredForMock(self):
-        return str(self._cameraId).strip().lower().startswith('mock')
+        return self._simulate == SIMULATE_ALWAYS
 
     def _bindDetectorLifecycleHost(self, detectorsManager, detectorName):
         """Bind the acquisition owner after DetectorsManager construction."""
@@ -401,25 +410,33 @@ class TISManager(DetectorManager):
         return self.runtimeMode is DeviceRuntimeMode.REAL
 
     def _getTISObj(self, cameraId):
+        if self._simulate == SIMULATE_ALWAYS:
+            from imswitch.imcontrol.model.interfaces.tiscamera_mock import MockCameraTIS
+            camera = MockCameraTIS()
+            self._setMockActive("Mock camera configured")
+            self.__logger.info(f'Initialized camera, model: {camera.model}')
+            return camera
         try:
             from imswitch.imcontrol.model.interfaces.tiscamera import CameraTIS
             camera = CameraTIS(cameraId)
             self._setConnected("TIS camera initialized")
         except Exception as e:
+            if self._simulate == SIMULATE_OFF:
+                raise DeviceNotConnectedError(
+                    f'TIS camera {cameraId} could not be started: {e}. '
+                    f'Connect the device, or set its simulate setting to '
+                    f'"onFailure" to run on a mock instead.') from e
             self.__logger.warning(
                 f'Failed to initialize TIS camera {cameraId}, loading mocker: {e}',
                 exc_info=True
             )
             from imswitch.imcontrol.model.interfaces.tiscamera_mock import MockCameraTIS
             camera = MockCameraTIS()
-            if str(cameraId).strip().lower().startswith("mock"):
-                self._setMockActive("Mock camera configured")
-            else:
-                self._setConnectionError(
-                    e,
-                    summary="TIS camera initialization failed; mock fallback active",
-                    mock_active=True,
-                )
+            self._setConnectionError(
+                e,
+                summary="TIS camera initialization failed; mock fallback active",
+                mock_active=True,
+            )
 
         self.__logger.info(f'Initialized camera, model: {camera.model}')
         return camera

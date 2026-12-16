@@ -392,8 +392,8 @@ def _elliptec_mocks(monkeypatch):
     monkeypatch.setattr(elliptecbus, '_open_elliptec_stage', unavailable)
 
     def rotator(name, address):
-        return ElliptecRotatorManager(SimpleNamespace(managerProperties={
-            'port': 'MOCK_COM9', 'address': address, 'scale': 'stage',
+        return ElliptecRotatorManager(SimpleNamespace(simulate='always', managerProperties={
+            'port': 'COM9', 'address': address, 'scale': 'stage',
             'homeOnInit': False}), name)
     return {'qwp': rotator('qwp', 0), 'hwp': rotator('hwp', 1)}
 

@@ -84,7 +84,7 @@ def test_stand_manager_unloadable_class_is_an_error_not_a_silent_mock(
         stand_manager_module, "get_default_registry", lambda: registry
     )
 
-    with pytest.raises(ImportError, match="(?s)LeicaDMIManager.*useMockOnFailure"):
+    with pytest.raises(ImportError, match="(?s)LeicaDMIManager.*onFailure"):
         StandManager(stand_info("LeicaDMIManager"))
 
 
@@ -97,7 +97,7 @@ def test_stand_manager_legacy_leica_name_falls_back_to_mock_only_when_opted_in(
     )
 
     info = stand_info("LeicaDMIManager")
-    info.managerProperties = {"useMockOnFailure": True}
+    info.simulate = "onFailure"
     with caplog.at_level("WARNING", logger="imswitch"):
         manager = StandManager(info)
 
@@ -127,3 +127,28 @@ def test_unknown_namespaced_stand_id_gives_the_actionable_diagnostic():
 
     assert not isinstance(excinfo.value, ValueError)
     assert "vendor.stand-x" in str(excinfo.value)
+
+
+def test_stand_manager_simulate_always_takes_the_mock_without_loading_the_real_class(
+    monkeypatch, caplog, stand_info
+):
+    registry = build_default_registry(discover=False)
+    monkeypatch.setattr(
+        stand_manager_module, "get_default_registry", lambda: registry
+    )
+
+    def real(*args, **kwargs):
+        raise AssertionError("the real stand class must not be loaded")
+    monkeypatch.setattr(StandManager, "_resolveLegacyManagerClass", staticmethod(real))
+    monkeypatch.setattr(registry, "load_manager_class",
+                        lambda kind, name, _load=registry.load_manager_class:
+                        None if not name.endswith("_mock") and "Mock" not in name
+                        else _load(kind, name))
+
+    info = stand_info("LeicaDMIManager")
+    info.simulate = "always"
+    manager = StandManager(info)
+
+    assert manager._subManager.__class__.__name__ == "MockLeicaDMIStandManager"
+    assert manager.mocker is True
+    assert not hasattr(manager._subManager, "_mock_fallback")   # configured, not a failure

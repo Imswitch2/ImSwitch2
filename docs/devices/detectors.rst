@@ -10,6 +10,17 @@ Instruments lock-in (``zhinst.lockin-demod``), the Thorlabs TSI camera
 (``thorlabs.tsi-camera``) and The Imaging Source IC4 camera
 (``tis.camera-ic4``) — are described in :doc:`plugins`.
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``, except for the cameras that need their sensor size when they are built (``AVManager``, ``HamamatsuManager``, ``PhotometricsManager``, ``PiCamManager``, ``TISManager``, ``ThorCamTSIManager``): their default is ``"onFailure"``, so a camera that cannot be opened is replaced by its mock until Reconnect finds it. For the APD and PMT counters ``"always"`` runs the mock counter even when a DAQ is present; with a simulated NI-DAQ they simulate anyway.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`; to wrap a driver from another project see
 :doc:`/how-to/port-from-third-party`.
@@ -149,10 +160,6 @@ scan driven by ``NidaqManager``.
      - float
      - ``50.0``
      - Minimum wall-clock gap between live-preview redraws during a scan (50 ms = 20 Hz).  The image is filled in line by line, but pushing every line to the viewer floods the GUI on fast scans; this bounds the redraw rate independently of line rate and image size.  Raise it if the GUI still lags on a very fast rig, lower it for a more fluid preview on slow scans.  It is also the least a driver read fetches: the counter is read in chunks of one interval of samples, not line by line (a 1 µs pixel makes lines of half a millisecond); ``0`` reads line by line.  Does not affect acquired or recorded data: the counts are the same either way.
-   * - ``simulation_mode``
-     - bool
-     - ``false``
-     - Run the mock counter instead of the NI-DAQ counter task, even when a DAQ is present.
    * - ``mockPhotonCountMean``
      - float
      - ``800.0``
@@ -234,13 +241,10 @@ so that a recording made from it cannot be mistaken for a real camera's.
      - Meaning
    * - ``cameraListIndex``
      - int or str
-     - Accepted for compatibility; ``"mock"`` states what every value does.
+     - Accepted for compatibility (default ``0``); no Allied Vision driver is bundled, so every value opens the mock. Format 1 files wrote ``"mock"`` here; that is read as ``"simulate": "always"``.
    * - ``avcam``
      - dict
      - Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup; the mock accepts and ignores them.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.
    * - ``mockSample``
      - dict or null
      - Simulation only: the mock camera images a virtual sample (a preset or a shipped or user ``image``) through a camera modality -- ``widefield`` (default), ``sim``, ``smlm`` or ``lightsheet`` -- its field moved by the ``stage`` positioners and lit by the ``excitation`` lasers as the Laser widget sets them, with the camera's noise. See :doc:`../virtual-microscope`. ``None`` serves synthetic noise.
@@ -248,7 +252,7 @@ so that a recording made from it cannot be mistaken for a real camera's.
      - int or null
      - Simulation only: seed of the ``mockSample`` frames' camera noise and blinking, for reproducible mock recordings. ``None`` draws fresh noise every run.
 
-``cameraListIndex`` and ``avcam`` are **required**; ``mockSample`` and ``mockRandomSeed`` default to ``null``.
+``avcam`` is **required**; ``mockSample`` and ``mockRandomSeed`` default to ``null``.
 
 **Low-level dependencies**
 
@@ -302,7 +306,7 @@ gets an **Advanced** tab with editable DCAM properties, described under
      - Meaning
    * - ``cameraListIndex``
      - int or str
-     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"mock"`` forces simulation even when an identity is supplied.
+     - Index of the camera in the DCAM-enumerated list (0-based). Used directly when no identity is supplied, or as a fallback when identity matching fails. ``"simulate": "always"`` uses the mock even when an identity is supplied; a value starting with ``"mock"`` is still read (format 1) as ``"always"``, and exactly ``"mock"`` keeps the full-size 2048 x 2048 mock sensor while other ``"mock-..."`` values size it from the ``hamamatsu`` properties.
    * - ``cameraModel``
      - str
      - Optional exact DCAM model name, e.g. ``"C13440-20CU"``.
@@ -473,10 +477,6 @@ card.  Image is built during a scan driven by ``NidaqManager``.
      - float
      - ``50.0``
      - Minimum wall-clock gap between live-preview redraws during a scan (50 ms = 20 Hz).  Same meaning as for ``APDManager``, the least a driver read fetches included; never changes acquired data.
-   * - ``simulation_mode``
-     - bool
-     - ``false``
-     - Run the mock voltage source instead of the NI-DAQ analog-input task, even when a DAQ is present.
    * - ``mockVoltageMin``
      - float
      - ``-5.0``
@@ -565,9 +565,6 @@ Photometrics cameras driven via the ``pyvcam`` (PVCAM) SDK.
    * - ``Photometrics``
      - dict (optional)
      - Dictionary of detector-parameter names (e.g. ``"Set exposure time"``) → values applied via ``setParameter`` after the camera is opened.  If the key is absent no defaults are pushed.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.
 
 ``cameraListIndex`` is **required**; ``Photometrics`` is optional and
 the code checks ``if 'Photometrics' in detectorInfo.managerProperties``
@@ -632,9 +629,6 @@ Raspberry-Pi camera reached over a network socket (host/port).
    * - ``picam``
      - dict
      - Dictionary of camera property name → value pairs applied via ``setPropertyValue`` at startup.
-   * - ``useMockOnFailure``
-     - bool
-     - Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.
 
 ``host``, ``port`` and ``picam`` are **required**; no defaults.
 
@@ -1008,10 +1002,6 @@ plugin's class instead of this one, and a warning in the log says so; see
      - int
      - ``256``
      - Most frames drained from the SDK's queue in one flush before acquisition restarts; raise it if stale frames survive a restart on a fast camera.
-   * - ``useMockOnFailure``
-     - bool
-     - ``true``
-     - When the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.
    * - ``defaults``
      - dict
      - ``{}``

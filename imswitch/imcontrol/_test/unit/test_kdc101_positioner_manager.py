@@ -263,3 +263,17 @@ def test_kdc101_mock_port_is_a_configured_mock_not_a_failure():
     assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE and manager.isUsable
     manager.setPosition(12.5, 'R')
     assert manager.position['R'] == 12.5
+
+
+def test_kdc101_simulate_always_never_opens_the_port(monkeypatch):
+    from imswitch.imcontrol.model.devices import DeviceConnectionState, DeviceRuntimeMode
+
+    info = _positioner_info({'port': 'COM15', 'posConvFac': 10, 'velConvFac': 2,
+                             'accConvFac': 4})
+    import dataclasses
+    info = dataclasses.replace(info, simulate='always')
+    manager = KDC101PositionerManager(info, 'Rotation stage')
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE and manager.isUsable
+    manager.setPosition(12.5, 'R')
+    assert manager.position['R'] == 12.5

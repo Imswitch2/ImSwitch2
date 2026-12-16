@@ -14,8 +14,7 @@
       },
       "dllLocation": "example",
       "flushFrameLimit": 1,
-      "frameBufferDepth": 1,
-      "useMockOnFailure": true
+      "frameBufferDepth": 1
     }
   }
 }

@@ -132,13 +132,15 @@ def fake_pi(monkeypatch):
 
 def _info(runtime_timeout_ms=None, useMockOnFailure=False):
     props = {'device': 'C-663.11'}
+    simulate = None
     if runtime_timeout_ms is not None:
         props['runtime_timeout_ms'] = runtime_timeout_ms
     if useMockOnFailure:
         # The mock is an explicit opt-in (device-failure policy); the tests
         # that pin a mock use it, the *_absent_* tests pin the default.
-        props['useMockOnFailure'] = True
+        simulate = 'onFailure'
     return SimpleNamespace(
+        simulate=simulate,
         managerProperties=props,
         axes=['X', 'Y'],
         forPositioning=True,
@@ -429,3 +431,18 @@ def test_set_position_takes_micrometres_like_move_and_position(fake_pi):
     assert manager.position['X'] == pytest.approx(12000.0)
     manager.setPosition(12.0, 'X')
     assert manager.position['X'] == pytest.approx(12.0)
+
+
+def test_simulate_always_is_a_configured_mock_that_never_opens_the_usb_device(fake_pi):
+    from imswitch.imcontrol.model.devices import DeviceRuntimeMode
+    info = _info()
+    info.simulate = 'always'
+
+    manager = PIStageManager(info, 'PI')
+
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.isMock
+    assert not any(event[0] == 'startup' for event in fake_pi.events)
+    assert manager.getDeviceLifecycle() is None       # nothing to reconnect
+    manager.setPosition(1.5, 'X')                      # a mock that moves
+    assert manager.position['X'] == 1.5

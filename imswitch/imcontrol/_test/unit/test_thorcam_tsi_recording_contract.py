@@ -362,3 +362,16 @@ def test_trigger_changes_restore_actual_arm_buffer_size():
     assert camera._camera.operation_mode == 1
     assert camera._camera.trigger_polarity == 1
     assert camera._camera.arm_calls == [4, 4]
+
+
+def test_simulate_always_takes_the_mock_without_opening_the_sdk(monkeypatch):
+    def _fail(*_a, **_k):
+        raise AssertionError('the real camera must not be opened')
+
+    monkeypatch.setattr(ThorTSICamera, '__init__', _fail)
+    info = DetectorInfo(analogChannel=None, digitalLine=None, managerName='ThorCamTSIManager',
+                        managerProperties={'cameraSerial': 'REAL123'}, forAcquisition=True,
+                        forFocusLock=False, simulate='always')
+    manager = ThorCamTSIManager(info, 'ThorCam')
+    assert isinstance(manager._camera, MockThorTSICamera)
+    assert manager.runtimeMode.name == 'MOCK'

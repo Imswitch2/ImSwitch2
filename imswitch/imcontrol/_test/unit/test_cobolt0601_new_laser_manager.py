@@ -1212,7 +1212,7 @@ def test_detect_firmware_all_probes_fail_raises():
     m = _build_manager(laser)
     with pytest.raises(DeviceInitializationError) as excinfo:
         m._detect_firmware()
-    assert 'simulation' in str(excinfo.value)
+    assert 'simulate' in str(excinfo.value)
 
 
 def test_init_safe_state_raises_when_master_off_fails():
@@ -1264,11 +1264,18 @@ def test_finalize_closes_the_connection_even_if_safe_off_fails():
 # ---------------------------------------------------------------------------
 
 
+from imswitch.imcontrol.model.setup_migration import upgradeDeviceEntry
+
+
 class FakeLaserInfo:
     """Minimal stand-in for the LaserInfo dataclass."""
 
     def __init__(self, **managerProperties):
-        self.managerProperties = managerProperties
+        # The setup loader's upgrade of format 1 keys (useMockOnFailure, ...).
+        entry, _ = upgradeDeviceEntry(
+            {'managerName': 'Cobolt0601NewLaserManager', 'managerProperties': managerProperties})
+        self.managerProperties = entry['managerProperties']
+        self.simulate = entry.get('simulate')
         self.wavelength = 488
         self.valueRangeMin = 0
         self.valueRangeMax = 100

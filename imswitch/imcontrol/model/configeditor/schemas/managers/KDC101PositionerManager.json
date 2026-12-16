@@ -27,8 +27,8 @@
       "description": "Serial port for the KDC101 controller.",
       "x-imswitch-kind": "string",
       "x-imswitch-source": [
-        "code:required",
-        "example:string"
+        "code:default:string",
+        "code:optional(get)"
       ]
     },
     "posConvFac": {
@@ -80,7 +80,6 @@
   },
   "required": [
     "accConvFac",
-    "port",
     "posConvFac",
     "velConvFac"
   ],

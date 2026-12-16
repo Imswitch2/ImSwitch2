@@ -8,8 +8,7 @@
       "mockMinPulseUs": 1,
       "mockNChannels": 1,
       "pinMap": {},
-      "port": "example",
-      "useMockOnFailure": true
+      "port": "example"
     }
   }
 }

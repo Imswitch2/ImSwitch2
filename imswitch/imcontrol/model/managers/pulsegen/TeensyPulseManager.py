@@ -12,6 +12,8 @@ from imswitch.imcontrol.model.devices.status import (
 )
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.model.SetupInfo import TeensyPulseInfo  # re-export
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, SIMULATE_ON_FAILURE, simulationOf)
 
 from .PulseGeneratorManager import (
     PulseGeneratorError,
@@ -40,7 +42,9 @@ def teensy_info(name, props) -> TeensyPulseInfo:
         port=props.get('port', default.port),
         baud=props.get('baud', default.baud),
         pinMap=props.get('pinMap', default.pinMap),
-        useMockOnFailure=props.get('useMockOnFailure', default.useMockOnFailure),
+        # The device's simulate setting replaces this key (setup format 2);
+        # the manager maps it onto the field.
+        useMockOnFailure=default.useMockOnFailure,
         mockNChannels=props.get('mockNChannels', default.mockNChannels),
         mockMinPulseUs=props.get('mockMinPulseUs', default.mockMinPulseUs),
         mockMaxSteps=props.get('mockMaxSteps', default.mockMaxSteps),
@@ -52,7 +56,11 @@ class TeensyPulseManager(DeviceManagerStatusMixin, PulseGeneratorManager):
 
     On construction, tries to open the configured port via
     :class:`TeensyPulseDriver`.  On failure, falls back to
-    :class:`MockTeensyPulseDriver` if ``info.useMockOnFailure`` is True.
+    :class:`MockTeensyPulseDriver` if the device's ``simulate`` is
+    ``"onFailure"`` (default ``"off"``); ``"always"`` uses the mock without
+    opening the port.  The legacy ``teensyPulse`` section is not a device
+    entry: it keeps its own ``useMockOnFailure`` field, which means
+    ``"onFailure"`` (and a mock when it has no port).
     Either way :attr:`connected` reflects what actually happened so the
     UI can surface a degraded state.
 
@@ -88,11 +96,18 @@ class TeensyPulseManager(DeviceManagerStatusMixin, PulseGeneratorManager):
         section's keys."""
         super().__init__()
         self.__logger = initLogger(self, instanceName=name)
-        if not isinstance(info, TeensyPulseInfo):
-            info = teensy_info(name, getattr(info, 'managerProperties', None) or {})
+        if isinstance(info, TeensyPulseInfo):
+            simulate = SIMULATE_ON_FAILURE if info.useMockOnFailure else SIMULATE_OFF
+        else:
+            deviceInfo = info
+            info = teensy_info(name, getattr(deviceInfo, 'managerProperties', None) or {})
+            simulate = simulationOf(
+                deviceInfo, SIMULATE_ON_FAILURE if info.useMockOnFailure else SIMULATE_OFF)
+            # The one field the rest of the manager (and its consumers) read.
+            info = dataclasses.replace(info, useMockOnFailure=simulate != SIMULATE_OFF)
         self._info = info
 
-        self._driver = self._open_driver(info)
+        self._driver = self._open_driver(info, simulate)
 
         # Non-blocking run() spawns a thread that calls driver.wait_done.
         # Track it so finalize() / stop() can join it.
@@ -106,25 +121,32 @@ class TeensyPulseManager(DeviceManagerStatusMixin, PulseGeneratorManager):
     #: The serial driver, read from the backend holder: a reconnect replaces it.
     _driver = backend_attribute()
 
-    def _open_driver(self, info: TeensyPulseInfo):
+    def _open_driver(self, info: TeensyPulseInfo, simulate: str = None):
         """Open the driver through the backend holder.
 
-        No port means no device: a configured mock when ``useMockOnFailure``
-        is set (the hardware-free setups), a configuration error otherwise.
-        A port that cannot be opened leaves the pulse generator not connected
-        until it is reconnected from Hardware status (a mock on the opt-in).
+        ``simulate`` is the device's setting (``"off"``, ``"onFailure"`` or
+        ``"always"``; None: from ``info.useMockOnFailure``). No port means no
+        device: a configured mock unless ``simulate`` is ``"off"`` (the
+        hardware-free setups), a configuration error then. ``"always"`` is
+        a configured mock whatever the port. A port that cannot be opened
+        leaves the pulse generator not connected until it is reconnected from
+        Hardware status (a mock on ``"onFailure"``).
         """
+        if simulate is None:
+            simulate = SIMULATE_ON_FAILURE if info.useMockOnFailure else SIMULATE_OFF
         from imswitch.imcontrol.model.interfaces.teensypulse import (
             MockTeensyPulseDriver,
             TeensyPulseDriver,
         )
 
         if not info.port:
-            if not info.useMockOnFailure:
+            if simulate == SIMULATE_OFF:
                 raise RuntimeError(
                     'TeensyPulseInfo.port is empty and useMockOnFailure is '
-                    'false: configure a port, or useMockOnFailure=true for a mock'
+                    'false: configure a port, or useMockOnFailure=true for a mock '
+                    '(a pulseGenerators entry: set simulate to "onFailure")'
                 )
+            simulate = SIMULATE_ALWAYS
             self.__logger.info('No Teensy port configured; using MockTeensyPulseDriver')
 
         def make_mock():
@@ -144,10 +166,9 @@ class TeensyPulseManager(DeviceManagerStatusMixin, PulseGeneratorManager):
             return driver
 
         return self._installBackend(
-            open_real, make_mock,
+            make_mock if simulate == SIMULATE_ALWAYS else open_real, make_mock,
             label=f'Teensy pulse generator {info.port or "(no port)"}',
-            configured_mock=not info.port,
-            use_mock_on_failure=bool(info.useMockOnFailure),
+            simulate=simulate,
         )
 
     def _lifecycleProbe(self):

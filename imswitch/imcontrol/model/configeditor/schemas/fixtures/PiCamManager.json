@@ -6,8 +6,7 @@
       "cameraHost": "example",
       "cameraPixelSizeUm": null,
       "cameraPort": 1,
-      "picam": {},
-      "useMockOnFailure": true
+      "picam": {}
     }
   }
 }

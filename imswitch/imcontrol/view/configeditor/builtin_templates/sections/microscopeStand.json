@@ -8,6 +8,7 @@
   "fields": [
     {"key": "managerName",        "label": "Manager class", "type": "text", "default": "", "req": true, "grp": "Basic", "tip": "Stand manager class name, e.g. LeicaDMIStandMockManager.", "opts": []},
     {"key": "rs232device",        "label": "RS232 device",  "type": "ref",  "default": "",                   "req": true, "grp": "Basic", "tip": "Name of the RS232 connection to use (must match a rs232devices entry).", "opts": ["rs232devices"]},
-    {"key": "managerProperties",  "label": "Properties",    "type": "json", "default": "null",               "req": false,"grp": "Basic", "tip": "Stand-specific JSON dict, e.g. available cubes.", "opts": []}
+    {"key": "managerProperties",  "label": "Properties",    "type": "json", "default": "null",               "req": false,"grp": "Basic", "tip": "Stand-specific JSON dict, e.g. available cubes.", "opts": []},
+    {"key": "simulate",           "label": "Simulate",      "type": "select", "default": null,               "req": false,"grp": "Basic", "tip": "Leave empty for off. off: a stand that does not answer is an error. onFailure: its simulated twin then. always: the simulated twin, no port used.", "opts": ["off", "onFailure", "always"]}
   ]
 }

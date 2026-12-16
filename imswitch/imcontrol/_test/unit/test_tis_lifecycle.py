@@ -64,7 +64,7 @@ class _LifecycleHost:
         self.clearedFaults.append(detectorName)
 
 
-def _info(camera_id=0):
+def _info(camera_id=0, simulate=None):
     return DetectorInfo(
         analogChannel=None,
         digitalLine=None,
@@ -82,6 +82,7 @@ def _info(camera_id=0):
         },
         forAcquisition=True,
         forFocusLock=False,
+        simulate=simulate,
     )
 
 
@@ -239,3 +240,35 @@ def test_tis_reconnect_clamps_a_partial_roi_onto_a_smaller_sensor(monkeypatch):
     assert manager.fullShape == (640, 480)
     assert replacement.roi == (500, 400, 140, 80)
     assert manager.frameStart == (500, 400) and manager.shape == (140, 80)
+
+
+def test_tis_simulate_always_takes_the_mock_without_opening_the_camera(monkeypatch):
+    import sys
+    import types
+
+    def _fail(*_a, **_k):
+        raise AssertionError('the real camera must not be opened')
+
+    monkeypatch.setitem(sys.modules, 'imswitch.imcontrol.model.interfaces.tiscamera',
+                        types.SimpleNamespace(CameraTIS=_fail))
+    info = _info(simulate='always')
+    manager = TISManager(info, 'tis')
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is not DeviceConnectionState.ERROR
+    assert manager._configuredForMock
+
+
+def test_tis_simulate_off_does_not_become_a_mock(monkeypatch):
+    import pytest
+    from imswitch.imcontrol.model.devices import DeviceNotConnectedError
+    import sys
+    import types
+
+    def _fail(*_a, **_k):
+        raise OSError('no camera')
+
+    monkeypatch.setitem(sys.modules, 'imswitch.imcontrol.model.interfaces.tiscamera',
+                        types.SimpleNamespace(CameraTIS=_fail))
+    info = _info(simulate='off')
+    with pytest.raises(DeviceNotConnectedError, match='TIS camera 0 could not be started'):
+        TISManager(info, 'tis')

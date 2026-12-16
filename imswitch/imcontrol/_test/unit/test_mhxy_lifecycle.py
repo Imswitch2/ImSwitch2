@@ -221,3 +221,21 @@ def test_reconnect_through_the_shared_port_resyncs_the_stage_too():
     assert not result.success and manager.positionSynced is False
     with pytest.raises(Exception):
         manager.move(1, 'X')                                   # motion disabled
+
+
+def test_simulate_always_is_a_configured_mock_that_never_looks_for_the_rs232_device():
+    from imswitch.imcontrol.model.interfaces.RS232Driver_mock import MockRS232Driver
+
+    class Missing(dict):
+        def __getitem__(self, key):
+            raise AssertionError('the RS232 device must not be looked up')
+
+    info = SimpleNamespace(simulate='always', axes=['X', 'Y'],
+                           managerProperties={'rs232device': 'serial'},
+                           forPositioning=True, forScanning=False, resetOnClose=False,
+                           joystick=False, liveUpdate=False)
+    manager = MHXYStageManager(info, 'XY', rs232sManager=Missing())
+
+    assert isinstance(manager._rs232Manager, MockRS232Driver)
+    assert manager.runtimeMode is DeviceRuntimeMode.MOCK
+    assert manager.connectionState is DeviceConnectionState.NOT_APPLICABLE

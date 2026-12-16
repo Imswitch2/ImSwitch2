@@ -9,6 +9,17 @@ have no card here yet: ``ESP32LEDMatrixManager``,
 ``ESP32LightSheetManager``, ``GRBLLaserManager``, ``OxxiusLaserManager``,
 ``OxxiusCombinerLaserManager`` and ``TriggerScopeLaserManager``.
 
+**Simulation.**  Every device takes one setting beside ``managerName``:
+``"simulate": "off"`` (the hardware or nothing: a device that cannot be
+reached is shown as not connected, its commands are refused, and Reconnect
+in Hardware status brings it back), ``"onFailure"`` (the hardware, and a
+simulation when it cannot be reached, reported as such) or ``"always"`` (the
+simulation; no hardware is touched). Leaving it out means ``"off"``. A laser that cannot be reached is never silently simulated; with ``"onFailure"`` the managers that can still send a best-effort OFF first (AA AOTF, MPB, Cobolt) do so.
+Setup files written for ImSwitch2 0.4.0 or earlier spelled this per manager
+(``useMockOnFailure``, ``simulation``, ``simulation_mode``, ``mockermode``, a
+``MOCK_`` serial or port, a ``"mock"`` camera index); those files are read
+as before and converted when they are loaded, see :doc:`/setup-format`.
+
 For the manager-writing-side perspective see
 :doc:`/adding-device-support`.
 
@@ -240,15 +251,6 @@ filter, controlled over RS232.
      - Optional id of a calibration in the global store; takes precedence
        over ``calibCsvPath``.  ``"raw"`` runs the channel on amplitude units.
        See *Power calibrations* above.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - When the controller does not answer the startup commands (a pyvisa
-       timeout, say), a best-effort channel OFF is sent and the channel is
-       left **not connected**: the error shows in Hardware status, commands
-       are refused until the channel is reconnected there. ``true`` installs
-       a mock instead (the channel then silently accepts commands). Configuration
-       errors abort startup either way.
 
 **LaserInfo fields used**
 
@@ -314,12 +316,6 @@ from ``LantzLaserManager``.  Uses digital modulation mode for scans.
        multiple lasers behind one manager; ``setValue`` divides power
        by the port count.  **Required** (inherited from
        ``LantzLaserManager``).
-   * - ``useMockOnFailure``
-     - bool
-     - Defaults to ``false``. When a port cannot be opened the laser is
-       left **not connected**: the error shows in Hardware status, commands
-       are refused with the laser's name, and a reconnect there brings it
-       back dark. ``true`` runs a mock laser instead, reported as a mock.
 
 **LaserInfo fields used**
 
@@ -386,20 +382,6 @@ package.  Has an explicit mock fallback.
      - list[str]
      - COM ports to connect to.  Only the first port is used (the
        manager indexes ``[0]`` after normalisation).  **Required**.
-   * - ``useMockOnFailure``
-     - bool
-     - Defaults to ``false``. When the configured port cannot be opened the
-       laser is left **not connected**: the error shows in Hardware status,
-       commands are refused with the laser's name, and a reconnect there
-       brings it back dark (the cached setpoint is applied only when the
-       user switches it on). ``true`` starts ``MockCobolt06`` instead,
-       reported as a mock.
-   * - ``simulation``
-     - bool
-     - Defaults to ``false``. When ``true`` the real serial transport is never
-       opened and ``MockCobolt06`` is used from the start, whether or not the
-       port exists -- for a deliberately simulated laser, as opposed to the
-       ``useMockOnFailure`` fallback.
    * - ``emissionControl``
      - str
      - ``"master"`` uses ``l0``/``l1`` and is the default fail-safe off path.
@@ -497,11 +479,6 @@ Inherited verbatim from ``Cobolt0601LaserManager``:
    * - ``digitalPorts``
      - list[str]
      - COM ports to connect to.  Several ports gang several lasers behind one manager, as for ``Cobolt0601LaserManager``.  **Required**.
-   * - ``useMockOnFailure``
-     - bool
-     - Defaults to ``false``: a port that cannot be opened leaves the laser
-       **not connected** (reported, commands refused, reconnectable from
-       Hardware status). ``true`` runs a reported mock instead.
 
 **LaserInfo fields used**
 
@@ -563,14 +540,6 @@ channel (A–H) over RS232.
      - ``"A"``
      - LED channel letter A–H.  The default ``"A"`` is only used by the
        ``useMockOnFailure`` mock.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - Defaults to ``false``: when the serial port did not open the
-       controller is reported **not connected**, commands are refused with
-       the channel's name, and a reconnect from Hardware status brings every
-       channel back OFF. ``true`` runs the channels as a reported mock
-       that silently drops commands.
 
 **LaserInfo fields used**
 
@@ -641,13 +610,6 @@ interface.
      - ``0``
      - ESP32 laser channel index.  The default ``0`` only applies to the
        ``useMockOnFailure`` mock.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - A missing ``rs232device`` is an error naming it (the laser is reported
-       as failed); a board that is not connected leaves the laser not
-       connected (commands refused, reconnectable from Hardware status, back
-       OFF). ``true`` runs a reported mock that drops commands.
 
 **LaserInfo fields used**
 
@@ -741,11 +703,6 @@ Use a concrete subclass such as ``Cobolt0601LaserManager``.
      - One or more COM ports.  Accepted forms are normalised by
        ``normalise_ports``: a JSON array, a Python-repr list, a
        comma-separated string, or a bare string.  **Required**.
-   * - ``useMockOnFailure``
-     - bool
-     - Defaults to ``false``: a port that cannot be opened leaves the laser
-       **not connected** (reported, commands refused, reconnectable from
-       Hardware status). ``true`` runs a reported mock instead.
 
 Note: the ``driver`` argument is supplied by subclasses in code, not by
 JSON.
@@ -828,13 +785,6 @@ schema — fields below are derived from the constructor.
    * - ``rampDownDwellS``
      - float
      - Optional dwell at minimum power before diode disable. Defaults to zero.
-   * - ``useMockOnFailure``
-     - bool
-     - Defaults to ``false``: after an initialization failure (a best-effort
-       immediate OFF is attempted first) the laser is left **not connected**,
-       with the error in Hardware status; commands are refused until it is
-       reconnected there, which repeats the startup exchange (darken, APC
-       mode, limits). ``true`` installs a mock instead.
 
 **LaserInfo fields used**
 
@@ -1040,10 +990,6 @@ backend instead.
    * - Field
      - Type
      - Meaning
-   * - ``useMockOnFailure``
-     - bool
-     - Default ``false``. ``true`` runs a reported mock that drops calls
-       when no ``pulseStreamerManager`` is available.
 
 The class docstring lists ``digitalChannel`` / ``analogChannel`` but the
 implementation reads them from ``laserInfo.digitalLine`` /
@@ -1156,12 +1102,6 @@ Generic adapter for lasers supported by the
      - Connection string forwarded to the driver constructor (e.g. a
        COM port).  Note: documented as a list in the docstring but
        passed through as-is to the driver.
-   * - ``useMockOnFailure``
-     - bool
-     - ``false``
-     - A laser that cannot be opened is left **not connected** (reported,
-       commands refused by name, reconnectable from Hardware status; it comes
-       back OFF with no power restored). ``true`` runs a reported mock.
 
 **LaserInfo fields used**
 

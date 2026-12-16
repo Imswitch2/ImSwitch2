@@ -13,11 +13,11 @@
       ]
     },
     "cameraListIndex": {
-      "description": "Accepted for compatibility; ``\"mock\"`` states what every value does.",
-      "x-imswitch-kind": "string",
+      "description": "Accepted for compatibility (default ``0``); no Allied Vision driver is bundled, so every value opens the mock. Format 1 files wrote ``\"mock\"`` here; that is read as ``\"simulate\": \"always\"``.",
+      "x-imswitch-kind": "integer",
       "x-imswitch-source": [
-        "code:required",
-        "example:string"
+        "code:default:integer",
+        "code:optional(get)"
       ]
     },
     "cameraPixelSizeUm": {
@@ -45,19 +45,10 @@
         "code:optional(get)",
         "example:object"
       ]
-    },
-    "useMockOnFailure": {
-      "description": "Optional, default ``true``: when the camera cannot be opened, a mock camera stands in until **Reconnect** in Hardware status replaces it with the real one (a detector needs its sensor size at construction, so an absent camera cannot be left without a backend). ``false`` makes a missing camera a startup error.",
-      "x-imswitch-kind": "boolean",
-      "x-imswitch-source": [
-        "code:default:boolean",
-        "code:optional(get)"
-      ]
     }
   },
   "required": [
-    "avcam",
-    "cameraListIndex"
+    "avcam"
   ],
   "title": "AVManager managerProperties",
   "type": "object",

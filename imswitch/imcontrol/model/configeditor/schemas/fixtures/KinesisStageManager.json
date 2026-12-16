@@ -8,8 +8,7 @@
       "isRackSystem": true,
       "scale": "example",
       "snr": "example",
-      "unitsPerUm": 1.5,
-      "useMockOnFailure": true
+      "unitsPerUm": 1.5
     }
   }
 }

@@ -5,8 +5,7 @@
     "managerProperties": {
       "calibCsvPath": "example",
       "digitalPorts": "example",
-      "pyMicroscopeDriver": "example",
-      "useMockOnFailure": true
+      "pyMicroscopeDriver": "example"
     }
   }
 }

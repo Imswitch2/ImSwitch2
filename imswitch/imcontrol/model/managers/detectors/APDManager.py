@@ -27,6 +27,9 @@ from ._read_ahead import (
     simulated_finish_timeout_s,
 )
 from imswitch.imcontrol.model.scan_parameters import lag_samples_for
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, simulationOf,
+)
 from ._mock_optics import (
     LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
@@ -113,6 +116,11 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
       is connected
     - ``ctrInputLine`` -- the counter that the physical input terminal is
       connected to
+    - ``simulate`` (device setting, beside ``managerName``) -- default ``"off"``.
+      ``"always"`` generates the detected samples instead of reading the
+      counter input, even against a real NI-DAQ (bench testing). Whatever the
+      setting, the detector simulates when the NI-DAQ itself is simulated:
+      there is no counter-input task to read then.
     """
 
     def __init__(self, detectorInfo, name, nidaqManager, **_lowLevelManagers):
@@ -219,10 +227,10 @@ class APDManager(TrajectoryDetectorMixin, DetectorManager):
         # Generate detected samples instead of reading the NI-DAQ counter input.
         # Forced on whenever the NI-DAQ itself is simulating: with no hardware
         # the counter-input task is None, so reading it would crash
-        # (startInputTask -> None.start()). An explicit config flag can also turn
+        # (startInputTask -> None.start()). The device's ``simulate: "always"`` can also turn
         # it on against a real NI-DAQ for bench testing.
         self._simulation_mode = bool(
-            manager_props.get("simulation_mode", False)
+            simulationOf(detectorInfo, SIMULATE_OFF) == SIMULATE_ALWAYS
             or getattr(nidaqManager, 'isSimulated', False)
         )
         if self._mock_sample is not None and self._simulation_mode:

@@ -31,6 +31,9 @@ from ._visit_order import VisitOrder
 from ._trajectory_measure import (
     TrajectoryDetectorMixin, TrajectoryMeasurement, is_trajectory, run_trajectory,
 )
+from imswitch.imcontrol.model.setup_migration import (
+    SIMULATE_ALWAYS, SIMULATE_OFF, simulationOf,
+)
 from ._mock_optics import (
     LaserStates, PointScanOptics, PointScanSignal, unlit_message,
 )
@@ -87,7 +90,16 @@ def _timerRateOf(nidaqManager):
 
 
 class PMTManager(TrajectoryDetectorMixin, DetectorManager):
-    """PMT analog-input manager with linestep-aware buffering + frame-boundary UI updates."""
+    """PMT analog-input manager with linestep-aware buffering + frame-boundary UI updates.
+
+    Manager properties:
+
+    - ``simulate`` (device setting, beside ``managerName``) -- default ``"off"``.
+      ``"always"`` generates the detected samples instead of reading the
+      analog input, even against a real NI-DAQ (bench testing). Whatever the
+      setting, the detector simulates when the NI-DAQ itself is simulated:
+      there is no input task to read then.
+    """
 
     def __init__(self, detectorInfo, name, nidaqManager, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
@@ -205,10 +217,10 @@ class PMTManager(TrajectoryDetectorMixin, DetectorManager):
         # Generate detected samples instead of reading the NI-DAQ analog input.
         # Forced on whenever the NI-DAQ itself is simulating: with no hardware
         # the input task is None, so reading it would crash
-        # (startInputTask -> None.start()). An explicit config flag can also turn
+        # (startInputTask -> None.start()). The device's ``simulate: "always"`` can also turn
         # it on against a real NI-DAQ for bench testing.
         self._simulation_mode = bool(
-            manager_props.get("simulation_mode", False)
+            simulationOf(detectorInfo, SIMULATE_OFF) == SIMULATE_ALWAYS
             or getattr(nidaqManager, 'isSimulated', False)
         )
         self._debug_mode = False
