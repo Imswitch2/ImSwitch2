@@ -2327,6 +2327,9 @@ class ProcessingSessionController(ImProcessWidgetController):
             if dataset.kind == "tiling-timelapse" and dataset.planned_timepoints:
                 bits.append(f"T={dataset.planned_timepoints}")
             tooltip.append(str(getattr(dataset, "acquisition_detail", "") or ""))
+        if getattr(dataset, "acquisition_state", "") == "unreadable":
+            bits.append("unreadable")
+            tooltip.append(str(getattr(dataset, "acquisition_detail", "") or ""))
         decoded = cls._format_bytes(getattr(dataset, "decoded_bytes", None))
         if decoded:
             bits.append(decoded)
@@ -2432,6 +2435,9 @@ class ProcessingSessionController(ImProcessWidgetController):
         elif total_count:
             status = f"✓ Result ({total_count})"
             state = "reconstructed"
+        elif getattr(dataset, "acquisition_state", "") == "unreadable":
+            status = "⚠ Unreadable"
+            state = "raw"
         elif getattr(dataset, "kind", "") in FOLDER_KINDS and getattr(dataset, "acquisition_state", "") != "ready":
             status = {"pending": "Awaiting manifest", "incomplete": "Incomplete",
                       "unverified": "Completion unverified", "unsupported": "Not supported yet"}.get(
