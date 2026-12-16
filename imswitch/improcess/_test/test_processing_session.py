@@ -392,6 +392,23 @@ def test_session_autosave_stem_avoids_duplicating_long_raw_name():
     assert stem.count("13h03m56s") == 1
 
 
+def test_session_autosave_stem_strips_only_a_whole_source_name():
+    from imswitch.improcess.model.session_result_store import SessionResultStore
+
+    class Dataset:
+        primary_path = "/raw/cell.h5"
+        kind = "scan"
+
+    class Result:
+        def __init__(self, name):
+            self.name = name
+
+    stems = {n: SessionResultStore.autosave_stem(Dataset(), Result(n))
+             for n in ("cell.h5 (blur)", "cell (blur)", "cellular analysis")}
+    assert stems["cell.h5 (blur)"] == stems["cell (blur)"] == "cell_blur"
+    assert stems["cellular analysis"] == "cell_cellular_analysis"
+
+
 def test_multiple_saved_results_remain_simple_reconstruction_collection(tmp_path):
     raw_root = tmp_path / "raw"
     results = tmp_path / "results"
@@ -1165,6 +1182,9 @@ def test_a_corrupt_manifest_is_kept_aside_before_a_fresh_one_is_written(tmp_path
     assert len(reopened.datasets) == 1          # the set-aside file is not a dataset or a result
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert any(str(session.manifest_path) in text and kept[0].name in text for text in warnings)
+    # The user is told too (the Session status line shows this), not only the log.
+    assert kept[0].name in reopened.manifest_notice and "not valid JSON" in reopened.manifest_notice
+    assert ProcessingSession(raw, results).manifest_notice is None
 
 
 @pytest.mark.parametrize("schema", [ProcessingSession.schema + 1, "six", None])

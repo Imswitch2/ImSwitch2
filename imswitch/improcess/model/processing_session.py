@@ -338,6 +338,9 @@ class ProcessingSession:
         # the one on disk to be its own kind; until then a write first looks
         # at what it is about to replace.
         self._manifest_vetted = False
+        #: Said to the user once the Session opens: set when the manifest on
+        #: disk was set aside rather than used (the log has the details).
+        self.manifest_notice: str | None = None
 
     @property
     def manifest_path(self) -> Path:
@@ -1600,6 +1603,10 @@ class ProcessingSession:
             f"Session manifest {path} was not used because {reason}. It is kept "
             f"unchanged as {kept}; favorites, exclusions and deleted-data "
             f"records it held are not in the new manifest"
+        )
+        self.manifest_notice = (
+            f"the saved Session state was not used because {reason}; kept as {kept.name}. "
+            "Favorites and exclusions start empty"
         )
         self._manifest_vetted = True
         return True

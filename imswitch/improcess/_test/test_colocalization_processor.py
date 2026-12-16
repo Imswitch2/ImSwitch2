@@ -153,3 +153,18 @@ def test_a_roi_colocalization_saves_as_hdf5(tmp_path):
     with h5py.File(receipt.primary, "r") as h5:
         assert h5.attrs["region_count"] == 2
         assert list(h5["records/name"].asstr()) == ["r1", "r2"]
+
+
+def test_a_constant_channel_or_a_threshold_above_the_data_is_refused_with_a_reason():
+    from imswitch.improcess.processors.colocalization.processor import ColocalizationProcessor
+
+    rng = np.random.default_rng(0)
+    stack = np.stack([rng.random((32, 32)), np.full((32, 32), 3.0)])
+    result = MinimalResult("two", stack, axis_labels=["C", "Y", "X"])
+    with pytest.raises(ValueError, match="Channel B is constant"):
+        ColocalizationProcessor().apply(result, {"compare_axis": "C", "index_a": 0, "index_b": 1})
+    stack[1] = rng.random((32, 32))
+    result = MinimalResult("two", stack, axis_labels=["C", "Y", "X"])
+    with pytest.raises(ValueError, match="Threshold A"):
+        ColocalizationProcessor().apply(result, {"compare_axis": "C", "index_a": 0, "index_b": 1,
+                                                 "threshold_a": 5.0})

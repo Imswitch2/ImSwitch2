@@ -58,8 +58,11 @@ class SessionResultStore:
 
         lowered = label.lower()
         for prefix in (source_path.name, source_path.stem):
-            if lowered.startswith(prefix.lower()):
-                label = label[len(prefix):].lstrip(" ._-:")
+            # Only a whole leading word is the source's name: "cellular" is not
+            # "cell" + "ular".
+            rest = label[len(prefix):]
+            if prefix and lowered.startswith(prefix.lower()) and not rest[:1].isalnum():
+                label = rest.lstrip(" ._-:")
                 break
         label = _clean_name(label or "recon")
         source_part = cls._short_component(source_stem, 36)

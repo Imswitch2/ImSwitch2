@@ -2,6 +2,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
 
 from imswitch.imcommon.algorithms.roi_geometry import roi_mask_local
 
@@ -409,3 +410,17 @@ def test_a_radius_wider_than_the_image_says_so_instead_of_blaming_scikit_image()
     for kwargs in ({"background_radius": 500.0}, {"morphology_radius": 500}):
         with pytest.raises(ValueError, match=r"larger than the image \(32 x 48 px\)"):
             segment_image(image, **kwargs)
+
+
+@pytest.mark.parametrize("method", ["otsu", "local", "triangle"])
+def test_a_constant_image_is_refused_not_segmented_as_one_object(method):
+    from imswitch.improcess.model import ProcessingResult
+    from imswitch.improcess.processors.segmentation.processor import SegmentationProcessor
+
+    class _Result(ProcessingResult):
+        def save(self, path, fmt):
+            pass
+
+    result = _Result("flat", np.full((64, 64), 5.0), axis_labels=["Y", "X"])
+    with pytest.raises(ValueError, match="constant"):
+        SegmentationProcessor().apply(result, {"threshold_method": method})

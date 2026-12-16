@@ -719,6 +719,17 @@ def _analyze_once(
                     bead["status"] = STATUS_SATURATED
         analysis.beads.append(bead)
 
+    if (best_plane is None and data.ndim == 3 and analysis.beads
+            and data.shape[0] < 2 * int(half[0]) + 1
+            and all(b["status"] == STATUS_BORDER for b in analysis.beads)):
+        # "At the data edge" would send the user to the wrong place: the stack
+        # is shorter along Z than one bead's crop, so every bead touches it.
+        analysis.warnings.append(
+            f"The stack has {data.shape[0]} planes but one bead's crop needs "
+            f"{2 * int(half[0]) + 1} along Z, so every bead is flagged as at the edge. "
+            "Use a taller stack, or a smaller expected PSF width."
+        )
+
     _flag_bright(analysis, params.brightness_outlier_factor)
 
     r_xy = max(1, int(round(0.5 * float(sig[-2:].mean()))))

@@ -134,6 +134,10 @@ def register_reconstructor_by_id(registry: PluginRegistry, plugin_id: str) -> Re
     return plugin
 
 
+
+from imswitch.improcess.processors import _register_user_plugin  # noqa: E402
+
+
 def register_default_reconstructors(
     registry: PluginRegistry,
     filter_ids: list[str] | None = None
@@ -171,7 +175,8 @@ def register_default_reconstructors(
     for plugin_id, plugin_class in _USER_RECONSTRUCTOR_CLASSES.items():
         if plugin_id in registered_ids:
             continue
-        registry.register_reconstructor(plugin_class())
+        _register_user_plugin(registry.register_reconstructor, plugin_id, plugin_class,
+                              "reconstructor")
 
 
 __all__ = [

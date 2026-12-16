@@ -873,6 +873,7 @@ class ProcessingSessionController(ImProcessWidgetController):
             clear()
         self._widget.setStatus(
             f"Session active · {len(session.datasets)} raw dataset(s) · {session.results_root}"
+            + (f" · Warning: {session.manifest_notice}" if getattr(session, "manifest_notice", None) else "")
         )
         self._sync_current_dataset(getattr(self._main, "_currentDataObj", None))
         self._render()
