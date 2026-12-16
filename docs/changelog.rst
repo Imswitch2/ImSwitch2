@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**New Features**
+
+- **Recordings: the SLM, the focus lock and the applied setup modes are saved with the data.** These three panels wrote nothing into a recording. Every file now holds, per SLM, ``SLM:<name>:ControlMode``, ``ConfigName``, ``ConfigPath``, ``FocalLengths``, ``ObservationPlane`` and ``Patterns`` (per section: the switched-on patterns with their parameters, the hologram target, aberrations and corrections; empty in Fast Config, where the configuration name identifies the frame); ``FocusLock:State``, ``Locked``, ``SetPoint`` and ``SetPointUnit`` (``px``); and ``SetupMode:LastApplied`` (mode group -> mode name; "last applied" because a control changed by hand afterwards does not clear it). The panels only write these keys, when a value changes; nothing reads them, so no frame is uploaded and nothing moves. See "Metadata categories" in :doc:`Hdf5datafile`. Simulated only. On a rig, safest first: (1) with the lock off and no mode applied, take a snap and read ``FocusLock:State`` = ``unlocked`` and ``SetupMode:LastApplied`` = ``{}``; (2) apply a setup mode, snap, read its name; (3) on the SLM panel switch a pattern on and load a configuration, snap, and compare ``SLM:*`` with the panel, also in Fast Config; (4) lock the focus, snap, compare ``SetPoint`` with the panel, then unlock and snap again; (5) drag an SLM parameter and watch that the panel stays as responsive as before.
+
 v0.4.0 (2026-12-14)
 ===================
 
