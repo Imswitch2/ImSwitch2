@@ -213,6 +213,16 @@ class ImConMainController(MainController):
             laserController=self.controllers.get('Laser'),
         )
 
+        # Right-click actions of the live view; the panels are looked up when
+        # the menu is built, so none is needed here.
+        self.viewerActions = None
+        imageWidget = self.__mainView.widgets.get('Image')
+        if imageWidget is not None and getattr(imageWidget, 'viewerActions', None) is not None:
+            from .viewer_actions_imcontrol import ImControlViewerActions
+            self.viewerActions = ImControlViewerActions(
+                imageWidget, self.controllers, self.__mainView.widgets,
+                self.__masterController, self.__setupInfo)
+
         # Generate API
         self.__api = None
         apiObjs = (
@@ -816,7 +826,10 @@ class ImConMainController(MainController):
         """Open the keyboard shortcut editor dialog."""
         from imswitch.imcontrol.view.widgets.ShortcutEditorDialog import ShortcutEditorDialog
         
-        dialog = ShortcutEditorDialog(self.__mainView, self.__shortcutManager, self.__setupInfo)
+        actions = getattr(self, 'viewerActions', None)
+        registry = getattr(actions, 'registry', None)
+        dialog = ShortcutEditorDialog(self.__mainView, self.__shortcutManager, self.__setupInfo,
+                                      viewerActionRegistry=registry)
         dialog.exec_()
 
     def openSessionNotes(self):
@@ -1260,6 +1273,10 @@ class ImConMainController(MainController):
                 'Ended reservations at shutdown: '
                 + ', '.join(f'{r.owner} ({", ".join(sorted(r.resources))})' for r in ended)
             )
+
+        if getattr(self, 'viewerActions', None) is not None:
+            self.viewerActions.close()
+            self.viewerActions = None
 
         controllersClosed = True
         if self.__factory is not None:

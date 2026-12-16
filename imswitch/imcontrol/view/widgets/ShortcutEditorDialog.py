@@ -17,10 +17,13 @@ class ShortcutEditorDialog(_SharedShortcutEditorDialog):
     """Shared editor persisting to the imcontrol setup JSON."""
 
     def __init__(self, parent, shortcutManager: ShortcutManager,
-                 setupInfo: Optional[object] = None):
+                 setupInfo: Optional[object] = None,
+                 viewerActionRegistry=None, viewerConfigPath: Optional[str] = None):
         self._setupInfo = setupInfo
         super().__init__(
-            parent, shortcutManager, persistCallback=self._persistToSetupInfo
+            parent, shortcutManager, persistCallback=self._persistToSetupInfo,
+            viewerActionRegistry=viewerActionRegistry,
+            viewerConfigPath=viewerConfigPath,
         )
 
     def _persistToSetupInfo(self, shortcutsMap) -> None:
