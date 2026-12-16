@@ -61,8 +61,20 @@ def loadSetupInfo(options, setupInfoType):
     :mod:`setup_file_values`). The file on disk is left as written.
     """
     # UTF-8 whatever the locale: the Config Studio writes setups as UTF-8.
-    with open(getSetupFilePath(options.setupFileName, options), encoding='utf-8') as setupFile:
-        data = json.loads(setupFile.read())
+    path = getSetupFilePath(options.setupFileName, options)
+    with open(path, encoding='utf-8') as setupFile:
+        try:
+            data = json.loads(setupFile.read())
+        except json.JSONDecodeError as error:
+            # The start-up error page shows this text: it must name the file.
+            raise ValueError(
+                f'The setup file {path} is not valid JSON ({error.msg} at line '
+                f'{error.lineno}, column {error.colno}). Fix it in the Config '
+                f'Studio or a text editor, or pick another setup.') from error
+    if not isinstance(data, dict):
+        raise ValueError(
+            f'The setup file {path} does not hold a setup: it must be a JSON '
+            f'object ({{...}}), not {type(data).__name__}. Pick another setup.')
     fixes = []
     data = _tolerateUnreadableValues(data, setupInfoType, options.setupFileName, fixes)
     setupInfo = setupInfoType.from_dict(data, infer_missing=True)
