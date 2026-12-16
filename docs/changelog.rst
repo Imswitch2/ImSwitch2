@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**New Features**
+
+- **Recordings: every file says what took part in it.** A file's metadata is a copy of the whole shared attribute table: all lasers, also the ones that were off, all detectors, also the ones not in the file, and the scan settings, also for a camera snap. Each HDF5, Zarr and OME-TIFF file now also carries one block, ``Participants:json`` (schema ``imswitch.recording-participants/1``): the file's detector, the lasers that were enabled at the start (also at zero power) or that the scan fires, every positioner's start position and whether the scan moves it, whether a scan took part, and the SLM, focus lock and setup mode attributes. A laser that is not listed did not take part; where the attributes do not tell which lasers a scan fires, the block says unknown instead of guessing. Nothing is removed: all existing attributes are written as before, and readers of older files are unaffected. Setting ``recording.writeLegacyMetadata`` to ``false`` in ``imcontrol_options.json`` (default ``true``) leaves out the other detectors' ``Detector:*`` attributes, the ``Laser:*`` attributes of lasers that did not take part and unset ``Rec:*`` attributes; ``ScanStage:*`` and ``ScanTTL:*`` are never shortened. See :ref:`recording-participants`. Simulated only.
+
 v0.4.0 (2026-12-14)
 ===================
 

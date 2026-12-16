@@ -237,6 +237,86 @@ Values HDF5 cannot store natively (a dict, a ragged list) are saved as
 JSON text prefixed with ``__imswitch_json__:``; ImSwitch2's readers decode
 them back.
 
+.. _recording-participants:
+
+Participants: what took part in a file
+======================================
+
+The metadata of a file is a copy of the whole shared attribute table: every
+laser (also the ones that were off), every detector (also the ones that are
+not in the file) and the scan panel's settings (also for a camera snap).
+Each file therefore also says, in one block, what took part in it:
+
+* ``Participants:schema`` = ``imswitch.recording-participants/1``
+* ``Participants:json``: plain JSON text (no ``__imswitch_json__:`` prefix)
+
+In HDF5 and Zarr both are attributes of the ``metadata/Participants`` group
+of the detector; in an OME-TIFF they are two entries of the ImSwitch
+``MapAnnotation``.  An example, shortened, for a point detector under a
+scan of X and Y that fires one laser:
+
+.. code-block:: json
+
+   {"schema": "imswitch.recording-participants/1",
+    "detector": "APD",
+    "rec_mode": "ScanOnce",
+    "lasers": [
+      {"name": "488 (EXC)", "enabled": false, "fired_by_scan": true,
+       "value": 0.0, "scan_value": 0, "units": "V"}],
+    "positioners": [
+      {"name": "X", "axis": "X", "position": 0, "scanned": true},
+      {"name": "Z", "axis": "Z", "position": 0, "scanned": false}],
+    "scan": {"took_part": true, "fired_devices": ["488 (EXC)"],
+             "scanned_positioners": ["X", "Y"]},
+    "state": {}}
+
+``detector``
+    The detector whose frames the file holds.
+``lasers``
+    A laser is listed when it was enabled at the start of the recording
+    (also at zero power) or when the scan fires it; **a laser that is not
+    listed did not take part**.  ``value`` is the power set in the Laser
+    panel, ``scan_value`` the power the scan uses, where the laser publishes
+    one.  ``fired_by_scan`` is ``null`` when a scan ran but its pulse scheme
+    is not in the attributes (the TriggerScope sequence scans): the laser is
+    then listed and marked unknown rather than guessed.  A line step that is
+    enabled without pulse windows counts as fired, since it is played as "on
+    for the whole line".
+``positioners``
+    Every positioner axis with its position at the start of the recording;
+    ``scanned`` says whether the scan moves it, ``unit`` is present where the
+    positioner declares one.
+``scan``
+    ``took_part`` is ``false`` for a snap or a camera recording, whatever the
+    scan panel holds; then there is nothing else in it.  For a scan,
+    ``fired_devices`` and ``scanned_positioners`` (``null`` when unknown).
+``state``
+    The ``SLM:*``, ``FocusLock:*`` and ``SetupMode:*`` attributes, under
+    their full names.
+
+The block is taken when the file's attributes are: at the start of a
+recording, and for every timepoint of a lapse.  Read it with
+``imswitch.imcontrol.model.recording_participants.decode_participants``,
+which takes the attributes as ``SharedAttributes.fromHDF5File`` /
+``fromZarrStore`` return them and gives ``None`` for a file without the
+block.
+
+**Leaving out what did not take part.**  The block is added to the
+attributes; nothing else changes unless ``recording.writeLegacyMetadata`` is
+set to ``false`` in ``imcontrol_options.json`` (default ``true``; it has no
+dialog).  A file then leaves out the ``Detector:*`` attributes of other
+detectors, the ``Laser:<name>:*`` attributes of lasers that are not in the
+block and the ``Rec:*`` attributes that are unset (``null``).  The
+``ScanStage:*`` and ``ScanTTL:*`` attributes always keep their full device
+lists, and everything else stays: replay and ImProcess read them.  Replay,
+bead calibration and the ImProcess metadata summary read ``Laser:*`` and
+``Detector:*`` of every device, so keep the default until those read the
+block.
+
+The block is not written by the Tiling panel or Live reconstruction when
+the shared attributes could not be read at all (nothing can then be said
+about who took part).  Simulated only; not yet tried on a rig.
+
 Recording attributes
 ====================
 
