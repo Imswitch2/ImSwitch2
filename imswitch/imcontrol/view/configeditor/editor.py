@@ -29,6 +29,7 @@ from pathlib import Path, PurePosixPath
 import glob
 from PyQt5.QtCore import Qt, pyqtSignal, QRect, QSize, QPoint, QTimer
 from PyQt5.QtGui import QFont, QFontDatabase, QPalette, QColor
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcontrol.model import setupfolder as _setupfolder
 from PyQt5.QtWidgets import (
@@ -6961,7 +6962,7 @@ class MainWindow(QMainWindow):
                 with open(path, encoding="utf-8") as fh:
                     data = json.load(fh)
         except Exception as exc:
-            QMessageBox.critical(self, "Load Compare Config", str(exc))
+            QMessageBox.critical(self, "Load Compare Config", describeError(exc, "Load Compare Config"))
             if self._compare_path:
                 self._compare_pane.set_selected_path(self._compare_path)
             return
@@ -6996,7 +6997,7 @@ class MainWindow(QMainWindow):
             self._status.setText(f"Saved compare config: {self._compare_path}")
             return True
         except Exception as exc:
-            QMessageBox.critical(self, "Save Compare Config", str(exc))
+            QMessageBox.critical(self, "Save Compare Config", describeError(exc, "Save Compare Config"))
             return False
 
     # ── File operations ───────────────────────────────────────────────────
@@ -7083,7 +7084,7 @@ class MainWindow(QMainWindow):
             else:
                 self._update_active_banner()
         except Exception as e:
-            QMessageBox.critical(self, "Load Error", str(e))
+            QMessageBox.critical(self, "Load Error", describeError(e, "Load Error"))
 
     def _on_folder_reloaded(self, folder: str, count: int):
         if self._compare_mode:
@@ -7189,7 +7190,7 @@ class MainWindow(QMainWindow):
             self._left.select_config_path(str(target))
             self._status.setText(f"Duplicated {source.name} as {target.name}")
         except Exception as exc:
-            QMessageBox.critical(self, "Duplicate Config", str(exc))
+            QMessageBox.critical(self, "Duplicate Config", describeError(exc, "Duplicate Config"))
 
     def _rename_config_file(self, path: str) -> None:
         source = Path(path)
@@ -7235,7 +7236,7 @@ class MainWindow(QMainWindow):
             self._update_active_banner()
             self._status.setText(f"Renamed {source.name} to {target.name}")
         except Exception as exc:
-            QMessageBox.critical(self, "Rename Config", str(exc))
+            QMessageBox.critical(self, "Rename Config", describeError(exc, "Rename Config"))
             self._update_active_banner()
 
     def _delete_config_file(self, path: str) -> None:
@@ -7297,7 +7298,7 @@ class MainWindow(QMainWindow):
                 self._update_active_banner()
             self._status.setText(f"Deleted: {source.name}")
         except Exception as exc:
-            QMessageBox.critical(self, "Delete Config", str(exc))
+            QMessageBox.critical(self, "Delete Config", describeError(exc, "Delete Config"))
 
     def _save_active_pane(self):
         if self._compare_mode and self._active_pane == "compare":
@@ -7385,7 +7386,7 @@ class MainWindow(QMainWindow):
             else:
                 self._status.setText(f"Saved: {path}")
         except Exception as e:
-            QMessageBox.critical(self, "Save Error", str(e))
+            QMessageBox.critical(self, "Save Error", describeError(e, "Save Error"))
 
     def _set_format_upgrade(self, upgrade) -> None:
         """Remember (or forget) that the open file was upgraded from an older format."""
@@ -8117,7 +8118,7 @@ class MainWindow(QMainWindow):
             self._update_active_banner()
             self._status.setText(f"Active config set to: {name}")
         except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not update options file:\n{e}")
+            QMessageBox.critical(self, "Error", f"Could not update options file:\n{describeError(e)}")
 
     # ── Preferences > Setup folder… ───────────────────────────────────────
     def _open_setup_folder_dialog(self) -> None:

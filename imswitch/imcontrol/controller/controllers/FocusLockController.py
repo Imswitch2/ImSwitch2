@@ -12,6 +12,7 @@ import scipy.ndimage as ndi
 from skimage.feature import peak_local_max
 from qtpy import QtCore, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.framework import Signal, Thread, Timer
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import configfiletools
@@ -2258,7 +2259,7 @@ class FocusLockController(ImConWidgetController):
         try:
             action()
         except (OSError, ValueError, RuntimeError, TypeError, OverflowError) as error:
-            QtWidgets.QMessageBox.warning(self._widget, 'Focus lock preferences', str(error))
+            QtWidgets.QMessageBox.warning(self._widget, 'Focus lock preferences', describeError(error, 'Focus lock preferences'))
         finally:
             self._syncPreferenceControls()
 

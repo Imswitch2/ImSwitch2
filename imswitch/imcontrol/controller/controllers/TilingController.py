@@ -9,6 +9,7 @@ import math
 import numpy as np
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.model import APIExport, getWidgetStatePersistence
 from imswitch.imcontrol.model.stop_coordinator import (
     AUTO as STOP_PARENT_AUTO, GRACEFUL as STOP_GRACEFUL, request_common_stop, start_refusal,
@@ -956,7 +957,7 @@ class TilingController(ImConWidgetController):
             self._manualTiltPoints.add(*self._readManualTiltPosition(dialog.getZActuator()))
         except Exception as error:
             self._logger.warning('Tiling: manual tilt point not recorded: %s', error)
-            QtWidgets.QMessageBox.warning(dialog, 'Point not recorded', str(error))
+            QtWidgets.QMessageBox.warning(dialog, 'Point not recorded', describeError(error, 'Point not recorded'))
             return
         self._refreshManualTiltDialog()
 
@@ -1009,7 +1010,7 @@ class TilingController(ImConWidgetController):
             if name:
                 save_calibration_name(path, name)
         except (OSError, ValueError, TypeError) as error:
-            QtWidgets.QMessageBox.warning(dialog, 'Calibration not saved', str(error))
+            QtWidgets.QMessageBox.warning(dialog, 'Calibration not saved', describeError(error, 'Calibration not saved'))
             return
         self._logger.info('Tiling: manual tilt calibration saved to %s', path)
         self._onTiltCalibrationCreated(str(path))

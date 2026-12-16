@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 from typing import Dict, Any, Optional, List
 
-from imswitch.imcommon.model import dirtools, initLogger
+from imswitch.imcommon.model import dirtools, initLogger, userfolder
 # Imported from the submodule, not the package: this module is itself imported
 # from the package __init__, so only names bound before it are available there.
 from imswitch.imcommon.model.state_contracts import rewordRestoreWarning
@@ -278,6 +278,14 @@ class WidgetStatePersistence:
             self._logger.debug(f'Saved widget state: {controller_name} -> {state_name}')
             return True
             
+        except OSError as e:
+            if not userfolder.isWriteError(e):
+                self._logger.error(
+                    f'Failed to save widget state for {controller_name}: {e}\n'
+                    f'{traceback.format_exc()}')
+            else:
+                userfolder.reportUnwritable(e, f'the widget state of {controller_name}')
+            return False
         except Exception as e:
             self._logger.error(
                 f'Failed to save widget state for {controller_name}: {e}\n{traceback.format_exc()}'

@@ -6,8 +6,13 @@ import sys
 
 import numpy as np
 
+<<<<<<< HEAD
 from imswitch.imcommon.model import dirtools, initLogger
 from . import setup_migration, setup_patch, setupfolder
+=======
+from imswitch.imcommon.model import dirtools, initLogger, userfolder
+from . import setup_patch, setupfolder
+>>>>>>> origin/claude/project-thread-merskz
 from .Options import Options
 from .setup_file_values import sanitizeSetupData
 
@@ -181,6 +186,16 @@ def saveSetupInfo(options, setupInfo, *, sections=None):
     """
     path = getSetupFilePath(options.setupFileName, options)
     data = _plainJson(pruneDefaultSetupInfoFields(setupInfo))
+    try:
+        _saveSetupInfoTo(path, data, sections)
+    except OSError as error:
+        if not userfolder.isWriteError(error):
+            raise
+        userfolder.reportUnwritable(error, f'the setup {options.setupFileName}',
+                                    folder=os.path.dirname(path))
+
+
+def _saveSetupInfoTo(path, data, sections):
     if sections is None or not os.path.isfile(path):
         setup_patch.writeTextAtomically(path, json.dumps(data, indent=4, ensure_ascii=False))
         return
@@ -362,7 +377,12 @@ def _writeOptionsFile(options):
                 return
     except (OSError, ValueError):
         pass
-    setup_patch.writeTextAtomically(_optionsFilePath, text)
+    try:
+        setup_patch.writeTextAtomically(_optionsFilePath, text)
+    except OSError as error:
+        if not userfolder.isWriteError(error):
+            raise
+        userfolder.reportUnwritable(error, 'the options')
 
 
 def resolveSetupArgument(value):

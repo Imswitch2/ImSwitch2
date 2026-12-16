@@ -23,6 +23,7 @@ from pathlib import Path
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.model import initLogger
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.improcess.controller.AnnotationLayerSync import (
@@ -640,7 +641,7 @@ class AnnotationWidget(QtWidgets.QWidget):
             try:
                 self.saveAnnotations(path)
             except OSError as exc:
-                QtWidgets.QMessageBox.warning(self, "Save annotations", str(exc))
+                QtWidgets.QMessageBox.warning(self, "Save annotations", describeError(exc, "Save annotations"))
 
     def loadAnnotationsInteractive(self) -> None:
         if self.sync.annotations is None:

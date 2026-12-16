@@ -4,6 +4,7 @@ import os
 
 from qtpy import QtCore, QtGui, QtWidgets
 
+from imswitch.imcommon.model.errortext import describeError
 from imswitch.imcommon.view.brand import instrumentIcon
 from imswitch.imcommon.model import ostools
 from imswitch.imcommon.model.logging import logBuffer, logFilePath
@@ -240,7 +241,7 @@ class LogWidget(QtWidgets.QWidget):
             with open(path, 'w', encoding='utf-8') as fh:
                 fh.write(self.textEdit.toPlainText())
         except OSError as err:
-            QtWidgets.QMessageBox.warning(self, 'Could not save the log', str(err))
+            QtWidgets.QMessageBox.warning(self, 'Could not save the log', describeError(err, 'Could not save the log'))
 
     def openLogFolder(self):
         path = logFilePath()
