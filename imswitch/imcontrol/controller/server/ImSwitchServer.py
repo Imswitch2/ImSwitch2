@@ -6,7 +6,8 @@ import Pyro5.server
 from imswitch.imcommon.framework import Worker
 from imswitch.imcommon.model import initLogger
 from ._serialize import register_serializers
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi.openapi.utils import get_openapi
 import uvicorn
 from functools import wraps
 
@@ -23,6 +24,14 @@ def serializeApiResult(value):
     if callable(toDict):
         return toDict()
     return value
+
+
+def _errorText(error):
+    """ The message of an exception for a client: ``KeyError`` quotes its
+    key, so use the key itself. """
+    if isinstance(error, KeyError) and len(error.args) == 1:
+        return f"Unknown name: {error.args[0]}"
+    return str(error) or type(error).__name__
 
 
 class ImSwitchServer(Worker):
@@ -122,7 +131,6 @@ class ImSwitchServer(Worker):
             finally:
                 self._pyro_daemon = None
 
-    @app.get("/")
     def createAPI(self):
         api_dict = self._api._asdict()
         functions = api_dict.keys()
@@ -132,14 +140,35 @@ class ImSwitchServer(Worker):
             # from the export's return annotation and refuses the ones it
             # cannot describe (np.ndarray, signal objects), which stopped
             # the whole server from starting.
-            @app.get(str, response_model=None)
             @wraps(func)
             def wrapper(*args, **kwargs):
                 # A plain function, which FastAPI runs in its thread pool: as
                 # a coroutine it ran on the server's one event loop, so a
                 # long call (a recording, a move) kept every other client
                 # waiting -- including the one asking to switch a laser off.
-                return serializeApiResult(func(*args, **kwargs))
+                try:
+                    return serializeApiResult(func(*args, **kwargs))
+                except HTTPException:
+                    raise
+                except (ValueError, TypeError, LookupError) as e:
+                    # What the caller got wrong (unknown name, bad value): a
+                    # 400 that says what, not an opaque 500.
+                    raise HTTPException(status_code=400, detail=_errorText(e))
+                except Exception as e:
+                    # Not the caller's doing. Logged (uvicorn's own log of it
+                    # never reached the ImSwitch log); the client gets the
+                    # message, never a stack trace.
+                    self.__logger.exception(f"REST call {str} failed")
+                    raise HTTPException(status_code=500, detail=_errorText(e))
+            # A route whose parameters OpenAPI cannot describe (a callable)
+            # would make /openapi.json and /docs fail for every route.
+            before = len(app.routes)
+            try:
+                app.get(str, response_model=None)(wrapper)
+                get_openapi(title="check", version="0", routes=[app.routes[-1]])
+            except Exception:
+                del app.routes[before:]
+                app.get(str, response_model=None, include_in_schema=False)(wrapper)
             return wrapper
 
         def includePyro(func):

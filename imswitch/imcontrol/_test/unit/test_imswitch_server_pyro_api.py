@@ -75,3 +75,50 @@ def test_a_rest_call_does_not_run_on_the_servers_event_loop(qtbot):
     endpoints = [route.endpoint for route in app.routes
                  if route.path.endswith('/recordForAWhile')]
     assert endpoints and not any(inspect.iscoroutinefunction(e) for e in endpoints)
+
+
+def test_rest_user_errors_are_400_with_a_message_and_openapi_lists_the_rest(qtbot):
+    # An unknown name or a bad value was a bare "500 Internal Server Error"
+    # that said nothing; and one export with a callable parameter
+    # (measureLaserPowerLut's progress callback) made /openapi.json fail.
+    from typing import Callable, Optional
+
+    from fastapi.testclient import TestClient
+
+    class _Errs:
+        @APIExport()
+        def getThing(self, name: str) -> str:
+            raise ValueError(f"no thing called {name!r}")
+
+        @APIExport()
+        def lookThing(self, name: str) -> str:
+            raise KeyError(name)
+
+        @APIExport()
+        def breakThing(self) -> str:
+            raise RuntimeError("device went away")
+
+        @APIExport()
+        def withCallback(self, progress: Optional[Callable] = None) -> str:
+            return 'ok'
+
+    info = SimpleNamespace(pyroServerInfo=SimpleNamespace(
+        name='ImSwitchServer', host='127.0.0.1', port=54336))
+    ImSwitchServer(generateAPI([_Errs()]), info).createAPI()
+
+    from imswitch.imcontrol.controller.server.ImSwitchServer import app
+    client = TestClient(app, raise_server_exceptions=False)
+    prefix = '/' + _Errs.__module__.split('.')[-1]
+
+    r = client.get(f'{prefix}/getThing', params={'name': 'x'})
+    assert r.status_code == 400 and "no thing called 'x'" in r.json()['detail']
+    r = client.get(f'{prefix}/lookThing', params={'name': 'x'})
+    assert r.status_code == 400 and 'x' in r.json()['detail']
+    r = client.get(f'{prefix}/breakThing')
+    assert r.status_code == 500 and r.json()['detail'] == 'device went away'
+    assert client.get(f'{prefix}/withCallback').json() == 'ok'
+
+    spec = client.get('/openapi.json')
+    assert spec.status_code == 200
+    assert f'{prefix}/getThing' in spec.json()['paths']
+    assert client.get('/').status_code == 404
