@@ -418,11 +418,11 @@ CARD_ICONS = {
     "Acquisition": "acquisition",
     "Image": "image",
     "Scan": "scan",
-    "Took part": "recording",
+    "Took part": "took-part",
     "Lasers": "lasers",
-    "SLM": "other",
-    "Focus lock": "other",
-    "Setup mode": "other",
+    "SLM": "slm",
+    "Focus lock": "focus-lock",
+    "Setup mode": "setup-mode",
     "Processing": "processing",
     "Detectors": "detectors",
     "Stage and positioners": "stage",
@@ -1833,7 +1833,7 @@ def _section_pattern_text(record: Any) -> str:
     aberrations = record.get("aberrations")
     if isinstance(aberrations, Mapping) and aberrations.get("active"):
         terms = aberrations.get("items") if isinstance(aberrations.get("items"), Mapping) else {}
-        parts.append(f"aberrations ({len(terms)} terms)" if terms else "aberrations on")
+        parts.append(f"aberrations ({len(terms)} term{'' if len(terms) == 1 else 's'})" if terms else "aberrations on")
     corrections = record.get("corrections")
     if isinstance(corrections, Mapping):
         on = [str(name) for name, value in corrections.items() if value is True]

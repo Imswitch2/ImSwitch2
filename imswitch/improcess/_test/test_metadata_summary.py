@@ -506,3 +506,178 @@ def test_numbers_are_formatted_without_inventing_precision():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+# -- what took part, SLM, focus lock, setup mode, time axis -----------------------------
+
+
+def _new_recording(tmp_path, fmt, name="new", **kwargs):
+    attrs = R.participants_attrs()
+    attrs.update(R.device_state_attrs())
+    suffix = ".ome.tiff" if fmt == "tiff" else f".{fmt}"
+    return R.record(tmp_path / f"{name}{suffix}", {"APD": attrs}, fmt=fmt, **kwargs)
+
+
+@pytest.fixture(scope="module", params=["hdf5", "zarr", "tiff"])
+def new_section(request, tmp_path_factory):
+    path = _new_recording(tmp_path_factory.mktemp(request.param), request.param)
+    summary = summarise(read_metadata_tree(path))
+    assert summary is not None, request.param
+    return _only_section(summary)
+
+
+def test_a_recording_with_a_participants_block_says_what_took_part_in_every_format(new_section):
+    card = _card(new_section, "Took part")
+    assert _field(card, "Detector").text == "APD"
+    assert _field(card, "Scan").text == "ran, fired 405 (ON), 640 (EXC)"
+    line = _field(card, "Laser 405 (ON)")
+    assert "405 nm" in line.text and "analog" in line.text and "control ao" in line.text
+    assert "fired by the scan" in line.text
+    assert "13.5 mW" in _field(card, "Laser 488 (EXC)").text
+    assert _field(card, "Scanned").text == "X, Y"
+    assert _field(card, "Positioned only").text == "Z"
+    assert "Participants:json" in _field(card, "Detector").keys
+
+
+def test_a_laser_the_scan_gated_without_power_is_named_and_is_not_a_laser_row(new_section):
+    card = _card(new_section, "Took part")
+    assert _field(card, "Gated, no light").text == "640 (EXC)"
+    assert "Laser 640 (EXC)" not in dict(card.fields)
+    assert set(_rows(_table(_card(new_section, "Lasers"), "Laser"))) == {"405 (ON)", "488 (EXC)"}
+
+
+def test_lasers_and_detectors_show_only_what_took_part_and_name_the_rest_with_their_keys(new_section):
+    lasers = _card(new_section, "Lasers")
+    rest = _field(lasers, "Not part of this recording")
+    assert rest.text == "561 (EXC)"
+    assert "Laser:561 (EXC):Enabled" in rest.keys and "Laser:561 (EXC):Value" in rest.keys
+    detectors = _card(new_section, "Detectors")
+    assert set(_rows(_table(detectors, "Detector"))) == {"APD"}
+    other = _field(detectors, "Not part of this recording")
+    assert other.text == "APD 2" and "Detector:APD 2:Model" in other.keys
+    assert not [key for key in new_section.other if key.startswith(("Laser:", "Detector:", "Participants:"))]
+    _assert_accounted(new_section)
+
+
+def test_slm_focus_lock_and_setup_mode_get_their_own_cards(new_section):
+    slm = _card(new_section, "SLM")
+    assert _field(slm, "SLM").text == "SLM 1"
+    assert _field(slm, "Control mode").text == "editor"
+    assert _field(slm, "Configuration").text == "lattice"
+    assert "SLM:SLM 1:ConfigPath" in _field(slm, "Configuration").keys
+    assert _field(slm, "Focal lengths").text == "main 200 mm"
+    assert _field(slm, "Observation plane").text == "image"
+    patterns = _field(slm, "Patterns").text
+    assert "patterns grating" in patterns and "aberrations (1 term)" in patterns and "corrections flat" in patterns
+    assert "tilt" not in patterns
+    lock = _card(new_section, "Focus lock")
+    assert (_field(lock, "State").text, _field(lock, "Locked").text) == ("locked", "yes")
+    assert _field(lock, "Set point").text == "412.5 px"
+    assert {"FocusLock:SetPoint", "FocusLock:SetPointUnit"} <= set(_field(lock, "Set point").keys)
+    modes = _card(new_section, "Setup mode")
+    assert (_field(modes, "illumination").text, _field(modes, "detection").text) == ("widefield", "camera")
+    assert not [key for key in new_section.other if key.startswith(("SLM:", "FocusLock:", "SetupMode:"))]
+
+
+def test_an_unexpected_key_in_a_new_family_still_lands_in_other(tmp_path):
+    attrs = R.participants_attrs()
+    attrs.update(R.device_state_attrs())
+    attrs.update({"SLM:SLM 1:Mystery": 7, "FocusLock:Extra": "x", "Participants:extra": 1})
+    section = _only_section(summarise(read_metadata_tree(R.record(tmp_path / "x.hdf5", {"APD": attrs}))))
+    assert {"SLM:SLM 1:Mystery", "FocusLock:Extra", "Participants:extra"} <= set(section.other)
+    _assert_accounted(section)
+
+
+def test_a_snap_style_state_with_nothing_held_reads_plainly(tmp_path):
+    attrs = R.participants_attrs()
+    attrs.update({"SLM:SLM 1:ControlMode": "fast_config", "SLM:SLM 1:ConfigName": None, "SLM:SLM 1:Patterns": None,
+                  "SLM:SLM 1:FocalLengths": {}, "FocusLock:State": "unlocked", "FocusLock:Locked": False,
+                  "FocusLock:SetPoint": None, "SetupMode:LastApplied": {}})
+    section = _only_section(summarise(read_metadata_tree(R.record(tmp_path / "n.hdf5", {"APD": attrs}))))
+    slm = _card(section, "SLM")
+    assert _field(slm, "Patterns").text.startswith("not recorded for this mode")
+    assert _field(slm, "Focal lengths").text == "none exposed"
+    assert _field(_card(section, "Focus lock"), "Locked").text == "no"
+    assert _field(_card(section, "Focus lock"), "Set point").text == "none held"
+    assert _field(_card(section, "Setup mode"), "Last applied").text == "no mode applied"
+    _assert_accounted(section)
+
+
+def test_a_participants_block_of_another_schema_is_not_trusted(tmp_path):
+    attrs = scan_attrs("APD")
+    attrs.update({"Participants:schema": "other/2", "Participants:json": json.dumps({"schema": "other/2"})})
+    section = _only_section(summarise(read_metadata_tree(R.record(tmp_path / "o.hdf5", {"APD": attrs}))))
+    assert [card.title for card in section.cards if card.title == "Took part"] == []
+    assert {"Participants:json", "Participants:schema"} <= set(section.other)
+    assert set(_rows(_table(_card(section, "Lasers"), "Laser"))) == {"405 (ON)", "488 (EXC)", "561 (EXC)"}
+
+
+def test_a_file_without_a_block_lists_every_laser_and_detector_as_before(scan_file):
+    section = _only_section(summarise(read_metadata_tree(scan_file)))
+    assert "Took part" not in [card.title for card in section.cards]
+    assert not [card.title for card in section.cards if card.title in ("SLM", "Focus lock", "Setup mode")]
+    lasers = _card(section, "Lasers")
+    assert set(_rows(_table(lasers, "Laser"))) == {"405 (ON)", "488 (EXC)", "561 (EXC)"}
+    assert "Not part of this recording" not in dict(lasers.fields)
+    detectors = _card(section, "Detectors")
+    assert set(_rows(_table(detectors, "Detector"))) == {"APD", "APD 2"}
+    assert "Not part of this recording" not in dict(detectors.fields)
+    _assert_accounted(section)
+
+
+def test_a_legacy_zarr_recording_with_series_objects_in_the_root_summarises_unchanged(tmp_path):
+    import zarr
+
+    path = R.scan_recording(tmp_path / "old.zarr", fmt="zarr")
+    before = summary_to_text(summarise(read_metadata_tree(path)))
+    root = zarr.open(str(path), mode="r+")
+    root.attrs["ome"] = {"version": "0.5", "series": [{"path": "APD"}]}      # the pre-collection layout
+    after = summarise(read_metadata_tree(path))
+    assert [c.title for c in _only_section(after).cards if c.title == "Took part"] == []
+    text = summary_to_text(after)
+    for title in ("Acquisition", "Image", "Scan", "Lasers", "Detectors", "Stage and positioners", "Recording"):
+        assert title in text
+    assert set(_rows(_table(_card(_only_section(after), "Lasers"), "Laser"))) == {"405 (ON)", "488 (EXC)", "561 (EXC)"}
+    assert before.split("Other")[0] == text.split("Other")[0]
+
+
+def test_the_one_frame_wrapper_of_a_volume_claims_no_time_interval(tmp_path):
+    path = R.record(tmp_path / "vol.hdf5", {"APD": scan_attrs("APD")}, frames=1, shape=(5, 15, 20))
+    image = _card(_only_section(summarise(read_metadata_tree(path))), "Image")
+    row = _rows(_table(image, "Axis"))["T"]
+    assert row["Pixels"].text == "1" and row["Pixel size"].text == "one frame" and row["Extent"].text == "—"
+    assert " s" not in row["Pixel size"].text
+
+
+def test_a_frame_axis_whose_interval_is_not_known_says_so_instead_of_a_duration():
+    attrs = ms.Attrs()
+    for name, value in {"axes": "TYX", "element_size_um": [1.0, 0.1, 0.1], "time_interval_known": False}.items():
+        attrs.add(name, value, f"APD/{name}")
+    section = ms.ImSwitchRecordingReader().section(ms.RecordingContext(attrs=attrs, shape=(6, 15, 20), dtype="uint16",
+                                                                      detector="APD"))
+    row = _rows(_table(_card(section, "Image"), "Axis"))["T"]
+    assert row["Pixel size"].text == "no interval" and row["Pixel size"].keys == ("time_interval_known",)
+    assert "time_interval_known" in section.consumed
+
+
+def test_an_ome_tiff_recording_gets_a_summary_with_axes_and_pixel_sizes(tmp_path):
+    path = _new_recording(tmp_path, "tiff")
+    summary = summarise(read_metadata_tree(path))
+    section = _only_section(summary)
+    assert section.label == "APD"
+    image = _card(section, "Image")
+    rows = _rows(_table(image, "Axis"))
+    assert rows["X"]["Pixel size"].text == "0.1 µm" and rows["Y"]["Extent"].text == "1.5 µm"
+    assert _field(_card(section, "Acquisition"), "Measurement").text == "Advanced scan"
+    cell = _rows(_table(_card(section, "Lasers"), "Laser"))["405 (ON)"]["Live power"]
+    assert cell.text == "12.5 mW" and cell.paths and cell.paths[0].startswith("ome_metadata/")
+    tree = read_metadata_tree(path)
+    assert tree.find(cell.paths[0]) is not None
+
+
+def test_a_foreign_ome_tiff_without_imswitch_keys_gets_no_summary(tmp_path):
+    import tifffile
+
+    path = tmp_path / "foreign.ome.tiff"
+    tifffile.imwrite(path, np.zeros((3, 4, 5), np.uint16), metadata={"axes": "ZYX"})
+    assert summarise(read_metadata_tree(path)) is None
