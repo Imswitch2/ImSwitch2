@@ -200,6 +200,15 @@ _SECTION = {
 }
 
 
+def _turnEventLoop(qapp, done, timeout=1.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while not done() and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert done()
+
+
 def _slmController(channel, *, focal=None):
     slmcoreQt = pytest.importorskip('slmcore.qt')
     mode = slmcoreQt.SLMControlMode.EDITOR
@@ -253,6 +262,71 @@ def test_an_slm_panel_republishes_only_what_changed():
     controller._onSlmStateChangedForRecording(SimpleNamespace(kind='configuration'))
     assert sorted(key[-1] for key in writes) == ['ConfigName', 'ConfigPath']
     assert channel.sharedAttrs[('SLM', 'left', 'ConfigName')] == 'tophat.h5'
+
+
+def test_an_slm_panel_whose_changes_cannot_be_followed_publishes_nothing_and_says_so_once():
+    """A startup state that is never updated would go stale without a sign."""
+    channel = _channel()
+    controller, session = _slmController(channel)
+    controller._SLMsController__logger = logger = Mock()
+    controller.slm_host_bridge.sigStateChanged = SimpleNamespace(
+        connect=Mock(side_effect=TypeError('no such signal')))
+
+    controller._followSlmStateForRecording()
+    controller._publishRecordingState()                 # what the constructor does next
+    session.current_config_path = '/slm/configs/tophat.h5'
+    controller._publishRecordingState()
+
+    assert _published(channel, 'SLM') == {}
+    assert logger.warning.call_count == 1
+    assert 'SLM' in logger.warning.call_args.args[0]
+
+
+def _followedSlmController(channel):
+    controller, session = _slmController(channel)
+    controller._widget = None
+    controller.slm_host_bridge.sigStateChanged = SimpleNamespace(connect=Mock())
+    controller._followSlmStateForRecording()
+    controller.slm_host_bridge.sigStateChanged.connect.assert_called_once_with(
+        controller._onSlmStateChangedForRecording)
+    return controller, session
+
+
+def test_an_slm_change_is_in_the_record_on_the_next_turn_of_the_event_loop(qapp):
+    channel = _channel()
+    controller, session = _followedSlmController(channel)
+    controller._recordingStatePublishedAt = None        # no publish yet in this burst
+    controller._publishedRecordingState = {}
+
+    session.current_config_path = '/slm/configs/tophat.h5'
+    controller._onSlmStateChangedForRecording(SimpleNamespace(kind='configuration'))
+    assert controller._recordingStateTimer.interval() == 0
+    assert _published(channel, 'SLM') == {}             # not inside the change itself
+    _turnEventLoop(qapp, lambda: bool(_published(channel, 'SLM')))
+
+    assert channel.sharedAttrs[('SLM', 'left', 'ConfigName')] == 'tophat.h5'
+
+
+def test_a_burst_of_slm_changes_updates_the_record_once_per_interval(qapp):
+    from imswitch.imcontrol.controller.controllers import SLMsController as module
+
+    channel = _channel()
+    controller, session = _followedSlmController(channel)
+    controller._publishRecordingState()                 # a publish just happened
+    calls = []
+    channel.sharedAttrs.sigAttributeSet.connect(lambda key, value: calls.append(value))
+
+    for name in ('a.h5', 'b.h5', 'c.h5'):
+        session.current_config_path = f'/slm/configs/{name}'
+        controller._onSlmStateChangedForRecording(SimpleNamespace(kind='configuration'))
+    timer = controller._recordingStateTimer
+    assert 0 < timer.interval() <= module._RECORDING_STATE_DELAY_MS
+    qapp.processEvents()
+    assert calls == []                                  # held back, not dropped
+    _turnEventLoop(qapp, lambda: bool(calls), timeout=2.0)
+
+    assert channel.sharedAttrs[('SLM', 'left', 'ConfigName')] == 'c.h5'
+    assert len(calls) == 2                              # ConfigName, ConfigPath: once
 
 
 def test_an_slm_in_fast_config_claims_no_patterns():

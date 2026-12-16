@@ -4,6 +4,7 @@ import copy
 from dataclasses import asdict
 import math
 import os
+import time
 import traceback
 from pathlib import Path
 from collections.abc import Callable, Mapping, Sequence
@@ -42,8 +43,9 @@ _configPathAttr = "ConfigPath"
 _focalLengthsAttr = "FocalLengths"
 _observationPlaneAttr = "ObservationPlane"
 _patternsAttr = "Patterns"
-# A drag in the panel changes the frame many times a second; the record
-# follows once the burst is over.
+# A drag in the panel changes the frame many times a second: the record is
+# brought up to date on the next turn of the event loop after a change, and
+# then at most once per this interval while changes keep coming.
 _RECORDING_STATE_DELAY_MS = 250
 
 
@@ -139,15 +141,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         )
         # One public subscription point for Setup Modes and future alignment tools.
         self.slm_host_bridge = SLMHostBridge(self._slm_qt_group, parent=self._widget)
-        self._recordingStateTimer = None
-        try:
-            from qtpy import QtCore
-            self._recordingStateTimer = QtCore.QTimer(self._widget)
-            self._recordingStateTimer.setSingleShot(True)
-            self._recordingStateTimer.timeout.connect(self._publishRecordingState)
-            self.slm_host_bridge.sigStateChanged.connect(self._onSlmStateChangedForRecording)
-        except Exception:  # noqa: BLE001 - metadata must not break the panel
-            self._debugRecording("SLM state is not followed for recordings")
+        self._followSlmStateForRecording()
         self._slm_workspace_coordinator = SLMWorkspaceCoordinator(
             self._slm_qt_group,
             self._workspace,
@@ -307,15 +301,60 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         except Exception:  # a controller built without its constructor (tests)
             pass
 
+    def _followSlmStateForRecording(self) -> None:
+        """Keep the published SLM state current with the bridge's changes.
+
+        The state is published only while its changes can be followed: a
+        record that cannot be kept current would go stale without a sign, so
+        when the bridge's change signal cannot be connected nothing is
+        published at all (recordings then hold no ``SLM:*`` keys) and one
+        warning says so.
+        """
+        self._recordingStateFollowed = False
+        self._recordingStateTimer = None
+        try:
+            self.slm_host_bridge.sigStateChanged.connect(
+                self._onSlmStateChangedForRecording)
+        except Exception:  # noqa: BLE001 - metadata must not break the panel
+            try:
+                self.__logger.warning(
+                    "The SLM panel's changes cannot be followed, so the SLM "
+                    "state is not saved with recordings (no SLM:* metadata).",
+                    exc_info=True)
+            except Exception:  # a controller built without its constructor
+                pass
+            return
+        self._recordingStateFollowed = True
+        try:
+            from qtpy import QtCore
+            timer = QtCore.QTimer(self._widget)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._publishRecordingState)
+            self._recordingStateTimer = timer
+        except Exception:  # noqa: BLE001 - without a timer every change publishes
+            self._debugRecording("SLM state is published on every change")
+
     def _onSlmStateChangedForRecording(self, event) -> None:
+        """Schedule the record after a change of the SLM state.
+
+        A change is published on the next turn of the event loop, so a
+        recording started after it (recordings start from the same loop)
+        copies the current state. While changes keep coming (a drag), the
+        record is updated at most every ``_RECORDING_STATE_DELAY_MS``: a
+        recording started in the middle of such a burst can hold a state up
+        to that much older than the frame on the SLM.
+        """
         if getattr(event, "kind", None) in ("upload_failed", "parameter_error"):
             return
         timer = self.__dict__.get("_recordingStateTimer")
         if timer is None:
             self._publishRecordingState()
         elif not timer.isActive():
-            # Coalesce a burst without postponing the record indefinitely.
-            timer.start(_RECORDING_STATE_DELAY_MS)
+            last = self.__dict__.get("_recordingStatePublishedAt")
+            elapsedMs = (_RECORDING_STATE_DELAY_MS if last is None
+                         else (time.monotonic() - last) * 1000.0)
+            timer.start(int(min(_RECORDING_STATE_DELAY_MS,
+                                max(0.0, _RECORDING_STATE_DELAY_MS - elapsedMs))))
 
     def _recordedPatterns(self, slm_key: str):
         """Displayed patterns per section, or None when they are not known.
@@ -364,8 +403,12 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         Runs on the SLM Qt owner thread (bridge signals, construction), as
         SLMCore's host API requires. Reads only; nothing listens for the keys,
         so writing them never uploads a frame. Best effort: a value that
-        cannot be read or stored is left out and the panel goes on.
+        cannot be read or stored is left out and the panel goes on. Nothing
+        is published when the bridge's changes cannot be followed
+        (:meth:`_followSlmStateForRecording`).
         """
+        if self.__dict__.get("_recordingStateFollowed", True) is False:
+            return          # it could not be kept current: nothing is claimed
         try:
             sharedAttrs = getattr(self.__dict__.get("_commChannel"), "sharedAttrs", None)
             if sharedAttrs is None or self.__dict__.get("slm_host_bridge") is None:
@@ -374,6 +417,7 @@ class SLMsController(StatefulComponentMixin,ImConWidgetController):
         except Exception:
             self._debugRecording("SLM state unavailable for recordings")
             return
+        self.__dict__["_recordingStatePublishedAt"] = time.monotonic()
         published = self.__dict__.setdefault("_publishedRecordingState", {})
         for key, value in record.items():
             if key in published and published[key] == value:

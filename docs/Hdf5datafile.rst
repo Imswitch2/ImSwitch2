@@ -211,6 +211,15 @@ SLMs, focus lock and setup modes
       where a compiled frame is displayed that the editable state does not
       describe; ``ConfigName`` identifies it. A ``:`` in an SLM name is
       written as ``_``.
+
+      A change on the SLM panel is in these keys on the next turn of the
+      event loop, so a recording started after the change holds it. While
+      changes keep coming (dragging a parameter) the keys are updated at
+      most every 250 ms: a recording started in the middle of a drag can
+      hold a state up to 250 ms older than the frame on the SLM. If the
+      panel's change notification cannot be connected at start-up, no
+      ``SLM:*`` key is written at all and the log has one warning: a state
+      that could not be kept current is not claimed.
     * ``FocusLock:State`` — ``unlocked``, ``locked``, ``holding``,
       ``paused``, ``relocking``, ``suspended``, ``lost``, ``reacquiring``
       or ``reacquire-failed``
