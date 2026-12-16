@@ -2327,10 +2327,6 @@ snapshot.  The status label shows *Idle*, *Arming*, *Detecting*, *Triggered*,
 only on *Error*.  While armed (the button then reads **Stop**) the setup
 controls are locked.
 
-**Update period - Laser delay feature (ms)**, **Use laser delay feature**,
-**Number of slow frames** and **Time between slow frames (s)** have no effect:
-nothing reads them.
-
 **Cooldown between scans (s)** and **Max. triggered scans** guard a laser that
 fires by itself.  Events within the cooldown of the end of the last triggered
 scan are ignored, and so are events after the maximum number of scans in one

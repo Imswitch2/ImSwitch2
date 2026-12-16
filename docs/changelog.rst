@@ -22,6 +22,7 @@ Unreleased
 - **ImProcess: a maximum projection keeps the data type, and no projection copies the stack to float64 first.** A max projection of a 16-bit stack came back as float64, after a float64 copy of the whole stack (four times its size). It is now 16-bit, as the stack is; mean, sum, median and standard deviation are float64 as before, without the copy.
 - **ImProcess: an OME-TIFF pixel size without a unit is in µm.** That is OME's default, and tifffile, Fiji and others leave it out; such files were opened with the right numbers labelled *px*, so the scale bar read "2 px" over 20 pixels.
 - **ImProcess: no false warning for every labels, points or spots result.** Segmentation, threshold, bead, PSF and spot results each logged *Layer ... has no contrast_limits event; contrast changes made on it cannot be remembered per result*. Such layers have no contrast; the warning stays for image layers that cannot be watched.
+- **EtSTED panel: four controls nothing read are removed.** *Update period - Laser delay feature (ms)*, *Use laser delay feature*, *Number of slow frames* and *Time between slow frames (s)* had no effect; no setup, script or saved state uses them. *Update period (ms)* stays.
 
 v0.4.0 (2026-12-14)
 ===================
