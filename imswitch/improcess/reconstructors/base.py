@@ -874,14 +874,26 @@ class ReconstructionContext:
         completed: int,
         total: int,
         message: str = "",
+        *,
+        fraction: float | None = None,
     ) -> ReconstructionProgress:
+        """Publish one update.
+
+        By default every phase owns an equal share of the bar. A reconstructor
+        whose time is not spent that way (one that spends nearly all of it in
+        a single phase) states the share of the whole job that is done in
+        ``fraction`` (0..1) instead.
+        """
         if phase not in RECONSTRUCTION_PHASES:
             raise ValueError(f"Unknown reconstruction phase {phase!r}")
         completed = max(0, int(completed))
         total = max(1, int(total))
-        local = min(1.0, completed / total)
-        phase_index = RECONSTRUCTION_PHASES.index(phase)
-        fraction = (phase_index + local) / len(RECONSTRUCTION_PHASES)
+        if fraction is None:
+            local = min(1.0, completed / total)
+            phase_index = RECONSTRUCTION_PHASES.index(phase)
+            fraction = (phase_index + local) / len(RECONSTRUCTION_PHASES)
+        else:
+            fraction = max(0.0, float(fraction))
         # A phase may discover a more accurate total after it starts. Never let
         # that refinement make the visible job move backwards.
         fraction = max(self._last_fraction, min(1.0, fraction))

@@ -17,8 +17,8 @@ from imswitch.improcess.model.plotting import PlotPayload, PlotSeries
 from imswitch.improcess.model.points_table_result import PointsTableResult
 from imswitch.improcess.model.result import ProcessingResult
 from imswitch.improcess.model.save_protocol import (
-    UnsupportedSaveFormat, dialog_filter, format_for_result, path_for_dialog,
-    save_filters, save_suffix, supported_formats,
+    UnsupportedSaveFormat, dialog_filter, format_for_result, resolve_save_target,
+    save_choices_for, save_suffix, supported_formats,
 )
 from imswitch.improcess.model.saved_result import load_saved_result
 
@@ -317,7 +317,7 @@ def test_every_result_type_that_is_not_an_image_saves_as_hdf5_and_zarr():
 
     for package in (processors, reconstructors):
         for module in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
-            if "._test" in module.name or module.name.endswith(".widget"):
+            if "._test" in module.name or module.name.rsplit(".", 1)[-1] in ("widget", "__main__"):
                 continue
             try:
                 importlib.import_module(module.name)
@@ -350,28 +350,26 @@ def test_the_save_dialog_offers_what_the_result_can_be_written_as():
     from imswitch.improcess.model.array_result import ArrayProcessingResult
 
     image = ArrayProcessingResult("img", np.zeros((4, 4)), ["Y", "X"])
-    assert dialog_filter(image) == "OME-TIFF (*.ome.tif);;HDF5 (*.h5);;OME-Zarr (*.ome.zarr)"
-    assert dialog_filter(_points()) == "HDF5 (*.h5);;Zarr (*.zarr);;CSV (*.csv)"
-    assert [fmt for _l, fmt, _s in save_filters(ValueResult("v", 1.0))] == ["hdf5", "zarr", "csv"]
+    assert dialog_filter(save_choices_for(image)) == \
+        "OME-TIFF (*.ome.tif);;HDF5 (*.h5);;OME-Zarr (*.ome.zarr)"
+    # Not an image: HDF5 first (it holds everything), and Zarr without the
+    # ``.ome`` that promises an OME-NGFF image.
+    for result in (_points(), ValueResult("v", 1.0), _measurement(),
+                   CurveResult("c", np.arange(3.0))):
+        assert dialog_filter(save_choices_for(result)) == \
+            "HDF5 (*.h5);;Zarr (*.zarr);;CSV (*.csv)"
 
-    localizations = SimpleNamespace(supported_formats=("csv", "hdf5", "picasso"))
-    assert dialog_filter(localizations) == \
-        "HDF5 (*.h5);;CSV (*.csv);;Picasso HDF5 (*.picasso.hdf5)"
 
-
-def test_the_picked_name_decides_the_format_and_a_bare_name_gets_a_suffix(tmp_path):
+def test_the_picked_entry_decides_the_format_and_a_bare_name_gets_a_suffix(tmp_path):
     points = _points()
-    localizations = SimpleNamespace(supported_formats=("csv", "hdf5", "picasso"))
 
-    assert path_for_dialog(points, tmp_path / "a.csv") == (tmp_path / "a.csv", "csv")
-    assert path_for_dialog(points, tmp_path / "a.zarr") == (tmp_path / "a.zarr", "zarr")
-    assert path_for_dialog(points, tmp_path / "a.hdf5") == (tmp_path / "a.hdf5", "hdf5")
-    # No suffix, or one this result has no format for: its default, and said so.
-    assert path_for_dialog(points, tmp_path / "a") == (tmp_path / "a.h5", "hdf5")
-    assert path_for_dialog(points, tmp_path / "a.tif") == (tmp_path / "a.tif.h5", "hdf5")
-    assert path_for_dialog(localizations, tmp_path / "l.picasso.hdf5") == \
-        (tmp_path / "l.picasso.hdf5", "picasso")
-    assert path_for_dialog(localizations, tmp_path / "l.hdf5") == (tmp_path / "l.hdf5", "hdf5")
+    assert resolve_save_target(points, tmp_path / "a", "Zarr (*.zarr)") == \
+        (tmp_path / "a.zarr", "zarr")
+    assert resolve_save_target(points, tmp_path / "a.csv") == (tmp_path / "a.csv", "csv")
+    assert resolve_save_target(points, tmp_path / "a.hdf5") == (tmp_path / "a.hdf5", "hdf5")
+    # No entry reported and no suffix this result has a format for: its default.
+    assert resolve_save_target(points, tmp_path / "a") == (tmp_path / "a.h5", "hdf5")
+    assert resolve_save_target(points, tmp_path / "a.tif") == (tmp_path / "a.tif.h5", "hdf5")
 
 
 def test_a_preferred_format_falls_back_to_a_container_that_keeps_everything():

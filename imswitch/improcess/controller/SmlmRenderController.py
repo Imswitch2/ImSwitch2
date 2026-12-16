@@ -41,6 +41,14 @@ class SmlmRenderController(ImProcessWidgetController):
             self._widget.setResultContext(available=False)
             return
 
+        problem = self._viewerProblem()
+        if problem:
+            # Nothing would draw the change, so say why instead of offering
+            # controls that do nothing.
+            self._result = None
+            self._widget.setResultContext(available=False, problem=problem)
+            return
+
         self._result = result
         locs = getattr(result, "locs", None)
         self._widget.setResultContext(
@@ -50,6 +58,14 @@ class SmlmRenderController(ImProcessWidgetController):
             name=str(getattr(result, "name", "result")),
             count=len(result),
         )
+
+    def _viewerProblem(self) -> str:
+        """Why the point-cloud viewer cannot draw, or "" when it can."""
+        try:
+            return self._commChannel.getPointCloudViewerProblem()
+        except Exception as exc:
+            self._logger.debug("Could not ask for the point-cloud viewer: %s", exc)
+            return ""
 
     @staticmethod
     def _hasUncertainty(locs) -> bool:

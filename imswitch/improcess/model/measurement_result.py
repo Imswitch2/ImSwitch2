@@ -40,7 +40,7 @@ class MeasurementResult(ProcessingResult):
     """Graphs, a table and named arrays, in any combination."""
 
     publishes_table_rows = True
-    supported_formats = ("csv", "hdf5", "zarr")
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def __init__(
         self,

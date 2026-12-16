@@ -15,7 +15,7 @@ from imswitch.improcess.analysis.smlm_import import (
     sniff_localization_format,
 )
 from imswitch.imcommon.model.measurement_run import MeasurementRunFile, is_measurement_run_file
-from imswitch.improcess.model import save_protocol
+from imswitch.improcess.model import result_io, save_protocol
 from imswitch.improcess.model import DataObj
 from imswitch.improcess.model.dataset_sources import (
     LOCALIZATIONS_SPEC,
@@ -1257,100 +1257,156 @@ class FileIOController(ImProcessWidgetController):
         dialog.setStatus('')
         dialog.accept()
 
-    def saveCurrent(self, dataType):
-        """ Saves the reconstructed image or coefficients from the current
-        result to a user-specified destination. """
+    def saveCurrent(self, dataType, result=None):
+        """ Saves the active result, or its coefficients, to a destination
+        the user picks. ``result`` saves that result instead of the active
+        one (the result list's own "Save result…").
 
-        # Coefficients are a MoNaLISA-specific TIFF. A result is offered the
-        # formats it can be written in -- the image containers for an image;
-        # CSV, HDF5 and Zarr for a table, a curve or points -- and the chosen
-        # filter's suffix is what decides which.
-        reconObj = self._main.reconstructionController.getActiveResult()
-        if dataType == 'reconstruction' and reconObj is None:
-            self._logger.error('There is no result to save')
+        The dialog offers the formats of that result and nothing else, the
+        default of its kind first, and the entry picked decides the format:
+        a localization table has two ``.csv`` and two HDF5 layouts, which a
+        suffix cannot tell apart. A save that fails says why. """
+
+        reconObj = result
+        if reconObj is None:
+            reconObj = self._main.reconstructionController.getActiveResult()
+        if reconObj is None:
+            self._showStatus('Nothing to save: there is no active result.')
             return
-        nameFilter = (
-            save_protocol.dialog_filter(reconObj) if dataType == 'reconstruction'
-            else '*.tiff'
-        )
-        filePath = guitools.askForFilePath(self._widget,
-                                           caption=f'Save {dataType}',
-                                           defaultFolder=self._saveFolder or self._dataFolder,
-                                           nameFilter=nameFilter, isSaving=True)
 
-        if filePath:
-            if dataType == 'reconstruction':
-                self.saveReconstruction(reconObj, filePath)
-            elif dataType == 'coefficients':
-                if getattr(reconObj, 'getCoeffs', lambda: None)() is None:
-                    self._logger.error(
-                        "Coefficient export is only available for MoNaLISA reconstructions"
-                    )
-                    return
-                self.saveCoefficients(reconObj, filePath)
-            else:
-                raise ValueError(f'Invalid save data type "{dataType}"')
+        if dataType == 'reconstruction':
+            choices = save_protocol.save_choices_for(reconObj)
+            answer = guitools.askForFilePath(
+                self._widget, caption='Save result',
+                defaultFolder=self._saveFolder or self._dataFolder,
+                nameFilter=save_protocol.dialog_filter(choices),
+                initialFilter=choices[0].name_filter,
+                isSaving=True, returnSelectedFilter=True,
+            )
+            filePath, selectedFilter = (
+                answer if isinstance(answer, tuple) else (answer, None)
+            )
+            if not filePath:
+                return
+            name = getattr(reconObj, 'name', None) or 'result'
+            try:
+                target, fmt = save_protocol.resolve_save_target(
+                    reconObj, filePath, selectedFilter
+                )
+                receipt = self.saveReconstruction(reconObj, target, fmt)
+            except Exception as exc:
+                self._reportSaveFailure(f'Could not save {name}', [(name, exc)])
+                return
+            self._showStatus(f'Saved {name}: {self._writtenFiles(receipt, target)}')
+        elif dataType == 'coefficients':
+            filePath = guitools.askForFilePath(
+                self._widget, caption=f'Save {dataType}',
+                defaultFolder=self._saveFolder or self._dataFolder,
+                nameFilter='*.tiff', isSaving=True,
+            )
+            if not filePath:
+                return
+            if getattr(reconObj, 'getCoeffs', lambda: None)() is None:
+                self._logger.error(
+                    "Coefficient export is only available for MoNaLISA reconstructions"
+                )
+                return
+            self.saveCoefficients(reconObj, filePath)
+        else:
+            raise ValueError(f'Invalid save data type "{dataType}"')
 
     def saveAll(self, dataType):
-        """ Saves the reconstructed image or coefficients from all available
-        results to a user-specified directory. """
+        """ Saves every result in the list, or its coefficients, into a
+        directory the user picks.
+
+        Each result is written in the default format of its kind (an image
+        as OME-TIFF, a localization table as Picasso HDF5, ...) under
+        ``<name>.reconstruction<suffix>``, numbered when that name is taken.
+        A result that cannot be saved does not stop the others; the status
+        line says how many were saved and how many failed. """
 
         dirPath = guitools.askForFolderPath(self._widget,
                                             caption=f'Save all {dataType}',
                                             defaultFolder=self._saveFolder or self._dataFolder)
 
-        if dirPath:
-            for name, reconObj in self._main.reconstructionController.getAllResults():
-                # A TIFF for an image, as before; a result that is not an
-                # image (a curve, a table, points) in the container that
-                # holds all of it.
-                suffix = '.tiff'
-                if dataType == 'reconstruction':
-                    try:
-                        fmt = save_protocol.format_for_result(reconObj, 'tiff')
-                    except save_protocol.UnsupportedSaveFormat as error:
-                        self._logger.error(f'Skipping {name}: {error}')
-                        continue
-                    if fmt != 'tiff':
-                        suffix = save_protocol.save_suffix(reconObj, fmt)
-                # Avoid overwriting
-                filePath = os.path.join(dirPath, f'{name}.{dataType}{suffix}')
-                filePathNew = filePath
-                numExisting = 0
-                while os.path.exists(filePathNew):
-                    numExisting += 1
-                    pathWithoutExt = filePath[:-len(suffix)]
-                    filePathNew = f'{pathWithoutExt}_{numExisting}{suffix}'
-                filePath = filePathNew
+        if not dirPath:
+            return
+        if dataType not in ('reconstruction', 'coefficients'):
+            raise ValueError(f'Invalid save data type "{dataType}"')
 
-                # Save
-                if dataType == 'reconstruction':
-                    try:
-                        self.saveReconstruction(reconObj, filePath)
-                    except Exception as error:
-                        # One result that cannot be written must not stop
-                        # the rest of "save all".
-                        self._logger.error(f'Could not save {name}: {error}', exc_info=True)
-                elif dataType == 'coefficients':
-                    if getattr(reconObj, 'getCoeffs', lambda: None)() is None:
-                        self._logger.error(
-                            f"Skipping coefficient export for {name}; "
-                            "not a MoNaLISA reconstruction"
-                        )
-                        continue
-                    self.saveCoefficients(reconObj, filePath)
-                else:
-                    raise ValueError(f'Invalid save data type "{dataType}"')
+        saved, failures = [], []
+        for name, reconObj in self._main.reconstructionController.getAllResults():
+            if dataType == 'coefficients':
+                if getattr(reconObj, 'getCoeffs', lambda: None)() is None:
+                    self._logger.error(
+                        f"Skipping coefficient export for {name}; "
+                        "not a MoNaLISA reconstruction"
+                    )
+                    continue
+                filePath = self._unusedPath(dirPath, f'{name}.{dataType}', '.tiff')
+                self.saveCoefficients(reconObj, filePath)
+                continue
+            try:
+                choice = save_protocol.save_choices_for(reconObj)[0]
+                filePath = self._unusedPath(
+                    dirPath, f'{name}.{dataType}', choice.suffix, reconObj, choice.fmt
+                )
+                self.saveReconstruction(reconObj, filePath, choice.fmt)
+            except Exception as exc:
+                failures.append((name, exc))
+            else:
+                saved.append(name)
 
-    def saveReconstruction(self, reconObj, filePath):
-        # Two-part suffixes (.ome.tif, .ome.zarr) are why this asks the writer
-        # rather than reading Path.suffix, which sees only the last part and
-        # would call an OME-Zarr directory a TIFF.
+        if dataType != 'reconstruction':
+            return
+        if failures:
+            self._reportSaveFailure(
+                f'Saved {len(saved)} of {len(saved) + len(failures)} results to '
+                f'{dirPath}; {len(failures)} failed',
+                failures,
+            )
+        else:
+            self._showStatus(
+                f'Saved {len(saved)} result{"" if len(saved) == 1 else "s"} to {dirPath}'
+            )
+
+    @staticmethod
+    def _unusedPath(dirPath, stem, suffix, reconObj=None, fmt=None) -> str:
+        """``<dirPath>/<stem><suffix>``, numbered until nothing is in the way.
+
+        The number goes before the suffix (``name_1.ome.tif``). With a result,
+        every file its save would write counts, so a companion (a Picasso
+        ``.yaml``, a CSV's provenance file) is not written over either.
+        """
+        def taken(path) -> bool:
+            files = [Path(path)]
+            if reconObj is not None:
+                try:
+                    files = list(reconObj.plan_save(Path(path), fmt).files)
+                except Exception:
+                    # The save itself will say what is wrong with this result.
+                    pass
+            return any(os.path.lexists(file) for file in files)
+
+        filePath = os.path.join(dirPath, f'{stem}{suffix}')
+        numExisting = 0
+        while taken(filePath):
+            numExisting += 1
+            filePath = os.path.join(dirPath, f'{stem}_{numExisting}{suffix}')
+        return filePath
+
+    def saveReconstruction(self, reconObj, filePath, fmt=None):
+        # The save dialog hands the format over (the entry picked decides it,
+        # see ``saveCurrent``). Without one it comes from the suffix; two-part
+        # suffixes (.ome.tif, .ome.zarr) are why that asks the writer rather
+        # than reading Path.suffix, which sees only the last part and would
+        # call an OME-Zarr directory a TIFF.
         #
         # The user picked this path in a dialog, so overwriting it is what
         # they asked for; the staged protocol still writes atomically.
-        path, fmt = save_protocol.path_for_dialog(reconObj, filePath)
-        receipt = reconObj.save(path, fmt, overwrite=True)
+        receipt = reconObj.save(
+            Path(filePath), fmt or result_io.format_for_path(filePath), overwrite=True
+        )
         if hasattr(self._commChannel, "sigResultSaved"):
             self._commChannel.sigResultSaved.emit(reconObj, receipt)
         files = getattr(receipt, "files", None)
@@ -1360,6 +1416,48 @@ class FileIOController(ImProcessWidgetController):
                 ", ".join(str(f) for f in files),
             )
         return receipt
+
+    @staticmethod
+    def _writtenFiles(receipt, fallback) -> str:
+        """The files of a receipt for the status line: the primary's path,
+        then the names of what was written beside it."""
+        primary = getattr(receipt, 'primary', None) or fallback
+        companions = [
+            Path(file).name for file in (getattr(receipt, 'files', None) or ())
+            if Path(file) != Path(primary)
+        ]
+        return ', '.join([str(primary), *companions])
+
+    def _showStatus(self, message) -> None:
+        signal = getattr(self._commChannel, 'sigStatusMessage', None)
+        if signal is not None:
+            signal.emit(str(message))
+
+    def _reportSaveFailure(self, summary, failures) -> None:
+        """Tell the user which saves failed and why.
+
+        ``failures`` is ``[(result name, exception)]``. The traceback goes to
+        the log; the status bar gets the summary and a message box the
+        reasons, because a save that silently did not happen is found out
+        when the data is needed.
+        """
+        for name, exc in failures:
+            self._logger.error(
+                f'Could not save {name}: {exc}',
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
+        reasons = '\n'.join(
+            f'{name}: {exc}' if len(failures) > 1 else str(exc)
+            for name, exc in failures
+        )
+        self._showStatus(
+            f'{summary}: {failures[0][1]}' if len(failures) == 1 else summary
+        )
+        self._warnUser('Save result', f'{summary}.\n\n{reasons}')
+
+    def _warnUser(self, title, text) -> None:
+        parent = self._widget if isinstance(self._widget, QtWidgets.QWidget) else None
+        QtWidgets.QMessageBox.warning(parent, title, text)
 
     def saveCoefficients(self, reconObj, filePath):
         coeffs = reconObj.getCoeffs()

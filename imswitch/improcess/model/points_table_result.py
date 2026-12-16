@@ -89,7 +89,7 @@ class PointsTableResult(ProcessingResult):
         return records
 
 
-    supported_formats = ("csv", "hdf5", "zarr")
+    supported_formats = ("hdf5", "zarr", "csv")
 
     def plan_save(self, path: Path, fmt: str):
         from imswitch.improcess.model.save_protocol import SavePlan, companion_json_path

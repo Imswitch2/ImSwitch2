@@ -420,6 +420,18 @@ class CommunicationChannel(SignalInterface):
         """The selected results as ``(displayName, result)``; empty if unknown."""
         return self.__queryProvider("getSelectedResults")
 
+    def getPointCloudViewerProblem(self) -> str:
+        """Why localization results are not drawn as point clouds; "" if they are.
+
+        Empty as well when nobody can say, so a missing provider never
+        disables the render controls.
+        """
+        provider = self.__resultProvider
+        getter = getattr(provider, "getPointCloudViewerProblem", None)
+        if not callable(getter):
+            return ""
+        return str(getter() or "")
+
     def __queryProvider(self, method: str) -> list:
         provider = self.__resultProvider
         getter = getattr(provider, method, None) if provider is not None else None
