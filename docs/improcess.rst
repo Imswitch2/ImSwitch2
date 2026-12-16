@@ -711,9 +711,54 @@ selection.
 The Profile tool can draw line and rectangle ROIs, plot the sampled profile,
 and optionally overlay fitted curves.  Available profile fits are no fit,
 single Gaussian, two independent Gaussians with center-distance reporting,
-and a single exponential decay/rise model.  Fit metrics are included when the
+a single exponential decay/rise model, a cubic spline and a custom formula
+(see :ref:`profile-fits`).  Fit metrics are included when the
 profile is pushed to the results table or saved with *Save summary…*; *Save
 data…* writes the plotted curves themselves as CSV.
+
+.. _profile-fits:
+
+**Profile fits.**  *Custom formula* fits what you type after ``y =``, for
+example ``a*sin(b*x+c)``.  ``x`` is the position along the profile, in the
+units of the plot's horizontal axis; every other name is a fit parameter, so
+this formula has ``a``, ``b`` and ``c``.  Press Enter to fit; the field's list
+holds examples (line, parabola, sine, exponential, Gaussian, Lorentzian,
+edge).  A formula is arithmetic only:
+
+* numbers, ``+ - * / %``, ``**`` for powers (``x**2``, not ``x^2``) and
+  parentheses;
+* ``pi``.  ``e`` is an ordinary parameter name; write ``exp(1)`` for Euler's
+  number;
+* ``sin cos tan``, ``arcsin arccos arctan`` (also ``asin acos atan``),
+  ``sinh cosh tanh``, ``exp``, ``log`` (also ``ln``), ``log10``, ``log2``,
+  ``sqrt``, ``abs``, ``sign``, ``sinc``, ``erf``, ``minimum``, ``maximum``.
+
+Anything else (attributes, indexing, comparisons, other functions) is refused
+with a message under the plot, so a formula can compute a curve and nothing
+more.  Start values are optional: the fit scores a few thousand parameter sets
+built from the profile itself (its intensity range, its length, the position
+of its maximum, its strongest period), runs from the best few and keeps the
+best result.  If it lands on the wrong solution, give *start values* as
+``name=number`` separated by commas (``b=0.3``, or all of them); parameters
+with a start value start there, and when every parameter has one that is the
+only start.  A curve that matches the samples only by oscillating between
+them (on whole-pixel positions ``sin(b*x)`` fits equally well with ``b``
+raised by 2π per pixel) is not accepted.  Reported are each parameter
+(``fit_a`` ...), its standard error (``fit_a_err``), ``fit_r2`` and the
+formula (``fit_model``).  Equivalent solutions are not normalised: a sine may
+come back with a negative amplitude and a shifted phase.  A live profile is
+refitted from where the previous fit ended.
+
+*Cubic spline* is not a model.  It draws a smooth curve through the samples
+and measures on it: the position and value of the highest point at
+sub-sample precision, and the full width at half maximum (height taken from
+the curve's minimum; not reported when the curve does not fall to half height
+on both sides of the peak within the profile).  *Smoothing* is off by default:
+the curve passes through every sample.  Above 0 the spline may miss the
+samples by that multiple of the profile's noise, estimated from its
+sample-to-sample jitter; 1 removes about the noise.  On a peak only a few
+samples wide the estimate takes the peak itself for noise, so check the curve
+against the data before trusting a smoothed width.
 
 *Layer* says which image is profiled, and the plot title names it.  *Active*
 is the layer selected in napari's layer list, kept while you draw (drawing

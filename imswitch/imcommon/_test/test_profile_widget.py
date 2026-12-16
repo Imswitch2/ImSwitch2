@@ -404,3 +404,146 @@ def test_series_of_different_lengths_share_one_csv():
         "1,6,1,8",
         ",,2,9",
     ]
+
+
+# -- custom formula and cubic spline fits --------------------------------------
+
+def _wave(height=32, width=120):
+    """Intensity 200 + 50*sin(0.31*column + 1)."""
+    columns = np.arange(width, dtype=float)
+    return np.tile(200.0 + 50.0 * np.sin(0.31 * columns + 1.0), (height, 1))
+
+
+@pytest.fixture
+def wave_profile(qapp):
+    widget = ProfileWidget(_viewer(("wave", _wave(), {})))
+    widget.show()
+    yield widget
+    widget.close()
+    widget.deleteLater()
+
+
+_LINE = ((4.0, 0.0), (4.0, 119.0))
+
+
+def _choose_fit(widget, fit_id):
+    widget.fitCombo.setCurrentIndex(widget.fitCombo.findData(fit_id))
+
+
+def _replot(widget):
+    """What a refresh does once a line is drawn in the viewer."""
+    widget._plotLineProfile(_LINE)
+
+
+def test_the_fit_list_offers_a_custom_formula_and_a_cubic_spline(wave_profile):
+    labels = [wave_profile.fitCombo.itemText(i) for i in range(wave_profile.fitCombo.count())]
+
+    assert labels[-2:] == ["Cubic spline", "Custom formula"]
+
+
+def test_each_fit_shows_only_its_own_controls(wave_profile):
+    widget = wave_profile
+    assert not widget._customFitBox.isVisible() and not widget._splineBox.isVisible()
+
+    _choose_fit(widget, "custom")
+    assert widget._customFitBox.isVisible() and not widget._splineBox.isVisible()
+    assert widget._customStartBox.isVisible()
+
+    _choose_fit(widget, "spline")
+    assert widget._splineBox.isVisible() and not widget._customFitBox.isVisible()
+
+    _choose_fit(widget, "gaussian")
+    assert not widget._customFitBox.isVisible() and not widget._splineBox.isVisible()
+    assert not widget._customStartBox.isVisible()
+
+
+def test_the_custom_fit_controls_fit_a_narrow_dock(qapp):
+    """ImProcess docks the panel at 340 px; nothing may hang over the edge."""
+    widget = ProfileWidget(_viewer(("wave", _wave(), {})))
+    try:
+        widget.resize(340, 460)
+        widget.show()
+        _choose_fit(widget, "custom")
+        qapp.processEvents()
+        for control in (widget.customFitCombo, widget.customStartEdit):
+            right = control.mapTo(widget, control.rect().topRight()).x()
+            assert right <= widget.width(), control
+    finally:
+        widget.close()
+        widget.deleteLater()
+
+
+def test_a_typed_formula_is_fitted_and_reported(wave_profile):
+    widget = wave_profile
+    _choose_fit(widget, "custom")
+
+    widget.customFitCombo.setCurrentText("a*sin(b*x+c)+d")
+    widget.customFitCombo.lineEdit().editingFinished.emit()
+    _replot(widget)
+
+    assert [name for name, _x, _y in widget._last_fit_curves] == ["line Custom formula"]
+    assert "b=0.31" in widget.fitSummary.text()
+    record = widget._buildOutputRecords()[0]
+    assert record["fit_model"] == "a*sin(b*x+c)+d"
+    assert abs(record["fit_a"]) == pytest.approx(50.0, rel=0.01)
+    assert record["fit_d"] == pytest.approx(200.0, rel=0.01)
+    assert len(widget.buildPlotPayload().series) == 2  # the profile and its fit
+
+
+def test_a_formula_that_cannot_be_read_is_explained_and_draws_nothing(wave_profile):
+    widget = wave_profile
+    _choose_fit(widget, "custom")
+
+    widget.customFitCombo.setCurrentText("a*x^2")
+    widget.customFitCombo.lineEdit().editingFinished.emit()
+    _replot(widget)
+
+    assert widget.fitSummary.text() == (
+        "Custom formula: Write powers as **, for example x**2 (not x^2)."
+    )
+    assert widget._last_fit_curves == []
+    assert "fit_a" not in widget._buildOutputRecords()[0]
+
+
+def test_start_values_steer_the_custom_fit(wave_profile):
+    widget = wave_profile
+
+    widget.setCustomFit("a*sin(b*x+c)+d", "a=50, b=0.3, c=1, d=200")
+    _replot(widget)
+    assert widget.fitCombo.currentData() == "custom"
+    assert "b=0.31" in widget.fitSummary.text()
+
+    widget.customStartEdit.setText("z=1")
+    widget.customStartEdit.editingFinished.emit()
+    _replot(widget)
+    assert "z is not a parameter" in widget.fitSummary.text()
+
+
+def test_the_spline_is_drawn_and_its_smoothing_can_be_set(wave_profile):
+    widget = wave_profile
+    _choose_fit(widget, "spline")
+    _replot(widget)
+
+    name, x, _y = widget._last_fit_curves[0]
+    assert name == "line Cubic spline"
+    assert x.size >= 10 * widget._last_payload[0][1].size
+    assert "peak=250" in widget.fitSummary.text()
+    assert widget._buildOutputRecords()[0]["fit_smoothing"] == 0.0
+
+    widget.splineSmoothingSpin.setValue(2.0)
+    _replot(widget)
+    assert widget._buildOutputRecords()[0]["fit_smoothing"] == 2.0
+
+
+def test_leaving_a_fit_takes_its_curve_and_numbers_away(wave_profile):
+    widget = wave_profile
+    widget.setCustomFit("a*x+b")
+    _replot(widget)
+    assert widget._last_fit_curves
+
+    _choose_fit(widget, "none")
+    _replot(widget)
+
+    assert widget._last_fit_curves == []
+    assert widget.fitSummary.text() == ""
+    assert not any(key.startswith("fit_") for key in widget._buildOutputRecords()[0])

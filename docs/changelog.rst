@@ -2,6 +2,13 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**New Features**
+
+- **Profile: fit a formula you type, or a cubic spline.** The *Fit* list of ImProcess's Profile panel and imcontrol's Line Profile panel (one widget) has two new entries. *Custom formula* fits what is typed after ``y =``, for example ``a*sin(b*x+c)``: ``x`` is the position along the profile in the plot's units and every other name is a fit parameter. It takes numbers, ``+ - * / **``, parentheses, ``pi`` and functions such as ``sin``, ``exp``, ``sqrt`` and ``erf`` and nothing else of Python; ``x^2`` is refused with a pointer to ``**``. No start values are needed for the usual models: the fit is started from many places derived from the profile (its range, its length, its strongest period), and *start values* (``b=0.3``) steer it when it lands on the wrong solution. A sine that matches the pixels only because it oscillates between them is not accepted. The parameters, their standard errors, R² and the formula go to the Results table and *Save summary…*. *Cubic spline* draws a smooth curve through the samples and reports the peak position, peak value and full width at half maximum from it, for profiles no formula describes; *Smoothing* (off by default) lets the spline miss the samples by a multiple of the profile's own noise. A fit that fails now says why where the reason is known. See "Profile fits" in :doc:`improcess`. Simulated only.
+
 v0.4.0 (2026-12-14)
 ===================
 
