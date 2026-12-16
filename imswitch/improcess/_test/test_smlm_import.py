@@ -294,3 +294,7 @@ def test_a_table_saved_by_improcess_opens_again_as_localizations(tmp_path):
     # The HDF5 keeps the pixel size; the CSV has no slot for it and says so.
     assert read_localizations(tmp_path / 'mine.h5').pixel_size_nm == 65.0
     assert read_localizations(tmp_path / 'mine.csv').metadata['pixel_size_assumed']
+    # The caller's preview bin applies to the HDF5 too, as it does to the CSV.
+    for suffix in ('h5', 'csv'):
+        shown = read_localizations(tmp_path / f'mine.{suffix}', preview_pixel_size_nm=10.0)
+        assert shown.preview_pixel_size_nm == 10.0
