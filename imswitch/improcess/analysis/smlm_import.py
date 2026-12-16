@@ -510,6 +510,9 @@ def read_localizations(
 
         result = LocalizationResult.load(path, name=name or path.stem)
         result.source_name = path.name
+        if preview_pixel_size_nm is not None:
+            # The file stores no preview bin; the caller's choice must not be dropped.
+            result.preview_pixel_size_nm = preview_pixel_size_nm
         return result
     if fmt == "imswitch-csv":
         _headers, raw = _read_csv_columns(path)

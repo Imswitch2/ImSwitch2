@@ -2250,7 +2250,9 @@ class TilingController(ImConWidgetController):
                     frameFailure = True
                     break
                 tilesAcquired += 1
-                if not wasFresh:
+                # A grab cut short by Stop hands back the buffered frame; that
+                # is the Stop at work, not a camera slower than the tile rate.
+                if not wasFresh and not self._stopRequested:
                     staleFrames += 1
 
                 # Keep the original frame for recording. A 2-D projection is

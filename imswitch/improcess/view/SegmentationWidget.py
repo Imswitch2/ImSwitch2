@@ -43,6 +43,7 @@ from imswitch.improcess.analysis.segmentation_preview import (  # noqa: F401 - r
 )
 from imswitch.imcommon.algorithms.layer_selection import active_image_layer
 from imswitch.improcess.processors import SegmentationProcessor
+from imswitch.improcess.processors._extraction import axis_labels_for_data
 from imswitch.improcess.processors.execution import execute_preview
 from imswitch.improcess.view.preview_controls import (  # noqa: F401 - LIVE_PREVIEW_DELAY_MS re-exported
     COMPUTING_PREVIEW_TEXT,
@@ -655,7 +656,29 @@ class SegmentationWidget(QtWidgets.QWidget):
         }
         if restriction is not None:
             params[ROI_PARAM] = restriction
+        plane = self._plane_indices()
+        if plane:
+            params["axis_indices"] = plane
         return params
+
+    def _plane_indices(self) -> str:
+        """The plane on screen as ``Label=index`` for the processor.
+
+        The preview segments the plane the viewer shows; without this the
+        commit would segment plane 0 of every other axis, a different image
+        from the one that was tuned.
+        """
+        result = self._currentResult
+        data = getattr(result, "data", None)
+        if data is None or np.ndim(data) <= 2:
+            return ""
+        shape = np.shape(data)
+        labels = axis_labels_for_data(result, np.empty((0,) * len(shape)))
+        step = self._current_step(len(shape))
+        return ", ".join(
+            f"{labels[axis]}={min(max(step[axis], 0), shape[axis] - 1)}"
+            for axis in range(len(shape) - 2)
+        )
 
     def setRoiManagerWidget(self, roiManagerWidget) -> None:
         """Wire (or rewire) the ROI Manager dependency at runtime.

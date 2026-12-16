@@ -355,3 +355,9 @@ def test_a_graph_opened_after_startup_pushes_its_rows_to_the_results_table(qapp)
     view.graphWidget._pushMeasurement()
 
     assert len(appended) == 1 and appended[0][1][0]["plot"] == "trace" and appended[0][1][0]["n_points"] == 4
+
+
+def test_the_csv_does_not_depend_on_numpy_print_options(tmp_path):
+    with np.printoptions(precision=12, floatmode="maxprec"):
+        CurveResult("f64", np.array([1 / 3]), ["Frame"]).save(tmp_path / "f.csv")
+    assert (tmp_path / "f.csv").read_text().splitlines()[1] == "0,0.3333333333333333"
