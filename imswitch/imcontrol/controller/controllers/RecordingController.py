@@ -5221,8 +5221,9 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         else:
             if isinstance(detectorName, str):
                 detectorName = [detectorName]
-            known = set(self._master.detectorsManager.getAllDeviceNames())
-            unknown = [name for name in detectorName if name not in known]
+            listNames = getattr(self._master.detectorsManager, 'getAllDeviceNames', None)
+            known = set(listNames()) if callable(listNames) else None
+            unknown = [] if known is None else [n for n in detectorName if n not in known]
             if unknown:
                 raise ValueError(f'Unknown detector(s) {unknown}; this setup has {sorted(known)}.')
             self._widget.setDetectorMode(-3)
