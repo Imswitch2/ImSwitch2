@@ -193,22 +193,30 @@ class TestSetupModesShortcuts:
             callback()
             mock_apply.assert_called_once_with('Mode1', source='shortcut')
             
-    def test_rebuild_without_manager_warns(self, controller, mock_setup_mode_controller, caplog):
-        """Test that rebuilding shortcuts without injected manager logs a warning."""
+    def test_modes_listed_before_the_manager_get_their_shortcuts_when_it_arrives(
+            self, controller, mock_setup_mode_controller, mock_shortcut_manager,
+            mock_shortcuts_menu, mock_main_window, caplog):
+        """At startup the modes are listed before the ShortcutManager exists.
+        Their shortcuts must be registered once it is injected (a saved mode's
+        key did nothing after a restart), and the wait is not a warning."""
         controller.setSetupModeController(mock_setup_mode_controller)
-        # Don't inject the shortcut manager
-        
-        modeSummaries = [
-            {'name': 'Mode1', 'description': 'Desc1', 'shortcut': 'F5'},
-        ]
-        
+
         with caplog.at_level('WARNING'):
-            controller._rebuildShortcuts(modeSummaries)
-            
-        # Should have logged a warning
-        assert any('ShortcutManager not injected' in record.getMessage() 
-                  for record in caplog.records)
-        
+            controller._rebuildShortcuts([
+                {'name': 'Mode1', 'description': 'Desc1', 'shortcut': 'F5'},
+            ])
+        assert not any('not injected' in record.getMessage()
+                       for record in caplog.records
+                       if record.levelname == 'WARNING')
+        mock_shortcut_manager.addOrUpdateAction.assert_not_called()
+
+        controller.setShortcutManager(
+            mock_shortcut_manager, mock_shortcuts_menu, mock_main_window)
+
+        registered = [call.kwargs['actionId']
+                      for call in mock_shortcut_manager.addOrUpdateAction.call_args_list]
+        assert registered == ['mode.Mode1']
+
     def test_close_event_clears_shortcuts(self, controller, mock_setup_mode_controller,
                                          mock_shortcut_manager, mock_shortcuts_menu, 
                                          mock_main_window):

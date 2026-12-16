@@ -2,6 +2,14 @@
 Changelog
 *********
 
+Unreleased
+==========
+
+**Bug Fixes**
+
+- **A setup mode's keyboard shortcut works after a restart.** The shortcut of a saved mode was only registered when the mode list was next refreshed (a mode saved, renamed or deleted), so after starting ImSwitch the key did nothing. It is now registered at start-up, and the start-up warning *ShortcutManager not injected; mode shortcuts disabled* is gone. Simulated only.
+- **Start-up no longer warns that built-in devices shadow themselves.** Every start logged *Registry-backed ... manager ... from plugin 'imswitch-core' is shadowing an in-tree manager* once per device type of the setup. The warning is for a plugin that replaces a manager ImSwitch ships; it is now logged only then.
+
 v0.4.0 (2026-12-14)
 ===================
 

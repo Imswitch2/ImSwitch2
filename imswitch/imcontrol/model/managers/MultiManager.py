@@ -92,7 +92,8 @@ class MultiManager(ABC):
         1. Device plugin registry (built-ins + installed plugins)
         2. Legacy internal import path (fallback for un-registered managers)
         
-        When both paths would resolve, registry wins and a WARNING is logged.
+        When both paths would resolve to different classes, registry wins and a
+        WARNING is logged.
         """
         logger = logging.getLogger('imswitch.imcontrol.MultiManager')
         
@@ -105,9 +106,13 @@ class MultiManager(ABC):
                     kind, managerName)
                 
                 # Check if legacy path would also resolve (shadowing detection).
-                if MultiManager._legacyClassOrNone(
+                # A built-in contribution *is* the in-tree manager: the same
+                # class reached by both paths hides nothing, so every start of
+                # every setup must not warn about it.
+                legacyClass = MultiManager._legacyClassOrNone(
                     currentPackage, subManagersPackage, managerName
-                ) is not None:
+                )
+                if legacyClass is not None and legacyClass is not managerClass:
                     # Warn about shadowing: registry is hiding an in-tree manager.
                     logger.warning(
                         f"Registry-backed {kind} manager '{managerName}' from "
