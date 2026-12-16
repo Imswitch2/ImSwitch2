@@ -15,6 +15,17 @@ that is absent from the block did not take part. Where the attributes cannot
 tell (a scan whose pulse scheme is not published per device), the block says
 ``null`` instead of guessing, and the laser stays listed.
 
+What power a scan used is stated by four fields of a laser's entry, not by
+one: ``value`` is the Live setpoint and ``scan_value`` the Scan setpoint
+(equal to ``value`` while ``scan_value_follows_live`` is true). Which of the
+two the scan applies depends on the Laser panel's power mode, which is not
+in the attributes: with separate Live and Scan powers it is ``scan_value``,
+with coupled powers it is ``value``. ``scan_power_control`` says who sets
+the power during the scan: ``direct`` (the setpoint) or ``ao`` (an analog
+waveform per line step; then neither setpoint is the scan's power). A
+binary laser and a gate whose power is held by a ``power_device`` publish
+no ``scan_power_control``.
+
 The block is additive: :func:`filter_recording_attrs` removes nothing unless
 ``keep_legacy`` is off (``recording.writeLegacyMetadata`` in the options
 file), and even then never thins ``ScanStage:*`` / ``ScanTTL:*``.
@@ -293,8 +304,8 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
     is unknown whether the scan fires it, or when it is the power device of
     a laser the scan fires (``power_for`` names the gates; the gate's entry
     names it as ``power_device``). A laser the scan fires at zero
-    scan power is listed like an enabled laser at zero power: its
-    ``scan_value`` says so, and its line was driven.
+    scan power is listed like an enabled laser at zero power: its line was
+    driven.
     """
     flat = _flat(attrs)
     scanned = bool(ctx.scan_took_part)
@@ -342,6 +353,13 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
             entry['power_for'] = list(powerFor[name])
         if 'ScanValue' in values:
             entry['scan_value'] = _jsonable(values['ScanValue'])
+        if 'ScanPowerControl' in values:
+            entry['scan_power_control'] = _jsonable(values['ScanPowerControl'])
+        if 'ScanValueFollowsLive' in values:
+            follows = _truth(values['ScanValueFollowsLive'])
+            entry['scan_value_follows_live'] = (
+                follows if follows is not None
+                else _jsonable(values['ScanValueFollowsLive']))
         if 'Units' in values:
             entry['units'] = _jsonable(values['Units'])
         lasers.append(entry)

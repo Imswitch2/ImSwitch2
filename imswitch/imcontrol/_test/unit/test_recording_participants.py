@@ -28,12 +28,15 @@ SCAN = RecordingContext(detector='APD', rec_mode='ScanOnce', scan_took_part=True
 SNAP = RecordingContext(detector='Camera', rec_mode='Snap', scan_took_part=False)
 
 
-def _laser(name, enabled, value, scanValue=None):
+def _laser(name, enabled, value, scanValue=None, control='direct', follows=None):
     attrs = {f'Laser:{name}:Enabled': enabled, f'Laser:{name}:Value': value,
              f'Laser:{name}:Units': 'mW', f'Laser:{name}:RangeMax': 200}
     if scanValue is not None:
         attrs[f'Laser:{name}:ScanValue'] = scanValue
-        attrs[f'Laser:{name}:ScanPowerControl'] = 'direct'
+        if control is not None:
+            attrs[f'Laser:{name}:ScanPowerControl'] = control
+    if follows is not None:
+        attrs[f'Laser:{name}:ScanValueFollowsLive'] = follows
     return attrs
 
 
@@ -77,7 +80,33 @@ def test_an_enabled_laser_at_zero_power_takes_part():
     entry = _lasers(select_participants(_attrs(), SCAN))['561']
 
     assert entry == {'name': '561', 'enabled': True, 'fired_by_scan': False,
-                     'value': 0.0, 'scan_value': 0.0, 'units': 'mW'}
+                     'value': 0.0, 'scan_value': 0.0,
+                     'scan_power_control': 'direct', 'units': 'mW'}
+
+
+def test_a_laser_entry_says_how_the_scan_sets_its_power():
+    attrs = _attrs(**_laser('488', False, 4.0, scanValue=12.0, follows=False),
+                   **_laser('561', True, 2.0, scanValue=2.0, control='ao',
+                            follows=np.True_))
+
+    lasers = _lasers(select_participants(attrs, SCAN))
+
+    # Separate Scan power: the scan runs at scan_value in separated power
+    # mode and at value in coupled mode; both are in the entry.
+    assert lasers['488']['value'] == 4.0 and lasers['488']['scan_value'] == 12.0
+    assert lasers['488']['scan_power_control'] == 'direct'
+    assert lasers['488']['scan_value_follows_live'] is False
+    assert lasers['561']['scan_power_control'] == 'ao'
+    assert lasers['561']['scan_value_follows_live'] is True
+
+
+def test_a_binary_laser_has_no_scan_power_fields():
+    attrs = _attrs(**{'Laser:Shutter:Enabled': True, 'Laser:Shutter:Value': 0})
+
+    entry = _lasers(select_participants(attrs, SCAN))['Shutter']
+
+    assert entry == {'name': 'Shutter', 'enabled': True, 'fired_by_scan': False,
+                     'value': 0}
 
 
 def test_a_laser_fired_only_by_the_scan_takes_part_though_disabled():
@@ -95,7 +124,8 @@ def test_a_disabled_laser_the_scan_fires_at_zero_scan_power_takes_part_like_an_e
 
     assert _lasers(block)['405'] == {
         'name': '405', 'enabled': False, 'fired_by_scan': True,
-        'value': 0.0, 'scan_value': 0.0, 'units': 'mW'}
+        'value': 0.0, 'scan_value': 0.0, 'scan_power_control': 'direct',
+        'units': 'mW'}
     assert block['scan']['fired_devices'] == ['405', '488', '561']
 
 

@@ -309,7 +309,8 @@ scan of X and Y that fires one laser:
     "rec_mode": "ScanOnce",
     "lasers": [
       {"name": "488 (EXC)", "enabled": false, "fired_by_scan": true,
-       "value": 0.0, "scan_value": 0, "units": "V"}],
+       "value": 1.5, "scan_value": 1.5, "scan_power_control": "direct",
+       "scan_value_follows_live": true, "units": "V"}],
     "positioners": [
       {"name": "X", "axis": "X", "position": 0, "scanned": true},
       {"name": "Z", "axis": "Z", "position": 0, "scanned": false}],
@@ -322,9 +323,16 @@ scan of X and Y that fires one laser:
 ``lasers``
     A laser is listed when it was enabled at the start of the recording
     (also at zero power) or when the scan fires it; **a laser that is not
-    listed did not take part**.  ``value`` is the power set in the Laser
-    panel, ``scan_value`` the power the scan uses, where the laser publishes
-    one.  ``fired_by_scan`` is ``null`` when a scan ran but its pulse scheme
+    listed did not take part**.  ``value`` is the Live power set in the Laser
+    panel and ``scan_value`` the Scan power, where the laser publishes one
+    (the same number while ``scan_value_follows_live`` is ``true``).  Which
+    of the two a scan applies follows the Laser panel's power mode, which is
+    not recorded: ``scan_value`` with separate Live and Scan powers,
+    ``value`` with coupled powers.  ``scan_power_control`` is ``direct``
+    when that setpoint is the scan's power and ``ao`` when an analog
+    waveform sets it per line step (then neither number is the scan's
+    power); a laser without power control and a gate with a
+    ``power_device`` have no such field.  ``fired_by_scan`` is ``null`` when a scan ran but its pulse scheme
     is not in the attributes (the TriggerScope sequence scans): the laser is
     then listed and marked unknown rather than guessed.  A line step that is
     enabled without pulse windows counts as fired, since it is played as "on
