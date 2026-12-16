@@ -212,13 +212,14 @@ def test_autofocus_finds_the_focal_plane_from_a_start_a_few_micrometres_off(r):
     assert near['stageAfter'] == {'X': 0.0, 'Y': 0.0}
 
 
-@pytest.mark.xfail(strict=True, reason=(
+@pytest.mark.xfail(strict=False, reason=(
     'Autofocus fits one parabola to the whole sharpness curve and clips its apex to the '
     'swept window. The curve is a spike on a long tail, not a parabola: from z = 6 um with '
     'range 20 / step 2 the sweep is -4..16 um and holds the true peak (z = 0, 573) inside, '
     'but the fitted apex is at -6.9 um, clipped to -4.0, where the sharpness is 376 (the '
-    'start, z = 6, has 330). Open question: fall back to the best sampled plane when the '
-    'apex lies outside the sweep or the fit is poor?'))
+    'start, z = 6, has 330). Fixed on branch claude/project-thread-r5w4fm (estimateFocus: the '
+    'best sampled plane, refined by its two neighbours); not strict so it passes once that '
+    'branch is merged here.'))
 def test_autofocus_with_the_focus_off_centre_of_the_search_window_still_finds_it(r):
     far = r['far']
     assert far['found'] == pytest.approx(0.0, abs=1.0), far
