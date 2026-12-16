@@ -216,6 +216,7 @@ class ImProcess:
 
     def result(self, name=None):
         """One entry of :meth:`results`: by listed name, or the current one."""
+        self._ensureCurrent(name)
         return self._gui(lambda: _describe(*self._find(name), True))
 
     def select(self, name):
@@ -229,10 +230,12 @@ class ImProcess:
 
     def data(self, name=None):
         """The pixels of a result as a numpy array (materialised)."""
+        self._ensureCurrent(name)
         return self._gui(lambda: np.array(self._find(name)[1].data))
 
     def table(self, name=None, columns=None):
         """A localization (or table) result as ``{column: numpy array}``."""
+        self._ensureCurrent(name)
         def read():
             result = self._find(name)[1]
             return _table(result, columns)
@@ -242,6 +245,7 @@ class ImProcess:
         """A public attribute of a result object as a numpy array: what a
         result type carries beside its pixels (``'drift_xy'`` of a
         drift-corrected stack, in pixels as ``(dy, dx)`` per frame)."""
+        self._ensureCurrent(name)
         return self._gui(lambda: np.array(getattr(self._find(name)[1], attribute)))
 
     def remove(self, name):
@@ -384,7 +388,34 @@ class ImProcess:
         self._rig.settle(0.3)
         return [entry for entry in self.results() if entry['id'] not in before]
 
+    # -- live reconstruction (the Directory watcher panel) -------------------
+
+    def watch(self, folder):
+        """Directory watcher dock: choose ``folder`` as the watched root and tick
+        *Start monitoring*. A recording written into ``folder`` is then followed
+        by the active reconstructor while it is still being written."""
+        folder = str(folder)
+        if not os.path.isdir(folder):
+            raise FileNotFoundError(folder)
+        self._gui(lambda: self._private.watchFolder(folder))
+
+    def stopWatching(self):
+        """Untick *Start monitoring*; what was reconstructed stays in the list."""
+        self._gui(lambda: self._private.stopWatching())
+
+    def isWatching(self):
+        """Whether *Start monitoring* is ticked."""
+        return self._gui(lambda: self._private.isWatching())
+
     # -- internals ----------------------------------------------------------
+
+    def _ensureCurrent(self, name):
+        """A result that is current shows up a moment after the load or the run
+        that makes it (the list is filled by a queued signal): on a loaded
+        machine that moment is longer than the wait for "idle". Waits for it."""
+        if name is None:
+            self._rig.waitUntil(lambda: self._private.resultList().getActiveResult() is not None,
+                                timeout=15.0, what='a current result in the results list')
 
     def _gui(self, function):
         return self._rig.onGui(function)
@@ -644,6 +675,21 @@ class _Private:
         if index < 0:
             raise ValueError(f'no such in-memory policy {policy!r}')
         combo.setCurrentIndex(index)
+
+    # 11c. The Directory watcher dock: ``view.directoryWatcherFrame`` (public
+    #      name) has the folder as plain ``path`` + ``folderEdit`` and the
+    #      ``liveCheck`` box; the folder dialog is the only public way to set it.
+    def watchFolder(self, folder):
+        frame = self._view.directoryWatcherFrame
+        frame.path = folder
+        frame.folderEdit.setText(folder)
+        frame.liveCheck.setChecked(True)
+
+    def stopWatching(self):
+        self._view.directoryWatcherFrame.liveCheck.setChecked(False)
+
+    def isWatching(self):
+        return bool(self._view.directoryWatcherFrame.liveCheck.isChecked())
 
     # 12. Workflows: ``workflowController`` is public, "is a run going" is
     #     ``_thread``.
