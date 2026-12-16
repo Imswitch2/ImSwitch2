@@ -293,6 +293,17 @@ def test_a_failed_file_of_a_batch_is_named_in_the_failure(registry, tmp_path):
     assert outcomes[0] == "ok"
     assert outcomes[1].startswith("broken.h5: ")
 
+    # The results of the runs of a batch over files differ in name by their input.
+    produced = []
+    controller = _controller([], produced)
+    ok = _RunWorker(wf, registry, tmp_path / "out", bindings_list=bindings_for_inputs(
+        wf, [good, _h5(tmp_path / "other.h5")]))
+    ok.sigFinished.connect(controller._onFinished)
+    ok.run()
+    names = [name for result, name in produced if result != "status"]
+    assert len(names) == 2 and len(set(names)) == 2
+    assert names[0].endswith("(good.h5)") and names[1].endswith("(other.h5)")
+
     # A single run keeps the plain message: the user chose that one file.
     single = _RunWorker(wf, registry, tmp_path / "out", bindings_list=bindings_for_inputs(wf, [bad]))
     messages = []

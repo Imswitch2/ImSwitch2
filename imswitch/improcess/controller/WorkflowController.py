@@ -113,13 +113,17 @@ class _RunWorker(QtCore.QObject):
 
     def _failure(self, exc, bindings) -> str:
         """The failure message; in a batch it names the input that failed."""
-        message = str(exc)
+        label = self._inputLabel(bindings)
+        return f"{label}: {exc}" if label else str(exc)
+
+    def _inputLabel(self, bindings) -> str:
+        """The file(s) a run of a batch was bound to ('' for a single run or
+        for results handed in from the list, which have names of their own)."""
         if len(self._bindings_list) < 2 or not bindings:
-            return message
+            return ""
         names = [os.path.basename(str(getattr(spec, "path", "") or "").replace("\\", "/"))
                  for spec in bindings.values()]
-        names = [name for name in names if name]
-        return f"{', '.join(names)}: {message}" if names else message
+        return ", ".join(name for name in names if name)
 
     def _runAll(self) -> None:
         from imswitch.improcess.workflows.runner import RunError, run
@@ -148,6 +152,7 @@ class _RunWorker(QtCore.QObject):
                 self.sigFailed.emit(self._failure(exc, bindings), None)
                 continue
             finished += 1
+            report.input_label = self._inputLabel(bindings)
             self.sigFinished.emit(report)
         self.sigDone.emit(finished, failed)
 
@@ -1075,7 +1080,11 @@ class WorkflowController(QtCore.QObject):
             if key in bound:
                 continue          # handed in from the list; it is already there
             if isinstance(result, ProcessingResult):
-                self._commChannel.sigResultProduced.emit(result, f"{report.workflow}:{key}")
+                # In a batch over files every run makes "wf:step.out"; the input
+                # tells the results of the runs apart in the list.
+                label = getattr(report, "input_label", "")
+                name = f"{report.workflow}:{key}" + (f" ({label})" if label else "")
+                self._commChannel.sigResultProduced.emit(result, name)
                 count += 1
         return count
 
