@@ -307,7 +307,8 @@
   "imcontrol_setups/mock/widefield/example_mock.json": [
    "0fa55175ee5ef8fc3ae931fd7ff0324d9d79f3327aacf392207e85dcd147be7a",
    "53b4ceeab87d396cf4d0ad17caf422e150ef0c018a5607d5be6ad87b12ffd194",
-   "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a"
+   "5771cf8e7e604d0cb7147199a8a1757634888bff6fb0ce86cbdce53c0277650a",
+   "d45e263d7cd257a46ad2bfc90f4e7b1fd522ee72dc28061c3683a7c3bad75c5c"
   ],
   "imcontrol_setups/mock/widefield/widefield_mock_setup.json": [
    "316dd71c1836d9caceb6638cbe51ce0ace02d9eb444da86023669fc0d5a283b2"
