@@ -331,13 +331,14 @@ class ProcessingResult(ABC):
 
         One :class:`~.save_protocol.SaveChoice` (label, canonical format,
         suffix) per entry. The default is :attr:`supported_formats` in the
-        order declared, under the usual labels. Override to reorder, to
+        order declared, under the usual labels (Zarr as a plain ``.zarr`` when
+        the result is not an image). Override to reorder, to
         relabel, or to say which of two layouts sharing a suffix is which;
         every entry's format must be one of :attr:`supported_formats`.
         """
-        from imswitch.improcess.model.save_protocol import IMAGE_FORMATS, choices_for_formats
+        from imswitch.improcess.model.save_protocol import choices_for_result
 
-        return choices_for_formats(self.supported_formats or IMAGE_FORMATS)
+        return choices_for_result(self)
 
     def serialization_view(self) -> SerializationView:
         """The array, axes, scales and channel names a writer should write.
