@@ -1596,7 +1596,9 @@ class HDF5Storer(Storer):
         """Embed the shared OME model as OME-XML (``ome_xml`` group attr) for
         logical metadata parity with OME-TIFF/OME-NGFF. HDF5 has no OME container
         standard, so this is a best-effort payload alongside Fiji ``element_size_um``;
-        no reader auto-detects it.
+        no reader auto-detects it. The document describes this HDF5 dataset,
+        not a TIFF: ``MetadataOnly`` in place of ``TiffData`` blocks, ImSwitch
+        as its creator, and the same typed fields an OME-TIFF gets.
 
         Also records the axis order as an explicit ``axes`` attr on the ``data``
         dataset (mirroring the Zarr storer and ImageJ/TIFF ``axes`` metadata).
@@ -1607,7 +1609,9 @@ class HDF5Storer(Storer):
         if meta is None:
             return
         try:
-            group.attrs['ome_xml'] = _ome.build_ome_xml(meta.padded_to(len(shape)), shape)
+            group.attrs['ome_xml'] = _ome_model.build_ome_xml(
+                meta.padded_to(len(shape)), shape,
+                container=_ome_model.CONTAINER_HDF5)
         except Exception as e:
             logger.debug(f'Could not embed OME-XML for {detectorName}: {e}')
         try:

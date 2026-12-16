@@ -91,3 +91,56 @@ def test_streaming_linestep_tcyx_keeps_ome_xml(detman, tmp_path):
         # One name per line-step plane; the image carries the detector name too.
         assert len(re.findall(r'<Channel [^>]*Name="Cam"', xml)) == 2
         assert '<Image ID="Image:0" Name="Cam">' in xml
+
+
+def test_the_embedded_ome_xml_describes_an_hdf5_dataset_not_a_tiff(detman, tmp_path):
+    """The XML used to be the one built for an OME-TIFF: a ``TiffData`` block
+    for planes that are in no TIFF, and tifffile named as its creator."""
+    import json
+
+    attrs = {
+        'acquisition:start_time': '2026-12-16T10:11:12+00:00',
+        'Detector:Cam:Model': 'Mock camera',
+        'setup:inventory': {'lasers': {'488': {'wavelength': 488}}},
+        'Participants:schema': 'imswitch.recording-participants/1',
+        'Participants:json': json.dumps({
+            'schema': 'imswitch.recording-participants/1', 'detector': 'Cam',
+            'lasers': [{'name': '488', 'enabled': True}]}),
+    }
+    path = str(tmp_path / 'typed.hdf5')
+    storer = HDF5Storer(str(tmp_path / 'typed'), detman)
+    storer.omeMeta = {'Cam': build_ome_image_meta(
+        'Cam', MODE_TIMELAPSE, 2, pixel_size_yx_um=(0.2, 0.1),
+        t_interval_s=0.05, dtype=np.uint16)}
+    storer.openStream({'Cam': path}, ['Cam'], {'Cam': (4, 5)}, {'Cam': attrs},
+                      singleMultiDetectorFile=False, singleLapseFile=False,
+                      saveMode=SaveMode.Disk)
+    storer.writeFrames('Cam', np.zeros((3, 4, 5), np.uint16))
+    storer.finalizeStream({'Cam': 3}, {'Cam': path}, None, SaveMode.Disk)
+
+    with h5py.File(path, 'r') as h:
+        xml = h['Cam'].attrs['ome_xml']
+    assert 'TiffData' not in xml and 'tifffile' not in xml
+    assert '<MetadataOnly' in xml
+    assert re.search(r'<OME [^>]*Creator="ImSwitch2', xml)
+    assert 'SizeT="3"' in xml and 'TimeIncrement="0.05"' in xml
+    # The same typed fields an OME-TIFF of this recording carries.
+    assert '<AcquisitionDate>2026-12-16T10:11:12+00:00</AcquisitionDate>' in xml
+    assert '<Image ID="Image:0" Name="Cam">' in xml
+    assert '<Laser ID="LightSource:0:0" Wavelength="488.0"' in xml
+    assert '<Detector ID="Detector:0:0" Model="Mock camera"' in xml
+
+    ome_types = pytest.importorskip(
+        'ome_types', reason='ome-types is needed to validate OME-XML')
+    ome_types.validate_xml(xml)
+
+
+def test_a_snapshot_embeds_hdf5_flavoured_ome_xml_too(detman, tmp_path):
+    storer = HDF5Storer(str(tmp_path / 'snap'), detman)
+    storer.omeMeta = {'Cam': build_ome_image_meta(
+        'Cam', MODE_SNAP, 1, pixel_size_yx_um=(0.2, 0.1), dtype=np.uint16)}
+    storer.snap({'Cam': np.zeros((4, 5), np.uint16)})
+    with h5py.File(str(tmp_path / 'snap_Cam.h5'), 'r') as h:
+        xml = h['Cam'].attrs['ome_xml']
+    assert 'TiffData' not in xml and '<MetadataOnly' in xml
+    assert '<AcquisitionDate>' in xml
