@@ -150,6 +150,9 @@ def scan_axes_missing_limits(positioners) -> list:
     ]
 
 
+MAX_PHASE_DELAY_US = 1e6  # one second
+
+
 class GalvoScanDesigner(ScanDesigner):
     """ Scan designer for scan systems with galvanometric mirrors.
 
@@ -233,6 +236,15 @@ class GalvoScanDesigner(ScanDesigner):
         # TODO: Update these limits, arbitrarly 
         scan_steps = np.prod(n_steps_dx)
         min_scan_time = scan_steps * scanParameters['sequence_time'] * 2
+        # The phase delay shifts the digital lines against the beam by whole
+        # samples. It is the galvo lag (tens to hundreds of µs); a stray zero
+        # made 1e8-sample arrays and ran the process out of memory.
+        lag_us = float(scanParameters.get('phase_delay') or 0.0)
+        if lag_us > MAX_PHASE_DELAY_US:
+            return (
+                f'Phase delay {lag_us:g} µs is above the {MAX_PHASE_DELAY_US:g} µs '
+                'limit; it is the galvo lag, usually tens to hundreds of µs.'
+            )
         limit = getattr(setupInfo.scan, 'maxScanTimeMin', None)
         if limit and min_scan_time > 60 * limit:
             return (

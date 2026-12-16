@@ -120,6 +120,17 @@ def test_a_scan_of_single_pixel_axes_is_refused_with_a_reason_not_an_index_error
     assert designer.signalLengthRefusal(two_pixels, setup) == ""
 
 
+def test_a_phase_delay_longer_than_the_scan_is_refused():
+    """A phase delay of 1e9 µs (a stray zero in the field) delayed the digital
+    lines by 1e8 samples and the process ran out of memory."""
+    designer = GalvoScanDesigner()
+    setup = _setup_sted_like()
+    params = _params(["GalvoX", "GalvoY", "PiezoZ"], [10.0, 10.0, 1.0], [0.5, 0.5, 1.0])
+    assert designer.signalLengthRefusal(dict(params, phase_delay=100.0), setup) == ""
+    refusal = designer.signalLengthRefusal(dict(params, phase_delay=1e9), setup)
+    assert "Phase delay" in refusal and "limit" in refusal
+
+
 # --- Phase B: per-device smoothScan -> stepped fast axis -------------------
 
 
