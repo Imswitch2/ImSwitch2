@@ -97,6 +97,14 @@ class MeasurementResult(ProcessingResult):
     def plot_payloads(self) -> list[PlotPayload]:
         return list(self._plots)
 
+    def title_untitled_plots(self) -> None:
+        """Give every graph without a title this result's name."""
+        from dataclasses import replace
+
+        self._plots = [
+            plot if plot.title else replace(plot, title=str(self.name)) for plot in self._plots
+        ]
+
     def table_columns(self) -> list[str]:
         return list(self._columns)
 

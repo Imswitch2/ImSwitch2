@@ -24,6 +24,8 @@ from imswitch.improcess.model.array_result import ArrayProcessingResult
 from imswitch.improcess.model.contrast import finite_range
 from imswitch.improcess.model.curve_result import CurveResult
 from imswitch.improcess.model.labels_result import LabelsResult
+from imswitch.improcess.model.measurement_result import MeasurementResult
+from imswitch.improcess.model.plotting import PlotPayload, PlotSeries
 from imswitch.improcess.model.points_result import PointsResult
 from imswitch.improcess.model.result import RESULT_KINDS, ProcessingResult
 from imswitch.improcess.model.result_source import result_attrs
@@ -38,8 +40,9 @@ DEFAULT_PORTS = "out"
 DEFAULT_CODE = '''\
 # Names you can use: np, data (the first input as an array), inputs, axes,
 # scales, unit, attrs, axis("Z"), results, make_result(...), make_labels(...),
-# make_points(...), make_value(...), make_event(...), state (a dict kept
-# between runs of this step). print() output is shown below the editor.
+# make_points(...), make_value(...), make_event(...), make_measurement(...),
+# state (a dict kept between runs of this step). print() output is shown
+# below the editor.
 # Set `outputs` to {port: array} with one entry for each name in "Output ports".
 outputs = {"out": data}
 '''
@@ -257,6 +260,44 @@ def make_event(fired, *, name=None, **payload) -> EventResult:
     return EventResult(_UNNAMED if name is None else str(name), fired, payload=payload or None)
 
 
+def make_measurement(curves=None, table=None, *, x_label="", y_label="", title=None,
+                     name=None, **arrays) -> MeasurementResult:
+    """Curves, a table and named arrays as one result that is not an image.
+
+    ``curves`` maps a name to its values, or to ``(x, y)``:
+    ``make_measurement({"raw": (t, counts), "fit": (t, model)}, x_label="t (s)")``
+    draws both in one graph. ``table`` is one row (a dict) or several (a list
+    of dicts), shown in the Results dock: the numbers the curves were made
+    for. Each extra keyword is an array kept beside them
+    (``residuals=counts - model``). The result saves as HDF5, Zarr or CSV.
+    """
+    series = []
+    for label, values in dict(curves or {}).items():
+        if isinstance(values, tuple) and len(values) == 2:
+            x, y = np.asarray(values[0], dtype=np.float64), np.asarray(values[1])
+        else:
+            x, y = None, np.asarray(values)
+        if y.ndim != 1 or (x is not None and x.shape != y.shape):
+            raise ScriptError(
+                f"curve {label!r} must be one-dimensional values, or (x, y) of the same "
+                f"length; got shape {y.shape}" + (f" against x {x.shape}" if x is not None else "")
+            )
+        if y.dtype.kind not in _NUMERIC_KINDS:
+            raise ScriptError(f"curve {label!r} must be numbers, got dtype {y.dtype}")
+        series.append(PlotSeries(str(label), np.array(y, dtype=np.float64), x))
+    if isinstance(table, dict):
+        table = [table]
+    records = [dict(row) for row in (table or [])]
+    if not series and not records and not arrays:
+        raise ScriptError("make_measurement needs curves, a table or an array")
+    label = _UNNAMED if name is None else str(name)
+    plots = [PlotPayload(str(title or ""), str(x_label), str(y_label), series)] if series else []
+    try:
+        return MeasurementResult(label, plots=plots, records=records, arrays=arrays or None)
+    except ValueError as exc:
+        raise ScriptError(str(exc)) from exc
+
+
 def _in_memory_or_lazy(data):
     """``data`` as it is when it is an array already or a lazy view, else an array."""
     if isinstance(data, np.ndarray) or (hasattr(data, "shape") and hasattr(data, "__getitem__")):
@@ -356,6 +397,7 @@ def build_namespace(inputs, *, materialise: bool = True, state: dict | None = No
         "make_points": make_points,
         "make_value": make_value,
         "make_event": make_event,
+        "make_measurement": make_measurement,
         "state": {} if state is None else state,
         "outputs": None,
         "out": None,
@@ -516,12 +558,17 @@ def result_from_value(
     metadata = dict(metadata or {})
     given_name = None if name is None else str(name)
     if isinstance(value, ProcessingResult):
-        if value.kind not in _PASSED_THROUGH_KINDS or value is reference:
+        ready_made = value.kind in _PASSED_THROUGH_KINDS or isinstance(value, MeasurementResult)
+        if not ready_made or value is reference:
             raise ScriptError(
                 f"{what} is a {value.kind!r} result, not an array: output its array "
-                f"(results[0].data), or a result made with make_points / make_value / make_event"
+                f"(results[0].data), or a result made with make_points / make_value / "
+                f"make_event / make_measurement"
             )
         value.name = given_name or value.name or default_name or "python result"
+        if isinstance(value, MeasurementResult):
+            # The graph of an unnamed measurement is titled after the result.
+            value.title_untitled_plots()
         value.metadata.update(metadata)
         return value
     if isinstance(value, bool):
@@ -651,6 +698,7 @@ __all__ = [
     "build_namespace",
     "make_event",
     "make_labels",
+    "make_measurement",
     "make_points",
     "make_result",
     "make_value",

@@ -397,3 +397,47 @@ def test_a_session_saves_a_result_that_is_not_an_image(tmp_path, session_format,
 
     assert receipt.primary.name == "cells" + expected
     assert type(load_saved_result(receipt.primary)) is PointsResult
+
+
+# --------------------------------------------------------------------------
+# a measurement from a Python step
+# --------------------------------------------------------------------------
+
+def test_a_python_step_outputs_curves_and_numbers_that_save_and_reopen(tmp_path):
+    from imswitch.improcess.model.array_result import ArrayProcessingResult
+    from imswitch.improcess.processors.python_step.context import run_script
+
+    stack = ArrayProcessingResult("stack", np.arange(24.0).reshape(6, 2, 2), ["T", "Y", "X"])
+    code = (
+        "t = np.arange(data.shape[0]) * 0.5\n"
+        "mean = data.mean(axis=(1, 2))\n"
+        "out = make_measurement({'mean': (t, mean), 'max': data.max(axis=(1, 2))},\n"
+        "                       table={'slope': float(np.polyfit(t, mean, 1)[0])},\n"
+        "                       x_label='t (s)', residuals=mean - mean.mean())\n"
+    )
+
+    results, _printed = run_script(code, [stack], ("out",))
+    result = results[0]
+
+    assert type(result) is MeasurementResult and result.kind == "curve"
+    plot = result.plot_payloads()[0]
+    assert plot.title == result.name and plot.x_label == "t (s)"
+    assert [series.name for series in plot.series] == ["mean", "max"]
+    assert plot.series[1].x is None
+    assert result.table_records() == [{"slope": pytest.approx(8.0)}]
+
+    result.save(tmp_path / "m.zarr", "zarr")
+    back = load_saved_result(tmp_path / "m.zarr")
+    np.testing.assert_allclose(back.plot_payloads()[0].series[0].y, plot.series[0].y)
+    np.testing.assert_allclose(back.arrays["residuals"], result.arrays["residuals"])
+
+
+def test_a_measurement_that_is_not_curves_says_what_is_wrong():
+    from imswitch.improcess.model.array_result import ArrayProcessingResult
+    from imswitch.improcess.processors.python_step.context import ScriptError, run_script
+
+    stack = ArrayProcessingResult("stack", np.zeros((3, 2, 2)), ["T", "Y", "X"])
+    with pytest.raises(ScriptError, match="curve 'img' must be one-dimensional"):
+        run_script("out = make_measurement({'img': data})\n", [stack], ("out",))
+    with pytest.raises(ScriptError, match="needs curves, a table or an array"):
+        run_script("out = make_measurement()\n", [stack], ("out",))

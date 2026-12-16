@@ -156,6 +156,17 @@ and implements `plan_save` (every file, companions included) and
 `write_files` (write into the staging paths given, embedding the document
 where the container allows, or via a `.provenance.json` companion for CSV).
 
+A type that is not an image writes HDF5 and Zarr through
+`model/container_io.py`: it describes its layout once against a `Container`
+(named arrays, groups, attributes) and gets the same tree in both formats,
+with `write_table` / `write_plots` for the shared table and graph layouts and
+`write_marker` so `model/saved_result.py` can reopen the file as that type
+(add the reader to `_container_loaders`). `model/measurement_result.py` holds
+`write_measurement` (any result's `plot_payloads()` and `table_records()`)
+and `MeasurementResult`, the generic graphs + table + arrays result.
+`_test/test_non_image_result_saving.py` fails for a non-image result type
+that lacks HDF5 or Zarr.
+
 ### 1.4 `StreamingReconstructor` / `StreamingSession` (optional)
 
 A reconstructor can additionally support **live mode**: incremental
