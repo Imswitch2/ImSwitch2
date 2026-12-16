@@ -195,3 +195,209 @@ def test_window_stop_ends_the_measurement_early(qtbot, monkeypatch, tmp_path):
     qtbot.waitUntil(lambda: widget.polStartButton.isEnabled(), timeout=60000)
     assert widget.progress.value() < 324
     assert 'stopped early' in widget.statusLabel.text() or 'failed' in widget.statusLabel.text()
+
+
+# ------------------------------------------- the Laser power tab, end to end
+def test_window_measures_a_laser_power_calibration_and_stores_it(qtbot, monkeypatch, tmp_path):
+    """A real NI-DAQ laser manager on a fake DAQ (the one hardware class a
+    test may drive: mock lasers are refused by design) and a power meter that
+    sees the light it emits, through the window."""
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol._test.unit.test_device_lifecycle import _master
+    from imswitch.imcontrol._test.unit.test_instrument_managers import _instrumentsController
+    from imswitch.imcontrol._test.unit.test_laser_power_lut import FakeDaq, nidaq_laser
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.controller.controllers.CalibrationsController import (
+        CalibrationsController)
+    from imswitch.imcontrol.model.calibrations import CalibrationStore
+    from imswitch.imcontrol.model.managers.InstrumentsManager import InstrumentsManager
+    from imswitch.imcontrol.model.managers.instruments.MockPowerMeterManager import (
+        MockPowerMeterManager)
+    from imswitch.imcontrol.model.measurement.mocks import MockPowerMeterDriver
+    from imswitch.imcontrol.model.SetupInfo import InstrumentInfo
+    from imswitch.imcontrol.view.widgets.CalibrationRunWidget import CalibrationRunWidget
+
+    daq = FakeDaq()
+    laser = nidaq_laser(daq, name='775')
+    light = SimpleNamespace(emitted_w=lambda: (
+        0.01 * math.sin(0.5 * math.pi * daq.voltage / 5.0) ** 2 + 2e-5) if daq.digital else 0.0)
+
+    class LightMeter(MockPowerMeterManager):          # test only: sees the laser
+        def _createDriver(self):
+            return MockPowerMeterDriver([light], noise_w=1e-7)
+
+    master = _master()
+    master.lasersManager = {'775': laser}
+    master.instrumentsManager = InstrumentsManager(
+        {'pm1': InstrumentInfo(managerName='MockPowerMeterManager', transient=False,
+                               connectOnStartup=True)})
+    meter = LightMeter(InstrumentInfo(managerName='MockPowerMeterManager', transient=False,
+                                      connectOnStartup=True), 'pm1')
+    master.instrumentsManager._subManagers['pm1'] = meter
+    if not meter.connected:
+        meter.session.connect()
+    api = _instrumentsController(master)
+    api.__dict__['_commChannel'] = SimpleNamespace(sharedAttrs={
+        ('Laser', '775', 'Value'): 1.0, ('Laser', '775', 'Enabled'): False})
+    store_root = tmp_path / 'store'
+    calibrations = CalibrationsController(
+        None, SimpleNamespace(sharedAttrs={}), master, widget=None, factory=None,
+        moduleCommChannel=None, store=CalibrationStore(store_root),
+        setupFilePath=lambda: tmp_path / 'setup.json')
+    widget = CalibrationRunWidget(None)
+    qtbot.addWidget(widget)
+    asked = []
+    controller = CalibrationRunController(
+        None, SimpleNamespace(sharedAttrs={}), master, widget=widget, factory=None,
+        moduleCommChannel=None, instrumentsController=api, calibrationsController=calibrations,
+        confirmDark=lambda: asked.append(not daq.digital) or asked[-1])
+    assert widget.laserCombo.currentText() == '775' and widget.meterCombo.currentText() == 'pm1'
+    assert (widget.driveMinSpin.value(), widget.driveMaxSpin.value()) == (0.0, 5.0)
+    widget.drivePointsSpin.setValue(11)
+    widget.laserSamplesSpin.setValue(3)
+    widget.laserStartButton.click()
+    qtbot.waitUntil(lambda: widget.laserStartButton.isEnabled(), timeout=60000)
+    assert widget.statusLabel.text().startswith('Saved the power calibration'), \
+        widget.statusLabel.text()
+    assert asked == [True]                          # emission was off when asked
+    assert (daq.voltage, daq.digital) == (1.0, False)       # the laser is as it was
+    stored = CalibrationStore(store_root).list()
+    assert len(stored) == 1
+    assert stored[0].record.device.name == '775'
+
+
+def test_calibrations_window_lists_and_describes_polarisation_files(qtbot, demo_calibration,
+                                                                    tmp_path):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol._test.unit.test_device_lifecycle import _master
+    from imswitch.imcontrol.controller.controllers.CalibrationsController import (
+        CalibrationsController)
+    from imswitch.imcontrol.model.calibrations import CalibrationStore
+    from imswitch.imcontrol.view.widgets.CalibrationsWidget import CalibrationsWidget
+
+    PolarisationCalibrationStore(tmp_path).add(demo_calibration)
+    widget = CalibrationsWidget(None)
+    qtbot.addWidget(widget)
+    controller = CalibrationsController(
+        None, SimpleNamespace(sharedAttrs={}), _master(), widget=widget, factory=None,
+        moduleCommChannel=None, store=CalibrationStore(tmp_path),
+        setupFilePath=lambda: tmp_path / 'setup.json')
+    controller.refresh()
+    assert [e['id'] for e in controller.model()['polarisation']] == [demo_calibration.id]
+    group = next(widget.tree.topLevelItem(i) for i in range(widget.tree.topLevelItemCount())
+                 if widget.tree.topLevelItem(i).text(0).startswith('Polarisation'))
+    widget.tree.setCurrentItem(group.child(0))
+    text = widget.detailsText.toPlainText()
+    assert 'Polarisation calibration' in text and 'Model: retardance' in text
+    assert not widget.activateButton.isEnabled()
+
+
+# ------------------------------------------------------ positioner scale
+def _scale_rig(true_um_per_v=10.0, configured=8.0):
+    """A real NI-DAQ positioner manager (fake DAQ) configured with the wrong
+    µm per volt, and a camera that sees the stage move by the true amount."""
+    from types import SimpleNamespace
+
+    from scipy import ndimage
+
+    from imswitch.imcontrol._test.unit.test_laser_power_lut import FakeDaq
+    from imswitch.imcontrol.model.managers.positioners.NidaqPositionerManager import (
+        NidaqPositionerManager)
+
+    daq = FakeDaq()
+    from imswitch.imcontrol.model.SetupInfo import PositionerInfo
+    info = PositionerInfo(managerName='NidaqPositionerManager', managerProperties={
+        'conversionFactor': configured, 'minVolt': 0.0, 'maxVolt': 10.0},
+        axes=['X'], forPositioning=True)
+    manager = NidaqPositionerManager(info, 'stageX', nidaqManager=daq)
+    manager.setPosition(40.0, 'X')                       # 5 V
+    rng = np.random.default_rng(3)
+    scene = ndimage.gaussian_filter(rng.random((200, 200)), 3)
+    pixel = 0.1
+
+    class Camera:
+        pixelSizeUm = [1.0, pixel, pixel]
+        frames = 0
+
+        def getLatestFrame(self):
+            Camera.frames += 1
+            x_um = daq.voltage * true_um_per_v            # where the stage really is
+            moved = ndimage.shift(scene, (0, -(x_um - 50.0) / pixel), order=3, mode='nearest')
+            return moved + 1e-3 * rng.random(moved.shape)
+    master = SimpleNamespace(positionersManager={'stageX': manager},
+                             detectorsManager={'cam': Camera()})
+    return master, manager, daq
+
+
+def test_positioner_scale_corrects_a_wrong_conversion(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    import json
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    setup = tmp_path / 'setup.json'
+    setup.write_text(json.dumps({'positioners': {'stageX': {
+        'managerProperties': {'conversionFactor': 8.0, 'minVolt': 0, 'maxVolt': 10}}}}))
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path / 'cal'))
+    controller = CalibrationRunController.__new__(CalibrationRunController)
+    controller.__dict__.update(_master=master, _lastScale=None,
+                               _CalibrationRunController__logger=SimpleNamespace(
+                                   warning=lambda *a: None))
+    monkeypatch.setattr(controller, '_setupFilePath', lambda: setup, raising=False)
+    info = controller.measurePositionerScale('stageX', 'cam', step_um=2.0, settle_s=0.0,
+                                             apply=True, save_to_setup=True)
+    # the stage moved 10 µm/V but was told 8: the image moves 1.25 x the command
+    assert info['factor'] == pytest.approx(1.25, rel=0.02)
+    assert info['new_conversion'] == pytest.approx(10.0, rel=0.02)
+    assert abs(info['direction_deg']) < 2.0 or abs(abs(info['direction_deg']) - 180) < 2.0
+    assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)
+    assert daq.voltage == pytest.approx(5.0)               # the stage is back where it was
+    assert json.loads(setup.read_text())['positioners']['stageX'][
+        'managerProperties']['conversionFactor'] == pytest.approx(10.0, rel=0.02)
+    assert info['applied'] and info['saved']
+
+
+def test_positioner_scale_refuses_a_scanned_detector_and_a_blank_image():
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.model.calibrations.positioner_scale import (
+        PositionerScaleError, measure_shift)
+    from imswitch.imcontrol.model.managers.detectors.DetectorManager import DetectorManager
+
+    class Scanned(DetectorManager):
+        pixelSizeUm = property(lambda self: [1.0, 0.5, 0.5])
+    Scanned.__abstractmethods__ = frozenset()
+    assert CalibrationRunController._scanDriven(Scanned.__new__(Scanned))
+    with pytest.raises(PositionerScaleError, match='uniform'):
+        measure_shift(np.zeros((32, 32)), np.zeros((32, 32)))
+
+
+def test_window_measures_and_applies_a_positioner_scale(qtbot, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from imswitch.imcontrol.controller.controllers.CalibrationRunController import (
+        CalibrationRunController)
+    from imswitch.imcontrol.view.widgets.CalibrationRunWidget import CalibrationRunWidget
+
+    master, manager, daq = _scale_rig(true_um_per_v=10.0, configured=8.0)
+    monkeypatch.setattr('imswitch.imcommon.model.dirtools.getCalibrationsDir',
+                        lambda: str(tmp_path))
+    widget = CalibrationRunWidget(None)
+    qtbot.addWidget(widget)
+    controller = CalibrationRunController(
+        None, SimpleNamespace(sharedAttrs={}), master, widget=widget, factory=None,
+        moduleCommChannel=None, instrumentsController=SimpleNamespace(
+            getPolarisationCalibrations=lambda: [], _instruments=lambda: {}))
+    assert widget.scalePositionerCombo.currentText() == 'stageX'
+    widget.scaleStepSpin.setValue(2.0)
+    widget.scaleStartButton.click()
+    qtbot.waitUntil(lambda: widget.scaleApplyButton.isEnabled(), timeout=60000)
+    assert 'moves 1.2' in widget.scaleResultLabel.text(), widget.scaleResultLabel.text()
+    widget.scaleApplyButton.click()
+    assert manager.conversionFactor == pytest.approx(10.0, rel=0.02)

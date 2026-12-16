@@ -12,9 +12,19 @@ from __future__ import annotations
 import threading
 from typing import Callable, List, Optional
 
+import time
+
 import numpy as np
 
-from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcontrol.model.calibrations.positioner_scale import (
+    PositionerScaleError,
+    PositionerScaleResult,
+    fit_scale,
+    measure_shift,
+    save_result,
+    write_conversion_to_setup,
+)
 
 from ..basecontrollers import ImConWidgetController
 
@@ -30,7 +40,10 @@ class CalibrationRunController(ImConWidgetController):
         self._confirmDark = confirmDark
         self._runner = None
         self._busy = False
+        self._lastScale: Optional[PositionerScaleResult] = None
         if self._widget is not None:
+            self._widget.sigScaleStart.connect(self.startPositionerScale)
+            self._widget.sigScaleApply.connect(self.applyPositionerScale)
             self._widget.sigRefreshRequested.connect(self.refresh)
             self._widget.sigPolarisationStart.connect(self.startPolarisation)
             self._widget.sigStopRequested.connect(self.stop)
@@ -61,7 +74,9 @@ class CalibrationRunController(ImConWidgetController):
             rotators=self._names('rotatorsManager'),
             polarimeters=self._instrumentNames('polarisation.azimuth'),
             meters=self._instrumentNames('optical.power'),
-            lasers=self._names('lasersManager'))
+            lasers=self._names('lasersManager'),
+            positioners=self._names('positionersManager'),
+            detectors=self._names('detectorsManager'))
         calibrations = sorted(self._instruments.getPolarisationCalibrations(),
                               key=lambda c: c['created'], reverse=True)
         self._widget.setCalibrations([(f"{c['description']} ({c['created'][:10]})", c['id'])
@@ -203,3 +218,142 @@ class CalibrationRunController(ImConWidgetController):
             return (f"Saved the power calibration of {params['laser']} "
                     f"({'stored; activate it in Hardware → Calibrations…' if ids else str(report.lut_file)})")
         return self._start('Measuring laser power', work, canStop=False)
+
+    # ------------------------------------------------- positioner scale
+    def _setupFilePath(self):
+        from imswitch.imcontrol.model import configfiletools
+        options, _ = configfiletools.loadOptions()
+        return configfiletools.getSetupFilePath(options.setupFileName)
+
+    def _frame(self, detector, frames: int) -> np.ndarray:
+        stack = []
+        for _ in range(frames):
+            stack.append(np.asarray(detector.getLatestFrame(), dtype=float))
+            time.sleep(0.05)
+        return np.mean(stack, axis=0)
+
+    @staticmethod
+    def _scanDriven(detector) -> bool:
+        """True for a detector whose pixel size comes from a scan."""
+        from imswitch.imcontrol.model.managers.detectors.DetectorManager import DetectorManager
+        return (isinstance(detector, DetectorManager)
+                and type(detector).pixelSizeUm is not DetectorManager.pixelSizeUm)
+
+    @APIExport()
+    def measurePositionerScale(self, positioner: str, detector: str, axis: Optional[str] = None,
+                               step_um: Optional[float] = None, settle_s: float = 0.4,
+                               frames: int = 3, apply: bool = False,
+                               save_to_setup: bool = False) -> dict:
+        """ Measure how far a positioner really moves per commanded distance,
+        with a camera: step it, take an image after each step, measure how far
+        the image moved (phase correlation) and convert with the camera's pixel
+        size. The result's ``new_conversion`` is the positioner's conversion
+        (µm per volt for NI-DAQ positioners) corrected by the measured factor.
+
+        Needs a camera (area detector) with live images of a sample that has
+        structure; refused for a scan-driven detector, whose pixel size comes
+        from the positioner itself. ``step_um`` defaults to 5 % of the field
+        of view; steps ±1× and ±2× that are made (those the positioner's range
+        allows) and the positioner returns to where it was. ``apply`` sets the
+        new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+        writes it into the setup file. Returns the numbers and the file with
+        the measurement. """
+        positioners = dict(self._master.positionersManager)
+        detectors = dict(self._master.detectorsManager)
+        if positioner not in positioners:
+            raise KeyError(f'no positioner {positioner!r} (have: {", ".join(sorted(positioners))})')
+        if detector not in detectors:
+            raise KeyError(f'no detector {detector!r} (have: {", ".join(sorted(detectors))})')
+        manager, cam = positioners[positioner], detectors[detector]
+        if self._scanDriven(cam):
+            raise PositionerScaleError(
+                f'{detector} builds its image by scanning, so its pixel size comes from a '
+                f'positioner scale; measure with a camera')
+        axis = axis or manager.axes[0]
+        if axis not in manager.axes:
+            raise KeyError(f'positioner {positioner!r} has no axis {axis!r}')
+        pixel = float(np.mean(cam.pixelSizeUm[1:3]))
+        shape = np.asarray(cam.getLatestFrame()).shape
+        if len(shape) != 2:
+            raise PositionerScaleError('the detector does not deliver 2D images')
+        step = float(step_um) if step_um else 0.05 * min(shape) * pixel
+        start = float(manager.position[axis])
+        low, high = (manager.positionRange(axis) if hasattr(manager, 'positionRange')
+                     else (-float('inf'), float('inf')))
+        steps = [m * step for m in (-2, -1, 1, 2) if low <= start + m * step <= high]
+        if len(steps) < 2:
+            raise PositionerScaleError(
+                f'the positioner range [{low:g}, {high:g}] leaves no room for steps of '
+                f'{step:g} µm around {start:g}')
+        first, second = self._frame(cam, 1), None
+        time.sleep(0.2)
+        second = self._frame(cam, 1)
+        if np.array_equal(first, second):
+            raise RuntimeError(f'{detector} delivers no new images: start its live view')
+        reference = self._frame(cam, int(frames))
+        shifts, corrs = [], []
+        try:
+            for dist in steps:
+                if manager.setPosition(start + dist, axis) is False:
+                    raise RuntimeError(f'{positioner} refused to move to {start + dist:g}')
+                time.sleep(float(settle_s))
+                dy, dx, corr = measure_shift(reference, self._frame(cam, int(frames)))
+                shifts.append((dy, dx))
+                corrs.append(corr)
+        finally:
+            manager.setPosition(start, axis)
+        fit = fit_scale(steps, shifts, corrs, pixel)
+        old = getattr(manager, 'conversionFactor', None)
+        result = PositionerScaleResult(
+            positioner=positioner, axis=axis, detector=detector, pixel_um=pixel,
+            old_conversion=old, new_conversion=(old * fit.factor if old else None), fit=fit,
+            created=time.strftime('%Y-%m-%dT%H:%M:%S'))
+        self._lastScale = result
+        path = save_result(result, dirtools.getCalibrationsDir())
+        info = {'description': result.describe(), 'factor': fit.factor,
+                'old_conversion': old, 'new_conversion': result.new_conversion,
+                'direction_deg': fit.direction_deg, 'rms_um': fit.rms_um,
+                'linearity': fit.linearity, 'file': str(path), 'applied': False, 'saved': False}
+        if apply or save_to_setup:
+            info.update(self._applyScale(result, apply, save_to_setup))
+        return info
+
+    def _applyScale(self, result, apply: bool, save: bool) -> dict:
+        if result.new_conversion is None:
+            raise RuntimeError(f'{result.positioner} has no conversion factor to correct')
+        done = {}
+        if apply:
+            manager = dict(self._master.positionersManager)[result.positioner]
+            manager.setConversionFactor(result.new_conversion)
+            done['applied'] = True
+        if save:
+            write_conversion_to_setup(self._setupFilePath(), result.positioner,
+                                      result.new_conversion)
+            done['saved'] = True
+        return done
+
+    def startPositionerScale(self, params: dict) -> bool:
+        if not params['positioner'] or not params['detector']:
+            self._widget.setStatus('Choose a positioner and a camera.', error=True)
+            return False
+
+        def work():
+            info = self.measurePositionerScale(
+                params['positioner'], params['detector'], step_um=params['step_um'] or None)
+            self._ui(lambda: self._widget.setScaleResult(info['description'],
+                                                         info['new_conversion'] is not None))
+            return info['description']
+        return self._start('Measuring positioner scale', work, canStop=False)
+
+    def applyPositionerScale(self, save: bool) -> bool:
+        if self._lastScale is None:
+            self._widget.setStatus('Measure first.', error=True)
+            return False
+        try:
+            done = self._applyScale(self._lastScale, True, save)
+        except Exception as exc:  # noqa: BLE001
+            self._widget.setStatus(f'Not applied: {exc}', error=True)
+            return False
+        self._widget.setStatus('Applied for this session' + (' and saved in the setup file'
+                                                             if done.get('saved') else '') + '.')
+        return True

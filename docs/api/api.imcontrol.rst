@@ -1004,6 +1004,25 @@ api.imcontrol
 
       Needs *Instruments* in ``availableWidgets``.
 
+   .. method:: measurePositionerScale(positioner: 'str', detector: 'str', axis: 'Optional[str]' = None, step_um: 'Optional[float]' = None, settle_s: 'float' = 0.4, frames: 'int' = 3, apply: 'bool' = False, save_to_setup: 'bool' = False) -> 'dict'
+
+      Measure how far a positioner really moves per commanded distance,
+      with a camera: step it, take an image after each step, measure how far
+      the image moved (phase correlation) and convert with the camera's pixel
+      size. The result's ``new_conversion`` is the positioner's conversion
+      (µm per volt for NI-DAQ positioners) corrected by the measured factor.
+
+      Needs a camera (area detector) with live images of a sample that has
+      structure; refused for a scan-driven detector, whose pixel size comes
+      from the positioner itself. ``step_um`` defaults to 5 % of the field
+      of view; steps ±1× and ±2× that are made (those the positioner's range
+      allows) and the positioner returns to where it was. ``apply`` sets the
+      new conversion for this session (NI-DAQ positioners), ``save_to_setup``
+      writes it into the setup file. Returns the numbers and the file with
+      the measurement.
+
+      Needs *CalibrationRun* in ``availableWidgets``.
+
    .. method:: measureRotatorGrid(axes: 'Sequence[Sequence]', instruments: 'Sequence[str]', samples_per_point: 'int' = 5, settle_s: 'float' = 0.2, traversal: 'str' = 'snake', folder: 'Optional[str]' = None, allow_unverified_timing: 'bool' = False, allow_simulated: 'bool' = False, return_to_start: 'bool' = True, plane_label: 'str' = '', notes: 'str' = '', laser: 'Optional[str]' = None, progress: 'Optional[Callable]' = None) -> 'RunReport'
 
       Measure instruments on a grid of rotator positions.

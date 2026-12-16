@@ -76,14 +76,44 @@ and a *record kind* the same way, and a tab or a section here.
 - Real PAX1000 and rotators: timing verification (the window offers an
   explicit "accept unverified timing" box, which also marks the calibration),
   handedness convention (`RCP_SIGN`) and the PAX power unit.
-- Power calibration still needs a real NI-DAQ / AOTF laser; mock lasers are
-  refused by design, so that tab is covered by the existing `laser_lut` tests,
-  not by an end-to-end window test.
+- Power calibration on a real NI-DAQ / AOTF laser and a real PM100 (the zero
+  command and timing are still rig gates of the instruments plan).
 - Only two-plate (retarder, retarder) systems are fitted. A rotating
   polariser or a liquid-crystal retarder would be another model class with the
   same `angles_for` contract.
-- A calibration is not yet looked up automatically by lasers/scans ("use this
-  state for the 488 line"); the Calibrations window does not list polarisation
-  calibrations yet; ImProcess still shows only the fixed-target map.
+- Done after the first push: the Calibrations window lists polarisation
+  calibrations (group *Polarisation*, details pane with the fit); ImProcess's
+  polarisation map fits the same two-waveplate model, shows the reachable
+  states as a grey layer, adds a model column per target (angles that make it
+  and the model's error) and exports the model; the Laser power tab has an
+  end-to-end test on a real `NidaqLaserManager` with a fake DAQ and a power
+  meter that sees its light (mock lasers stay refused in production).
+- **Choosing a calibration automatically in scans: design note, not built.**
+  A scan would need to know which waveplate pair sits in front of which
+  laser path, so a scan step could say "excitation: linear 30°" and the
+  scheduler call `setPolarisation` before the step. That mapping (rotator
+  pair + polarimeter plane + wavelength → calibration id) is setup knowledge:
+  proposed as an optional `polarisationCalibration` reference on the rotator
+  entries in the setup file (like `calibrationId` on lasers), resolved at start
+  and refused if the wavelength differs from the lasers in use. Not simple
+  enough to do without Lenny deciding where in the scan UI the state is chosen.
 - Applying a power calibration as "target power in mW" in the laser panel is
   the open item of `calibration-tools.md` §9.
+
+## Positioner scale (added 2026-12-16 at Lenny's suggestion)
+
+Distance per volt of a normal positioner, via a camera: step, image, measure
+the shift (`model/calibrations/positioner_scale.py`: phase correlation,
+slope through the origin, direction in the image, linearity; refused when the
+image stops being recognisable, when the step leaves the range, when the
+camera delivers no new frames, or when the detector is scan-driven, since its
+pixel size derives from the positioner). Applying is `NidaqPositionerManager
+.setConversionFactor` (the voltage stays, the reported position is
+re-expressed) and an atomic edit of `managerProperties.conversionFactor` in
+the setup file. The existing image *transform* calibration was not reused:
+it registers two images with a general transform (rotation, flip, scale) to
+map camera to scan coordinates; here only the shift matters and the camera's
+own pixel size is the ruler, so a shift estimate is enough. Not done:
+two-axis positioners (run once per axis; the direction in the image is
+reported), and positioners other than NI-DAQ get the measured factor but no
+apply (they have no `conversionFactor`); real-camera and real-stage checks.
