@@ -172,6 +172,9 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
                 volume = volumes[detectorName] = TransformedVolume()
             display_im, display_scale = volume.apply(im, scale, transform, plane)
 
+            # A detector has no layer until its first frame is set below; the
+            # levels of that frame are then set after it (levelAfterShow).
+            levelAfterShow = not init and self._widget.getImage(detectorName) is None
             if not init:
                 self.autoLevels([detectorName], display_im)
 
@@ -187,6 +190,11 @@ class ImageController(LiveUpdatedController, StatefulComponentMixin):
             self._widget.setImage(
                 detectorName, display_im, display_scale, scanGeometry=shown,
             )
+            if levelAfterShow:
+                # The first live view of a session showed the image against
+                # napari's default limits of 0 to 1: every pixel saturated,
+                # until Auto levels was pressed or live view restarted.
+                self.autoLevels([detectorName], display_im)
             # Told once per change, after the layer shows it: a panel that maps
             # viewer points to scanner positions re-projects on this.
             if shown != self._shownScanGeometry.get(detectorName):
