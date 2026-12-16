@@ -87,7 +87,7 @@ def test_controls_are_disabled_without_a_localization_result(qtbot):
     widget = SmlmRenderWidget()
     qtbot.addWidget(widget)
     widget.setResultContext(available=False)
-    assert not widget.isEnabled()
+    assert not widget.controlsEnabled()
 
 
 def test_variable_mode_is_unavailable_without_uncertainty(qtbot):
@@ -390,7 +390,7 @@ def test_the_panel_says_why_it_cannot_change_anything(qtbot):
 
     widget.setResultContext(available=False, problem="napari-storm is not installed")
 
-    assert not widget.isEnabled()
+    assert not widget.controlsEnabled()
     assert "not installed" in widget._status.text()
 
 
@@ -429,7 +429,7 @@ def test_the_controller_disables_the_panel_when_no_viewer_draws(qtbot, problem):
 
     controller.setResult(_result())
 
-    assert widget.isEnabled() is (not problem)
+    assert widget.controlsEnabled() is (not problem)
     assert (controller._result is None) is bool(problem)
     if problem:
         assert problem in widget._status.text()

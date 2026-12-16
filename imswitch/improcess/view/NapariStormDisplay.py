@@ -72,6 +72,11 @@ class NapariStormDisplay:
         self._overrides: dict[str, Any] = {}
         #: Per-axis render range as fractions of the dataset extent.
         self._render_range: dict[str, tuple[float, float]] = {}
+        #: Results something else is drawing in this viewer (napari-storm's
+        #: own dock, while an endpoint session has the result open there):
+        #: ``id(result) -> weak reference``. Their cloud stays hidden here,
+        #: or the same molecules would be summed twice on one canvas.
+        self._suppressed: dict[int, "weakref.ref"] = {}
 
     # -- availability -----------------------------------------------------
 
@@ -139,6 +144,11 @@ class NapariStormDisplay:
         renderer = self._ensure_renderer()
         if renderer is None or result is None:
             return False
+        if self.is_suppressed(result):
+            # Drawn elsewhere on this canvas; "shown" as far as the caller is
+            # concerned, so it does not put the preview histogram up either.
+            self.hide()
+            return True
 
         entry = self._entry(result)
         try:
@@ -187,6 +197,37 @@ class NapariStormDisplay:
         self._set_visible(self._visible, False)
         self._visible = None
 
+    def is_suppressed(self, result) -> bool:
+        ref = self._suppressed.get(id(result))
+        if ref is None:
+            return False
+        if ref() is not result:      # a recycled id, not this result
+            del self._suppressed[id(result)]
+            return False
+        return True
+
+    def set_suppressed(self, result, suppressed: bool) -> None:
+        """Stop (or resume) drawing ``result`` because something else draws it.
+
+        Nothing is closed: the dataset keeps its settings and GPU resources
+        and only its visibility changes. Lifting the suppression does not
+        redraw by itself; the caller reselects the result if it is current.
+        """
+        if result is None:
+            return
+        key = id(result)
+        if not suppressed:
+            self._suppressed.pop(key, None)
+            return
+        try:
+            self._suppressed[key] = weakref.ref(result)
+        except TypeError:
+            return
+        if self._entry(result) is not None:
+            self._set_visible(key, False)
+        if self._visible == key:
+            self._visible = None
+
     def retain_only(self, results) -> None:
         """Close datasets whose result is no longer loaded.
 
@@ -194,6 +235,8 @@ class NapariStormDisplay:
         which, so the live set is reconciled against rather than tracked.
         """
         live = {id(result) for result in results or ()}
+        for key in [key for key in self._suppressed if key not in live]:
+            del self._suppressed[key]
         for key in [key for key in self._datasets if key not in live]:
             self._close(key)
 

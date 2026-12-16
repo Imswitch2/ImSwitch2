@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,6 +51,15 @@ class EndpointSession:
     dock: Any = None
     widget: Any = None
     viewer: Any = None                                    # detached viewer, when any
+    #: Objects the session added *inside* the plugin instead of the viewer:
+    #: the datasets napari-storm's dock lists for it. ``widget`` is then the
+    #: plugin's dock, which the session uses but does not own.
+    plugin_objects: list[Any] = field(default_factory=list)
+    #: Weak reference to the result (a callable returning it or None), for
+    #: giving the viewer's own display of it back when the session closes.
+    result_ref: Any = None
+    #: Whatever the controller needs to stop listening to the plugin.
+    watch_token: Any = None
     error: str = ""
     #: The layers the viewer held when this session opened. A layer not in
     #: this set appeared afterwards, which is the only attribution the
@@ -102,6 +112,10 @@ class SessionRegistry:
             # the lease this session holds covers the whole lineage.
             result_lineage=frozenset({uid, *(str(u) for u in (getattr(result, "lineage", ()) or ()))}),
         )
+        try:
+            session.result_ref = weakref.ref(result)
+        except TypeError:          # a result type without weak references
+            session.result_ref = None
         self._sessions[session.uid] = session
         return session
 
@@ -127,7 +141,8 @@ class SessionRegistry:
     def mark_exporting(self, session: EndpointSession) -> None:
         self._transition(session, "pending", "exporting")
 
-    def mark_open(self, session: EndpointSession, *, files=(), layers=(), dock=None, widget=None, viewer=None) -> None:
+    def mark_open(self, session: EndpointSession, *, files=(), layers=(), dock=None, widget=None, viewer=None,
+                  plugin_objects=()) -> None:
         if session.state not in ("pending", "exporting"):
             raise SessionError(f"session {session.uid} is {session.state}, cannot open")
         session.files = [Path(f) for f in files]
@@ -135,6 +150,7 @@ class SessionRegistry:
         session.dock = dock
         session.widget = widget
         session.viewer = viewer
+        session.plugin_objects = list(plugin_objects)
         session.state = "open"
 
     def mark_failed(self, session: EndpointSession, error: str) -> None:
@@ -160,6 +176,8 @@ class SessionRegistry:
         session.dock = None
         session.widget = None
         session.viewer = None
+        session.plugin_objects = []
+        session.watch_token = None
         self._remove_files(session)
         return session
 

@@ -20,10 +20,15 @@ class SmlmRenderController(ImProcessWidgetController):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._result = None
+        #: The selected localization result, whether or not the embedded
+        #: viewer can draw it; what "Open in napari-storm" sends.
+        self._stormResult = None
 
         self._widget.sigSettingsChanged.connect(self._onSettingsChanged)
         self._widget.sigAppearanceChanged.connect(self._onAppearanceChanged)
+        self._widget.sigOpenInNapariStormRequested.connect(self._onOpenInNapariStorm)
         self._commChannel.sigCurrentResultChanged.connect(self.setResult)
+        self._commChannel.sigNapariStormAvailabilityChanged.connect(self._refreshNapariStormContext)
 
         # The panel is usually opened after a result is already selected, and
         # the signal above only reports *future* changes — seed from whatever
@@ -38,8 +43,17 @@ class SmlmRenderController(ImProcessWidgetController):
         """Point the controls at ``result``, or disable them."""
         if result is None or result_kind(result) != "localization":
             self._result = None
+            self._stormResult = None
             self._widget.setResultContext(available=False)
+            self._widget.setNapariStormContext(
+                available=False, reason="Select a localization result first."
+            )
             return
+
+        # Opening in napari-storm's own dock does not depend on the embedded
+        # point-cloud viewer, so it is offered even when that one is off.
+        self._stormResult = result
+        self._refreshNapariStormContext()
 
         problem = self._viewerProblem()
         if problem:
@@ -66,6 +80,33 @@ class SmlmRenderController(ImProcessWidgetController):
         except Exception as exc:
             self._logger.debug("Could not ask for the point-cloud viewer: %s", exc)
             return ""
+
+    def _refreshNapariStormContext(self) -> None:
+        """Enable or disable *Open in napari-storm* for the held result."""
+        if getattr(self, "_stormResult", None) is None:
+            self._widget.setNapariStormContext(
+                available=False, reason="Select a localization result first."
+            )
+            return
+        problem = self._napariStormProblem()
+        self._widget.setNapariStormContext(available=not problem, reason=problem)
+
+    def _napariStormProblem(self) -> str:
+        """Why the result cannot be opened in napari-storm, or "" when it can."""
+        getter = getattr(self._commChannel, "getNapariStormProblem", None)
+        if not callable(getter):
+            return "napari plugin endpoints are not available in this session."
+        try:
+            return str(getter() or "")
+        except Exception as exc:
+            self._logger.debug("Could not ask for napari-storm: %s", exc)
+            return "napari plugin endpoints are not available in this session."
+
+    def _onOpenInNapariStorm(self) -> None:
+        result = getattr(self, "_stormResult", None)
+        if result is None:
+            return
+        self._commChannel.sigOpenInNapariStormRequested.emit(result)
 
     @staticmethod
     def _hasUncertainty(locs) -> bool:

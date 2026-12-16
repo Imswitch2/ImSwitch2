@@ -396,9 +396,54 @@ class CommunicationChannel(SignalInterface):
     Listeners: ReconstructionViewController
     """
 
+    sigOpenInNapariStormRequested = Signal(object)
+    """(result) — load this localization result into napari-storm's dock.
+
+    The render-controls panel's *Open in napari-storm* button. The endpoint
+    controller does it, the same way as *Plugins > napari plugins > Send
+    current result to > Open in napari-storm*; whether the button can be
+    offered is asked with :meth:`getNapariStormProblem`.
+
+    Emitters: SmlmRenderController
+    Listeners: NapariEndpointController
+    """
+
+    sigNapariStormAvailabilityChanged = Signal()
+    """Whether results can be opened in napari-storm may have changed.
+
+    Emitted when the endpoint controller registers and after every rescan
+    of the installed napari plugins, so the render-controls panel can
+    re-ask :meth:`getNapariStormProblem` without waiting for the next
+    selection.
+
+    Emitters: NapariEndpointController
+    Listeners: SmlmRenderController
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.__resultProvider = None
+        self.__napariStormOpener = None
+
+    def setNapariStormOpener(self, opener) -> None:
+        """Register who opens results in napari-storm (the endpoint controller).
+
+        It implements ``napariStormProblem()``, returning why that cannot be
+        done right now, or "" when it can.
+        """
+        self.__napariStormOpener = opener
+
+    def getNapariStormProblem(self) -> str:
+        """Why a result cannot be opened in napari-storm; "" when it can.
+
+        Unlike :meth:`getPointCloudViewerProblem` a missing opener *is* a
+        problem: without the endpoint controller nobody would act on the
+        request.
+        """
+        getter = getattr(self.__napariStormOpener, "napariStormProblem", None)
+        if not callable(getter):
+            return "napari plugin endpoints are not available in this session."
+        return str(getter() or "")
 
     def setResultProvider(self, provider) -> None:
         """Register who can enumerate the loaded/selected results.
