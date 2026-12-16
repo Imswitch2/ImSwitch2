@@ -29,7 +29,9 @@ from imswitch.imcontrol.model.stop_coordinator import (
 )
 from imswitch.imcommon.model import initLogger
 from ._acquisition_layout_source import with_lapse_partition
-from imswitch.imcontrol.model.recording_participants import recording_attrs_for
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 
 # Poll interval used to wait out a still-finalizing recording before starting
 # the next timelapse timepoint (see nextLapse). Small so a Freq=0 lapse advances
@@ -602,6 +604,7 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
         except Exception:
             units = {}
         options = getattr(self.__dict__.get('_widget'), '_options', None)
+        powerDevices = laser_power_devices(self.__dict__.get('_setupInfo'))
 
         attrs = {}
         for detectorName in detectorNames:
@@ -612,7 +615,8 @@ class RecordingController(ImConWidgetController, StatefulComponentMixin):
             attrs[detectorName] = recording_attrs_for(
                 shared, detectorName, rec_mode=recMode,
                 is_scan_driven=scanDriven, options=options,
-                positioner_units=units, extra=extra,
+                positioner_units=units, power_devices=powerDevices,
+                extra=extra,
             )
         return attrs
 

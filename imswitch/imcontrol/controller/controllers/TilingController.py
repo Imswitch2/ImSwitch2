@@ -63,7 +63,9 @@ from imswitch.imcontrol.view.widgets.TilingWidget import (
     TiltCalibrationDetailsDialog,
 )
 from imswitch.imcontrol.view.widgets.ManualTiltDialog import ManualTiltDialog
-from imswitch.imcontrol.model.recording_participants import recording_attrs_for
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 from ..basecontrollers import ImConWidgetController
 from .._fresh_frame import grab_fresh_frame
 
@@ -3026,6 +3028,7 @@ class TilingController(ImConWidgetController):
             sharedAttrs, detectorName, rec_mode='Snap',
             is_scan_driven=scanDriven,
             options=getattr(self.__dict__.get('_widget'), '_options', None),
+            power_devices=laser_power_devices(self.__dict__.get('_setupInfo')),
         )
 
     def _sharedAttrsSnapshot(self) -> dict:

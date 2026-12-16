@@ -20,8 +20,8 @@ from imswitch.imcontrol.model import Options
 from imswitch.imcontrol.model.recording_participants import (
     PARTICIPANTS_JSON_KEY, PARTICIPANTS_SCHEMA, PARTICIPANTS_SCHEMA_KEY,
     RecordingContext, decode_participants, filter_recording_attrs,
-    keeps_legacy_metadata, recording_attrs_for, scan_fired_devices,
-    select_participants,
+    keeps_legacy_metadata, laser_power_devices, recording_attrs_for,
+    scan_fired_devices, select_participants,
 )
 
 SCAN = RecordingContext(detector='APD', rec_mode='ScanOnce', scan_took_part=True)
@@ -97,6 +97,74 @@ def test_a_disabled_laser_the_scan_fires_at_zero_scan_power_takes_part_like_an_e
         'name': '405', 'enabled': False, 'fired_by_scan': True,
         'value': 0.0, 'scan_value': 0.0, 'units': 'mW'}
     assert block['scan']['fired_devices'] == ['405', '488', '561']
+
+
+# -- the power device of a gate ------------------------------------------------
+
+_SETUP_WITH_AOTF = SimpleNamespace(lasers={
+    '488': SimpleNamespace(powerDevice='AOTF488'),
+    'AOTF488': SimpleNamespace(powerDevice=None),
+    '561': SimpleNamespace(powerDevice='NotALaser'),
+    '405': SimpleNamespace(),
+})
+
+
+def _gatedAttrs():
+    """488 is a bare gate line; the AOTF channel holds its power."""
+    return _attrs(**_laser('AOTF488', False, 3.5, scanValue=3.5))
+
+
+def test_the_power_device_of_a_gated_laser_takes_part():
+    ctx = RecordingContext(detector='APD', rec_mode='ScanOnce', scan_took_part=True,
+                           power_devices={'488': 'AOTF488'})
+
+    block = select_participants(_gatedAttrs(), ctx)
+    lasers = _lasers(block)
+
+    assert lasers['AOTF488']['power_for'] == ['488']
+    assert lasers['AOTF488']['enabled'] is False
+    assert lasers['AOTF488']['fired_by_scan'] is False     # it has no TTL line
+    assert lasers['AOTF488']['value'] == 3.5
+    assert lasers['488']['power_device'] == 'AOTF488'
+    # The scan's line list stays what the scan publishes.
+    assert block['scan']['fired_devices'] == ['488']
+
+
+def test_a_power_device_whose_gate_the_scan_does_not_fire_is_absent():
+    ctx = RecordingContext(detector='APD', rec_mode='ScanOnce', scan_took_part=True,
+                           power_devices={'405': 'AOTF488'})
+
+    assert 'AOTF488' not in _lasers(select_participants(_gatedAttrs(), ctx))
+
+
+def test_a_power_device_does_not_take_part_in_a_snap_unless_it_is_on():
+    ctx = RecordingContext(detector='Camera', rec_mode='Snap', scan_took_part=False,
+                           power_devices={'488': 'AOTF488'})
+
+    assert sorted(_lasers(select_participants(_gatedAttrs(), ctx))) == ['561']
+
+
+def test_the_power_devices_of_a_setup_are_the_declared_ones_that_are_lasers():
+    assert laser_power_devices(_SETUP_WITH_AOTF) == {'488': 'AOTF488'}
+    assert laser_power_devices(None) == {}
+    assert laser_power_devices(SimpleNamespace(lasers=None)) == {}
+
+
+def test_the_recording_controller_resolves_power_devices_from_the_setup(tmp_path):
+    from imswitch.imcontrol.controller.controllers.RecordingController import (
+        RecordingController,
+    )
+    from imswitch.imcontrol.model import SaveFormat
+    controller = _recordingController(tmp_path, SaveFormat.HDF5)
+    controller._commChannel.sharedAttrs[('Laser', 'AOTF488', 'Enabled')] = False
+    controller._commChannel.sharedAttrs[('Laser', 'AOTF488', 'Value')] = 3.5
+    controller._setupInfo = _SETUP_WITH_AOTF
+
+    attrs = RecordingController._recordingAttrsFor(controller, ['APD'])
+
+    lasers = _lasers(decode_participants(attrs['APD']))
+    assert lasers['AOTF488']['power_for'] == ['488']
+    assert lasers['488']['power_device'] == 'AOTF488'
 
 
 def test_a_laser_enabled_for_a_line_step_but_not_named_by_the_scan_is_not_fired():

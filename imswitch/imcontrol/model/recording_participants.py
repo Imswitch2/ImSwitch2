@@ -62,7 +62,8 @@ class RecordingContext:
     ``scan_lasers`` overrides the devices the scan fires; ``None`` derives
     them from the ``ScanTTL:*`` attributes. ``positioner_units`` maps a
     positioner name to the unit its manager declares; one that is not in it
-    gets no ``unit``.
+    gets no ``unit``. ``power_devices`` maps a gate laser to the laser the
+    setup declares as its ``powerDevice`` (:func:`laser_power_devices`).
     """
 
     detector: Optional[str] = None
@@ -71,6 +72,25 @@ class RecordingContext:
     scan_lasers: Optional[frozenset] = None
     keep_legacy: bool = True
     positioner_units: Optional[Mapping[str, str]] = None
+    power_devices: Optional[Mapping[str, str]] = None
+
+
+def laser_power_devices(setup_info: Any) -> Dict[str, str]:
+    """``{gate: power device}`` for every laser of a setup that declares a
+    ``powerDevice`` which is itself a configured laser (the pairing the
+    Laser panel arms for a scan). Anything else gives no entry; never raises.
+    """
+    try:
+        lasers = getattr(setup_info, 'lasers', None) or {}
+        out = {}
+        for name, info in lasers.items():
+            device = getattr(info, 'powerDevice', None)
+            if (isinstance(device, str) and device and device != name
+                    and device in lasers):
+                out[str(name)] = device
+        return out
+    except Exception:
+        return {}
 
 
 def keeps_legacy_metadata(options: Any) -> bool:
@@ -269,8 +289,10 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
     and its pulse scheme is known, ``None`` when it is not known, and
     ``False`` when no scan took part.
 
-    A laser takes part when it is enabled, when the scan fires it, or when
-    it is unknown whether the scan fires it. A laser the scan fires at zero
+    A laser takes part when it is enabled, when the scan fires it, when it
+    is unknown whether the scan fires it, or when it is the power device of
+    a laser the scan fires (``power_for`` names the gates; the gate's entry
+    names it as ``power_device``). A laser the scan fires at zero
     scan power is listed like an enabled laser at zero power: its
     ``scan_value`` says so, and its line was driven.
     """
@@ -284,6 +306,16 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
                  if ctx.scan_lasers is not None else scan_fired_devices(flat))
         moved = scan_moved_positioners(flat)
 
+    # The light of a gated laser is carried by its power device: the gate
+    # has the TTL line, the power device is switched on for the scan.
+    powerDevices = {str(gate): str(device)
+                    for gate, device in (ctx.power_devices or {}).items()}
+    powerFor: Dict[str, list] = {}
+    for gate in (fired or ()):
+        device = powerDevices.get(gate)
+        if device is not None:
+            powerFor.setdefault(device, []).append(gate)
+
     lasers = []
     for name, values in _grouped(flat, 'Laser').items():
         if 'Enabled' not in values and 'Value' not in values:
@@ -295,7 +327,8 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
             firedByScan = None
         else:
             firedByScan = name in fired
-        if not (enabled or firedByScan is None or firedByScan):
+        if not (enabled or firedByScan is None or firedByScan
+                or name in powerFor):
             continue
         entry = {
             'name': name,
@@ -303,6 +336,10 @@ def select_participants(attrs: Any, ctx: RecordingContext) -> Dict[str, Any]:
             'fired_by_scan': firedByScan,
             'value': _jsonable(values.get('Value')),
         }
+        if name in powerDevices:
+            entry['power_device'] = powerDevices[name]
+        if name in powerFor:
+            entry['power_for'] = list(powerFor[name])
         if 'ScanValue' in values:
             entry['scan_value'] = _jsonable(values['ScanValue'])
         if 'Units' in values:
@@ -441,11 +478,13 @@ def recording_attrs_for(shared_attrs: Any, detector: Optional[str], *,
                         scan_ran: Optional[bool] = None,
                         options: Any = None,
                         positioner_units: Optional[Mapping[str, str]] = None,
+                        power_devices: Optional[Mapping[str, str]] = None,
                         extra: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """What every place that writes a file calls: the shared attributes
     (``extra`` merged on top, as the callers did before) with the block for
     ``detector``. ``scan_ran`` states outright whether a scan drove the file;
-    left ``None`` it follows from ``rec_mode`` and ``is_scan_driven``."""
+    left ``None`` it follows from ``rec_mode`` and ``is_scan_driven``.
+    ``power_devices`` is :func:`laser_power_devices` of the setup."""
     merged = _flat(shared_attrs)
     if extra:
         merged.update(_flat(extra))
@@ -456,6 +495,7 @@ def recording_attrs_for(shared_attrs: Any, detector: Optional[str], *,
                         if scan_ran is None else bool(scan_ran)),
         keep_legacy=keeps_legacy_metadata(options),
         positioner_units=positioner_units,
+        power_devices=power_devices,
     )
     return filter_recording_attrs(merged, ctx)
 
@@ -465,5 +505,5 @@ __all__ = [
     'RecordingContext', 'scan_fired_devices', 'scan_moved_positioners',
     'select_participants', 'filter_recording_attrs', 'recording_attrs_for',
     'encode_participants', 'decode_participants', 'keeps_legacy_metadata',
-    'scan_took_part',
+    'scan_took_part', 'laser_power_devices',
 ]

@@ -68,7 +68,9 @@ from imswitch.imcontrol.view.widgets.LiveReconWidget import (
     MODE_FREE,
     MODE_SCAN,
 )
-from imswitch.imcontrol.model.recording_participants import recording_attrs_for
+from imswitch.imcontrol.model.recording_participants import (
+    laser_power_devices, recording_attrs_for,
+)
 from .._common_stop import CommonStopMember, commonStopOf
 from ..basecontrollers import (
     ComponentStateApplyMode,
@@ -612,6 +614,7 @@ class LiveReconController(ImConWidgetController, StatefulComponentMixin):
                 sharedAttrs, detectorName, rec_mode=plan.rec_mode,
                 is_scan_driven=isScanDriven,
                 options=getattr(self.__dict__.get('_widget'), '_options', None),
+                power_devices=laser_power_devices(self.__dict__.get('_setupInfo')),
             )
         attrs = build_recording_attrs(
             plan, detectorName, sharedAttrs,

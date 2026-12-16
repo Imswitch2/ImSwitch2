@@ -329,6 +329,12 @@ scan of X and Y that fires one laser:
     then listed and marked unknown rather than guessed.  A line step that is
     enabled without pulse windows counts as fired, since it is played as "on
     for the whole line".
+    Where the setup gives a gated laser a ``powerDevice`` (a digital line
+    that gates, an AOTF channel that holds the power), the power device of
+    every laser the scan fires is listed too: its entry has ``power_for``
+    with the gates it serves, and the gate's entry names it as
+    ``power_device``.  The power device has no line of its own, so its
+    ``fired_by_scan`` is ``false`` and it is not in ``scan.fired_devices``.
 ``positioners``
     Every positioner axis with its position at the start of the recording;
     ``scanned`` says whether the scan moves it, ``unit`` is present where the
