@@ -150,6 +150,45 @@ A half-wave plate turned by θ turns the polarisation by 4θ on the Poincaré
 sphere, a quarter-wave plate by about 2θ: give the HWP the finer step.
 
 
+Polarisation calibration: ask for a state, the waveplates turn there
+=====================================================================
+
+A polarisation *map* (above) lists the best angle pair for a few fixed
+targets. A polarisation **calibration** answers for any state. It is made
+from the same kind of run: ``measurePolarisationCalibration`` (or
+**Hardware → Measure calibration… → Polarisation**) steps two rotators over
+0-180° and reads a polarimeter at every pair, fits a two-waveplate model
+(retardances, the waveplates' zero positions, the input polarisation), and
+saves the measured states and the fit in ``ImSwitchConfig/calibrations`` as a
+``*.polcal.json`` file, next to the laser power calibrations. The first
+rotator is the one first in the beam; if the fit matches better the other
+way round, the calibration records that.
+
+.. code-block:: python
+
+    info = api.imcontrol.measurePolarisationCalibration(
+        ['qwp', 'hwp'], 'pax1', angle_step_deg=10, laser='488',
+        allow_unverified_timing=True)          # until the PAX is verified
+    print(info['fit_rms_deg'])                 # how well the model fits, degrees
+    api.imcontrol.setPolarisation(info['id'], azimuth_deg=30, ellipticity_deg=10,
+                                  polarimeter='pax1')    # turns the rotators, reads back
+
+Azimuth ψ is the orientation (0° horizontal, ±90° vertical), ellipticity χ
+0° linear, +45° right and −45° left circular (the convention of the
+polarisation map; check it against a known waveplate on your rig). The
+request is refused, and nothing moves, if the calibration predicts missing
+the state by more than ``tolerance_deg`` (5° default) -- two waveplates and
+a fixed input cannot make every state when the input is not linear or the
+plates are not quarter- and half-wave. With ``polarimeter`` the result
+carries the state read after the move and its distance from the request.
+
+A calibration is only valid for the wavelength it was measured at (saved
+with it when ``laser`` is given) and for the optical path in front of the
+polarimeter: recalibrate after changing either.
+
+``getPolarisationCalibrations()`` lists the saved ones.
+
+
 Laser power LUT
 ===============
 
