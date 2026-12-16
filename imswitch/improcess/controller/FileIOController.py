@@ -15,7 +15,7 @@ from imswitch.improcess.analysis.smlm_import import (
     sniff_localization_format,
 )
 from imswitch.imcommon.model.measurement_run import MeasurementRunFile, is_measurement_run_file
-from imswitch.improcess.model import result_io
+from imswitch.improcess.model import result_io, save_protocol
 from imswitch.improcess.model import DataObj
 from imswitch.improcess.model.dataset_sources import (
     LOCALIZATIONS_SPEC,
@@ -1264,8 +1264,9 @@ class FileIOController(ImProcessWidgetController):
         # Coefficients are a MoNaLISA-specific TIFF; a reconstruction can go
         # into any container the shared writer supports, and the chosen
         # filter's suffix is what decides which.
+        reconObj = self._main.reconstructionController.getActiveResult()
         nameFilter = (
-            result_io.file_dialog_filter() if dataType == 'reconstruction'
+            self._saveFilterFor(reconObj) if dataType == 'reconstruction'
             else '*.tiff'
         )
         filePath = guitools.askForFilePath(self._widget,
@@ -1274,7 +1275,6 @@ class FileIOController(ImProcessWidgetController):
                                            nameFilter=nameFilter, isSaving=True)
 
         if filePath:
-            reconObj = self._main.reconstructionController.getActiveResult()
             if dataType == 'reconstruction':
                 self.saveReconstruction(reconObj, filePath)
             elif dataType == 'coefficients':
@@ -1298,7 +1298,11 @@ class FileIOController(ImProcessWidgetController):
         if dirPath:
             for name, reconObj in self._main.reconstructionController.getAllResults():
                 # Avoid overwriting
-                filePath = os.path.join(dirPath, f'{name}.{dataType}.tiff')
+                suffix = (
+                    self._defaultSaveSuffix(reconObj)
+                    if dataType == 'reconstruction' else '.tiff'
+                )
+                filePath = os.path.join(dirPath, f'{name}.{dataType}{suffix}')
                 filePathNew = filePath
                 numExisting = 0
                 while os.path.exists(filePathNew):
@@ -1321,6 +1325,37 @@ class FileIOController(ImProcessWidgetController):
                 else:
                     raise ValueError(f'Invalid save data type "{dataType}"')
 
+    @staticmethod
+    def _supportedSaveFormats(reconObj):
+        formats = tuple(getattr(reconObj, 'supported_formats', ()) or ())
+        return formats or ('tiff', 'hdf5', 'zarr')
+
+    def _saveFilterFor(self, reconObj):
+        """Save-dialog filter offering only what ``reconObj`` can be written as
+        (a localization table: CSV and HDF5, not OME-TIFF)."""
+        supported = self._supportedSaveFormats(reconObj)
+        filters = [(label, suffix) for label, fmt, suffix in result_io.SAVE_FILTERS
+                   if fmt in supported]
+        if 'csv' in supported:
+            filters.append(('CSV', '.csv'))
+        if not filters:
+            return result_io.file_dialog_filter()
+        return ';;'.join(f'{label} (*{suffix})' for label, suffix in filters)
+
+    def _defaultSaveSuffix(self, reconObj):
+        supported = self._supportedSaveFormats(reconObj)
+        if 'tiff' in supported:
+            return '.tiff'
+        return '.csv' if 'csv' in supported else '.h5'
+
+    @staticmethod
+    def _saveFormatFor(filePath):
+        """The format the file name asks for (``.csv`` included)."""
+        try:
+            return save_protocol.normalize_format(None, Path(filePath))
+        except save_protocol.UnsupportedSaveFormat:
+            return result_io.format_for_path(filePath)
+
     def saveReconstruction(self, reconObj, filePath):
         # Two-part suffixes (.ome.tif, .ome.zarr) are why this asks the writer
         # rather than reading Path.suffix, which sees only the last part and
@@ -1328,9 +1363,14 @@ class FileIOController(ImProcessWidgetController):
         #
         # The user picked this path in a dialog, so overwriting it is what
         # they asked for; the staged protocol still writes atomically.
-        receipt = reconObj.save(
-            Path(filePath), result_io.format_for_path(filePath), overwrite=True
-        )
+        try:
+            receipt = reconObj.save(
+                Path(filePath), self._saveFormatFor(filePath), overwrite=True
+            )
+        except save_protocol.UnsupportedSaveFormat as exc:
+            self._logger.error("Could not save %s as %s: %s",
+                               getattr(reconObj, 'name', 'result'), Path(filePath).name, exc)
+            return None
         if hasattr(self._commChannel, "sigResultSaved"):
             self._commChannel.sigResultSaved.emit(reconObj, receipt)
         files = getattr(receipt, "files", None)

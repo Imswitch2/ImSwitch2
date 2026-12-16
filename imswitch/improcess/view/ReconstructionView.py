@@ -1157,6 +1157,9 @@ class ReconstructionView(QtWidgets.QFrame):
         it changes rather than at some later moment that has to be arranged.
         """
         events = getattr(getattr(layer, 'events', None), 'contrast_limits', None)
+        if events is None and not hasattr(layer, 'contrast_limits'):
+            # Labels and Points layers have no contrast to remember.
+            return
         if events is None:
             # Not silent: a layer nobody can watch is a layer whose contrast
             # is quietly not remembered, and that is the failure this exists
